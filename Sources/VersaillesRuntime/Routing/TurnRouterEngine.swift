@@ -252,9 +252,10 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps(steps, metrics: metrics, route: .local)
         }
 
-        // Several sums, which the model makes up: the calculator opens now, and the loop asks for them meanwhile (`SeveralSums`).
-        if fast.route != .ignore, !fast.stop, generator != nil, let request = SeveralSums.read(transcript.text) {
-            let steps = request.actions.map { action in
+        // Several sums, which this app draws: the calculator is opened or emptied, and the loop types them (`SeveralSums`).
+        if fast.route != .ignore, !fast.stop,
+           let actions = SeveralSums.read(transcript.text)?.actions(front: snapshot?.app, opened: context.openedByThisRequest) {
+            let steps = actions.map { action in
                 ActionStep(
                     id: UUID(), action: action, rationale: SeveralSums.rationale, origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration))
@@ -622,7 +623,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// The steps that place or hide a window (`WindowRequest`).
     func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64? = nil) -> [ActionStep]? {
         citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: snapshot?.app, applications: $0, on: plannerPromptBuilder.configuration.isWindows ? .windows : .mac)
+            WindowRequest.actions(for: transcript.text, front: snapshot?.app, applications: $0, on: fastPath.system)
         }?.map { action in
             ActionStep(id: UUID(), action: action, origin: .fastPath,
                        provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
@@ -634,7 +635,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// On Windows no menu does it: the step is done to the window itself.
     private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
                                 started: ContinuousClock.Instant) async -> RouteDecision? {
-        var metrics = metrics, missing: WindowHalf?
+        var metrics = metrics, missing: WindowPlace?
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
@@ -643,9 +644,9 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, keys.windowsCommand == nil, let half = WindowHalf(keys) {
-            metrics.pressedMenuItem = await half.place(app, by: menuCommand)
-            if metrics.pressedMenuItem { steps.removeFirst() } else { missing = half }
+        if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, let place = WindowPlace(keys) {
+            metrics.pressedMenuItem = await place.place(app, by: menuCommand)
+            if metrics.pressedMenuItem { steps.removeFirst() } else { missing = place }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
         guard let missing else { return .steps(steps, metrics: metrics, route: .local) }
@@ -1801,6 +1802,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
                   evaluate(partial: transcript, context: context).actions.isEmpty,
                   localScreenSteps(transcript, on: snapshot, generation: context.snapshotGeneration, earlier: context.earlier) == nil,
                   windowSteps(transcript, on: snapshot) == nil, itemDeletionStep(transcript, on: snapshot, generation: nil) == nil,
+                  SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) == nil,
                   !typesIntoAField(transcript, evaluate(partial: transcript, context: context), on: snapshot),
                   !snapshot.elements.isEmpty || SearchSites.webSearchPage(forUtterance: transcript.text) == nil else {
                 return .localRoute

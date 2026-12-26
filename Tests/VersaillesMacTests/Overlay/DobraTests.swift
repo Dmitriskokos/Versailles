@@ -213,3 +213,70 @@ struct DobraConfirmationPromptVisibilityTests {
                 "Expected visible prompt glyphs in \(theme), got \(differingPixels) differing pixels")
     }
 }
+
+@Suite("Dobra listening bars")
+@MainActor
+struct DobraListeningBarsTests {
+    /// The centre column of each of the seven bars with a loud voice, and the pill's own colour in the same row, between
+    /// the bars and the words. Motion is reduced so that the bars are 16 and 7 points tall, whatever the time.
+    private func bars(theme: PillTheme, scheme: ColorScheme) throws -> [[(bar: NSColor, pill: NSColor)]] {
+        let signals = PillSignals()
+        signals.settled = true
+        signals.level = 1
+        let motion = DobraMotion(start: 0, fromWidth: 230, toWidth: 230, opening: false, closing: false, reduced: true)
+        let host = NSHostingView(rootView: DobraPill(state: .listening, detail: nil, controls: .none,
+                                                     motion: motion, signals: signals)
+            .environment(\.pillThemeOverride, theme)
+            .environment(\.pillReduceTransparencyOverride, true)
+            .environment(\.colorScheme, scheme)
+            .frame(width: 460, height: 148))
+        host.frame = CGRect(x: 0, y: 0, width: 460, height: 148)
+        host.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let scale = Double(rep.pixelsWide) / 460
+        func colour(_ x: Double, _ y: Double) throws -> NSColor {
+            try #require(rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+        }
+        return try (0..<7).map { bar in
+            // The pill is 230 wide in the middle of 460, its top at 36 and 56 tall; the first bar starts 52 inside it.
+            let x = 168.5 + 6 * Double(bar), reach = bar.isMultiple(of: 2) ? 6.0 : 2
+            return try [-reach, 0, reach].map { (try colour(x, 64 + $0), try colour(213, 64 + $0)) }
+        }
+    }
+
+    /// WCAG's, between two opaque colours.
+    private func contrast(_ a: NSColor, _ b: NSColor) -> Double {
+        func luminance(_ c: NSColor) -> Double {
+            let l = [c.redComponent, c.greenComponent, c.blueComponent].map {
+                $0 <= 0.04045 ? Double($0) / 12.92 : pow((Double($0) + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    @Test(arguments: [(PillTheme.light, ColorScheme.light), (.liquidGlass, .light)])
+    func loudBarsStandOutOnALightPill(theme: PillTheme, scheme: ColorScheme) throws {
+        for (bar, samples) in try bars(theme: theme, scheme: scheme).enumerated() {
+            for sample in samples {
+                let ratio = contrast(sample.bar, sample.pill)
+                #expect(ratio >= 3, "bar \(bar) in \(theme): \(ratio):1")
+            }
+        }
+    }
+
+    @Test(arguments: [(PillTheme.dark, ColorScheme.dark), (.liquidGlass, .dark)])
+    func barsOnADarkPillKeepTheirColours(theme: PillTheme, scheme: ColorScheme) throws {
+        for samples in try bars(theme: theme, scheme: scheme) {
+            // Halfway down, the gradient is at its middle stop, the reflection's cyan.
+            let middle = samples[1].bar
+            #expect(abs(middle.redComponent - 0x65 / 255.0) < 0.08)
+            #expect(abs(middle.greenComponent - 0xf3 / 255.0) < 0.08)
+            #expect(abs(middle.blueComponent - 1) < 0.08)
+            #expect(samples.allSatisfy { contrast($0.bar, $0.pill) >= 3 })
+        }
+    }
+}

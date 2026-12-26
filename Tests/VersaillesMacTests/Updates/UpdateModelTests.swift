@@ -382,7 +382,7 @@ final class UpdateModelTests {
     }
 
     #if canImport(AppKit)
-    @Test func aNoticeGivesWayToARequest() async throws {
+    @Test(DesktopSession.screen) func aNoticeGivesWayToARequest() async throws {
         let overlay = NotchOverlay(reduceMotion: { true })
         #expect(overlay.showNotice("New version", "Versailles 0.2.2 is ready"))
         #expect(overlay.isPresenting && overlay.presentedDetail == "Versailles 0.2.2 is ready")

@@ -294,7 +294,7 @@ private final class FakeOutputs: SoundOutput {
         #expect(outputs.speakers == 0.5)
     }
 
-    @Test func aRequestAboutTheVolumeStartsFromTheOneOfBefore() async throws {
+    @Test(DesktopSession.eventSource) func aRequestAboutTheVolumeStartsFromTheOneOfBefore() async throws {
         let volume = make()
         volume.listeningBegan()
         await volume.settled()

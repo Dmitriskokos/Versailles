@@ -496,6 +496,17 @@ struct SharedMicrophoneTests {
         #expect(device.opens == ["open", "close"])
     }
 
+    @Test func calledOffBeforeItsTurnItDoesNotOpen() async {
+        let shared = shared()
+        let ahead = Task {
+            try? await Task.sleep(for: .seconds(60))
+            await shared.openAhead(configuration)
+        }
+        ahead.cancel()
+        await ahead.value
+        #expect(device.opens.isEmpty)
+    }
+
     @Test func withoutPermissionNothingOpensAhead() async {
         await shared(mayOpen: false).openAhead(configuration)
         #expect(device.opens.isEmpty)
@@ -601,6 +612,20 @@ struct SharedMicrophoneTests {
         device.hear(480, 560)
         // The whole of it, not only its last sample: the tail's piece can land after the new sound's.
         #expect(await eventually { next.heard == all(400, 560) })
+        await shared.requests.stop()
+    }
+
+    /// On a busy computer, the sound of the answer still on its way when the next one takes the microphone.
+    @Test func whatWasSaidToAQuestionIsNobodysHoweverLateItComes() async throws {
+        tail.keep(true)
+        let shared = shared()
+        _ = try await shared.commands.startToStop(configuration)
+        tail.begin(at: moment(400))
+        await shared.commands.stop(leavingItFor: .nextRequest)
+        let next = Ear(try await shared.requests.start(configuration))
+        for from in stride(from: 0, to: 560, by: 80) { device.hear(from, from + 80) }
+        #expect(await eventually { next.heard.last == all(0, 560).last })
+        #expect(next.heard == all(400, 560))
         await shared.requests.stop()
     }
 

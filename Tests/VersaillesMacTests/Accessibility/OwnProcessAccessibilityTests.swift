@@ -174,7 +174,7 @@ private let query = AccessibilityQuery(app: nil, maxElements: 80, maxDepth: 16, 
 
 /// The onboarding demo with Versailles in front: the text turn observes the screen, opens Calculator and
 /// completes, while the reader never traverses any process (and never the own one).
-@Test @MainActor func onboardingDemoTurnSendsNoAccessibilityRequestToTheOwnProcess() async throws {
+@Test(DesktopSession.clipboard) @MainActor func onboardingDemoTurnSendsNoAccessibilityRequestToTheOwnProcess() async throws {
     let reader = reader(environment(trusted: true, frontmost: ownApp))
     let apps = FakeApplicationController()
     let assembly = SessionAssembly(screen: FakeScreenSource(), accessibility: reader, input: FakeInputDriver(),
