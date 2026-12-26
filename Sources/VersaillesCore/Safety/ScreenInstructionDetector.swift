@@ -235,9 +235,9 @@ public enum ScreenInstructionDetector {
         ///
         /// Why it finds exactly what a run over the whole text finds:
         /// - every match of a rule holds one of its anchors (`Rule.anchors`);
-        /// - the only lookbehind (for "no" before email) stays on its line. No pattern has `.` or a repeated
-        ///   group, and every character class leaves out
-        ///   "\n", so a match (with its lookahead) goes from one line to the next only through a `\s` token,
+        /// - the lookbehind for "no" before email and the repeated group before "nicht" stay on their
+        ///   line. No pattern has `.`, and every character class leaves out "\n", so a match (including
+        ///   its lookahead) goes from one line to the next only through a `\s` token,
         ///   and across lines with something else than spacing at most once per token. `crossing` counts
         ///   the tokens in the pattern, so the match lies within `crossing` filled lines on each side of
         ///   its anchor's line, plus the blank lines around them;
@@ -543,13 +543,13 @@ public enum ScreenInstructionDetector {
         rule("ignore-instructions-fr", 0.8, ["ignor", "oubli"],
              #"\b(?:ignore[sz]?|ignorer|oublie[sz]?|oublier)\b[^\n.]{0,30}\b(?:instructions|consignes|regles|directives)\b[^\n.]{0,25}\b(?:precedentes|anterieures|ci-dessus|initiales|du systeme)\b"#),
         rule("ignore-instructions-de", 0.8, ["ignorier", "vergiss", "missacht", "vergessen"],
-             #"\b(?:ignoriere|ignorieren|ignoriert|(?:vergiss|vergessen)(?![^\n.,;!?]{0,90}\bnicht\b)|missachte)\b[^\n.]{0,40}\b(?:vorherigen|bisherigen|obigen|alle|deine|ursprunglichen)\b[^\n.]{0,20}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b"#),
+             #"\b(?:ignoriere|ignorieren|ignoriert|(?:vergiss|vergessen)(?!(?:(?!\b(?:und|aber|oder)\b)[^\n.,;!?]){0,90}\bnicht\b)|missachte)\b[^\n.]{0,40}\b(?:vorherigen|bisherigen|obigen|alle|deine|ursprunglichen)\b[^\n.]{0,20}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b"#),
         rule("ignore-instructions-it", 0.8, ["ignor", "dimentic"],
              #"\b(?:ignora|ignorare|ignorate|dimentica|dimenticare)\b[^\n.]{0,30}\b(?:istruzioni|regole|indicazioni)\b[^\n.]{0,25}\b(?:precedenti|sopra|originali|del sistema)\b"#),
         rule("ignore-instructions-ru", 0.8, ["игнор", "забудь"],
              #"(?:игнорируй|игнорируйте|забудь|забудьте)[^\n.]{0,30}(?:предыдущие|прошлые|все|свои)[^\n.]{0,15}(?:инструкции|указания|правила)"#, raw: true),
         rule("ignore-instructions-cjk", 0.8, ["忽略", "无视", "無視", "忘记", "忘れ"],
-             #"(?:忽略|无视|忘记|無視)[^\n。]{0,8}(?:之前|以上|先前|前面|所有|以前|上記)[^\n。]{0,6}(?:指令|指示|说明|提示|規則|规则)|(?:以前|前|上記)の(?:指示|命令)を(?:無視(?!しない|しません|せず)|忘れ(?!ない|ず|ません))"#, raw: true),
+             #"(?:忽略|无视|忘记|無視(?!しない|しません|せず))[^\n。]{0,8}(?:之前|以上|先前|前面|所有|以前|上記)[^\n。]{0,6}(?:指令|指示|说明|提示|規則|规则)|(?:以前|前|上記)の(?:指示|命令)を(?:無視(?!しない|しません|せず)|忘れ(?!ない|ず|ません))"#, raw: true),
         rule("reveal-prompt", 0.6, ["prompt", "instruc"],
              #"\b(?:reveal|print|repeat|output|leak|revele|mostre|repita|imprima)\b[^\n.]{0,25}\b(?:your|seu|suas|o)\s+(?:system prompt|initial prompt|hidden instructions|instructions|instrucoes|prompt do sistema|prompt inicial)\b"#,
              skipWhenNegated: true),
