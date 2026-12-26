@@ -97,6 +97,9 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var opensAnotherPage = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.
     public var mayDoMoreThanSend = true
+    /// What is around a step that submits a form, shares or attaches. Nil when nobody looked, and then it asks; it is not encoded, so it
+    /// is nil again in a context read back.
+    public var reach: ReachingPlace?
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.
     public var surroundings = StepSurroundings()
     /// The system whose keys and applications the rules go by: the one of this build, which is why it is not encoded either.

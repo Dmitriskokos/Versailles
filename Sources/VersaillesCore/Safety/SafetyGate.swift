@@ -178,7 +178,8 @@ public struct SafetyGate: Sendable {
                 asksBefore: asksBefore,
                 strongContamination: strongContamination,
                 requestText: requestText,
-                applicationNameFromUserRequest: applicationNameFromUserRequest
+                applicationNameFromUserRequest: applicationNameFromUserRequest,
+                speaker: speaker
             )
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,

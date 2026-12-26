@@ -287,9 +287,10 @@ public struct SafetyStepGate: StepGate {
     }
 
     /// `target` with what is around it that may decide about `step`: the button its key stands for and, where the person chose not to be
-    /// asked, whether sending may do something else too.
+    /// asked, whether sending may do something else too. `mayReach`: whether the words may let these reasons run by what is around.
     private func lookingAround(
-        _ target: TargetContext, for step: ActionStep, on snapshot: AccessibilitySnapshot, focused: ScreenElement?, maySendUnasked: Bool
+        _ target: TargetContext, for step: ActionStep, on snapshot: AccessibilitySnapshot, focused: ScreenElement?, maySendUnasked: Bool,
+        mayReach: ([SafetyReason]) -> Bool
     ) async -> TargetContext {
         var target = target
         // The address of the page is the outer one's: a link of a page inside it may lead to that same page.
@@ -313,11 +314,20 @@ public struct SafetyStepGate: StepGate {
         if let click = KeyOnAButton.click(for: step, on: target, requestText: nil) { own += reasons(click.step, click.target) }
         let before = KeyOnAButton.clickBeforeTyping(step, on: target)
         if let before { own += reasons(before.step, before.target) }
+        if mayReach(own) {
+            if isCut, !isLookingForIt { piece = await around(target.element) }
+            // The part that was not read may be a password, or say who gets what is shared.
+            if !isCut || piece?.truncated == false {
+                let readings = [Self.reach(around: target.element, on: snapshot, focused: focused, isSharing: own.contains(.sharing))]
+                    + (piece.map { [Self.reach(around: target.element, on: $0, focused: nil, isSharing: own.contains(.sharing))] } ?? [])
+                target.reach = ReachingPlace(doesMore: readings.contains(where: \.doesMore), isForAnyone: readings.contains(where: \.isForAnyone))
+            }
+        }
         guard maySendUnasked, own.contains(.send) || own.contains(.submit) else { return target }
 
         target.mayDoMoreThanSend = target.returnButton != nil || Self.sendingMayDoMore(around: target.element, on: snapshot, focused: focused)
         guard isCut, !target.mayDoMoreThanSend else { return target }
-        if !isLookingForIt { piece = await around(target.element) }
+        if !isLookingForIt, piece == nil { piece = await around(target.element) }
         // In doubt about something in sight it asks. What is out of sight never comes whole in a heavy page: only what was read of it counts.
         target.mayDoMoreThanSend = snapshot.truncated && piece?.truncated != false
             || piece.map { Self.sendingMayDoMore(around: target.element, on: $0, focused: nil) } == true
@@ -334,6 +344,14 @@ public struct SafetyStepGate: StepGate {
         let place = DialogText.withoutTheDraft(in: focused, of: snapshot)
         return SendingPlace.doesMoreThanSend(dialog: DialogText.around(element, in: place), elements: place.elements)
             || DialogText.ownWords(around: element, in: place).map(SendingPlace.letsSomebodyIn) == true || UnreadParts.areWith(element, in: snapshot)
+    }
+
+    /// What is around a step that submits, shares or attaches. A dialog that shares always speaks of access, and that is what was asked for.
+    private static func reach(around element: ScreenElement?, on snapshot: AccessibilitySnapshot, focused: ScreenElement?, isSharing: Bool) -> ReachingPlace {
+        let place = DialogText.withoutTheDraft(in: focused, of: snapshot)
+        var reach = ReachingPlace(dialog: DialogText.around(element, in: place), elements: place.elements)
+        if isSharing ? UnreadParts.areWith(element, in: snapshot) : sendingMayDoMore(around: element, on: snapshot, focused: focused) { reach.doesMore = true }
+        return reach
     }
 
     /// `step` as one that only opens a reply, if on this screen the press can send nothing: no dialog is open, nothing is attached or
@@ -523,9 +541,12 @@ public struct SafetyStepGate: StepGate {
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot)
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
+        let mayReach = input.speaker == .person && !preferences.asks(before: .sendOrPublish)
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
-                                         maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker))
+                                         maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker)) { reasons in
+                mayReach && ConfirmationCategoryPolicy.dependsOnThePlace(step, reasons: reasons, requestText: input.userRequestText)
+            }
         }
         return SafetyContext(
             target: target,

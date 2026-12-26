@@ -18,6 +18,8 @@ public actor RequestLedger {
         case copy
         case paste
         case delete
+        /// A form, a share and an attachment are each their own, and leave the message to be sent.
+        case submit, share, attach
     }
 
     private var turnID: UUID?
@@ -36,6 +38,12 @@ public actor RequestLedger {
             self.turnID = turnID
             released = [:]
         }
+        if unasked.reasons.contains(.permanentDelete), ConfirmationCategoryPolicy.clearsWhatWasAsked(step, target: context.target, requestText: requestText) { return true }
+        if let kind = Self.reaching(unasked.reasons) {
+            guard released[kind] == nil else { return false }
+            released[kind] = 1
+            return true
+        }
         guard let category = ConfirmationCategoryPolicy.category(
             of: step, risk: unasked.risk, reasons: unasked.reasons, context: context, bundleIdentifier: nil),
             let kind = Self.kind(of: step.action, category: category, target: context.target),
@@ -45,6 +53,10 @@ public actor RequestLedger {
         guard released[kind, default: 0] < limit else { return false }
         released[kind, default: 0] += 1
         return true
+    }
+
+    private static func reaching(_ reasons: [SafetyReason]) -> Kind? {
+        reasons.contains(.submit) ? .submit : reasons.contains(.sharing) ? .share : reasons.contains(.upload) ? .attach : nil
     }
 
     private static func kind(of action: Action, category: ConfirmationCategory, target: TargetContext) -> Kind? {

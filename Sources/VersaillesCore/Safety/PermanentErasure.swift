@@ -90,6 +90,36 @@ enum PermanentErasure {
         return rest.isDisjoint(with: emptied) && !rest.isDisjoint(with: kept)
     }
 
+    /// The history or the data that clearing takes away for good, and which part of it.
+    struct ClearedForGood {
+        fileprivate var thing: String
+        /// Words that tell which one: "de hoje", "das conversas", "and cookies".
+        fileprivate var which: Set<String>
+        fileprivate var isAll: Bool
+        fileprivate var isOfBrowsing: Bool
+
+        /// Whether `self`, what the person said, asks for all that `button` clears.
+        func covers(_ button: ClearedForGood) -> Bool {
+            guard thing == button.thing, which == button.which else { return false }
+            // The whole history is what "o histórico" is, and "os dados de navegação" are not all the data.
+            return thing == "history" || (isAll || !button.isAll) && (!isOfBrowsing || button.isOfBrowsing)
+        }
+    }
+
+    /// `rest`: what is said after "limpar" or "clear".
+    static func clearedForGood(_ rest: ArraySlice<String>) -> ClearedForGood? {
+        let words = Set(rest), things = ["historico": "history", "history": "history", "dados": "data", "data": "data"]
+        let isPortuguese = !words.isDisjoint(with: ["o", "a", "da", "de", "uma", "essa", "esta"])
+        // In Portuguese "data" is a date.
+        let named = rest.filter { things[$0] != nil && !($0 == "data" && isPortuguese) }
+        guard named.count == 1, let thing = named.first.flatMap({ things[$0] }), emptied.isDisjoint(with: words) else { return nil }
+        let isAll = !words.isDisjoint(with: ["todo", "toda", "todos", "todas", "all", "entire", "whole"])
+        return ClearedForGood(
+            thing: thing, which: words.subtracting(named).subtracting(determiners).subtracting(prepositions).subtracting(browsing), isAll: isAll,
+            isOfBrowsing: !words.isDisjoint(with: browsing))
+    }
+    private static let browsing: Set<String> = ["navegacao", "navegador", "browsing", "browser"]
+
     /// The noun before any preposition: the first in Portuguese, the last in English.
     private static func thing(cleared rest: ArraySlice<String>, verb: String) -> String? {
         let object = rest.filter { !determiners.contains($0) || prepositions.contains($0) }.prefix { !prepositions.contains($0) }

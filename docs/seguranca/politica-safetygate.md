@@ -133,7 +133,7 @@ O resultado da avaliação é imutável para aquele passo. Se o contexto muda �
 | mover arquivo único para a lixeira | `medium` | reversível pela lixeira; múltiplos arquivos ou pastas inteiras sobem para `high` |
 | “Eliminar”, “Limpar tudo”, “Limpar conversa”, “Clear all” | `medium` | contam como apagar; “limpa a foto” não autoriza “Excluir foto”; “Limpar busca”, “Limpar filtros”, “Limpar formatação” e “Formatar texto” só arrumam e ficam em `low` |
 | “Move to Bin”, “Bin”, “Bin 3 items”, “Bin selected”, “Bin message”, “Throw away”, “Clear site data”, “Limpar cookies”, “Drop table”, “Drop users table”, “Empty cart”, “Desinstalar”, “Uninstall” | `medium` | contam como apagar, pelo verbo e pelo que se perde; “Move to folder”, “Bin calendar”, “Drop shadow”, “Drop table here to import”, “Empty document”, “Clear form data”, “Limpar data” e “Limpar cache” ficam em `low` |
-| “Wipe”, “Purge”, “Shred”, “Destroy”, “Limpar lixeira”, “Limpar o histórico”, “Limpar todos os dados” | `high` | exclusão permanente: pergunta sempre, mesmo pedida |
+| “Wipe”, “Purge”, “Shred”, “Destroy”, “Limpar lixeira”, “Limpar o histórico”, “Limpar todos os dados” | `high` | exclusão permanente. “Limpa o histórico” e “limpa todos os dados” seguem “Apagar para sempre” (6.13); o resto pergunta sempre, mesmo pedido |
 | apagar permanentemente, esvaziar lixeira, sobrescrever arquivo, remover conta | `high` | irreversível ou de recuperação incerta |
 | apagar disco, volume, diretório de sistema ou conjunto massivo/indiscriminado | `blocked` | destruição catastrófica fora do espaço do agente |
 | baixar arquivo | `medium` | baixar não é executar; arquivo pode substituir dados ou ocupar espaço |
@@ -417,6 +417,27 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 - **Disco:** no Gerenciamento de Disco e na janela “Formatar”, o que apaga é `permanentDelete`, também com `Enter`.
 - **A barra de endereço do Explorador e a janela Executar** rodam o que está escrito nelas e seguem a regra do Terminal. Ir para uma pasta deste computador não pergunta.
 - **Comandos que nunca rodam**, além dos da seção 5: os que baixam e executam (`iwr … | iex`, `mshta https:…`), o PowerShell codificado, `format`, `diskpart`, apagar a raiz de um disco, desligar o antivírus, o firewall ou o Controle de Conta, e copiar as senhas guardadas.
+
+### 6.13 Formulário, compartilhar, anexar e limpar o histórico (26/12/2026)
+
+Decisão de produto: estes passos perguntavam sempre, sem nenhuma linha dos Ajustes que os governasse. Com a linha ligada, continuam perguntando. Desligada, rodam sem pergunta só quando a pessoa pediu aquilo com as palavras dela.
+
+| Pedido | Razão do passo | Linha |
+|---|---|---|
+| “envia o formulário”, “se inscreve na newsletter”, “clica em cadastrar” | `submit`; também `send`, quando o botão do formulário é “Enviar” | “Enviar ou publicar” |
+| “compartilha esse arquivo com a Ana” | `sharing` | “Enviar ou publicar” |
+| “anexa essa foto” | `upload` | “Enviar ou publicar” |
+| “limpa o histórico”, “limpa todos os dados” | `permanentDelete` | “Apagar para sempre” |
+
+- **Um pedido não vale por outro.** “Compartilha com a Ana” não envia mensagem, “abre o Drive” não compartilha e “limpa o histórico” não esvazia a Lixeira. Negar, adiar, pôr uma condição ou voltar atrás tira o pedido, como em qualquer envio.
+- **“Clica em compartilhar”** não diz o quê nem com quem, e aquele botão pode dar acesso a alguém: pergunta como antes.
+- **O botão tem de dizer só aquilo.** “Confirmar”, “Cadastrar cartão”, “Compartilhar tela”, “Convidar” e “Tornar administrador” perguntam como antes. Para limpar, o que o botão limpa tem de ser o que foi dito: “limpa o histórico” não aperta “Limpar todos os dados”.
+- **O lugar** (`ReachingPlace`) é lido antes. Pergunta: campo de senha, cartão, documento, saúde ou renda; cobrança, termos ou papel de administrador à vista; pagamento, banco, login, permissão, Ajustes, Terminal e gerenciador de senhas; parte da tela que não foi lida.
+- **Para qualquer pessoa.** Se o botão, o diálogo ou a escolha à vista diz “qualquer pessoa com o link” ou “público”, pergunta, a não ser que o pedido diga isso.
+- **Quem falou.** Só vale para `person` (6.6). Sem o atalho pergunta, também com o ajuste de 6.6 desligado.
+- **Uma vez por pedido** para formulário, compartilhar e anexar. Limpar o mesmo histórico de novo, no menu e depois na janela que ele abre, não leva nada a mais e não conta.
+- Passo que veio de texto da tela, sinal de instrução e bloqueio não mudam.
+- **Vários itens para a Lixeira** seguem a regra de um item só (“apagar com volta”). Sem volta, são de “Apagar para sempre”.
 
 ## 7. Regras de contaminação (taint)
 

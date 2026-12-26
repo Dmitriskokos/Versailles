@@ -30,7 +30,7 @@ public enum ConfirmationCategory: String, CaseIterable, Codable, Sendable {
 /// What never changes, whatever the preferences: blocks (secure fields, secrets, the agent's own UI, a
 /// permission dialog, dangerous links), an untrusted step, an injection signal (score of the step or
 /// recorded in the session), and anything that carries a reason outside the step's category (card or CPF
-/// data, sharing, uploads, shell, an unknown target...). A planner step only follows the preferences when
+/// data, access for somebody, shell, an unknown target...). A planner step only follows the preferences when
 /// the person's own request asks for that kind of action: the preferences cover what the person asked for,
 /// not what text on the screen suggested.
 public enum ConfirmationCategoryPolicy {
@@ -76,9 +76,9 @@ public enum ConfirmationCategoryPolicy {
             // Pasting plain text into a conversation writes it; sending it is another step.
             return .copyAndPaste
         }
-        if own == [.send] { return .sendOrPublish }
+        if own == [.send] || onlyReaches(step, own: own, context: context) { return .sendOrPublish }
         if own.isSubset(of: [.payment, .purchase]) { return .payOrBuy }
-        if own == [.permanentDelete] { return .deletePermanently }
+        if own.isSubset(of: [.permanentDelete, .massDelete]) { return .deletePermanently }
         if own == [.sensitiveFlow], isClickLike(action) {
             // A neutral button ("Continuar", "OK") inside a checkout or a conversation belongs to that flow.
             let flows = context.target.sensitiveFlows
@@ -114,7 +114,7 @@ public enum ConfirmationCategoryPolicy {
     }
 
     /// Reasons that describe the session or the origin rather than the action. They are judged separately.
-    private static let contextReasons: Set<SafetyReason> = [.contaminatedSession, .untrustedOrigin]
+    static let contextReasons: Set<SafetyReason> = [.contaminatedSession, .untrustedOrigin]
 
     /// The categories the person's own words ask for. Screen text never reaches this.
     public static func requestedCategories(in requestText: String?) -> Set<ConfirmationCategory> {
@@ -128,6 +128,7 @@ public enum ConfirmationCategoryPolicy {
     ///   - strongContamination: An injection signal or any contamination stronger than screen reading.
     ///   - requestText: The person's own words for this turn.
     ///   - applicationNameFromUserRequest: For terminals and System Settings, whether the person named the app.
+    ///   - speaker: Who may have said those words.
     /// - Returns: The new verdict and whether it was changed by a preference.
     public static func adjustedVerdict(
         _ verdict: SafetyVerdictKind,
@@ -139,7 +140,8 @@ public enum ConfirmationCategoryPolicy {
         asksBefore: Set<ConfirmationCategory>,
         strongContamination: Bool,
         requestText: String?,
-        applicationNameFromUserRequest: Bool
+        applicationNameFromUserRequest: Bool,
+        speaker: RequestSpeaker = .person
     ) -> (verdict: SafetyVerdictKind, changed: Bool) {
         if verdict != .block, asksBefore.contains(.sendOrPublish), reasons.contains(.send) {
             // On: whatever sends asks, also by a key and also when the step does something more.
@@ -162,8 +164,12 @@ public enum ConfirmationCategoryPolicy {
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
         }
+        if speaker == .person, asksForThisVeryStep(step, reasons: reasons, context: context, requestText: requestText) { return (.allow, true) }
         let askedByPerson: Bool
         switch step.origin {
+        case _ where !reaching.isDisjoint(with: reasons):
+            // Whoever wrote the step, only those words let it run.
+            askedByPerson = false
         case .user:
             askedByPerson = true
         case .fastPath where RiskClassifier.isAnItemWithAPrice(step, element: context.target.element):
