@@ -24,36 +24,23 @@ public struct RequestAtAPause: Sendable {
         self.locale = locale
     }
 
-    /// Whether `request` may run at the pause: one clause that is whole, whose way back is kept before it runs (`WaysBack`). It is taken
-    /// if the person goes on with anything but another request (``rest(of:in:opened:whileSaid:)``). `isCalled`: said with the name. Without
-    /// it, what is heard may be a talk, and only what always ran there does.
-    public func mayRun(_ request: String, isCalled: Bool = true) -> Bool {
-        if isCalled, isWholeOrder(request) { return true }
-        // Where a window was, or how far a page was from its end, is not kept.
-        guard let ran = runsAtAPause(request, opensSystemTools: isCalled), SpokenWindow.prefix(of: SpokenImperatives.canonical(request), using: fastPath).isEmpty else { return false }
-        switch ran.clause {
-        // "Os ajustes" may be the ones of any application.
-        case .open: return !RiskClassifier.changesTheSystem(ran.application?.bundleID) || LiveSpeechTokens(request).words.contains { ["sistema", "system"].contains($0) }
-        case .scroll: if case .scroll? = reading(request)?.actions.first { return true } else { return false }
-        case .screen: return LiveSpeechTokens(request).words.count == 1 || reading(request)?.intent == .media(.pause)
-        default: return false
-        }
-    }
+    /// Whether `request` may run at the pause: one clause that no other name or number goes on from, which only moves the screen, pauses
+    /// what plays, or opens an app, which goes again if they then say "não, o Safari" (``OpeningTakenBack``).
+    public func mayRun(_ request: String) -> Bool { opensOrMoves(request, opensSystemTools: false) }
 
-    private func mayRunWhileSaid(_ request: String) -> Bool { runsAtAPause(request, opensSystemTools: false) != nil }
+    /// The same, and with the name also what only it lets run (``isWholeOrder(_:)``). Without the name, what is heard may be a talk.
+    public func mayRun(_ request: String, isCalled: Bool) -> Bool { mayRun(request) || isCalled && isWholeOrder(request) }
 
-    func isAPause(_ word: String) -> Bool { runsAtAPause(word, opensSystemTools: false)?.clause == .screen }
-
-    private func runsAtAPause(_ request: String, opensSystemTools: Bool) -> LiveSpeechRequest? {
+    func opensOrMoves(_ request: String, opensSystemTools: Bool) -> Bool {
         var live = coordinator()
         live.opensSystemTools = opensSystemTools
         let requests = live.atThePause(transcript(request))
         guard requests.count == 1, live.hasReadEverything, case .immediate = requests[0].kind,
-              !SpokenSentence.stopsInTheMiddle(request) else { return nil }
+              !SpokenSentence.stopsInTheMiddle(request) else { return false }
         switch requests[0].clause {
-        case .scroll, .screen, .navigation: return requests[0]
-        case .open: return requests[0].application != nil ? requests[0] : nil
-        case .newNote, .newWindow, .newTab, .newItem, .search, .other: return nil
+        case .scroll, .screen, .navigation: return true
+        case .open: return requests[0].application != nil
+        case .newNote, .newWindow, .newTab, .newItem, .search, .other: return false
         }
     }
 
@@ -87,7 +74,7 @@ public struct RequestAtAPause: Sendable {
         var ready: [String] = []
         for request in requests {
             // Read alone, as ``rest(of:in:)`` will: one that is not whole there would be asked again.
-            guard case let .immediate(order) = request.kind, mayRunWhileSaid(order.text) else { break }
+            guard case let .immediate(order) = request.kind, mayRun(order.text) else { break }
             ready.append(order.text)
         }
         guard ready.count > done.count, ready.starts(with: done) else { return nil }
@@ -97,7 +84,7 @@ public struct RequestAtAPause: Sendable {
     /// Whether `text` goes on with what `order` opened: its site instead, or only the place of its window.
     public func goesOn(_ text: String, with order: String) -> Bool {
         isSiteCorrection(text, after: order) || OpeningTakenBack.application(in: order, locale, fastPath).map { app in
-            [true, false].contains { text == SpokenWindow.order(placing: app, onTheLeft: $0, isEnglish: locale.hasPrefix("en")) }
+            WindowPlace.allCases.contains { text == SpokenWindow.order(placing: app, at: $0, isEnglish: locale.hasPrefix("en")) }
         } == true
     }
 
@@ -117,43 +104,40 @@ public struct RequestAtAPause: Sendable {
     }
 
     /// What is left of `sentence`, read again from its first word, once `done` ran at a pause of it. `opened`: the app it asked for
-    /// did come to the front. `whileSaid`: `done` are orders that ran one by one as the next one began. `isAsked`: whether words said
-    /// without the name are for the assistant. When neither the rest nor the whole is, all of it was a talk.
-    public func rest(of done: String, in sentence: String, opened: Bool = true, whileSaid: Bool = false, isAsked: (String) -> Bool = { _ in true }) -> Rest {
+    /// did come to the front.
+    public func rest(of done: String, in sentence: String, opened: Bool = true) -> Rest {
         // The recognizer ends with a full stop whatever it hears before a pause.
         let done = done.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:!?…")))
+        if !mayRun(done), isWholeOrder(done) { return rest(after: done, in: sentence, opened: opened) }
         let known = LiveSpeechTokens(done).words, said = LiveSpeechTokens(sentence).words
         // "… por favor": bringing the app again would do no harm, and nothing either.
-        if said.starts(with: known), said.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) {
-            // "… um pouco" is one step of the sound, and two ran.
-            if !whileSaid, let whole = reading(sentence), let ran = reading(done), whole != ran { return .instead(sentence) }
-            return .nothing
-        }
+        if said.starts(with: known), said.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) { return .nothing }
         // A cough, and less of it was written this time.
         if known.starts(with: said) { return .nothing }
         // An application opened and then placed: what ran is not what was said, word by word.
         if opened, var live = coordinator(after: done.components(separatedBy: ", "), in: sentence), live.hasOpenedBeforeThePlace {
-            return rest(from: live.ingest(transcript(sentence, isFinal: true)), of: sentence)
+            return end(of: sentence, for: &live)
         }
         var live = coordinator()
         let ran = live.atThePause(transcript(done))
         // What was to be written in that app must not land in another.
-        if !opened, opensAPlace(done) || ran.first?.clause == .open { return .request(sentence, continues: false) }
+        if !opened, ran.first?.clause == .open { return .request(sentence, continues: false) }
         // From the opening on: who takes it back also says what for.
         if let taken = openingTakenBack(from: sentence, ran: ran) { return .request(taken, continues: false) }
-        guard whileSaid else {
-            let next = anotherRequest(after: done, in: sentence)
-            if case let .request(text, _) = next, isAsked(text) { return next }
-            return isAsked(sentence) ? next : .instead(sentence)
-        }
-        return rest(from: live.ingest(transcript(sentence, isFinal: true)), of: sentence)
+        return end(of: sentence, for: &live)
     }
 
-    private func rest(from final: [LiveSpeechRequest], of sentence: String) -> Rest {
-        switch final.last?.kind {
-        case let .finalTurn(rest)?: .request(rest.text, continues: rest.continuesLastAction)
+    private func end(of sentence: String, for live: inout LiveSpeechCoordinator) -> Rest {
+        let final = live.ingest(transcript(sentence, isFinal: true))
+        // The side of a window that came with the last words. Whoever called hears them once, so what follows it goes in the same request.
+        let left = orders(final).joined(separator: locale.hasPrefix("en") ? " and " : " e ")
+        return switch final.last?.kind {
+        // From an opening on, it says again where the window goes.
+        case let .finalTurn(rest)? where left.isEmpty || final.last?.skippedClauses != live.actedCount: .request(rest.text, continues: rest.continuesLastAction)
+        case let .finalTurn(rest)?: .request(left + (LiveSpeechTokens(rest.text).words.first.map(LiveSpeechSegmenter.connectors.contains) == true ? " " : ", ") + rest.text, continues: false)
         // Read as something else now: it is asked whole, as if nothing had run.
         case .corrected?: .request(sentence, continues: false)
+        case .immediate? where !left.isEmpty, .finalHandled? where !left.isEmpty: .request(left, continues: false)
         // A stop comes with the turn of what was said after it, and has nothing left to stop.
         case .immediate?, .clauseTurn?, .deferred?, .finalHandled?, .stop?, nil: .nothing
         }

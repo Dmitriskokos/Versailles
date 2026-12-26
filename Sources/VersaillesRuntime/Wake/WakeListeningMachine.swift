@@ -619,7 +619,7 @@ public struct WakeListeningMachine: Sendable {
               recognition.heldSince == nil, !recognition.wasRise, recognition.pausesRead < 3 else { return false }
         let elapsed = clock.now - recognition.startedAt
         // The name alone is shorter, and most people pause after it.
-        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= timings.pauseReach
+        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= (recognition.inFollowUp ? timings.lookBack - .seconds(1) : timings.pauseReach)
     }
 
     /// It was a pause: the sentence is read again from its first word, with what comes now.

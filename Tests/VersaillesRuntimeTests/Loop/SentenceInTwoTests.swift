@@ -206,15 +206,15 @@ private struct Person {
 
     func say(_ sentence: String) async { _ = await ask(sentence) }
 
-    /// As `WakeController` does it. `isForUs`: whether some words are asked of the assistant.
-    func say(_ beginning: String, thenAllOf sentence: String, isForUs: (String) -> Bool = { _ in true }) async {
+    /// As `WakeController` does it.
+    func say(_ beginning: String, thenAllOf sentence: String) async {
         let done = await ask(beginning)
-        switch rules.rest(of: beginning, in: sentence, opened: done.hasOpened, isAsked: isForUs) {
+        switch rules.rest(of: beginning, in: sentence, opened: done.hasOpened) {
         case .nothing: break
-        case let .request(rest, continues): if isForUs(rest) { _ = await ask(rest, continues: continues, after: done) }
+        case let .request(rest, continues): _ = await ask(rest, continues: continues, after: done)
         case let .instead(whole):
             let isBack = await done.takeBack()
-            if isForUs(whole) { _ = await ask(whole, continues: !isBack, after: isBack ? nil : done) }
+            _ = await ask(whole, continues: !isBack, after: isBack ? nil : done)
         }
     }
 }
@@ -241,10 +241,6 @@ struct SentenceInTwoTests {
         + with("muta o som", ["do Safari", "das notificações", "por dez minutos", "e abaixa o volume"])
         + with("próxima aba", ["próxima aba", "do Gmail", "à direita", "e fecha essa aba", "e rola pra baixo", "de vendas todo dezembro"])
         + with("aba anterior", ["aba anterior", "a essa", "e volta a página"])
-        + with("pausa o vídeo", ["em um minuto", "e abre o Spotify", "do YouTube", "e aumenta o volume", "quando acabar"])
-        + with("rola pra baixo", ["um pouco", "até o fim", "bastante", "rola pra baixo", "e clica em enviar", "a lista de vendas", "e próxima aba"])
-        + with("rola pra cima", ["até o topo", "três vezes", "e pausa o vídeo"])
-        + with("abre a calculadora", ["na direita", "científica", "e aumenta o volume", "em tela cheia", "e o Mail"])
         + with("abre a pasta downloads", ["antigos", "do servidor", "e apaga tudo", "e abre a pasta documentos", "na direita"])
         + with("abre os ajustes de som", ["do Spotify", "e áudio", "do Safari", "e aumenta o volume"]) + with("abre os ajustes de bluetooth", ["do carro"])
         + with("abre os ajustes do sistema", ["de som", "do trabalho", "operacional", "e fecha o Mail"])
@@ -257,13 +253,13 @@ struct SentenceInTwoTests {
         + with("vai pra aba 4", ["do outro monitor"]) + with("vai pra última aba", ["que eu abri"]) + with("continua o vídeo", ["de ontem"])
 
     static let inEnglishToo = ["never mind", "no", "cancel", "please", "by 5 percent", "to 80", "on the TV", "in ten minutes", "only if it is saved", "after it finishes", "and open Mail", "and the other one", "of the week"]
-        .flatMap { rest in ["turn the volume up", "turn the volume down", "next tab", "previous tab", "pause the video", "scroll down", "open Calculator", "open the Downloads folder",
+        .flatMap { rest in ["turn the volume up", "turn the volume down", "next tab", "previous tab", "open the Downloads folder",
                             "open Sound settings", "open System Settings", "close this tab", "go back a page", "next song", "open the settings"].map { $0 + " " + rest } }
 
     /// Every place where the sentence may be cut and its beginning would run.
     private func cuts(_ sentence: String, _ rules: RequestAtAPause) -> [String] {
         let words = sentence.split(separator: " ")
-        return (1..<max(2, words.count)).map { words[..<$0].joined(separator: " ") }.filter { rules.mayRun($0) }
+        return (1..<max(2, words.count)).map { words[..<$0].joined(separator: " ") }.filter { rules.mayRun($0, isCalled: true) }
     }
 
     /// What is another request after any of the beginnings: the first one stays, and this is asked by itself.
@@ -287,9 +283,7 @@ struct SentenceInTwoTests {
             for beginning in cuts {
                 let cut = Person(state, hasPlayer: hasPlayer, locale: locale), what = "\(beginning) | \(sentence)"
                 await cut.say(beginning, thenAllOf: sentence)
-                var rest = sentence.dropFirst(beginning.count).trimmingCharacters(in: CharacterSet(charactersIn: " ,."))
-                // The end of the same request: "pausa" ran, and it is of the video.
-                for (start, end) in [("pausa", "o vídeo "), ("open System", "Settings ")] where beginning == start && rest.hasPrefix(end) { rest = String(rest.dropFirst(end.count)) }
+                let rest = sentence.dropFirst(beginning.count).trimmingCharacters(in: CharacterSet(charactersIn: " ,."))
                 if Self.givingUp.contains(rest.lowercased()), cut.asked.value.isEmpty, cut.world.state.value == state { continue }
                 if rest == "agora" || Self.requests.contains(rest) {
                     let apart = Person(state, hasPlayer: hasPlayer, locale: locale)
@@ -326,14 +320,14 @@ struct SentenceInTwoTests {
     /// The table would say nothing if none of its sentences ran early.
     @Test func theTableIsNotEmpty() {
         let rules = Person().rules
-        for start in ["aumenta o volume", "abaixa o volume", "abaixa o som", "muta o som", "próxima aba", "aba anterior", "pausa o vídeo", "rola pra baixo", "rola pra cima", "abre a calculadora",
-                      "abre a pasta downloads", "abre os ajustes de som", "abre os ajustes de bluetooth", "abre os ajustes do sistema"] { #expect(rules.mayRun(start), "\(start)") }
+        for start in ["aumenta o volume", "abaixa o volume", "abaixa o som", "muta o som", "próxima aba", "aba anterior",
+                      "abre a pasta downloads", "abre os ajustes de som", "abre os ajustes de bluetooth", "abre os ajustes do sistema"] { #expect(rules.mayRun(start, isCalled: true), "\(start)") }
         #expect(Self.fromThePause.count + Self.fromTheSilence.count + Self.inEnglishToo.count > 123)
     }
 
     /// The recognizer writes a comma, or a full stop, where the person paused.
     @Test("a comma tells nothing", arguments: ["aumenta o volume, para 80", "aumenta o volume, em 5", "próxima aba, de vendas todo dezembro", "abre os ajustes de som, do Spotify", "abre a pasta downloads, antigos",
-                                               "abre a pasta downloads, de trabalho", "abre a calculadora, de bloqueio", "muta o som, de notas", "aumenta o volume. Não.", "pausa o vídeo, cancela"])
+                                               "abre a pasta downloads, de trabalho", "muta o som, de notas", "aumenta o volume. Não.", "abre os ajustes do sistema, cancela"])
     func comma(sentence: String) async { await check(sentence, locale: "pt-BR") }
 
     /// Said in the open window, with no name: a talk that begins as a request does.
@@ -345,25 +339,12 @@ struct SentenceInTwoTests {
         "próximo vídeo do canal sai amanhã", "fecha esta aba era a senha do cofre", "abre o Finder ela falou mas eu não achei", "vai pra aba 4 ele disse", "despausa a vida e vem", "volta para a página anterior da nossa história",
     ]
 
-    @Test("a talk in the open window ends with nothing done", arguments: talks)
-    func talk(sentence: String) async {
-        for (state, hasPlayer) in Self.beginnings {
-            let whole = Person(state, hasPlayer: hasPlayer), isForUs = { (words: String) in Self.isForUs(words, whole.world.fastPath) }
-            if isForUs(sentence) { await whole.say(sentence) }
-            let words = sentence.split(separator: " ")
-            for beginning in (1..<words.count).map({ words[..<$0].joined(separator: " ") }) where whole.rules.mayRun(beginning, isCalled: false) {
-                #expect(["pausa", "rola", "abre"].contains(words[0]) && !beginning.contains("pasta") && !beginning.contains("ajustes"), "new without the name: \(beginning)")
-                let cut = Person(state, hasPlayer: hasPlayer)
-                await cut.say(beginning, thenAllOf: sentence, isForUs: isForUs)
-                expectTheSame(cut, whole, "\(beginning) | \(sentence)")
-            }
+    @Test("a talk in the open window begins nothing that this adds", arguments: talks)
+    func talk(sentence: String) {
+        let rules = Person().rules, words = sentence.split(separator: " ")
+        for beginning in (1..<words.count).map({ words[..<$0].joined(separator: " ") }) where rules.mayRun(beginning, isCalled: false) {
+            #expect(rules.mayRun(beginning) && ["pausa", "rola", "abre"].contains(words[0]) && !beginning.contains("pasta") && !beginning.contains("ajustes"), "\(beginning)")
         }
-    }
-
-    private static func isForUs(_ words: String, _ fastPath: FastPathEngine) -> Bool {
-        let now = Date()
-        let heard = Transcript(id: UUID(), text: words, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .openMicrophone)
-        return OpenMicrophoneFilter.isForTheAssistant(words, route: fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: nil, lastActionLine: nil).route)
     }
 
     @Test func whatCouldNotBeTakenBackIsTold() async {

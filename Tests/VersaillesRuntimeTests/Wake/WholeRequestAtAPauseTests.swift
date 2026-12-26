@@ -544,7 +544,7 @@ struct PausesInARoomTests {
         await room.listener.shutdown()
     }
 
-    @Test("a whole request runs about a quarter of a second after its last word", arguments: ["abre o Notas", "pausa o vídeo", "rola pra baixo", "rola pra cima"],
+    @Test("a whole request runs about a quarter of a second after its last word", arguments: ["abre o Notas", "pausa o vídeo", "rola pra baixo", "vai pro topo"],
           [Float(0.0005), 0.002, 0.0126])
     func soon(request: String, noise: Float) async throws {
         let voice = max(0.12, noise * 6)

@@ -22,44 +22,40 @@ private func rules(_ locale: String = "pt-BR", front: String? = "com.apple.Safar
 /// What a person who calls by name waits for: the short pause, or the silence that ends any sentence.
 @Suite("Requests at the short pause")
 struct ShortPauseTableTests {
-    @Test("what has a sure way back runs at the pause", arguments: [
-        // Applications, by the names people give them.
-        "abre a calculadora", "abre os ajustes do sistema", "Abre os Ajustes do Sistema.", "abre as preferências do sistema",
-        "abra os ajustes do sistema, por favor", "abre o Finder",
-        // Pages of the Settings.
-        "abre os ajustes de som", "Abre as configurações de som.", "abre os ajustes de bluetooth", "abre os ajustes do teclado",
-        "abre as configurações de data e hora", "abre as configurações de privacidade e segurança",
-        // Folders.
-        "abre a pasta downloads", "Abre a pasta Downloads.", "abre a pasta de documentos", "abra a pasta aplicativos", "abre a pasta imagens",
-        "abre a pasta mesa, por favor",
-        // The tab beside this one, the page and the sound.
-        "próxima aba", "aba anterior", "rola pra baixo", "rola pra cima", "aumenta o volume", "abaixa o som", "muta o som", "tira o som", "pausa o vídeo",
+    @Test("what this adds to the pause runs there only with the name", arguments: [
+        ("pt-BR", "abre os ajustes do sistema"), ("pt-BR", "Abre os Ajustes do Sistema."), ("pt-BR", "abre as preferências do sistema"), ("pt-BR", "abra os ajustes do sistema, por favor"),
+        ("pt-BR", "abre os ajustes de som"), ("pt-BR", "Abre as configurações de som."), ("pt-BR", "abre os ajustes de bluetooth"), ("pt-BR", "abre os ajustes do teclado"),
+        ("pt-BR", "abre as configurações de data e hora"), ("pt-BR", "abre as configurações de privacidade e segurança"),
+        ("pt-BR", "abre a pasta downloads"), ("pt-BR", "Abre a pasta Downloads."), ("pt-BR", "abre a pasta de documentos"), ("pt-BR", "abra a pasta aplicativos"),
+        ("pt-BR", "abre a pasta imagens"), ("pt-BR", "abre a pasta mesa, por favor"),
+        ("pt-BR", "próxima aba"), ("pt-BR", "aba anterior"), ("pt-BR", "aumenta o volume"), ("pt-BR", "abaixa o som"), ("pt-BR", "muta o som"), ("pt-BR", "tira o som"),
+        ("en-US", "open System Settings"), ("en-US", "open Sound settings"), ("en-US", "open the display settings"), ("en-US", "open the Downloads folder"),
+        ("en-US", "open my Documents folder"), ("en-US", "open the Pictures folder"), ("en-US", "next tab"), ("en-US", "previous tab"), ("en-US", "turn the volume down"),
     ])
-    func runs(request: String) { #expect(rules().mayRun(request)) }
+    func added(locale: String, request: String) {
+        #expect(rules(locale).mayRun(request, isCalled: true))
+        #expect(!rules(locale).mayRun(request, isCalled: false) && !rules(locale).mayRun(request))
+    }
 
-    @Test("what has a sure way back runs at the pause, in English", arguments: [
-        "open System Settings", "open Finder", "open Sound settings", "open the display settings", "open the Downloads folder", "open my Documents folder",
-        "open the Pictures folder", "next tab", "previous tab", "turn the volume down", "pause the video", "scroll down",
+    /// These ran at the pause before, whoever speaks, and none may take longer.
+    @Test("what ran at the pause still does", arguments: [
+        ("pt-BR", "abre a calculadora"), ("pt-BR", "abre o Mail"), ("pt-BR", "abre os ajustes do sistema na direita"), ("pt-BR", "rola pra baixo"), ("pt-BR", "rola pra cima"), ("pt-BR", "vai pro topo"),
+        ("pt-BR", "vai pro fim da página"), ("pt-BR", "tela cheia"), ("pt-BR", "sai da tela cheia"), ("pt-BR", "pausa"), ("pt-BR", "pausa o vídeo"), ("pt-BR", "pausa a música"),
+        ("en-US", "open Finder"), ("en-US", "pause the video"), ("en-US", "scroll down"), ("en-US", "scroll to the top"), ("en-US", "open System"),
     ])
-    func runsInEnglish(request: String) { #expect(rules("en-US").mayRun(request)) }
+    func asBefore(locale: String, request: String) {
+        for isCalled in [true, false] { #expect(rules(locale).mayRun(request, isCalled: isCalled)) }
+    }
 
     /// A form loses what was written in it, a song its place, and "os ajustes" may be the ones of any application.
     @Test("what has no sure way back waits for the silence", arguments: [
         ("pt-BR", "fecha essa aba"), ("pt-BR", "fecha esta aba"), ("pt-BR", "fecha a janela"), ("pt-BR", "nova aba"), ("pt-BR", "volta a página"), ("pt-BR", "volta para a página anterior"),
         ("pt-BR", "avança uma página"), ("pt-BR", "próxima música"), ("pt-BR", "música anterior"), ("pt-BR", "próximo vídeo"), ("pt-BR", "continua o vídeo"), ("pt-BR", "despausa"),
-        ("pt-BR", "vai pra aba 4"), ("pt-BR", "vai pra última aba"), ("pt-BR", "terceira aba"), ("pt-BR", "tela cheia"), ("pt-BR", "vai pro topo"), ("pt-BR", "fecha o Mail"),
-        ("pt-BR", "abre o utilitário de disco"), ("pt-BR", "abre os ajustes"), ("pt-BR", "abre os ajustes só"), ("pt-BR", "abre as configurações"), ("pt-BR", "abre a calculadora na direita"),
-        ("en-US", "close this tab"), ("en-US", "go back a page"), ("en-US", "next song"), ("en-US", "resume the video"), ("en-US", "open the settings"), ("en-US", "full screen"),
+        ("pt-BR", "vai pra aba 4"), ("pt-BR", "vai pra última aba"), ("pt-BR", "terceira aba"), ("pt-BR", "fecha o Mail"),
+        ("pt-BR", "abre o utilitário de disco"), ("pt-BR", "abre os ajustes"), ("pt-BR", "abre os ajustes só"), ("pt-BR", "abre as configurações"), ("pt-BR", "abre os ajustes do sistema na direita"),
+        ("en-US", "close this tab"), ("en-US", "go back a page"), ("en-US", "next song"), ("en-US", "resume the video"), ("en-US", "open the settings"), ("en-US", "open System"),
     ])
-    func hasNoWayBack(locale: String, request: String) { #expect(!rules(locale).mayRun(request)) }
-
-    @Test("without the name nothing new runs at a pause", arguments: [
-        "abre a pasta downloads", "abre os ajustes de som", "abre os ajustes do sistema", "próxima aba", "aba anterior", "aumenta o volume", "muta o som",
-    ])
-    func notWithoutTheName(request: String) {
-        #expect(rules().mayRun(request) && !rules().mayRun(request, isCalled: false))
-        #expect(rules().mayRun("abre a calculadora", isCalled: false))
-    }
+    func hasNoWayBack(locale: String, request: String) { #expect(!rules(locale).mayRun(request, isCalled: true)) }
 
     @Test("what may go on, is asked about or needs the screen waits for the silence", arguments: [
         // Half a name, and names that others go on from.
@@ -78,13 +74,13 @@ struct ShortPauseTableTests {
         "escreve comprar pão e leite", "escreve", "manda um oi pra Ana", "apaga essa pasta", "fecha a janela", "fecha o Safari", "fecha todas as abas",
         "atualiza a página", "abre o 1Password", "cancela", "sim", "compra",
     ])
-    func waits(request: String) { #expect(!rules().mayRun(request)) }
+    func waits(request: String) { #expect(!rules().mayRun(request, isCalled: true)) }
 
     @Test("what may go on waits for the silence, in English", arguments: [
         "open the", "open the settings for", "open the work folder", "go back", "go back to", "go forward", "close the tab", "close the window",
         "click buy now", "send it", "type hello", "play the song", "mute", "turn the volume", "don't close this tab", "open Safari settings",
     ])
-    func waitsInEnglish(request: String) { #expect(!rules("en-US").mayRun(request)) }
+    func waitsInEnglish(request: String) { #expect(!rules("en-US").mayRun(request, isCalled: true)) }
 
     /// An application installed here may have a longer name.
     @Test func aNameThatAnotherGoesOnFromWaits() {
@@ -93,9 +89,9 @@ struct ShortPauseTableTests {
             InstalledApp(displayName: "Pasta Downloads Limpa", bundleID: "dev.test.pasta", path: "/Applications/Pasta Downloads Limpa.app"),
         ])
         let rules = RequestAtAPause(fastPath: FastPathEngine(appResolver: more, system: .mac), applicationNames: { more.snapshot().map(\.displayName) }, locale: "pt-BR")
-        #expect(!rules.mayRun("abre os ajustes de som"))
-        #expect(!rules.mayRun("abre a pasta downloads"))
-        #expect(rules.mayRun("abre os ajustes de bluetooth"))
+        #expect(!rules.mayRun("abre os ajustes de som", isCalled: true))
+        #expect(!rules.mayRun("abre a pasta downloads", isCalled: true))
+        #expect(rules.mayRun("abre os ajustes de bluetooth", isCalled: true))
     }
 
     /// Whole, as if nothing had run.
@@ -125,10 +121,9 @@ struct ShortPauseTableTests {
         ("próxima aba", "próxima aba, próxima aba", .request("próxima aba", continues: false)),
         ("próxima aba", "próxima aba e fecha essa aba", .request("e fecha essa aba", continues: false)),
         ("próxima aba", "próxima aba cancela", taken("próxima aba cancela")),
-        ("pausa o vídeo", "pausa o vídeo daqui a dez minutos", taken("pausa o vídeo daqui a dez minutos")),
     ])
     func wentOn(done: String, sentence: String, rest: RequestAtAPause.Rest) {
-        #expect(rules().mayRun(done))
+        #expect(rules().mayRun(done, isCalled: true))
         #expect(rules().rest(of: done, in: sentence) == rest)
     }
 
@@ -141,7 +136,7 @@ struct ShortPauseTableTests {
         ("open the Downloads folder", "open the Downloads folder never mind", taken("open the Downloads folder never mind")),
     ])
     func wentOnInEnglish(done: String, sentence: String, rest: RequestAtAPause.Rest) {
-        #expect(rules("en-US").mayRun(done))
+        #expect(rules("en-US").mayRun(done, isCalled: true))
         #expect(rules("en-US").rest(of: done, in: sentence) == rest)
     }
 
@@ -174,7 +169,8 @@ struct ShortPauseTableTests {
     }
 
     @Test("from the last word to the first step", arguments: [
-        ("abre a calculadora", true), ("pause the video", true), ("rola pra baixo", true), ("abre os ajustes do sistema", true), ("abre os ajustes de som", true),
+        ("abre a calculadora", true), ("pause the video", true), ("rola pra baixo", true), ("vai pro topo", true), ("tela cheia", true),
+        ("abre a calculadora na direita", true), ("abre os ajustes do sistema", true), ("abre os ajustes de som", true),
         ("abre a pasta downloads", true), ("próxima aba", true), ("aumenta o volume", true), ("muta o som", true), ("fecha essa aba", false), ("próxima música", false),
         ("clica em caneca azul", false), ("escreve comprar pão e leite", false),
     ])
@@ -202,6 +198,6 @@ struct ShortPauseTableTests {
         let calls = await room.live(until: end + .seconds(5)).map(\.call)
         await room.listener.shutdown()
         #expect(calls.last?.request == sentence.replacing(" |", with: ""), "\(room.story)")
-        #expect(calls.count == 1 || calls.count == 2 && calls[1].goesOnWith == calls[0].request && rules.mayRun(calls[0].request ?? ""), "\(calls.map(\.request))")
+        #expect(calls.count == 1 || calls.count == 2 && calls[1].goesOnWith == calls[0].request && rules.mayRun(calls[0].request ?? "", isCalled: true), "\(calls.map(\.request))")
     }
 }

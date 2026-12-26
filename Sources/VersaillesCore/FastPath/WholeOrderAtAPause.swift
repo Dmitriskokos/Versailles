@@ -8,8 +8,10 @@ extension RequestAtAPause {
         var intent: ScreenIntent?
     }
 
-    /// Whether `request` is one of those, and nothing goes on from its words: no longer name, no number, no amount.
+    /// Whether `request` is one of those, and nothing goes on from its words: no longer name, no number, no amount. All of them have a sure way
+    /// back, kept before they run (`WaysBack`), since what is said next may still make them wrong.
     func isWholeOrder(_ request: String) -> Bool {
+        if opensTheSettings(request) { return true }
         guard !SpokenSentence.stopsInTheMiddle(request), let order = reading(request) else { return false }
         let words = TextNormalizer.words(TextNormalizer.normalize(request))
         return switch order.intent {
@@ -19,7 +21,13 @@ extension RequestAtAPause {
         }
     }
 
-    func opensAPlace(_ request: String) -> Bool { reading(request).map { opensAPlace($0.actions) } == true }
+    /// "Os ajustes" alone may be the ones of any application, and "open System" half a name.
+    private func opensTheSettings(_ request: String) -> Bool {
+        let words = LiveSpeechTokens(request).words
+        return words.count > 2 && words.contains { ["sistema", "system"].contains($0) } && opensOrMoves(request, opensSystemTools: true)
+            // Where its window was is not kept.
+            && SpokenWindow.prefix(of: SpokenImperatives.canonical(request), using: fastPath).isEmpty
+    }
 
     /// A page of the settings, or a folder this computer knows by name.
     private func opensAPlace(_ actions: [Action]) -> Bool {
@@ -54,15 +62,17 @@ extension RequestAtAPause {
         return Order(actions: decision.actions, intent: decision.intent)
     }
 
-    /// The request said after `done` in `sentence`. What follows may as well be a name, an amount, a condition or a denial, or tell that all of
-    /// it was a talk: anything that is not surely a request of its own takes back what ran. The recognizer writes a comma at a pause, so
-    /// a comma tells nothing.
-    func anotherRequest(after done: String, in sentence: String) -> Rest {
-        let known = LiveSpeechTokens(done).words
-        // "Pausa" alone reads as a stop, and with nothing to stop it pauses, as "pausa o vídeo" does.
-        let order = reading(done) ?? (known.count == 1 && isAPause(done) ? Order(actions: [], intent: .media(.pause)) : nil)
-        if let order, reading(sentence) == order { return .nothing }
+    /// The request said after `done`, one of those, in `sentence`. What follows may as well be a name, an amount, a condition or a denial:
+    /// anything that is not surely a request of its own takes back what ran. The recognizer writes a comma at a pause, so a comma tells nothing.
+    func rest(after done: String, in sentence: String, opened: Bool) -> Rest {
+        let known = LiveSpeechTokens(done).words, order = reading(done), whole = reading(sentence)
+        // A cough, and less of it was written this time.
+        if known.starts(with: LiveSpeechTokens(sentence).words) || order != nil && whole == order { return .nothing }
+        // What was to be done there must not land in another window.
+        if !opened, order.map(isAnOpening) != false { return .request(sentence, continues: false) }
         let said = LiveSpeechTokens(sentence), words = said.words
+        // "… um pouco" is one step of the sound, and two ran.
+        if whole == nil, words.starts(with: known), words.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) { return .nothing }
         // From the longest: "por favor" goes with what ran.
         for end in words.indices.dropFirst().reversed() where !LiveSpeechSegmenter.connectors.contains(words[end - 1]) {
             guard words[..<end].elementsEqual(known) || order != nil && reading(said.text(of: 0..<end)) == order else { continue }
@@ -72,15 +82,19 @@ extension RequestAtAPause {
         return .instead(sentence)
     }
 
+    private func isAnOpening(_ order: Order) -> Bool {
+        switch order.actions.first {
+        case .openApplication?, .openURL?: true
+        default: false
+        }
+    }
+
     /// `isJoined`: "e", "depois" or the like came before it.
     private func isARequest(_ text: String, isJoined: Bool) -> Bool {
         let hasVerb = LiveSpeechTokens(text).words.first.map(LiveSpeechSegmenter.actionVerbs.contains) == true
         if isJoined, hasVerb { return true }
         // "Documentos" alone opens the folder, and here it may be the end of a name.
         guard let order = reading(text) else { return false }
-        return switch order.actions.first {
-        case .openApplication?, .openURL?: hasVerb
-        default: true
-        }
+        return hasVerb || !isAnOpening(order)
     }
 }

@@ -1030,9 +1030,7 @@ public final class WakeController {
         }
         if let done = activation.goesOnWith, let said = activation.request {
             let rest: String, continues: Bool
-            switch environment.requestAtAPause?()?.rest(
-                of: done, in: said, opened: activation.hadOrdersWhileSaid || lastRequestOpened, whileSaid: activation.hadOrdersWhileSaid,
-                isAsked: { [isCalled = activation.phrase != nil] in isCalled || isForTheAssistant($0, false) || mayGoOn($0) }) {
+            switch environment.requestAtAPause?()?.rest(of: done, in: said, opened: activation.hadOrdersWhileSaid || lastRequestOpened) {
             case let .request(left, goesOn)?: (rest, continues) = (left, goesOn)
             case let .instead(whole)?:
                 let started = requestsStarted, isBack = await takeBackTheLastRequest()
