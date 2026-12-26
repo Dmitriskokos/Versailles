@@ -52,7 +52,9 @@ const Refraction = GObject.registerClass(class VersaillesRefraction extends Shel
             vec3 colour = vec3(0.0);
             for (int i = -2; i <= 2; i++) {
                 for (int j = -2; j <= 2; j++) {
-                    vec2 offset = vec2(float(i), float(j)) * 4.0 / size;
+                    // A slanted grid gives 25 distinct samples across a horizontal or vertical window edge.
+                    vec2 tap = vec2(float(i), float(j));
+                    vec2 offset = (tap * 4.0 + vec2(tap.y, -tap.x) * 0.8) / size;
                     colour += texture2D(cogl_sampler0, clamp(center + offset, 0.0, 1.0)).rgb;
                 }
             }
@@ -79,8 +81,8 @@ function windows() {
         for (const source of global.window_group.get_children()) {
             const layer = new Clutter.Clone({source});
             layer.add_constraint(new Clutter.BindConstraint({source, coordinate: Clutter.BindCoordinate.POSITION}));
-            for (const name of ['visible', 'opacity']) source.bind_property(name, layer, name, GObject.BindingFlags.SYNC_CREATE);
             group.add_child(layer);
+            for (const name of ['visible', 'opacity']) source.bind_property(name, layer, name, GObject.BindingFlags.SYNC_CREATE);
         }
     };
     global.window_group.connectObject('child-added', stack, 'child-removed', stack, group);
