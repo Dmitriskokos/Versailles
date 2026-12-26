@@ -3958,9 +3958,15 @@ public actor SessionCoordinator {
         // Looked at once the key is out, which may go to something else.
         let playerToStop = steps.count == 1 && steps[0].action == ScreenIntentResolver.mediaKey && PlayerControls.playOrPauseOfTheVideo(transcript) == .pause
             ? currentObservation.flatMap { PlayerControls.playerThatSaysNothing(in: $0.snapshot) } : nil
+        // A sum typed on the calculator is done when its result comes up on the display.
+        let results = steps.last?.rationale == CalculatorRequest.rationale
+            ? CalculatorRequest.read(transcript.text, locale: transcript.locale)?.results : nil
+        var displaysBefore = 0
         for (index, step) in steps.enumerated() {
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
             if wasDoneWhileSpeaking(step) { continue }
+            let isTheSum = results != nil && index == steps.count - 1
+            if isTheSum, let results, let screen = currentObservation?.snapshot { displaysBefore = SeenDone.displays(of: results, on: screen) }
             if [TabCommands.closeRationale, NamedClose.inFrontRationale].contains(step.rationale) {
                 let confirmed = step.rationale == NamedClose.inFrontRationale
                     ? await confirmsPageStillInFront(generation: generation)
@@ -4013,7 +4019,7 @@ public actor SessionCoordinator {
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return nil
             }
-            let afterwards = playsFromThere ? .reobserve : playerToStop != nil ? .goOn
+            let afterwards = playsFromThere || isTheSum ? .reobserve : playerToStop != nil ? .goOn
                 : AfterStep(after: step, next: index + 1 < steps.count ? steps[index + 1] : nil)
             var result = await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
@@ -4053,6 +4059,18 @@ public actor SessionCoordinator {
         }
 
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
+        if let results, let typed = steps.last {
+            func isShown() -> Bool { currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) > displaysBefore } == true }
+            // Read once more before a model is asked: the display may come a little after the keys.
+            if !isShown(), let later = try? await reobserveForLoop(after: typed.action), canContinueGeneration(generation) { currentObservation = later }
+            guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
+            diagnose("sum typed on the calculator; result on the display=\(isShown() ? "yes" : "no")")
+            guard isShown() else {
+                await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
+                                       note: CalculatorRequest.unseenNote)
+                return nil
+            }
+        }
         if let playerToStop, await !stops(
             playerToStop, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }

@@ -492,6 +492,8 @@ O FastPath decide localmente só o que é **certo**. Todo o resto escala exatame
 
 **Contas, horas e data** não vão ao modelo. A gramática continua mandando essas frases para `planner`, e o roteador responde antes de chamar alguém: `SpokenArithmetic` (contas) e `SpokenClock` (horas e data, aqui ou em uma cidade ou país). O pedido inteiro tem de ser a pergunta. Cidades vêm dos fusos do sistema (`VVV`, no idioma do pedido e em inglês) e países do `zone.tab`, só quando todos os fusos do país mostram a mesma hora. Lugar desconhecido, nome que vale para duas horas diferentes ou país com várias seguem para o modelo.
 
+**Conta pedida na Calculadora** (`CalculatorRequest`: "abre a calculadora e faz 12 vezes 8", "quanto é 12 mais 7 na calculadora") também não vai ao modelo: o app é aberto e a conta inteira é digitada. O turno só termina quando o visor mostra o resultado. Se ele mostra outro número, ou nenhum depois de mais uma leitura, o planejador continua daquela tela. "Faz" e "do" servem para qualquer coisa, então só valem quando nada sobra no pedido e o resultado cabe no visor.
+
 **Uma chamada, nunca duas no mesmo turno pela decisão:** quando o FastPath escala para `decision`, o ciclo monta **uma** requisição agrupada (triagem + injeção + escolha do alvo, mesmo assunto, `contratos.md` §5) — a regra medida na latência: 178 ms agrupado vs ~900 ms sequencial, com a mesma acurácia. Se nem a decisão fechar o alvo, o turno vai ao planejador com o contexto já resolvido.
 
 ## 6. Uso das transcrições parciais (decisão especulativa)

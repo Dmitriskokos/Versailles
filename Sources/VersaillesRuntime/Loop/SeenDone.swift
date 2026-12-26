@@ -166,18 +166,22 @@ struct SeenDone {
         let verb = request.text.prefix { !$0.isWhitespace }
         let sum = ["faz", "faca", "fazer", "do"].contains(TextNormalizer.normalize(String(verb))) ? String(request.text.dropFirst(verb.count)) : request.text
         guard let answer = SpokenArithmetic.answer(sum, locale: request.locale), !answer.isQuestion, answer.value.unit == nil else { return nil }
-        let result = answer.value
-        let parts = "\(abs(result.value))".split(separator: ".").map(String.init)
+        return written(answer.value.value)
+    }
+
+    /// The ways a display writes `result`. Nil for one it would cut.
+    static func written(_ result: Decimal) -> Set<String>? {
+        let parts = "\(abs(result))".split(separator: ".").map(String.init)
         guard let whole = parts.first, parts.count == 1 || parts[1].count <= 6 else { return nil }
         let written = [("", "."), ("", ","), (".", ","), (",", ".")].map { group, point in
             whole.enumerated().map { ($0.offset > 0 && (whole.count - $0.offset) % 3 == 0 ? group : "") + String($0.element) }.joined()
                 + (parts.count == 1 ? "" : point + parts[1])
         }
-        return Set(result.value < 0 ? written.flatMap { ["-" + $0, "−" + $0] } : written)
+        return Set(result < 0 ? written.flatMap { ["-" + $0, "−" + $0] } : written)
     }
 
     /// How many texts of the screen have one of these as their only number: the display of a calculator, and never its keys.
-    private static func displays(of results: Set<String>, on screen: AccessibilitySnapshot) -> Int {
+    static func displays(of results: Set<String>, on screen: AccessibilitySnapshot) -> Int {
         screen.elements.filter { element in
             guard [.staticText, .textField, .textArea].contains(element.role), let text = element.value ?? element.label ?? element.title else { return false }
             let numbers = text.split(whereSeparator: \.isWhitespace).filter { $0.contains(where: \.isNumber) }
