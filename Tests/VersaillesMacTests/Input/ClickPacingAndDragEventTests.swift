@@ -50,7 +50,7 @@ struct ClickPacingAndDragEventTests {
     private static let rightDragged = CGEventType.rightMouseDragged.rawValue
     private let point = Point(x: 40, y: 50)
 
-    @Test func aClickHoldsThePressFor28Milliseconds() async throws {
+    @Test(DesktopSession.eventSource) func aClickHoldsThePressFor28Milliseconds() async throws {
         let recorder = Recorder()
         try await driver(recorder).execute(.click(button: .left, at: point, count: 1))
 
@@ -62,7 +62,7 @@ struct ClickPacingAndDragEventTests {
         ])
     }
 
-    @Test func aDoubleClickLeaves80MillisecondsBetweenItsClicks() async throws {
+    @Test(DesktopSession.eventSource) func aDoubleClickLeaves80MillisecondsBetweenItsClicks() async throws {
         let recorder = Recorder()
         try await driver(recorder).execute(.click(button: .left, at: point, count: 2))
 
@@ -112,7 +112,7 @@ struct ClickPacingAndDragEventTests {
                          lateLimit: .milliseconds(100), "a real click")
     }
 
-    @Test func otherPrimitivesDoNotWait() async throws {
+    @Test(DesktopSession.eventSource) func otherPrimitivesDoNotWait() async throws {
         let recorder = Recorder()
         let driver = driver(recorder)
         try await driver.execute(.moveMouse(to: point))
@@ -121,7 +121,7 @@ struct ClickPacingAndDragEventTests {
         #expect(!recorder.recorded.contains { if case .pause = $0 { true } else { false } })
     }
 
-    @Test func movesWithTheButtonHeldAreDragEventsAndPlainMovesAfterTheRelease() async throws {
+    @Test(DesktopSession.eventSource) func movesWithTheButtonHeldAreDragEventsAndPlainMovesAfterTheRelease() async throws {
         let recorder = Recorder()
         let driver = driver(recorder)
         try await driver.execute(.moveMouse(to: point))
@@ -136,7 +136,7 @@ struct ClickPacingAndDragEventTests {
         ])
     }
 
-    @Test func theRightButtonDragsWithItsOwnEvent() async throws {
+    @Test(DesktopSession.eventSource) func theRightButtonDragsWithItsOwnEvent() async throws {
         let recorder = Recorder()
         let driver = driver(recorder)
         try await driver.execute(.mouseDown(button: .right, at: point))
@@ -147,7 +147,7 @@ struct ClickPacingAndDragEventTests {
 
     /// A drag cancelled with Esc goes back to the origin with the button still held: those moves are drag
     /// events too, and the release ends it.
-    @Test func theWayBackOfACancelledDragIsStillADrag() async throws {
+    @Test(DesktopSession.eventSource) func theWayBackOfACancelledDragIsStillADrag() async throws {
         let recorder = Recorder()
         let driver = driver(recorder)
         try await driver.execute(.mouseDown(button: .left, at: point))

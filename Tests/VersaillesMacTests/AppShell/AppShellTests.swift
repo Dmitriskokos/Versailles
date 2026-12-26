@@ -202,7 +202,7 @@ private actor StalledWarmup {
 
 @Suite(.timeLimit(.minutes(5))) @MainActor
 struct AppShellTests {
-    @Test func localTurnUsesGateExecutorJournalAndOverlayWithoutMicrophone() async throws {
+    @Test(DesktopSession.clipboard) func localTurnUsesGateExecutorJournalAndOverlayWithoutMicrophone() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let assembly = fixture.assembly(showsWhatOpens: true)
@@ -240,7 +240,7 @@ struct AppShellTests {
                    startedAt: Date(), updatedAt: Date(), providerID: "test")
     }
 
-    @Test(arguments: [true, false], [true, false])
+    @Test(DesktopSession.clipboard, arguments: [true, false], [true, false])
     func plannerRequiresConfirmationBeforeClosingWhatThePersonDidNotAskToClose(
         approve: Bool, knownFocus: Bool
     ) async throws {
@@ -294,7 +294,7 @@ struct AppShellTests {
 
     /// Voice test of 21/12/2026, 15h25: Space, which plays the video, asked. A key of no kind of action goes
     /// straight to the focused control, even with nobody there to approve it.
-    @Test func plannerPressesAPlainKeyWithoutConfirmation() async throws {
+    @Test(DesktopSession.clipboard) func plannerPressesAPlainKeyWithoutConfirmation() async throws {
         let fixture = try Fixture(approve: false)
         defer { fixture.clean() }
         var tree = snapshot
@@ -322,7 +322,7 @@ struct AppShellTests {
     }
 
     /// The agent test mode wrote `outcome: failed` for a question answered on the pill (22/12/2026).
-    @Test func aQuestionAnsweredOnThePillIsASuccess() async throws {
+    @Test(DesktopSession.clipboard) func aQuestionAnsweredOnThePillIsASuccess() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let assembly = fixture.assembly()
@@ -341,7 +341,7 @@ struct AppShellTests {
         #expect(await assembly.journal.count() == 0)
     }
 
-    @Test func plannerDoneWithoutAnActionDoesNotReportSuccess() async throws {
+    @Test(DesktopSession.clipboard) func plannerDoneWithoutAnActionDoesNotReportSuccess() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let assembly = fixture.assembly()
@@ -359,7 +359,7 @@ struct AppShellTests {
         #expect(fixture.input.recordedPrimitives().isEmpty)
     }
 
-    @Test(arguments: [true, false])
+    @Test(DesktopSession.clipboard, arguments: [true, false])
     func secureInputIsBlockedEvenWithApprovingOverlay(explicitTarget: Bool) async throws {
         let fixture = try Fixture(approve: true)
         defer { fixture.clean() }
@@ -393,7 +393,7 @@ struct AppShellTests {
         })
     }
 
-    @Test func implicitInputOnPrunedConfirmationUIIsBlockedByOwner() async throws {
+    @Test(DesktopSession.clipboard) func implicitInputOnPrunedConfirmationUIIsBlockedByOwner() async throws {
         let fixture = try Fixture(approve: true)
         defer { fixture.clean() }
         var tree = snapshot
@@ -536,8 +536,10 @@ struct AppShellTests {
         #expect(await assembly.journal.count() == 0)
     }
 
-    @Test(arguments: [false, true])
-    func stopWordPausesTheMediaOnlyWhenSomethingIsPlaying(playing: Bool) async throws {
+    @Test(DesktopSession.clipboard) func stopWordPausesTheMediaWhenSomethingIsPlaying() async throws { try await stopWord(playing: true) }
+    @Test func stopWordPausesNothingWhenNothingIsPlaying() async throws { try await stopWord(playing: false) }
+
+    private func stopWord(playing: Bool) async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let assembly = fixture.assembly(playing: playing)
@@ -550,7 +552,7 @@ struct AppShellTests {
         #expect(fixture.input.recordedPrimitives().isEmpty != playing)
     }
 
-    @Test func defaultObserverIsTheOfficialScreenObserverAndFeedsTheCoordinator() async throws {
+    @Test(DesktopSession.clipboard) func defaultObserverIsTheOfficialScreenObserverAndFeedsTheCoordinator() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
         let id = ElementID(rawValue: "e1")
@@ -588,7 +590,7 @@ struct AppShellTests {
         await concrete.stop()
     }
 
-    @Test(arguments: [
+    @Test(DesktopSession.clipboard, arguments: [
         ("com.apple.tcc.authorizationpromptservice", "AuthorizationPromptService", "Allow"),
         ("com.apple.UserNotificationCenter", "UserNotificationCenter", "Permitir"),
         ("com.apple.SecurityAgent", "SecurityAgent", "OK"),
@@ -619,7 +621,7 @@ struct AppShellTests {
         #expect(fixture.overlay.recordedConfirmationRequests().isEmpty)
     }
 
-    @Test(arguments: [
+    @Test(DesktopSession.clipboard, arguments: [
         "javascript:alert(1)",
         "https://evil.example/?token=sk-ant-0123456789abcdef",
     ])
@@ -645,7 +647,7 @@ struct AppShellTests {
 
     /// A common, low-risk step (a mouse move) no longer asks because screen text
     /// reached the planner. The link with an e-mail address below still does.
-    @Test(arguments: [false, true])
+    @Test(DesktopSession.clipboard, arguments: [false, true])
     func screenTextAloneNoLongerConfirmsACommonLowRiskStep(hasScreenText: Bool) async throws {
         let fixture = try Fixture(approve: false)
         defer { fixture.clean() }
@@ -680,7 +682,7 @@ struct AppShellTests {
         #expect(fixture.input.recordedPrimitives() == [.moveMouse(to: Point(x: 10, y: 10))])
     }
 
-    @Test(arguments: [false, true])
+    @Test(DesktopSession.clipboard, arguments: [false, true])
     func screenTextStillConfirmsALinkCarryingPersonalData(hasScreenText: Bool) async throws {
         let fixture = try Fixture(approve: false)
         defer { fixture.clean() }
@@ -728,7 +730,7 @@ struct AppShellTests {
         return tree
     }
 
-    @Test(arguments: [
+    @Test(DesktopSession.clipboard, arguments: [
         ("secret", "api_key=sk-ant-0123456789abcdef", true, true),
         ("card", "4111 1111 1111 1111", false, true),
         ("plain", "nota curta", false, false),
@@ -776,7 +778,7 @@ struct AppShellTests {
         }
     }
 
-    @Test(arguments: [
+    @Test(DesktopSession.clipboard, arguments: [
         ("card-dot", "4111.1111.1111.1111", false),
         ("card-prefix-digits", "123 4111 1111 1111 1111", false),
         ("secret-zwsp", "sk\u{200B}-ant-0123456789abcdef", true),
@@ -895,7 +897,7 @@ struct AppShellTests {
         #expect(await reads.value == (shouldRead ? 1 : 0))
     }
 
-    @Test(arguments: ["secure", "hidden"])
+    @Test(DesktopSession.clipboard, arguments: ["secure", "hidden"])
     func observationMetadataPreventsLeaksInRouteDecisionAndContinuePlanner(kind: String) async throws {
         let fixture = try Fixture(approve: false)
         defer { fixture.clean() }
@@ -1102,7 +1104,7 @@ struct AppShellTests {
         }
     }
 
-    @Test func decisionBoxUsesGlobalFrameAndNeverClicksWithoutGeometry() async throws {
+    @Test(DesktopSession.clipboard) func decisionBoxUsesGlobalFrameAndNeverClicksWithoutGeometry() async throws {
         let fixture = try Fixture(approve: true)
         defer { fixture.clean() }
         let image = ImagePayload(data: Data([1, 2, 3]), mimeType: "image/jpeg", pixelWidth: 600, pixelHeight: 400)
