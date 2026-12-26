@@ -166,15 +166,25 @@ struct UnreadPageTests {
         #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 2, "once, and no further than the ceiling: \(did)")
     }
 
-    /// Some browsers never give their page. A model still sees it in the picture, and is asked at once in the rounds after; with no picture, nobody is.
-    @Test(arguments: ["toca o vídeo", "clica no botão azul"], [true, false])
-    func aModelSeesInThePictureThePageThatNeverComes(said: String, picture: Bool) async throws {
-        let answers: [[PlannedStep]] = [[.action(LoopTestFixtures.step(.press(try KeyCombo(key: "r", modifiers: [.command]))))], [.control(.done)]]
-        let did = await say(said, over: Self.unread(.noPage), then: Self.page(), after: nil, answers: answers, picture: picture)
-        #expect(did.shown == (picture ? [true, true] : []), "\(did)")
-        #expect(did.pressed.count == (picture ? 1 : 0) && !did.pressed.contains("key"), "\(did)")
-        #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 4, "waited for once: \(did)")
-        #expect(did.told.contains(SpokenMessages.pageNotRead(acted: picture)), "a done is not taken for one: \(did)")
+    /// Some browsers never give their page. A model still sees it in the picture, and the page is waited for once in the whole request.
+    @Test func aModelSeesInThePictureThePageThatNeverComes() async throws {
+        let reload = PlannedStep.action(LoopTestFixtures.step(.press(try KeyCombo(key: "r", modifiers: [.command]))))
+        let never = Self.unread(.noPage)
+        let click = await say("clica no botão azul", over: never, then: never, answers: [[reload], [.control(.done)]], picture: true)
+        #expect(click.shown == [true, true] && click.pressed.count == 1, "\(click)")
+        #expect(click.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 4, "\(click)")
+        #expect(click.told.contains(SpokenMessages.pageNotRead(acted: true)), "its done is not taken for one: \(click)")
+
+        let play = await say("toca o vídeo", over: never, then: never, answers: [[reload]] + Array(repeating: [.control(.done)], count: 4), picture: true)
+        #expect(play.shown.count >= 2 && play.pressed.count == 1 && !play.pressed.contains("key"), "\(play)")
+        #expect(play.told.contains(PlaybackRequest.notPlayingMessage(opened: true)), "nothing plays, and it says so: \(play)")
+    }
+
+    @Test(arguments: ["toca o vídeo", "clica no botão azul"])
+    func withNoPictureNoModelIsAsked(said: String) async {
+        let never = Self.unread(.noPage)
+        let did = await say(said, over: never, then: never, answers: [[.control(.done)]])
+        #expect(did.shown.isEmpty && did.pressed.isEmpty && did.told.contains(SpokenMessages.pageNotRead()), "\(did)")
     }
 
     // MARK: - What costs nothing: no reading more, and the wait is only ever between two of them
