@@ -298,6 +298,16 @@ func processExecutablePath(pid: Int32) -> String? {
     return String(decoding: buffer[..<Int(size)], as: UTF16.self)
 }
 
+func processBegan(pid: Int32) -> Date? {
+    guard pid > 0, let handle = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(bitPattern: pid)) else { return nil }
+    defer { _ = CloseHandle(handle) }
+    var began = FILETIME(), ended = FILETIME(), kernel = FILETIME(), user = FILETIME()
+    guard GetProcessTimes(handle, &began, &ended, &kernel, &user) else { return nil }
+    // Tenths of a microsecond since 1601.
+    let ticks = UInt64(began.dwHighDateTime) << 32 | UInt64(began.dwLowDateTime)
+    return Date(timeIntervalSince1970: Double(ticks) / 1e7 - 11_644_473_600)
+}
+
 /// Takes a malloc'd UTF-8 string from `CWinNative`.
 func nativeString(_ text: UnsafeMutablePointer<CChar>?) -> String? {
     guard let text else { return nil }

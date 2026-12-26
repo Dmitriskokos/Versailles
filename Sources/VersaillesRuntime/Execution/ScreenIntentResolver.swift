@@ -264,6 +264,8 @@ public struct ScreenIntentResolver: Sendable {
     /// What `transcript`, which the grammar reads as `intent`, is on the screen in front: "coloca a música de novo", with the player stopped,
     /// is to play on and not to go back.
     static func asked(_ intent: ScreenIntent, by transcript: Transcript, on snapshot: AccessibilitySnapshot?, audioPlaying: Bool?) -> ScreenIntent {
+        // "Volta a música", with none playing.
+        if intent == .media(.previous), FastPathEngine().bringsTheMusicBack(transcript), audioPlaying == false || isStopped(on: snapshot, audioPlaying: audioPlaying) { return .media(.play) }
         guard case .seek = intent, FastPathEngine().whenStopped(transcript) == .playsOn, isStopped(on: snapshot, audioPlaying: audioPlaying) else { return intent }
         return .media(.play)
     }

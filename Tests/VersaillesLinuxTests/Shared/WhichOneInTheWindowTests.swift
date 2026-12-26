@@ -1,1 +1,0 @@
-../../VersaillesMacTests/Wake/WhichOneInTheWindowTests.swift

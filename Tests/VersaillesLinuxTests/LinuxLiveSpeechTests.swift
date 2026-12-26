@@ -13,14 +13,14 @@ private final class Writer: OnDeviceSpeechRecognizing, @unchecked Sendable {
     let capabilities: Set<Capability> = [.speechToText]
     private let lock = NSLock()
     private var words: AsyncThrowingStream<Transcript, Error>.Continuation?
-    private var whole: String?, count = 0
+    private var whole: String?, count = 0, began = Date()
     /// How many it began to write.
     var sentences: Int { lock.withLock { count } }
 
     func supportedLocales() async -> [String] { ["pt-BR"] }
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
         let (transcripts, words) = AsyncThrowingStream<Transcript, Error>.makeStream()
-        lock.withLock { (self.words, count) = (words, count + 1) }
+        lock.withLock { (self.words, count, began) = (words, count + 1, Date()) }
         return Session(transcripts: transcripts) { [self] in
             if let whole = lock.withLock({ whole }) { write(whole, isFinal: true) }
             words.finish()
@@ -33,8 +33,9 @@ private final class Writer: OnDeviceSpeechRecognizing, @unchecked Sendable {
     func ends(with text: String) { lock.withLock { whole = text } }
 
     private func write(_ text: String, isFinal: Bool, pause: Bool = false) {
-        _ = lock.withLock { words }?.yield(Transcript(id: UUID(), text: text, isFinal: isFinal, locale: "pt-BR", startedAt: Date(), updatedAt: Date(),
-                                                      providerID: id.rawValue, endsSegment: pause))
+        let (words, began) = lock.withLock { (words, began) }
+        _ = words?.yield(Transcript(id: UUID(), text: text, isFinal: isFinal, locale: "pt-BR", startedAt: began, updatedAt: Date(),
+                                    providerID: id.rawValue, endsSegment: pause))
     }
 
     private struct Session: SpeechToTextSession {
@@ -57,6 +58,18 @@ private struct AsksFirst: StepGate {
     }
 }
 
+/// Takes one part for talk with somebody else, and hears an order in everything else.
+private struct HearsTalk: TurnRouter {
+    let base: any TurnRouter, talk: String, said: OSAllocatedUnfairLock<[String]>
+    func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
+        said.withLock { $0.append(transcript.text) }
+        if transcript.text == talk { return .ignore }
+        var request = transcript
+        request.text = "abre o relógio"
+        return try await base.route(transcript: request, context: context)
+    }
+}
+
 /// What was drawn, and questions nobody clicks on.
 private final class UnansweredOverlay: Overlay {
     let base = FakeOverlay()
@@ -74,17 +87,23 @@ private final class UnansweredOverlay: Overlay {
 @Suite("A sentence that starts before its end", .timeLimit(.minutes(1))) struct LinuxLiveSpeechTests {
     private final class App {
         let bench: Bench, assembly: WindowsSessionAssembly
-        let microphone = SpokenMicrophone(), writer = Writer(), hands = CountingHands(), host = LinuxUIHost(), pill = UnansweredOverlay()
+        let microphone = SpokenMicrophone(), writer = Writer(), hands: CountingHands, programs: FakeApplicationController, host = LinuxUIHost(), pill = UnansweredOverlay()
         var overlay: FakeOverlay { pill.base }
         private var now = WindowsAudioInput.hostTimeNanos() - 20_000_000_000
+        /// What reached the router, with something `takenForTalk`.
+        let said = OSAllocatedUnfairLock<[String]>(initialState: [])
 
         /// `asks`: before it does anything, and for how long. `plays`: something plays on the computer, nil when nobody can tell.
-        init(asks: TimeInterval? = nil, plays: Bool? = false) async throws {
+        /// `running`: the programs that were open before. `takenForTalk`: a part that is.
+        init(asks: TimeInterval? = nil, plays: Bool? = false, running: [String] = [], takenForTalk: String? = nil) async throws {
+            programs = FakeApplicationController(runningApplications: running.map { AppRef(bundleID: nil, name: $0, pid: 100) })
+            hands = CountingHands(on: programs)
             bench = try Bench()
             assembly = WindowsSessionAssembly(uiHost: host, overlay: pill, secrets: bench.secrets, transport: MockHTTPTransport(),
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { plays })
             assembly.voiceModels = bench.voice
-            assembly.test = .init(observer: EditorInFront(), executor: hands, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
+            assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
+            if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
             await assembly.setSilentMode(true)
             await assembly.start()
             assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
@@ -102,9 +121,15 @@ private final class UnansweredOverlay: Overlay {
         }
         /// A test hears faster than the clock, from a moment that was already. What is said from here on is said now.
         func isNow() { now = max(now, WindowsAudioInput.hostTimeNanos()) }
-        func talks(for milliseconds: Int) async throws {
-            let end = ContinuousClock.now + .milliseconds(milliseconds)
-            try await talks(until: "a moment") { ContinuousClock.now >= end }
+        /// At the pace of a person: a loud sound that goes on for long enough is the noise of the room.
+        func talks(for milliseconds: Int) async throws { try await hears(12_000, for: milliseconds) }
+        func pauses(for milliseconds: Int) async throws { try await hears(0, for: milliseconds) }
+        private func hears(_ level: Int16, for milliseconds: Int) async throws {
+            for _ in 0..<milliseconds / 10 {
+                microphone.hear([level], from: now)
+                now += 10_000_000
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
         /// Held for longer than a tap.
         func press() async throws {
@@ -137,6 +162,7 @@ private final class UnansweredOverlay: Overlay {
         var opened: [String] {
             get async { await hands.actions.compactMap { if case let .openApplication(name) = $0 { name } else { nil } } }
         }
+        var closed: [String] { programs.recordedQuitApplications().map(\.name) }
         var shown: [String] { overlay.recordedStates().compactMap(\.detail) }
         func end() async {
             await assembly.stop()
@@ -160,8 +186,8 @@ private final class UnansweredOverlay: Overlay {
         await app.end()
     }
 
-    /// Which of the two stands is for the AI model to tell, and this app has none: neither the first nor both.
-    @Test("with a correction in it, the first thing is not done", arguments: ["Abre a calculadora, não, abre o relógio.", "Abre a calculadora, não, o relógio."])
+    @Test("with a correction before anything ran, the first thing is not done",
+          arguments: ["Abre a calculadora, não, abre o relógio.", "Abre a calculadora, não, o relógio."])
     func whatIsTakenBackIsNotDone(said: String) async throws {
         let app = try await App()
         try await app.press()
@@ -172,7 +198,23 @@ private final class UnansweredOverlay: Overlay {
         app.release()
         try await eventually("the whole sentence was judged") { app.overlay.recordedStates().last.map { $0.state != .listening } == true }
         try await app.rests()
-        #expect(await app.opened.isEmpty)
+        #expect(await app.opened == ["Relógio"])
+        #expect(app.closed.isEmpty)
+        await app.end()
+    }
+
+    @Test("what opened too soon closes, unless it was open before", arguments: [
+        ("Abre a calculadora, não, o relógio.", false), ("Abre a calculadora, não, o relógio.", true), ("Abre a calculadora, não, deixa pra lá.", false)])
+    func whatOpenedTooSoonCloses(said: String, wasOpen: Bool) async throws {
+        let app = try await App(running: wasOpen ? ["Calculadora"] : [])
+        try await app.press()
+        app.writer.hears("abre a calculadora")
+        try await app.opens(1)
+        app.writer.ends(with: said)
+        app.release()
+        try await app.rests()
+        #expect(await app.opened == (said.contains("relógio") ? ["Calculadora", "Relógio"] : ["Calculadora"]))
+        #expect(app.closed == (wasOpen ? [] : ["Calculadora"]))
         await app.end()
     }
 
@@ -245,6 +287,8 @@ private final class UnansweredOverlay: Overlay {
         #expect(await app.assembly.currentSession()?.pendingQuestion != nil)
         #expect(app.overlay.recordedStates().last?.state == .awaitingConfirmation, "the words are not written over the question")
         #expect(await app.opened.isEmpty)
+        // It takes a moment to read: a voice that begins with the question on the screen began before it.
+        try await app.pauses(for: 500)
         app.writer.ends(with: answer)
         app.isNow()
         try await app.talks(until: "the person answers") { app.assembly.voiceOfTheSession?.isHearing == true }
@@ -308,6 +352,154 @@ private final class UnansweredOverlay: Overlay {
         app.assembly.heard(.shortcut(.cancelled, at: WindowsAudioInput.hostTimeNanos()))
         try await app.rests()
         #expect(await app.hands.actions.isEmpty)
+        await app.end()
+    }
+
+    // MARK: As on Windows (`WindowsLiveSpeechTests`)
+
+    @Test func anEndNobodyCouldReadEndsTheRequestToo() async throws {
+        let app = try await App()
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        app.release()
+        try await app.rests()
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    @Test func aChangeOfMindStopsWhatWasNotDone() async throws {
+        let app = try await App()
+        try await app.press()
+        app.hands.gate.shut()
+        app.writer.hears("abre a calculadora, abre o relógio, rola")
+        try await app.opens(1)
+        app.writer.hears("abre a calculadora, abre o relógio, para, rola")
+        try await app.shows("abre a calculadora, abre o relógio, para")
+        app.hands.gate.open()
+        app.writer.ends(with: "Abre a calculadora, abre o relógio, para.")
+        app.release()
+        try await app.rests()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    /// With the hands still busy with the first part, and the second one waiting: what is left is not done, and nobody listens again.
+    @Test("who stops it, or leaves, in the middle of a part is heard no more", arguments: [.stopRequested, .invocationCancelled] as [WindowsUIAction])
+    func whoLeavesInTheMiddleOfAPartIsHeardNoMore(by hand: WindowsUIAction) async throws {
+        let app = try await App()
+        try await app.press()
+        app.hands.gate.shut()
+        app.writer.hears("abre a calculadora, abre o relógio, rola")
+        try await app.opens(1)
+        app.assembly.heard(hand)
+        try await eventually("the microphone closes") { !app.microphone.isOpen }
+        app.writer.hears("abre a calculadora, abre o relógio, abre a calculadora e")
+        app.hands.gate.open()
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        app.release()
+        try await app.rests()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await app.opened == ["Calculadora"])
+        #expect(!app.microphone.isOpen, "nor does it open again")
+        await app.end()
+    }
+
+    @Test func whoTypesInsteadLetsThePartEnd() async throws {
+        let app = try await App()
+        try await app.press()
+        app.hands.gate.shut()
+        app.writer.hears("abre a calculadora, abre o relógio, rola")
+        try await app.opens(1)
+        app.assembly.heard(.invocationListeningStopped)
+        app.hands.gate.open()
+        try await eventually("the microphone closes") { !app.microphone.isOpen }
+        app.writer.hears("abre a calculadora, abre o relógio, abre a calculadora e")
+        app.release()
+        try await app.rests()
+        #expect(!app.overlay.recordedStates().contains { $0.state == .interrupted }, "\(app.overlay.recordedStates())")
+        #expect(!app.microphone.isOpen)
+        await app.end()
+    }
+
+    @Test func whoLeavesBetweenTwoPartsInterruptsNothing() async throws {
+        let app = try await App()
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        try await app.talks(until: "it listens on") { await app.assembly.currentSession()?.state == .listening }
+        app.assembly.heard(.invocationCancelled)
+        try await eventually("the microphone closes") { !app.microphone.isOpen }
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        app.release()
+        try await app.rests()
+        #expect(!app.overlay.recordedStates().contains { $0.state == .interrupted }, "\(app.overlay.recordedStates())")
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    @Test func afterTheReleaseOnlyTheFinalCounts() async throws {
+        let app = try await App()
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        try await app.talks(until: "it listens on") { await app.assembly.currentSession()?.state == .listening }
+        app.writer.ends(with: "Abre a calculadora.")
+        app.release()
+        app.writer.hears("abre a calculadora e abre o relógio e")
+        try await app.rests()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    @Test func withTheShortcutHeldOnlyTheReleaseEndsIt() async throws {
+        let app = try await App()
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        try await app.pauses(for: 2_500)
+        #expect(await app.opened == ["Calculadora"], "a pause ends nothing")
+        #expect(app.microphone.isOpen)
+        app.release()
+        try await app.opens(2)
+        try await app.rests()
+        #expect(await app.opened == ["Calculadora", "Relógio"])
+        await app.end()
+    }
+
+    /// The first part was taken for talk, and the next one makes no sense without it: both wait for the whole sentence, which the person
+    /// is still saying.
+    @Test func partsTakenBackAreDoneWithTheWholeSentence() async throws {
+        let app = try await App(takenForTalk: "take me to X")
+        try await app.press()
+        app.writer.hears("take me to X, cria uma nota, rola")
+        try await app.talks(until: "a part was judged") { !app.said.withLock { $0.isEmpty } }
+        try await app.talks(until: "it listens on") { await app.assembly.currentSession()?.state == .listening }
+        #expect(app.microphone.isOpen, "the shortcut is still held")
+        app.writer.ends(with: "Take me to X, cria uma nota.")
+        app.release()
+        try await app.opens(1)
+        #expect(app.said.withLock { $0 } == ["take me to X", "Take me to X, cria uma nota."])
+        #expect(app.microphone.opens == 1, "the microphone never closed")
+        try await app.rests()
+        await app.end()
+    }
+
+    /// The hand on the shortcut tells the person from what plays.
+    @Test func overSoundTheShortcutHeldStillRunsTheFirstPart() async throws {
+        let app = try await App(plays: true)
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        #expect(app.microphone.isOpen, "the person is still talking")
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        app.release()
+        try await app.opens(2)
+        try await app.rests()
+        #expect(await app.opened == ["Calculadora", "Relógio"])
         await app.end()
     }
 }

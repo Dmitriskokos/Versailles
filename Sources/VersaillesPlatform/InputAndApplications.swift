@@ -59,6 +59,9 @@ public protocol ApplicationController: Sendable {
     func open(url: URL) async throws
     /// Activates a running application.
     func activate(_ app: AppRef) async throws
+    /// Asks an application whose process began at `start` or later to quit, as the person would: it may still ask about what was not
+    /// saved. Throws when it could not be asked, or was there before, maybe with no window (the menu bar, the tray).
+    func quit(_ app: AppRef, launchedSince start: Date) async throws
     /// Returns running applications visible to the agent.
     func runningApplications() async throws -> [AppRef]
     /// Opens a URL with one application (the browser the request just opened), or in the URL's default
@@ -70,6 +73,8 @@ public protocol ApplicationController: Sendable {
 }
 
 public extension ApplicationController {
+    func quit(_ app: AppRef, launchedSince start: Date) async throws { throw VersaillesError.providerUnavailable("No way to quit \(app.name) here") }
+
     /// Controllers that cannot choose the application open the URL in its default handler.
     func open(url: URL, with application: AppRef) async throws {
         _ = application

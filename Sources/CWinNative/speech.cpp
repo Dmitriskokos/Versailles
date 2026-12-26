@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -53,6 +54,8 @@ using VoiceList = __FIVectorView_1_Windows__CMedia__CSpeechSynthesis__CVoiceInfo
 constexpr UINT64 kMaxWavBytes = 64ull * 1024ull * 1024ull;
 constexpr UINT32 kReadChunkBytes = 65536u;
 constexpr DWORD kAsyncTimeoutMs = 30000u;
+// Past this, a reply that waits for one that never leaves the engine is not spoken. It stays written.
+constexpr DWORD kEngineTurnWaitMs = 3000u;
 
 const GUID kWavSubformatPCM = {
     0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}
@@ -61,11 +64,14 @@ const GUID kWavSubformatFloat = {
     0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}
 };
 
+void releaseTestGate(const void* owner);
+
 struct CancelState {
     std::atomic<bool> cancelled{false};
     HANDLE event = nullptr;
     std::mutex mutex;
     IAsyncInfo* activeOp = nullptr;
+    std::atomic<DWORD> turnWaitMs{kEngineTurnWaitMs};
 
     CancelState() : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
     ~CancelState() {
@@ -77,7 +83,7 @@ struct CancelState {
         if (event) SetEvent(event);
         // A test callback may be holding the operation after the waiter left.
         // Cancellation must release that callback too, not only the wait event.
-        versailles_win_tts_test_release();
+        releaseTestGate(this);
         IAsyncInfo* toCancel = nullptr;
         {
             std::lock_guard<std::mutex> lock(mutex);
@@ -229,22 +235,87 @@ std::string cleanTabField(std::string s) {
     return s;
 }
 
+// Concurrent synthesis can crash the Windows speech engine. Cancellation wakes the caller
+// before the engine stops, so both the caller and the completion handler own the turn.
+std::atomic<int> generatingNow{0};
+std::atomic<int> mostGeneratedAtOnce{0};
+std::atomic<int> waitingForTurn{0};
+
+class EngineTurn {
+    bool taken = false;
+    bool pending = false;
+
+    static HANDLE turn() {
+        static const HANDLE one = CreateSemaphoreW(nullptr, 1, 1, nullptr);
+        return one;
+    }
+
+public:
+    EngineTurn() = default;
+    EngineTurn(const EngineTurn&) = delete;
+    EngineTurn& operator=(const EngineTurn&) = delete;
+    void started() { pending = true; }
+    void completed() { pending = false; }
+
+    ~EngineTurn() {
+        // Even if WinRT refuses the callback, never admit a second synthesis without
+        // evidence the first ended. Subsequent callers still have a bounded wait.
+        if (!taken || pending) return;
+        generatingNow.fetch_sub(1, std::memory_order_acq_rel);
+        ReleaseSemaphore(turn(), 1, nullptr);
+    }
+
+    int take(CancelState* cancel) {
+        const HANDLE waits[2] = {turn(), cancel ? cancel->event : nullptr};
+        if (!waits[0]) return VERSAILLES_WIN_TTS_ERROR;
+        const DWORD limit = cancel ? cancel->turnWaitMs.load(std::memory_order_relaxed) : kEngineTurnWaitMs;
+        // Free, it is taken without a wait: only a reply that comes over another counts as waiting.
+        DWORD result = WaitForSingleObject(waits[0], 0);
+        if (result == WAIT_TIMEOUT) {
+            waitingForTurn.fetch_add(1, std::memory_order_acq_rel);
+            result = WaitForMultipleObjects(waits[1] ? 2u : 1u, waits, FALSE, limit);
+            waitingForTurn.fetch_sub(1, std::memory_order_acq_rel);
+        }
+        if (result == WAIT_TIMEOUT) return VERSAILLES_WIN_TTS_BUSY;
+        if (result == WAIT_OBJECT_0 + 1) return VERSAILLES_WIN_TTS_CANCELLED;
+        if (result != WAIT_OBJECT_0) return VERSAILLES_WIN_TTS_ERROR;
+        taken = true;
+        const int now = generatingNow.fetch_add(1, std::memory_order_acq_rel) + 1;
+        int most = mostGeneratedAtOnce.load(std::memory_order_relaxed);
+        while (now > most && !mostGeneratedAtOnce.compare_exchange_weak(most, now)) {}
+        return VERSAILLES_WIN_TTS_OK;
+    }
+};
+
 std::atomic<ULONG> liveAsyncEvents{0};
 std::atomic<int> testHoldPhase{0};
+// The cancel handle of the only synthesis that is held.
+const void* testHoldOwner = nullptr;
 HANDLE testEnteredEvent = nullptr;
 HANDLE testReleaseEvent = nullptr;
 std::mutex testGateMutex;
+// Phase 1 for a speech whose cancellation does not end it.
+constexpr int kHeldPastCancellation = 3;
 
-void waitAtTestGate(int phase) {
+void waitAtTestGate(int phase, const void* owner) {
     HANDLE entered = nullptr, release = nullptr;
     {
         std::lock_guard<std::mutex> lock(testGateMutex);
-        if (testHoldPhase.load(std::memory_order_acquire) != phase) return;
+        const int held = testHoldPhase.load(std::memory_order_acquire);
+        if ((held == kHeldPastCancellation ? 1 : held) != phase || testHoldOwner != owner) return;
         entered = testEnteredEvent;
         release = testReleaseEvent;
     }
     if (entered) SetEvent(entered);
     if (release) WaitForSingleObject(release, 15000);
+}
+
+// Another synthesis that is cancelled meanwhile leaves the gate as it is.
+void releaseTestGate(const void* owner) {
+    std::lock_guard<std::mutex> lock(testGateMutex);
+    if (!owner || testHoldOwner != owner || testHoldPhase.load(std::memory_order_acquire) == kHeldPastCancellation) return;
+    testHoldPhase.store(0, std::memory_order_release);
+    if (testReleaseEvent) SetEvent(testReleaseEvent);
 }
 
 class AsyncEvent {
@@ -282,11 +353,14 @@ template <typename Op, typename Handler>
 class CompletionHandler final : public Handler {
     std::atomic<ULONG> refs{1};
     AsyncEvent* doneEvent;
+    std::shared_ptr<EngineTurn> turn;
     const GUID handlerIid;
     const int testPhase;
+    const void* const testOwner;
 
 public:
-    CompletionHandler(AsyncEvent* done, const GUID& iid, int phase) : doneEvent(done), handlerIid(iid), testPhase(phase) {
+    CompletionHandler(AsyncEvent* done, std::shared_ptr<EngineTurn> engineTurn, const GUID& iid, int phase, const void* owner)
+        : doneEvent(done), turn(std::move(engineTurn)), handlerIid(iid), testPhase(phase), testOwner(owner) {
         doneEvent->addRef();
     }
 
@@ -315,7 +389,9 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Invoke(Op* /*asyncInfo*/, AsyncStatus /*status*/) override {
-        waitAtTestGate(testPhase);
+        waitAtTestGate(testPhase, testOwner);
+        if (turn) turn->completed();
+        turn.reset();
         doneEvent->signal();
         return S_OK;
     }
@@ -323,36 +399,25 @@ public:
 
 // Waits for a WinRT async operation, waking immediately on completion or cancellation.
 // Returns VERSAILLES_WIN_TTS_OK when status == Completed.
+// `turn` is kept until the operation itself ends, however early this returns.
 template <typename Op, typename Handler>
-int waitForAsync(Op* op, CancelState* cancel, int testPhase) {
+int waitForAsync(Op* op, CancelState* cancel, int testPhase, std::shared_ptr<EngineTurn> turn = nullptr) {
     if (!op) return VERSAILLES_WIN_TTS_ERROR;
-    if (cancel && cancel->isCancelled()) {
-        ComPtr<IAsyncInfo> info;
-        if (SUCCEEDED(op->QueryInterface(__uuidof(IAsyncInfo), ppv(info))) && info) {
-            info->Cancel();
-        }
-        return VERSAILLES_WIN_TTS_CANCELLED;
-    }
 
     ComPtr<IAsyncInfo> info;
     if (FAILED(op->QueryInterface(__uuidof(IAsyncInfo), ppv(info))) || !info) {
         return VERSAILLES_WIN_TTS_ERROR;
     }
-    if (cancel && !cancel->attach(info.get())) {
-        return VERSAILLES_WIN_TTS_CANCELLED;
-    }
 
     auto* doneEvent = new (std::nothrow) AsyncEvent();
     if (!doneEvent || !doneEvent->isValid()) {
         if (doneEvent) doneEvent->release();
-        if (cancel) cancel->detach(info.get());
         return VERSAILLES_WIN_TTS_ERROR;
     }
 
-    auto* handler = new (std::nothrow) CompletionHandler<Op, Handler>(doneEvent, __uuidof(Handler), testPhase);
+    auto* handler = new (std::nothrow) CompletionHandler<Op, Handler>(doneEvent, std::move(turn), __uuidof(Handler), testPhase, cancel);
     if (!handler) {
         doneEvent->release();
-        if (cancel) cancel->detach(info.get());
         return VERSAILLES_WIN_TTS_ERROR;
     }
 
@@ -360,8 +425,12 @@ int waitForAsync(Op* op, CancelState* cancel, int testPhase) {
     handler->Release();
     if (FAILED(putHr)) {
         doneEvent->release();
-        if (cancel) cancel->detach(info.get());
         return VERSAILLES_WIN_TTS_ERROR;
+    }
+    // Only now: one cancelled before it could be watched would leave with nobody to tell when it ended.
+    if (cancel && !cancel->attach(info.get())) {
+        doneEvent->release();
+        return VERSAILLES_WIN_TTS_CANCELLED;
     }
 
     HANDLE waits[2] = {doneEvent->get(), cancel ? cancel->event : nullptr};
@@ -647,19 +716,38 @@ uint32_t versailles_win_tts_live_async_events(void) {
     return static_cast<uint32_t>(liveAsyncEvents.load(std::memory_order_acquire));
 }
 
-int versailles_win_tts_test_hold(int phase, uint32_t timeout_ms) {
-    if (phase != 1 && phase != 2) return 0;
+int versailles_win_tts_test_arm(int phase, const void* cancel_handle) {
+    if (phase < 1 || phase > kHeldPastCancellation || !cancel_handle) return 0;
+    std::lock_guard<std::mutex> lock(testGateMutex);
+    if (!testEnteredEvent) testEnteredEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!testReleaseEvent) testReleaseEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!testEnteredEvent || !testReleaseEvent) return 0;
+    ResetEvent(testEnteredEvent);
+    ResetEvent(testReleaseEvent);
+    testHoldOwner = cancel_handle;
+    testHoldPhase.store(phase, std::memory_order_release);
+    return 1;
+}
+
+int versailles_win_tts_test_most_at_once(void) {
+    return mostGeneratedAtOnce.load(std::memory_order_acquire);
+}
+
+int versailles_win_tts_test_waiting(void) {
+    return waitingForTurn.load(std::memory_order_acquire);
+}
+
+void versailles_win_tts_test_give_up_after(void* cancel_handle, uint32_t wait_ms) {
+    if (cancel_handle) static_cast<CancelState*>(cancel_handle)->turnWaitMs.store(wait_ms, std::memory_order_relaxed);
+}
+
+int versailles_win_tts_test_held(uint32_t timeout_ms) {
     HANDLE entered = nullptr;
     {
         std::lock_guard<std::mutex> lock(testGateMutex);
-        if (!testEnteredEvent) testEnteredEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!testReleaseEvent) testReleaseEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!testEnteredEvent || !testReleaseEvent) return 0;
-        ResetEvent(testEnteredEvent);
-        ResetEvent(testReleaseEvent);
-        testHoldPhase.store(phase, std::memory_order_release);
         entered = testEnteredEvent;
     }
+    if (!entered) return 0;
     // Never hold testGateMutex while waiting: the callback needs it to announce
     // that it entered the gate.
     const DWORD result = WaitForSingleObject(entered, timeout_ms);
@@ -763,6 +851,12 @@ int versailles_win_tts_synthesize(
         if (voiceStatus != VERSAILLES_WIN_TTS_OK || !chosenVoice) return voiceStatus;
         if (cancel && cancel->isCancelled()) return VERSAILLES_WIN_TTS_CANCELLED;
 
+        // Before the synthesizer, so that it is let go after it.
+        const auto turn = std::make_shared<EngineTurn>();
+        const int turnStatus = turn->take(cancel);
+        if (turnStatus != VERSAILLES_WIN_TTS_OK) return turnStatus;
+        if (cancel && cancel->isCancelled()) return VERSAILLES_WIN_TTS_CANCELLED;
+
         ScopedHString className;
         if (!className.setStatic(RuntimeClass_Windows_Media_SpeechSynthesis_SpeechSynthesizer)) {
             return VERSAILLES_WIN_TTS_ERROR;
@@ -788,7 +882,8 @@ int versailles_win_tts_synthesize(
         if (FAILED(synth->SynthesizeTextToStreamAsync(textH.value, synthOp.out())) || !synthOp) {
             return VERSAILLES_WIN_TTS_ERROR;
         }
-        const int synthWait = waitForAsync<SpeechStreamAsyncOp, SpeechStreamCompletedHandler>(synthOp.get(), cancel, 1);
+        turn->started();
+        const int synthWait = waitForAsync<SpeechStreamAsyncOp, SpeechStreamCompletedHandler>(synthOp.get(), cancel, 1, turn);
         if (synthWait != VERSAILLES_WIN_TTS_OK) return synthWait;
 
         ComPtr<ISpeechSynthesisStream> speechStream;

@@ -140,11 +140,27 @@ private func holdsATerminal(_ pid: Int32) -> Bool {
     }
 }
 
-func parentProcess(of pid: Int32) -> Int32? {
+/// What the system says of a process, from its state on.
+private func processFields(_ pid: Int32) -> [Substring]? {
     // "12 (a name) S 7 …": the name may hold anything, so what counts comes after its last bracket.
     guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8), let end = stat.lastIndex(of: ")") else { return nil }
-    return stat[stat.index(after: end)...].split(separator: " ").dropFirst().first.flatMap { Int32($0) }
+    return stat[stat.index(after: end)...].split(separator: " ")
 }
+
+func parentProcess(of pid: Int32) -> Int32? { processFields(pid)?.dropFirst().first.flatMap { Int32($0) } }
+
+/// When a process began, up to a hundredth of a second before it did and never after. Nil when there is none.
+func processBegan(pid: Int32) -> Date? {
+    // Read first: whatever goes by until the other clock is read makes the process older, not newer.
+    let now = Date()
+    var boot = timespec()
+    guard pid > 0, let fields = processFields(pid), fields.count > 19, let ticks = Double(fields[19]),
+          clock_gettime(CLOCK_BOOTTIME, &boot) == 0 else { return nil }
+    return processBegan(ticks: ticks, perSecond: Double(sysconf(Int32(_SC_CLK_TCK))), sinceBoot: Double(boot.tv_sec) + Double(boot.tv_nsec) / 1e9, now: now)
+}
+
+/// The system counts it from when the computer was turned on.
+func processBegan(ticks: Double, perSecond: Double, sinceBoot: Double, now: Date) -> Date { now.addingTimeInterval(ticks / perSecond - sinceBoot) }
 
 /// How a program is named to the rest of the app: its name in the person's language and the identifier of its desktop file.
 /// One without a desktop file is known by its executable, as on Windows.

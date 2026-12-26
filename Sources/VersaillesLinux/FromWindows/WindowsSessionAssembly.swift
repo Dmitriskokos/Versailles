@@ -268,13 +268,15 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var reading: (any TextToSpeechProvider)?
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
+        var applications: (any ApplicationController)?
         var gate: (any StepGate)?
+        /// In front of the app's own.
+        var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
         /// In the place of the models and the services that write what is said.
         var recognizer: (any OnDeviceSpeechRecognizing)?
         /// What the listening for the name hears with, and its clock.
         var nameMicrophone: (any AudioInput)?
         var clock: (any WakeClock)?
-        var router: (any TurnRouter)?
     }
 
     /// One session, put together and not yet the one of the app.
@@ -515,7 +517,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         await stateLock.withLock { readingApplications }?.value
         let (registry, keyProblem) = await buildRegistry()
         let hooks = test, (engine, fastPath) = await makeRouter(models: models(in: registry, keyProblem: keyProblem))
-        let router: any TurnRouter = hooks.router ?? WindowsInvokedRouter(engine: engine, agent: agentIdentity())
+        let router: any TurnRouter = WindowsInvokedRouter(engine: engine, agent: agentIdentity())
         let voice = await makeVoice(over: registry)
         let gate = SafetyStepGate(
             ownProcessIdentity: agentIdentity(),
@@ -524,7 +526,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             readAround: { [accessibility] in await accessibility.surroundings(of: $0) }
         )
         var dependencies = SessionCoordinator.Dependencies(
-            router: router,
+            router: hooks.router?(router) ?? router,
             gate: hooks.gate ?? gate,
             executor: hooks.executor ?? makeExecutor(),
             observer: hooks.observer ?? screenObserver,

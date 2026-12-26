@@ -141,8 +141,8 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
     public var appAliases: [String: String]
     /// Normalized stop phrases (verb position only, fastpath.md §2).
     public var stopPhrases: [String]
-    /// Normalized folder name -> what opens it, where the file manager has no shortcut for that folder. The Windows
-    /// assembly fills it from `windowsSystemFolders`; empty elsewhere, as before.
+    /// Normalized folder name -> what opens it, where the file manager has no shortcut for that folder. The assembly of each
+    /// system fills it, from `windowsSystemFolders` or `macSystemFolders`.
     public var systemFolders: [String: String] = [:]
 
     public init(
@@ -388,17 +388,90 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
 
     /// The address of the page that `name` is the whole name of: "configurações do wi-fi", "display settings".
     public static func windowsSettingsPage(named name: String) -> String? {
-        var words = TextNormalizer.words(TextNormalizer.normalize(name))
+        settingsSubject(of: TextNormalizer.words(TextNormalizer.normalize(name))).flatMap { windowsSettingsPages[$0.joined(separator: " ")] }
+    }
+
+    /// What "as configurações de X" or "X settings" is about: X. Nil when the words are not of settings, or of no one's.
+    static func settingsSubject(of said: [String]) -> [String]? {
+        var words = said
+        func isSettings(_ word: String) -> Bool { windowsAppAliases[word] == "Settings" || ["preferencias", "preferences"].contains(word) }
         guard words.count > 1 else { return nil }
-        if windowsAppAliases[words[0]] == "Settings" {
+        if isSettings(words[0]) {
             words.removeFirst()
-            if words.count > 1, ["de", "do", "da", "dos", "das"].contains(words[0]) { words.removeFirst() }
-        } else if windowsAppAliases[words[words.count - 1]] == "Settings" {
+            if words.count > 1, ["de", "do", "da", "dos", "das", "of", "for"].contains(words[0]) { words.removeFirst() }
+            if words.count > 1, ["o", "a", "the"].contains(words[0]) { words.removeFirst() }
+        } else if isSettings(words[words.count - 1]) {
             words.removeLast()
         } else {
             return nil
         }
-        return windowsSettingsPages[words.joined(separator: " ")]
+        return words
+    }
+
+    /// The pages of the System Settings of the Mac, by the name people give them (normalized), and the extension that draws each.
+    /// As on Windows, no address comes from anywhere else.
+    static let macSettingsPages: [String: String] = [
+        "wi fi": "com.apple.wifi-settings-extension",
+        "wifi": "com.apple.wifi-settings-extension",
+        "rede": "com.apple.Network-Settings.extension",
+        "network": "com.apple.Network-Settings.extension",
+        "bluetooth": "com.apple.BluetoothSettings",
+        "som": "com.apple.Sound-Settings.extension",
+        "audio": "com.apple.Sound-Settings.extension",
+        "som e audio": "com.apple.Sound-Settings.extension",
+        "sound": "com.apple.Sound-Settings.extension",
+        "sound and audio": "com.apple.Sound-Settings.extension",
+        "tela": "com.apple.Displays-Settings.extension",
+        "telas": "com.apple.Displays-Settings.extension",
+        "monitor": "com.apple.Displays-Settings.extension",
+        "monitores": "com.apple.Displays-Settings.extension",
+        "display": "com.apple.Displays-Settings.extension",
+        "displays": "com.apple.Displays-Settings.extension",
+        "screen": "com.apple.Displays-Settings.extension",
+        "aparencia": "com.apple.Appearance-Settings.extension",
+        "appearance": "com.apple.Appearance-Settings.extension",
+        "papel de parede": "com.apple.Wallpaper-Settings.extension",
+        "wallpaper": "com.apple.Wallpaper-Settings.extension",
+        "teclado": "com.apple.Keyboard-Settings.extension",
+        "keyboard": "com.apple.Keyboard-Settings.extension",
+        "mouse": "com.apple.Mouse-Settings.extension",
+        "trackpad": "com.apple.Trackpad-Settings.extension",
+        "bateria": "com.apple.Battery-Settings.extension",
+        "battery": "com.apple.Battery-Settings.extension",
+        "impressora": "com.apple.Print-Scan-Settings.extension",
+        "impressoras": "com.apple.Print-Scan-Settings.extension",
+        "printer": "com.apple.Print-Scan-Settings.extension",
+        "printers": "com.apple.Print-Scan-Settings.extension",
+        "notificacao": "com.apple.Notifications-Settings.extension",
+        "notificacoes": "com.apple.Notifications-Settings.extension",
+        "notification": "com.apple.Notifications-Settings.extension",
+        "notifications": "com.apple.Notifications-Settings.extension",
+        "data e hora": "com.apple.Date-Time-Settings.extension",
+        "date and time": "com.apple.Date-Time-Settings.extension",
+        "idioma": "com.apple.Localization-Settings.extension",
+        "idioma e regiao": "com.apple.Localization-Settings.extension",
+        "language": "com.apple.Localization-Settings.extension",
+        "language and region": "com.apple.Localization-Settings.extension",
+        "privacidade": "com.apple.settings.PrivacySecurity.extension",
+        "privacidade e seguranca": "com.apple.settings.PrivacySecurity.extension",
+        "privacy": "com.apple.settings.PrivacySecurity.extension",
+        "privacy and security": "com.apple.settings.PrivacySecurity.extension",
+        "acessibilidade": "com.apple.Accessibility-Settings.extension",
+        "accessibility": "com.apple.Accessibility-Settings.extension",
+        "atualizacao de software": "com.apple.Software-Update-Settings.extension",
+        "software update": "com.apple.Software-Update-Settings.extension",
+    ]
+
+    /// The folders the Go menu of the Finder has no key for, by the name people give them (normalized), inside `home`.
+    public static func macSystemFolders(home: URL) -> [String: String] {
+        let names = [
+            "Pictures": ["imagens", "pictures"],
+            "Music": ["musica", "musicas", "music"],
+            "Movies": ["filmes", "videos", "movies"],
+        ]
+        return names.reduce(into: [:]) { folders, folder in
+            for name in folder.value { folders[name] = home.appendingPathComponent(folder.key, isDirectory: true).absoluteString }
+        }
     }
 
     /// Stop phrases from fastpath.md §2 (normalized), verb position only.

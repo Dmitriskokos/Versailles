@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 /// The model behind the confirmation tab of Ajustes, its store, its texts, and the gate
 /// reading it at every evaluation.
@@ -9,7 +10,7 @@ import VersaillesCore
 struct ConfirmationPreferencesTests {
     private func freshDefaults() -> (UserDefaults, String) {
         let suite = "versailles.tests.confirmation.\(UUID().uuidString)"
-        return (UserDefaults(suiteName: suite)!, suite)
+        return (TestDefaults.open(suite)!, suite)
     }
 
     // MARK: Model and store

@@ -123,7 +123,7 @@ extension WindowsSessionAssembly {
     var requests: RequestUnderWay {
         voiceSession.requests {
             RequestUnderWay(.init(
-                started: { [weak self] in await self?.wakeOnMain.requestStarted(opensMicrophone: $0) },
+                started: { [weak self] in await self?.wakeOnMain.requestStarted(opensMicrophone: $0, isStillBeingSaid: $1) },
                 ended: { [weak self] in await self?.wakeOnMain.requestEnded(goesOn: $0, wasStopped: $1) },
                 isConversing: { [weak self] in self?.isConversing == true },
                 isAtRest: { [weak self] in
@@ -179,6 +179,11 @@ extension WindowsSessionAssembly {
             isOrder: { [weak self] in self?.isOrder($0) == true },
             actsAtOnce: { [weak self] in self?.actsAtOnce($0) == true },
             nameSound: SoundOfTheName.inTheApp(),
+            requestAtAPause: { [weak self] in
+                guard let self, let fastPath = stateLock.withLock({ self.fastPath }) else { return nil }
+                return RequestAtAPause(fastPath: fastPath, applicationNames: { [catalog] in catalog.snapshot().map(\.displayName) },
+                                       locale: WakeSettings.recognizerLocale())
+            },
             clock: clock,
             tail: tail,
             download: { [voiceModels] _, progress in try await LinuxWakeRecognizer.download(models: voiceModels, progress: progress) },
@@ -242,6 +247,7 @@ extension WindowsSessionAssembly {
         controller.hearsCallsAgain = hears
 
         wake.hearsHere = hears
+        wake.lastRequestOpened = { [weak self] in await self?.currentSession()?.lastTurnDid.hasOpened ?? false }
         wake.tellHow = { [weak self] in
             if let self, let session = currentSession() { await tellHowToSpeakAgain(session) }
         }
@@ -303,7 +309,8 @@ extension WindowsSessionAssembly {
             uiHost?.overlayHide()
             return await wake.endWindowAfterRequest()
         }
-        await requests.begins(opensMicrophone: true)
+        await requests.begins(opensMicrophone: true, isStillBeingSaid: call.isStillBeingSaid)
+        if call.goesOnWith != nil { await session.goesOn(with: await session.lastTurnDid) }
         await LinuxVoiceSession.$asked.withValue(locks) { await session.runTurn(transcript: Self.transcript(of: call, saying: request)) }
         let stops = StopPhrases.stopsTheAssistant(request)
         if stops {
@@ -342,6 +349,7 @@ extension WindowsSessionAssembly {
                                     providerID: "linux-wake", origin: call.origin, soundWhileSaid: call.soundWhileSaid,
                                     isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
         (transcript.measured, transcript.goesOn) = (call.measured, call.goesOn)
+        (transcript.continuesLastAction, transcript.isStillBeingSaid) = (call.continuesLastAction, call.isStillBeingSaid)
         return transcript
     }
 

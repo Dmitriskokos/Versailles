@@ -27,6 +27,7 @@ public struct RoutingServices: Sendable {
         var config = FastPathConfig.default
         config.appAliases["calculadora"] = "com.apple.calculator"
         config.appAliases["calculator"] = "com.apple.calculator"
+        config.systemFolders = FastPathConfig.macSystemFolders(home: FileManager.default.homeDirectoryForCurrentUser)
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it. The
         // index refreshes in the background, at most every few minutes; a lookup never waits for it. The first one starts
         // when the app opens, once the setup is finished (`BrowserHistorySites.setupFinished`).
@@ -257,7 +258,7 @@ public struct SessionAssembly: Sendable {
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
             mediaPlayback: mediaPlayback, recentRequest: recentRequest,
             measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
-            openApplications: WorkspaceOpenApplications(),
+            openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }),
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
                                  answerShortcut: answerShortcut),

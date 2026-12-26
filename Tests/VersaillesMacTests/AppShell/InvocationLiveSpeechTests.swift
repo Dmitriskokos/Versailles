@@ -5,6 +5,8 @@ import VersaillesPlatform
 import VersaillesRuntime
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif os(Linux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
@@ -50,7 +52,7 @@ struct InvocationLiveSpeechTests {
     }
 
     /// Time that only the test moves.
-    private final class Clock: @unchecked Sendable {
+    final class Clock: @unchecked Sendable {
         private let lock = NSLock()
         private let origin = ContinuousClock.now
         private var elapsed = Duration.zero

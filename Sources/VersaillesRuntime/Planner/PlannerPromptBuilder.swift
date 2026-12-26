@@ -36,6 +36,8 @@ public struct PlannerPromptConfiguration: Hashable, Sendable {
     var usesControl: Bool { isWindows || isLinux }
     /// The system the plan is for.
     var system: HostSystem { isWindows ? .windows : isLinux ? .linux : .mac }
+    /// The model may go on, by name, on the screen a step of its answer brings (`StepByName`).
+    public var namesAhead: Bool
 
     public init(
         snapshotTokenBudget: Int = 1_200,
@@ -53,8 +55,10 @@ public struct PlannerPromptConfiguration: Hashable, Sendable {
         stopSequences: [String] = [],
         searchSites: [SearchSite] = SearchSites.standard,
         isWindows: Bool = HostSystem.current == .windows,
-        isLinux: Bool = HostSystem.current == .linux
+        isLinux: Bool = HostSystem.current == .linux,
+        namesAhead: Bool = NamesAheadSettings.isEnabled()
     ) {
+        self.namesAhead = namesAhead
         self.snapshotTokenBudget = snapshotTokenBudget
         self.promptTokenBudget = promptTokenBudget
         self.transcriptTokenBudget = transcriptTokenBudget
@@ -460,9 +464,23 @@ public struct PlannerPromptBuilder: Sendable {
         guard configuration.promptTokenBudget >= Self.taskHintsMinimumPromptBudget else { return "" }
         return """
 
-        - You can do any multi-step task here; the safety gate checks risky steps. Write every step this screen allows, one per line (each runs on arrival); stop without done when the next needs the screen an action leaves (you get it); else end with done. <history> lists steps done: never repeat them. Web search: open-url a page below, TERMS filled in; in a browser, press \(configuration.usesControl ? "ctrl" : "cmd")+l to type an address. Content or a service this screen lacks: go there, unasked. Only if no app, site or search can do it, end with cannot "REASON" (short, specific).\(searchPages)
+        - You can do any multi-step task here; the safety gate checks risky steps. Write every step this screen allows, one per line (each runs on arrival); \(afterThisScreen); else end with done. <history> lists steps done: never repeat them. Web search: open-url a page below, TERMS filled in; in a browser, press \(configuration.usesControl ? "ctrl" : "cmd")+l to type an address. Content or a service this screen lacks: go there, unasked. Only if no app, site or search can do it, end with cannot "REASON" (short, specific).\(searchPages)
         """
     }
+
+    /// How the plan goes on after a step that brings another screen. By name only with the development switch on (`NamesAheadSettings`).
+    private var afterThisScreen: String {
+        configuration.namesAhead
+            ? "then the steps on the screen they leave, each target by name (NEXT SCREEN); stop without done only when you can tell no name there (you get that screen)"
+            : "stop without done when the next needs the screen an action leaves (you get it)"
+    }
+
+    /// Told only that it may, the model always stopped: the form has to stand in the grammar, and the model to know that a name that is not
+    /// there does no harm.
+    private static let nextScreen = """
+
+        NEXT SCREEN: after a step of this answer that brings another screen (open, open-url, a click on a row, tab, link or button that leads somewhere), do not stop: a TARGET there is "NAME" ROLE, the label you expect on it, in its language, and its role (button, link, row, cell, tab, radio, menuItem, textField, textArea): click "Export" button, type "Ana" "Full Name" textField. The app presses only that very name; when it is not there it drops the rest and asks you again, at no cost. Stop before a switch or checkbox (see its state first) and before a step that sends, publishes, buys or deletes.
+        """
 
     /// The search pages of `configuration.searchSites`, one per line, generated from the table: no site is
     /// named in the prompt's own text. Part of the fixed prefix, so it never depends on the request.
@@ -518,7 +536,7 @@ public struct PlannerPromptBuilder: Sendable {
         set-value @eN "TEXT"
         wait MILLISECONDS
 
-        TARGET is exactly one of: an element reference copied exactly from the snapshot, X,Y, focused.
+        TARGET is exactly one of: an element reference copied exactly from the snapshot, X,Y, focused.\(answersQuestions && configuration.namesAhead ? Self.nextScreen : "")
         Quoted TEXT uses double quotes and escapes \\\\, \\", \\n, \\t and \\r.
         Use canonical key names: return, escape, tab, space, delete, forward-delete, home, end, page-up, page-down, up, down, left, right, f1-f19, a-z, 0-9, comma, period, slash, backslash, minus, equal, left-bracket, right-bracket, semicolon, quote and grave.
 

@@ -57,6 +57,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var readings = 0
     /// Told of everything that went on to the session.
     private let heard: (@Sendable (VoiceEvent) -> Void)?
+    /// Told of the words of the open conversation, and of the ones left alone.
+    private let hears: (@Sendable (WakeHearing) -> Void)?
     /// How many conversations ended: words said in one of them are no request in the next.
     private var ended = 0
     private var question: Question?
@@ -81,6 +83,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
          wordsCount: @escaping @Sendable () -> Bool = { true },
          names: @escaping @Sendable () -> [String] = { WakeSettings.load().phrases },
          heard: (@Sendable (VoiceEvent) -> Void)? = nil,
+         hears: (@Sendable (WakeHearing) -> Void)? = nil,
          recognizer: HeardSinceTheLock? = nil) {
         self.base = base
         self.soundPlaying = soundPlaying
@@ -90,7 +93,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         self.wordsCount = wordsCount
         self.names = names
         self.recognizer = recognizer
-        self.heard = heard
+        (self.heard, self.hears) = (heard, hears)
     }
 
     /// Of one microphone: the first that opens because of it.
@@ -280,7 +283,11 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
                 if heard.isFinal, !transcript.isJudgedRequest { transcript.isJudgedRequest = await hasItsTarget(transcript) }
             }
         }
-        guard saidFor == .anybody, heard.isFinal else { return transcript }
+        guard saidFor == .anybody else { return transcript }
+        guard heard.isFinal else {
+            hears?(.words(heard.text))
+            return transcript
+        }
         if StopPhrases.isStop(normalized: TextNormalizer.normalize(heard.text), config: .default) { return transcript }
         // An answer keeps its own proof of who said it.
         if answers, await isAnswer(heard.text) { return transcript }
@@ -295,6 +302,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         // The conversation ended meanwhile: what was said in it is let go.
         guard lock.withLock({ ended == conversation }) else { return nil }
         guard isAsked else {
+            // Not words from before the screen was locked.
+            if recognizer?.has(said) != false {
+                hears?(.setAside(heard.text, playing && transcript.measured?.isSomebodyNear != true ? .soundPlaying : .notARequest))
+            }
             WindowsTrace.log("conversation: not a request, ignored chars=\(heard.text.count) sound=\(playing) said=\(transcript.measured?.rawValue ?? "?")")
             return nil
         }
@@ -399,7 +410,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let closing = lock.withLock { () -> Task<Void, Never>? in
             guard open, openings == listening else { return nil }
             (open, talking, next) = (false, false, .anybody)
-            closing = Task { [base] in await base.stopListening() }
+            closing = Task { [base, speaking] in
+                await speaking?.closed()
+                await base.stopListening()
+            }
             return closing
         }
         await closing?.value

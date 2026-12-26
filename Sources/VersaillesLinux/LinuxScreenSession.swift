@@ -12,6 +12,7 @@ extension WindowsSessionAssembly {
         dependencies.frontWaiter = LinuxFrontApplicationWaiter()
         dependencies.newItemMenuProbe = LinuxNewItemProbe()
         dependencies.openApplications = LinuxOpenApplications()
+        dependencies.applications = test.applications ?? applications
         dependencies.clipboardChanges = { GnomeShell().copies() }
         dependencies.mediaPlayback = LinuxMedia(soundPlaying: soundPlaying)
     }

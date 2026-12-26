@@ -288,6 +288,8 @@ public final class WindowsTextToSpeechProvider: TextToSpeechProvider, @unchecked
                     cancel()
                     return nil
                 case let .failed(code):
+                    // The reply is only written then: nothing else tells why it was not heard.
+                    WindowsTrace.log("tts: failed code=\(code)")
                     cancel()
                     throw VersaillesError.system(operation: "tts.synthesize", code: code)
                 case let .audio(audio):

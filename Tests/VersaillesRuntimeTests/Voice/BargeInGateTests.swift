@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 /// Deterministic barge-in decisions (#29): explicit instants, synthetic levels, no audio.
 ///
@@ -150,9 +151,9 @@ final class VoiceEndpointingConfigurationOverrideTests {
     private let name = "barge-in-tests-\(UUID().uuidString)"
 
     /// On Windows the settings are a file in the profile of who runs the tests.
-    deinit { UserDefaults.standard.removePersistentDomain(forName: name) }
+    deinit { TestDefaults.open(name)?.removePersistentDomain(forName: name) }
 
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: name)! }
+    private func defaults() -> UserDefaults { TestDefaults.open(name)! }
 
     @Test func nothingSavedIsTheDefault() {
         #expect(VoiceEndpointingConfiguration.load(from: defaults()) == .default)

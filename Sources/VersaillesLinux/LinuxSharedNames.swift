@@ -63,7 +63,22 @@ extension ApplicationDeclaration {
     /// The desktop file of each program says what it is for.
     @Sendable
     public static func installed(_ app: AppRef) async -> ApplicationDeclaration? {
-        DesktopEntries.shared.entry(app.bundleID).flatMap { declaration(for: $0.categories) }
+        if KnownApplications.isSystemCalculator(app.bundleID, on: .linux) {
+            // Return is the equal sign there, and sends nothing.
+            return isGnomeCalculator(executable: processExecutablePath(pid: app.pid), box: flatpakScope(of: app.pid)) ? .init(category: nil, editsDocuments: true) : nil
+        }
+        return DesktopEntries.shared.entry(app.bundleID).flatMap { declaration(for: $0.categories) }
+    }
+
+    /// Whether what runs is the calculator of GNOME, from where only the administrator writes: a window says by itself which program it is of,
+    /// and any program may say this one. Flatpak and snap keep each program in a place, or a box, with its own name.
+    static func isGnomeCalculator(executable: String?, box: String?) -> Bool {
+        guard let executable else { return false }
+        if let box { return box.hasPrefix("app-flatpak-org.gnome.Calculator-") && executable == "/app/bin/gnome-calculator" }
+        let parts = executable.split(separator: "/", omittingEmptySubsequences: false)
+        return executable == "/usr/bin/gnome-calculator"
+            || parts.count == 7 && parts[0].isEmpty && parts[1] == "snap" && parts[2] == "gnome-calculator" && Int(parts[3]) != nil
+                && parts[4...] == ["usr", "bin", "gnome-calculator"]
     }
 
     static func declaration(for categories: Set<String>) -> ApplicationDeclaration? {

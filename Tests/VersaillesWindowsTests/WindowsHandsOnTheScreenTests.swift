@@ -173,7 +173,12 @@ extension WindowsPillTests {
         for (x, y) in [(0, 0), (1, 1), (333, 222), (GetSystemMetrics(SM_CXSCREEN) - 1, GetSystemMetrics(SM_CYSCREEN) - 1)] as [(Int32, Int32)] {
             try await driver.execute(.moveMouse(to: Point(x: Double(x), y: Double(y))))
             var place = POINT()
-            let read = GetCursorPos(&place)
+            var read = false
+            for _ in 0..<100 {
+                read = GetCursorPos(&place)
+                if read && place.x == x && place.y == y { break }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
             #expect(read && place.x == x && place.y == y,
                     "requested (\(x), \(y)), read (\(place.x), \(place.y)), GetCursorPos returned \(read)")
         }
@@ -260,6 +265,26 @@ extension WindowsPillTests {
         #expect(new.accelerator?.contains("N") == true)
         let title = await WindowsNewItemMenuProbe().commandNMenuItemTitle(in: opened, timeout: .seconds(1))
         #expect(title.map(ScreenIntentResolver.normalizedName) == ScreenIntentResolver.normalizedName(new.title))
+    }
+
+    /// "Abre o Bloco de Notas, não, deixa pra lá".
+    @Test(.enabled(if: TouchedWindow.hasScreen, "there is no desktop to touch"))
+    func anAppOpenedTooSoonCloses() async throws {
+        let before = Date(), opened = try await apps.open(application: "Notepad")
+        func isThere() -> Bool { applicationWindows().contains { $0.pid == opened.pid } }
+        try #require(isThere())
+        // As one of the tray: it was there before the request.
+        try await Task.sleep(for: .milliseconds(200))
+        await #expect(throws: VersaillesError.self) { try await apps.quit(opened, launchedSince: Date()) }
+        let gone = AppRef(bundleID: opened.bundleID, name: opened.name, pid: -1)
+        await #expect(throws: VersaillesError.self) { try await apps.quit(gone, launchedSince: before) }
+        // Another program came to the front while the one asked for was opening, and was taken for it.
+        let another = AppRef(bundleID: opened.bundleID, name: "Calculator", pid: opened.pid)
+        await #expect(throws: VersaillesError.self) { try await apps.quit(another, launchedSince: before) }
+        #expect(isThere())
+        try await apps.quit(opened, launchedSince: before)
+        for _ in 0..<100 where isThere() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!isThere())
     }
 
     /// "Delete" is grey while nothing is selected, which Notepad says only as its menu is about to open.

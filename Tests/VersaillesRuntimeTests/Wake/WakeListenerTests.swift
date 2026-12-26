@@ -20,6 +20,19 @@ final class Box<Value: Sendable>: @unchecked Sendable {
     }
 }
 
+/// A clock whose timers ring when the test says so.
+private final class TimerClock: WakeClock {
+    let asleep = Box<[Duration]>([]), rings = Box(false)
+    private let clock: ManualWakeClock
+    init(_ clock: ManualWakeClock) { self.clock = clock }
+    var now: ContinuousClock.Instant { clock.now }
+    func sleep(for duration: Duration) async throws {
+        asleep.update { $0.append(duration) }
+        defer { asleep.update { $0.removeLast() } }
+        while !rings.value { try await Task.sleep(for: .milliseconds(1)) }
+    }
+}
+
 /// What the test gives the listener. The listener reads the time as it takes each element: time by hand waits for ``allTaken()``.
 final class WatchedStream<Element: Sendable>: @unchecked Sendable {
     private let given = Box(0), asked = Box(0), isOver = Box(false)
@@ -69,12 +82,14 @@ final class FakeWakeAudio: WakeAudioSource, @unchecked Sendable {
 
     var isOpen: Bool { frames.value != nil }
 
-    /// 20 ms of audio at `level`, which ended at `time`; the first byte marks the buffer.
+    /// 20 ms of audio at `level`, which ended at `time`, `age` ago; the first byte marks the buffer.
     @discardableResult
-    func send(level: Float, marker: UInt8 = 0, at time: UInt64 = 0) -> Bool {
+    func send(level: Float, marker: UInt8 = 0, at time: UInt64 = 0, age: Duration = .zero) -> Bool {
         guard let frames = frames.value else { return false }
         let chunk = AudioChunk(format: format16k, data: Data(repeating: marker, count: 640), hostTimeNanos: time)
-        frames.give(WakeAudioFrame(chunk: chunk, level: level))
+        var frame = WakeAudioFrame(chunk: chunk, level: level)
+        frame.age = age
+        frames.give(frame)
         return true
     }
 
@@ -85,17 +100,25 @@ final class FakeWakeSession: SpeechToTextSession, @unchecked Sendable {
     let appended = Box<[AudioChunk]>([])
     let finished = Box(false)
     let cancelled = Box(false)
+    /// It closes its input and goes away only when this is false.
+    let isSlow = Box(false)
     let transcripts: AsyncThrowingStream<Transcript, Error>
     private let texts = WatchedStream<Transcript>()
 
     init() { transcripts = AsyncThrowingStream(unfolding: { [texts] in await texts.next() }) }
 
     func append(_ chunk: AudioChunk) async throws { appended.update { $0.append(chunk) } }
-    func finishInput() async throws { finished.value = true }
+    func finishInput() async throws {
+        finished.value = true
+        await untilItIsQuick()
+    }
     func cancel() async {
         cancelled.value = true
         texts.finish()
+        await untilItIsQuick()
     }
+    /// As a real one, it takes its time also when whoever waits was cancelled.
+    private func untilItIsQuick() async { if isSlow.value { await Task { [isSlow] in _ = await SignalWait.poll { !isSlow.value } }.value } }
 
     func say(_ text: String, isFinal: Bool, wordTimes: [UInt64]? = nil) {
         let now = Date()
@@ -127,6 +150,7 @@ final class FakeWakeRecognizer: WakeRecognizer, @unchecked Sendable {
 
 final class FakeWakeHandler: WakeActivationHandler, @unchecked Sendable {
     let activations = Box<[WakeActivation]>([])
+    let orders = Box<[WakeActivation]>([])
     let prepared = Box<[WakeActivation]>([])
     let levels = Box<[Float]>([])
     let dismissed = Box(0)
@@ -135,6 +159,7 @@ final class FakeWakeHandler: WakeActivationHandler, @unchecked Sendable {
     func prepareVoiceMode(_ call: WakeActivation) async { prepared.update { $0.append(call) } }
     func voiceLevelChanged(_ level: Float) { levels.update { $0.append(level) } }
     func dismissPreparedVoiceMode() async { dismissed.update { $0 += 1 } }
+    func runWhileSaid(_ order: WakeActivation) async { orders.update { $0.append(order) } }
     func openVoiceMode(_ activation: WakeActivation) async { activations.update { $0.append(activation) } }
     func followUpWindowChanged(isOpen: Bool, until: ContinuousClock.Instant?) async { windows.update { $0.append(isOpen) } }
 }
@@ -158,7 +183,9 @@ struct WakeListenerTests {
     private func listener(
         enabled: Bool = true,
         recognizer: FakeWakeRecognizer = FakeWakeRecognizer(),
-        soundPlaying: (@Sendable () async -> Bool?)? = nil
+        soundPlaying: (@Sendable () async -> Bool?)? = nil,
+        mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
+        timer: (any WakeClock)? = nil
     ) -> WakeListener {
         WakeListener(
             settings: WakeSettings(isEnabled: enabled, phrases: ["Versailles", "Oi Versailles"], preferredLanguages: ["pt-BR"]),
@@ -170,9 +197,35 @@ struct WakeListenerTests {
                 gate: WakeVoiceGateConfiguration(minimumVoiceDuration: .zero, hangover: .zero),
                 tickInterval: nil
             ),
-            clock: clock,
-            soundPlaying: soundPlaying
+            clock: timer ?? clock,
+            soundPlaying: soundPlaying,
+            mayRunAlready: mayRunAlready
         )
+    }
+
+    @Test("an order runs as its words come to rest, and the same recognizer hears the rest", arguments: [false, true])
+    func ordersWhileSaid(isPlaying: Bool) async throws {
+        let reads = Box(0), recognizer = FakeWakeRecognizer(), timer = TimerClock(clock)
+        let listener = listener(recognizer: recognizer, soundPlaying: { reads.update { $0 += 1 }; return isPlaying },
+                                mayRunAlready: { said, done in done.isEmpty && said.hasSuffix("e fecha") ? "abre o Notas" : nil }, timer: timer)
+        await listener.start()
+        #expect(await eventually { audio.isOpen })
+        let session = try #require(await speakUntilRecognizing(recognizer))
+        #expect(await eventually { reads.value > 0 })
+        session.say("Versailles, abre o Notas e fecha", isFinal: false)
+        #expect(await eventually { timer.asleep.value == [.milliseconds(150)] })
+        clock.advance(by: .milliseconds(150))
+        timer.rings.value = true
+        // The timer of the words, and nobody else, looks at them.
+        #expect(await eventually { timer.asleep.value.isEmpty })
+        if !isPlaying { #expect(await eventually { handler.orders.value.count == 1 }) }
+        session.say("Versailles, abre o Notas e fecha o Mail", isFinal: true)
+        #expect(await eventually { handler.activations.value.count == 1 })
+        #expect(handler.orders.value.map(\.request) == (isPlaying ? [] : ["abre o Notas"]))
+        let call = handler.activations.value.first
+        #expect(call?.request == "abre o Notas e fecha o Mail" && call?.goesOnWith == (isPlaying ? nil : "abre o Notas"))
+        #expect(recognizer.sessions.value.count == 1)
+        await listener.shutdown()
     }
 
     @Test("what played while the request was said goes with it, though it is over by the end", arguments: [

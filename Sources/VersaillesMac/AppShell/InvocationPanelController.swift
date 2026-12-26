@@ -695,7 +695,9 @@ public final class InvocationPanelController {
                 if case let .transcript(transcript) = event, transcript.isFinal, self?.conversing == true,
                    let running = self?.live.running?.id,
                    let adapter = self?.coordinator as? InvocationCoordinatorAdapter,
-                   let question = await adapter.session.pendingQuestion, self?.comesWithAStop(transcript) == false,
+                   let question = await adapter.session.pendingQuestion,
+                   await adapter.session.isSaid(self?.conversation?.saidByName(transcript.text) ?? transcript.text, to: question),
+                   self?.comesWithAStop(transcript) == false,
                    // Once the queue went on, the question is over: words that do not answer it are like any other.
                    self?.live.running?.id == running || ConfirmationMatcher.isAnswer(transcript.text) {
                     if self?.say(transcript, over: question, in: adapter.session) == false { await adapter.session.endUtterance() }
@@ -1073,7 +1075,7 @@ public final class InvocationPanelController {
             guard !Task.isCancelled else { return }
             startNextUtterance()
             // Left alone, as words that a video may have said are: what was asked at the pause still waits its turn.
-            if !waiting.isEmpty, await session.pendingQuestion == question, await !session.isAnswer(answer.text), !handed.isCancelled, isOpen,
+            if !waiting.isEmpty, await session.isUnanswered(question), await !session.isAnswer(answer.text), !handed.isCancelled, isOpen,
                !Task.isCancelled { live.enqueue(waiting) }
             if !Task.isCancelled { liveSpeechDelivery = nil }
         }

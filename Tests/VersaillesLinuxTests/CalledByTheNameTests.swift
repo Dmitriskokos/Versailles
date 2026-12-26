@@ -80,7 +80,8 @@ private actor Planned: TurnRouter {
             assembly = WindowsSessionAssembly(uiHost: host, overlay: overlay, secrets: bench.secrets, transport: transport,
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: request.device), soundPlaying: { false })
             assembly.voiceModels = bench.voice
-            assembly.test = .init(observer: EditorInFront(), executor: hands, recognizer: ear, nameMicrophone: room, clock: clock, router: router)
+            assembly.test = .init(observer: EditorInFront(), executor: hands, recognizer: ear, nameMicrophone: room, clock: clock)
+            if let router { assembly.test.router = { _ in router } }
             await assembly.setSilentMode(true)
             await assembly.start()
             assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),

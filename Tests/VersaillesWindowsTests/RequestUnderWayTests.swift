@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesTestSupport
-#if canImport(VersaillesLinux)
+#if os(Linux)
 @testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
@@ -16,7 +16,7 @@ struct RequestUnderWayTests {
         let state = Locked(AgentState.idle)
         let isConversing = Locked(false)
         func request(reading: Duration = .seconds(600)) -> RequestUnderWay {
-            RequestUnderWay(.init(started: { [told] opens in told.update { $0.append(opens ? "spoken" : "typed") } },
+            RequestUnderWay(.init(started: { [told] opens, _ in told.update { $0.append(opens ? "spoken" : "typed") } },
                                   ended: { [told] goesOn, stopped in told.update { $0.append(!goesOn ? "over" : stopped ? "goes on, stopped" : "goes on") } },
                                   isConversing: { [isConversing] in isConversing.value }, isAtRest: { [state] in state.value == .idle }),
                             reading: reading)

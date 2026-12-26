@@ -260,3 +260,6 @@
 {"text": "para mim abre o Safari", "locale": "pt-BR", "addressed": true, "stop": false, "route": "local", "expected": ["open \"Safari\""], "context": {"sessionOpen": true}}
 {"text": "para o café fica longe?", "locale": "pt-BR", "addressed": false, "stop": false, "route": "ignore", "expected": null}
 {"text": "para onde vai esse ônibus?", "locale": "pt-BR", "addressed": false, "stop": false, "route": "ignore", "expected": null}
+{"text": "Versailles, refresh the page", "locale": "en", "addressed": true, "stop": false, "route": "local", "expected": ["press cmd+r"], "context": {"sessionOpen": true, "snapshot": "browser-search-pt"}}
+{"text": "Versailles, go down", "locale": "en", "addressed": true, "stop": false, "route": "local", "expected": ["scroll @focused 0,-400"], "context": {"sessionOpen": true}}
+{"text": "Versailles, go down the street", "locale": "en", "addressed": true, "stop": false, "route": "decision", "expected": null, "context": {"sessionOpen": true}}
