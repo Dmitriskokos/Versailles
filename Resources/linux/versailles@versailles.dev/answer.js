@@ -298,7 +298,7 @@ export class Answer {
         const seen = Math.round(255 * content), target = this.size.width, change = ease((now - this._signedAt) / SIGN);
         this._sheet.set({visible: true, opacity: seen});
         this._sheet.set_size(target, this.size.height);
-        reach(this._sheet, target, width, height);
+        reach(this._sheet, target, width, height, RIGHT - 20);
         for (const area of this._signs) area.visible = area === this._newSign || (area === this._oldSign && change < 1);
         const size = 1 - 0.25 * change;
         this._oldSign?.set({opacity: seen * (1 - change), scale_x: size, scale_y: size});

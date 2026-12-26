@@ -44,7 +44,7 @@ export class Pill {
         }));
         this.actor = new St.Widget({style_class: 'versailles-pill', layout_manager: fixed(), visible: false, reactive: true,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY});
-        this._glass = new Glass(this.actor, MOST_WIDE, CAPSULE / 2);
+        this._glass = new Glass(this.actor, [MOST_WIDE, MOST_HIGH], CAPSULE / 2);
         this._words = new St.Widget({layout_manager: fixed(), clip_to_allocation: true});
 
         // Its shadow goes around it, and is not cut.
@@ -191,7 +191,7 @@ export class Pill {
         if (!this.isOpen || !this.answer.isOn) return this.leave();
         this.answer.stepAside(now());
         this._cancelButtons();
-        this.actor.reactive = false;
+        this.actor.reactive = this._scroll.reactive = false;
         this._go();
     }
 
