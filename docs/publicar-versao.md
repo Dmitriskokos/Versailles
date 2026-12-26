@@ -107,7 +107,9 @@ script publica nada: a publicação é o último passo, à mão.
    ```
 
    Ele sai em `~/.versailles-build/versailles_0.1.0_amd64.deb`. Com `--for-release` e sem endereço, o
-   script para antes de montar. Não publique o de `--diagnostics`: ele leva um comando de testes.
+   script para antes de montar. Ele também compila tudo do zero, porque um resto da compilação
+   anterior já fez um pacote que fechava ao abrir. Sem `--for-release`, o pacote é só para teste. Não
+   publique o de `--diagnostics`: ele leva um comando de testes.
 7. **Teste o instalador** no Windows e o pacote no Ubuntu antes de assinar: instale, abra e faça um
    pedido. No Ubuntu, saia da sessão e entre de novo depois de instalar. Copie para o Mac os mesmos
    arquivos que você testou, na pasta do `.dmg`.

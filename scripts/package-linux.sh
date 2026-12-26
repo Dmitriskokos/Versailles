@@ -7,7 +7,8 @@
 #   --diagnostics   adds the command `versailles-linux`. For a test machine, never for people: the version says so.
 #   --report-url    the HTTPS address that receives "Report a problem"; VERSAILLES_REPORT_URL when set. Without it the app only
 #                   copies or saves a report.
-#   --for-release   stops before building when there is no report address, or the version is not X.Y.Z.
+#   --for-release   stops before building when there is no report address, or the version is not X.Y.Z. It
+#                   builds everything again.
 #
 # Needs, besides Swift: libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev
 set -euo pipefail
@@ -52,6 +53,8 @@ APP="dev.versailles.Versailles"
 
 # The new build system of Swift 6.4 stops at the planning of this package.
 BUILD=(swift build --build-system native -c release --static-swift-stdlib --scratch-path "$OUT/linux/swift")
+# From nothing for people: a build over another left code that reserved a class with the size it had before, and the app died as it opened.
+if (( FOR_RELEASE )); then rm -rf "$OUT/linux/swift"; fi
 for product in "${PROGRAMS[@]}"; do "${BUILD[@]}" --product "$product"; done
 BIN="$("${BUILD[@]}" --show-bin-path)"
 

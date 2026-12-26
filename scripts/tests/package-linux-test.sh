@@ -17,9 +17,10 @@ case "\$*" in *--show-bin-path*) echo "$WORK/built" ;; esac
 END
 chmod +x "$WORK/bin/swift"
 
-FAIL=0 CODE=0
+FAIL=0 CODE=0 OLD_BUILD="$WORK/home/.versailles-build/linux/swift/old"
 package() {
     rm -rf "$WORK/asked" "$WORK/home/.versailles-build"
+    mkdir -p "$WORK/home/.versailles-build/linux/swift" && touch "$OLD_BUILD"
     CODE=0
     env -u VERSAILLES_REPORT_URL HOME="$WORK/home" PATH="$WORK/bin:$PATH" ${ADDRESS:+VERSAILLES_REPORT_URL="$ADDRESS"} \
         "$ROOT/scripts/package-linux.sh" "$@" > "$WORK/log" 2>&1 || CODE=$?
@@ -44,8 +45,10 @@ check "the address goes beside the program" address_is "$good"
 check "only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/versailles/report_url.txt")" = 644
 check "the extension says which package it came in" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["version-name"] != "9.8.7")' \
     "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
+check "a package to try takes what is left of the last build" test -e "$OLD_BUILD"
 ADDRESS="$good" package --for-release 9.8.7
 check "the address may come from who packages" address_is "$good"
+check "a package to publish is built from nothing" test ! -e "$OLD_BUILD"
 ADDRESS="https://other.example.test" package --for-release --report-url "$good" 9.8.7
 check "the one written in the command counts" address_is "$good"
 package --for-release 9.8.7
