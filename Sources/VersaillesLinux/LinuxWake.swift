@@ -49,6 +49,8 @@ extension WindowsSessionAssembly {
         await ensureSession()
         guard call.phrase != nil || call.isByTheSound, let session = currentSession(), let voice = stateLock.withLock({ calledVoice }) else { return false }
         guard await isResting(), voiceSession.isPresent(since: locks) else { return false }
+        // Heard just before the setup's test began: the call has the microphone.
+        await cancelSpokenTestListening(forRequest: true)
         guard let request = call.request, !request.isEmpty else {
             // They went on talking and none of it was written: the microphone of the request hears it again. Not with a name that
             // was written as something else, which would be part of the request.
