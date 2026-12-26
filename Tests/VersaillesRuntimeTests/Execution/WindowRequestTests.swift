@@ -90,7 +90,8 @@ struct WindowRequestTests {
 
     private func route(_ request: String, menu: Menu?, on system: HostSystem = .mac) async throws -> (decision: RouteDecision, modelCalls: Int) {
         let generator = FakeGeneratorProvider(events: [.textDelta("done\n"), .finished(GenerationUsage(model: "fake", total: .zero))])
-        var engine = TurnRouterEngine(generator: generator, plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows)))
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(system: system), generator: generator,
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows)))
         engine.citedApplications = Self.finder
         engine.menuCommand = menu
         var transcript = RoutingFixtures.transcript(request)
@@ -151,8 +152,10 @@ struct WindowRequestTests {
     func alreadyFillsTheScreen(_ request: String, _ system: HostSystem) async throws {
         let menu = Menu(.notPressed)
         let routed = try await route(request, menu: menu, on: system)
-        #expect(await menu.asked.isEmpty)
-        if system == .mac, case let .steps(steps, _, .local) = routed.decision { Issue.record("done with \(steps)") }
+        if system == .mac {
+            #expect(await menu.asked.count == 1, "the item is there, but already filled: no key is sent")
+            if case let .steps(steps, _, .local) = routed.decision { Issue.record("done with \(steps)") }
+        } else { #expect(await menu.asked.isEmpty) }
     }
 
     @Test("Neither a question nor Windows asks for that item", arguments: [("põe a janela em tela cheia?", HostSystem.mac), ("põe a janela em tela cheia", .windows)])
