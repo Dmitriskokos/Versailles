@@ -7,7 +7,7 @@ import VersaillesProviders
 /// Discovered on the turn router, like `DirectTextWriting`. The answer goes back to the router in
 /// `RoutingContext.earlyRound`, and only `continuePlanner` can turn it into steps.
 public protocol EarlyRoundPlanning: Sendable {
-    /// Nil when there is no text model, or no screen, to ask with.
+    /// Nil when there is no text model, or no screen, to ask with, and when the request has lost enough calls (`WastedCalls`).
     func earlyRound(transcript: Transcript, context: RoutingContext) async -> EarlyPlannerRound?
 }
 
@@ -19,6 +19,7 @@ public final class EarlyPlannerRound: @unchecked Sendable {
     private let events: AsyncThrowingStream<GenerationEvent, Error>
     private let relay: AsyncThrowingStream<GenerationEvent, Error>.Continuation
     private let startedAt = ContinuousClock.now
+    private let wasted: WastedCalls?
     private let lock = NSLock()
     private var firstTextAt: ContinuousClock.Instant?
     private var hasFailed = false
@@ -44,8 +45,12 @@ public final class EarlyPlannerRound: @unchecked Sendable {
         case turnEnded
     }
 
-    init(request: GenerationRequest, snapshot: AccessibilitySnapshot, answer: AsyncThrowingStream<GenerationEvent, Error>) {
+    init(
+        request: GenerationRequest, snapshot: AccessibilitySnapshot, wasted: WastedCalls? = nil,
+        answer: AsyncThrowingStream<GenerationEvent, Error>
+    ) {
         self.request = request
+        self.wasted = wasted
         self.snapshot = snapshot
         (events, relay) = AsyncThrowingStream<GenerationEvent, Error>.makeStream(bufferingPolicy: .unbounded)
         let forwarder = Task { [weak self, relay] in
@@ -90,7 +95,7 @@ public final class EarlyPlannerRound: @unchecked Sendable {
     ) -> AsyncThrowingStream<GenerationEvent, Error>? {
         guard claim(for: request, on: snapshot) else { return nil }
         let (answer, continuation) = AsyncThrowingStream<GenerationEvent, Error>.makeStream(bufferingPolicy: .unbounded)
-        let reading = Task { [events] in
+        let reading = Task { [events, wasted] in
             var wrote = false
             do {
                 do {
@@ -99,6 +104,7 @@ public final class EarlyPlannerRound: @unchecked Sendable {
                         continuation.yield(event)
                     }
                 } catch where !wrote && !TextModelRetry.isLate(error) && !Task.isCancelled {
+                    wasted?.add()
                     for try await event in again() { continuation.yield(event) }
                 }
                 continuation.finish()
@@ -133,6 +139,7 @@ public final class EarlyPlannerRound: @unchecked Sendable {
             return true
         }
         guard mine else { return }
+        wasted?.add()
         forwarder?.cancel()
         relay.finish(throwing: CancellationError())
     }

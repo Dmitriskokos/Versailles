@@ -148,6 +148,34 @@ struct EarlyRoundTests {
         #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"])
     }
 
+    @Test("two early answers of a request dropped: its next rounds are asked for only on the screen that was confirmed")
+    func twoDropped() async {
+        let session = makeSession(["click @a\n", "click @a\ndone\n", "click @c\n", "click @a\ndone\n", "click @b\n", "done\n"])
+        let differs: ScriptedWait.Wait = { early in
+            let before = session.writer.requests.count
+            await show(second, early, until: session.writer, has: before + 1)
+            return reading(third, 3)
+        }
+        await session.observer.onWait { early in
+            await session.observer.onWait { early in
+                await session.observer.onWait { early in
+                    #expect(await waitUntil { session.log.lines.count { $0.hasPrefix("call ") && $0.contains("round=2 ") } == 2 }, "the early one and the real one")
+                    for _ in 0..<2_000 where session.writer.requests.count < 6 {
+                        early(.screen(reading(second, 4)))
+                        await Task.yield()
+                    }
+                    return reading(second, 5)
+                }
+                return try await differs(early)
+            }
+            return try await differs(early)
+        }
+        await session.run()
+        #expect(session.early == (1...2).map { "early round=\($0) used=no reason=request savedMs=0 wastedCalls=1" })
+        #expect(session.writer.requests.count == 6)
+        #expect(await waitUntil { await session.executor.executedSteps.count == 3 })
+    }
+
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
     func changeAnnounced() async throws {
         let session = makeSession(["click @a\n", nil, "done\n"])
