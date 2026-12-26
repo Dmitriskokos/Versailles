@@ -282,12 +282,15 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Accessibility/SettledHitTestTests.swift",
     "VersaillesMacTests/AppShell/ChatGPTSignInTests.swift",
     "VersaillesMacTests/AppShell/HumanOverlayTests.swift",
+    "VersaillesMacTests/AppShell/InvocationLiveSpeechTests.swift",
     "VersaillesMacTests/Audio/CleanSpeechTests.swift",
     "VersaillesMacTests/Audio/EchoCancellerTests.swift",
     "VersaillesMacTests/Audio/NearbyVoiceTests.swift",
     "VersaillesMacTests/Audio/VoiceEvidenceTests.swift",
     "VersaillesMacTests/Support/SignalPolling.swift",
+    "VersaillesMacTests/Support/Locked.swift",
     "VersaillesMacTests/Support/TestEnvironment.swift",
+    "VersaillesWindowsTests/RequestUnderWayTests.swift",
 ]
 if hasDesktopLibraries {
     targets += [

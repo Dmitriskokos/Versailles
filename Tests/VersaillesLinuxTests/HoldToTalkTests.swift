@@ -95,10 +95,18 @@ actor CountingHands: StepExecutor {
     private(set) var actions: [Action] = []
     /// What they began takes this long.
     let gate = Gate()
+    /// Where the programs open, when a test asks what became of them.
+    private let programs: FakeApplicationController?
+    init(on programs: FakeApplicationController? = nil) { self.programs = programs }
     func executeStep(_ step: ActionStep, approvedTarget: ScreenElement?) async -> ActionExecutionResult {
         actions.append(step.action)
         await Task.detached { [gate] in gate.waits() }.value
-        return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+        var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+        if let programs, case let .openApplication(name) = step.action {
+            result.openedApplicationWasRunning = try? await programs.runningApplications().contains { $0.name == name }
+            result.openedApplication = try? await programs.open(application: name)
+        }
+        return result
     }
     func resetInterruptState() async {}
     nonisolated func stopMonitoring() {}

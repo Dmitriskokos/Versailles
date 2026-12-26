@@ -268,7 +268,12 @@ extension WindowsSessionAssembly {
         case .invocationListeningStopped, .invocationCancelled:
             // Before the task has its turn: the person may press again.
             voiceSession.closes()
-            voiceSession.hold.enqueue { [self] in await endWhatListens() }
+            let isTyping = action == .invocationListeningStopped
+            voiceSession.hold.enqueue { [self] in
+                await endWhatListens()
+                // Who types instead lets the part that runs end. Who closed the bar stops it too (`closeTheRequest`).
+                if !isTyping { await voiceOfTheSession?.live?.leave() }
+            }
         case .invocationTextSubmitted(let text):
             voiceSession.closes()
             Task { await submitText(text) }
