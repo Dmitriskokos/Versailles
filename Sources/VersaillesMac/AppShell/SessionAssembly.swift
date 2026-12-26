@@ -213,8 +213,7 @@ public struct SessionAssembly: Sendable {
     func makeGate() -> SafetyStepGate {
         SafetyStepGate(taintTracker: TaintTracker(), ownProcessIdentity: ShellIdentity.agent,
                        preferencesStore: confirmationPreferences, diagnostics: { ShortcutTrace.log($0) },
-                       readAround: { [accessibility] in await accessibility.surroundings(of: $0) },
-                       fieldsAround: { [accessibility] in await accessibility.textFields(around: $0) })
+                       readAround: { [accessibility] in await accessibility.surroundings(of: $0) })
     }
 
     /// Create a fresh stream subscription only for an explicitly invoked, authorized session.

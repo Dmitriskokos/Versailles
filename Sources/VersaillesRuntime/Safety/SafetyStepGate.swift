@@ -156,8 +156,6 @@ public struct SafetyStepGate: StepGate {
     private let diagnostics: (@Sendable (String) -> Void)?
     /// Reads again what is around one element, when the reading of the screen was cut (`AccessibilityReader.surroundings(of:)`).
     private let readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)?
-    /// Every text field of the page of one element, in sight or not (`AccessibilityReader.textFields(around:)`).
-    private let fieldsAround: (@Sendable (ScreenElement) async -> [ScreenElement]?)?
     /// How long what is around a button may take to be read again right before the press (`SecondLook`). Past it, the person is asked.
     private let longestSecondLook: Duration
     /// Whose keys, applications and dialogs the step is judged by.
@@ -171,14 +169,12 @@ public struct SafetyStepGate: StepGate {
         preferencesStore: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
         diagnostics: (@Sendable (String) -> Void)? = nil,
         readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil,
-        fieldsAround: (@Sendable (ScreenElement) async -> [ScreenElement]?)? = nil,
         longestSecondLook: Duration = .milliseconds(300),
         system: HostSystem = .current
     ) {
         self.system = system
         self.diagnostics = diagnostics
         self.readAround = readAround
-        self.fieldsAround = fieldsAround
         self.longestSecondLook = longestSecondLook
         self.preferencesStore = preferencesStore
         self.safetyGate = safetyGate
@@ -295,11 +291,9 @@ public struct SafetyStepGate: StepGate {
     }
 
     /// `target` with what is around it that may decide about `step`: the button its key stands for and, where the person chose not to be
-    /// asked, whether sending may do something else too. `mayReach`: whether the words may let these reasons run by what is around;
-    /// `takesASecret`: the observer marked some field as protected.
+    /// asked, whether sending may do something else too.
     private func lookingAround(
-        _ target: TargetContext, for step: ActionStep, on snapshot: AccessibilitySnapshot, focused: ScreenElement?, maySendUnasked: Bool,
-        takesASecret: Bool, mayReach: ([SafetyReason]) -> Bool
+        _ target: TargetContext, for step: ActionStep, on snapshot: AccessibilitySnapshot, focused: ScreenElement?, maySendUnasked: Bool
     ) async -> TargetContext {
         var target = target
         // The address of the page is the outer one's: a link of a page inside it may lead to that same page.
@@ -323,23 +317,11 @@ public struct SafetyStepGate: StepGate {
         if let click = KeyOnAButton.click(for: step, on: target, requestText: nil) { own += reasons(click.step, click.target) }
         let before = KeyOnAButton.clickBeforeTyping(step, on: target)
         if let before { own += reasons(before.step, before.target) }
-        if mayReach(own) {
-            // Read now, whole or not: a password may have come up since, or somebody else may get what is shared.
-            // The password of a long form may be above what is in sight.
-            let maySubmit = own.contains(.send) || own.contains(.submit), element = target.element, known = isLookingForIt ? piece : nil
-            let readFields: (@Sendable () async -> [ScreenElement]?)? = if isCut, maySubmit, let element { { await fieldsAround?(element) } } else { nil }
-            let look = await SecondLook.read(within: longestSecondLook, around: {
-                if isLookingForIt { known } else { await around(element) }
-            }, fields: readFields)
-            diagnostics?(look.logLine)
-            piece = look.piece
-            target.reach = look.fields.flatMap { Self.reach(around: target.element, now: piece, on: snapshot, fields: $0, focused: focused, takesASecret: takesASecret) }
-        }
         guard maySendUnasked, own.contains(.send) || own.contains(.submit) else { return target }
 
         target.mayDoMoreThanSend = target.returnButton != nil || Self.sendingMayDoMore(around: target.element, on: snapshot, focused: focused)
         guard isCut, !target.mayDoMoreThanSend else { return target }
-        if !isLookingForIt, piece == nil { piece = await around(target.element) }
+        if !isLookingForIt { piece = await around(target.element) }
         // In doubt about something in sight it asks. What is out of sight never comes whole in a heavy page: only what was read of it counts.
         target.mayDoMoreThanSend = snapshot.truncated && piece?.truncated != false
             || piece.map { Self.sendingMayDoMore(around: target.element, on: $0, focused: nil) } == true
@@ -351,26 +333,21 @@ public struct SafetyStepGate: StepGate {
         return await readAround(element)
     }
 
+    /// The plain form that `button` sends, read whole before and again now, in time.
+    private func plainForm(sentBy button: ScreenElement, on snapshot: AccessibilitySnapshot) async -> PlainForm? {
+        guard !snapshot.truncated, snapshot.offscreenLeftOut != true, !DialogText.holds(button, in: snapshot) else { return nil }
+        let look = await SecondLook.read(within: longestSecondLook) { await around(button) }
+        diagnostics?(look.logLine)
+        guard let now = look.piece, !now.truncated, now.offscreenLeftOut != true, !DialogText.holds(button, in: now),
+              [snapshot, now].allSatisfy({ UnreadParts.silentFrames($0.elements).isEmpty }) else { return nil }
+        return PlainForm.around(button, near: now.elements, page: snapshot.elements)
+    }
+
     /// Whether what is around `element` says that sending pays, erases, accepts or lets somebody in, or was not read beside it.
     private static func sendingMayDoMore(around element: ScreenElement?, on snapshot: AccessibilitySnapshot, focused: ScreenElement?) -> Bool {
         let place = DialogText.withoutTheDraft(in: focused, of: snapshot)
         return SendingPlace.doesMoreThanSend(dialog: DialogText.around(element, in: place), elements: place.elements)
             || DialogText.ownWords(around: element, in: place).map(SendingPlace.letsSomebodyIn) == true || UnreadParts.areWith(element, in: snapshot)
-    }
-
-    /// What is around a step that submits, shares, attaches or clears: `now`, and in the reading the step was made on. Nil when it was not read
-    /// whole, but for an item of a menu, which is in no window and says all by its name.
-    private static func reach(
-        around element: ScreenElement?, now: AccessibilitySnapshot?, on snapshot: AccessibilitySnapshot, fields: [ScreenElement], focused: ScreenElement?, takesASecret: Bool
-    ) -> ReachingPlace? {
-        let read = now?.truncated == false ? now : nil
-        guard read != nil || element?.role == .menuItem && !snapshot.truncated else { return nil }
-        let before = DialogText.withoutTheDraft(in: focused, of: snapshot), screens = read.map { [$0, before] } ?? []
-        let dialogs = [read, before].compactMap { $0 }.compactMap { DialogText.around(element, in: $0) }
-        return ReachingPlace(
-            dialog: dialogs.isEmpty ? nil : dialogs.joined(separator: " "), near: read?.elements ?? [], page: before.elements, fields: fields, takesASecret: takesASecret,
-            isUnread: screens.contains { UnreadParts.areWith(element, in: $0) },
-            letsSomebodyIn: screens.contains { DialogText.ownWords(around: element, in: $0).map(SendingPlace.letsSomebodyIn) == true })
     }
 
     /// `step` as one that only opens a reply, if on this screen the press can send nothing: no dialog is open, nothing is attached or
@@ -562,10 +539,12 @@ public struct SafetyStepGate: StepGate {
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
-                                         maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker),
-                                         takesASecret: focusedElementIsSecure || metadata?.secureElementIDs.isEmpty == false) { reasons in
-                input.speaker == .person && step.origin != .untrusted
-                    && ConfirmationCategoryPolicy.dependsOnThePlace(reasons, requestText: input.userRequestText, asksBefore: preferences.asksBefore)
+                                         maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker))
+            // The words that send a form are read against the form itself.
+            if input.speaker == .person, !preferences.asks(before: .sendOrPublish), !focusedElementIsSecure, metadata?.secureElementIDs.isEmpty != false, let element,
+               PlainForm.mayRelease(known, reasons: RiskClassifier.classify(step: known, context: SafetyContext(target: target, now: .distantPast)).reasons,
+                                    button: element, requestText: input.userRequestText) {
+                target.plainForm = await plainForm(sentBy: element, on: snapshot)
             }
         }
         return SafetyContext(
@@ -598,8 +577,7 @@ public struct SafetyStepGate: StepGate {
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
         var evaluation = evaluate(input.userRequestText)
-        if evaluation.verdict == .allow, let turnID = input.turnID, step.origin == .planner
-            || ConfirmationCategoryPolicy.isReleasedByAnOrder(evaluation, by: step, context: safetyContext, requestText: input.userRequestText) {
+        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil, let turnID = input.turnID {
             // Allowed only because the person asked: the words release one action of the kind, not several.
             let unasked = evaluate(nil)
             // Words that only made the address of a link believed released a page to write on, not the sending.

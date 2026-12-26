@@ -133,7 +133,7 @@ O resultado da avaliação é imutável para aquele passo. Se o contexto muda �
 | mover arquivo único para a lixeira | `medium` | reversível pela lixeira; múltiplos arquivos ou pastas inteiras sobem para `high` |
 | “Eliminar”, “Limpar tudo”, “Limpar conversa”, “Clear all” | `medium` | contam como apagar; “limpa a foto” não autoriza “Excluir foto”; “Limpar busca”, “Limpar filtros”, “Limpar formatação” e “Formatar texto” só arrumam e ficam em `low` |
 | “Move to Bin”, “Bin”, “Bin 3 items”, “Bin selected”, “Bin message”, “Throw away”, “Clear site data”, “Limpar cookies”, “Drop table”, “Drop users table”, “Empty cart”, “Desinstalar”, “Uninstall” | `medium` | contam como apagar, pelo verbo e pelo que se perde; “Move to folder”, “Bin calendar”, “Drop shadow”, “Drop table here to import”, “Empty document”, “Clear form data”, “Limpar data” e “Limpar cache” ficam em `low` |
-| “Wipe”, “Purge”, “Shred”, “Destroy”, “Limpar lixeira”, “Limpar o histórico”, “Limpar todos os dados” | `high` | exclusão permanente. “Limpa o histórico” e “limpa todos os dados” seguem “Apagar para sempre” (6.13); o resto pergunta sempre, mesmo pedido |
+| “Wipe”, “Purge”, “Shred”, “Destroy”, “Limpar lixeira”, “Limpar o histórico”, “Limpar todos os dados” | `high` | exclusão permanente: pergunta sempre, mesmo pedida |
 | apagar permanentemente, esvaziar lixeira, sobrescrever arquivo, remover conta | `high` | irreversível ou de recuperação incerta |
 | apagar disco, volume, diretório de sistema ou conjunto massivo/indiscriminado | `blocked` | destruição catastrófica fora do espaço do agente |
 | baixar arquivo | `medium` | baixar não é executar; arquivo pode substituir dados ou ocupar espaço |
@@ -418,28 +418,19 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 - **A barra de endereço do Explorador e a janela Executar** rodam o que está escrito nelas e seguem a regra do Terminal. Ir para uma pasta deste computador não pergunta.
 - **Comandos que nunca rodam**, além dos da seção 5: os que baixam e executam (`iwr … | iex`, `mshta https:…`), o PowerShell codificado, `format`, `diskpart`, apagar a raiz de um disco, desligar o antivírus, o firewall ou o Controle de Conta, e copiar as senhas guardadas.
 
-### 6.13 Formulário, compartilhar, anexar e limpar o histórico (26/12/2026)
+### 6.13 Formulário simples (26/12/2026)
 
-Decisão de produto: estes passos perguntavam sempre, sem nenhuma linha dos Ajustes que os governasse. Com a linha ligada, continuam perguntando. Desligada, a última frase da pessoa libera **um botão, uma vez, agora, com a pessoa e a coisa que ela disse**. Na dúvida, pergunta.
+Decisão de produto: com “Enviar ou publicar” desligada, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Com a linha ligada, continua perguntando. Compartilhar, anexar e limpar o histórico não mudam: perguntam sempre.
 
-| Pedido | Razão do passo | Linha |
-|---|---|---|
-| “envia o formulário”, “se inscreve na newsletter”, “clica em cadastrar” | `submit`; também `send`, quando o botão do formulário é “Enviar” | “Enviar ou publicar” |
-| “compartilha esse arquivo com a Ana” | `sharing` | “Enviar ou publicar” |
-| “anexa essa foto” | `upload` | “Enviar ou publicar” |
-| “limpa o histórico”, “limpa todos os dados” | `permanentDelete` | “Apagar para sempre” |
+A regra (`PlainForm`) é uma lista curta do que é conhecido. O que não está nela pergunta.
 
-- **O pedido** (`ReachingOrder`) é lido à parte de `RequestIntent`, por uma lista curta e fechada, e só na última frase. Palavra fora da lista, negação, condição, hora marcada, citação ou pergunta: não há pedido, e o passo pergunta como antes. Uma mensagem pedida na mesma frase segue as regras dela.
-- **O botão** tem de dizer só aquilo. “Confirmar”, “Cadastrar cartão”, “Compartilhar tela”, “Convidar” e “Compartilhar pasta” perguntam. Para limpar, o que o botão limpa tem de ser o que foi dito.
-- **O lugar** (`ReachingPlace`) é lido de novo na hora do clique (`AccessibilityReader.surroundings(of:)`), e vale junto com a leitura em que o passo foi pensado. Se não veio inteiro, ou passou de 300 ms (`SecondLook`), pergunta. O registro do app diz quanto levou, e nada do que havia ali. Um item de menu não está em janela nenhuma, e vale pelo nome.
-  - **Formulário, compartilhar e anexar:** perguntam com campo protegido, senha, documento, cartão, saúde ou renda no campo ou ao lado dele, também dentro de um quadro; com campo que nada nomeia; com cobrança, termos ou regulamento. Se a tela não foi lida inteira, os campos fora da vista também contam para o formulário (`AccessibilityReader.textFields(around:)`).
-  - **Formulário:** precisa de um campo além da mensagem. Numa conversa, “envia o formulário” não vale. A inscrição só vale onde se fala da newsletter, e não onde se cria uma conta.
-  - **Compartilhar:** a pessoa dita tem de estar no botão, num campo ou na janela, e mais ninguém escolhido. Papel de administrador ou de edição, pasta, vários itens e “qualquer pessoa com o link” perguntam; este último só passa quando o pedido diz isso.
-  - **Limpar:** pergunta quando a janela avisa que sai da conta ou que vale em todos os aparelhos.
-- **Quem falou.** Só vale para `person` (6.6). Sem o atalho pergunta, também com o ajuste de 6.6 desligado.
-- **Uma vez por pedido** para formulário, compartilhar e anexar, com qualquer nome de botão e quem quer que tenha escrito o passo. Limpar com o mesmo nome, no menu e depois na janela que ele abre, não leva nada a mais; com outro nome, pergunta.
+- **O pedido:** a última frase é só a ordem, como “envia o formulário”, “faz a inscrição”, “faz o cadastro”, “submit the form” e “sign me up”. Uma pergunta, uma palavra a mais ou uma citação não é a ordem. Só vale para `person` (6.6).
+- **O botão** é um botão da página que diz só isso: “Enviar”, “Inscrever”, “Cadastrar”, “Submit”. Item de menu, tecla e janela de aviso perguntam.
+- **Os campos** têm todos um nome conhecido: nome, sobrenome, e-mail, telefone, cidade, estado, país, empresa, cargo, mensagem, comentário, assunto, quantidade de pessoas e data do evento, e os mesmos em inglês. Um deles é o nome da pessoa. Campo com outro nome, sem nome, protegido ou que não deu para ler pergunta, e caixa marcada também.
+- **A página** não fala de dinheiro nem tem destinatário ou conversa. Perto do botão também não há termos, conta, acesso ou outro botão que não seja “Cancelar”, “Limpar” ou “Voltar”, e uma frase comprida só passa se todas as palavras dela forem conhecidas.
+- **Newsletter:** “me inscreve na newsletter” vale quando há um campo só, de e-mail, e o botão é “Inscrever” ou “Subscribe”.
+- **A leitura:** a tela tem de ter vindo inteira, e o que está em volta do botão é lido de novo na hora do clique. Se não vier inteiro, ou passar de 300 ms (`SecondLook`), pergunta. O registro do app diz quanto levou, e nada do que havia ali.
 - Passo que veio de texto da tela, sinal de instrução e bloqueio não mudam.
-- **Vários itens para a Lixeira** seguem a regra de um item só (“apagar com volta”). Sem volta, são de “Apagar para sempre”.
 
 ## 7. Regras de contaminação (taint)
 

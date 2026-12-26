@@ -34,7 +34,6 @@ enum ActionVerbs {
         .union(["install", "reinstall", "update", "upgrade"])
     static let grant = forms(["autorizar", "permitir", "conceder", "aprovar", "liberar", "sacar"])
         .union(["authorize", "authorise", "allow", "grant", "approve", "release", "withdraw"])
-    static let share = forms(["compartilhar"]).union(["share"])
     static let open = forms(["abrir", "iniciar", "rodar", "executar", "entrar"])
         .union(["open", "launch", "start", "run", "execute", "vai", "va", "go", "switch", "muda", "troca"])
 

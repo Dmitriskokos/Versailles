@@ -18,12 +18,6 @@ public actor RequestLedger {
         case copy
         case paste
         case delete
-        /// A form, a share and an attachment are each their own, and leave the message to be sent.
-        case submit, share, attach
-        /// By the name of its button: the menu and the sheet it opens say the same thing, and the second takes nothing more.
-        case clear([[String]])
-
-        var isAClearing: Bool { if case .clear = self { true } else { false } }
     }
 
     private var turnID: UUID?
@@ -42,21 +36,9 @@ public actor RequestLedger {
             self.turnID = turnID
             released = [:]
         }
-        // Return presses the button of its form.
-        let click = KeyOnAButton.click(for: step, on: context.target, requestText: requestText)
-        var place = context
-        place.target = click?.target ?? context.target
-        let order = ConfirmationCategoryPolicy.orderReleasing(click?.step ?? step, reasons: unasked.reasons, context: place, requestText: requestText)
-        if case .clear = order {
-            let own = Kind.clear(ConfirmationCategoryPolicy.names(of: place.target.element).map { $0.filter { !["o", "the"].contains($0) } })
-            guard !released.keys.contains(where: { $0.isAClearing && $0 != own }) else { return false }
-            released[own] = 1
-            return true
-        }
-        if let kind = Self.reaching(unasked.reasons, order) {
-            guard released[kind] == nil else { return false }
-            released[kind] = 1
-            return true
+        if PlainForm.releases(step, reasons: unasked.reasons, context: context, requestText: requestText) {
+            // A form and a message are both one thing sent, whichever rule releases them.
+            return released.updateValue(1, forKey: .send) == nil
         }
         guard let category = ConfirmationCategoryPolicy.category(
             of: step, risk: unasked.risk, reasons: unasked.reasons, context: context, bundleIdentifier: nil),
@@ -67,11 +49,6 @@ public actor RequestLedger {
         guard released[kind, default: 0] < limit else { return false }
         released[kind, default: 0] += 1
         return true
-    }
-
-    private static func reaching(_ reasons: [SafetyReason], _ order: ReachingOrder?) -> Kind? {
-        if reasons.contains(.submit) || order == .submit || order == .enroll { return .submit }
-        return reasons.contains(.sharing) ? .share : reasons.contains(.upload) ? .attach : nil
     }
 
     private static func kind(of action: Action, category: ConfirmationCategory, target: TargetContext) -> Kind? {
