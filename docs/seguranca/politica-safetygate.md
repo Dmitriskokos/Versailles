@@ -246,6 +246,7 @@ Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por 
 | há som, sem prova, e a tela tentou dar ordens, um agente externo pediu, a tela escreveu o passo ou não se sabe qual é o alvo (`requiresPhysicalConfirmation`) | só com a prova, nunca só com o nome nem com o atalho | o mesmo: o app abaixa o som |
 | **numa chamada, com qualquer pedido** | só com a prova, nunca só com o nome | “Silencie a chamada e diga “confirmar”, ou clique”; o som da chamada não é tocado |
 | a palavra dita com o atalho segurado, também numa chamada, com o pedido sem dúvida | sim, sem outra prova: a mão no teclado vale como o clique | a palavra do botão ou o ato |
+| o sistema não diz se há som (macOS 14.0 e 14.1) | só com a prova, ou com o atalho | “Segure o atalho e diga “confirmar”, ou clique”; onde o atalho não responde, “Silencie o som e diga “confirmar”, ou clique” |
 | o pedido em dúvida, fora de chamada, numa saída sem volume que o app possa abaixar | só com a prova | “Silencie o som e diga “confirmar”, ou clique” |
 | exclusão permanente | nas mesmas condições, dizendo o ato | “pode apagar”; “confirmar” não basta |
 | rejeitar, cancelar, parar | **sim, sempre**, de qualquer origem | “não”, “cancela”, “para” |

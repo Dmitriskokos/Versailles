@@ -24,6 +24,8 @@ actor QuietWatch {
     private var isReading: Bool
     private var silencing: Task<SoundSilence, Never>?
     private var isInACall = false
+    /// The system did not say whether sound plays.
+    private var cannotTell = false
     /// The last time somebody on a call was heard, or nobody could tell that it was not one.
     private var lastCall: ContinuousClock.Instant?
     /// Since when nothing comes out of this computer, by the hand of `silencer`.
@@ -68,7 +70,7 @@ actor QuietWatch {
     var isAboutToSilence: Bool { silencer != nil && isReading && silencing == nil }
 
     /// What to tell somebody whose answer the sound that is left does not let count.
-    var soundLeft: AnswerSetAside { isInACall ? .mayBeTheCall : .mayBeTheComputer }
+    var soundLeft: AnswerSetAside { isInACall ? .mayBeTheCall : cannotTell ? .cannotTell : .mayBeTheComputer }
 
     /// Whether nothing played during an answer that ends now. `began`: the earliest its first word may have been said; without
     /// it, the answer is taken to be as long as one can be.
@@ -98,8 +100,10 @@ actor QuietWatch {
     /// Whether sound may be coming out now, once it was taken away if it is to be.
     @discardableResult func isPlaying() async -> Bool {
         let asked = now()
-        guard await playback.isAnySoundPlaying() != false else { return false }
+        let sound = await playback.isAnySoundPlaying()
+        guard sound != false else { return false }
         lastSound = now()
+        cannotTell = sound == nil
         let call = await playback.isInACall()
         isInACall = call == true
         if call != false { lastCall = now() }

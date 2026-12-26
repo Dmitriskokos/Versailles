@@ -1940,7 +1940,15 @@ public actor SessionCoordinator {
         if origin != .wakePhrase, !mayBeFromACall, SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker) { return .needsTheName }
         guard let quiet = pending.quiet else { return .mayBeTheComputer }
         if await quiet.isAboutToSilence { return .saidOverSound }
-        return await quiet.isPlaying() ? quiet.soundLeft : .saidOverSound
+        return await quiet.isPlaying() ? soundLeft(under: pending) : .saidOverSound
+    }
+
+    /// The shortcut is only offered where it answers.
+    private func soundLeft(under pending: PendingConfirmation) async -> AnswerSetAside {
+        let left = await pending.quiet?.soundLeft ?? .mayBeTheComputer
+        let shortcutAnswers = configuration.answerShortcut != nil && SpokenApproval.counts(
+            .shortcut, measured: nil, requestedBy: currentSpeaker, evaluation: pending.evaluation, mayBeFromACall: false)
+        return left == .cannotTell && !shortcutAnswers ? .mayBeTheComputer : left
     }
 
     /// An output left open that plays nothing, as a paused video's, is silence.
@@ -1981,7 +1989,7 @@ public actor SessionCoordinator {
         let words = wordsOfAYes(to: pending)
         let mayBeFromACall = await pending.quiet?.mayBeFromACall(since: timeSource.now()) ?? true
         let takesTheName = !mayBeFromACall && SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker)
-        let soundLeft = await pending.quiet?.soundLeft ?? .mayBeTheComputer
+        let soundLeft = await soundLeft(under: pending)
         guard pendingConfirmation?.id == id else { return }
         await dependencies.overlay.inviteSpokenAnswer(
             isPlaying && !takesTheName ? soundLeft.line(saying: words, name: calledName)

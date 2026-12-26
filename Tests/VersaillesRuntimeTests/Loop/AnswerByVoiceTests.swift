@@ -11,10 +11,10 @@ import VersaillesTestSupport
 struct AnswerByVoiceTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
-        private var playing = false
+        private var playing: Bool? = false
         private let call: Bool?
         init(call: Bool? = false) { self.call = call }
-        func play(_ now: Bool) { lock.withLock { playing = now } }
+        func play(_ now: Bool?) { lock.withLock { playing = now } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? { lock.withLock { playing } }
         func isInACall() async -> Bool? { call }
@@ -329,6 +329,22 @@ struct AnswerByVoiceTests {
         await bench.say(question.words, wordTimes: [Bench.room] + question.words.split(separator: " ").map { _ in Bench.room })
         await bench.settle()
         #expect(await bench.runs())
+        await bench.end(turn)
+    }
+
+    @Test("where the system does not say what plays, the pill asks for the shortcut, if it answers", arguments: [
+        ("⌥Espaço" as String?, nil as Double?, AnswerSetAside.cannotTell), (nil, nil, .mayBeTheComputer), ("⌥Espaço", 0.35, .mayBeTheComputer),
+    ])
+    func nobodyCanTell(shortcut: String?, injection: Double?, reason: AnswerSetAside) async {
+        let bench = Bench(["Fechar documento"], injection: injection, shortcut: shortcut, silencing: .impossible, call: nil)
+        bench.playback.play(nil)
+        let turn = await bench.ask()
+        await bench.listening()
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(reason) }, "from the start")
+        await bench.say("Versailles, confirmar")
+        await bench.settle()
+        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(reason)] })
+        await bench.staysAsking()
         await bench.end(turn)
     }
 

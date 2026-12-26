@@ -17,6 +17,8 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
     case mayBeTheComputer
     /// Somebody is on a call, whose sound is left alone, and only the room counts, whatever is asked.
     case mayBeTheCall
+    /// The system does not say whether sound plays: there is nothing to mute, and a hand on the keys is a proof.
+    case cannotTell
 
     /// Whether somebody may be there, trying to answer: a video does not keep the question open.
     var isSomebodyTrying: Bool { self != .loudspeaker }
@@ -32,6 +34,7 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
         case .saidOverSound: portuguese ? "Havia som tocando. Diga de novo: “\(words)”" : "Sound was playing. Say again: “\(words)”"
         case .mayBeTheComputer: portuguese ? "Silencie o som e diga “\(words)”, ou clique" : "Mute the sound and say “\(words)”, or click"
         case .mayBeTheCall: portuguese ? "Silencie a chamada e diga “\(words)”, ou clique" : "Mute the call and say “\(words)”, or click"
+        case .cannotTell: portuguese ? "Segure o atalho e diga “\(words)”, ou clique" : "Hold the shortcut and say “\(words)”, or click"
         }
     }
 }
