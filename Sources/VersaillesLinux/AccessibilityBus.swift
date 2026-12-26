@@ -86,7 +86,7 @@ final class AccessibilityBus: Sendable {
     }
 
     func role(of object: Accessible) async -> Int? {
-        try? await ask(object, Interface.accessible, "GetRole")[0]?.number.map { Int($0) }
+        try? await ask(object, Interface.accessible, "GetRole")[0]?.whole
     }
 
     /// Nil when the object is not there any more.
@@ -106,16 +106,21 @@ final class AccessibilityBus: Sendable {
 
     func parent(of object: Accessible) async -> Accessible? { Accessible(await property(object, Interface.accessible, "Parent")) }
 
-    func children(of object: Accessible) async -> [Accessible] {
-        ((try? await ask(object, Interface.accessible, "GetChildren", timeout: .seconds(2)))?[0]?.list ?? []).compactMap(Accessible.init)
+    func children(of object: Accessible) async -> [Accessible] { await childrenTold(by: object) ?? [] }
+
+    /// Nil when it does not answer, which is not the same as having none.
+    private func childrenTold(by object: Accessible) async -> [Accessible]? {
+        (try? await ask(object, Interface.accessible, "GetChildren", timeout: .seconds(2)))?[0]?.list.compactMap(Accessible.init)
     }
 
     func name(of object: Accessible) async -> String { await property(object, Interface.accessible, "Name")?.text ?? "" }
 
     func extents(of object: Accessible) async -> Rect? {
         guard let answer = try? await ask(object, Interface.component, "GetExtents", [Self.ofWindow])[0] else { return nil }
-        return try? Rect(numbers: answer.list.compactMap(\.number))
+        return Self.place(answer)
     }
+
+    static func place(_ told: BusValue) -> Rect? { try? Rect(numbers: told.list.compactMap(\.whole).map(Double.init)) }
 
     func text(of object: Accessible, limit: Int32 = -1) async -> String? {
         let text = try? await ask(object, Interface.text, "GetText", [.int(0), .int(limit)])[0]?.text
@@ -125,9 +130,9 @@ final class AccessibilityBus: Sendable {
     }
 
     func actions(of object: Accessible) async -> [String] {
-        guard let count = await property(object, Interface.action, "NActions")?.number, count > 0 else { return [] }
+        guard let count = await property(object, Interface.action, "NActions")?.whole, count > 0 else { return [] }
         return await withTaskGroup(of: (Int, String).self) { group in
-            for index in 0..<min(Int(count), 24) {
+            for index in 0..<min(count, 24) {
                 group.addTask { (index, (try? await self.ask(object, Interface.action, "GetName", [.int(Int32(index))]))?[0]?.text ?? "") }
             }
             return await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
@@ -139,8 +144,11 @@ final class AccessibilityBus: Sendable {
         async let least = property(object, Interface.value, "MinimumValue")?.number
         async let most = property(object, Interface.value, "MaximumValue")?.number
         guard let value = await value, let least = await least, let most = await most else { return nil }
-        return [value, least, most]
+        return Self.range([value, least, most])
     }
+
+    /// Nil when one of them is no number or is out of any scale, a time in microseconds included: who counts with them turns them into an `Int`.
+    static func range(_ told: [Double]) -> [Double]? { told.allSatisfy { abs($0) < 1e15 } ? told : nil }
 
     private func placeholder(of object: Accessible) async -> String? {
         guard let answer = try? await ask(object, Interface.accessible, "GetAttributes") else { return nil }
@@ -161,19 +169,25 @@ final class AccessibilityBus: Sendable {
     private func outline(_ object: Accessible, parent: Int?, depth: Int, hiddenToo: Bool = true) async -> AccessibleNode? {
         guard let states = await states(of: object) else { return nil }
         guard hiddenToo || states.contains(.showing) else { return AccessibleNode(object: object, role: 0, states: states, parent: parent, depth: depth) }
-        async let extents = extents(of: object)
+        async let extents = states.contains(.showing) ? placed(object) : extents(of: object)
         async let interfaces = try? ask(object, Interface.accessible, "GetInterfaces")[0]
         guard let role = await role(of: object) else { return nil }
         var node = AccessibleNode(object: object, role: role, states: states)
         node.interfaces = Set((await interfaces?.list ?? []).compactMap(\.text))
         node.extents = await extents
-        for _ in 0..<10 where Self.isYetToBePlaced(node.extents) && node.offers(Interface.component) && states.contains(.showing) {
-            try? await Task.sleep(for: .milliseconds(30))
-            node.extents = await self.extents(of: object)
-        }
         if let size = node.extents?.size, size.width < 0 || size.height < 0 { node.extents = nil }
         (node.parent, node.depth) = (parent, depth)
         return node
+    }
+
+    /// The place of something that shows, waiting for the program to work it out.
+    private func placed(_ object: Accessible) async -> Rect? {
+        var place = await extents(of: object)
+        for _ in 0..<10 where Self.isYetToBePlaced(place) {
+            try? await Task.sleep(for: .milliseconds(30))
+            place = await extents(of: object)
+        }
+        return place
     }
 
     /// Firefox only works out where the things of a page are once somebody asks, and until then says a size of -1. Not any
@@ -228,33 +242,39 @@ final class AccessibilityBus: Sendable {
         var truncated = false
         /// Something of a page is there but beyond what its window shows.
         var leftOutOffscreen = false
+        /// Something that shows was not looked into: there was more than the limits, or a part did not answer.
+        var unread = false
     }
 
     /// Reads a window level by level.
     /// - Parameter maxInPage: how many elements of web pages, apart from the limit of the others.
     /// - Parameter isEnlarged: some screen shows everything larger; see `scale(ofPage:in:)`.
     /// - Parameter onlyPlaces: neither what the elements say nor the cells of the long lists and of the sheets.
+    /// - Parameter pastItsEdges: what says that it shows is read wherever it says that it is.
     func tree(from root: Accessible, maxElements: Int, maxInPage: Int? = nil, maxDepth: Int, includeOffscreen: Bool, isEnlarged: Bool,
-              onlyPlaces: Bool = false) async -> Tree {
+              onlyPlaces: Bool = false, pastItsEdges: Bool = false) async -> Tree {
         guard let first = await outline(root, parent: nil, depth: 0) else { return Tree() }
         var tree = Tree()
         // The scale of the page each is in, nil outside of pages.
         var nodes = [first], pages: [Double?] = [first.role == AccessibleKind.webDocument ? 1 : nil], level = [0]
         var left = maxElements - 1, leftInPage = maxInPage ?? maxElements
-        let area = first.extents
+        let area = pastItsEdges ? nil : first.extents
         while !level.isEmpty, nodes[level[0]].depth < maxDepth {
             var next: [Int] = []
             let families = await together(level) { [nodes] in ($0, await self.contents(of: nodes[$0], in: area, withCells: !onlyPlaces)) }
-            let asked = families.flatMap { parent, children in children.map { (parent, $0) } }
+            tree.unread = tree.unread || families.contains { $0.1 == nil }
+            let asked = families.flatMap { parent, children in (children ?? []).map { (parent, $0) } }
             let depth = nodes[level[0]].depth + 1
             for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
                 let read = await together(part) { await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen) }
+                tree.unread = tree.unread || read.contains { $0 == nil }
                 for case var node? in read {
                     let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
                         : isEnlarged ? Self.scale(ofPage: node.extents, in: nodes[node.parent!].extents) : 1)
                     let page = scale != nil
+                    if isEnlarged, node.role == AccessibleKind.webDocument, node.extents == nil || nodes[node.parent!].extents == nil { tree.unread = true }
                     if nodes[node.parent!].role == AccessibleKind.document { node.states.set(.focused, false) }
                     if let scale { node.extents = node.extents?.divided(by: scale) }
                     if !includeOffscreen, isOffscreen(node, in: area) {
@@ -270,12 +290,15 @@ final class AccessibilityBus: Sendable {
             }
             level = next
         }
-        let filled = onlyPlaces ? nodes : await together(nodes) { await self.filled($0) }
-        return Tree(nodes: Self.inReadingOrder(filled), truncated: tree.truncated, leftOutOffscreen: tree.leftOutOffscreen)
+        // The last level was not asked what it holds.
+        tree.unread = tree.unread || tree.truncated || !level.isEmpty
+        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0) })
+        return tree
     }
 
-    private func contents(of node: AccessibleNode, in area: Rect?, withCells: Bool) async -> [Accessible] {
-        guard node.states.contains(.managesDescendants), node.role == 55 || node.role == 92 else { return await children(of: node.object) }
+    /// Nil when it does not answer.
+    private func contents(of node: AccessibleNode, in area: Rect?, withCells: Bool) async -> [Accessible]? {
+        guard node.states.contains(.managesDescendants), node.role == 55 || node.role == 92 else { return await childrenTold(by: node.object) }
         return withCells ? await cellsShown(in: node, area: area) : []
     }
 
@@ -325,10 +348,12 @@ final class AccessibilityBus: Sendable {
     }
 
     private func place(of cell: Accessible, in table: Accessible) async -> (row: Int32, column: Int32)? {
-        guard let index = try? await ask(cell, Interface.accessible, "GetIndexInParent")[0]?.number, index >= 0 else { return nil }
-        async let row = ask(table, Interface.table, "GetRowAtIndex", [.int(Int32(index))])[0]?.number
-        async let column = ask(table, Interface.table, "GetColumnAtIndex", [.int(Int32(index))])[0]?.number
-        guard let row = try? await row, let column = try? await column, row >= 0, column >= 0 else { return nil }
+        guard let index = try? await ask(cell, Interface.accessible, "GetIndexInParent")[0]?.whole, index >= 0 else { return nil }
+        async let row = ask(table, Interface.table, "GetRowAtIndex", [.int(Int32(index))])[0]?.whole
+        async let column = ask(table, Interface.table, "GetColumnAtIndex", [.int(Int32(index))])[0]?.whole
+        // More than any sheet has, with room for the steps `cellsShown` counts from there.
+        let most = 1 << 30
+        guard let row = try? await row, let column = try? await column, (0..<most).contains(row), (0..<most).contains(column) else { return nil }
         return (Int32(row), Int32(column))
     }
 
@@ -374,6 +399,8 @@ final class AccessibilityBus: Sendable {
         var title: String
         var states: AccessibleStates
         var extents: Rect?
+        /// Also when it did not say: only one that says something else is left out.
+        var mayShow: Bool { states.contains(.showing) || states == AccessibleStates() }
     }
 
     func programs() async -> [Accessible] {
@@ -392,15 +419,15 @@ final class AccessibilityBus: Sendable {
     }
 
     func windows(of program: Accessible) async -> [Window] {
-        await together(await children(of: program)) { object in
+        // A program may name objects of another as its own, and who it is was asked of this one alone.
+        await together(await children(of: program).filter { $0.program == program.program }) { object in
             async let title = self.name(of: object)
             async let extents = self.extents(of: object)
             return Window(object: object, title: await title, states: await self.states(of: object) ?? AccessibleStates(), extents: await extents)
         }
     }
 
-    /// The object of a window the shell tells of. One of another container (Flatpak) has another process on the bus: it is
-    /// then known by its title and size.
+    /// The object of a window the shell tells of.
     func window(for window: ShellWindow) async -> Window? {
         guard let found = await match(for: window) else { return nil }
         await wake(found.object)
@@ -421,21 +448,45 @@ final class AccessibilityBus: Sendable {
         await connection.leave(window)
     }
 
-    private func match(for window: ShellWindow) async -> Window? {
-        let all = await together(await programs()) { ($0, await self.process(of: $0)) }
-        let own = all.filter { $0.1 == window.pid }.map(\.0)
-        for programs in [own, own.isEmpty ? all.map(\.0) : []] where !programs.isEmpty {
-            let windows = await together(programs) { await self.windows(of: $0) }.flatMap { $0 }
-            let sameSize = { (candidate: Window) in window.place(sized: candidate.extents) != nil }
-            let titled = windows.filter { $0.title == window.title && !window.title.isEmpty }
-            // Two windows on the same page differ in which one is used.
-            let alike = titled.filter(sameSize)
-            if let found = alike.first(where: { $0.states.contains(.active) == window.focused }) ?? alike.first ?? titled.first { return found }
-            guard !own.isEmpty else { continue }
-            if let found = windows.filter({ $0.states.contains(.showing) }).first(where: sameSize)
-                ?? windows.first(where: { $0.states.contains(.active) }) ?? windows.first(where: { $0.states.contains(.showing) }) { return found }
+    /// The windows of the program that a window of the shell is of, and of no other: any program can call a window as it likes. One in a box
+    /// of Flatpak talks through a helper, another process of the same box.
+    private func siblings(of window: ShellWindow) async -> [Window] {
+        let box = flatpakScope(of: window.pid)
+        let own = await together(await programs()) { ($0, await self.process(of: $0)) }.filter { _, process in
+            process == window.pid || box != nil && process.flatMap(flatpakScope(of:)) == box
         }
-        return nil
+        return await together(own) { await self.windows(of: $0.0) }.flatMap { $0 }
+    }
+
+    /// Whether what is in a menu is told with the window it opened from, and no window of its program has a password. The things of the menu are
+    /// told at places that are not its own, maybe out of the window: they count wherever they are.
+    func isClearWithItsWindows(_ menu: ShellWindow, isEnlarged: Bool) async -> Bool {
+        let windows = await siblings(of: menu), shown = windows.filter(\.mayShow)
+        guard let one = shown.first, Self.isToldWithItsWindow(menu, among: windows, toolkit: await toolkit(of: one.object)) else { return false }
+        return await together(shown) {
+            let tree = await self.tree(from: $0.object, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: true)
+            return Self.passwords(in: tree) == []
+        }.allSatisfy { $0 }
+    }
+
+    /// GTK does so. A menu that is there by itself tells its own things, and one that could not be read is not known by its window.
+    static func isToldWithItsWindow(_ menu: ShellWindow, among windows: [Window], toolkit: String) -> Bool {
+        toolkit.lowercased().hasPrefix("gtk") && !windows.isEmpty && alike(windows, menu).isEmpty
+    }
+
+    private func match(for window: ShellWindow) async -> Window? {
+        let windows = await siblings(of: window), alike = Self.alike(windows, window)
+        // Two windows on the same page differ in which one is used.
+        return alike.first { $0.states.contains(.active) == window.focused } ?? alike.first
+            ?? windows.first { $0.title == window.title && !window.title.isEmpty }
+            ?? windows.first { $0.states.contains(.active) } ?? windows.first { $0.states.contains(.showing) }
+    }
+
+    /// The ones that may be `window`: with its size and its title, or the ones that show with its size.
+    static func alike(_ windows: [Window], _ window: ShellWindow) -> [Window] {
+        let sized = windows.filter { window.place(sized: $0.extents) != nil }
+        let titled = sized.filter { $0.title == window.title && !window.title.isEmpty }
+        return titled.isEmpty ? sized.filter { $0.states.contains(.showing) } : titled
     }
 
     /// The window that holds an object, the last before the program itself.
@@ -477,19 +528,39 @@ final class AccessibilityBus: Sendable {
         return scale > 1.05 && scale < 4.2 && abs(page.size.height / holder.size.height - scale) < 0.05 * scale ? scale : 1
     }
 
-    /// The outermost page an object is in, with its scale.
-    func page(around object: Accessible) async -> (object: Accessible, scale: Double)? {
-        var page: (Accessible, holder: Accessible)?, current = object
+    /// The outermost page an object is in, with its scale. Without a scale nobody knows how it counts.
+    func page(around object: Accessible) async -> (object: Accessible, scale: Double?)? { await wayUp(from: object).page }
+
+    /// The outermost page on the way up from an object to its program, and whether the whole way is known: half of it may miss that page.
+    private func wayUp(from object: Accessible) async -> (page: (object: Accessible, scale: Double?)?, isWhole: Bool) {
+        var page: (Accessible, holder: Accessible)?, current = object, isTold = true, isWhole = false
         for _ in 0..<80 {
             let here = current
-            async let role = role(of: here)
-            guard let parent = await parent(of: here) else { break }
-            if await role == AccessibleKind.webDocument { page = (here, parent) }
+            async let told = role(of: here), above = parent(of: here)
+            let role = await told
+            isTold = isTold && role != nil
+            if role == AccessibleKind.application { isWhole = isTold; break }
+            guard let parent = await above else { break }
+            if role == AccessibleKind.webDocument { page = (here, parent) }
             current = parent
         }
-        guard let page else { return nil }
+        guard let page else { return (nil, isWhole) }
         async let extents = extents(of: page.0)
-        return (page.0, Self.scale(ofPage: await extents, in: await self.extents(of: page.holder)))
+        guard let holder = await self.extents(of: page.holder), let place = await extents else { return ((page.0, nil), isWhole) }
+        return ((page.0, Self.scale(ofPage: place, in: holder)), isWhole)
+    }
+
+    /// `place` in points, as what is in no page is told already. Nil in a page that nobody knows how it counts.
+    static func inPoints(_ place: Rect, page: (object: Accessible, scale: Double?)?) -> Rect? {
+        guard let page else { return place }
+        return page.scale.map(place.divided(by:))
+    }
+
+    /// Where to hide a page that was not told yet, by the place of what holds it: until then the page itself may say any place, and even that it
+    /// takes no room. A frame with no room shows nothing, but a window always has some for its page.
+    static func placeOfUntold(holder: Rect?, isInAPage: Bool) -> Rect? {
+        guard let holder, isInAPage || holder.size.width > 0 && holder.size.height > 0 else { return nil }
+        return holder
     }
 
     /// What is at a point of a window, the innermost.
@@ -500,8 +571,8 @@ final class AccessibilityBus: Sendable {
             return await object(at: Point(x: point.x * scale, y: point.y * scale), in: window)
         }
         let found = await object(at: point, in: window)
-        guard scale != 1, let found, let page = await page(around: found), page.scale != 1 else { return found }
-        return await object(at: Point(x: point.x * page.scale, y: point.y * page.scale), in: page.object) ?? page.object
+        guard scale != 1, let found, let page = await page(around: found), let larger = page.scale, larger != 1 else { return found }
+        return await object(at: Point(x: point.x * larger, y: point.y * larger), in: page.object) ?? page.object
     }
 
     private func object(at point: Point, in window: Accessible) async -> Accessible? {
@@ -530,28 +601,130 @@ final class AccessibilityBus: Sendable {
         return found
     }
 
-    /// Every object with the role 40 (a password field), whatever its states, attributes and interfaces: the roles are a set
-    /// of bits, 32 in each number.
-    private static let passwordFields: [BusArgument] = [
-        .written(type: "(aiia{ss}iaiiasib)", "([0, 0], 1, {}, 1, [0, \(1 << (AccessibleKind.passwordText - 32)), 0, 0], 2, [], 1, false)"),
-        .unsigned(1), .int(0), .flag(true),
-    ]
+    /// Every object with one of `roles` and all of `states`, whatever its attributes and interfaces: both are sets of bits, 32 in each number.
+    private static func matches(_ roles: [Int], _ states: [AccessibleState] = [], most: Int = 0) -> [BusArgument] {
+        func bits(_ values: [Int], words: Int) -> String {
+            var all = [UInt32](repeating: 0, count: words)
+            for value in values { all[value / 32] |= 1 << (value % 32) }
+            return all.map { "\(Int32(bitPattern: $0))" }.joined(separator: ", ")
+        }
+        return [
+            .written(type: "(aiia{ss}iaiiasib)", "([\(bits(states.map { Int($0.rawValue) }, words: 2))], 1, {}, 1, [\(bits(roles, words: 4))], 2, [], 1, false)"),
+            .unsigned(1), .int(Int32(most)), .flag(true),
+        ]
+    }
 
-    /// The password fields that show in a window.
-    func secrets(in window: Accessible, isEnlarged: Bool) async -> [Rect] {
+    /// The most fields and frames a window is asked about: a page may have as many as it likes, and each takes some questions.
+    private static let mostInAWindow = 300
+    private static let fieldsAndPages = matches([AccessibleKind.passwordText, AccessibleKind.webDocument, AccessibleKind.webFrame], most: mostInAWindow)
+    private static let openThings = matches([AccessibleKind.menu, AccessibleKind.panel, AccessibleKind.comboBox], [.showing], most: 300)
+
+    /// The window that tells what is in a menu, each thing at its own place, as browsers do with the menus, lists and calendars they open.
+    func holder(of menu: ShellWindow, among windows: [ShellWindow], isEnlarged: Bool) async -> ShellWindow? {
+        for window in windows where window.pid == menu.pid && !window.isMenu {
+            for candidate in Self.alike(await siblings(of: window), window) where ["Gecko", "Chromium"].contains(await toolkit(of: candidate.object)) {
+                guard let answer = try? await ask(candidate.object, Interface.collection, "GetMatches", Self.openThings, timeout: .seconds(2)) else { continue }
+                let layout = window.layout(root: candidate.extents)
+                let isTold = await together((answer[0]?.list ?? []).compactMap(Accessible.init)) { object in
+                    async let role = self.role(of: object), states = self.states(of: object)
+                    guard let place = await self.extents(of: object), let states = await states, states.contains(.showing) else { return false }
+                    let isField = await role == AccessibleKind.comboBox
+                    guard !isField || states.contains(.expanded) else { return false }
+                    let scale = isEnlarged ? await self.page(around: object)?.scale ?? 1 : 1
+                    return Self.isDrawn(layout.onScreen(place.divided(by: scale)), isOpenField: isField, in: menu.frame)
+                }
+                if isTold.contains(true) { return window }
+            }
+        }
+        return nil
+    }
+
+    /// Whether what is told at `place` is what a menu shows: the same place or, for an open field, the one its list hangs from.
+    static func isDrawn(_ place: Rect, isOpenField: Bool, in menu: Rect) -> Bool {
+        // Borders and roundings differ by a point or two.
+        func near(_ one: Double, _ other: Double) -> Bool { abs(one - other) <= 4 }
+        guard near(place.minX, menu.minX) else { return false }
+        if isOpenField { return near(place.maxY, menu.minY) || near(place.minY, menu.maxY) }
+        return near(place.minY, menu.minY) && near(place.maxX, menu.maxX) && near(place.maxY, menu.maxY)
+    }
+
+    /// The password fields that show in a window, on the screen. Nil when nobody can tell: its program shows nothing to assistive technologies,
+    /// did not answer, or has more in the window than is read.
+    func secrets(of window: ShellWindow, isEnlarged: Bool) async -> [Rect]? {
+        // Of two that may be the one, both.
+        var found: [Rect] = [], candidates = Self.alike(await siblings(of: window), window)
+        if candidates.isEmpty { return nil }
+        candidates = await together(candidates) { await self.wake($0.object); return $0 }
+        for (candidate, fields) in await together(candidates, { ($0, await self.secrets(in: $0.object, isNormal: window.kind == 0, isEnlarged: isEnlarged)) }) {
+            guard let fields else { return nil }
+            found += fields.map(window.layout(root: candidate.extents).onScreen)
+        }
+        return found
+    }
+
+    /// - Parameter isNormal: it is no dialog nor menu.
+    private func secrets(in window: Accessible, isNormal: Bool, isEnlarged: Bool) async -> [Rect]? {
+        let toolkit = await toolkit(of: window)
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
-        if ["Gecko", "Chromium"].contains(await toolkit(of: window)), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.passwordFields, timeout: .seconds(2)) {
-            let objects = (answer[0]?.list ?? []).compactMap(Accessible.init)
-            return await together(objects) { object -> Rect? in
-                async let extents = self.extents(of: object)
-                guard await self.states(of: object)?.contains(.showing) == true else { return nil }
-                let scale = isEnlarged ? await self.page(around: object)?.scale ?? 1 : 1
-                return await extents?.divided(by: scale)
-            }.compactMap { $0 }
+        if ["Gecko", "Chromium"].contains(toolkit), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
+            guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
+                  told.count < Self.mostInAWindow else { return nil }
+            let found = Self.passwords(in: await together(objects) { await self.browserPart($0, isEnlarged: isEnlarged) })
+            // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
+            if found.sawAPage { return found.fields }
         }
         let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true)
-        return tree.nodes.indices.filter { tree.nodes[$0].isSecret }.compactMap { Self.cover($0, in: tree.nodes) }
+        // A window of Chrome is there for a page: one that names none did not tell it yet.
+        if isNormal, toolkit == "Chromium", !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
+        return Self.passwords(in: tree)
+    }
+
+    /// A password field, a page or a frame of one, as a browser tells it. Without `role`, `isEmpty` or `place` it did not say.
+    struct BrowserPart: Sendable { var role: Int?, shows = true, isEmpty: Bool?, place: Rect? }
+
+    private func browserPart(_ object: Accessible, isEnlarged: Bool) async -> BrowserPart {
+        async let role = role(of: object), children = childrenTold(by: object)
+        let shows = await states(of: object)?.contains(.showing) != false
+        var part = BrowserPart(role: await role, shows: shows, isEmpty: await children?.isEmpty)
+        let isUntold = part.role == AccessibleKind.webDocument && part.isEmpty != false
+        guard shows, let told = isUntold ? await parent(of: object) : object else { return part }
+        part.place = await placed(told)
+        guard isEnlarged || isUntold, let place = part.place else { return part }
+        let up = await wayUp(from: told)
+        if isEnlarged { part.place = up.isWhole ? Self.inPoints(place, page: up.page) : nil }
+        if isUntold {
+            let isInAPage = up.page != nil
+            part.place = Self.placeOfUntold(holder: part.place, isInAPage: isInAPage)
+            // The page in a frame that is not drawn may still say that it shows. What a window holds its page in is not asked.
+            if isInAPage { part.shows = await states(of: told)?.contains(.showing) != false }
+        }
+        return part
+    }
+
+    /// The places to hide of what a browser found. A page that shows with nothing in it is one the browser did not tell yet: it is hidden as a field is.
+    static func passwords(in parts: [BrowserPart]) -> (sawAPage: Bool, fields: [Rect]?) {
+        let shown = parts.filter(\.shows), pages: Set<Int?> = [AccessibleKind.webDocument, AccessibleKind.webFrame]
+        let hidden = shown.filter { !pages.contains($0.role) || $0.isEmpty != false }.map(\.place)
+        // -1 is how a program says that it does not know.
+        let isTold = hidden.allSatisfy { $0.map { $0.size.width >= 0 && $0.size.height >= 0 } == true }
+        return (shown.contains { $0.role == AccessibleKind.webDocument }, isTold ? hidden.compactMap { $0 } : nil)
+    }
+
+    /// Nil when some part of the window was not read, when a password is there and nobody says where, and for a window with nothing inside.
+    static func passwords(in tree: Tree) -> [Rect]? {
+        guard !tree.unread, tree.nodes.count > 1 else { return nil }
+        // A page with nothing in it was not told yet, as in `passwords(in parts:)`.
+        let full = Set(tree.nodes.compactMap(\.parent))
+        let places = tree.nodes.indices.filter { index in
+            let node = tree.nodes[index]
+            return node.isSecret || !full.contains(index) && [AccessibleKind.webDocument, AccessibleKind.webFrame].contains(node.role)
+        }.map { index in
+            guard tree.nodes[index].role == AccessibleKind.webDocument, let holder = tree.nodes[index].parent else { return cover(index, in: tree.nodes) }
+            let around = sequence(first: holder) { tree.nodes[$0].parent }
+            return placeOfUntold(holder: tree.nodes[holder].extents, isInAPage: around.contains { tree.nodes[$0].role == AccessibleKind.webDocument })
+        }
+        return places.contains { $0.map { $0.size.width < 0 || $0.size.height < 0 } != false } ? nil : places.compactMap { $0 }
     }
 
     /// GTK 4 leaves the padding of the boxes around an element out of its sums, and tells it above and to the left of where
@@ -605,7 +778,7 @@ final class AccessibilityBus: Sendable {
     /// the cell it was, and what is typed next would be written over that one. The click of the mouse takes it along.
     func select(_ object: Accessible) async -> Outcome? {
         guard await role(of: object) != AccessibleKind.cell, let list = await parent(of: object),
-              let place = try? await ask(object, Interface.accessible, "GetIndexInParent")[0]?.number, place >= 0,
+              let place = try? await ask(object, Interface.accessible, "GetIndexInParent")[0]?.whole, place >= 0,
               let offered = try? await ask(list, Interface.accessible, "GetInterfaces")[0],
               offered.list.contains(.text(Interface.selection)) else { return nil }
         func choose() async -> Outcome { await act(list, Interface.selection, "SelectChild", [.int(Int32(place))]) }
