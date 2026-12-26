@@ -14,7 +14,7 @@ A leitura da tela é por AT-SPI, o barramento dos leitores de tela, falado diret
 
 ## O que veio do Windows e o que é dividido com o Mac
 
-`Sources/VersaillesLinux/FromWindows` tem a sessão, a voz e os Ajustes, tirados da versão Windows quando ela era menor. Os arquivos de mesmo nome em `Sources/VersaillesWindows` mudaram muito desde então e pedem o que o Linux ainda não tem, então por enquanto cada sistema tem os seus. Um arquivo sai dessa pasta quando o Linux passa a usar o do Windows ou o do Mac. `LinuxSharedNames.swift` dá aos tipos daqui os nomes que eles usam. O alvo `CWinNative`, no Linux, é só a pasta `Sources/CWinNative/linux`: as funções em C que eles chamam, feitas com PulseAudio, SQLite e GLib.
+`Sources/VersaillesLinux/FromWindows` tem a sessão e a voz, tirados da versão Windows quando ela era menor. Os arquivos de mesmo nome em `Sources/VersaillesWindows` mudaram muito desde então e pedem o que o Linux ainda não tem, então por enquanto cada sistema tem os seus. Um arquivo sai dessa pasta quando o Linux passa a usar o do Windows ou o do Mac. Os Ajustes já são os do Windows: `LinuxSettings+System.swift` liga as páginas ao desktop, e `LinuxSettingsPage.swift` tem a de Permissões, que é só daqui, e as palavras que mudam (`onLinux`). O que o Linux ainda não faz fica em `WindowsSettings.missing`, e a página não o oferece. `LinuxSharedNames.swift` dá aos tipos daqui os nomes que eles usam. O alvo `CWinNative`, no Linux, é só a pasta `Sources/CWinNative/linux`: as funções em C que eles chamam, feitas com PulseAudio, SQLite e GLib.
 
 `sharedWithMac`, no `Package.swift`, lista os arquivos do Mac que compilam aqui como estão, e `sharedTests` os testes deles que rodam aqui também.
 
@@ -161,6 +161,5 @@ swift build --build-tests && scripts/linux-sound-test.sh
   - a extensão contar quando o atalho desce e sobe: o app já segue as duas teclas (`.shortcut(fase, at:)`), e por enquanto só recebe o toque (`gesture`, na tabela acima, ainda não é mandado);
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.
+  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível), atualizações e enviar o relato de um problema pelo próprio app. Por enquanto o relato vira um arquivo. Os dois últimos dependem de uma versão publicada.
 - Outras versões do GNOME, KDE e outras distribuições.

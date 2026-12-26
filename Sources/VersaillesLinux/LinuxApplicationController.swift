@@ -94,7 +94,7 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
                 ?? AppRef(bundleID: nil, name: appText("Arquivos", "Files"), pid: 0)
         }
         guard let entry = resolve(application) else {
-            throw VersaillesError.invalidInput("Application is not a plain catalogued name: \(application)")
+            throw VersaillesError.invalidInput("Application is not a plain catalogued name")
         }
         let before = try await shell.state()
         try await shell.call("Open", Program(app: entry.id))
