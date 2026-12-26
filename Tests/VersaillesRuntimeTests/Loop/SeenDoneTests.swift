@@ -6,15 +6,15 @@ import VersaillesProviders
 import VersaillesTestSupport
 @testable import VersaillesRuntime
 
-/// "Abre o Editor de Texto e escreve bom dia": once the text is seen in its place, no model is asked whether it is.
+/// "Abre o app Editor de Texto e escreve bom dia": once the text is seen in its place, no model is asked whether it is.
 @Suite("A request seen done asks for no last round", .timeLimit(.minutes(5)))
 struct SeenDoneTests {
     // MARK: It ends there
 
     @Test("Written and read back", arguments: [
-        ("abre o Editor de Texto e escreve bom dia", "type \"bom dia\" @e2"),
-        ("Abre o Editor de Texto e escreve bom dia.", "click @e2\ntype \"Bom dia\" @e2"),
-        ("open Notes and write good morning", "type \"Good morning\" @e2"),
+        ("abre o app Editor de Texto e escreve bom dia", "type \"bom dia\" @e2"),
+        ("Abre o app Editor de Texto e escreve bom dia.", "click @e2\ntype \"Bom dia\" @e2"),
+        ("open the app TextEdit and write good morning", "type \"Good morning\" @e2"),
     ])
     func written(_ request: String, _ answer: String) async {
         let run = await MacInFront(answers: [answer, "done"]).run(request)
@@ -75,20 +75,32 @@ struct SeenDoneTests {
         #expect(await beside.run(request).executedVerbs == ["click", "click"], "that place has no such name")
     }
 
+    @Test("The words go to the named application with no model")
+    func writtenWithNoModel() async {
+        let run = await MacInFront(answers: []).run("abre o Editor de Texto e escreve bom dia")
+        #expect(run.typed == ["bom dia"])
+        #expect(run.calls == 0)
+        #expect(run.errors.isEmpty)
+    }
+
     // MARK: The model is still asked
 
     @Test("The text was not read back where it went")
     func notReadBack() async {
-        #expect(await MacInFront(answers: ["type \"bom dia\" @e2", "done"], readsBack: false).run("abre o Editor de Texto e escreve bom dia").calls == 2)
+        #expect(await MacInFront(answers: ["type \"bom dia\" @e2", "done"], readsBack: false).run("abre o app Editor de Texto e escreve bom dia").calls == 2)
     }
 
     @Test("Other words, only some of them, or more to do after them", arguments: [
-        ("abre o Editor de Texto e escreve bom dia pessoal", "bom dia"), ("abre o Editor de Texto e escreve bom dia pra Ana", "bom dia"),
-        ("abre o Editor de Texto, escreve bom dia e salva", "bom dia"), ("abre o Editor de Texto, escreve bom dia e copia tudo", "bom dia"),
-        ("abre o Editor de Texto e escreve bom dia, depois fecha", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
-        ("abre o Editor de Texto e escreve bom dia em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
-        ("abre o Editor de Texto e escreve -5", "5"), ("open Notes and write C++", "C"), ("abre as Notas e escreve 3,5", "35"),
+        ("abre o app Editor de Texto e escreve bom dia pessoal", "bom dia"), ("abre o app Editor de Texto e escreve bom dia pra Ana", "bom dia"),
+        ("abre o app Editor de Texto, escreve bom dia e salva", "bom dia"), ("abre o app Editor de Texto, escreve bom dia e copia tudo", "bom dia"),
+        ("abre o app Editor de Texto e escreve bom dia, depois fecha", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
+        ("abre o app Editor de Texto e escreve bom dia em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
+        ("abre o Editor de Texto e escreve um número negativo -5", "5"), ("open Notes and write good morning twice", "good morning"), ("abre as Notas e escreve 3,5", "35"),
         ("abre o Editor de Texto, maximiza a janela e escreve bom dia", "bom dia"),
+        ("abre o Editor de Texto e escreve bom dia e manda pra Ana", "bom dia"), ("abre o Editor de Texto, escreve bom dia e traduz tudo", "bom dia"),
+        ("abre o Editor de Texto e escreve bom dia e depois faz um resumo", "bom dia"), ("open Notes and write three reasons to travel", "good morning"),
+        ("abre o Editor de Texto e escreve bom dia e traduz em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
+        ("abre o Editor de Texto e faz um resumo e escreve bom dia", "bom dia"),
     ])
     func notTheWords(_ request: String, _ typed: String) async {
         let run = await MacInFront(answers: ["type \"\(typed)\" @e2", "done"]).run(request)
@@ -113,7 +125,7 @@ struct SeenDoneTests {
                 (screen.elements[1].rawRole, screen.elements[1].subrole, screen.elements[1].label) = ("AXTextField", "AXSearchField", "Buscar")
             }
             return screen
-        }).run("abre o Editor de Texto e escreve bom dia")
+        }).run("abre o app Editor de Texto e escreve bom dia")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
@@ -128,13 +140,13 @@ struct SeenDoneTests {
             screen.elements.append(title)
             screen.focusedElement = title.id
             return screen
-        }).run("abre as Notas e escreve bom dia")
+        }).run("abre as Notas e escreve bom dia e faz um resumo")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
 
     @Test("A form with other fields, and a page that has one more: which of them was meant is not said", arguments: [
-        ("abre as Notas e escreve Ana Souza", ["Nome", "E-mail"], false), ("abre o example.com e escreve Ana Souza", ["Nome"], true),
+        ("abre as Notas e escreve Ana Souza e faz um resumo", ["Nome", "E-mail"], false), ("abre o example.com e escreve Ana Souza", ["Nome"], true),
     ])
     func oneOfSeveralFields(_ request: String, _ others: [String], _ isPage: Bool) async {
         let run = await MacInFront(answers: ["type \"Ana Souza\" @e2", "done"], show: { app, done in
@@ -149,7 +161,7 @@ struct SeenDoneTests {
 
     @Test("A step after the text did not work")
     func failedAfterIt() async {
-        let run = await MacInFront(answers: ["type \"bom dia\" @e2\nclick @e1", "done"], fails: { AfterStep.isClick($0) }).run("abre o Editor de Texto e escreve bom dia")
+        let run = await MacInFront(answers: ["type \"bom dia\" @e2\nclick @e1", "done"], fails: { AfterStep.isClick($0) }).run("abre o app Editor de Texto e escreve bom dia e faz um resumo")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
@@ -228,7 +240,7 @@ struct MacInFront {
     static let mail = LoopTestFixtures.sampleApp
     static let apps = [
         AppRef(bundleID: "com.apple.TextEdit", name: "Editor de Texto", pid: 71), AppRef(bundleID: "com.apple.calculator", name: "Calculadora", pid: 72),
-        AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 73),
+        AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 73), AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 75),
     ]
     static let browser = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 74)
 
@@ -249,6 +261,12 @@ struct MacInFront {
     var namesAhead = false
     /// What the person says next, to the question the first answer asks.
     var reply: String?
+    /// The application in front when the request comes.
+    var front = MacInFront.mail
+    /// Cut from the same speech and run before the request.
+    var spoken: [Transcript] = []
+    /// As the app of each system, which knows the applications a request cites: windows are placed by that.
+    var citesApps = false
 
     /// While each step runs, before anything of it is seen.
     var during: @Sendable (Action, SessionCoordinator) async -> Void = { _, _ in }
@@ -334,7 +352,7 @@ struct MacInFront {
     // MARK: The turn
 
     func run(_ request: String) async -> Run {
-        let front = Box(Self.mail), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during
+        let front = Box(front), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during
         let session = Box<SessionCoordinator?>(nil)
         let look: @Sendable (Int) -> ObservationUpdate = { index in
             let screen = show(front.value, done.value)
@@ -364,10 +382,12 @@ struct MacInFront {
         let scripted = ScriptedAnswers(answers, asked: asked), overlay = LoopFakeOverlay(), log = RetestLogLines(), time = ManualTimeSource()
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let changes: (@Sendable () -> Int)? = copies.map { count in { @Sendable in count } }
+        var engine = Self.engine(writer ?? scripted, namesAhead: namesAhead)
+        if citesApps { engine.citedApplications = CitedApplicationFinder(applications: Self.catalog, openBundleIDs: { Set(Self.apps.compactMap(\.bundleID)) }) }
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 // As the app of each system hands it to the loop, and not the engine by itself.
-                router: InvokedRouter(engine: Self.engine(writer ?? scripted, namesAhead: namesAhead), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
+                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append, clipboardChanges: changes),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
             applicationResolver: Self.catalog, system: .mac, timeSource: time.source)
@@ -376,7 +396,10 @@ struct MacInFront {
         // A copy that did not come is waited for: what sleeps is woken, and never the turn's own limit.
         let clock = Task { while !Task.isCancelled { if !time.advanceToNextWake(within: .seconds(1)) { await Task.yield() } } }
         var transcript = LoopTestFixtures.asked(request)
-        if ["open ", "click ", "do "].contains(where: request.hasPrefix) { transcript.locale = "en-US" }
+        if ["open ", "click ", "do ", "and", "make ", "pay "].contains(where: request.hasPrefix) { transcript.locale = "en-US" }
+        for clause in spoken { await coordinator.runTurn(transcript: clause) }
+        // It began to be said with the first words.
+        if let first = spoken.first { transcript.startedAt = first.startedAt.addingTimeInterval(-1) }
         await coordinator.runTurn(transcript: transcript)
         if let reply { await coordinator.runTurn(transcript: LoopTestFixtures.asked(reply)) }
         await coordinator.stop()

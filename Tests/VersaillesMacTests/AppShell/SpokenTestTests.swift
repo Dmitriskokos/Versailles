@@ -263,7 +263,7 @@ struct SpokenTestTests {
     @MainActor final class Setup {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spoken-test-\(UUID().uuidString)")
         let suite = "Versailles.SpokenTestTests." + UUID().uuidString
-        let shortcut = GlobalShortcut {}
+        let shortcut = GlobalShortcut(registersWithSystem: DesktopSession.isPresent) {}
         let permissions: FakePermissionsProvider
         let model: ShellModel
 

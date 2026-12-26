@@ -317,6 +317,7 @@ Configuração e registro:
     - `changes(for: próprio)` termina na hora, e o stream de todos os apps nunca observa o próprio pid.
 - `InputDriver`:
   - `execute(_ primitive: InputPrimitive) async throws`, onde `InputPrimitive` é um de: `moveMouse(to)`, `mouseDown(button, at)`, `mouseUp(button, at)`, `click(button, at, count)`, `scroll(at, dx, dy)`, `press(KeyCombo)`, `typeText(String)`.
+  - No Windows, se a tela ficar indisponível após parte da ação, `PartialInput` informa o motivo, quantos cliques, giros da roda ou blocos de texto já foram enviados e o total previsto. O executor marca o efeito parcial e encerra o pedido pelo mesmo motivo.
   - `var userActivity: AsyncStream<UserInputEvent> { get }`, só com o input real da pessoa; os eventos injetados pelo agente são marcados e filtrados. `UserInputEvent`: `escapePressed(Date)`, `mouseMoved`, `mouseClicked`, `keyPressed`.
   - Requisito: Esc duas vezes em 1 s é visto por quem consome o stream, e o executor para tudo.
 - `ApplicationController`:
@@ -604,3 +605,4 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `TargetContext.system` (Core): de que sistema são as teclas, os apps e as janelas do passo; `SafetyStepGate(system:)` diz qual. `ActionStep.read(at:)` dá o passo como as regras o leem ali, para quem olha a tela antes da trava; nunca se passa esse passo ao `SafetyGate`, que lê sozinho.
 - `SurfaceClassifier.runs(_:in:of:window:on:)` (Runtime): se o passo roda o que está escrito, como num terminal: a barra de endereço do Explorador e a janela Executar.
 - `TargetContext.mayShowADialog` (Core): se pode haver um diálogo, uma folha ou um balão aberto na tela lida, diga ele o que disser e esteja o foco onde estiver. É `true` quando ninguém olhou ou a leitura foi cortada, e não é codificado. Só as teclas da Calculadora do sistema (`CalculatorKeys`) dependem dele.
+- `RoutingContext.openedByThisRequest` e `RouterSessionContext.openedByThisRequest` (Runtime): o app que este pedido abriu por último, neste turno ou enquanto ainda era dito. É o que diz a `SeveralSums` qual app recebe as contas quando a fala não diz "calculadora".
