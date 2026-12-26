@@ -72,6 +72,33 @@ struct WindowsTabSearchTests {
         #expect(input.pressed.allSatisfy { $0.key == "a" && $0.modifiers == [.command, .shift] })
     }
 
+    /// A classic menu is pressed with no key and no click: nothing else would stop it.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func nothingOpensTheSearchWhileTheHandsAreTaken(reason: ScreenOutOfReach) async {
+        let pressed = Locked(0), input = RecordingInput(outOfReach: reason)
+        let menus = [WindowsMenuCommand.Menu(title: "Guia", items: [item(TabSearch.titles[0])])]
+        let classic = WindowsMenuCommand(read: { _ in menus }, press: { _, _ in
+            pressed.update { $0 += 1 }
+            return .done
+        })
+        let menu = WindowsTabSearchMenu(menu: classic, input: input)
+        let edge = AppRef(bundleID: #"c:\program files (x86)\microsoft\edge\application\msedge.exe"#, name: "Microsoft Edge", pid: 10)
+        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100)) == .notPressed)
+        #expect(pressed.value == 0 && input.pressed.isEmpty)
+    }
+
+    /// The list is opened, closed and given the keys through the reader, which looks at the screen first.
+    @Test func theListIsNotTouchedOnACoveredScreen() async {
+        let asked = Locked(0)
+        let reader = WindowsAccessibilityReader(checkReach: {
+            asked.update { $0 += 1 }
+            throw ScreenOutOfReach.locked
+        })
+        let surface = WindowsTabSearchSurface(reader: reader, input: RecordingInput())
+        #expect(await surface.takesTheKeys("1.2.3") == false)
+        #expect(asked.value == 1)
+    }
+
     @Test func theShortcutWaitsForTheLastSearchToLeave() async {
         let input = RecordingInput(), pressedBefore = Locked<[Int]>([])
         let menu = WindowsTabSearchMenu(menu: WindowsMenuCommand(read: { _ in nil }, press: { _, _ in .refused }), input: input,
@@ -157,6 +184,8 @@ struct WindowsTabSearchTests {
 private final class RecordingInput: InputDriver, @unchecked Sendable {
     private let lock = NSLock()
     private var keys: [KeyCombo] = []
+    let outOfReach: ScreenOutOfReach?
+    init(outOfReach: ScreenOutOfReach? = nil) { self.outOfReach = outOfReach }
     var pressed: [KeyCombo] { lock.withLock { keys } }
     var userActivity: AsyncStream<UserInputEvent> { AsyncStream { $0.finish() } }
     func execute(_ primitive: InputPrimitive) async throws {

@@ -99,6 +99,8 @@ public struct WindowsTabSearchMenu: MenuCommandPressing, Sendable {
     }
 
     public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+        // A classic menu is pressed without a key or a click, so the hands are asked before it, as before any step.
+        guard input.outOfReach == nil else { return .notPressed }
         let classic = await menu.pressMenuItem(titledAnyOf: titles, in: app, timeout: timeout)
         if classic != .notPressed { return classic }
         guard Self.isTabSearchCommand(titles), Self.supportsTabSearchShortcut(app),
@@ -269,7 +271,7 @@ public struct WindowsTabSearchSurface: TabSearchSurface, Sendable {
         if list.value?.hasPrefix("edge:") == true, let header = Self.openSection(beside: field.id, in: elements) {
             reading.keepOpen(header.name, for: field.id)
             // Edge keeps the section closed until someone opens it, and opening it takes the keys from the field.
-            if !Self.isListed(header.name, in: elements), versailles_uia_perform(header.id, "AXExpand") == 0 {
+            if !Self.isListed(header.name, in: elements), await act("AXExpand", on: header.id) {
                 reading.didOpen(header.name)
                 for _ in 0..<20 where !Self.isListed(header.name, in: elements) {
                     try? await Task.sleep(for: .milliseconds(20))
@@ -339,7 +341,7 @@ public struct WindowsTabSearchSurface: TabSearchSurface, Sendable {
         }
         guard let header else { return false }
         if !Self.isListed(section, in: elements) { return true }
-        guard versailles_uia_perform(header.id, "AXCollapse") == 0 else { return false }
+        guard await act("AXCollapse", on: header.id) else { return false }
         return await Self.settles { !Self.isListed(section, in: Self.elements(of: list)) }
     }
 
@@ -351,8 +353,13 @@ public struct WindowsTabSearchSurface: TabSearchSurface, Sendable {
         return false
     }
 
-    private func takesTheKeys(_ element: String) async -> Bool {
-        guard versailles_uia_perform(element, "AXFocus") == 0 else { return false }
+    /// Through the reader, which looks at the screen before it touches anything of the list.
+    private func act(_ action: String, on element: String) async -> Bool {
+        (try? await reader.perform(action, on: ElementID(rawValue: element))) != nil
+    }
+
+    func takesTheKeys(_ element: String) async -> Bool {
+        guard await act("AXFocus", on: element) else { return false }
         for _ in 0..<20 {
             if await reader.focusedElement()?.id.rawValue == element { return true }
             try? await Task.sleep(for: .milliseconds(20))
