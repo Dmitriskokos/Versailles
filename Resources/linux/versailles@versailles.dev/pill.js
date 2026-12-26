@@ -70,6 +70,7 @@ export class Pill {
     }
 
     destroy() {
+        this._motion = null;
         this._clock.stop();
         this._cancelButtons();
         this._drop.destroy();
@@ -79,8 +80,11 @@ export class Pill {
     /** On the screen, and not on its way out. */
     get isOpen() { return !!this._motion && !this._motion.closing; }
 
-    /** Where what comes under it begins. */
-    get bottom() { return this._edge + this._under + FALL + (this.isOpen ? this._motion.toHeight : 0); }
+    /** Something of it is still on the screen. */
+    get isShown() { return !!this._motion; }
+
+    /** Where what comes under it begins. On its way out it still is as high as it was. */
+    get bottom() { return this._edge + this._under + FALL + (this.isOpen ? this._motion.toHeight : this.isShown ? this._stood : 0); }
 
     /** An answer is on it, and not on its way out. */
     get hasAnswer() { return this.isOpen && this.answer.isOn && !this.answer.isAside; }
@@ -140,9 +144,9 @@ export class Pill {
 
     /** The answer, as much of it as came, in the pill that was thinking of it. `kind`: of its button. */
     write(text, {isComplete, kind}) {
-        const time = now(), reduced = !St.Settings.get().enable_animations, {answer} = this, isNew = !answer.isOn || !this.isOpen;
+        const time = now(), reduced = !St.Settings.get().enable_animations, {answer} = this, isNew = !this.hasAnswer;
         if (isNew) {
-            const frame = this.isOpen ? this._motion.at(time) : null, isAppearing = this._motion?.opening && time - this._motion.start < 0.16;
+            const frame = this.isOpen && !answer.isOn ? this._motion.at(time) : null, isAppearing = this._motion?.opening && time - this._motion.start < 0.16;
             answer.begin(time, {width: frame?.width ?? CAPSULE, height: CAPSULE, mark: this._mark, fadesIn: !frame || isAppearing, reduced, available: this._available});
         }
         answer.write(time, text, isComplete);
@@ -171,13 +175,15 @@ export class Pill {
     /** What comes now goes on from the size the answer has. */
     _leaveAnswer() {
         if (!this.answer.isOn) return;
-        if (this.isOpen) {
-            const {width, height} = this.answer.frame(now(), this._motion);
-            this._motion = new Motion({start: now() - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height});
-        }
+        if (this.isOpen) this._stopGrowing();
         this.answer.end();
         this._shownMark = null;
         this._scroll.opacity = this._detail.opacity = 255;
+    }
+
+    _stopGrowing() {
+        const {width, height} = this.answer.frame(now(), this._motion);
+        this._motion = new Motion({start: now() - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height});
     }
 
     /** The answer gives its place to something else, which is not a pill: it fades where it is. */
@@ -191,10 +197,13 @@ export class Pill {
 
     leave() {
         if (!this.isOpen) return;
+        this._stood = this._motion.toHeight;
+        if (this.answer.isOn) this._stopGrowing();
         this._motion = Motion.to(this._motion, now(), CAPSULE, {closing: true, reduced: !St.Settings.get().enable_animations});
         this._cancelButtons();
         // What is under it can be clicked from now on.
-        this.actor.reactive = this._scroll.reactive = this.answer.button.reactive = false;
+        this.actor.reactive = this._scroll.reactive = false;
+        this.answer.letClicksThrough();
         this._go();
     }
 

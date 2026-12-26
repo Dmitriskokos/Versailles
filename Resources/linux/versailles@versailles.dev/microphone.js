@@ -60,7 +60,7 @@ export class OpenMicrophone {
     paint(colours) {
         this._colours = colours;
         this._glass.paint(colours);
-        this._title.style = `font-size: 14px; font-weight: 600; color: ${css(colours.text)};`;
+        if (this._shown) this._tell();
         this._detail.style = `font-size: 12px; font-feature-settings: "tnum"; color: ${css(colours.detail)};`;
         for (const area of [this._ring, this._stop]) area.queue_repaint();
     }
@@ -120,14 +120,32 @@ export class OpenMicrophone {
 
     _tell() {
         const {words, reason} = this._shown, isReady = !words && !reason, room = this._to - LEFT - RIGHT;
-        this._title.text = words || reason || this._say('Pode falar', 'Go ahead');
-        this._title.width = room;
-        this._title.y = isReady ? 6 : 15;
+        const text = words || reason || this._say('Pode falar', 'Go ahead'), weight = words ? 500 : 600;
+        // As in `LiveWordsLine`: a reason is written smaller to fit, and on up to three lines when even so it would be cut. Three of them, in
+        // the higher letters of here, need the last pixel.
+        const wide = reason && !words ? this._measure(text, 16, weight)[0] : 0, isLong = wide * 0.8 > room;
+        const size = isReady ? 14 : !isLong ? Math.min(16, 16 * room / Math.max(1, wide)) : this._measure(text, 13, weight, room)[2] < 3 ? 13 : 12;
+        this._title.style = `font-size: ${size}px; font-weight: ${weight}; color: ${css(this._colours.text)};`;
+        this._title.text = text;
+        this._title.clutter_text.set({line_wrap: isLong, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
+        const [, high, lines] = this._measure(text, size, weight, isLong ? room : -1), height = Math.ceil(high / lines * Math.min(3, lines));
+        this._title.set_size(room, height);
+        this._title.y = isReady ? 6 : Math.round((HEIGHT - height) / 2);
         this._title.clutter_text.ellipsize = words ? Pango.EllipsizeMode.START : Pango.EllipsizeMode.END;
         this._detail.visible = isReady;
         this._detail.text = this._say(`Microfone aberto · ${this._left} s`, `Microphone open · ${this._left} s`);
         this._detail.width = room;
         this._ring.queue_repaint();
+    }
+
+    _measure(text, size, weight, width = -1) {
+        const layout = this.actor.create_pango_layout(text), font = this.actor.get_theme_node().get_font().copy();
+        font.set_absolute_size(size * Pango.SCALE);
+        font.set_weight(weight);
+        layout.set_font_description(font);
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR);
+        layout.set_width(width < 0 ? -1 : width * Pango.SCALE);
+        return [...layout.get_pixel_size(), layout.get_line_count()];
     }
 
     _draw() {

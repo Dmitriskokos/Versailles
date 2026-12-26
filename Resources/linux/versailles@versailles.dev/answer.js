@@ -69,6 +69,8 @@ export class Answer {
         this.button = new St.Button({style_class: 'versailles-words', visible: false, reactive: false, can_focus: true});
         this.button.connect('clicked', copy);
         this.button.connect('scroll-event', (_b, event) => {
+            // A turn of a wheel comes twice, and this one is made from the other.
+            if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED) return Clutter.EVENT_STOP;
             const {UP, DOWN, SMOOTH} = Clutter.ScrollDirection, way = event.get_scroll_direction();
             this.scroll(way === SMOOTH ? event.get_scroll_delta()[1] : way === DOWN ? 1 : way === UP ? -1 : 0);
             return Clutter.EVENT_STOP;
@@ -123,6 +125,8 @@ export class Answer {
             _width: new Spring(width, now), _height: new Spring(height, now), movingUntil: now, _oldSign: fadesIn ? null : mark, _pillMark: mark,
             _room: Math.min(WIDEST, available - LEFT - RIGHT),
         });
+        this._scroll.reactive = true;
+        this._scroll.vadjustment.value = 0;
         this.sign('ribbon', now);
     }
 
@@ -137,6 +141,7 @@ export class Answer {
         if (text !== this._written) {
             // Words that did not come again start over. The usual case only adds.
             const kept = text.startsWith(this._written) ? this._written.length : 0;
+            if (!kept) this._scroll.vadjustment.value = 0;
             this._arrivals = this._arrivals.filter(({end}) => end <= kept);
             // The first ones wait until the word of before is gone: two texts are never one over the other.
             this._arrivals.push({end: text.length, at: !this._arrivals.length && !this._fadesIn ? Math.max(now, this._begin + TITLE * 0.8) : now});
@@ -170,8 +175,12 @@ export class Answer {
         this._moves(SIGN, now);
     }
 
+    /** On its way out: what is under it can be clicked from now on. */
+    letClicksThrough() { this._scroll.reactive = this.button.reactive = false; }
+
     /** Something else takes its place: no way back up, only a fade. */
     stepAside(now) {
+        this.letClicksThrough();
         this._aside = now;
         this._moves(ASIDE, now);
     }

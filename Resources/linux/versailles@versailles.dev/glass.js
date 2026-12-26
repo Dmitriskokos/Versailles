@@ -27,7 +27,11 @@ const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffe
 export function reach(actor, whole, edge, height) {
     const isCut = edge < whole - 0.5;
     let effect = actor.get_effect('reach');
-    if (!effect) actor.add_effect_with_name('reach', effect = new Reach({enabled: false}));
+    if (!effect) {
+        actor.add_effect_with_name('reach', effect = new Reach({enabled: false}));
+        // The effect is as wide as the whole of it, and not as what is cut.
+        actor.clip_to_allocation = true;
+    }
     actor.set_clip(0, 0, edge, height);
     effect.enabled = isCut;
     if (isCut) effect.set(whole, edge);

@@ -238,8 +238,8 @@ export class Interface {
             // Its buttons are somewhere else: a click on its way there, or to where they were, answers nothing.
             if (this._question) this._offerSoon();
         }
-        if (this._pill.isOpen) under = this._pill.bottom - edge - 36 + 12;
-        // Under what is being read, or in its place.
+        // Under what is being read, or in its place once that is gone.
+        if (this._pill.isShown) under = this._pill.bottom - edge - 36 + 12;
         this._microphone.place(middle, edge + 36 + under);
     }
 
@@ -335,7 +335,7 @@ export class Interface {
 
     show(state, title, detail) {
         // Only `ask` puts a question on the screen.
-        if (state === ASKING || (state === IDLE && this._holding)) return;
+        if (state === ASKING) return;
         if (this._microphone.isOpen) {
             // It already says that it listens, with the time left.
             if (state === LISTENING) {
@@ -345,6 +345,7 @@ export class Interface {
             // One of its own stays open while something is read. A request that begins closes it.
             if (this._microphone.isOfTheSession || (state !== IDLE && state < INTERRUPTED)) this.hideMicrophone();
         }
+        if (state === IDLE && this._holding) return;
         let from = null;
         if (this._bar.visible && this._barHears) {
             if (state <= LISTENING || state >= INTERRUPTED) {
@@ -385,7 +386,7 @@ export class Interface {
 
     /** A word of the program itself, with nothing going on. False when the place is taken. */
     notice({title, text}) {
-        if (this._pill.isOpen || this._bar.visible || this._question) return false;
+        if (this._pill.isOpen || this._microphone.isOpen || this._bar.visible || this._question) return false;
         this._holding = true;
         this._place();
         const isWide = this._pill.fitsInLine(text, true);
@@ -405,6 +406,7 @@ export class Interface {
         // What went wrong says it all by itself.
         this._pill.show({state: name, title: isMessage ? detail : title || this._say(...words), detail: isMessage ? null : detail, isMessage, isWide, kind},
             {inPlace: this._bar.visible || state === THINKING || state === INTERRUPTED, from});
+        this._keysMoved();
     }
 
     _endReading() {
@@ -511,17 +513,18 @@ export class Interface {
         this._holding = false;
         this._actionUntil = 0;
         this._cancel('pill');
+        this._dropAnswer();
         this._clearMarks();
         this._place();
         // All that goes on beside a whole answer is its reading aloud, which can be stopped.
         this._isSaying = !complete || [THINKING, ACTING].includes(this._state);
         this._pill.actor.accessible_role = Atk.Role.NOTIFICATION;
         this._pill.write(text, {isComplete: complete, kind: this._isSaying ? 'stop' : 'close'});
+        this._keysMoved();
         if (!complete) return;
         this._reading = new ReadingTime(brief ? ReadingTime.COURTESY : ReadingTime.of(text), this._now());
         if (this._pill.actor.hover) this._pointsAtAnswer(true);
         this._waitForReading();
-        this._keysMoved();
     }
 
     _now() { return GLib.get_monotonic_time() / 1000; }
@@ -530,16 +533,13 @@ export class Interface {
     _waitForReading() {
         const left = this._reading?.remaining(this._now()) ?? null;
         if (left === null) return this._cancel('answer');
-        this._after('answer', left, () => {
-            this._reading = null;
-            if (!this._isSaying) this._closeAnswer();
-        });
+        this._after('answer', left, () => { if (!this._isSaying) this._closeAnswer(); });
     }
 
     /** Nothing goes on any more beside the answer. */
     _isAnswerSaid() {
         this._isSaying = false;
-        if (!this._reading) return this._closeAnswer();
+        if (!this._reading || this._reading.remaining(this._now()) === 0) return this._closeAnswer();
         this._pill.setKind('close');
     }
 
@@ -657,6 +657,7 @@ export class Interface {
             this._dropAnswer();
             this._giveKeyboardBack(this._pill.actor);
             this._pill.stepAside();
+            this._keysMoved();
         }
         this.hideMicrophone();
         this._appear(this._bar);
