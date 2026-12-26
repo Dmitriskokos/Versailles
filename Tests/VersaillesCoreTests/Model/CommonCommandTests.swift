@@ -27,7 +27,9 @@ struct CommonCommandTests {
         .redo: ["cmd+shift+z"], .lineStart: ["home"], .lineEnd: ["end"], .previousWord: ["cmd+left"], .nextWord: ["cmd+right"], .deleteWord: ["ctrl+delete"],
         .renameFile: ["f2"], .openItem: ["return"], .folderAround: ["opt+up"], .duplicateFile: ["cmd+c", "cmd+v"], .properties: ["opt+return"], .previewFile: ["space"],
         .deleteItem: ["forward-delete"], .eraseItem: ["cmd+opt+delete"], .hideApp: ["cmd+h"], .minimizeWindow: ["cmd+m"], .maximizeWindow: ["ctrl+fn+f"],
-        .windowLeft: ["ctrl+fn+left"], .windowRight: ["ctrl+fn+right"], .allWindows: ["start-menu"], .desktopLeft: ["ctrl+opt+left"], .desktopRight: ["ctrl+opt+right"],
+        .windowLeft: ["ctrl+fn+left"], .windowRight: ["ctrl+fn+right"], .windowTop: ["window-top"], .windowBottom: ["window-bottom"],
+        .windowTopLeft: ["window-top-left"], .windowTopRight: ["window-top-right"], .windowBottomLeft: ["window-bottom-left"], .windowBottomRight: ["window-bottom-right"],
+        .allWindows: ["start-menu"], .desktopLeft: ["ctrl+opt+left"], .desktopRight: ["ctrl+opt+right"],
         .switchApp: ["opt+tab"], .forceQuit: [], .lockScreen: [], .search: ["start-menu"], .captureArea: [], .captureScreen: ["print-screen"], .emoji: ["cmd+period"],
         .sendMail: ["cmd+return"],
     ]
