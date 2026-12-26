@@ -34,33 +34,44 @@ extension WindowsSettings {
     }
 
     var permissionsPage: [SettingsLine] {
-        [.page(.permissions, title: text("Permissões", "Permissions"))] + permissionsContentLines
+        [.page(.permissions, title: text("Permissões", "Permissions"))] + permissionsContentLines + permissionsCheckLines
     }
 
     /// Shared between the Permissions tab and step 2 of the welcome guide.
     var permissionsContentLines: [SettingsLine] {
-        let allowed = SettingsLine.status(.ok, text("Liberado", "Allowed"))
+        let title = text("Microfone", "Microphone"), allowed = SettingsLine.status(.plain, text("Liberado", "Allowed"))
         let microphone: [SettingsLine] = switch permissions.microphone {
-        case .granted: [.row(text("Microfone", "Microphone"), text("Para ouvir seus pedidos.", "To hear your requests.")), allowed]
+        case .granted: [.row(title, text("Para ouvir seus pedidos.", "To hear your requests."), mark: .check, on: .line), allowed]
         case .denied, .restricted:
-            [.row(text("Microfone", "Microphone"),
+            [.row(title,
                   text("Sem ele, só dá para digitar. Na página que abre, ligue as chaves do microfone, até a dos aplicativos da área de trabalho.",
-                       "Without it, you can only type. On the page that opens, turn on the microphone switches, down to the one for desktop apps.")),
-             .status(.bad, text("Bloqueado", "Blocked"))]
+                       "Without it, you can only type. On the page that opens, turn on the microphone switches, down to the one for desktop apps."),
+                  mark: .attention, on: .line),
+             .status(.plain, text("Bloqueado", "Blocked"))]
         case .notDetermined, .unknown:
-            [.row(text("Microfone", "Microphone"), text("Conecte um, ou escolha outro na página que abre.", "Connect one, or choose another on the page that opens.")),
+            [.row(title, text("Conecte um, ou escolha outro na página que abre.", "Connect one, or choose another on the page that opens."),
+                  mark: .attention, on: .line),
              .status(.plain, text("Nenhum microfone encontrado", "No microphone found"))]
         }
-        return [
-            .group(text("O que o Windows libera", "What Windows allows")),
-        ] + microphone + [
+        return microphone + [
             microphoneButton,
             .row(text("Ler a tela, clicar e digitar", "Read the screen, click and type"),
-                 text("O Windows não pede permissão para isto.", "Windows asks for no permission for this.")),
+                 text("O Windows não pede permissão para isto.", "Windows asks for no permission for this."),
+                 mark: .check, on: .line),
             allowed,
             .note(text("O Windows não deixa o Versailles mexer em programas abertos como administrador.",
                        "Windows does not let Versailles act on programs opened as administrator.")),
-            .button("permission.check", text("Verificar novamente", "Check Again"), .plain),
         ]
+    }
+
+    /// Its own line: the guide has it under the words at the left.
+    var permissionsCheckLines: [SettingsLine] {
+        [.row("", on: .bare), .button("permission.check", text("Verificar novamente", "Check Again"))]
+    }
+
+    /// The permissions Windows gives, of the two there are: the microphone, and the one it never asks for.
+    var permissionsRing: SettingsLine {
+        let count = permissions.microphone == .granted ? 2 : 1
+        return .ring(count, of: 2, label: text("\(count) de 2 permissões concedidas", "\(count) of 2 permissions granted"))
     }
 }

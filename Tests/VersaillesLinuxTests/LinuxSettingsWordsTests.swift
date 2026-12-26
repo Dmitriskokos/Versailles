@@ -23,8 +23,8 @@ import VersaillesPlatform
         let lines = await bench.settings.lines
         #expect(lines.contains(.status(.ok, "Concedida")))
         #expect(!lines.contains(.status(.plain, "Nenhum microfone encontrado")))
-        #expect(lines.contains(.row("Este computador", "Chip de exemplo, 32 GB, Ubuntu 26.04")))
-        #expect(lines.contains(.row("Versailles", "Versão 9.8.7")))
+        #expect(lines.contains(.row("", "Chip de exemplo · 32 GB · Ubuntu 26.04", on: .bare)))
+        #expect(lines.contains(.row("Versailles 9.8.7")))
         microphone.note("the person took it away")
         await bench.settings.take("window.activated\t")
         #expect(await bench.settings.lines.contains(.status(.plain, "Nenhum microfone encontrado")))

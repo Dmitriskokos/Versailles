@@ -811,8 +811,7 @@ void drawPillFace(UiEngine* e, Graphics& g, const RectF& card, const PillLayout&
         g.DrawString(label.c_str(), -1, &fonts.button, r, &center, &brush);
     };
     if (state == 4) {
-        const int left = max(0, static_cast<int>(std::ceil(e->confirmDeadline - now)));
-        button(L.denyButton, false, 3, say(L"Cancelar ", L"Cancel ") + std::to_wstring(left));
+        button(L.denyButton, false, 3, say(L"Cancelar", L"Cancel"));
         button(L.approveButton, true, 2, say(L"Confirmar", L"Confirm"));
     } else if (L.stopButton.right > L.stopButton.left) {
         button(L.stopButton, false, 1, L"");

@@ -17,9 +17,9 @@ import WinSDK
     }
 
     private static let microphones: [(PermissionStatus, SettingsLine, String)] = [
-        (.granted, .status(.ok, "Liberado"), "microphone"),
-        (.denied, .status(.bad, "Bloqueado"), "microphone"),
-        (.restricted, .status(.bad, "Bloqueado"), "microphone"),
+        (.granted, .status(.plain, "Liberado"), "microphone"),
+        (.denied, .status(.plain, "Bloqueado"), "microphone"),
+        (.restricted, .status(.plain, "Bloqueado"), "microphone"),
         (.unknown, .status(.plain, "Nenhum microfone encontrado"), "sound"),
         (.notDetermined, .status(.plain, "Nenhum microfone encontrado"), "sound"),
     ]
@@ -41,9 +41,9 @@ import WinSDK
         defer { bench.end() }
         blocked.note("in Windows")
         await bench.settings.show()
-        #expect(await bench.settings.permissionsPage.contains(.status(.bad, "Bloqueado")))
+        #expect(await bench.settings.permissionsPage.contains(.status(.plain, "Bloqueado")))
         await bench.take("permission.check")
-        #expect(await !bench.settings.permissionsPage.contains(.status(.bad, "Bloqueado")))
+        #expect(await !bench.settings.permissionsPage.contains(.status(.plain, "Bloqueado")))
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func whatWindowsNeverLetsItDoIsSaid(_ language: String) async throws {

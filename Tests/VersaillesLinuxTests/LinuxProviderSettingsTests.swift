@@ -79,7 +79,7 @@ private extension Bench {
             _ = bench.asked.take()
             await bench.take("provider.localOnly\t\(on ? 1 : 0)")
             #expect(try bench.isLocalOnly == on)
-            #expect(await bench.settings.lines.contains(.toggle("provider.localOnly", on)))
+            #expect(await bench.settings.lines.contains(.toggle("provider.localOnly", on, side: .left)))
             #expect(bench.asked.take().contains("session"))
         }
     }
@@ -108,6 +108,7 @@ private extension Bench {
         let before = try bench.store.load().providers
         let why = SecretAccessProblem.keychainUnavailable(code: 1312).shortLabel(preferredLanguages: [language])
         await bench.settings.show(welcome: false)
+        await bench.take("provider.tab\ttext")
         #expect(await bench.settings.lines.contains(.status(.bad, why)))
         let id = ConfiguredProvider.quebraGalho().id.rawValue
         await bench.take("provider.edit:\(id)\t", "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
