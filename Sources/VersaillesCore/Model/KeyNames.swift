@@ -21,6 +21,27 @@ extension KeyCombo {
         }
     }
 
+    /// The same on Linux, by the keys of GNOME. What goes with the Super key is told by what it does: "minimize", "half-left".
+    package var typedOnLinux: (key: String, modifiers: Set<Modifier>) {
+        switch (key, modifiers) {
+        // "Minimiza a janela", "esconde o Firefox": Super+H does both there. With Ctrl they are other commands.
+        case ("m", [.command]), ("h", [.command]): ("minimize", [])
+        // Half of the screen: Super and an arrow.
+        case ("left", [.control, .function]): ("half-left", [])
+        case ("right", [.control, .function]): ("half-right", [])
+        case ("f", [.control, .function]): ("maximize", [])
+        // The whole screen to a file; alone, the key opens a window to choose a part.
+        case ("print-screen", []): ("print-screen", [.shift])
+        default: windowsCommand == nil ? typedOnWindows : (key, modifiers)
+        }
+    }
+
+    /// What goes down with the Super key for the names of `typedOnLinux`; nothing for that key alone.
+    private static let withSuper = ["minimize": "H", "maximize": "↑", "half-left": "←", "half-right": "→", "show-desktop": "D", "start-menu": ""]
+
+    /// Whether it is typed on Linux with the Super key, which no application hears.
+    package var isTypedWithSuper: Bool { Self.withSuper[typedOnLinux.key] != nil }
+
     /// The keys as they are written on the person's keyboard: "⇧⌘S" on a Mac, "Ctrl+Shift+S" on Windows.
     package func written(on system: HostSystem = .current, english: Bool) -> String {
         switch system {
@@ -48,21 +69,21 @@ extension KeyCombo {
         return names[key] ?? key.uppercased()
     }
 
-    /// What is on the keys there: Command is typed as Ctrl.
+    /// What goes down there.
     private func writtenOnLinux(english: Bool) -> String {
-        var parts: [String] = []
-        if !modifiers.isDisjoint(with: [.control, .command]) { parts.append("Ctrl+") }
-        if modifiers.contains(.option) { parts.append("Alt+") }
-        if modifiers.contains(.shift) { parts.append("Shift+") }
-        // The keyboard is the one of a PC: the key called "delete" here is the one that erases to the left.
-        let names = ["return": "Enter", "delete": "Backspace", "forward-delete": "Delete", "print-screen": "Print Screen", "start-menu": "Super"]
-        return parts.joined() + (names[key] ?? keyWrittenOnAMac(english: english))
+        if let command = windowsCommand, command.isDoneWithoutKeys { return command.told(english: english) }
+        let typed = typedOnLinux
+        if let key = Self.withSuper[typed.key] { return key.isEmpty ? "Super" : "Super+" + key }
+        return Self.writtenOnAPC(typed, english: english).joined(separator: "+")
     }
 
     private func writtenOnWindows(english: Bool) -> String {
         if let command = windowsCommand, command.isDoneWithoutKeys { return command.told(english: english) }
-        let typed = typedOnWindows
-        var parts: [String] = windowsCommand.map { $0 != .startMenu } == true ? ["Windows"] : []
+        return ((windowsCommand.map { $0 != .startMenu } == true ? ["Windows"] : []) + Self.writtenOnAPC(typedOnWindows, english: english)).joined(separator: "+")
+    }
+
+    private static func writtenOnAPC(_ typed: (key: String, modifiers: Set<Modifier>), english: Bool) -> [String] {
+        var parts: [String] = []
         // Cmd is Ctrl there, and there is no fn.
         if typed.modifiers.contains(.control) || typed.modifiers.contains(.command) { parts.append("Ctrl") }
         if typed.modifiers.contains(.option) { parts.append("Alt") }
@@ -76,7 +97,6 @@ extension KeyCombo {
             "left-bracket": "[", "right-bracket": "]", "semicolon": ";", "quote": "'", "grave": "`",
             "print-screen": "Print Screen", "start-menu": "Windows",
         ]
-        parts.append(names[typed.key] ?? typed.key.uppercased())
-        return parts.joined(separator: "+")
+        return parts + [names[typed.key] ?? typed.key.uppercased()]
     }
 }
