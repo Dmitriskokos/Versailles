@@ -40,13 +40,16 @@ public struct RequestAtAPause: Sendable {
     private static let holding = WithheldRequestData.negations.union(LiveSpeechCoordinator.correctionWords)
         .union(RequestRefusal.holding).union(["sem", "without"])
 
+    /// "Entra no site" denies nothing.
+    static func held(_ sentence: String, locale: String) -> Bool {
+        let words = LiveSpeechTokens(sentence).words.filter { $0 != "no" || locale.hasPrefix("en") }
+        return !holding.isDisjoint(with: words) || zip(words, words.dropFirst()).contains { OpeningTakenBack.corrections.contains([$0, $1]) }
+    }
+
     /// The next order of `sentence`, still being said, that is over and may run now: the person went on to another one. The same
     /// orders as at a pause, and none once anything is denied or taken back. `done`: those that ran already, as they were told.
     public func mayRunAlready(in sentence: String, after done: [String]) -> String? {
-        // "Entra no site" denies nothing.
-        let words = LiveSpeechTokens(sentence).words.filter { $0 != "no" || locale.hasPrefix("en") }
-        guard Self.holding.isDisjoint(with: words), !zip(words, words.dropFirst()).contains(where: { OpeningTakenBack.corrections.contains([$0, $1]) })
-        else { return nil }
+        guard !Self.held(sentence, locale: locale) else { return nil }
         var live = coordinator()
         let requests = live.atRest(transcript(sentence))
         // Nothing after the last one: the pause tells.
