@@ -63,6 +63,21 @@ public enum KnownApplications {
         return isTerminal(app.bundleID) || terminals(on: system).contains(app.name.lowercased())
     }
 
+    private static let codeEditorBundleIdentifiers: Set<String> = [
+        "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.zed",
+        "com.google.android.studio", "com.sublimetext.3", "com.sublimetext.4", "com.apple.dt.xcode", "com.panic.nova",
+    ]
+    private static let codeEditorExecutableNames: Set<String> = [
+        "code", "code - insiders", "vscodium", "cursor", "windsurf", "zed", "idea64", "pycharm64", "webstorm64", "phpstorm64", "clion64", "goland64", "rider64",
+        "rubymine64", "datagrip64", "rustrover64", "studio64", "sublime_text", "devenv", "notepad++",
+    ]
+
+    /// An editor of code: a terminal may be open beside the text, and a cut with nothing selected takes the whole line.
+    public static func isCodeEditor(_ bundleIdentifier: String?) -> Bool {
+        guard let id = bundleIdentifier?.lowercased() else { return false }
+        return codeEditorBundleIdentifiers.contains(id) || id.hasPrefix("com.jetbrains.") || isExecutable(id, in: codeEditorExecutableNames)
+    }
+
     /// A terminal or an app that runs scripts or automations.
     public static func runsCommands(_ bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }

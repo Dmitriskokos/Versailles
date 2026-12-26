@@ -170,6 +170,7 @@ open Spotify             → open "Spotify"
 - O objeto é resolvido pela tabela de apelidos (§4); sem apelido conhecido, o FastPath usa o nome falado como está (`open "nome falado"`) **somente** se houver um app instalado correspondente — a conferência com os apps instalados é do `ApplicationController.open` (`contratos.md` §6); se não existir, o FastPath **não** adivinha: `decision`.
 - Sem wake word e sem sessão, "abre o Safari" dito a outra pessoa é conversa paralela — §1.3 decide antes da gramática.
 - "Abre o maior", "open the red one" apontam algo da tela → `decision`. Um app ou um site conhecido que se chama assim inteiro ("abre o Melhor Frete") abre na hora.
+- "Open up Notes" é "open Notes" quando o resto é o nome inteiro de um app ou de um site; "open up about it" não abre nada.
 - "Esconde o Terminal" traz o app e aperta `cmd+h`, se ele está aberto. Com outro app na frente, uma aba, um painel ou um título de seção à vista com esse nome pode ser o que a pessoa quer: quem decide é o modelo. "Esconde o app Terminal" é sempre o app.
 
 ### 3.2 Abrir site ou URL
@@ -204,6 +205,23 @@ Ações de janela do app da frente. Rolar emite `scroll` com delta em pontos (§
 | recarrega a página / reload | `press cmd+r` |
 
 (Os nomes de tecla seguem o vocabulário de `KeyCombo` de §3: `"return"`, `"escape"`, `"pageup"`, `"pagedown"`, `"plus"` etc. — a tabela definitiva de nomes está no enum.)
+
+**Só de quem chamou** (`CalledOrder`): pelo atalho, pelo teclado ou pelo nome, e com o pedido já inteiro. Na sala, "copy that" responde a alguém e "go down" manda uma criança descer; o que só foi ouvido, mesmo que o modelo tenha julgado que era um pedido, segue como antes. São listas fechadas: uma palavra a mais ("copia isso pro João"), uma pergunta ("copia isso?"), aspas ou uma tela que não diz onde faria efeito, e quem lê é o modelo.
+
+| Fala | Linha canônica | Onde |
+|---|---|---|
+| copia isso / copia o texto / copy that / copy what I selected | `press cmd+c` | "o texto" não vale com um item de lista em foco |
+| recorta isso / cut this | `press cmd+x` | campo de texto em foco; no Windows, também o Explorador (o Finder não recorta arquivo) |
+| cola aqui / cola o que eu copiei / paste it here | `press cmd+v` | campo de texto em foco, ou o Finder e o Explorador |
+| go down / go up a bit / go down the page | `scroll @focused 0,-400` ou `0,400` | qualquer tela |
+| refresh the page / recarrega essa aba / dá um F5 | `press cmd+r` | só com um navegador na frente: no Mail as mesmas teclas respondem |
+| volta a música / volta uma música / go back a song | a música anterior; "volta a música" sem nada tocando é dar play | |
+
+- As três da área de transferência, e o botão de "click the Send button" (§3.5), não saem do `FastPathEngine`: o roteador lê a ordem na tela da frente (`CalledOnScreen`, Runtime) e o portão julga o passo como julgava o do modelo. O que ele perguntava antes de recortar, colar ou clicar em "Apagar", continua perguntando.
+- As três nunca saem num terminal (`ctrl+c` para o que está rodando), num gerenciador de senhas nem com um campo de senha em foco. Vale também para o terminal dentro de outro aplicativo, pelo nome do campo ("Terminal 1, zsh"). Num editor de código (`KnownApplications.isCodeEditor`), que nem sempre dá esse nome, só a cópia no Mac sai daqui.
+- "Copia isso" com nada selecionado não termina em "Pronto": se a área de transferência não mudou, o pedido segue para o modelo com esse aviso (`SessionCoordinator.executeBatchRoute`). Logo depois de uma resposta ou de um texto do assistente, "copia isso" e "cola aqui" podem ser sobre ele, e o pedido vai direto ao modelo.
+- "Pra mim", "for me" no fim não muda a ordem ("aumenta o volume pra mim"), a não ser que o verbo entregue ou diga algo a alguém ("passa a música pra mim", "repete isso pra mim").
+- No Windows são as mesmas regras, com as teclas de lá (`ctrl+c`, `ctrl+x`, `ctrl+v`, `ctrl+r`).
 
 Comandos cujo alvo a fala nomeia (nunca vão para a escolha de um item da tela):
 
@@ -274,6 +292,7 @@ click on Send            → click @e12
 - A correspondência é **textual e local**: o rótulo falado é normalizado (§4) e comparado com `title`/`label`/`placeholder` de cada `ScreenElement` do `AccessibilitySnapshot` atual (`contratos.md` §3). Só elementos **clicáveis** contam: habilitados (`isEnabled`) e com `AXPress` nas ações, ou um controle que se clica (`ScreenElement.isPressable`: botão, link, caixa de marcar, aba…) com posição conhecida. Um navegador que acabou de acordar mostra os botões sem `AXPress` por uns 2 s.
 - **Exatamente uma** correspondência → `click @eN`. **Zero** → `decision` (o provedor escolhe por semântica, §5). **Duas ou mais** (ex.: dois "OK", um no alerta e um atrás dele) → `decision` — o FastPath nunca desempata por ordem no snapshot.
 - Correspondência "normalizada" = igualdade após §4 (minúsculas, sem acentos, espaços colapsados, artigo removido). Correspondência parcial/fuzzy ("clica no enviar" para "Send") **não** é local: vai para `decision`.
+- "Click the button Send" e "click the Send button", de quem chamou: se nada se chama assim por inteiro, vale o único botão com o nome sem a palavra "button" (`CalledOnScreen`). Um link do mesmo nome não é ele, e com o botão apagado, ou com dois, quem escolhe é o modelo. "The first button" diz o lugar, e não o nome → `decision`.
 - Variante sem "em": "clica em Voltar" e "clica Voltar" são a mesma regra. Clicar "no botão de fechar da janela" (descrição em vez de rótulo) é mira por descrição → `decision`.
 
 ### 3.6 Desfazer e repetir
@@ -567,6 +586,7 @@ Arquivos principais (todos portáteis, só `Foundation`):
 | `GoingBack.swift` | §3.4 (um texto como ele era antes de uma troca) |
 | `LiveSpeech.swift` | execução trecho a trecho enquanto a pessoa fala |
 | `StopPhrases.swift`, `LeadWords.swift` | §2 (listas pt-BR/en + posição de verbo) e as palavras com que se começa a falar |
+| `CalledOrder.swift` | §3.3 (ordens curtas que só valem de quem chamou: copiar, colar, descer, recarregar, a música anterior) |
 | `VisibleWindow.swift`, `Model/PlayerOnScreen.swift` | o que a pessoa vê da janela da frente, e se há um tocador nela |
 | `Addressing.swift`, `CalledByName.swift`, `OpenMicrophoneFilter.swift` | §1 (wake word e variantes, conversa paralela, escuta pelo nome) |
 
