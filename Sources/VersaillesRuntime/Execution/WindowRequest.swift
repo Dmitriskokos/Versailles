@@ -23,11 +23,16 @@ enum WindowRequest {
 
     /// Whether all that `request` asks is where the window of `app` goes, with it in front.
     static func onlyPlaces(_ app: AppRef, _ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> Bool {
-        guard let applications else { return false }
+        placement(of: app, request, applications: applications, on: system) != nil
+    }
+
+    /// The step that does it, when that is all.
+    static func placement(of app: AppRef, _ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> KeyCombo? {
+        guard let applications else { return nil }
         let finder = CitedApplicationFinder(applications: applications) { Set([app.bundleID].compactMap { $0 }) }
         guard let actions = actions(for: request, front: app, applications: finder, on: system), actions.count == 1,
-              case let .press(keys) = actions[0] else { return false }
-        return WindowPlace(keys) != nil
+              case let .press(keys) = actions[0], WindowPlace(keys) != nil else { return nil }
+        return keys
     }
 
     private struct Order {

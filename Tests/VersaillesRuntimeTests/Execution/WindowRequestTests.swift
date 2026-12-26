@@ -14,9 +14,10 @@ struct WindowRequestTests {
         InstalledApp(displayName: name, bundleID: id, path: "/Applications/\(name).app", alternateNames: others)
     }
 
-    private static let finder = CitedApplicationFinder(applications: InstalledAppsCatalog(initialApps: [
+    private static let installed = InstalledAppsCatalog(initialApps: [
         app("Lumora", "com.example.lumora"), app("Bloco Azul", "com.example.blue"), app("Cartas", "com.example.letters", ["Letters"]),
-    ]), openBundleIDs: { ["com.example.lumora", "com.example.letters"] })
+    ])
+    private static let finder = CitedApplicationFinder(applications: installed, openBundleIDs: { ["com.example.lumora", "com.example.letters"] })
     private static let front = AppRef(bundleID: "com.example.lumora", name: "Lumora", pid: 7)
 
     /// The same requests on the two systems, by the names of the Mac's keys.
@@ -221,6 +222,28 @@ struct WindowRequestTests {
         #expect(steps.compactMap { try? $0.action.line } == left && metrics.pressedMenuItem)
         let asked = await menu.asked
         #expect(asked.count == 1 && asked[0].app == Self.front && asked[0].titles == WindowPlace.left.itemTitles)
+    }
+
+    /// The request leaves no step. Taken for one whose application did not come, all of the sentence would be asked again at its end (`WakeController`), and
+    /// the window placed twice.
+    @Test("A turn whose window was placed on the way had its application there", arguments: [
+        ("abre o Lumora na direita", MenuCommandOutcome.pressed, true), ("open Lumora in the top left corner", .pressed, true),
+        ("abre o Lumora na direita", .notPressed, false), ("põe a janela em tela cheia", .pressed, false),
+    ])
+    func wasThere(_ request: String, _ outcome: MenuCommandOutcome, isThere: Bool) async {
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [.textDelta("done\n")]))
+        (engine.citedApplications, engine.menuCommand) = (Self.finder, Menu(outcome))
+        let executor = FakeStepExecutor()
+        let coordinator = SessionCoordinator(
+            dependencies: .init(router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: FakeStepGate(), executor: executor,
+                                observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: Self.installed, system: .mac)
+        var transcript = RoutingFixtures.transcript(request)
+        transcript.origin = .typed
+        await coordinator.runTurn(transcript: transcript)
+        #expect(await executor.executedSteps.isEmpty)
+        #expect(await coordinator.lastTurnDid.hasOpened == isThere)
+        await coordinator.stop()
     }
 
     @Test("On Windows the window is placed by itself, and no menu is asked for it", arguments: [MenuCommandOutcome.pressed, .notPressed])
