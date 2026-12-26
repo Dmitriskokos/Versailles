@@ -179,9 +179,11 @@ extension CommandGrammar {
 
     /// What "esconde o Safari", "hide the Safari app" and "put this window in full screen" are about, and whether they say that it is an app.
     fileprivate static func askedOfAWindow(_ words: [String]) -> AskedOfAWindow? {
-        var rest = strippingThisComputer(withoutCourtesy(words)), command = rest.first.flatMap { windowVerbs[$0] }
+        let said = strippingThisComputer(withoutCourtesy(words))
+        var rest = said, command = rest.first.flatMap { windowVerbs[$0] }
         if command == nil, let object = filledUp(rest) { (rest, command) = (object, .maximizeWindow) } else if !rest.isEmpty { rest.removeFirst() }
-        guard let command, !rest.isEmpty else { return nil }
+        // "Minimize a janela" is the formal order of "minimiza", read elsewhere (`FormalOrder`), and never over sound.
+        guard let command, let object = rest.first, !["minimize", "maximize"].contains(said.first) || !portuguese.contains(object) else { return nil }
         if command != .hideApp, namesTheWindowInFront(rest) { return AskedOfAWindow(command: command, name: [], isTheOneInFront: true) }
         var article: String?
         if let first = rest.first, ["o", "a", "os", "as", "the"].contains(first), rest.count > 1 { article = rest.removeFirst() }
@@ -199,6 +201,10 @@ extension CommandGrammar {
         if !asked.isSaidToBeAnApp, let article, article != "o", article != "a" { return nil }
         return asked
     }
+
+    private static let portuguese: Set<String> = [
+        "o", "a", "os", "as", "esse", "essa", "este", "esta", "meu", "minha", "janela", "tela", "aplicativo", "programa",
+    ]
 
     /// "Coloca essa janela em tela cheia", "make Safari full screen": what is to fill the screen.
     private static func filledUp(_ words: [String]) -> [String]? {
