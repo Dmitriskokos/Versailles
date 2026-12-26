@@ -76,7 +76,7 @@ private final class UnansweredOverlay: Overlay {
     /// Drawing takes this long.
     let gate = Gate()
     func show(state: AgentState, detail: String?) async {
-        await Task.detached { [gate] in gate.waits() }.value
+        await gate.isPassed()
         await base.show(state: state, detail: detail)
     }
     func highlight(_ rect: Rect, style: HighlightStyle) async {}
