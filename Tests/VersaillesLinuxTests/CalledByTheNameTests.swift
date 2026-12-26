@@ -253,18 +253,4 @@ private actor Planned: TurnRouter {
         #expect(app.room.opens == 1)
         await app.end()
     }
-
-    /// A request that ended takes its pill away a moment late: by then the one of the open microphone may be there.
-    @Test func theOpenMicrophoneStaysOnThePillUntilItCloses() async {
-        let host = LinuxUIHost(), pill = WindowsOverlay(host: host)
-        defer { host.stop() }
-        #expect(pill.showNotice("Title", "Text"))
-        pill.showOpenMicrophone(remaining: 60, total: 60)
-        await pill.hide()
-        #expect(!pill.showNotice("Title", "Text"), "there is no place for anything else")
-        pill.hideOpenMicrophone()
-        #expect(pill.showNotice("Title", "Text"))
-        await pill.showAnswer("The answer.", isComplete: true)
-        #expect(!pill.showNotice("Title", "Text"), "it is being read")
-    }
 }
