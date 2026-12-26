@@ -45,6 +45,16 @@ struct SeenDoneTests {
         #expect(run.errors.isEmpty)
     }
 
+    @Test("Key by key, with the signs as the model writes them", arguments: [
+        ("abre o app Calculadora e faz 12 vezes 8", "press 1\npress 2\npress *\npress 8\npress equal", "96"),
+        ("open the app Calculator and do 12 times 8", "press 1\npress 2\npress times\npress 8\npress =", "96"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"\npress enter", "96"),
+        ("abre o app Calculadora e faz 3 vezes 3 vezes 3", "press 3\npress ×\npress 3\npress ×\npress 3\npress =", "27"),
+    ])
+    func summedKeyByKey(_ request: String, _ answer: String, _ display: String) async {
+        await summed(request, answer, display)
+    }
+
     @Test("What was named was pressed, or the page scrolled to its end", arguments: [
         ("abre o example.com e clica em Continuar", "click @e3"), ("open example.com and click Continuar", "click @e3"),
         ("abre o example.com e rola até o fim", "scroll @e1 bottom"),
@@ -287,7 +297,8 @@ struct MacInFront {
         let isClosed = done.contains { action in
             switch action {
             case let .typeText(text, _): text.hasSuffix("=")
-            case .press, .click: true
+            case let .press(combo): ["return", "enter", "equal"].contains(combo.key) && combo.modifiers.isEmpty
+            case .click: true
             default: false
             }
         }

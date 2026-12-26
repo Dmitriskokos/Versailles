@@ -597,7 +597,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         return ["la", "ali", "nele", "nela", "there"].contains(last)
     }
 
-    private static func isCalculator(_ app: AppRef?) -> Bool {
+    static func isCalculator(_ app: AppRef?) -> Bool {
         // Where Windows has no Store, the program of its calculator does not spell the word out.
         guard let program = app?.bundleID?.lowercased() else { return false }
         return program.contains("calculator") || program.hasSuffix(#"\win32calc.exe"#)
