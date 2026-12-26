@@ -526,3 +526,136 @@ struct SurroundingsAreNotKeptTests {
         #expect(try JSONDecoder().decode(TargetContext.self, from: Data(coded.utf8)).surroundings == StepSurroundings())
     }
 }
+
+@Suite("What is pressed on the calculator of the system does not ask")
+struct CalculatorKeysTests {
+    /// The two of Windows are known by where they live and by who signed them, which reaches the gate as `editsDocuments`.
+    static let calculators = [
+        "com.apple.calculator", #"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.2502.2.0_x64__8wekyb3d8bbwe\CalculatorApp.exe"#,
+        #"C:\Windows\System32\win32calc.exe"#,
+    ].map { AppRef(bundleID: $0, name: "Calculadora", pid: 7) }
+    static let said = "faz 12 vezes 8"
+    static let keysThatClear = ["Apagar", "Limpar", "Limpar tudo", "AC", "C", "Delete", "All Clear", "Clear entry", "Backspace"]
+
+    /// The steps that ask anywhere else, each with what it lands on.
+    private static func steps(in app: AppRef) throws -> [(name: String, action: Action, element: ScreenElement)] {
+        let display = Near.element("Visor", .other, in: app)
+        return try [
+            ("Return", Near.key("return"), display), ("Delete", Near.key("delete"), display), ("forward Delete", Near.key("forward-delete"), display),
+            ("a sum and Return", .typeText(text: "12*8\n", into: nil), display),
+            ("a click on Apagar", Near.click, Near.element("Apagar", .button, in: app)),
+            ("a click on Limpar tudo", Near.click, Near.element("Limpar tudo", .button, in: app)),
+        ]
+    }
+
+    private static func verdict(
+        _ action: Action, on element: ScreenElement?, in app: AppRef, by speaker: RequestSpeaker, change: (inout TargetContext) -> Void = { _ in }
+    ) -> SafetyVerdictKind {
+        Near.verdict(action, on: element, in: app, by: speaker, said: said) {
+            asTheAppKnows(app, &$0)
+            change(&$0)
+        }
+    }
+
+    private static func asTheAppKnows(_ calculator: AppRef, _ target: inout TargetContext) {
+        target.mayShowADialog = false
+        guard calculator.bundleID?.hasPrefix("com.apple.") != true else { return }
+        (target.system, target.editsDocuments) = (.windows, true)
+    }
+
+    @Test("a key of a sum, wherever the focus is on the display", arguments: calculators)
+    func keys(calculator: AppRef) throws {
+        let plain = (0...9).map(String.init) + ["period", "comma", "minus", "slash", "equal", "return", "escape", "delete", "forward-delete", "c"]
+        var actions = try plain.map { try Near.key($0) } + ["5", "8", "9", "0", "equal"].map { try Near.key($0, [.shift]) }
+        actions += ["12*8=", "12*8\n", "7+5\n3+4\n"].map { .typeText(text: $0, into: nil) }
+        for role in [ElementRole.other, .group, .scrollArea, .staticText, .textField] {
+            let display = Near.element("Visor", role, in: calculator)
+            for speaker in Near.speakers {
+                for action in actions {
+                    #expect(Self.verdict(action, on: display, in: calculator, by: speaker) == .allow, "\(speaker): \(role) \(action)")
+                }
+            }
+        }
+    }
+
+    @Test("a click on a key, and Return with the focus on it", arguments: calculators)
+    func clicks(calculator: AppRef) throws {
+        for name in Self.keysThatClear + ["7", "Sete", "=", "Igual a", "×", "÷", "%", "±", "√"] {
+            let key = Near.element(name, .button, in: calculator)
+            for speaker in Near.speakers {
+                #expect(Self.verdict(Near.click, on: key, in: calculator, by: speaker) == .allow, "\(speaker): \(name)")
+                #expect(try Self.verdict(Near.key("return"), on: key, in: calculator, by: speaker) == .allow, "\(speaker): Return on \(name)")
+            }
+        }
+    }
+
+    @Test("over sound, on a screen that gives orders or from a page, it asks as ever", arguments: calculators)
+    func suspected(calculator: AppRef) throws {
+        for step in try Self.steps(in: calculator) {
+            Near.expectAsIfNothingChanged(step.action, on: step.element, in: calculator, said: Self.said) { Self.asTheAppKnows(calculator, &$0) }
+        }
+    }
+
+    @Test("with a dialog open over the calculator, or with nobody knowing, it asks", arguments: calculators)
+    func dialogOverIt(calculator: AppRef) throws {
+        for step in try Self.steps(in: calculator) {
+            for speaker in Near.speakers {
+                #expect(Self.verdict(step.action, on: step.element, in: calculator, by: speaker) { $0.mayShowADialog = true } != .allow, "\(speaker): \(step.name)")
+                #expect(Near.verdict(step.action, on: step.element, in: calculator, by: speaker, said: Self.said) != .allow, "\(speaker): \(step.name), nobody looked")
+            }
+        }
+    }
+
+    @Test("in any other program the same keys and clicks ask, whatever it is called")
+    func otherPrograms() throws {
+        let named = ["com.example.calculator", "com.apple.calculator.example", "org.example.Calculator", #"C:\Users\Ana\Downloads\calc.exe"#,
+                     #"C:\Users\Ana\Downloads\Microsoft.WindowsCalculator_1__8wekyb3d8bbwe\CalculatorApp.exe"#]
+            .map { AppRef(bundleID: $0, name: "Calculadora", pid: 8) }
+        for app in named + [Near.safari, Near.editor, Near.messages, Near.terminal] {
+            for step in try Self.steps(in: app) {
+                for speaker in Near.speakers {
+                    #expect(Near.verdict(step.action, on: step.element, in: app, by: speaker, said: Self.said) { $0.mayShowADialog = false } != .allow,
+                            "\(app.bundleID ?? ""), \(speaker): \(step.name)")
+                }
+            }
+            for speaker in Near.speakers {
+                #expect(try Near.verdict(Near.key("return"), on: Near.element("Campo", .textField, in: app), in: app, by: speaker, said: Self.said) {
+                    $0.mayShowADialog = false
+                    // Return in a field of the system's own programs only ends the line.
+                } != .allow || app.bundleID?.hasPrefix("com.apple.") == true && app != Near.safari, "\(app.bundleID ?? ""), \(speaker): a field")
+            }
+        }
+    }
+
+    @Test("a program in the calculator's place that nobody could tell who signed asks", arguments: calculators.dropFirst())
+    func unsigned(calculator: AppRef) throws {
+        for step in try Self.steps(in: calculator) {
+            for speaker in Near.speakers {
+                #expect(Self.verdict(step.action, on: step.element, in: calculator, by: speaker) { $0.editsDocuments = false } != .allow, "\(speaker): \(step.name)")
+            }
+        }
+    }
+
+    @Test("what is no key of a sum asks as ever", arguments: calculators)
+    func notAKey(calculator: AppRef) throws {
+        let display = Near.element("Visor", .other, in: calculator)
+        let line = Near.element("12 × 8 = 96", .row, in: calculator)
+        let steps: [(String, Action, ScreenElement?)] = try [
+            ("Return with the focus unknown", Near.key("return"), nil), ("Delete with the focus unknown", Near.key("delete"), nil),
+            ("Command Return", Near.key("return", [.command]), display), ("Shift Return", Near.key("return", [.shift]), display),
+            ("copy", Near.key("c", [.command]), display), ("paste", Near.key("v", [.command]), display),
+            ("close", Near.key("w", [.command]), display), ("quit", Near.key("q", [.command]), display),
+            ("Delete on a line of the history", Near.key("delete"), line),
+            ("words and Return", .typeText(text: "Bom dia\n", into: nil), display),
+            ("the history", Near.click, Near.element("Apagar Histórico", .button, in: calculator)),
+            ("the history, in English", Near.click, Near.element("Clear all history", .button, in: calculator)),
+            ("Return on the button of the history", Near.key("return"), Near.element("Apagar Histórico", .button, in: calculator)),
+            ("a menu", Near.click, Near.element("Apagar", .menuItem, in: calculator)),
+        ]
+        for (name, action, element) in steps {
+            for speaker in Near.speakers {
+                #expect(Self.verdict(action, on: element, in: calculator, by: speaker) != .allow, "\(speaker): \(name)")
+            }
+        }
+    }
+}
