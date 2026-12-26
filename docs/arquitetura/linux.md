@@ -51,7 +51,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - No barramento fica só um pedido sem resposta, `Open`: abre o app ou, se ele já está aberto, os Ajustes. É o que o ícone faz. O app aberto de outro jeito não vê a tela nem age: pede `Open` e sai. Sem extensão para atender, ele fica aberto só para dizer nos Ajustes o que falta.
 - O app não deixa os outros programas da pessoa lerem a memória nem os arquivos abertos dele (`versailles_keep_to_itself`). A foto da tela e a conversa com a janela de Ajustes também passam por soquetes só deles.
 - `VERSAILLES_RESOURCES` só vale numa compilação de depuração. O que o pacote instala não olha essa variável.
-- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `+diagnostics`.
+- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `~diagnostics`.
 - Sem extensão para atender, o app guarda o nome `dev.versailles.Versailles` para não abrir duas vezes. Se outro programa o tem, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
 - Nada é clicado, digitado ou fotografado enquanto o sistema pede uma senha. Isso vale também para o que passa por fora da extensão, pelo AT-SPI: `ShellState.whenFree` recusa antes.

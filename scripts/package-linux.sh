@@ -18,7 +18,8 @@ if [[ "${1:-}" == --diagnostics ]]; then PROGRAMS+=(versailles-linux); shift; fi
 VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
 VERSION="${VERSION:-0.0.0}"
 [[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "package-linux: '$VERSION' is not a version" >&2; exit 2; }
-(( ${#PROGRAMS[@]} == 1 )) || VERSION+="+diagnostics"
+# With "~" it comes before the version for people, so that one always takes its place.
+(( ${#PROGRAMS[@]} == 1 )) || VERSION+="~diagnostics"
 ARCH="$(dpkg --print-architecture)"
 OUT="$HOME/.versailles-build"
 STAGE="$OUT/linux/versailles"

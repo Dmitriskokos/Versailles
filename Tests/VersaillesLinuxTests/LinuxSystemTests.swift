@@ -40,6 +40,21 @@ struct LinuxSystemTests {
         #expect(SingleInstance.isSame(owner, nil) == false)
     }
 
+    @Test("The one that is leaving is waited for once, and nobody else is")
+    func waitsForWhoIsLeaving() {
+        func found(taken: [Bool], owners: [String?]) -> (SingleInstance.Owner, pauses: Int) {
+            var taken = taken, owners = owners, pauses = 0
+            let owner = SingleInstance.whoHasTheName(mine: "/app", isTaken: { taken.removeFirst() }, owner: { owners.removeFirst() }, pause: { pauses += 1 })
+            return (owner, pauses)
+        }
+        #expect(found(taken: [false], owners: []) == (.nobody, 0))
+        #expect(found(taken: [true], owners: ["/app"]) == (.versailles, 0))
+        #expect(found(taken: [true], owners: ["/outro"]) == (.another("/outro"), 0))
+        #expect(found(taken: [true, false], owners: [nil]) == (.nobody, 1))
+        #expect(found(taken: [true, true], owners: [nil, "/app"]) == (.versailles, 1))
+        #expect(found(taken: [true, true], owners: [nil, nil]) == (.another(nil), 1))
+    }
+
     @Test("Who cannot open it hears which program to close", arguments: ["pt-BR", "en-US"])
     func whoToClose(_ language: String) {
         #expect(SingleInstance.notice(about: "/opt/outro", languages: [language]).body.contains("/opt/outro"))

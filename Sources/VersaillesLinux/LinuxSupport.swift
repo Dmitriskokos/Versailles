@@ -61,21 +61,31 @@ public final class SingleInstance: @unchecked Sendable {
         func ask(_ method: String, _ arguments: BusArgument...) -> Double? {
             SessionBus.session.callNow("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, arguments)?[0]?.number
         }
+        // 4: without waiting in line for it. The answer 3 is "it has an owner", and no bus is no reason not to start.
+        let found = Self.whoHasTheName(
+            mine: processExecutablePath(pid: getpid()),
+            isTaken: { ask("RequestName", .text(Self.name), .unsigned(4)) == 3 },
+            owner: { ask("GetConnectionUnixProcessID", .text(Self.name)).flatMap { processExecutablePath(pid: Int32($0)) } },
+            pause: { Thread.sleep(forTimeInterval: 0.3) }
+        )
+        switch found {
+        case .nobody: return
+        case .versailles: SessionBus.session.tell(Self.name, "/dev/versailles/Versailles", Self.name, "Launched")
+        case .another(let owner): Self.tellThePerson(about: owner)
+        }
+        return nil
+    }
+
+    enum Owner: Equatable { case nobody, versailles, another(String?) }
+
+    static func whoHasTheName(mine: String?, isTaken: () -> Bool, owner: () -> String?, pause: () -> Void) -> Owner {
         for attempt in 0..<2 {
             // Whoever is leaving still has the name for a moment, and no file to be known by.
-            if attempt > 0 { Thread.sleep(forTimeInterval: 0.3) }
-            // 4: without waiting in line for it. The answer 3 is "it has an owner", and no bus is no reason not to start.
-            guard ask("RequestName", .text(Self.name), .unsigned(4)) == 3 else { return }
-            guard let owner = ask("GetConnectionUnixProcessID", .text(Self.name)).flatMap({ processExecutablePath(pid: Int32($0)) }) else { continue }
-            if Self.isSame(owner, processExecutablePath(pid: getpid())) {
-                SessionBus.session.tell(Self.name, "/dev/versailles/Versailles", Self.name, "Launched")
-            } else {
-                Self.tellThePerson(about: owner)
-            }
-            return nil
+            if attempt > 0 { pause() }
+            guard isTaken() else { return .nobody }
+            if let owner = owner() { return isSame(owner, mine) ? .versailles : .another(owner) }
         }
-        Self.tellThePerson(about: nil)
-        return nil
+        return .another(nil)
     }
 
     /// Whether two programs run from the same file. An update may have replaced the file of the one that was already open.
