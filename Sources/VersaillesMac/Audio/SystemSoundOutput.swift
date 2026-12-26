@@ -5,10 +5,14 @@ import CoreAudio
 public struct SystemSoundOutput: SoundOutput {
     public init() {}
 
-    public func outputToLower() -> String? {
+    public func currentOutput() -> String? { defaultOutput(forListening: false) }
+    public func outputToLower() -> String? { defaultOutput(forListening: true) }
+
+    private func defaultOutput(forListening: Bool) -> String? {
         guard let device: AudioObjectID = Self.read(kAudioHardwarePropertyDefaultOutputDevice, of: Self.system),
-              device != kAudioObjectUnknown, !Self.isWorn(device),
-              Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) != UInt32(1) else { return nil }
+              device != kAudioObjectUnknown else { return nil }
+        if forListening, Self.isWorn(device)
+            || Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) == UInt32(1) { return nil }
         var volume = Self.volume, settable = DarwinBoolean(false)
         guard AudioObjectIsPropertySettable(device, &volume, &settable) == noErr, settable.boolValue else { return nil }
         return Self.name(of: device)

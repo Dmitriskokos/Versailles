@@ -209,7 +209,8 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 public struct SystemSoundOutput: SoundOutput {
     public init() {}
 
-    public func outputToLower() -> String? { nativeString(versailles_win_output_to_lower()) }
+    public func outputToLower() -> String? { nativeString(versailles_win_default_output(1)) }
+    public func currentOutput() -> String? { nativeString(versailles_win_default_output(0)) }
 
     public func volume(of output: String) -> Float? {
         let level = versailles_win_output_volume(output)

@@ -231,7 +231,7 @@ char* versailles_win_default_program(const char* scheme_utf8);
 // the streams too quiet to be heard. -1 = unknown.
 int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pids, int capacity);
 // Device id of the default output; NULL for headphones, muted or none.
-char* versailles_win_output_to_lower(void);
+char* versailles_win_default_output(int for_listening);
 // Default capture endpoint metadata (never reads the device display name).
 // kind: 0 = other, 1 = built-in, 2 = bluetooth, 3 = usb. Returns 1 when a default microphone exists, 0 otherwise.
 int versailles_win_default_microphone_info(

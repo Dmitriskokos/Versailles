@@ -123,6 +123,7 @@ public enum SessionCoordinatorStartError: Error, Hashable, Sendable {
 public actor SessionCoordinator {
     /// All injected ports required by the coordinator.
     public struct Dependencies: Sendable {
+        public var controls: SystemControls
         public var router: any TurnRouter
         public var gate: any StepGate
         public var executor: any StepExecutor
@@ -170,6 +171,7 @@ public actor SessionCoordinator {
 
         public init(
             router: any TurnRouter,
+            controls: SystemControls = .init(),
             gate: any StepGate,
             executor: any StepExecutor,
             observer: any Observer,
@@ -195,6 +197,7 @@ public actor SessionCoordinator {
             keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil
         ) {
             self.router = router
+            self.controls = controls
             self.openApplications = openApplications
             self.applications = applications
             self.recentRequest = recentRequest
@@ -7656,6 +7659,10 @@ public actor SessionCoordinator {
             diagnose("step stopped: session is not present")
             return .stopTurnInterrupted
         }
+        if case let .press(keys) = step.action, let setting = keys.systemSetting {
+            executedSteps += 1
+            return await changeSetting(setting, step: step, generation: generation)
+        }
         if reobserveAfter, !SettleListening.mayOpenSomething(step.action, target: resolvedElement) {
             await dependencies.observer.listenBeforeAction()
         }
@@ -11053,6 +11060,37 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return }
         await dependencies.overlay.show(state: shown, detail: message)
         if speak { await speakReply(spoken ?? message, generation: generation) }
+    }
+
+    // The gate has approved this step. A replay or a key from a model still cannot change a setting.
+    private func changeSetting(_ setting: SystemSetting, step: ActionStep, generation: UInt64) async -> StepFlowResult {
+        let start = ContinuousClock.now
+        await dependencies.eventBus.publish(.stepProposed(step))
+        let result: SettingResult
+        if step.origin == .fastPath, let transcript = turnRequest?.transcript,
+           FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions == [step.action],
+           canContinueGeneration(generation) {
+            switch setting {
+            case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            }
+        } else {
+            result = .failed
+        }
+        isExecutingStep = false
+        let outcome: ActionOutcome = result == .changed || result == .already ? .success : .failed(reason: "system setting")
+        await dependencies.eventBus.publish(.stepFinished(step, outcome))
+        await emitTiming(stage: .actionFinished, detail: Self.outcomeDetail(for: outcome))
+        await dependencies.journal.record(step: step, outcome: outcome, duration: start.duration(to: .now), effectApplied: result == .changed)
+        guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
+        switch result {
+        case .changed: return .continueTurn
+        case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
+        case .unavailable:
+            await presentFailure(appText("Essa saída não tem controle de volume.", "This output has no volume control."), generation: generation)
+        case .failed:
+            await presentFailure(appText("Não consegui ajustar o volume.", "I couldn't set the volume."), generation: generation)
+        }
+        return .stopTurnCleanly
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {

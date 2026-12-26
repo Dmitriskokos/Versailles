@@ -9,16 +9,18 @@ private final class FakeOutputs: SoundOutput {
     struct State {
         var current: String? = "speakers"
         var volumes: [String: Float] = ["speakers": 0.5]
+        var ignoresWrites = false
         var history: [Float] = []
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
+    func currentOutput() -> String? { state.withLock { $0.current } }
     func outputToLower() -> String? { state.withLock { $0.current } }
     func volume(of output: String) -> Float? { state.withLock { $0.volumes[output] } }
     func setVolume(_ volume: Float, of output: String) -> Bool {
         state.withLock {
             guard $0.volumes[output] != nil else { return false }
-            $0.volumes[output] = volume
+            if !$0.ignoresWrites { $0.volumes[output] = volume }
             $0.history.append(volume)
             return true
         }
@@ -44,6 +46,25 @@ private final class FakeOutputs: SoundOutput {
                             let count = waits.withLock { $0.append(time); return $0.count }
                             await during(count, time)
                         })
+    }
+
+    @Test func exactVolumeReplacesDuckingAndChecksTheOutput() async {
+        let volume = make()
+        volume.listeningBegan()
+        await volume.settled()
+        #expect(await volume.setVolume(percent: 20) == .changed)
+        volume.listeningEnded()
+        await volume.settled()
+        #expect(outputs.speakers == 0.2)
+        let before = outputs.history
+        #expect(await volume.setVolume(percent: 20) == .already)
+        #expect(outputs.history == before)
+        #expect(await volume.setVolume(percent: 0) == .changed)
+        #expect(outputs.speakers == 0)
+        outputs.change { $0.ignoresWrites = true }
+        #expect(await volume.setVolume(percent: 100) == .failed)
+        outputs.change { $0.current = nil }
+        #expect(await volume.setVolume(percent: 30) == .unavailable)
     }
 
     private func near(_ value: Float?, _ expected: Float) -> Bool { value.map { abs($0 - expected) < 0.001 } ?? false }
