@@ -48,17 +48,19 @@ struct UnreadPageTests {
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
-        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false
+        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
     ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
         let rounds = Rounds(answers)
+        let image = picture ? ImagePayload(data: Data([1]), mimeType: "image/jpeg", pixelWidth: 800, pixelHeight: 600) : nil
         let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
             // Only another reading shows the page, never the wait after a step.
-            if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), generation: UInt64(index + 2)) }
-            return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, generation: UInt64(index + 2))
+            if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), image: image, generation: UInt64(index + 2)) }
+            return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
         })
+        if picture { await observer.setObservation(ObservationUpdate(snapshot: first, image: image, generation: 1)) }
         var front = first
         front.elements = []
         await observer.answerGlance(ObservationUpdate(snapshot: front, generation: 1))
@@ -162,6 +164,17 @@ struct UnreadPageTests {
         #expect(did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(way) \(did)")
         #expect(did.readings >= 10, "it insisted: \(did)")
         #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 2, "once, and no further than the ceiling: \(did)")
+    }
+
+    /// Some browsers never give their page. A model still sees it in the picture, and is asked at once in the rounds after; with no picture, nobody is.
+    @Test(arguments: ["toca o vídeo", "clica no botão azul"], [true, false])
+    func aModelSeesInThePictureThePageThatNeverComes(said: String, picture: Bool) async throws {
+        let answers: [[PlannedStep]] = [[.action(LoopTestFixtures.step(.press(try KeyCombo(key: "r", modifiers: [.command]))))], [.control(.done)]]
+        let did = await say(said, over: Self.unread(.noPage), then: Self.page(), after: nil, answers: answers, picture: picture)
+        #expect(did.shown == (picture ? [true, true] : []), "\(did)")
+        #expect(did.pressed.count == (picture ? 1 : 0) && !did.pressed.contains("key"), "\(did)")
+        #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 4, "waited for once: \(did)")
+        #expect(did.told.contains(SpokenMessages.pageNotRead(acted: picture)), "a done is not taken for one: \(did)")
     }
 
     // MARK: - What costs nothing: no reading more, and the wait is only ever between two of them
