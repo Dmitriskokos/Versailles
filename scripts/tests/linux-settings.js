@@ -128,22 +128,64 @@ const secretPage = (typed, detail) => `window\tExample\npage\tkeys\tKeys\t${deta
 draw(secretPage(0, 'a'), 'keys');
 named('key').text = 'invented-key';
 named('key').emit('activate');
+draw(secretPage(0, 'made before the program heard it'), 'keys');
+check(named('key').text === 'invented-key', 'A page made before the key was heard does not take it');
 draw(secretPage(1, 'b'), 'keys');
 check(named('key').text === 'invented-key', 'A key that was typed stays in its field');
 draw(secretPage(0, 'c'), 'keys');
 draw(secretPage(1, 'd'), 'keys');
 check(named('key').text === '', 'A key does not come back after the program let it go');
+named('key').text = 'invented-key';
+named('key').emit('activate');
+draw(`window\tExample\npage\tkeys\tKeys\nrow\tNo field\n${close}`, 'keys');
+draw(secretPage(1, 'e'), 'keys');
+check(named('key').text === '', 'A key does not stay after its field is gone');
+
+// What is said on the page has its links after it, and its note near.
+draw(`window\tExample\npage\tkeys\tKeys\nrow\tIt needs a key.\t\t\tbare\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\nnote\tOne is free.\nrow\tAlpha\tOne\t\tline\nbutton\tprovider.edit:a\tEdit\n${close}`, 'keys');
+const before = bounds('Get a key:'), link = place(named('get')), needs = bounds('It needs a key.');
+check(Math.abs(link.get_x() - before.get_x() - before.get_width() - 14) <= 1 && Math.abs(middle(link) - middle(before)) <= 2, 'A link follows its words');
+check(before.get_y() - needs.get_y() - needs.get_height() <= 8 && bounds('One is free.').get_y() - before.get_y() - before.get_height() <= 8, 'What is said of the key stays together');
+
+// Every row of the step of the voice keeps its name, and only the wave has none.
+draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare\nlevel\nbutton\ttest\tTest\nrow\tModel\tFast\tvoice\nbutton\tget\tDownload\nrow\t\tSilent\t\tbare\nswitch\tsilent\t1\t\t\tleft', null);
+check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
+
+// The words of the person and the name are each one card, and what comes after has its own.
+draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames it mishears\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\nrow\tLinear\nbutton\twords.remove:Linear\tRemove\ticon\t\t\uE74D\n`
+    + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\nbutton\twake.phrase.add\tMore\nbutton\twake.phrase.restore\tSuggested\nrow\tPhrase 1\ntext\twake.phrase:1\tVersailles\t260\tName\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE74D\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
+const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(named('words'));
+check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
+check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
+check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:Linear')).get_y(), 'The words are side by side');
+check(!words.some(w => w.label === 'Phrase 1'), 'A phrase is not numbered');
+check(!named('words.add').sensitive, 'There is nothing to add yet');
+named('words').text = 'Notion';
+check(named('words.add').sensitive, 'What was written can be added');
+named('words').emit('activate');
+
+// The shortcut in use is said once: by the keys, and in the setup beside the title too.
+const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
+draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
+check(!words.some(w => w.label === 'Ctrl+Space'), 'The page of the shortcut does not repeat it');
+draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
+check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 
 // Nothing of a page stays after it is drawn again.
 const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\nstatus\tkey\tSaved\nring\t1\t2\tOne of two\n`
     + 'group\tTyped\nrow\tKey\nsecret\tkey\t0\tPaste it\nrow\tName\ntext\tname\tAna\t200\tName\nrow\tLong\nparagraph\tlong\tWords\t3\tWrite\n'
     + 'row\tModel\nsearch\tmodel\ta\tSearch\tof\tNone\t3\nitem\ta\tOne\nitem\tb\tTwo\nrow\tList\nlist\tlist\ta\t100\nitem\ta\tOne\n'
     + 'group\tChosen\noption\ttheme\tdark\t1\tDark\tAlways\t\tdark\tHearing\noption\tvoice\tcloud\t1\tCloud\tFar\t\t\t\tcloud\tbare\nrow\tAsk\tBefore\nswitch\task\t1\t\tAsk before\n'
+    + 'group\tWords\t\twords\nrow\t\tNames\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\ngroup\tBy voice\t\tvoice\nrow\tListen\tTo the name\nswitch\twake.enabled\t0\t\t\tleft\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\n'
     + `group\tShortcut\nkeys\tCtrl\tAlt\tSpace\nrow\tNew\tHold it\nrecorder\tshortcut\tClick\tPress\twide\tAny\nscene\tcalendar\tCalendar\tFRI\x1fMove it\nscene\tcalculator\tCalculator\t1\nscene\tcompletion\n${close}`;
 const passed = [], TIMES = 5;
 for (let i = 0; i <= TIMES; i++) {
     if (i) for (const piece of all(settings.drawn.get('all').widget, Gtk.Widget)) passed.push(new WeakRef(piece));
     draw(everything(i), 'all');
+    // A row that was in the hand goes too.
+    const hold = named('move:a').get_ancestor(Rows), at = named('move:a').compute_bounds(hold)[1];
+    check(hold.take(at.get_x() + 5, middle(at)), 'The row is taken');
+    hold.drop();
 }
 words.length = 0;
 for (let i = 0; i < 5; i++) {
