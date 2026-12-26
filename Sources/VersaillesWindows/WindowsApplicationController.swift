@@ -239,16 +239,22 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
 
     /// The window `app` has open. Of several, the one used last, and a minimized one only when there is no other.
     static func openWindow(of app: ResolvedApplication) -> WindowInfo? {
+        let found = windows(applicationWindows(), of: app)
+        guard let best = found.map(\.likeness).max() else { return nil }
+        let own = found.filter { $0.likeness == best }.map(\.window)
+        return own.first { !IsIconic($0.handle) } ?? own.first
+    }
+
+    /// Those of `windows` that are of `app`, and how sure that is.
+    static func windows(_ windows: [WindowInfo], of app: ResolvedApplication) -> [(window: WindowInfo, likeness: Int)] {
         let id = app.storeID ?? (app.isShortcut ? nativeString(versailles_win_shortcut_app_id(app.path)) : nil)
         var programs: [Int32: String] = [:]
-        let windows = applicationWindows().map { window -> (window: WindowInfo, likeness: Int) in
+        return windows.compactMap { window in
             let program = programs[window.pid] ?? processExecutablePath(pid: window.pid) ?? ""
             programs[window.pid] = program
-            return (window, likeness(of: program, windowID: window.appID, to: app, id: id))
+            let sure = likeness(of: program, windowID: window.appID, to: app, id: id)
+            return sure > 0 ? (window, sure) : nil
         }
-        guard let best = windows.map({ $0.likeness }).max(), best > 0 else { return nil }
-        let own = windows.filter { $0.likeness == best }.map { $0.window }
-        return own.first { !IsIconic($0.handle) } ?? own.first
     }
 
     /// How sure it is that a window of `program` is of `app`: 0 when it is of another. `windowID` and `id` are the names the taskbar

@@ -720,7 +720,11 @@ void versailles_win_audio_output_stop(void *handle) {
     Speakers *speakers = handle;
     if (!speakers) return;
     atomic_store(&speakers->stop, 1);
-    pthread_mutex_lock(&speakers->mutex);
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 1;
+    // A sound server that does not answer holds the thread that writes: nothing of it sounds, and nobody else is held.
+    if (pthread_mutex_timedlock(&speakers->mutex, &deadline) != 0) return;
     pa_simple_flush(speakers->stream, NULL);
     pthread_mutex_unlock(&speakers->mutex);
 }

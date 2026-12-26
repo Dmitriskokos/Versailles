@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 @Suite("What the pill of the open window shows of what it hears")
 struct OpenWindowHearingTests {
@@ -242,7 +243,7 @@ struct WakeVoiceTestTests {
 struct TalkHintTests {
     @Test func itLeavesForGoodOnceThePersonTalksWithIt() throws {
         let name = "TalkHintTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(TestDefaults.open(name))
         defer { defaults.removePersistentDomain(forName: name) }
         #expect(TalkHint.line(shortcut: "⌥V", defaults: defaults, preferredLanguages: ["pt-BR"]) == "Segure ⌥V para falar")
         #expect(TalkHint.line(shortcut: "⌃Space", defaults: defaults, preferredLanguages: ["en"]) == "Hold ⌃Space to talk")

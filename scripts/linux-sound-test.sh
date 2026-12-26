@@ -12,6 +12,7 @@ export XDG_STATE_HOME=$folder/state XDG_CONFIG_HOME=$folder/config VERSAILLES_SO
 unset DISPLAY WAYLAND_DISPLAY
 timeout "${1:-120}" dbus-run-session -- bash -c '
     pipewire > "$0/pipewire.log" 2>&1 & wireplumber > "$0/wireplumber.log" 2>&1 & pipewire-pulse > "$0/pulse.log" 2>&1 &
+    export VERSAILLES_SOUND_SERVER_PID=$!
     trap "kill $(jobs -p | tr "\n" " ")" EXIT
     for _ in $(seq 50); do pactl info > /dev/null 2>&1 && break; sleep 0.1; done
     swift test --skip-build --filter "$1"' "$folder" "${2:-CaptureOnASoundServerTests}"

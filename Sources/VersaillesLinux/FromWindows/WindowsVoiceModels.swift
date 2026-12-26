@@ -133,7 +133,7 @@ actor WindowsVoiceModels {
         case failed(String, Failure)
     }
 
-    enum Failure: Error { case download, space, engine, removal }
+    enum Failure: Error { case download, space, engine, removal, damaged }
 
     enum Command: Equatable {
         case use(String), download(String), remove(String), cancel, off
@@ -159,10 +159,14 @@ actor WindowsVoiceModels {
     private nonisolated(unsafe) let defaults: UserDefaults
     nonisolated let models: [WindowsVoiceModel]
     private(set) var phase = Phase.idle
+    /// Here, and did not load (`WindowsParakeet.onLoadFailed`).
+    private(set) var damaged: Set<String> = []
     /// The download or the removal, which goes on by itself.
     private(set) var job: Task<Void, Never>?
     private var changed: (@Sendable () -> Task<Void, Never>)?
     private var moved: (@Sendable () -> Void)?
+    /// Until it ends, the session may still hold the model that was put out of use.
+    private var lettingGo: Task<Void, Never>?
 
     /// `settings`: a suite of its own instead of the app's, in tests. `key`: where the choice is kept.
     init(root: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
@@ -218,23 +222,30 @@ actor WindowsVoiceModels {
         moved?()
     }
 
-    @discardableResult
-    private func choose(_ id: String) -> Task<Void, Never>? {
+    private func choose(_ id: String) {
         defaults.set(id, forKey: key)
         // The download may end long after the window was closed: nothing else would write it.
         defaults.synchronize()
         if case .failed = phase { phase = .idle }
-        return changed?()
+        lettingGo = changed?()
+    }
+
+    func markDamaged(_ id: String) {
+        guard models.contains(where: { $0.id == id }) else { return }
+        damaged.insert(id)
+        if phase == .idle { phase = .failed(id, .damaged) }
+        moved?()
     }
 
     private func end(of model: WindowsVoiceModel, _ failure: Failure?) {
-        (phase, job) = (failure.map { .failed(model.id, $0) } ?? .idle, nil)
+        (phase, job) = (failure.map { .failed(model.id, $0) } ?? (damaged.contains(model.id) ? .failed(model.id, .damaged) : .idle), nil)
         moved?()
     }
 
     private func download(_ model: WindowsVoiceModel) async -> Failure? {
         do {
             try await fetch(model)
+            damaged.remove(model.id)
             choose(model.id)
         } catch is CancellationError {
         } catch {
@@ -248,7 +259,8 @@ actor WindowsVoiceModels {
     /// they may stay in the folder; without the model they count for nothing and the next download uses them.
     private func remove(_ model: WindowsVoiceModel) async -> Failure? {
         guard let folder = folder(of: model) else { return nil }
-        if inUse == model { await choose(models.first { $0 != model && isInstalled($0) }?.id ?? Self.off)?.value }
+        if inUse == model { choose(models.first { $0 != model && isInstalled($0) }?.id ?? Self.off) }
+        await lettingGo?.value
         let files = FileManager.default
         var names = model.files.reversed().flatMap { [$0.name, $0.name + ".part"] }
         for package in model.packages {
@@ -263,7 +275,9 @@ actor WindowsVoiceModels {
             }
         }
         if (try? files.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? files.removeItem(at: folder) }
-        return isInstalled(model) ? .removal : nil
+        guard !isInstalled(model) else { return .removal }
+        damaged.remove(model.id)
+        return nil
     }
 
     // MARK: - Damage
@@ -301,7 +315,7 @@ actor WindowsVoiceModels {
         // Its two libraries are read at each load (`VoiceEngine`).
         let libraries = WindowsVoiceModel.engineParts.map { (folder.appendingPathComponent($0), $1) }.filter { Self.sha256($0.0) != $0.1 }.map(\.0)
         for file in Self.damaged(of: model, in: folder) + libraries { try? FileManager.default.removeItem(at: file) }
-        moved?()
+        markDamaged(model.id)
     }
 
     // MARK: - Download
@@ -409,6 +423,8 @@ extension WindowsVoiceModels.Failure {
                               preferredLanguages: preferredLanguages)
         case .removal: appText("Não deu para remover. Feche o Versailles, abra de novo e tente outra vez.",
                                "Could not remove it. Close Versailles, open it and try again.", preferredLanguages: preferredLanguages)
+        case .damaged: appText("Não deu para carregar esta voz. Os arquivos podem estar estragados.",
+                               "Could not load this voice. The files may be damaged.", preferredLanguages: preferredLanguages)
         }
     }
 }

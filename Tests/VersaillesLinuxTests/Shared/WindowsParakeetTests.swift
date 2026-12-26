@@ -1,1 +1,0 @@
-../../VersaillesWindowsTests/WindowsParakeetTests.swift

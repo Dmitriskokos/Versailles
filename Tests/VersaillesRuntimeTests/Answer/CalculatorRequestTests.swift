@@ -31,6 +31,9 @@ struct CalculatorRequestTests {
         ("abre a calculadora e calcula noventa vezes cinquenta e dois", "90*52="),
         ("calcula 90 vezes 52 na calculadora", "90*52="),
         ("quanto é 7 vezes 8 na calculadora?", "56"),
+        ("abre a Calculadora e faz 12 vezes 8", "12*8="), ("abre a calculadora, faz 12 mais 8", "12+8="),
+        ("abre a calculadora e faça 100 menos 8", "100-8="), ("faz 12 dividido por 8 na calculadora", "12/8="),
+        ("abre a calculadora e faz doze vezes oito", "12*8="),
     ])
     func read(_ said: String, _ keys: String) {
         let expected = keys == "56" ? "7*8=" : keys
@@ -42,9 +45,73 @@ struct CalculatorRequestTests {
         "abre a calculadora e calcula o imposto do salário", "abre a calculadora e calcula 15% de 80",
         "abre a calculadora e calcula 2 mais 3 vezes 4", "abre a calculadora e manda 90 vezes 52 para a Ana",
         "calcula 90 vezes 52 na calculadora e manda para a Ana", "fecha a calculadora",
+        // Something is left, or is to be told.
+        "abre a calculadora e faz 12 vezes 8 e copia o resultado", "abre a calculadora e faz 12 vezes 8 e me diz quanto é",
+        "abre a calculadora e faz 12 vezes 8, quanto dá?", "abre a calculadora e faz a conta de luz", "abre a calculadora e faz 3 vezes",
+        "abre a calculadora e faz a mesma conta", "abre as Notas e faz 12 vezes 8", "faz 12 vezes 8", "não abre a calculadora e faz 12 vezes 8",
+        // The display cuts the result: nobody could tell that it is the one.
+        "abre a calculadora e faz 10 dividido por 3",
     ])
     func leftToTheModel(_ said: String) {
         #expect(CalculatorRequest.read(said, locale: "pt-BR") == nil)
+    }
+
+    @Test(arguments: [
+        ("open Calculator and do 12 times 8", "12*8="), ("open the calculator and calculate 1,550 times 2", "1550*2="), ("do 12 plus 8 on the calculator", "12+8="),
+    ])
+    func readInEnglish(_ said: String, _ keys: String) {
+        #expect(CalculatorRequest.read(said, locale: "en-US")?.keys == keys)
+    }
+
+    @Test(arguments: [
+        "open Calculator and do 12 times 8 and then add 3", "open Calculator and do 12 times 8, how much is that?", "open Calculator and do it 5 times",
+        "open Calculator and do my taxes", "open Notes and do 12 times 8", "do 12 times 8",
+    ])
+    func leftToTheModelInEnglish(_ said: String) {
+        #expect(CalculatorRequest.read(said, locale: "en-US") == nil)
+    }
+
+    // MARK: The whole turn, with the real router and the real loop
+
+    private static let screens: @Sendable (String, String) -> (@Sendable (AppRef, [Action]) -> AccessibilitySnapshot) = { result, old in
+        { app, done in
+            guard app != MacInFront.mail else { return MacInFront.editor(app, done) }
+            // An old sum stays on the display until it is emptied.
+            let isEmpty = done.contains { if case .press = $0 { true } else { false } }
+            let typed = done.filter { if case .typeText = $0 { true } else { false } }
+            return MacInFront.calculator(app, typed, result: result, before: isEmpty ? "0" : old)
+        }
+    }
+
+    @Test("Done with no model once the display shows the result", arguments: [
+        ("abre a Calculadora e faz 12 vezes 8", "12*8=", "96", "72"), ("abre a Calculadora e faz 12 vezes 8", "12*8=", "A exibição é 96", "A exibição é 0"),
+        ("open Calculator and do 1550 times 2", "1550*2=", "3,100", "0"), ("abre a calculadora e calcula 12 vezes 8", "12*8=", "\u{200E}96", "0"),
+        // The same sum was there before it.
+        ("abre a Calculadora e faz 12 vezes 8", "12*8=", "96", "96"),
+    ])
+    func doneWithNoModel(_ request: String, _ keys: String, _ result: String, _ old: String) async {
+        let run = await MacInFront(answers: ["done"], show: Self.screens(result, old)).run(request)
+        #expect(run.verbs == ["open", "press", "type"])
+        #expect(run.typed == [keys])
+        #expect(run.calls == 0, "\(run.log)")
+        #expect(run.errors.isEmpty)
+    }
+
+    @Test("Another number, or none, on the display: it is not told as done, and the model goes on from there", arguments: [
+        ("abre a Calculadora e faz 12 vezes 8", "8", "72"), ("abre a Calculadora e faz 12 vezes 8", "12 × 8", "0"), ("open Calculator and do 12 times 8", "Error", "0"),
+        ("abre a calculadora e calcula 12 vezes 8", "160", "0"),
+    ])
+    func notOnTheDisplay(_ request: String, _ result: String, _ old: String) async {
+        let run = await MacInFront(answers: ["done"], show: Self.screens(result, old)).run(request)
+        #expect(run.typed.count == 1)
+        #expect(run.calls >= 1, "\(run.log)")
+    }
+
+    /// Only a sum said with "calcula", as before: the display cuts it.
+    @Test func aResultTheDisplayCutsIsTypedAsBefore() async {
+        let run = await MacInFront(answers: ["done"], show: Self.screens("3,3333333", "0")).run("abre a calculadora e calcula 10 dividido por 3")
+        #expect(run.typed == ["10/3="])
+        #expect(run.calls == 0)
     }
 
     @Test func theRouterAsksNoModel() async throws {

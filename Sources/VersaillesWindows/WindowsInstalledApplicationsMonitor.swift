@@ -8,6 +8,7 @@ public final class WindowsInstalledApplicationsMonitor: @unchecked Sendable {
     private struct State {
         var lastRefresh: ContinuousClock.Instant?
         var reading: Task<Void, Never>?
+        var first: Task<Void, Never>?
         var generation = 0
     }
 
@@ -23,9 +24,15 @@ public final class WindowsInstalledApplicationsMonitor: @unchecked Sendable {
         self.now = now
     }
 
-    /// The reading in progress, for a session that needs the first catalog before it opens.
+    /// The reading in progress.
     public var currentReading: Task<Void, Never>? {
         state.withLock { $0.reading }
+    }
+
+    /// The first reading, in progress or done: a session needs a whole catalog before it opens. The ones after it only bring what
+    /// was installed meanwhile, and nobody waits for them.
+    public var firstReading: Task<Void, Never>? {
+        state.withLock { $0.first }
     }
 
     /// The current apps immediately, and every distinct replacement thereafter.
@@ -42,10 +49,12 @@ public final class WindowsInstalledApplicationsMonitor: @unchecked Sendable {
             state.lastRefresh = now
             state.generation += 1
             let generation = state.generation
-            let task = Task.detached(priority: .utility) { [catalog, read] in
+            // The person may be waiting for the first. With a low priority it had no turn while the computer was busy: 0.4 s became 30.
+            let task = Task.detached(priority: state.first == nil ? .userInitiated : .utility) { [catalog, read] in
                 catalog.replaceApps(read())
             }
             state.reading = task
+            if state.first == nil { state.first = task }
             return (task, generation)
         }
         guard let reading else { return }

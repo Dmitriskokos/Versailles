@@ -30,6 +30,31 @@ extension WindowsApplicationController {
         guard isDone else { throw VersaillesError.providerUnavailable("The window of \(application.name) did not do it: \(command.rawValue)") }
     }
 
+    /// As the close button of each of its windows. One that was just launched may have none yet.
+    ///
+    /// Only windows of the program that was asked for. What came to the front meanwhile may be of another one (`awaitWindow`), with
+    /// somebody's work in it: in doubt it stays open.
+    public func quit(_ app: AppRef, launchedSince start: Date) async throws {
+        try WindowsInputDriver.refuseIfOutOfReach()
+        guard app.pid > 0, let launched = processBegan(pid: app.pid), launched >= start else {
+            throw VersaillesError.invalidInput("Application was running already: \(app.name)")
+        }
+        guard let asked = resolveApplication(app.name) else { throw VersaillesError.invalidInput("Application is not known: \(app.name)") }
+        for _ in 0..<30 {
+            let shown = applicationWindows().filter { $0.pid == app.pid }
+            if !shown.isEmpty {
+                let own = Self.windows(shown, of: asked).map(\.window)
+                guard !own.isEmpty else { throw VersaillesError.invalidInput("The window is of another application: \(app.name)") }
+                guard processBegan(pid: app.pid) == launched, own.allSatisfy({ PostMessageW($0.handle, UINT(WM_CLOSE), 0, 0) }) else {
+                    throw VersaillesError.providerUnavailable("Failed to close application: \(app.name)")
+                }
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw VersaillesError.invalidInput("Application has no window: \(app.name)")
+    }
+
     /// From the front to the back. By the process, and by the program when that process shows none.
     static func windows(of application: AppRef) -> [WindowInfo] {
         let all = applicationWindows()

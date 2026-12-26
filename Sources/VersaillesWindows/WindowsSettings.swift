@@ -18,6 +18,9 @@ public actor WindowsSettings {
         var beginSpokenTestListening: @Sendable (@Sendable @escaping (String) -> Void, @Sendable @escaping () -> Void) async -> String? = { _, _ in nil }
         var finishSpokenTestListening: @Sendable () async -> SpokenTestCaptureResult = { .heardNothing(microphone: nil) }
         var cancelSpokenTestListening: @Sendable () async -> Void = {}
+        /// What this system cannot do: the pages do not offer it.
+        var missing: Set<Missing> = WindowsSettings.missing
+        enum Missing { case spokenTest, nameTest, noiseReduction }
         var beginMicrophoneTest: @Sendable (@Sendable @escaping (Int) -> Void, @Sendable @escaping (Bool) -> Void) async -> MicrophoneTestStartResult = { _, _ in .failed }
         var stopMicrophoneTest: @Sendable () async -> Void = {}
         var autoCloseDelay: Duration = .seconds(8)
@@ -52,7 +55,7 @@ public actor WindowsSettings {
         }
         /// One short real request through the person's Claude Code; counts toward the plan's usage limit.
         var testClaude: @Sendable (String) async -> ClaudeCodeSubscriptionModel.TestResult = { model in
-            await ClaudeCodeSubscriptionModel(consent: ClaudeCodeRiskConsent()).testConnection(model: model, on: .windows)
+            await ClaudeCodeSubscriptionModel(consent: ClaudeCodeRiskConsent()).testConnection(model: model, on: .current)
         }
         var setSilent: @Sendable (Bool) async -> Void = { _ in }
         /// Called after "Keep voice always ready" changes so a loaded engine arms or cancels its idle unload.
@@ -123,7 +126,7 @@ public actor WindowsSettings {
     var permissions = PermissionsPageState(), general = GeneralPageState(), welcomeState = WelcomePageState()
     var chatGPT = ChatGPTPageState()
     var chatGPTModel: ChatGPTSignInModel?
-    var privacy = PrivacyPageState(), report = ReportPageState()
+    var privacy = PrivacyPageState(), report = ReportPageState(), own = OwnPageState()
 
     /// True while step 6's spoken Calculator test owns the global shortcut. Safe to read on the keyboard thread.
     public nonisolated var takesTheShortcut: Bool { spokenTestLock.withLock { spokenTestActive } }
@@ -304,7 +307,7 @@ public actor WindowsSettings {
                 case .quiet: return
                 }
             }
-            return
+            guard await takeOwn(id, value) == .shown else { return }
         }
         showChanges()
     }
@@ -344,7 +347,8 @@ public actor WindowsSettings {
             return [.window(title: FailureReportStrings.reportAction(preferredLanguages: languages), at: next)] + reportPage
         }
         if welcome { return welcomeLines }
-        return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)] + SettingsSection.allCases.flatMap(page)
+        return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)]
+            + SettingsSection.allCases.flatMap { page($0) + ownLines(of: $0) }
     }
 
     /// Called by whoever changed something that the person did not just ask for in the window.
@@ -373,8 +377,6 @@ public actor WindowsSettings {
         closeShortcut()
         await closeProviders()
     }
-
-    func text(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
 
     /// What the General page shows of the updates, as last told.
     public nonisolated func showUpdates(status: String, action: String, actionId: String, automatic: Bool, canReplace: Bool) {

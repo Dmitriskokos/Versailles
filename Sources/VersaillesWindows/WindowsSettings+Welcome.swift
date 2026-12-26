@@ -139,7 +139,8 @@ extension WindowsSettings {
 
     /// True when step 6 can run the spoken Calculator test (a voice was chosen, microphone is allowed, shortcut is registered).
     var canTestBySpeaking: Bool {
-        guard welcomeState.state.selectedSpeechEngine != nil,
+        guard !outside.missing.contains(.spokenTest),
+              welcomeState.state.selectedSpeechEngine != nil,
               !welcomeState.state.skippedSteps.contains(.voice),
               permissions.microphone == .granted,
               shortcut.inForce != nil else { return false }
@@ -499,7 +500,7 @@ extension WindowsSettings {
             welcomeState.demoRunning = false
             welcomeState.demoTask = nil
         }
-        if let message = DemoFailurePresentation.message(for: result, inSetup: true, preferredLanguages: languages, on: .windows) {
+        if let message = DemoFailurePresentation.message(for: result, inSetup: true, preferredLanguages: languages, on: .current) {
             welcomeState.demoRunning = false
             if spoken {
                 welcomeState.spokenPhase = .problem(message)
@@ -710,19 +711,19 @@ extension WindowsSettings {
         case .permissions:
             return (
                 descriptor?.title ?? OnboardingStrings.stepTitle(.permissions, locale: locale),
-                OnboardingStrings.stepBody(.permissions, locale: locale, on: .windows),
+                OnboardingStrings.stepBody(.permissions, locale: locale, on: .current),
                 ""
             )
         case .voice:
             return (
                 text("Sua voz.", "Your voice."),
-                OnboardingStrings.stepBody(.voice, locale: locale, on: .windows),
+                OnboardingStrings.stepBody(.voice, locale: locale, on: .current),
                 welcomeState.recommendation?.hardwareSummary ?? ""
             )
         case .providers:
             return (
                 descriptor?.title ?? OnboardingStrings.stepTitle(.providers, locale: locale),
-                OnboardingStrings.stepBody(.providers, locale: locale, on: .windows),
+                OnboardingStrings.stepBody(.providers, locale: locale, on: .current),
                 text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
                      "Decision and text providers may receive your command, text, and screen images.")
             )
@@ -768,7 +769,7 @@ extension WindowsSettings {
         case .completed:
             return (
                 text("Tudo pronto.", "All set."),
-                OnboardingStrings.stepBody(.completed, locale: locale, on: .windows),
+                OnboardingStrings.stepBody(.completed, locale: locale, on: .current),
                 text("O ícone do Versailles fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.",
                      "The Versailles icon sits near the clock behind the ^\u{00A0}arrow; you can drag it out to keep it visible.")
             )
@@ -867,8 +868,8 @@ extension WindowsSettings {
                  text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
                       "To open sites by name. It is read only on this computer, and nothing leaves it.")),
             .toggle("welcome.history", PrivacySettings.isUsingBrowserHistory(in: defaults)),
-            .row(FailureReportStrings.consentTitle(preferredLanguages: languages, on: .windows),
-                 FailureReportStrings.consentBody(preferredLanguages: languages, on: .windows)),
+            .row(FailureReportStrings.consentTitle(preferredLanguages: languages, on: .current),
+                 FailureReportStrings.consentBody(preferredLanguages: languages, on: .current)),
             .toggle("welcome.failureLog", defaults.bool(forKey: FailureLogStore.defaultsKey)),
         ]
         return lines

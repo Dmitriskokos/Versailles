@@ -43,8 +43,11 @@ struct WindowRequestTests {
         ("Põe o Lumora na esquerda.", [left]), ("lumora na metade direita da tela", [right]), ("E o Cartas na direita.", ["open \"Cartas\"", right]),
         ("joga essa janela pra direita", [right]), ("abre o Bloco Azul do lado esquerdo, por favor", ["open \"Bloco Azul\"", left]),
         ("agora encosta a janela do Cartas à esquerda", ["open \"Cartas\"", left]),
-        ("Put Lumora on the left.", [left]), ("And Letters on the right.", ["open \"Cartas\"", right]), ("move this window to the right half of the screen", [right]),
+        ("Open my Bloco Azul app on the left", ["open \"Bloco Azul\"", left]), ("Put Lumora on the left.", [left]), ("And Letters on the right.", ["open \"Cartas\"", right]), ("move this window to the right half of the screen", [right]),
         ("can you snap this window left", [left]),
+        // As recognizers write them.
+        ("abre o bloco azul na esquerda", ["open \"Bloco Azul\"", left]), ("abre um bloco azul na esquerda", ["open \"Bloco Azul\"", left]),
+        ("open the bloco azul on the left", ["open \"Bloco Azul\"", left]),
     ])
     func oneHalf(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
 
@@ -62,7 +65,7 @@ struct WindowRequestTests {
 
     @Test("Anything else on one side goes to whoever reads the screen", arguments: [
         "põe o texto na esquerda", "alinha isso à direita", "põe isso na esquerda", "arrasta a foto pra direita", "vira à direita", "passa pra esquerda",
-        "clica no Lumora na direita", "põe o Lumora na esquerda e o texto na direita", "põe o Lumora na esquerda da planilha", "abre o bloco azul na esquerda",
+        "clica no Lumora na direita", "põe o Lumora na esquerda e o texto na direita", "põe o Lumora na esquerda da planilha", "põe o bloco azul na esquerda", "abre uma janela na esquerda",
         "esconde os comentários", "esconde isso", "esconde o Bloco Azul", "põe o texto e a foto lado a lado", "o Lumora ficou à esquerda no mercado",
         "put France on the map", "put the text on the left", "scroll right", "move the picture to the right", "hide the comments", "hide this", "turn left",
         "Lumora left", "", "abre o Lumora",
@@ -162,17 +165,16 @@ struct WindowRequestTests {
     }
 
     private func press(
-        _ line: String, menu: Menu?, applications: FakeApplicationController = FakeApplicationController(runningApplications: [front]),
-        on system: HostSystem = .mac
+        _ line: String, menu: Menu?, in app: AppRef = front, applications: FakeApplicationController? = nil, on system: HostSystem = .mac
     ) async throws -> (outcome: ActionOutcome, keys: [InputPrimitive]) {
-        let input = FakeInputDriver()
+        let input = FakeInputDriver(), applications = applications ?? FakeApplicationController(runningApplications: [app])
         let executor = ActionExecutor(input: input, applications: applications,
-                                      accessibility: FakeAccessibilityReader(snapshots: [Self.screen()], frontmost: Self.front),
+                                      accessibility: FakeAccessibilityReader(snapshots: [Self.screen()], frontmost: app),
                                       clock: RecordingClock(), menuCommand: menu, style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) },
                                       system: system)
         let step = ActionStep(id: UUID(), action: try #require(Action(line: line, on: system)), origin: .fastPath,
                               provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
-        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
+        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app)
         return (result.outcome, input.recordedPrimitives())
     }
 
@@ -201,6 +203,16 @@ struct WindowRequestTests {
     @Test("With nobody to press a menu the keys are sent")
     func keysWithoutAMenu() async throws {
         #expect(try await press(Self.left, menu: nil).keys == [.press(KeyCombo(key: "left", modifiers: [.control, .function]))])
+    }
+
+    /// Its question is gone because nothing is written there: so nothing is, whatever happens to the menu.
+    @Test("In a terminal the keys never go, with no menu to press and with the item greyed", arguments: [left, right], [false, true])
+    func neverTypedInATerminal(_ line: String, _ hasMenu: Bool) async throws {
+        let terminal = AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 8)
+        let pressed = try await press(line, menu: hasMenu ? Menu(.notPressed) : nil, in: terminal)
+        #expect(pressed.keys.isEmpty)
+        guard case let .failed(reason) = pressed.outcome else { Issue.record("not a failure"); return }
+        #expect(ActionExecutor.windowNotPlaced(reason) == (line == Self.left ? .left : .right))
     }
 
     @Test("What no key of Windows does is done to the window, and nothing is typed", arguments: WindowsCommand.allCases.filter(\.isDoneWithoutKeys))

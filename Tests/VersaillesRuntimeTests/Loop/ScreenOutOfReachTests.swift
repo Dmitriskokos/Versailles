@@ -22,6 +22,22 @@ private final class CoveredScreen: ScreenSource, @unchecked Sendable {
     func setActivity(_ level: CaptureActivity) async {}
 }
 
+/// Hands that Windows takes away: it either says so beforehand, or refuses the click as it goes out.
+private final class TakenHands: InputDriver, @unchecked Sendable {
+    let outOfReach: ScreenOutOfReach?
+    private let refusal: ScreenOutOfReach?
+    private let lock = NSLock()
+    private var tried = 0
+    init(says: ScreenOutOfReach? = nil, refuses: ScreenOutOfReach? = nil) { (outOfReach, refusal) = (says, refuses) }
+
+    var attempts: Int { lock.withLock { tried } }
+    var userActivity: AsyncStream<UserInputEvent> { AsyncStream { $0.finish() } }
+    func execute(_ primitive: InputPrimitive) async throws {
+        lock.withLock { tried += 1 }
+        if let refusal { throw refusal }
+    }
+}
+
 @Suite("A screen that nobody can see", .timeLimit(.minutes(5)))
 struct ScreenOutOfReachTests {
     private struct Bench {
@@ -93,10 +109,63 @@ struct ScreenOutOfReachTests {
         await bench.coordinator.stop()
     }
 
+    /// The reading behind may find the screen clear again: the refusal alone ends the request, with its own words.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aClickRefusedAsItGoesOutEndsTheRequest(_ reason: ScreenOutOfReach) async throws {
+        let hands = TakenHands(refuses: reason)
+        let done = try await click(hands, actions: [])
+        #expect(hands.attempts == 1, "not tried again")
+        #expect(done.performed.isEmpty)
+        #expect(done.asked == [1, 0], "no other round of the model")
+        #expect(done.shown == reason.message())
+        #expect(done.spoken == (reason == .locked ? [] : [reason.message()]))
+    }
+
+    /// A press by accessibility goes through no key or mouse: the step is refused before it starts.
+    @Test func nothingIsPressedWhileTheHandsAreTaken() async throws {
+        let hands = TakenHands(says: .systemWindow)
+        let done = try await click(hands, actions: ["AXPress"])
+        #expect(hands.attempts == 0 && done.performed.isEmpty)
+        #expect(done.asked == [1, 0])
+        #expect(done.spoken == [ScreenOutOfReach.systemWindow.message()])
+    }
+
+    /// One request that clicks a button, on a screen that reads as clear.
+    private func click(_ hands: TakenHands, actions: [String]) async throws
+        -> (performed: [RecordedAccessibilityAction], asked: [Int], shown: String?, spoken: [String]) {
+        let button = ScreenElement(
+            id: ElementID(rawValue: "e2"), role: .button, rawRole: "AXButton", title: "Salvar",
+            frame: Rect(origin: Point(x: 100, y: 120), size: Size(width: 80, height: 28)),
+            isEnabled: true, isFocused: false, isSelected: false, actions: actions, depth: 1, app: editor)
+        let page = AccessibilitySnapshot(app: editor, windowTitle: "Contrato", elements: [button], capturedAt: Date())
+        let step = LoopTestFixtures.step(
+            .click(target: .element(button.id), button: .left, count: 1), origin: .fastPath,
+            provenance: StepProvenance(referencedElementIDs: [button.id], snapshotGeneration: 1))
+        let router = FakeTurnRouter { _, _ in .local(steps: [step], spokenReply: nil) }
+        let accessibility = FakeAccessibilityReader(snapshots: [page], frontmost: editor)
+        let voice = FakeVoiceIO()
+        let overlay = LoopFakeOverlay()
+        var configuration = ScreenObserverConfiguration(settleTimeout: .milliseconds(1), ownProcessID: -1)
+        configuration.pageScanQuery = nil
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: router, gate: FakeStepGate { _, _ in .allow },
+            executor: ActionExecutor(input: hands, applications: FakeApplicationController(runningApplications: [editor]),
+                                     accessibility: accessibility),
+            observer: ScreenObserver(accessibilityReader: accessibility, screenSource: CoveredScreen(), configuration: configuration),
+            voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("clica em salvar"))
+        let done = (accessibility.recordedActions(), [await router.routedContexts.count, await router.continuationContexts.count],
+                    await overlay.states.compactMap(\.1).last, await voice.spokenTexts)
+        await coordinator.stop()
+        return done
+    }
+
     @Test func theWordsAreInTheLanguageOfThePerson() {
-        for reason in ScreenOutOfReach.allCases {
+        for reason in ScreenOutOfReach.allCases where reason != .unknownScreen {
             let (portuguese, english) = (reason.message(preferredLanguages: ["pt-BR"]), reason.message(preferredLanguages: ["en-US"]))
             #expect(portuguese.contains("peça de novo") && english.contains("ask again"))
         }
+        #expect(ScreenOutOfReach.unknownScreen.message(preferredLanguages: ["pt-BR"]).contains("Tente de novo"))
+        #expect(ScreenOutOfReach.unknownScreen.message(preferredLanguages: ["en-US"]).contains("Try again"))
     }
 }

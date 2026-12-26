@@ -90,6 +90,31 @@ struct WindowsWakeStateTests {
         #expect(audio.isOpen && wake.isLent)
     }
 
+    @Test("an order that runs while its sentence goes on leaves the microphone and the window alone", arguments: [true, false])
+    func anOrderWhileItIsSaid(name: Bool) async throws {
+        wake.apply(settings(name: name))
+        try await ask()
+        await windowOpens()
+        await speak()
+        let heard = recognizer.sessions.value.count, changes = shown.value.count
+        wake.lastRequestOpened = { false }
+        for wasStopped in [false, true] {
+            var order = WakeActivation(source: .followUp, phrase: nil, request: "rola pra baixo", soundWhileSaid: false)
+            order.isStillBeingSaid = true
+            wake.controller?.runWhileSaid(order)
+            wake.requestStarted(opensMicrophone: true, isStillBeingSaid: true)
+            await settle()
+            #expect(audio.isOpen && wake.controller?.requestRunning == true)
+            await wake.requestEnded(goesOn: true, wasStopped: wasStopped && name)
+            await settle()
+            #expect(wake.controller?.requestRunning == false && wake.controller?.lastRequestOpened == false)
+            #expect(wake.controller?.lastRequestWasStopped == (wasStopped && name))
+        }
+        #expect(opened.value == ["rola pra baixo", "rola pra baixo"])
+        #expect(audio.isOpen && wake.isLent == !name)
+        #expect(recognizer.sessions.value.count == heard && shown.value.count == changes, "the same sentence is still being heard")
+    }
+
     /// As in the app: nothing holds back the end of a request answered in silence, and what the listening needs is looked for on the disk.
     @Test("a request that ends before the listening is there has its window, unless another one began", arguments: [false, true])
     func theListeningTakesItsTime(another: Bool) async throws {
@@ -137,6 +162,9 @@ struct WindowsWakeStateTests {
         #expect(opened.value.isEmpty)
         #expect(wake.isLate(WakeActivation(source: .followUp, phrase: nil, request: "abre a calculadora")))
         #expect(!wake.isLate(WakeActivation(source: .wakePhrase, phrase: "Versailles", request: "abre a calculadora")))
+        var rest = WakeActivation(source: .followUp, phrase: nil, request: "e fecha o Edge")
+        rest.goesOnWith = "abre a calculadora"
+        #expect(!wake.isLate(rest), "its name was said with what ran at the pause")
     }
 
     @Test("turned off while a request runs, no window comes, and the request is left alone")

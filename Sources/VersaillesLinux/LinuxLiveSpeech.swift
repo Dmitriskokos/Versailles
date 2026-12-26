@@ -44,6 +44,10 @@ extension WindowsSessionAssembly {
                     // With nothing running there is nothing to stop, and the conversation listens on.
                     let hasNothingToStop = StopPhrases.stopsTheAssistant(words.text) ? await isBetweenRequests(coordinator) : false
                     if !hasNothingToStop { await coordinator.handleVoiceEvent(event) }
+                } else if await voice.live?.lastThatRan == words.id {
+                    // Its partials get to the session only now: without its end after them, the answer that comes next would be taken as
+                    // begun with it, before the question.
+                    await coordinator.endUtterance()
                 }
                 await voice.live?.handedOver()
                 // "Para" ends "Which one?" too, with nothing running to stop.

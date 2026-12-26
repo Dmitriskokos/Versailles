@@ -163,7 +163,7 @@ struct MusicFilterTests {
         let times = (0...3).map { UInt64((said + delay + 0.3 * Double($0)) * 1e9) }
         // Finds where the samples are in what was played, and writes the words of that moment.
         let now = mac.time.value
-        let player = PlayedSpeech { samples in
+        var player = PlayedSpeech { samples in
             let first = Int(((now - 12) * 16_000).rounded())
             guard let at = (first..<Int(now * 16_000)).first(where: { index in
                 (0..<4).allSatisfy { abs(FakeMusicMac.music(index + $0) - samples[$0]) < 1e-5 }
@@ -172,6 +172,8 @@ struct MusicFilterTests {
             let words = script.enumerated().map { ($1, start + 0.3 * Double($0)) }.filter { $0.1 >= from && $0.1 < to }
             return .init(text: words.map(\.0).joined(separator: " "), times: words.map { $0.1 - from } + [(words.last?.1 ?? from) + 0.3 - from])
         }
+        // What is told apart counts here, not how long a busy machine takes to look for the samples.
+        player.limit = .seconds(60)
         #expect(await filter.whoSaid("abre o Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
         lane.close()
     }

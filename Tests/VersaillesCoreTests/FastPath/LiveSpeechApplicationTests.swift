@@ -63,6 +63,31 @@ struct LiveSpeechApplicationTests {
         return (coordinator, { clock.instant += $0 })
     }
 
+    /// Said to stop, it would stop nothing and leave the app there. "Para" and "espera" only stop.
+    @Test("an opening is taken back by a turn of its own", arguments: [
+        ("deixa pra lá", "turn"), ("cancela", "turn"), ("esquece", "turn"), ("para", "stop"), ("espera", "stop"),
+    ], [true, false])
+    func anOpeningIsTakenBack(_ rest: (words: String, kind: String), whileHeld: Bool) {
+        var (coordinator, advance) = makeCoordinator()
+        var requests: [LiveSpeechRequest] = []
+        for text in ["abre o Ardia"] + (whileHeld ? ["abre o Ardia, " + rest.words] : []) {
+            _ = coordinator.ingest(transcript(text))
+            advance(LiveSpeechSegmenter.pauseDelay)
+            requests += coordinator.poll()
+        }
+        requests += coordinator.ingest(transcript("abre o Ardia, " + rest.words, final: true))
+        let kinds = requests.compactMap { request -> String? in
+            switch request.kind {
+            case .immediate: "opening"
+            case let .clauseTurn(turn), let .finalTurn(turn): turn.text.hasSuffix(rest.words) ? "turn" : "other turn"
+            case .stop: "stop"
+            case .finalHandled: nil
+            default: "other"
+            }
+        }
+        #expect(kinds == ["opening", rest.kind])
+    }
+
     @Test func aNameWrittenByEarOpensTheAppWhenItsClauseIsComplete() {
         var (coordinator, advance) = makeCoordinator()
         _ = coordinator.ingest(transcript("Abre o arde A, entra no YouTube"))

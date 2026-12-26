@@ -60,6 +60,9 @@ public protocol WakeActivationHandler: Sendable {
     /// listen for it. The app reports back with ``WakeListener/requestStarted()`` (optional
     /// here: the listener already counts itself busy) and ``WakeListener/requestFinished()``.
     func openVoiceMode(_ activation: WakeActivation) async
+    /// `order.request` is over in a sentence still being said: run it. ``openVoiceMode(_:)`` comes with the whole sentence, and must
+    /// ask only for what did not run. The listening goes on meanwhile. Must return at once.
+    func runWhileSaid(_ order: WakeActivation) async
     /// The utterance opens with the name and reads as a mention, with its sound: a request only if somebody else hears one in
     /// it. The listening goes on meanwhile. Must return at once.
     func hearAgain(_ mention: WakeActivation) async
@@ -73,6 +76,7 @@ public protocol WakeActivationHandler: Sendable {
 public extension WakeActivationHandler {
     func voiceLevelChanged(_ level: Float) {}
     func hearAgain(_ mention: WakeActivation) async {}
+    func runWhileSaid(_ order: WakeActivation) async {}
     func hearingChanged(_ hearing: WakeHearing, minimumLevel: Float?) async {}
 }
 

@@ -31,6 +31,17 @@ public enum RequestRefusal {
         return all.isSuperset(of: ["never", "mind"]) || all.isSubset(of: ["don", "t", "dont", "please"])
     }
 
+    /// Whether `text`, said right after something ran, takes that back: "não", "melhor não", "deixa pra lá". Asking to wait or to stop
+    /// ("espera um pouco") does not, nor does wanting nothing else ("não, obrigado", "não precisa de mais nada").
+    static func takesBackWhatRan(_ text: String, isEnglish: Bool) -> Bool {
+        let words = RequestIntent.words(SafetyTextAnalysis.normalized(text))
+        let drops = dropping.subtracting(waiting).subtracting(["skip", "leave"]), undoing = drops.union(refusing).subtracting(isEnglish ? [] : ["no"])
+        guard isRefusal(text), !undoing.isDisjoint(with: words) else { return false }
+        return !drops.isDisjoint(with: words)
+            || thanks.isDisjoint(with: words) && !zip(words, words.dropFirst()).contains { $0 == "mais" && $1 == "nada" }
+    }
+    private static let thanks: Set<String> = ["obrigado", "obrigada", "valeu", "thanks", "thank"]
+
     /// Whether the words of one piece of a sentence (normalized) only take back what was asked.
     static func withdraws(_ words: [String]) -> Bool {
         let all = Set(words)
@@ -70,6 +81,12 @@ public enum RequestRefusal {
         "forget", "cancel", "hold", "wait", "nevermind", "stop", "enough", "abort", "scratch", "skip", "drop", "leave", "kidding",
         "joking",
     ]
+    static let waiting: Set<String> = [
+        "espera", "espere", "esperar", "pera", "perai", "calma", "segura", "aguarda", "aguenta", "para", "pare", "parar", "chega", "basta",
+        "hold", "wait", "stop", "enough",
+    ]
+    /// Any of them, in a sentence that goes on: who says one may not want what came before. "Para" is there in "rola para baixo".
+    static let holding = refusing.union(dropping).subtracting(["para"])
     private static let insistedOn: Set<String> = [
         "esquece", "esqueca", "esquecer", "cancela", "cancele", "cancelar", "desiste", "para", "pare", "parar",
         "forget", "cancel", "stop", "abort", "skip", "drop", "wait",
