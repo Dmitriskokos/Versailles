@@ -67,4 +67,11 @@ public protocol MediaPlaybackProbing: Sendable {
     /// have come out of this machine. Not what is known to be silent: a muted output, or an open one measured to play
     /// nothing. Nil when the system cannot say.
     func isAnySoundPlaying() async -> Bool?
+    /// Whether what plays is somebody on a call, who hears what is asked here and may answer it. Nil when the system
+    /// cannot say.
+    func isInACall() async -> Bool?
+}
+
+public extension MediaPlaybackProbing {
+    func isInACall() async -> Bool? { nil }
 }

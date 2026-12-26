@@ -26,6 +26,8 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
 
+    public func isInACall() async -> Bool? { Self.isInACall() }
+
     /// Whether the microphone may hear another process of this Mac, calls and games included: one is sending sound out,
     /// and not to headphones, to an output with no volume, or only silence. Nil when the system cannot say.
     /// Synchronous: about a millisecond, once the first reading of the process connected to the audio server.

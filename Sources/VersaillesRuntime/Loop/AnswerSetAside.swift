@@ -15,7 +15,7 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
     case saidOverSound
     /// Sound is playing, only the room counts, and the output has no volume the app can lower.
     case mayBeTheComputer
-    /// The same, with somebody on a call, whose sound is left alone.
+    /// Somebody is on a call, whose sound is left alone, and only the room counts, whatever is asked.
     case mayBeTheCall
 
     /// Whether somebody may be there, trying to answer: a video does not keep the question open.

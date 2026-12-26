@@ -12,6 +12,7 @@ private final class CountingPlayback: MediaPlaybackProbing, @unchecked Sendable 
     var reads: Int { lock.withLock { count } }
     func isAudioPlaying() async -> Bool? { false }
     func isAnySoundPlaying() async -> Bool? { lock.withLock { count += 1; return playing } }
+    func isInACall() async -> Bool? { false }
 }
 
 /// Where a request came from, from its arrival to the gate, the answer and the stop.

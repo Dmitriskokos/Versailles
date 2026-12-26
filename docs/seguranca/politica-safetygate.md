@@ -241,10 +241,11 @@ Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por 
 | Situação | A voz aprova? | O que a pílula pede |
 |---|---:|---|
 | o computador em silêncio durante a resposta, ou o microfone mostrou que a voz é da sala (`VoiceInTheRoom`) | **sim, qualquer pergunta** | a palavra do botão (“confirmar”) ou o ato (“pode mandar”) |
-| há som, sem prova, e o pedido não está sob a mesma dúvida | com o nome | “Versailles, confirmar” |
+| há som, sem prova, fora de chamada, e o pedido não está sob a mesma dúvida | com o nome | “Versailles, confirmar” |
 | há som, sem prova, e o pedido também pode ter saído do computador (`loudspeaker`, `overheard`) | só com a prova | o app abaixa o som a zero enquanto a pergunta espera, e o devolve; aí vale a primeira linha |
 | há som, sem prova, e a tela tentou dar ordens, um agente externo pediu, a tela escreveu o passo ou não se sabe qual é o alvo (`requiresPhysicalConfirmation`) | só com a prova, nunca só com o nome nem com o atalho | o mesmo: o app abaixa o som |
-| há som que o app não pode abaixar: numa chamada, ou numa saída sem volume | só com a prova | “Silencie a chamada e diga “confirmar”, ou clique” |
+| **numa chamada, com qualquer pedido** | só com a prova, nunca só com o nome | “Silencie a chamada e diga “confirmar”, ou clique”; o som da chamada não é tocado |
+| o pedido em dúvida, fora de chamada, numa saída sem volume que o app possa abaixar | só com a prova | “Silencie o som e diga “confirmar”, ou clique” |
 | exclusão permanente | nas mesmas condições, dizendo o ato | “pode apagar”; “confirmar” não basta |
 | rejeitar, cancelar, parar | **sim, sempre**, de qualquer origem | “não”, “cancela”, “para” |
 
@@ -262,7 +263,7 @@ Sem o nome do agente e sem o atalho, enquanto a pergunta está na tela, só resp
 
 Numa pergunta sobre um item da tela (“Repostar o post de Bento Reis?”), dizer de volta o ato é dizer a palavra do botão: “pode repostar”, “dá RT”, “yes, retweet it”. Aprova quem já podia aprovar com “confirmar”, e ninguém mais. O verbo sozinho (“segue”) e o ato de responder, comentar ou seguir (“pode responder”, “pode seguir”), que se dizem em qualquer conversa, precisam do nome do agente ou do atalho. O ato com o nome do item (“reposta o do Bento”), que é quase a própria pergunta ouvida de volta, também. Se a pergunta mostra outra coisa, como um preço, o ato não responde a ela.
 
-Razão: um vídeo, uma chamada ou um áudio podem dizer “Versailles, confirmar”, e o alto-falante pode repetir a própria pergunta. Por isso as palavras nunca bastam enquanto o computador toca e nada prova a sala. Com sinal de instrução na tela, já há evidência de que conteúdo externo tentou influenciar o agente, e nem o nome vale no lugar da prova.
+Razão: um vídeo, uma chamada ou um áudio podem dizer “Versailles, confirmar”, e o alto-falante pode repetir a própria pergunta. Por isso as palavras nunca bastam enquanto o computador toca e nada prova a sala. Com sinal de instrução na tela, já há evidência de que conteúdo externo tentou influenciar o agente, e nem o nome vale no lugar da prova. Na chamada também não, seja qual for o pedido: do outro lado há uma pessoa, que ouve o que foi pedido e pode dizer o nome de propósito. Uma chamada é um app de chamada tocando, ou um app que toca com o microfone aberto. Quando o sistema não sabe dizer se é uma chamada (`MediaPlaybackProbing.isInACall`), conta como chamada. Com o outro lado calado, vale a primeira linha.
 
 ### 6.4 “Permitir nesta sessão”
 

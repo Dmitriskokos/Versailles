@@ -12,9 +12,12 @@ struct AnswerByVoiceTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var playing = false
+        private let call: Bool?
+        init(call: Bool? = false) { self.call = call }
         func play(_ now: Bool) { lock.withLock { playing = now } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? { lock.withLock { playing } }
+        func isInACall() async -> Bool? { call }
     }
 
     /// The volume of this Mac. `answers`: what becomes of being asked for silence.
@@ -54,7 +57,7 @@ struct AnswerByVoiceTests {
     }
 
     private struct Bench {
-        let time = ManualTimeSource(), playback = Playback(), executor = FakeStepExecutor()
+        let time = ManualTimeSource(), playback: Playback, executor = FakeStepExecutor()
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), recognizer = ScriptedOnDeviceRecognizer()
         let audio = FakeAudioInput.openMicrophone(), microphone: LeftMicrophone
         let voice: FakeVoiceIO, listener: StopOnlyListener, coordinator: SessionCoordinator
@@ -72,7 +75,8 @@ struct AnswerByVoiceTests {
         /// `labels`: the buttons a plan clicks, one after the other. Each asks.
         /// The text of the screen went to the model, as in every request it plans. `injection`: how much it looks like orders.
         init(_ labels: [String] = ["Enviar"], reading: Duration? = nil, injection: Double? = nil, shortcut: String? = nil,
-             silencing: SoundSilence? = nil) {
+             silencing: SoundSilence? = nil, call: Bool? = false) {
+            playback = Playback(call: call)
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let buttons = labels.enumerated().map { index, label in
                 ScreenElement(id: ElementID(rawValue: "b\(index)"), role: .button, rawRole: "AXButton", title: label,
@@ -298,6 +302,48 @@ struct AnswerByVoiceTests {
         await bench.settle()
         #expect(await bench.runs())
         #expect(bench.silencer?.log == [])
+        await bench.end(turn)
+    }
+
+    @Test("on a call, with a request nobody doubts, the name proves nothing: the other end may say it too", arguments: [
+        ("Enviar", "confirmar"), ("Pagar agora", "pode pagar"), ("Compartilhar", "confirmar"), ("Excluir", "confirmar"), ("Instalar", "confirmar"),
+        ("Excluir permanentemente", "pode apagar"),
+    ], [(true as Bool?, AnswerSetAside.mayBeTheCall), (nil, .mayBeTheComputer)])
+    func theNameOnACall(_ question: (label: String, words: String), _ call: (known: Bool?, reason: AnswerSetAside)) async {
+        let bench = Bench([question.label], silencing: .silent, call: call.known)
+        let line = Bench.line(call.reason, question.label == "Excluir permanentemente" ? Bench.delete : Bench.confirm)
+        bench.playback.play(true)
+        let turn = await bench.ask()
+        await bench.listening()
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == line }, "from the start")
+        for (count, words) in ["Versailles, \(question.words)", question.words].enumerated() {
+            await bench.say(words)
+            await bench.settle()
+            #expect(await waitUntil { await bench.overlay.hints.count == count + 1 }, "\(words)")
+            bench.time.advance(by: .seconds(2))
+        }
+        #expect(await Set(bench.overlay.hints) == [line])
+        await bench.staysAsking()
+        #expect(bench.silencer?.log == [], "a call is left as it is")
+        // Shown to be of the room, the same words count at once.
+        await bench.say(question.words, wordTimes: [Bench.room] + question.words.split(separator: " ").map { _ in Bench.room })
+        await bench.settle()
+        #expect(await bench.runs())
+        await bench.end(turn)
+    }
+
+    @Test("the same for the words of a conversation, said by name", arguments: [(MeasuredVoice.room as MeasuredVoice?, true), (nil, false), (.partly, false)])
+    func theNameOnACallInAConversation(measured: MeasuredVoice?, approves: Bool) async {
+        let bench = Bench(call: true)
+        bench.playback.play(true)
+        let turn = await bench.ask(.wakePhrase)
+        var answer = LoopTestFixtures.transcript("confirmar")
+        (answer.origin, answer.soundWhileSaid, answer.measured) = (.wakePhrase, true, measured)
+        await bench.coordinator.handleTranscript(answer)
+        if approves { #expect(await bench.runs()) } else {
+            #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.mayBeTheCall)] })
+            await bench.staysAsking()
+        }
         await bench.end(turn)
     }
 

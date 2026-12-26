@@ -35,7 +35,7 @@ struct ItemActTests {
                         for speaker in [RequestSpeaker.person, .caller, .anyone, .loudspeaker] {
                             func approves(_ words: String, _ act: ItemAct?) -> Bool {
                                 Self.read(words, act, evaluation, terms: terms) == .approve && SpokenApproval.counts(
-                                    origin, measured: measured, requestedBy: speaker, evaluation: evaluation, words: words, act: act)
+                                    origin, measured: measured, requestedBy: speaker, evaluation: evaluation, mayBeFromACall: false, words: words, act: act)
                             }
                             #expect(approves(answer, act) == approves("confirmar", nil), "\(byVoice) \(risk) \(origin) \(measured?.rawValue ?? "-") \(speaker)")
                         }
@@ -58,7 +58,7 @@ struct ItemActTests {
         #expect(Self.read(answer, act, Self.evaluation(.high), terms: ["enviar"]) == .approve)
         #expect(Self.read("sim", act, Self.evaluation(.high), terms: ["enviar"]) == .nonAuthorizingAffirmative)
         for (origin, counts) in [(RequestOrigin.shortcut, true), (.wakePhrase, true), (.openMicrophone, false)] {
-            #expect(SpokenApproval.counts(origin, measured: .silence, requestedBy: .person, evaluation: evaluation, words: answer, act: act) == counts, "\(origin)")
+            #expect(SpokenApproval.counts(origin, measured: .silence, requestedBy: .person, evaluation: evaluation, mayBeFromACall: false, words: answer, act: act) == counts, "\(origin)")
         }
     }
 

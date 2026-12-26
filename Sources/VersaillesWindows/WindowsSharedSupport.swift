@@ -164,6 +164,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     }
 
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
+    public func isInACall() async -> Bool? { Self.isInACall() }
 
     /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound.
     /// Headphones and a muted output are no sound either: the microphone does not hear them.

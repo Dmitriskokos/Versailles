@@ -22,24 +22,27 @@ public enum HeldAnswerEnding: Hashable, Sendable {
 ///
 /// With sound and no proof, the name before the words is enough, unless the request may have come out of the computer as well,
 /// or the screen gave orders, or nobody knows what the step acts on: those wait for the proof (`QuietWatch` silences the
-/// computer to have it). What does not count leaves the question open.
+/// computer to have it). On a call every question waits for it: whoever is at the other end hears what is asked, and may say
+/// the name on purpose. What does not count leaves the question open.
 enum SpokenApproval {
-    /// `measured`: what is known of who said the words; nil when nobody can tell.
+    /// `measured`: what is known of who said the words; nil when nobody can tell. `mayBeFromACall`: they may be of somebody at the
+    /// other end of one.
     static func counts(
         _ origin: RequestOrigin, measured: MeasuredVoice?, requestedBy speaker: RequestSpeaker,
-        evaluation: SafetyEvaluation?, words: String = "", act: ItemAct? = nil
+        evaluation: SafetyEvaluation?, mayBeFromACall: Bool, words: String = "", act: ItemAct? = nil
     ) -> Bool {
         let isInTheRoom = measured?.isSomebodyNear == true
         return switch origin {
         case .typed: !isOnlyForTheRoom(evaluation)
         case .shortcut: isInTheRoom || !isOnlyForTheRoom(evaluation)
         // Some of the words were heard coming out of the computer: the name may be one of them.
-        case .wakePhrase: isInTheRoom || measured != .loudspeaker && measured != .mixed && takesTheName(evaluation, requestedBy: speaker)
+        case .wakePhrase:
+            isInTheRoom || measured != .loudspeaker && measured != .mixed && !mayBeFromACall && takesTheName(evaluation, requestedBy: speaker)
         case .openMicrophone: isInTheRoom && evaluation != nil && ConfirmationMatcher.isAnswerAlone(words, to: act)
         }
     }
 
-    /// Whether the name stands for the proof that nobody has.
+    /// Whether the name stands for the proof that nobody has, off a call.
     static func takesTheName(_ evaluation: SafetyEvaluation?, requestedBy speaker: RequestSpeaker) -> Bool {
         speaker != .loudspeaker && speaker != .overheard && !isOnlyForTheRoom(evaluation)
     }

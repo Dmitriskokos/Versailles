@@ -1913,7 +1913,7 @@ public actor SessionCoordinator {
     private func missing(_ transcript: Transcript, began: ContinuousClock.Instant?, _ pending: PendingConfirmation) async -> AnswerSetAside? {
         // Known by the hand on the keys, whatever plays. Any other voice is measured first.
         if transcript.origin == .typed || transcript.origin == .shortcut,
-           SpokenApproval.counts(transcript.origin, measured: nil, requestedBy: currentSpeaker, evaluation: pending.evaluation) { return nil }
+           SpokenApproval.counts(transcript.origin, measured: nil, requestedBy: currentSpeaker, evaluation: pending.evaluation, mayBeFromACall: false) { return nil }
         // Who measured the words when they were heard knows best; only words nobody measured are measured here.
         var measured = transcript.measured
         if measured?.isSomebodyNear != true, await pending.quiet?.wasSilenced(before: began) == true { measured = .silence }
@@ -1925,16 +1925,19 @@ public actor SessionCoordinator {
             }
             measured = quiet ? .silence : await measure(transcript.text, transcript.wordTimes)
         }
-        return await missing(transcript.origin, transcript.text, measured: measured, pending)
+        return await missing(transcript.origin, transcript.text, began: began, measured: measured, pending)
     }
 
-    private func missing(_ origin: RequestOrigin, _ words: String, measured: MeasuredVoice?, _ pending: PendingConfirmation) async -> AnswerSetAside? {
-        if SpokenApproval.counts(origin, measured: measured, requestedBy: currentSpeaker, evaluation: pending.evaluation, words: words, act: pending.act) {
+    private func missing(_ origin: RequestOrigin, _ words: String, began: ContinuousClock.Instant?, measured: MeasuredVoice?,
+                         _ pending: PendingConfirmation) async -> AnswerSetAside? {
+        let mayBeFromACall = await pending.quiet?.mayBeFromACall(since: began) ?? true
+        if SpokenApproval.counts(origin, measured: measured, requestedBy: currentSpeaker, evaluation: pending.evaluation,
+                                 mayBeFromACall: mayBeFromACall, words: words, act: pending.act) {
             return nil
         }
         if measured?.isSomebodyNear == true { return .notTheWords }
         if measured == .loudspeaker { return .loudspeaker }
-        if origin != .wakePhrase, SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker) { return .needsTheName }
+        if origin != .wakePhrase, !mayBeFromACall, SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker) { return .needsTheName }
         guard let quiet = pending.quiet else { return .mayBeTheComputer }
         if await quiet.isAboutToSilence { return .saidOverSound }
         return await quiet.isPlaying() ? quiet.soundLeft : .saidOverSound
@@ -1976,7 +1979,8 @@ public actor SessionCoordinator {
         let isPlaying = await pending.quiet?.isPlaying() ?? true
         guard pendingConfirmation?.id == id else { return }
         let words = wordsOfAYes(to: pending)
-        let takesTheName = SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker)
+        let mayBeFromACall = await pending.quiet?.mayBeFromACall(since: timeSource.now()) ?? true
+        let takesTheName = !mayBeFromACall && SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker)
         let soundLeft = await pending.quiet?.soundLeft ?? .mayBeTheComputer
         guard pendingConfirmation?.id == id else { return }
         await dependencies.overlay.inviteSpokenAnswer(
@@ -8097,7 +8101,8 @@ public actor SessionCoordinator {
             let measured = quiet ? .silence : await measure(answer.words, answer.wordTimes)
             // Answered, or gone, while the words were being compared.
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
-            if let missing = await missing(answer.isByName ? .wakePhrase : .openMicrophone, answer.words, measured: measured, pending) {
+            if let missing = await missing(answer.isByName ? .wakePhrase : .openMicrophone, answer.words, began: answer.began,
+                                           measured: measured, pending) {
                 return await setAside(missing, pending.id)
             }
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }

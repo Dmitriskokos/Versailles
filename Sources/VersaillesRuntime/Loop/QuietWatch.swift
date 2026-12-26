@@ -23,8 +23,9 @@ actor QuietWatch {
     /// The question is being read out loud, which the silence would take away too.
     private var isReading: Bool
     private var silencing: Task<SoundSilence, Never>?
-    /// The sound was left alone because of a call.
     private var isInACall = false
+    /// The last time somebody on a call was heard, or nobody could tell that it was not one.
+    private var lastCall: ContinuousClock.Instant?
     /// Since when nothing comes out of this computer, by the hand of `silencer`.
     private var silencedAt: ContinuousClock.Instant?
     private var isOver = false
@@ -80,6 +81,13 @@ actor QuietWatch {
         return began.map { $0 >= lastSound + Self.echoTail } ?? (now() - lastSound > Self.answerLength)
     }
 
+    /// Whether an answer that ends now may have come from the other end of a call. `began`: as in `wasQuiet`.
+    func mayBeFromACall(since began: ContinuousClock.Instant?) async -> Bool {
+        await isPlaying()
+        guard let lastCall else { return false }
+        return began.map { $0 < lastCall + Self.echoTail } ?? (now() - lastCall <= Self.answerLength)
+    }
+
     /// Whether words that began at `began` were said with the computer silenced for this question.
     func wasSilenced(before began: ContinuousClock.Instant?) async -> Bool {
         await isPlaying()
@@ -92,6 +100,9 @@ actor QuietWatch {
         let asked = now()
         guard await playback.isAnySoundPlaying() != false else { return false }
         lastSound = now()
+        let call = await playback.isInACall()
+        isInACall = call == true
+        if call != false { lastCall = now() }
         // Something is still heard: this is no silence.
         if let silencedAt, asked > silencedAt { self.silencedAt = nil }
         guard let silencer, !isReading, !isOver else { return true }
@@ -99,7 +110,7 @@ actor QuietWatch {
         let task = silencing ?? Task { [question] in await silencer.silence(for: question) }
         silencing = task
         let silence = await task.value
-        isInACall = silence == .inACall
+        if silence == .inACall { isInACall = true }
         guard silence == .silent else { return true }
         if isFirst {
             silencedAt = now()

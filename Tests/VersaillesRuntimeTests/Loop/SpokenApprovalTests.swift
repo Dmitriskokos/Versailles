@@ -23,6 +23,7 @@ struct SpokenApprovalTests {
                 return playing
             }
         }
+        func isInACall() async -> Bool? { false }
     }
 
     /// What the coordinator wrote in its diagnostics.
@@ -280,16 +281,18 @@ struct SpokenApprovalTests {
             let evaluation = Self.evaluation(reasons, .high, onlyForTheRoom: onlyForTheRoom)
             #expect(ConfirmationMatcher.classify(words, evaluation: evaluation, voiceAllowed: !onlyForTheRoom, expectedTerms: terms) == .approve)
             for speaker in [RequestSpeaker.person, .caller, .anyone, .overheard, .loudspeaker] {
-                func counts(_ origin: RequestOrigin, _ measured: MeasuredVoice?) -> Bool {
-                    SpokenApproval.counts(origin, measured: measured, requestedBy: speaker, evaluation: evaluation, words: words)
+                func counts(_ origin: RequestOrigin, _ measured: MeasuredVoice?, onACall: Bool = false) -> Bool {
+                    SpokenApproval.counts(origin, measured: measured, requestedBy: speaker, evaluation: evaluation, mayBeFromACall: onACall, words: words)
                 }
                 for near in [MeasuredVoice.room, .silence] {
                     #expect(counts(.openMicrophone, near) && counts(.wakePhrase, near) && counts(.shortcut, near), "\(speaker), \(near)")
+                    #expect(counts(.openMicrophone, near, onACall: true) && counts(.wakePhrase, near, onACall: true), "\(speaker), \(near)")
                 }
                 let isAskedHere = speaker != .loudspeaker && speaker != .overheard
                 for unproven in [nil, MeasuredVoice.partly] {
                     #expect(!counts(.openMicrophone, unproven))
                     #expect(counts(.wakePhrase, unproven) == (isAskedHere && !onlyForTheRoom), "\(speaker)")
+                    #expect(!counts(.wakePhrase, unproven, onACall: true), "\(speaker)")
                     #expect(counts(.shortcut, unproven) == !onlyForTheRoom)
                 }
                 for played in [MeasuredVoice.loudspeaker, .mixed] { #expect(!counts(.openMicrophone, played) && !counts(.wakePhrase, played)) }
@@ -307,9 +310,9 @@ struct SpokenApprovalTests {
     ])
     func whatAYesAloneApproves(reasons: [SafetyReason], terms: [String], words: String, approves: Bool) {
         let evaluation = Self.evaluation(reasons, .medium)
-        #expect((SpokenApproval.counts(.openMicrophone, measured: .silence, requestedBy: .person, evaluation: evaluation, words: words)
+        #expect((SpokenApproval.counts(.openMicrophone, measured: .silence, requestedBy: .person, evaluation: evaluation, mayBeFromACall: false, words: words)
             && ConfirmationMatcher.classify(words, evaluation: evaluation, voiceAllowed: true, expectedTerms: terms) == .approve) == approves)
-        #expect(!SpokenApproval.counts(.openMicrophone, measured: .silence, requestedBy: .person, evaluation: nil, words: words))
+        #expect(!SpokenApproval.counts(.openMicrophone, measured: .silence, requestedBy: .person, evaluation: nil, mayBeFromACall: false, words: words))
     }
 
     @Test("the button's word approves what the hand has not to, and says so on the pill")

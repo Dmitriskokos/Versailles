@@ -150,6 +150,7 @@ struct HeldAnswerTests {
         let playing: Bool
         func isAudioPlaying() async -> Bool? { playing }
         func isAnySoundPlaying() async -> Bool? { playing }
+        func isInACall() async -> Bool? { false }
     }
 
     /// The session's time, which only the test moves: a loaded machine never lets a question run out by itself.
