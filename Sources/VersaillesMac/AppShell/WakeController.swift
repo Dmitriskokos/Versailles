@@ -94,6 +94,8 @@ public final class WakeController {
         public var tail: MicrophoneTail?
         /// Whoever follows the keys told ``tail`` already when the person pressed them: by now they may be talking for a while.
         public var pressIsTold: @Sendable () -> Bool = { false }
+        /// The same of a press whose request is still to begin, as the one before it ends.
+        public var nextPressIsTold: @Sendable () -> Bool = { false }
         /// A call that already said its request opens the microphone of "pare" 0.25 s later, or is over before: the wake one
         /// waits at most this for either.
         public var bridgeLimit: Duration
@@ -743,7 +745,7 @@ public final class WakeController {
         let tail = environment.tail
         // Said without a request coming of it (a tap, a hold given up): not one for the window either. Over the typing field
         // the listening is back already, and what it hears is its own.
-        if !madeRequest, requestRunning { tail?.begin() }
+        if !madeRequest, requestRunning, !environment.nextPressIsTold() { tail?.begin() }
         // Over before its microphone came, and in silence: the wake one goes on, and is let go once it does.
         if tail == nil || tail?.isHearingTheAssistant == true || !settings.isActive { handovers.release() }
         ending?.cancel()

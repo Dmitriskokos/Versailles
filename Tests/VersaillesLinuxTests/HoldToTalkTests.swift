@@ -138,7 +138,10 @@ actor CountingHands: StepExecutor {
         /// `keys`: of the services, which a session asks for as it is built.
         let gate = Gate(), keys = Gate(), microphone: SpokenMicrophone
         /// Far enough back that everything a test says was heard by now.
-        let press = WindowsAudioInput.hostTimeNanos() - 5_000_000_000
+        private let pressedAt = OSAllocatedUnfairLock(initialState: WindowsAudioInput.hostTimeNanos() - 5_000_000_000)
+        var press: UInt64 { pressedAt.withLock { $0 } }
+        /// For a press after a request that ended: what was heard until that end was of nobody.
+        func pressesNow() { pressedAt.withLock { $0 = WindowsAudioInput.hostTimeNanos() } }
 
         init(hears said: String, shell: GnomeShell = GnomeShell(), reading: SilentReading? = nil) async throws {
             host = LinuxUIHost(shell: shell)
@@ -389,10 +392,11 @@ actor CountingHands: StepExecutor {
         app.keys(.released, at: 2_000)
         try await Task.sleep(for: .milliseconds(50))
         #expect(!app.microphone.isOpen, "the release opens nothing")
-        app.keys(.pressed, at: 2_500)
+        app.pressesNow()
+        app.keys(.pressed, at: 0)
         try await app.listens()
-        app.say([Int16](repeating: 12_000, count: 400))
-        app.keys(.released, at: 4_000)
+        app.say([Int16](repeating: 12_000, count: 200))
+        app.keys(.released, at: 1_500)
         try await app.acts()
         try await app.rests()
         #expect(await app.hands.actions.count == 1)
@@ -484,10 +488,11 @@ actor CountingHands: StepExecutor {
         try await Task.sleep(for: .milliseconds(100))
         #expect(!app.hasListened && !app.microphone.isOpen)
         app.assembly.voiceSession.opensWithin(.seconds(10))
-        app.keys(.pressed, at: 2_000)
+        app.pressesNow()
+        app.keys(.pressed, at: 0)
         try await app.listens()
-        app.say([Int16](repeating: 12_000, count: 400))
-        app.keys(.released, at: 4_000)
+        app.say([Int16](repeating: 12_000, count: 250))
+        app.keys(.released, at: 2_000)
         try await app.acts()
         try await app.rests()
         #expect(await app.hands.actions.count == 1)

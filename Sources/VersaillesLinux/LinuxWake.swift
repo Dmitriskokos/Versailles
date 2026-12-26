@@ -197,6 +197,7 @@ extension WindowsSessionAssembly {
             download: { [voiceModels] _, progress in try await LinuxWakeRecognizer.download(models: voiceModels, progress: progress) },
             knownVoiceLevel: { MicrophoneVoiceMemory().level })
         environment.pressIsTold = { [voiceSession] in voiceSession.isOpening }
+        environment.nextPressIsTold = { [voiceSession] in voiceSession.pressWaits }
         let controller = WakeController(status: wake.status, environment: environment, presence: SessionPresence(observe: { [voiceSession] tell in
                 voiceSession.tellsOfTheLock = tell
                 return { voiceSession.tellsOfTheLock = nil }
