@@ -78,9 +78,9 @@ private actor Planned: TurnRouter {
         init(name: Bool = true, window: Bool = false, router: (any TurnRouter)? = nil) async throws {
             bench = try Bench()
             assembly = WindowsSessionAssembly(uiHost: host, overlay: overlay, secrets: bench.secrets, transport: transport,
-                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: request.device))
+                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: request.device), soundPlaying: { false })
             assembly.voiceModels = bench.voice
-            assembly.test = .init(observer: EditorInFront(), executor: hands, recognizer: ear, nameMicrophone: room, soundPlaying: false, clock: clock, router: router)
+            assembly.test = .init(observer: EditorInFront(), executor: hands, recognizer: ear, nameMicrophone: room, clock: clock, router: router)
             await assembly.setSilentMode(true)
             await assembly.start()
             assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
