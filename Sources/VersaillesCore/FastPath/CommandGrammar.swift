@@ -647,6 +647,12 @@ public struct CommandGrammar: Sendable {
             .originalText(wordRange: objectStart..<(objectStart + rest.count))
             .map(Self.trimmedObject)
 
+        // "o app do meu banco": a description, never taken for an application that only sounds like it.
+        if isSaidToBeOfAnApplication, appResolver != nil, Self.isOwned(rest) {
+            guard let app = applicationOwned(rest) else { return .clarify(.applicationNotFound(name: originalObject ?? object)) }
+            return .local([.openApplication(name: app.displayName)])
+        }
+
         // An address: "abre o site example.com", "abre example.com". Only the web opens; a scheme that is
         // not http or https is refused with a sentence.
         if isOpen, let address = addressMatch(rest: rest, original: originalObject) { return address }

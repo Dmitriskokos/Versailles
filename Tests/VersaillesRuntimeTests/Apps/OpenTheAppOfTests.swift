@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import VersaillesRuntime
-import VersaillesCore
+@testable import VersaillesCore
 
 private func installed(_ names: [String]) -> InstalledAppsCatalog {
     InstalledAppsCatalog(initialApps: names.map {
@@ -110,5 +110,37 @@ struct OpenTheAppOfTests {
     func whileItIsSaidItOpensAsTheNameAlone(_ said: String, _ alone: String) {
         #expect(openedWhileSaying(said) == openedWhileSaying(alone), "\(said)")
         if alone == "abre a Lousa" { #expect(openedWhileSaying(said) == ["Lousa"]) }
+    }
+
+    /// An app opens at a pause, before the sentence is over: the one named, and nothing that only resembles a part of it.
+    @Test func atAPauseOnlyTheAppNamedOpens() {
+        let apps = installed(["Spotify", "App Store", "Apple TV", "Meu Bloco", "Meet", "Dock"])
+        let pause = RequestAtAPause(
+            fastPath: FastPathEngine(appResolver: apps, system: .mac), applicationNames: { apps.snapshot().map(\.displayName) },
+            locale: "pt-BR")
+        func opened(_ sentence: String) -> [String] {
+            var live = LiveSpeechCoordinator(
+                fastPath: FastPathEngine(appResolver: apps, system: .mac), applicationNames: { apps.snapshot().map(\.displayName) })
+            let now = Date()
+            return live.atThePause(Transcript(id: UUID(), text: sentence, isFinal: false, locale: "pt-BR", startedAt: now,
+                                              updatedAt: now, providerID: "parakeet-local")).compactMap(\.application).map(\.displayName)
+        }
+        #expect(opened("abre o app do Spotify") == ["Spotify"])
+        #expect(pause.mayRun("abre o app do Spotify"))
+        let words = "abre o app do meu banco".split(separator: " ")
+        for count in 1...words.count {
+            let said = words.prefix(count).joined(separator: " ")
+            #expect(opened(said) == [], "\(said)")
+            #expect(!pause.mayRun(said), "\(said)")
+        }
+        #expect(decide("abre o app do meu banco", with: apps).clarification == .applicationNotFound(name: "meu banco"))
+        // The name a model sends, by the same rule.
+        #expect(FastPathEngine(appResolver: apps, system: .mac).applications(named: "app do meu banco").isEmpty)
+    }
+
+    /// "Meu", "sua": only an app really called so opens, with the word or without it.
+    @Test(arguments: [("abre o app do meu banco", "Meu Banco"), ("abre o app do meu calendário", "Calendário")])
+    func whatIsSomebodysOpensByItsWholeName(_ text: String, _ app: String) {
+        #expect(decide(text, with: installed([app])).actions == [.openApplication(name: app)])
     }
 }
