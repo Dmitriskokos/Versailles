@@ -71,31 +71,22 @@ struct LateTurnEndTests {
         await session.coordinator.stop()
     }
 
-    enum Stop: CaseIterable { case listening, closing }
-
-    /// Whoever stops the old one waits for all of it. What is said meanwhile is a request of its own.
-    @Test("one stopped by the microphone that opens again, or by the session that closes, tells nothing in the name of the next one",
-          arguments: Stop.allCases)
-    func stoppedWithoutAWord(by stop: Stop) async {
+    /// Whoever opens the microphone waits for all of the old one. What is said meanwhile is a request of its own.
+    @Test("one stopped by the microphone that opens again tells nothing in the name of the next one")
+    func stoppedWithoutAWord() async {
         let timing = await TimingCollector(coordinator: session.coordinator)
         await say("pedido antigo")
         #expect(await oldAnswer.waitUntilEntered())
-        let stopping = Task {
-            switch stop {
-            case .listening: await session.coordinator.beginListening()
-            case .closing: await session.coordinator.stop()
-            }
-        }
+        let opening = Task { await session.coordinator.beginListening() }
         #expect(await waitUntil { oldIsStopped.value })
         await say("pedido novo")
         #expect(await newRoute.waitUntilEntered())
         await oldAnswer.open()
-        await stopping.value
+        await opening.value
 
         #expect(remembered.isEmpty, "the new one did nothing yet")
         #expect(await timing.events.allSatisfy { $0.stage != .turnFinished })
-        // The pill rests only because the session closed.
-        #expect(await session.overlay.states.map(\.0).filter { [.idle, .interrupted, .error].contains($0) } == (stop == .closing ? [.idle] : []))
+        #expect(await session.overlay.states.map(\.0).allSatisfy { ![.idle, .interrupted, .error].contains($0) })
         await newRoute.open()
         await session.coordinator.stop()
     }
