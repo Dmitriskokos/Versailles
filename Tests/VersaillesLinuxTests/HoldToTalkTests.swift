@@ -80,7 +80,10 @@ final class SpokenMicrophone: @unchecked Sendable {
 
     /// Of 10 ms each, the first one from `began` on.
     func hear(_ pieces: [Int16], from began: UInt64) {
-        guard let listener = lock.withLock({ listener }) else { return }
+        // As on the capture thread, stop must wait for the last callback to return.
+        lock.lock()
+        defer { lock.unlock() }
+        guard let listener else { return }
         for (index, value) in pieces.enumerated() {
             let samples = [Int16](repeating: value, count: 160)
             listener.chunk(samples, samples.count, Float(value) / 32_768, 16_000, 1, began + UInt64(index + 1) * 10_000_000, listener.context)
@@ -157,6 +160,11 @@ actor CountingHands: StepExecutor {
         /// The session says it before its microphone is open.
         func listens() async throws {
             try await eventually("it listens") { await assembly.currentSession()?.state == .listening && microphone.isOpen }
+        }
+        /// To the second press: the microphone of the first one may still be closing, and what is said to that one is nobody's.
+        func listensAgain() async throws {
+            try await eventually("the new press takes the microphone") { assembly.voiceSession.presses == 2 && !assembly.voiceSession.isOpening }
+            try await listens()
         }
         var hasListened: Bool { overlay.recordedStates().contains { $0.state == .listening } }
         /// Presses the shortcut, or the button of the bar, and `meanwhile` is what the person does before `slow` is ready.
@@ -258,8 +266,7 @@ actor CountingHands: StepExecutor {
             app.keys(.released, at: 100)
             app.keys(.pressed, at: 500)
         }
-        try await eventually("a second hold starts") { app.assembly.voiceSession.presses == 2 }
-        try await app.listens()
+        try await app.listensAgain()
         app.say([Int16](repeating: 12_000, count: 200))
         app.keys(.released, at: 2_000)
         try await app.acts()
@@ -367,7 +374,7 @@ actor CountingHands: StepExecutor {
                 act()
             }
         }
-        try await app.listens()
+        try await app.listensAgain()
         app.say([Int16](repeating: 12_000, count: 250))
         app.keys(.released, at: 3_000)
         try await app.acts()
