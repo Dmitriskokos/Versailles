@@ -575,6 +575,8 @@ public actor SessionCoordinator {
     private var turnOpenedApplication: AppRef?
     /// Where this turn's last Cmd+C was: what a Cmd+V would paste came from there.
     private var turnCopiedIn: AppRef?
+    /// How many times the clipboard had changed when the last step went out, after every question about it.
+    private var clipboardBeforeStep: Int?
     /// The screen the turn's last local step acted on: nobody waits for the one after it, and the place is still that one. Nil after a
     /// step that goes somewhere else.
     private var turnActedOn: ObservationUpdate?
@@ -621,6 +623,8 @@ public actor SessionCoordinator {
     private var lastStepChangedScreen = true
     /// Where its text was read back, when it wrote one (`SeenDone`).
     private var lastStepWrittenField: ScreenElement?
+    /// The application the last step opened, whoever chose it; a pause after it changes nothing.
+    private var lastStepOpened: AppRef?
     /// The last journal entry when the current turn began; nil when the journal was empty. What the planner is
     /// shown as done is only what came after it (`currentTurnHistory`).
     private var turnJournalBaseline: UUID?
@@ -628,6 +632,15 @@ public actor SessionCoordinator {
     private var turnStepsDoneWhileSpeaking: [Action] = []
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
+
+    /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
+    public struct TurnDone: Sendable {
+        fileprivate var steps: [Action], baseline: UUID?
+        public var hasOpened: Bool { steps.contains { if case .openApplication = $0 { true } else { false } } }
+    }
+    public var lastTurnDid: TurnDone { TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline) }
+    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline) = (turn.steps, turn.baseline) }
+
     /// M8: the kind of new item the turn's request asks for, when it asks for one (`NewItemRequest.requestedKind`).
     private var turnRequestedNewItem: NewItemKind?
     /// M8: a step of this turn sent Cmd+N (the request's own or the planner's) and it went through.
@@ -3930,6 +3943,12 @@ public actor SessionCoordinator {
             return await actOnItem(request, opening: step, turnDeadline: turnDeadline, executedSteps: &executedSteps,
                                    mayRedecide: mayRedecide, generation: generation)
         }
+        // "Copia isso", "cola aqui" right after an answer or a text of the assistant's: that may be what is meant.
+        let isOfTheClipboard = steps.count == 1 && CalledOnScreen.isOfTheClipboard(steps[0]), takesTheSelection = isOfTheClipboard && EndCheck.copies(steps[0].action)
+        if isOfTheClipboard, turnEarlier.last.map({ $0.isAboutAnAnswer || $0.text != nil }) == true {
+            await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+            return nil
+        }
         // A player that was stopped when the request came, and is to play from the point it is taken to.
         let playsFromThere = steps.count == 1 && steps[0].origin == .fastPath && FastPathEngine().whenStopped(transcript) == .playsFromThere
             && ScreenIntentResolver.playButton(on: currentObservation?.snapshot) != nil
@@ -4037,6 +4056,13 @@ public actor SessionCoordinator {
         if let playerToStop, await !stops(
             playerToStop, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
+        if takesTheSelection, let clipboardBeforeStep, await !wasCopied(since: clipboardBeforeStep) {
+            guard canContinueGeneration(generation) else { return nil }
+            turnCopiedIn = nil
+            await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
+                                   note: CalledOnScreen.nothingTaken(by: steps[0].action, on: system))
+            return nil
+        }
         if playsFromThere, await !playFromThere(turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
         if let spokenReply, !spokenReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -5174,6 +5200,8 @@ public actor SessionCoordinator {
             var modelStepsRunThisAnswer = 0
             // What of this answer already ran, and the fields it typed into since a step that can move things.
             var ranThisAnswer: [Action] = []
+            // This answer went on, by name, on a screen the model has not seen (`StepByName`).
+            var goesByName = false
             var writtenFields: [ScreenElement] = []
             // M8: the unreadable lines of this answer, and what came after the first one (held, not run).
             var unreadableLines: [PlannerLineError] = []
@@ -5209,7 +5237,7 @@ public actor SessionCoordinator {
                             // Talk, and not an answer that could not be read.
                             unreadableLines.removeAll()
                             break reading
-                        case .action, .answering, .control:
+                        case .action, .named, .answering, .control:
                             switch await take(wordsInDoubt: transcript, on: routedScreen, isUnaddressed: &isUnaddressed, generation: generation) {
                             case .goesOn: break
                             case .turnOver: return
@@ -5225,6 +5253,9 @@ public actor SessionCoordinator {
                         replyFromModel = true
                         replyVerbs.append(LoopDiagnostics.verb(of: step.action))
                         replyCharacters += ((try? step.action.line(on: system))?.count ?? 0) + 1
+                    case let .named(step):
+                        replyFromModel = true
+                        replyVerbs.append("named-" + step.verb)
                     case .control(.done):
                         replyFromModel = true
                         replyVerbs.append("done")
@@ -5288,6 +5319,8 @@ public actor SessionCoordinator {
                         continue
                     }
                     if !unreadableLines.isEmpty {
+                        // Kept for later, nobody would know that it was written for a screen the model had not seen.
+                        if goesByName { break reading }
                         switch plannedStep {
                         case .action:
                             heldAfterUnreadable.append(plannedStep)
@@ -5295,11 +5328,24 @@ public actor SessionCoordinator {
                         case .control(.done):
                             heldAfterUnreadable.append(plannedStep)
                             break reading
+                        case .named:
+                            // The screen it is for comes from steps that did not run.
+                            break reading
                         case .control, .lineError, .answering:
                             // `ask`, `answer` and `cannot` end the turn with words of their own, as before.
                             heldAfterUnreadable.removeAll()
                             unreadableLines.removeAll()
                         }
+                    }
+
+                    // Written before the screen was there, `done` stands only when the loop sees it is so: else it is as if it was not written.
+                    if goesByName, case .control(.done) = plannedStep,
+                       !isSeenDone(parts, worked, before: screenBeforeLastActed),
+                       // To send, buy or delete never runs unseen: asked for, it is still to be done.
+                       !ConfirmationCategoryPolicy.requestedCategories(in: currentRequestText ?? transcript.text).isEmpty
+                           || !isScreenExpected(after: worked.last, leaving: screenBeforeLastActed) || doubt(.done, ends, worked: worked) != nil {
+                        diagnose("planner round=\(iteration) done written ahead of the screen and not seen; one new round")
+                        break reading
                     }
 
                     // An end the screen does not bear out never reaches the person: one new round. `done` waits for the
@@ -5362,7 +5408,26 @@ public actor SessionCoordinator {
                         break
 
                     case let .action(step):
-                        stepToTake = step
+                        // After a step by name, a number is one of the screen from before, and a key goes to whatever has the focus now.
+                        var isPause = false
+                        if case .wait = step.action { isPause = true }
+                        stepToTake = goesByName && !isPause && (PlannerRoundPolicy.pointsAtEarlierScreen(step.action)
+                            || !isScreenExpected(after: worked.last, leaving: screenBeforeLastActed)) ? nil : step
+
+                    case let .named(named):
+                        goesByName = true
+                        stepToTake = stepFound(for: named, after: worked.last, leaving: screenBeforeLastActed)
+                    }
+                    if goesByName, !sawTerminal {
+                        var refusal: String? = stepToTake == nil ? "notThere" : nil
+                        if let stepToTake, await !runsUnseen(stepToTake) { refusal = "risk" }
+                        guard activeTurnGeneration == generation else { return }
+                        if let refusal {
+                            diagnose("planner round=\(iteration) cut: step by name reason=\(refusal); one new round")
+                            pendingPlannerNote = PlannerRoundPolicy.joinedNotes(pendingPlannerNote, PlannerRoundPolicy.cutAnswerNote(ran: ranThisAnswer))
+                            shouldReplan = true
+                            break reading
+                        }
                     }
 
                     let take: (ActionStep, inout Int) async -> PlannedStepEnd = { [self] planned, executedSteps in
@@ -5866,9 +5931,7 @@ public actor SessionCoordinator {
 
             // The model wrote no `done`, and none is needed: it ends as if it had.
             if !sawTerminal, !shouldReplan, unreadableLines.isEmpty, actedThisAnswer, untoldRefusal == nil, unrecoveredFailure == nil,
-               pendingPlannerNote == nil, parts?.isDone(.init(
-                   local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
-                   before: screenBeforeLastActed, now: currentObservation?.snapshot)) == true, doubt(.done, ends, worked: worked) == nil {
+               pendingPlannerNote == nil, isSeenDone(parts, worked, before: screenBeforeLastActed), doubt(.done, ends, worked: worked) == nil {
                 diagnose("planner round=\(iteration) every part of the request was seen done; turn finished")
                 sawTerminal = true
             }
@@ -5898,6 +5961,9 @@ public actor SessionCoordinator {
                         + "kept=[\(keptVerbs.joined(separator: ","))]; one new round"
                 )
             }
+
+            // An answer that went on by name may have written the text already: the model says what is left, seeing the screen.
+            if goesByName, !sawTerminal { shouldReplan = true }
 
             // "Abre as Notas e escreve um poema": in a new note, and never in the one it opened on.
             if !sawTerminal, !shouldReplan, iteration == 0, streamExecutableActions > 0, pendingFailureReplanReason == nil,
@@ -6356,6 +6422,31 @@ public actor SessionCoordinator {
               let selected = TabStrip.strips(in: now).flatMap(\.tabs).first(where: TabStrip.isSelected),
               TabStrip.score(selected, name: TabStrip.words(name)) == 0 else { return nil }
         return .nothingChanged
+    }
+
+    /// Whether every part of the request was seen done (`SeenDone`).
+    private func isSeenDone(_ parts: SeenDone?, _ worked: [RepeatedStepGuard.Worked], before: AccessibilitySnapshot?) -> Bool {
+        parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
+                            before: before, now: currentObservation?.snapshot)) == true
+    }
+
+    /// Whether the screen in front is the one an answer that went on by name was written for (`NamesAhead`).
+    private func isScreenExpected(after last: RepeatedStepGuard.Worked?, leaving before: AccessibilitySnapshot?) -> Bool {
+        guard !observationIsPartial, !observationIsGlance, !observationIsControls, let now = currentObservation?.snapshot else { return false }
+        return NamesAhead.mayLook(on: now, after: last, leaving: before, opened: lastStepOpened)
+    }
+
+    /// The step told by name, on the screen the one before it left; nil when that is not the screen it was written for.
+    private func stepFound(for named: StepByName, after last: RepeatedStepGuard.Worked?, leaving before: AccessibilitySnapshot?) -> ActionStep? {
+        guard observationIsAfterTyping == nil, isScreenExpected(after: last, leaving: before), let now = currentObservation, let generation = now.generation else { return nil }
+        return named.step(on: now.snapshot, generation: generation, system: system)
+    }
+
+    /// Whether the gate lets `step` act before the model has seen the screen in front. It is judged once more when it runs, as any other.
+    private func runsUnseen(_ step: ActionStep) async -> Bool {
+        let screen = currentObservation?.snapshot, target = step.provenance?.referencedElementIDs.first
+        let element = screen?.elements.first { $0.id == target }.map { ListItemName.named($0, in: screen) }
+        return await dependencies.gate.runsUnseen(step, context: makeGateContext(for: step, resolvedElement: element, screenTextInPrompt: true))
     }
 
     /// The tab a request asks for by name, as the grammar reads it on the screen in hand.
@@ -7381,6 +7472,7 @@ public actor SessionCoordinator {
         marked.deletedItem = deleted?.proof
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
+        clipboardBeforeStep = dependencies.clipboardChanges?()
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
@@ -7419,6 +7511,7 @@ public actor SessionCoordinator {
         turnScenes[step.id] = scene(of: step.action, element: resolvedElement, on: observationBefore)
         lastStepChangedScreen = true
         lastStepWrittenField = executionResult.writtenField
+        if case .wait = step.action {} else { lastStepOpened = executionResult.openedApplication }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
         if executionResult.outcome == .success {
@@ -7729,7 +7822,7 @@ public actor SessionCoordinator {
     /// so does an open conversation, whose microphone this would close; a continuous scroll opens its own.
     private func listenForStop(during transcript: Transcript, generation: UInt64) {
         guard transcript.origin == .wakePhrase || transcript.origin == .openMicrophone, voiceMonitorTask == nil,
-              transcript.conversation == nil, !ScreenIntent.isContinuousScroll(transcript.text),
+              transcript.conversation == nil, !transcript.isStillBeingSaid, !ScreenIntent.isContinuousScroll(transcript.text),
               canContinueGeneration(generation) else { return }
         listen(during: .request, of: transcript, generation: generation)
     }
@@ -10738,7 +10831,8 @@ public actor SessionCoordinator {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, activeTurnGeneration == generation else { return }
         await dependencies.eventBus.publish(.assistantSpeech(trimmed))
-        guard configuration.speakReplies && !configuration.silentMode else { return }
+        // Nor over the person, whose microphone would hear it.
+        guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
         try? await dependencies.voice.speak(trimmed, voice: nil, locale: configuration.defaultLocale)

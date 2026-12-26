@@ -51,6 +51,36 @@ private final class SlowTextToSpeech: TextToSpeechProvider, @unchecked Sendable 
     }
 }
 
+/// Speakers that only a stop makes silent, and that may take their time to stop.
+private final class StubbornOutput: AudioOutput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var replies: [CheckedContinuation<Void, Never>] = []
+    private var stops: [CheckedContinuation<Void, Never>] = []
+    private var holds = false
+    private var count = 0
+    private var tellPlayed: (@Sendable () -> Void)?
+
+    var isPlaying: Bool { get async { lock.withLock { !replies.isEmpty } } }
+    var isStopping: Bool { lock.withLock { !stops.isEmpty } }
+    var played: Int { lock.withLock { count } }
+
+    func play(_ chunks: AsyncThrowingStream<AudioChunk, Error>) async throws {
+        await withCheckedContinuation { reply in lock.withLock { replies.append(reply); count += 1; return tellPlayed }?() }
+    }
+
+    func stop() async {
+        let sounding = lock.withLock { defer { replies = [] }; return replies }
+        await withCheckedContinuation { done in
+            if lock.withLock({ if holds { stops.append(done) }; return !holds }) { done.resume() }
+        }
+        sounding.forEach { $0.resume() }
+    }
+
+    func whenPlayed(_ tell: @escaping @Sendable () -> Void) { lock.withLock { tellPlayed = tell } }
+    func holdStops() { lock.withLock { holds = true } }
+    func letStopsGo() { lock.withLock { holds = false; defer { stops = [] }; return stops }.forEach { $0.resume() } }
+}
+
 /// A controllable audio input fake that lets tests push chunks explicitly at
 /// exact moments (e.g. only after playback has started), avoiding scheduler races.
 private final class ControlledAudioInput: AudioInput, @unchecked Sendable {
@@ -740,11 +770,53 @@ struct VoicePipelineTests {
         #expect(playing)
         speakTask.cancel()
         _ = await speakTask.value
-        let stopped = await pollingUntil {
-            let speaking = await pipeline.isSpeakingNow
-            return output.stopCount() >= 1 && !speaking
+        // Silence is what matters, not who brought it: a playback that the cancellation ended leaves nothing to stop.
+        #expect(await !output.isPlaying)
+        #expect(await !pipeline.isSpeakingNow)
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aPlaybackThatMindsNoCancellationIsStopped() async throws {
+        let output = StubbornOutput()
+        let pipeline = VoicePipeline(dependencies: .init(
+            audioInput: FakeAudioInput(chunks: []), speechToText: FakeSpeechToText(script: []), textToSpeech: SlowTextToSpeech(), audioOutput: output))
+        let reply = Task { try? await pipeline.speak("frase longa", locale: "pt-BR") }
+        #expect(await pollingUntil { await output.isPlaying })
+        reply.cancel()
+        _ = await reply.value
+        #expect(await !output.isPlaying)
+        #expect(await !pipeline.isSpeakingNow)
+    }
+
+    /// The speakers take a moment to go silent, and the next reply waits for it. What comes in that moment is about that reply.
+    @Test(.timeLimit(.minutes(5)), arguments: ["a stop", "a newer reply", "a newer reply already over"])
+    func aReplyThatWaitsForTheOneBeforeGivesWay(to what: String) async throws {
+        let output = StubbornOutput()
+        let pipeline = VoicePipeline(dependencies: .init(
+            audioInput: FakeAudioInput(chunks: []), speechToText: FakeSpeechToText(script: []), textToSpeech: SlowTextToSpeech(), audioOutput: output))
+        let first = Task { try? await pipeline.speak("primeira", locale: "pt-BR") }
+        #expect(await pollingUntil { await output.isPlaying })
+        output.holdStops()
+        let (over, end) = AsyncStream.makeStream(of: Void.self)
+        let second = Task {
+            try? await pipeline.speak("segunda", locale: "pt-BR")
+            end.finish()
         }
-        #expect(stopped)
+        #expect(await pollingUntil { output.isStopping })
+        let third = what == "a stop" ? nil : Task { try? await pipeline.speak("terceira", locale: "pt-BR") }
+        if third == nil { await pipeline.stopSpeaking() } else { #expect(await pollingUntil { output.played == 2 }) }
+        if what == "a newer reply already over" {
+            third?.cancel()
+            #expect(await pollingUntil { await !pipeline.isSpeakingNow })
+        }
+        let played = output.played
+        output.whenPlayed { end.finish() }
+        output.letStopsGo()
+        for await _ in over {}
+        #expect(output.played == played, "the second reply sounded after it")
+        await pipeline.stopSpeaking()
+        _ = await (first.value, second.value, third?.value)
+        #expect(await !output.isPlaying)
     }
 
     @Test(.timeLimit(.minutes(5)))

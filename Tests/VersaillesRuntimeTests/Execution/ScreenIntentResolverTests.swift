@@ -36,6 +36,24 @@ struct ScreenIntentResolverTests {
         ScreenIntentResolver.fullScreenKey(on: system)
     }
 
+    // MARK: - The song before
+
+    private static func said(_ text: String) -> Transcript {
+        let now = Date(timeIntervalSince1970: 0)
+        return Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+    }
+
+    @Test("\"Volta a música\" is the one before while something plays, and goes on with it when nothing does")
+    func theMusicBack() {
+        func asked(_ text: String, _ snapshot: AccessibilitySnapshot?, _ playing: Bool?) -> ScreenIntent {
+            ScreenIntentResolver.asked(.media(.previous), by: Self.said(text), on: snapshot, audioPlaying: playing)
+        }
+        let stopped = Self.snapshot([Self.button("play", "Reproduzir")]), plays = Self.snapshot([Self.button("pause", "Pausar")])
+        #expect(asked("volta a música", nil, true) == .media(.previous) && asked("volta a música", plays, nil) == .media(.previous))
+        #expect(asked("volta a música", nil, false) == .media(.play) && asked("Volte a música, por favor", stopped, nil) == .media(.play))
+        for text in ["volta uma música", "música anterior", "go back a song"] { #expect(asked(text, stopped, false) == .media(.previous), "\(text)") }
+    }
+
     // MARK: - Player buttons, pt-BR and en
 
     @Test func fullScreenPressesThePlayersButtonInPortuguese() {

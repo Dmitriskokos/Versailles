@@ -79,6 +79,8 @@ public final class WakeController {
         /// either, a call is what is written.
         public var actsAtOnce: (@Sendable (String) -> Bool)?
         public var nameSound: (any NameSoundScoring)?
+        /// What may run before the silence that ends a sentence. Nil: nothing does.
+        public var requestAtAPause: (@Sendable () -> RequestAtAPause?)?
         public var clock: any WakeClock
         /// The wake microphone waits at most this for the request's.
         public var handoverLimit: Duration
@@ -128,6 +130,7 @@ public final class WakeController {
             isOrder: (@Sendable (String) -> Bool)? = nil,
             actsAtOnce: (@Sendable (String) -> Bool)? = nil,
             nameSound: (any NameSoundScoring)? = nil,
+            requestAtAPause: (@Sendable () -> RequestAtAPause?)? = nil,
             clock: any WakeClock = ContinuousWakeClock(),
             handoverLimit: Duration = .seconds(3),
             afterSpeech: Duration = .milliseconds(400),
@@ -159,6 +162,7 @@ public final class WakeController {
             self.isOrder = isOrder
             self.actsAtOnce = actsAtOnce
             self.nameSound = nameSound
+            self.requestAtAPause = requestAtAPause
             self.clock = clock
             self.handoverLimit = handoverLimit
             self.afterSpeech = afterSpeech
@@ -235,6 +239,24 @@ public final class WakeController {
     /// Tells a report of the current listener from one of a listener already released.
     private var listenerID = 0
     public private(set) var requestRunning = false
+    /// Whether the last request opened an app, for what is said right after "abre o Notas" ran.
+    public var lastRequestOpened = true
+    /// Whether the person stopped the last request, told before ``requestEnded(madeRequest:)``: nothing more of its sentence is done.
+    public var lastRequestWasStopped = false
+    /// The orders of a sentence still being said, while the listening goes on.
+    private struct WhileSaid {
+        var ran: [String] = []
+        var running: (order: String, hasBegun: Bool)?
+        /// Of the window it was said in, if any: closed, the sentence ends there.
+        var source: WakeActivationSource
+        /// One was refused, failed, or came while another ran: it and what follows wait for the end of the sentence.
+        var waits = false
+        /// The person stopped one, or closed it: nothing more of the sentence is done.
+        var wasStopped = false
+    }
+    private var whileSaid: WhileSaid?
+    /// Waits for the order that runs, at the end of the sentence.
+    private var orderOver: CheckedContinuation<Void, Never>?
     /// The typing field is open. Nothing runs meanwhile, and the name calls.
     private var isTyped = false
     /// Counts the requests started, to tell one that began while a call was being judged.
@@ -408,6 +430,11 @@ public final class WakeController {
     private func makeListener(locale: String) -> WakeListener {
         listenerID += 1
         let id = listenerID
+        var mayRunAtAPause: (@Sendable (String) -> Bool)?, mayRunAlready: (@Sendable (String, [String]) -> String?)?
+        if let rules = environment.requestAtAPause {
+            mayRunAtAPause = { rules()?.mayRun($0) == true }
+            mayRunAlready = { rules()?.mayRunAlready(in: $0, after: $1) }
+        }
         return WakeListener(
             settings: settings, audio: environment.makeAudio(), recognizer: environment.makeRecognizer(),
             handler: Handler(controller: self), locale: locale, clock: environment.clock,
@@ -421,6 +448,7 @@ public final class WakeController {
             },
             knownVoiceLevel: environment.knownVoiceLevel,
             nameSound: environment.nameSound, actsAtOnce: environment.actsAtOnce,
+            mayRunAtAPause: mayRunAtAPause, mayRunAlready: mayRunAlready,
             onReport: { [weak self] report in
                 switch report {
                 case .left(let state, let reason, let time, let levels):
@@ -544,6 +572,7 @@ public final class WakeController {
         guard let listener else { return }
         self.listener = nil
         listenerID += 1
+        forgetWhatIsBeingSaid()
         handovers.release()
         await listener.shutdown()
         environment.tail?.keep(false)
@@ -601,7 +630,14 @@ public final class WakeController {
     // MARK: - Requests
 
     /// A request is starting, however it was asked for. Called on the shortcut's way: it only hands a command over.
-    public func requestStarted(opensMicrophone: Bool) {
+    /// `isStillBeingSaid`: it is the order ``open`` was given of a sentence that goes on, and so does the listening.
+    public func requestStarted(opensMicrophone: Bool, isStillBeingSaid: Bool = false) {
+        if isStillBeingSaid, whileSaid?.running != nil {
+            whileSaid?.running?.hasBegun = true
+            (requestRunning, showsCall) = (true, false)
+            return
+        }
+        forgetWhatIsBeingSaid()
         let wasTyped = isTyped
         (requestRunning, isTyped) = (true, false)
         requestsStarted += 1
@@ -644,6 +680,7 @@ public final class WakeController {
     /// The words in doubt are a request after all, and it runs already. As after any call that said what it wants, the listening
     /// gives way to the microphone of "pare", and what was heard since those words is still somebody's.
     public func wordsInDoubtTaken() {
+        forgetWhatIsBeingSaid()
         requestRunning = true
         requestsStarted += 1
         ending?.cancel()
@@ -682,6 +719,7 @@ public final class WakeController {
 
     /// The call that ``open`` took over the typing field opens nothing after all: something was written there meanwhile.
     public func callGivenUp() {
+        if whileSaid?.running != nil { return orderEnded(madeRequest: false) }
         guard requestRunning else { return }
         environment.tail?.begin()
         finishRequest(madeRequest: false)
@@ -690,6 +728,7 @@ public final class WakeController {
     /// The request is over. The listening comes back once the assistant's voice ended; the open window starts only
     /// when there was a request (`madeRequest`), not when the panel just opened and closed.
     public func requestEnded(madeRequest: Bool) {
+        if whileSaid?.running != nil { return orderEnded(madeRequest: madeRequest) }
         let wasTyped = isTyped
         isTyped = false
         // The typing field closed for a call by name, or while one was being heard: that one goes on, and has its own end.
@@ -746,6 +785,8 @@ public final class WakeController {
 
     /// The person clicked the open-microphone indicator.
     public func endWindow() {
+        // One said with the name goes on.
+        if whileSaid?.source == .followUp { forgetWhatIsBeingSaid() }
         guard let listener else { return }
         enqueue { await listener.endFollowUp() }
     }
@@ -767,6 +808,62 @@ public final class WakeController {
 
     func callingLevel(_ level: Float) {
         if showsCall { callLevel(level) }
+    }
+
+    /// An order that is over in a sentence still being said. One that comes while another runs waits for the end of the sentence:
+    /// kept for later, it would start after a "não" said meanwhile.
+    func runWhileSaid(_ order: WakeActivation) {
+        // First: with nobody here the listening goes, and what was known of the sentence with it.
+        guard presence.confirmPresent() else { return }
+        var order = order, said = whileSaid ?? WhileSaid(source: order.source)
+        let hasNoName = order.origin != .wakePhrase
+        guard let words = order.request, !said.waits, said.running == nil, !requestRunning, !isTyped, settings.isActive, !isOfTheTest(order),
+              !hasNoName || isForTheAssistant(words, false) else {
+            said.waits = true
+            whileSaid = said
+            return
+        }
+        // Said in silence, or it would not be here: a request as at the end of the sentence.
+        order.isJudgedRequest = hasNoName
+        said.running = (words, false)
+        whileSaid = said
+        ShortcutTrace.log("an order runs while the sentence goes on", category: "wake")
+        guard !open(order) else { return }
+        whileSaid?.running = nil
+        whileSaid?.waits = true
+    }
+
+    private func orderEnded(madeRequest: Bool) {
+        guard let running = whileSaid?.running else { return }
+        whileSaid?.running = nil
+        requestRunning = false
+        if running.hasBegun, !madeRequest || lastRequestWasStopped {
+            whileSaid?.waits = true
+            whileSaid?.wasStopped = true
+        // What was asked of an app that did not come must not land in another.
+        } else if running.hasBegun, lastRequestOpened || environment.requestAtAPause?()?.opensAnApp(running.order) != true {
+            whileSaid?.ran.append(running.order)
+        } else {
+            whileSaid?.waits = true
+        }
+        orderOver?.resume()
+        orderOver = nil
+    }
+
+    /// What ran of a sentence that is over now, once it did. Nil: the person stopped it, or nobody knows any more.
+    private func ranWhileSaid() async -> [String]? {
+        // Nothing more of it starts by itself.
+        whileSaid?.waits = true
+        if whileSaid?.running != nil { await withCheckedContinuation { orderOver = $0 } }
+        defer { whileSaid = nil }
+        return whileSaid?.wasStopped == false ? whileSaid?.ran : nil
+    }
+
+    /// Somebody asked for something else, or the listening is gone: the sentence has no end to wait for.
+    private func forgetWhatIsBeingSaid() {
+        whileSaid = nil
+        orderOver?.resume()
+        orderOver = nil
     }
 
     /// What the listener hears, for the pill of the window and for the test.
@@ -893,6 +990,7 @@ public final class WakeController {
         // goes back to waiting.
         guard settings.isActive else {
             ShortcutTrace.log("call refused: turned off", category: "wake")
+            forgetWhatIsBeingSaid()
             if let listener, !requestRunning {
                 enqueue { [handovers] in
                     await listener.requestDismissed()
@@ -905,9 +1003,37 @@ public final class WakeController {
         if isOfTheTest(activation) {
             if status.isTesting, activation.phrase == nil, !activation.isByTheSound, let request = activation.request { status.hearing = .setAside(request, .nameNotRecognized) }
             ShortcutTrace.log("called in the test byName=\(activation.phrase != nil)", category: "wake")
+            forgetWhatIsBeingSaid()
             requestRunning = true
             finishRequest(madeRequest: false)
             return false
+        }
+        if activation.hadOrdersWhileSaid {
+            let started = requestsStarted, ran = await ranWhileSaid()
+            guard started == requestsStarted, settings.isActive else { return false }
+            guard let ran else {
+                ShortcutTrace.log("the rest of a sentence that was stopped is left", category: "wake")
+                // Another request, with an end of its own, may be what stopped it.
+                guard !requestRunning else { return false }
+                requestRunning = true
+                finishRequest(madeRequest: false)
+                return false
+            }
+            activation.goesOnWith = ran.isEmpty ? nil : ran.joined(separator: ", ")
+        }
+        if let done = activation.goesOnWith, let said = activation.request {
+            guard case let .request(rest, continues)? = environment.requestAtAPause?()?.rest(of: done, in: said, opened: activation.hadOrdersWhileSaid || lastRequestOpened) else {
+                ShortcutTrace.log("the rest of the sentence asks for nothing more", category: "wake")
+                requestRunning = true
+                // At a pause, what ran opened its own window.
+                finishRequest(madeRequest: activation.hadOrdersWhileSaid)
+                return false
+            }
+            // Once this Mac plays something, the name said before it no longer tells who speaks now.
+            if activation.soundWhileSaid != false { (activation.source, activation.phrase) = (.followUp, nil) }
+            // The sound has what ran too.
+            if rest != said { (activation.wordTimes, activation.sound) = (nil, nil) }
+            (activation.request, activation.continuesLastAction) = (rest, continues)
         }
         let words = activation.request?.split(separator: " ").count ?? 0
         ShortcutTrace.log("called source=\(activation.source.rawValue) byName=\(activation.phrase != nil) words=\(words)",
@@ -1139,6 +1265,7 @@ public final class WakeController {
         func prepareVoiceMode(_ call: WakeActivation) async { controller?.calling(call) }
         func dismissPreparedVoiceMode() async { controller?.notCalling() }
         func hearAgain(_ mention: WakeActivation) async { controller?.mentioned(mention) }
+        func runWhileSaid(_ order: WakeActivation) async { controller?.runWhileSaid(order) }
         nonisolated func voiceLevelChanged(_ level: Float) {
             Task { @MainActor in controller?.callingLevel(level) }
         }

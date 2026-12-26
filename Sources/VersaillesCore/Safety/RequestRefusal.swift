@@ -70,6 +70,8 @@ public enum RequestRefusal {
         "forget", "cancel", "hold", "wait", "nevermind", "stop", "enough", "abort", "scratch", "skip", "drop", "leave", "kidding",
         "joking",
     ]
+    /// Any of them, in a sentence that goes on: who says one may not want what came before. "Para" is there in "rola para baixo".
+    static let holding = refusing.union(dropping).subtracting(["para"])
     private static let insistedOn: Set<String> = [
         "esquece", "esqueca", "esquecer", "cancela", "cancele", "cancelar", "desiste", "para", "pare", "parar",
         "forget", "cancel", "stop", "abort", "skip", "drop", "wait",

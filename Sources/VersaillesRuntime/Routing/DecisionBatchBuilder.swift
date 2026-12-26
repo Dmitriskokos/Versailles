@@ -177,7 +177,8 @@ public struct DecisionBatchBuilder: Sendable {
 
     /// Steps for a request the screen settles alone, with no decision call: a clear ordinal ("clica no primeiro
     /// resultado": the Nth title of the page's main list) or a search with no site named ("pesquisa X": the
-    /// page's single, empty search field, then Return). Nil leaves the request to the decision and the planner.
+    /// page's single, empty search field, then Return), or an order of whoever called (`CalledOnScreen`). Nil leaves the request
+    /// to the decision and the planner.
     ///
     /// The router asks this before the grouped decision. The safety gate judges every step: an ordinal click
     /// carries the planner's origin (its target was picked by place on the page, not named by the person), a
@@ -188,7 +189,11 @@ public struct DecisionBatchBuilder: Sendable {
         snapshotGeneration: UInt64?
     ) -> [ActionStep]? {
         guard let local = LocalScreenTargets.resolve(transcript.text, on: snapshot), !local.actions.isEmpty else {
-            return nil
+            guard let snapshot, let asked = CalledOnScreen.step(for: transcript, on: snapshot) else { return nil }
+            return [ActionStep(
+                id: UUID(), action: asked.action, rationale: asked.rationale, origin: .planner,
+                provenance: TurnRouterEngine.provenance(for: asked.action, snapshot: snapshot, snapshotGeneration: snapshotGeneration)
+            )]
         }
         return local.actions.map { action in
             ActionStep(

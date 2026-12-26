@@ -61,6 +61,8 @@ const GUID kWavSubformatFloat = {
     0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}
 };
 
+void releaseTestGate(const void* owner);
+
 struct CancelState {
     std::atomic<bool> cancelled{false};
     HANDLE event = nullptr;
@@ -77,7 +79,7 @@ struct CancelState {
         if (event) SetEvent(event);
         // A test callback may be holding the operation after the waiter left.
         // Cancellation must release that callback too, not only the wait event.
-        versailles_win_tts_test_release();
+        releaseTestGate(this);
         IAsyncInfo* toCancel = nullptr;
         {
             std::lock_guard<std::mutex> lock(mutex);
@@ -231,20 +233,30 @@ std::string cleanTabField(std::string s) {
 
 std::atomic<ULONG> liveAsyncEvents{0};
 std::atomic<int> testHoldPhase{0};
+// The cancel handle of the only synthesis that is held.
+const void* testHoldOwner = nullptr;
 HANDLE testEnteredEvent = nullptr;
 HANDLE testReleaseEvent = nullptr;
 std::mutex testGateMutex;
 
-void waitAtTestGate(int phase) {
+void waitAtTestGate(int phase, const void* owner) {
     HANDLE entered = nullptr, release = nullptr;
     {
         std::lock_guard<std::mutex> lock(testGateMutex);
-        if (testHoldPhase.load(std::memory_order_acquire) != phase) return;
+        if (testHoldPhase.load(std::memory_order_acquire) != phase || testHoldOwner != owner) return;
         entered = testEnteredEvent;
         release = testReleaseEvent;
     }
     if (entered) SetEvent(entered);
     if (release) WaitForSingleObject(release, 15000);
+}
+
+// Another synthesis that is cancelled meanwhile leaves the gate as it is.
+void releaseTestGate(const void* owner) {
+    std::lock_guard<std::mutex> lock(testGateMutex);
+    if (!owner || testHoldOwner != owner) return;
+    testHoldPhase.store(0, std::memory_order_release);
+    if (testReleaseEvent) SetEvent(testReleaseEvent);
 }
 
 class AsyncEvent {
@@ -284,9 +296,11 @@ class CompletionHandler final : public Handler {
     AsyncEvent* doneEvent;
     const GUID handlerIid;
     const int testPhase;
+    const void* const testOwner;
 
 public:
-    CompletionHandler(AsyncEvent* done, const GUID& iid, int phase) : doneEvent(done), handlerIid(iid), testPhase(phase) {
+    CompletionHandler(AsyncEvent* done, const GUID& iid, int phase, const void* owner)
+        : doneEvent(done), handlerIid(iid), testPhase(phase), testOwner(owner) {
         doneEvent->addRef();
     }
 
@@ -315,7 +329,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Invoke(Op* /*asyncInfo*/, AsyncStatus /*status*/) override {
-        waitAtTestGate(testPhase);
+        waitAtTestGate(testPhase, testOwner);
         doneEvent->signal();
         return S_OK;
     }
@@ -349,7 +363,7 @@ int waitForAsync(Op* op, CancelState* cancel, int testPhase) {
         return VERSAILLES_WIN_TTS_ERROR;
     }
 
-    auto* handler = new (std::nothrow) CompletionHandler<Op, Handler>(doneEvent, __uuidof(Handler), testPhase);
+    auto* handler = new (std::nothrow) CompletionHandler<Op, Handler>(doneEvent, __uuidof(Handler), testPhase, cancel);
     if (!handler) {
         doneEvent->release();
         if (cancel) cancel->detach(info.get());
@@ -647,19 +661,26 @@ uint32_t versailles_win_tts_live_async_events(void) {
     return static_cast<uint32_t>(liveAsyncEvents.load(std::memory_order_acquire));
 }
 
-int versailles_win_tts_test_hold(int phase, uint32_t timeout_ms) {
-    if (phase != 1 && phase != 2) return 0;
+int versailles_win_tts_test_arm(int phase, const void* cancel_handle) {
+    if ((phase != 1 && phase != 2) || !cancel_handle) return 0;
+    std::lock_guard<std::mutex> lock(testGateMutex);
+    if (!testEnteredEvent) testEnteredEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!testReleaseEvent) testReleaseEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!testEnteredEvent || !testReleaseEvent) return 0;
+    ResetEvent(testEnteredEvent);
+    ResetEvent(testReleaseEvent);
+    testHoldOwner = cancel_handle;
+    testHoldPhase.store(phase, std::memory_order_release);
+    return 1;
+}
+
+int versailles_win_tts_test_held(uint32_t timeout_ms) {
     HANDLE entered = nullptr;
     {
         std::lock_guard<std::mutex> lock(testGateMutex);
-        if (!testEnteredEvent) testEnteredEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!testReleaseEvent) testReleaseEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!testEnteredEvent || !testReleaseEvent) return 0;
-        ResetEvent(testEnteredEvent);
-        ResetEvent(testReleaseEvent);
-        testHoldPhase.store(phase, std::memory_order_release);
         entered = testEnteredEvent;
     }
+    if (!entered) return 0;
     // Never hold testGateMutex while waiting: the callback needs it to announce
     // that it entered the gate.
     const DWORD result = WaitForSingleObject(entered, timeout_ms);

@@ -172,6 +172,8 @@ public actor VoicePipeline {
     private var isSpeaking = false
     private var isMuted = false
     private var speechGeneration: UInt64 = 0
+    /// Each new reply asks for one too, of the reply before it.
+    private var stopsAsked: UInt64 = 0
     private var detector = VoiceEndpointingDetector()
     private var heldVoice = HeldVoiceLevel()
     private var words = WordsEndpoint(marksPauses: false)
@@ -455,8 +457,11 @@ public actor VoicePipeline {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        await stopSpeaking()
-        guard !isMuted, !Task.isCancelled else { return }
+        // The speakers take a moment to go silent: a stop, or a newer reply, that comes meanwhile takes the place of this one.
+        stopsAsked &+= 1
+        let asked = stopsAsked
+        await stopSpeakingInternal(emitBargeIn: false)
+        guard stopsAsked == asked, !isMuted, !Task.isCancelled else { return }
         speechGeneration &+= 1
         let generation = speechGeneration
         isSpeaking = true
@@ -520,7 +525,7 @@ public actor VoicePipeline {
     ///
     /// Emits `.speechFinished` exactly once when stopping an active utterance.
     public func stopSpeaking() async {
-        guard isSpeaking || speechTask != nil else { return }
+        stopsAsked &+= 1
         await stopSpeakingInternal(emitBargeIn: false)
     }
 

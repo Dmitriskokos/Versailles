@@ -84,7 +84,14 @@ struct LiveSpeechTokens: Sendable {
 /// in normalized words, never in raw characters. After a free-text verb (write, type, fill, send) nothing is
 /// split: the rest is that clause's content.
 public struct LiveSpeechSegmenter: Sendable {
+    /// The words came to rest.
     public static let stabilityDelay: Duration = .milliseconds(300)
+    /// Apple writes a burst of partials, each under 100 ms after the one before, and the next burst comes 0.5 s later or more
+    /// (86 recordings, 26/12/2026): waiting longer than the burst corrects nothing. Any other recognizer may still correct what it
+    /// just wrote: Parakeet reads again 0.2 s into a pause.
+    public static func stabilityDelay(writtenBy providerID: String) -> Duration {
+        providerID == "apple-speech" ? .milliseconds(150) : stabilityDelay
+    }
     /// No new word for this long is a pause, not the gap between two bursts of partials (Apple sends one about
     /// every 0.96 s while someone speaks, measured 20/12/2026): a new note/window/tab said last may run.
     public static let pauseDelay: Duration = .milliseconds(1200)
@@ -543,7 +550,7 @@ public struct LiveSpeechCoordinator: Sendable {
         "um", "pouco", "pouquinho", "devagar", "devagarinho", "por", "favor", "please", "a", "bit", "little",
         "slowly", "ai", "ja", "agora", "now", "obrigado", "obrigada", "thanks",
     ]
-    private static let correctionWords: Set<String> = ["nao", "no", "minto", "alias", "ops", "desculpa", "actually"]
+    static let correctionWords: Set<String> = ["nao", "no", "minto", "alias", "ops", "desculpa", "actually"]
     /// "rola para baixo… até o fim", "… não, para cima": how what completes a scroll begins.
     private static let completionStarts: [[String]] = [
         ["ate"], ["to"], ["all", "the", "way"], ["para", "baixo"], ["para", "cima"], ["pra", "baixo"],
@@ -563,6 +570,7 @@ public struct LiveSpeechCoordinator: Sendable {
     private var segmenter = LiveSpeechSegmenter()
     private var lastPartial = ""
     private var lastChange: ContinuousClock.Instant?
+    private var stabilityDelay = LiveSpeechSegmenter.stabilityDelay
     /// When the first of the words not handed over yet was heard.
     private var wordsSince: ContinuousClock.Instant?
     /// The recognizer says the person paused after `lastPartial` (`Transcript.endsSegment`): it is stable already.
@@ -645,7 +653,7 @@ public struct LiveSpeechCoordinator: Sendable {
     /// Something was handed over already, so "pode cancelar" and "chega de rolar" are about it.
     private var hasWork: Bool { hasRequestRunning || acted.contains { $0.stop == nil } }
 
-    /// Records a changed partial; only `poll` may dispatch its completed clauses: after 300 ms, or at once when the
+    /// Records a changed partial; only `poll` may dispatch its completed clauses: once it rests, or at once when the
     /// partial says the person paused.
     ///
     /// Partials and the final are read with the recognizer's first-person verbs at the start of a clause
@@ -658,6 +666,7 @@ public struct LiveSpeechCoordinator: Sendable {
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
         if transcript.isFinal { return finish(transcript) }
+        stabilityDelay = LiveSpeechSegmenter.stabilityDelay(writtenBy: transcript.providerID)
         if transcript.text != lastPartial {
             lastPartial = transcript.text
             lastChange = now()
@@ -674,11 +683,11 @@ public struct LiveSpeechCoordinator: Sendable {
         return []
     }
 
-    /// Emits completed clauses only after the same partial stayed unchanged for 300 ms, or once the recognizer said
+    /// Emits completed clauses only after the same partial rested (`LiveSpeechSegmenter.stabilityDelay`), or once the recognizer said
     /// the person paused. A request that something may still complete waits for a longer pause either way.
     public mutating func poll() -> [LiveSpeechRequest] {
         guard !finished, let lastChange,
-              segmentEnded || lastChange.duration(to: now()) >= LiveSpeechSegmenter.stabilityDelay else { return [] }
+              segmentEnded || lastChange.duration(to: now()) >= stabilityDelay else { return [] }
         let unread = segmenter
         source.said = (date(of: wordsSince ?? lastChange), date(of: now()))
         let ingested = segmenter.ingestTokens(lastPartial)
@@ -723,6 +732,23 @@ public struct LiveSpeechCoordinator: Sendable {
         if read != unread.consumedWords.count { wordsSince = LiveSpeechTokens(lastPartial).words.count > read ? lastChange : nil }
         return requests
     }
+
+    /// The requests in `partial`, after which the person paused.
+    mutating func atThePause(_ partial: Transcript) -> [LiveSpeechRequest] {
+        var partial = partial
+        partial.endsSegment = true
+        return ingest(partial) + poll()
+    }
+
+    /// The requests in `partial`, whose words came to rest with the person still speaking.
+    mutating func atRest(_ partial: Transcript) -> [LiveSpeechRequest] {
+        let requests = ingest(partial)
+        lastChange = lastChange.map { $0 - LiveSpeechSegmenter.stabilityDelay }
+        return requests + poll()
+    }
+
+    /// Every word of the last partial was handed over.
+    var hasReadEverything: Bool { segmenter.consumedWords.count == LiveSpeechTokens(lastPartial).words.count }
 
     private func date(of instant: ContinuousClock.Instant) -> Date {
         start.date.addingTimeInterval(start.instant.duration(to: instant) / .seconds(1))
@@ -1266,8 +1292,12 @@ public struct LiveSpeechCoordinator: Sendable {
         // A clause turn the local path never understood: the final cutting it longer asks for something else
         // ("take me to X" ran, the final says "take me to the news site").
         if clause.action == nil, clause.intent == nil, finalEnd > sameLength { return nil }
-        let differing = zip(words[start..<sameLength], clause.segment.words).filter { $0 != $1 }.count
-        return differing <= 1 ? sameLength : nil
+        let differing = zip(words[start..<sameLength], clause.segment.words).filter { $0 != $1 }.map(\.0)
+        // Nor is it misheard when it denies ("don't" is two words here), or asks for another action.
+        let isAnotherRequest = differing.contains {
+            $0 == "don" || WithheldRequestData.negations.contains($0) || LiveSpeechSegmenter.actionVerbs.contains($0)
+        }
+        return differing.count <= 1 && !isAnotherRequest ? sameLength : nil
     }
 
     /// What already ran, in the person's terms, then why nothing more runs.

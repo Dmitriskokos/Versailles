@@ -222,4 +222,49 @@ struct UpdateFeedTests {
             #expect(offer.image == nil)
         }
     }
+
+    #if !canImport(Darwin)
+    /// Another opening of the app finds only what is in the file, so each check opens a copy of it, with a name nobody
+    /// opened before.
+    @Test func whatItRemembersIsThereWhenTheAppOpensAgain() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "update-settings-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let suite = folder.appending(path: "now").path
+        let defaults = try #require(UserDefaults(suiteName: suite)), settings = UpdateSettings(defaults: defaults)
+        func openedAgain() throws -> UpdateSettings {
+            let copy = folder.appending(path: UUID().uuidString).path
+            try FileManager.default.copyItem(atPath: suite + ".plist", toPath: copy + ".plist")
+            return UpdateSettings(defaults: try #require(UserDefaults(suiteName: copy)))
+        }
+        let version = AppVersionNumber("0.2.2"), day = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        settings.automatic = false
+        settings.updatedTo = version
+        defaults.synchronize() // As when something is changed in Settings.
+        settings.updatedTo = nil
+        #expect(try openedAgain().updatedTo == nil, "the notice was seen")
+        settings.announced = version
+        #expect(try openedAgain().announced == version)
+        settings.lastCheck = day
+        #expect(try openedAgain().lastCheck == day)
+    }
+
+    /// While a version waits for power, it looks again at the end of every request.
+    @Test func lookingAgainOnTheSameDayDoesNotSaveAgain() throws {
+        /// Keeps the values itself, so that only the saves are counted here.
+        final class Store: UserDefaults {
+            nonisolated(unsafe) var values: [String: Any] = [:], saves = 0
+            override func object(forKey key: String) -> Any? { values[key] }
+            override func set(_ value: Any?, forKey key: String) { values[key] = value }
+            override func synchronize() -> Bool { saves += 1; return true }
+        }
+        let store = try #require(Store(suiteName: "unused")), settings = UpdateSettings(defaults: store)
+        let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        settings.lastCheck = day
+        settings.lastCheck = day.addingTimeInterval(3_600)
+        #expect(store.saves == 1 && settings.lastCheck == day.addingTimeInterval(3_600))
+        settings.lastCheck = day.addingTimeInterval(86_400)
+        #expect(store.saves == 2)
+    }
+    #endif
 }
