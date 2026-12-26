@@ -148,6 +148,24 @@ private actor Planned: TurnRouter {
         await app.end()
     }
 
+    @Test func aTapAndAHoldWhileListeningForTheName() async throws {
+        let app = try await App(), at = WindowsAudioInput.hostTimeNanos() - 3_000_000_000
+        app.request.gate.shut()
+        defer { app.request.gate.open() }
+        app.assembly.heard(.shortcut(.pressed, at: at))
+        await app.goesOn { app.request.gate.isReached }
+        app.assembly.heard(.shortcut(.released, at: at + 100_000_000))
+        app.assembly.heard(.shortcut(.pressed, at: at + 500_000_000))
+        app.request.gate.open()
+        await app.goesOn { app.assembly.voiceSession.presses == 2 && !app.assembly.voiceSession.isOpening && app.request.isOpen }
+        app.ear.willHear("abre a calculadora")
+        app.request.hear([Int16](repeating: 12_000, count: 100), from: at + 500_000_000)
+        app.assembly.heard(.shortcut(.released, at: at + 1_500_000_000))
+        await app.goesOn { await !app.opened.isEmpty }
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
     @Test func theKeyGoesBeforeTheName() async throws {
         let app = try await App(), keys = LinuxUIHost()
         app.assembly.voiceSession.hold.keys(.pressed, at: 0, for: keys)
