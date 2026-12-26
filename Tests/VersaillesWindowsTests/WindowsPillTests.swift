@@ -105,8 +105,7 @@ private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x
     guard SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
     defer { _ = SetWindowDisplayAffinity(window, hadAffinity ? previousAffinity : DWORD(WDA_EXCLUDEFROMCAPTURE)) }
     _ = DwmFlush()
-    guard BitBlt(dc, 0, 0, r.right - r.left, r.bottom - r.top, screen, r.left, r.top,
-                 DWORD(SRCCOPY) | DWORD(CAPTUREBLT)) else { return [] }
+    guard PrintWindow(window, dc, UINT(PW_RENDERFULLCONTENT)) else { return [] }
     var affinity = DWORD.max
     guard GetWindowDisplayAffinity(window, &affinity), affinity == DWORD(WDA_NONE) else { return [] }
     return points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
