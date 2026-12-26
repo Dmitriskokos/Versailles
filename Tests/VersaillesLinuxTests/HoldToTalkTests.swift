@@ -248,6 +248,7 @@ actor CountingHands: StepExecutor {
         try await app.isClosed()
         try await app.rests()
         #expect(app.assembly.voiceOfTheSession?.isOpen != true)
+        try await eventually("the name may be heard again") { await !app.assembly.requests.isRunning }
         // The session says that it listens before the microphone is open.
         if slow == .session { #expect(!app.hasListened) }
         if hand == "lock" { app.assembly.heard(.personReturned) }
@@ -275,6 +276,7 @@ actor CountingHands: StepExecutor {
         }
         try await eventually("nobody waits for it") { !app.assembly.voiceSession.isOpening }
         try await app.rests()
+        try await eventually("the name may be heard again") { await !app.assembly.requests.isRunning }
         #expect(app.microphone.opens == 0 && !app.hasListened)
         await app.end()
     }
@@ -337,9 +339,9 @@ actor CountingHands: StepExecutor {
     @Test("a call by the name does not take the microphone from the keys") func theKeysGoFirst() {
         let session = LinuxVoiceSession(), host = LinuxUIHost()
         session.hold.keys(.pressed, at: 0, for: host)
-        #expect(!session.nameGoesFirst(since: session.presses) { Issue.record("it went back") })
+        #expect(!session.nameGoesFirst(since: session.presses))
         session.hold.keys(.cancelled, at: 1, for: host)
-        #expect(session.nameGoesFirst(since: session.presses) {})
+        #expect(session.nameGoesFirst(since: session.presses))
         host.stop()
     }
 }

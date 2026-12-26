@@ -1,0 +1,1 @@
+../../VersaillesWindowsTests/WindowsWakeStateTests.swift

@@ -50,14 +50,20 @@ final class PlayedSound: @unchecked Sendable {
         return (ready.flatMap(\.samples), last)
     }
 
+    /// Who was heard as each word was, by the sound alone. Nil when it does not tell.
+    func voice(at times: [UInt64]?) -> MeasuredVoice? {
+        guard let times, !times.isEmpty, let measured = evidence.reading(ofWordsAt: times).origin.measured else { return nil }
+        // Of a sound that comes out later than the canceller follows, what is left is all of it.
+        return measured == .silence || evidence.knowsTheDelay(ofWordsAt: times) ? measured : nil
+    }
+
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
     /// of `MusicFilter.whoSaid` in the Mac layer. Nil when nobody can tell.
     func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
         guard let times, !times.isEmpty else { return nil }
+        if let measured = voice(at: times) { return measured }
         let reading = evidence.reading(ofWordsAt: times), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
-        // Of a sound that comes out later than the canceller follows, what is left is all of it.
-        if let measured = reading.origin.measured, knowsTheDelay || measured == .silence { return measured }
         let known = knowsTheDelay ? reading.rhythm : nil
         let found = known == nil ? evidence.delay(ofWordsAt: times) : nil
         let late = knowsTheDelay ? 0 : found?.seconds, rhythm = known ?? found?.rhythm

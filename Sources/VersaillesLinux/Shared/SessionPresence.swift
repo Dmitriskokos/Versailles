@@ -1,0 +1,1 @@
+../../VersaillesMac/System/SessionPresence.swift

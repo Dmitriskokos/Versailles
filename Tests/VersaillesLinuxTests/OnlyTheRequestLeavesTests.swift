@@ -162,8 +162,7 @@ struct OnlyTheRequestLeavesTests {
     @Test("a press asks for its own microphone, and for none that opens beside it or later")
     func aPressIsForItsOwnMicrophone() async throws {
         let microphone = Microphone(), voice = CalledVoiceIO(microphone)
-        await voice.press {}
-        voice.converse()
+        await voice.press(conversation: true) {}
         try await voice.startListening(locale: "pt-BR", format: format)
         try await voice.press {
             // The one of the name was on its way.
@@ -185,13 +184,12 @@ struct OnlyTheRequestLeavesTests {
         // Somebody said the name, and pressed the key before that was understood. Its microphone is open by the time it is.
         let before = session.presses
         session.pressBegins(tail)
-        #expect(!session.nameGoesFirst(since: before) { Issue.record("it went back") })
+        #expect(!session.nameGoesFirst(since: before))
         session.pressIsOver()
-        #expect(!session.nameGoesFirst(since: before) { Issue.record("it went back") })
+        #expect(!session.nameGoesFirst(since: before))
         tail.opening(.request)
         #expect(tail.take(AudioChunk(format: format, data: voice.data, hostTimeNanos: now + tenth), level: 0.1, from: .request, keeps: false).count <= 3)
-        var began = false
-        #expect(session.nameGoesFirst(since: session.presses) { began = true } && began)
+        #expect(session.nameGoesFirst(since: session.presses))
     }
 
     @Test("the microphone opens by itself only with a model of this computer to hear it", arguments: [true, false])
@@ -202,8 +200,7 @@ struct OnlyTheRequestLeavesTests {
         let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
         assembly.voiceModels = bench.voice
         #expect(assembly.sessionConfiguration().reopenListeningOnAsk == isHere, "for the answer to a question")
-        #expect((assembly.openWindow(WakeSettings(isEnabled: false, followUpEnabled: true)) != nil) == isHere, "after a request")
-        #expect(assembly.openWindow(WakeSettings(isEnabled: false, followUpEnabled: false)) == nil)
+        #expect(assembly.hearsHere == isHere, "after a request")
     }
 }
 

@@ -181,12 +181,10 @@ private struct Echo: SpeechToTextProvider {
         let voice = try #require(assembly.calledVoice)
         await #expect(throws: CancellationError.self) { try await voice.startListening(locale: "pt-BR", format: Self.format) }
         await assembly.personReturned()
-        // Said with the name before the lock, and understood only now.
-        let call = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: "abra a calculadora")
-        #expect(await !assembly.called(call, locks: assembly.voiceSession.locks - 1))
+        // Said before the lock, and understood only now.
         await LinuxVoiceSession.$asked.withValue(assembly.voiceSession.locks - 1) { await assembly.submitText("abra a calculadora") }
         #expect(await hands.actions.isEmpty)
-        #expect(await assembly.called(call, locks: assembly.voiceSession.locks))
+        await assembly.submitText("abra a calculadora")
         #expect(await hands.actions.count == 1)
         await assembly.stop()
     }
@@ -218,17 +216,5 @@ private struct Echo: SpeechToTextProvider {
         #expect(voice.isOpen)
         await assembly.personLeft()
         #expect(!voice.isOpen)
-    }
-
-    /// In the moment between a request and the microphone that opens again after it.
-    @Test(.timeLimit(.minutes(1))) func aConversationThatEndedDoesNotOpenTheMicrophoneAgain() async {
-        let voice = CalledVoiceIO(SilentVoice()), (ended, end) = AsyncStream<Void>.makeStream()
-        let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}),
-                                            window: { voice.endConversation(); end.finish(); return .seconds(60) }, volume: { _ in }, pause: .milliseconds(1))
-        voice.converse()
-        await conversation.handle(.stateChanged(.idle))
-        for await _ in ended {}
-        try? await Task.sleep(for: .milliseconds(100))
-        await conversation.end()
     }
 }

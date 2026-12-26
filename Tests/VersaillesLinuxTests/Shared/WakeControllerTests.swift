@@ -1,0 +1,1 @@
+../../VersaillesMacTests/Wake/WakeControllerTests.swift

@@ -1,0 +1,1 @@
+../../VersaillesMacTests/Support/TestEnvironment.swift

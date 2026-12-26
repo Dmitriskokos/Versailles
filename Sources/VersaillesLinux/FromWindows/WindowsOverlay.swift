@@ -59,6 +59,10 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     private var invitation: (question: Foundation.UUID, text: String)?
     private var currentHint: String?
     private var answerWords: String?
+    /// The pill says that the microphone is open for the next request, with nothing running.
+    private var showsWindow = false
+    /// When the answer on the screen will have been read, as the extension counts it.
+    private var answerIsRead: ContinuousClock.Instant?
 
     public init(host: WindowsUIHost? = nil, headless: Bool = false, onStop: (@Sendable () -> Void)? = nil) {
         self.host = host
@@ -69,6 +73,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     // MARK: - Overlay protocol
 
     public func show(state: AgentState, detail: String?) async {
+        lock.withLock { showsWindow = false }
         host?.overlayShow(stateCode: Self.stateCode(for: state), detail: detail.map(Self.asCalledHere))
     }
 
@@ -175,6 +180,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func showAnswer(_ text: String, isComplete: Bool) async {
+        lock.withLock { answerIsRead = .now + (isComplete ? .milliseconds(min(max(text.count * 60, 6_000), 60_000)) : .seconds(60)) }
         host?.overlayAnswer(Self.asCalledHere(text), isComplete: isComplete)
     }
 
@@ -184,7 +190,40 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func hide() async {
+        // A request that ended says so late: what is open now has an end of its own.
+        guard lock.withLock({ !showsWindow }) else { return }
         host?.overlayHide()
+    }
+
+    var hasAnAnswer: Bool { lock.withLock { answerIsRead.map { .now < $0 } == true } }
+
+    // PORT: the extension has no pill with the time that is left, and no place for a notice.
+
+    /// The microphone is open for what the person says next. `ofTheSession`: "Ativar escuta", whose session closes the pill itself.
+    func showOpenMicrophone(remaining _: Int, total _: Int, face: OpenWindowHearing.Face = .ready, ofTheSession: Bool = false) {
+        let isAsking = lock.withLock { () -> Bool in
+            if presentedQuestion == nil { showsWindow = !ofTheSession }
+            return presentedQuestion != nil
+        }
+        guard !isAsking else { return }
+        let line = switch face {
+        case .ready: appText("Pode continuar a falar", "You can keep talking")
+        case let .words(words): Self.drawn(words)
+        case let .explanation(why): Self.drawn(why)
+        }
+        host?.overlayShow(stateCode: Self.stateCode(for: .listening), detail: line)
+    }
+
+    func hideOpenMicrophone() {
+        guard lock.withLock({ defer { showsWindow = false }; return showsWindow }) else { return }
+        host?.overlayHide()
+    }
+
+    /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is taken.
+    func showNotice(_ title: String, _ text: String) -> Bool {
+        guard let host, lock.withLock({ presentedQuestion == nil && !showsWindow }), !hasAnAnswer else { return false }
+        host.overlayShow(stateCode: Self.stateCode(for: .interrupted), title: Self.asCalledHere(title), detail: Self.asCalledHere(text))
+        return true
     }
 
     // MARK: - Extras

@@ -270,6 +270,20 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var gate: (any StepGate)?
         /// In the place of the models and the services that write what is said.
         var recognizer: (any OnDeviceSpeechRecognizing)?
+        /// What the listening for the name hears with, what it plays beside it, and its clock.
+        var nameMicrophone: (any AudioInput)?
+        var soundPlaying: Bool?
+        var clock: (any WakeClock)?
+        var router: (any TurnRouter)?
+    }
+
+    /// One session, put together and not yet the one of the app.
+    struct Parts {
+        let coordinator: SessionCoordinator, voice: Voice
+        /// Nil with the router of a test.
+        let fastPath: FastPathEngine?
+        /// There is a model to ask what the grammar does not tell.
+        let hasTextModel: Bool
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -324,13 +338,12 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     var canListen = false
     var parakeet: WindowsParakeet?
     var stopListener: StopOnlyListener?
-    /// Listens for the name between requests. Nil with nothing on the screen to show it.
-    private(set) var names: NameListening?
     /// Another folder in the tests that start it: the person's model would take seconds to load, and be cut in the middle.
     var voiceModels = WindowsVoiceModels()
     let answerVoices: WindowsVoiceModels? = WindowsVoiceModels(models: [.answers], key: WindowsVoiceModels.answerChoiceKey)
     var answerVoice: LinuxAnswerVoice?
     var fastPath: FastPathEngine?
+    var hasTextModel = false
     var readingApplications: Task<Void, Never>?
     var lastReading: ContinuousClock.Instant?
     private var rebuilding: Task<Void, Never>?
@@ -404,8 +417,6 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         screenObserver = ScreenObserver(accessibilityReader: accessibility, screenSource: screen, configuration: observation)
         catalog.setMissHandler { [weak self] in self?.readApplications() }
         readApplications()
-        guard let uiHost else { return }
-        names = listenForTheName(showingOn: uiHost)
     }
 
     // MARK: - Session lifecycle
@@ -425,7 +436,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             return current
         }
         listeningTask?.cancel()
-        await names?.stop()
+        await requests.leave()
+        await stopWake()
         listeningVolume.giveBackBeforeQuitting()
         if let current {
             await current.stop()
@@ -456,27 +468,51 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     private func buildSession() async {
-        let coordinator = await makeSession()
+        let parts = await makeSession(events: eventBus)
+        use(parts)
         listeningVolume.recover()
+        await follow(parts)
+        await parts.coordinator.start(monitorVoice: false)
+        sessionLock.withLock { (session, building) = (parts.coordinator, nil) }
+        await applyWake()
+    }
+
+    private func use(_ parts: Parts) {
+        stateLock.withLock {
+            (calledVoice, canListen, stopListener) = (parts.voice.io, parts.voice.hears, parts.voice.stopListener)
+            (fastPath, hasTextModel) = (parts.fastPath ?? fastPath, parts.hasTextModel)
+        }
+    }
+
+    private func follow(_ parts: Parts, told: AsyncStream<AgentEvent>? = nil) async {
         let events = await eventBus.subscribe()
         listeningTask?.cancel()
-        listeningTask = await follow(coordinator, events)
-        await coordinator.start(monitorVoice: false)
-        sessionLock.withLock { (session, building) = (coordinator, nil) }
-        await names?.apply()
+        listeningTask = await follow(parts.coordinator, events, told: told)
+    }
+
+    /// The words another session judged are a request after all: it is the app's from here on. `told`: what it did so far.
+    func goOn(with parts: Parts, told: AsyncStream<AgentEvent>) {
+        let before = sessionLock.withLock { () -> SessionCoordinator? in
+            defer { session = parts.coordinator }
+            return session
+        }
+        use(parts)
+        Task { await follow(parts, told: told) }
+        Task { await before?.stop(quietly: true) }
     }
 
     func currentSession() -> SessionCoordinator? {
         sessionLock.withLock { session }
     }
 
-    private func makeSession() async -> SessionCoordinator {
+    /// `mayTakeWordsInDoubt`: as `SessionCoordinator.Dependencies.mayTakeWordsInDoubt`.
+    func makeSession(events: EventBus, mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil) async -> Parts {
         // The first request may be for an app of the Store.
         await stateLock.withLock { readingApplications }?.value
         let registry = await buildRegistry()
-        let router = await makeRouter(registry: registry)
-        let hooks = test
-        let (voice, stopListener) = await makeVoice(over: registry)
+        let hooks = test, (engine, fastPath) = await makeRouter(registry: registry)
+        let router: any TurnRouter = hooks.router ?? WindowsInvokedRouter(engine: engine, agent: agentIdentity())
+        let voice = await makeVoice(over: registry)
         let gate = SafetyStepGate(
             ownProcessIdentity: agentIdentity(),
             preferencesStore: UserDefaultsConfirmationPreferencesStore(),
@@ -488,29 +524,30 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             gate: hooks.gate ?? gate,
             executor: hooks.executor ?? makeExecutor(),
             observer: hooks.observer ?? screenObserver,
-            voice: voice,
+            voice: voice.io,
             overlay: HumanOverlay(base: overlayWhileSpeaking()),
             journal: journal,
-            eventBus: eventBus,
+            eventBus: events,
             userActivity: filteredActivity(),
             diagnostics: { WindowsTrace.log($0) },
-            stopListener: stopListener,
+            stopListener: voice.stopListener,
             recentRequest: recentRequest
         )
+        dependencies.mayTakeWordsInDoubt = mayTakeWordsInDoubt
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
         connectPresence(to: &dependencies)
-        return SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver)
+        return Parts(coordinator: SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver),
+                     voice: voice, fastPath: fastPath, hasTextModel: hooks.router != nil || engine.generator != nil)
     }
 
-    private func makeRouter(registry: ProviderRegistry) async -> any TurnRouter {
+    private func makeRouter(registry: ProviderRegistry) async -> (TurnRouterEngine, FastPathEngine) {
         var fastPathConfig = FastPathConfig.default
         fastPathConfig.systemFolders = WindowsApplicationController.systemFolders
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it.
         BrowserHistorySites.shared.setupFinished()
         let resolver = resolver
         let fastPath = FastPathEngine(config: fastPathConfig, appResolver: resolver)
-        stateLock.withLock { self.fastPath = fastPath }
 
         let decision = await registry.decisionProvider(requiring: [.decisionChoice, .decisionNoul])
         let generators = await registry.generatorProviders(requiring: [.textGeneration, .streamingOutput])
@@ -546,7 +583,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         engine.onScreenIntent = { report in WindowsTrace.log(report.logLine) }
         engine.onOrdinalGiveUp = { report in WindowsTrace.log(report.logLine) }
         engine.onStageText = { stage, text in ShortcutTrace.transcripts.record(stage, text) }
-        return WindowsInvokedRouter(engine: engine, agent: agentIdentity())
+        return (engine, fastPath)
     }
 
     func sessionConfiguration() -> SessionCoordinatorConfiguration {
@@ -601,7 +638,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         // The screen is read as the bar opens, and the bar takes the keyboard: that reading has no field in focus, and "corrige o
         // texto" would find none. On the Mac the panel leaves the focus where it is.
         await screenObserver.forgetReading()
+        await requests.begins(opensMicrophone: false)
         await session.runTurn(transcript: transcript)
+        await requests.cameBack(goesOn: true)
     }
 
     /// Provider, voice, language or words changed: the session is built again, once the request under way ends. Changes that
@@ -631,6 +670,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Immediately interrupts the active turn or listening state.
     public func interrupt() async {
         await currentSession()?.interrupt(source: .ui)
+        await closeWhatListens()
     }
 
     /// For the session there is and the ones built after it.

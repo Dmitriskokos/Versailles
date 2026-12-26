@@ -35,6 +35,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private let recognizer: HeardSinceTheLock?
     private let lock = NSLock()
     private var opening = Next.answer
+    /// What the listening for the name did not write of the call that opened this microphone.
+    private var unfinishedCall: UnwrittenCall?
     private var called = RequestOrigin.shortcut
     private var next = Next.anybody
     private var open = false
@@ -46,8 +48,6 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var heardSound = false
     private var conversing = false
     private var asking = false
-    /// The person asked to be listened to until told otherwise.
-    private var untilTold = false
     private var reason = Reason.answer
     /// The presses whose microphone is on its way, by how it is held.
     private var pressing: [Bool] = []
@@ -94,8 +94,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Of one microphone: the first that opens because of it.
     private final class Press: Sendable {
         private let origin: OSAllocatedUnfairLock<RequestOrigin?>
-        let held: Bool
-        init(_ origin: RequestOrigin, held: Bool) { (self.origin, self.held) = (.init(initialState: origin), held) }
+        let held: Bool, unfinishedCall: UnwrittenCall?
+        init(_ origin: RequestOrigin, held: Bool, _ unfinishedCall: UnwrittenCall?) {
+            (self.origin, self.held, self.unfinishedCall) = (.init(initialState: origin), held, unfinishedCall)
+        }
         func take() -> RequestOrigin? {
             origin.withLock {
                 defer { $0 = nil }
@@ -105,30 +107,33 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
     @TaskLocal private static var press: Press?
 
-    /// The person pressed the button, or said the name: a conversation starts, and the microphone that `open` opens is for their
-    /// request. No other is, that opens meanwhile or after it. `held`: until `finishUtterance`, whatever the pauses. `untilTold`: "Ativar
-    /// escuta".
-    func press<Failure>(by origin: RequestOrigin = .shortcut, held: Bool = false, untilTold: Bool = false,
+    /// The person pressed the button, or said the name: the microphone that `open` opens is for their request. No other is, that opens
+    /// meanwhile or after it. `held`: until `finishUtterance`, whatever the pauses. `conversation`: "Ativar escuta", which listens after
+    /// each request until told otherwise. `unfinishedCall`: they went on talking after the name, and this microphone hears the call again.
+    func press<Failure>(by origin: RequestOrigin = .shortcut, held: Bool = false, conversation: Bool = false, unfinishedCall: UnwrittenCall? = nil,
                         _ open: () async throws(Failure) -> Void) async throws(Failure) {
         lock.withLock {
-            (conversing, self.untilTold) = (true, untilTold)
+            conversing = conversation && !held
             pressing.append(held)
         }
         defer { lock.withLock { _ = pressing.firstIndex(of: held).map { pressing.remove(at: $0) } } }
-        let press = Press(origin, held: held)
+        let press = Press(origin, held: held, unfinishedCall)
         let result = await Self.$press.withValue(press) { () async -> Result<Void, Failure> in
             do throws(Failure) { return .success(try await open()) } catch { return .failure(error) }
         }
         _ = press.take()
         try result.get()
     }
-    /// The request came with the name: the conversation starts after it.
-    func converse() { lock.withLock { conversing = true } }
+    /// How loud the voice that called was: what is much lower is somebody else's.
+    func expectVoice(like level: Float?) async {
+        // The one of the protocol does nothing, and would be taken for the pipeline's.
+        if let pipeline = base as? VoicePipeline { await pipeline.expectVoice(like: level) } else { await base.expectVoice(like: level) }
+    }
     /// The next microphone to open goes on with the conversation.
     func goOn() { lock.withLock { opening = .anybody } }
     func endConversation() {
         lock.withLock {
-            (conversing, untilTold, ended) = (false, false, ended + 1)
+            (conversing, ended) = (false, ended + 1)
             if opening == .anybody { opening = .answer }
         }
     }
@@ -168,8 +173,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Something else could be heard as the person began to speak.
     var isOverSound: Bool { lock.withLock { heardSound } }
 
+    /// It listens until it is told otherwise ("Ativar escuta").
     var isConversing: Bool { lock.withLock { conversing } }
-    var isUntilTold: Bool { lock.withLock { conversing && untilTold } }
     /// The assistant reads something aloud, a question too.
     var isSpeaking: Bool { lock.withLock { readings > 0 } }
     /// The session says it listens before it opens the microphone: until then it is what the next one is for.
@@ -189,14 +194,20 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let forwarding = Task { [source = base.events, weak self] in
             for await event in source {
                 guard let self else { break }
-                guard let event = await pass(event) else { continue }
-                passed.yield(event)
-                heard?(event)
+                for event in await forwarded(event) {
+                    passed.yield(event)
+                    heard?(event)
+                }
             }
             passed.finish()
         }
         passed.onTermination = { _ in forwarding.cancel() }
         return events
+    }
+
+    private func forwarded(_ event: VoiceEvent) async -> [VoiceEvent] {
+        guard let event = await pass(event) else { return [] }
+        return lock.withLock { unfinishedCall?.take(event) } ?? [event]
     }
 
     private func pass(_ event: VoiceEvent) async -> VoiceEvent? {
@@ -296,8 +307,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
 
     private func hasItsTarget(_ said: Transcript) async -> Bool {
-        guard let measured = said.measured, measured.isInDoubt, await isRequest(said.text, false) else { return false }
-        return await isItsTargetHere(said.text, measured)
+        // Without the name, when it is in the sound too.
+        let words = lock.withLock { unfinishedCall?.words(of: said) } ?? said.text
+        guard let measured = said.measured, measured.isInDoubt, await isRequest(words, false) else { return false }
+        return await isItsTargetHere(words, measured)
     }
 
     var errors: AsyncStream<VersaillesError> {
@@ -318,7 +331,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     /// The microphone or the recognizer died: it does not open again by itself.
     private func failed() async {
-        lock.withLock { (open, talking, conversing, untilTold) = (false, false, false, false) }
+        lock.withLock { (open, talking, conversing, unfinishedCall) = (false, false, false, nil) }
         await live?.closed()
     }
 
@@ -338,6 +351,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             // Opened by nobody else: the session itself, for the answer to what it just asked.
             opening = .answer
             called = origin ?? called
+            unfinishedCall = origin == nil ? nil : press?.unfinishedCall
             open = true
             // After the name, whose words they are is only known at the end.
             isAsked = origin == .shortcut
@@ -369,7 +383,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     func stopListening() async {
         if await live?.takesTheMicrophoneBack() == true { return }
-        lock.withLock { (open, talking, next) = (false, false, .anybody) }
+        lock.withLock { (open, talking, next, unfinishedCall) = (false, false, .anybody, nil) }
         await live?.closed()
         await base.stopListening()
     }

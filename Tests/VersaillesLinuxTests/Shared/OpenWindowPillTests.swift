@@ -1,0 +1,1 @@
+../../VersaillesWindowsTests/OpenWindowPillTests.swift

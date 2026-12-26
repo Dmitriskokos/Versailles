@@ -94,15 +94,15 @@ extension WindowsSessionAssembly {
     /// What the microphone of the request was last opened for.
     var listensFor: CalledVoiceIO.Reason { voiceOfTheSession?.listensFor ?? .conversation }
     /// It listens until it is told otherwise ("Ativar escuta").
-    var isConversing: Bool { voiceOfTheSession?.isUntilTold ?? false }
+    var isConversing: Bool { voiceOfTheSession?.isConversing ?? false }
     /// A part of a sentence ran, and the person may still be saying the rest.
     var isMidRequest: Bool { voiceOfTheSession?.isMidRequest ?? false }
     /// PORT: "Testar se ele me ouve", in Settings.
     var testsTheName: Bool { false }
     func shortcutInTheNameTest() {}
-    /// Here the session that is told the name is the one of every request, and has nothing to give back.
-    func wakeRequestIsTyped() {}
-    func wakeRequestMicrophoneNotNeeded() {}
+    /// The bar is there to type in: nothing runs meanwhile, and the name calls.
+    @MainActor func wakeRequestIsTyped() { voiceSession.wake?.controller?.requestIsTyped() }
+    @MainActor func wakeRequestMicrophoneNotNeeded() { voiceSession.wake?.controller?.requestMicrophoneNotNeeded() }
 
     /// Starts loading the model while the person presses the shortcut and speaks.
     func prepareVoiceForListening() async { parakeetInUse()?.prepare() }
@@ -138,6 +138,8 @@ extension WindowsSessionAssembly {
     /// Words said to a question with the shortcut held, and that are a request already. Not after the screen locked meanwhile.
     func run(_ said: Transcript) async {
         let locks = invocation.withLock { $0.answerLocks }
+        await requests.begins(opensMicrophone: true)
         await LinuxVoiceSession.$asked.withValue(locks) { await currentSession()?.runTurn(transcript: said) }
+        await requests.cameBack(goesOn: true)
     }
 }
