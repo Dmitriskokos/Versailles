@@ -255,7 +255,7 @@ export class Pill {
     _group() { return {stop: ['stop'], close: ['close'], retry: ['retry', 'close'], question: ['deny', 'approve']}[this._face.kind] ?? []; }
 
     _widthOfButtons() {
-        const WIDTHS = {stop: 36, close: 36, retry: 124, deny: 110, approve: 100};
+        const WIDTHS = {stop: 36, close: 36, retry: 124, deny: 90, approve: 100};
         const all = this._group().map(name => WIDTHS[name]);
         return all.reduce((sum, width) => sum + width, 0) + 10 * Math.max(0, all.length - 1);
     }
@@ -291,9 +291,9 @@ export class Pill {
         const left = kind === 'question' ? 58 : 14 + (state === 'listening' ? METER : MARK) + 12;
         const right = buttons + (kind === 'question' ? 20 : state === 'failed' && buttons ? 18 : 10), room = width - left - right;
         let height = CAPSULE;
-        if (isMessage || kind === 'question') {
+        if (isMessage) {
             // A little smaller when that is all it takes to fit in two lines.
-            if (isMessage && this._size(title, WORDS.size, room)[2] > 2 && this._size(title, WORDS.small, room)[2] <= 2) this._size15 = WORDS.small;
+            if (this._size(title, WORDS.size, room)[2] > 2 && this._size(title, WORDS.small, room)[2] <= 2) this._size15 = WORDS.small;
             height = Math.min(MOST_HIGH, Math.max(CAPSULE, this._size(title, this._size15, room)[1] + 20));
         }
         this._place = {width, height, left, room};
@@ -312,8 +312,14 @@ export class Pill {
         this._detail.text = line;
         this._detail.visible = !!line;
         this._title.text = title;
-        const under = line ? this._size('Ag', isQuestion ? WORDS.hint : WORDS.detail, -1, false)[1] + 1 : 0, words = this._size(title, this._size15, this._title.clutter_text.line_wrap ? room : -1)[1];
-        const shown = Math.min(words, height - (isQuestion || this._face.isMessage ? 20 : 0) - under), top = Math.round((height - shown - under) / 2);
+        // What is wrong with an answer, or what is heard of it, is written smaller before it is cut.
+        let size = isQuestion ? WORDS.hint : WORDS.detail;
+        if (isQuestion && line) size = Math.max(0.8 * size, Math.min(size, size * room / this._size(line, size, -1, false)[0]));
+        this._detail.style = `font-size: ${size}px; color: ${css(this._colours.detail)};`;
+        const under = line ? this._size('Ag', size, -1, false)[1] + 1 : 0, words = this._size(title, this._size15, this._title.clutter_text.line_wrap ? room : -1)[1];
+        // Two whole lines in the capsule, and one when there is a line under them. The rest of a question is scrolled to.
+        const most = isQuestion ? (under ? 1 : 2) * this._size('Ag', this._size15)[1] : height - (this._face.isMessage ? 20 : 0) - under;
+        const shown = Math.min(words, most), top = Math.round((height - shown - under) / 2);
         this._scroll.set({x: left, y: top, width: room, height: shown});
         this._detail.set({x: left, y: top + shown + 1, width: room});
         this._words.set_size(width, height);
@@ -331,7 +337,6 @@ export class Pill {
         if (!this._colours || !this._face) return;
         const {state, kind, isMessage} = this._face, isLong = isMessage || kind === 'question';
         this._title.style = `font-weight: 600; font-size: ${this._size15 ?? WORDS.size}px; color: ${css(this._colours.text)};`;
-        this._detail.style = `font-size: ${kind === 'question' ? WORDS.hint : WORDS.detail}px; color: ${css(this._colours.detail)};`;
         this._title.clutter_text.set({line_wrap: isLong, ellipsize: isLong ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END});
         this._detail.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._scroll.vadjustment.value = 0;

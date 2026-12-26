@@ -17,7 +17,7 @@
 .versailles-meter { spacing: 3px; height: 24px; }
 .versailles-level { border-radius: 2px; background-color: #3a8bff; }
 
-.versailles-button { font-weight: 500; font-size: 14px; border-radius: 18px; padding: 0 4px; height: 36px; font-feature-settings: "tnum"; }
+.versailles-button { font-weight: 500; font-size: 14px; border-radius: 18px; padding: 0 4px; height: 36px; }
 .versailles-button:active { opacity: 0.7; }
 .versailles-round { padding: 0; width: 36px; }
 .versailles-bar .versailles-plain { padding: 0 14px; }

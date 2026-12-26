@@ -265,7 +265,7 @@ export class Interface {
             button.set_size(width, 36);
             return button;
         };
-        this._deny = wide('versailles-plain', '', this._say('Cancelar', 'Cancel'), 110, () => this._answerQuestion('denied'));
+        this._deny = wide('versailles-plain', this._say('Cancelar', 'Cancel'), null, 90, () => this._answerQuestion('denied'));
         this._approve = wide('versailles-main', this._say('Confirmar', 'Confirm'), null, 100, () => {
             const isYes = this._hand?.up && this._hand.question === this._question;
             this._hand = null;
@@ -453,14 +453,7 @@ export class Interface {
         this._hint = '';
         this._deadline = GLib.get_monotonic_time() / 1e6 + seconds;
         this._actionUntil = 0;
-        const count = () => {
-            const left = Math.max(0, Math.ceil(this._deadline - GLib.get_monotonic_time() / 1e6));
-            this._deny.label = `${this._say('Cancelar', 'Cancel')} ${left}`;
-            return left > 0 ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
-        };
-        count();
         this._draw(ASKING, summary, null);
-        this._after('question', 1000, count);
         this._offerSoon();
     }
 
@@ -498,7 +491,6 @@ export class Interface {
         // Over a question, speaking would be another request in its place.
         this._voice.visible = true;
         this._deny.reactive = this._approve.reactive = false;
-        this._cancel('question');
         this._cancel('answers');
     }
 
