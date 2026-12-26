@@ -283,9 +283,10 @@ public enum EarlyReading: Sendable {
 
 /// An observer that can hand out the screen while it still waits for it to settle.
 public protocol EarlyReadingObserver: DetailedObserver {
-    /// `reobserveDetailed(after:)`, with at most one `.screen` and one `.changed` on the way. `early` must not block.
+    /// `reobserveDetailed(after:picture:bringing:)`, with the picture, and at most one `.screen` and one `.changed` on the way.
+    /// `early` must not block.
     func reobserveDetailed(
-        after action: Action, early: @escaping @Sendable (EarlyReading) -> Void
+        after action: Action, bringing brought: BroughtApplication?, early: @escaping @Sendable (EarlyReading) -> Void
     ) async throws -> ScreenObservation
 }
 

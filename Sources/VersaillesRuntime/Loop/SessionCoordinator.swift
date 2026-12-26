@@ -2492,7 +2492,7 @@ public actor SessionCoordinator {
             let (readings, handOut) = AsyncStream<EarlyReading>.makeStream()
             async let asking: Void = askAhead(next, readings)
             defer { handOut.finish() }
-            let observation = try await observer.reobserveDetailed(after: action) { handOut.yield($0) }
+            let observation = try await observer.reobserveDetailed(after: action, bringing: brought) { handOut.yield($0) }
             handOut.finish()
             await asking
             diagnose(SettleListening.logLine(action, observation.measurement))

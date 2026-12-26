@@ -59,6 +59,18 @@ private struct Stage {
     }
 }
 
+/// What was handed out while the wait still ran, and when.
+private final class Handed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [(screen: ScreenObservation?, at: ContinuousClock.Instant)] = []
+    func add(_ reading: EarlyReading, at instant: ContinuousClock.Instant) {
+        let screen: ScreenObservation? = if case let .screen(observation) = reading { observation } else { nil }
+        lock.withLock { stored.append((screen, instant)) }
+    }
+    var screens: [(screen: ScreenObservation, at: ContinuousClock.Instant)] { lock.withLock { stored.compactMap { item in item.screen.map { ($0, item.at) } } } }
+    var changes: Int { lock.withLock { stored.count { $0.screen == nil } } }
+}
+
 private func shown(_ observation: ScreenObservation) -> String? {
     observation.update.snapshot.elements.first { $0.id == ElementID(rawValue: "text") }?.value
 }
@@ -259,6 +271,75 @@ struct AfterOpeningTests {
         #expect(observation.update.snapshot.app == sums)
         #expect(observation.measurement.settleEvidence == .ready)
         #expect(spent > .milliseconds(90) && spent < .milliseconds(330), "\(spent)")
+    }
+}
+
+/// The next step is thought of on the first reading that shows the window, and the wait still ends as soon as it is ready.
+@Suite("After an application is opened, with the next step thought of meanwhile", .timeLimit(.minutes(5)))
+struct AfterOpeningAskingAheadTests {
+    private func open(_ stage: Stage, _ app: AppRef = sums, wasRunning: Bool) async throws -> (ScreenObservation, Duration, Handed) {
+        await stage.observer.beginActiveObservation(readingAhead: false)
+        let (handed, started) = (Handed(), stage.time.now)
+        let observation = try await stage.time.run {
+            try await stage.observer.reobserveDetailed(
+                after: .openApplication(name: "Somas"), bringing: BroughtApplication(app: app, wasRunning: wasRunning, needsOnlyFocus: false)
+            ) { handed.add($0, at: stage.time.now) }
+        }
+        return (observation, started.duration(to: stage.time.now), handed)
+    }
+
+    @Test("a window that is there is handed out at once, and the wait is as short as with nobody to think", arguments: [(true, 130, 1), (false, 330, 2)])
+    func ready(wasRunning: Bool, limit: Int, readings: Int) async throws {
+        let stage = Stage()
+        let (observation, spent, handed) = try await open(stage, wasRunning: wasRunning)
+        #expect(observation.measurement.settleEvidence == .ready)
+        #expect(spent < .milliseconds(limit), "\(spent)")
+        let first = try #require(handed.screens.first)
+        #expect(stage.opened.duration(to: first.at) < .milliseconds(80))
+        #expect(handed.screens.count == 1 && handed.changes == 0)
+        #expect(stage.reader.treeCount == readings)
+    }
+
+    @Test("one just started whose window is still empty is handed out once there is something in it")
+    func fillsUp() async throws {
+        let stage = Stage { $0.isFilled = false }
+        stage.after(120, nil) { $0.isFilled = true }
+        let (observation, spent, handed) = try await open(stage, wasRunning: false)
+        #expect(observation.measurement.settleEvidence == .ready)
+        #expect(spent < .milliseconds(330), "\(spent)")
+        #expect(handed.screens.count == 1 && handed.screens.first.map { shown($0.screen) } == "half")
+    }
+
+    @Test("what changes after it was handed out voids it, and is in the reading that ends the wait", arguments: [true, false])
+    func changesAfter(wasRunning: Bool) async throws {
+        let stage = Stage()
+        stage.after(80) { $0.value = "whole" }
+        let (observation, spent, handed) = try await open(stage, wasRunning: wasRunning)
+        #expect(shown(observation) == "whole")
+        #expect(spent < .milliseconds(450), "\(spent)")
+        #expect(handed.screens.count == 1 && handed.changes == 1)
+    }
+
+    @Test("where the whole wait is needed, the window is handed out all the same", arguments: ["announcesNothing", "page", "browser"], [true, false])
+    func wholeWait(why: String, wasRunning: Bool) async throws {
+        let app = why == "browser" ? AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 22) : sums
+        let stage = Stage { ($0.front, $0.isPage, $0.announces) = (app, why != "announcesNothing", why != "announcesNothing") }
+        let (observation, spent, handed) = try await open(stage, app, wasRunning: wasRunning)
+        #expect(observation.measurement.settleEvidence == .timeout)
+        #expect(spent >= .milliseconds(450) && spent < .milliseconds(510), "\(spent)")
+        let first = try #require(handed.screens.first)
+        #expect(stage.opened.duration(to: first.at) < .milliseconds(150))
+        #expect(handed.screens.count == 1)
+        #expect(stage.reader.treeCount == 2)
+    }
+
+    @Test("the application from before, still in front, is neither read nor handed out")
+    func comesForwardLate() async throws {
+        let stage = Stage { $0.front = desk }
+        stage.after(90, nil) { $0.front = sums }
+        let (observation, _, handed) = try await open(stage, wasRunning: false)
+        #expect(observation.measurement.settleEvidence == .ready)
+        #expect(handed.screens.allSatisfy { $0.screen.update.snapshot.app == sums } && handed.screens.count == 1)
     }
 }
 

@@ -82,6 +82,31 @@ struct EarlyRoundTests {
         #expect(session.early.count == 1 && session.early.first?.hasPrefix("early round=1 used=yes") == true, "\(session.early)")
     }
 
+    @Test("the wait after an opening ends by the application that opened, with the next step thought of or not", arguments: [true, false])
+    func waitsForWhatOpened(wasRunning: Bool) async {
+        let session = makeSession(["open \"Notas\"\n", "click @b\ndone\n"], opens: notes, wasRunning: wasRunning)
+        await session.observer.onWait { _ in reading(second, 3, of: notes) }
+        await session.run()
+        #expect(await session.observer.brought.first == BroughtApplication(app: notes, wasRunning: wasRunning, needsOnlyFocus: false))
+    }
+
+    @Test("the window is ready before the thought is: the round waits for the answer already asked for, and asks nothing again")
+    func readyBeforeTheThought() async throws {
+        let session = makeSession(["open \"Notas\"\n", nil], opens: notes)
+        await session.observer.onWait { early in
+            await show(second, early, of: notes, until: session.writer)
+            return reading(second, 3, of: notes)
+        }
+        async let turn: Void = session.run()
+        #expect(await waitUntil { await session.observer.waitsOver == 1 && session.writer.requests.count == 2 })
+        #expect(await session.executor.executedSteps.count == 1)
+        session.writer.answerOpenCalls("click @b\ndone\n")
+        await turn
+        #expect(session.writer.requests.count == 2 && session.writer.cancelled == 0)
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "click"])
+        #expect(session.early.first?.hasPrefix("early round=1 used=yes") == true, "\(session.early)")
+    }
+
     @Test("the application is opened by the words alone, and the model is needed for the rest")
     func openedLocally() async {
         let session = makeSession(["click @b\ndone\n"], opens: notes, isWholeRouter: true)
@@ -358,11 +383,11 @@ struct EarlyRoundTests {
 
     /// `time`: what the limits of the loop run on; the real clock when there is none.
     private func makeSession(_ answers: [String?], sound: SwitchedSound? = nil, time: ManualTimeSource? = nil, opens app: AppRef? = nil,
-                             isWholeRouter: Bool = false) -> Session {
+                             wasRunning: Bool? = nil, isWholeRouter: Bool = false) -> Session {
         let writer = ScriptedWriter(answers), overlay = LoopFakeOverlay()
         let executor = FakeStepExecutor(customHandler: app.map { app in { @Sendable step in
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
-            if case .openApplication = step.action { result.openedApplication = app }
+            if case .openApplication = step.action { (result.openedApplication, result.openedApplicationWasRunning) = (app, wasRunning) }
             return result
         } })
         let observer = ScriptedWait(), log = RetestLogLines()
@@ -447,17 +472,22 @@ private actor ScriptedWait: EarlyReadingObserver {
 
     func onWait(_ wait: @escaping Wait) { self.wait = wait }
 
+    private(set) var brought: [BroughtApplication?] = []
+    private(set) var waitsOver = 0
+
     func reobserveDetailed(
-        after action: Action, early: @escaping @Sendable (EarlyReading) -> Void
+        after action: Action, bringing: BroughtApplication?, early: @escaping @Sendable (EarlyReading) -> Void
     ) async throws -> ScreenObservation {
+        brought.append(bringing)
         if let wait {
             self.wait = nil
             last = try await wait(early)
         }
+        waitsOver += 1
         return last
     }
     func reobserveDetailed(after action: Action) async throws -> ScreenObservation {
-        try await reobserveDetailed(after: action) { _ in }
+        try await reobserveDetailed(after: action, bringing: nil) { _ in }
     }
     func reobserve(after action: Action) async throws -> ObservationUpdate { try await reobserveDetailed(after: action).update }
     func currentObservation() async throws -> ObservationUpdate { last.update }
@@ -489,6 +519,15 @@ private final class ScriptedWriter: GeneratorProvider, @unchecked Sendable {
 
     func refuseOpenCalls() {
         for call in lock.withLock({ open }) { call.finish(throwing: VersaillesError.unsupported("refused")) }
+    }
+
+    func answerOpenCalls(_ text: String) {
+        for call in lock.withLock({ let calls = open; open = []; return calls }) {
+            call.onTermination = nil
+            call.yield(.textDelta(text))
+            call.yield(.finished(GenerationUsage(model: "scripted", total: .zero)))
+            call.finish()
+        }
     }
 
     func generate(_ request: GenerationRequest) -> AsyncThrowingStream<GenerationEvent, Error> {

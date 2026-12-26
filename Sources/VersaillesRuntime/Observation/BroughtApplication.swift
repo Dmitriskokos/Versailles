@@ -32,7 +32,7 @@ public struct BroughtApplication: Hashable, Sendable {
     /// it opened with ("12 GB") is not growing: one that was not in the reading before, `earlier`, may be.
     static func mayBeWhole(_ screen: AccessibilitySnapshot, since earlier: AccessibilitySnapshot?) -> Bool {
         let before = earlier ?? screen
-        return !screen.truncated && screen.pageFingerprint == nil && !screen.elements.contains { $0.rawRole == "AXWebArea" }
+        return !screen.truncated && !showsPage(screen)
             && !WaitingAnswers.isLoading(screen, since: before)
             && !WaitingAnswers.isLoading(valuesUnderAName(screen), since: valuesUnderAName(before))
             && screen.elements.contains { element in
@@ -40,6 +40,10 @@ public struct BroughtApplication: Hashable, Sendable {
                     && !PlayerOnScreen.windowButtonSubroles.contains(element.subrole ?? "")
                     && element.subrole != ScreenElement.floatingPlayerSubrole
             }
+    }
+
+    static func showsPage(_ screen: AccessibilitySnapshot) -> Bool {
+        screen.pageFingerprint != nil || screen.elements.contains { $0.rawRole == "AXWebArea" }
     }
 
     /// The texts that have a name, "Progresso", with their value alone, "20 %": `isLoading` looks no further than the name.
