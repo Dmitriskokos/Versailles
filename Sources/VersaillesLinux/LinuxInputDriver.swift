@@ -147,32 +147,9 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
 
     // MARK: Keys
 
-    /// Commands whose Mac chord is another one here, not the same key with Ctrl. The rest of the app, the safety gate
-    /// included, speaks the Mac's; only what is typed changes.
-    static func chord(for combo: KeyCombo) -> (key: String, modifiers: Set<Modifier>) {
-        switch (combo.key, combo.modifiers) {
-        case ("f", [.command, .control]): ("f11", [])
-        case ("q", [.command]): ("f4", [.option])
-        // "Minimiza a janela", "esconde o Firefox": Super+H does both here. With Ctrl they are other commands.
-        case ("m", [.command]), ("h", [.command]): ("minimize", [])
-        // Half of the screen: Super and an arrow.
-        case ("left", [.control, .function]): ("half-left", [])
-        case ("right", [.control, .function]): ("half-right", [])
-        case ("f", [.control, .function]): ("maximize", [])
-        case ("delete", [.command, .option]): ("forward-delete", [.shift])
-        case ("up", [.command]): ("home", [.control])
-        case ("down", [.command]): ("end", [.control])
-        case ("left-bracket", [.command]): ("left", [.option])
-        case ("right-bracket", [.command]): ("right", [.option])
-        // The whole screen to a file; alone, the key opens a window to choose a part.
-        case ("print-screen", []): ("print-screen", [.shift])
-        default: (combo.key, combo.modifiers)
-        }
-    }
-
     /// The symbols of X11, in the order they are pressed.
     static func symbols(for combo: KeyCombo) throws -> [UInt32] {
-        let chord = chord(for: combo)
+        let chord = combo.typedOnLinux
         var symbols: [UInt32] = []
         if !chord.modifiers.isDisjoint(with: [.control, .command]) { symbols.append(0xFFE3) }
         if chord.modifiers.contains(.option) { symbols.append(0xFFE9) }

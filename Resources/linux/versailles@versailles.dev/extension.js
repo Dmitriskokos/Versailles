@@ -94,7 +94,7 @@ export default class Versailles extends Extension {
     }
 
     start(argv, terminal) {
-        const program = new Program(argv, this, terminal);
+        const program = new Program(argv, this, this.metadata['version-name'] ?? '', terminal);
         this._programs.add(program);
         return program;
     }

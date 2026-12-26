@@ -20,6 +20,9 @@ extension WindowsSettings {
             do { try await assembly.applications.open(url: page) } catch { WindowsTrace.log("settings: the page did not open: \(error)") }
         }
         let version = Self.installedVersion() ?? "dev", language = Locale.preferredLanguages.first
+        // By the file that runs and not by `Bundle`, which believes a variable of the environment: a report goes only where the package says.
+        let program = processExecutablePath(pid: getpid()).map { URL(fileURLWithPath: $0) }
+        let sender: (any FailureReportSending)? = Self.configuredReportEndpoint(beside: program).flatMap { try? HTTPFailureReportSender(endpoint: $0) }
         self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: Outside(
             open: { host.openSettings($0, section: $1) },
             update: { host.updateSettings($0) },
@@ -60,6 +63,7 @@ extension WindowsSettings {
                 return FailureReportEnvironment(appVersion: version, systemName: "Linux", systemVersion: Self.systemName(of: computer),
                                                 localeIdentifier: language ?? Locale.current.identifier, macModel: nil)
             },
+            reportSender: sender,
             copyToClipboard: { host.copy($0) },
             // Not known yet when it is asked: the window says it later (`takeOwn`).
             saveReportFile: { host.save(String(decoding: $0, as: UTF8.self), as: "Versailles.json") ? nil : false },

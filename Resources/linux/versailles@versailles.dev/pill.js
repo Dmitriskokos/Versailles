@@ -373,7 +373,7 @@ export class Pill {
             target.restore();
             target.translate(MARK + 6, 0);
             target.pushGroup();
-            meter(target, MARK, Array.from({length: 7}, (_, i) => barHeight(i, this._level, time, isReduced)));
+            meter(target, MARK, Array.from({length: 7}, (_, i) => barHeight(i, this._level, time, isReduced)), this._colours);
             target.popGroupToSource();
             // Without movement the voice is seen by how strong they are.
             target.paintWithAlpha(isReduced ? 0.25 + 0.75 * this._level : 1);

@@ -5,14 +5,14 @@ import VersaillesCore
 import VersaillesProviders
 import VersaillesTestSupport
 
-/// The 265 corpus utterances through the full turn router, in local-only
+/// The 268 corpus utterances through the full turn router, in local-only
 /// mode (no providers): local steps with the expected canonical lines, and
 /// fast-path `decision`/`planner` verdicts degrade to `unableToDecide` only
 /// when a turn genuinely needs a provider. The corpus route is what the
 /// FastPath decided; the router must never contradict it.
 @Test func turnRouterCorpusMatchesAll265Cases() async throws {
     let cases = try RoutingFixtures.loadCorpus()
-    #expect(cases.count == 265, "corpus mudou: \(cases.count) casos (esperado 265)")
+    #expect(cases.count == 268, "corpus mudou: \(cases.count) casos (esperado 265)")
 
     let router = TurnRouterEngine(fastPath: FastPathEngine(system: .mac)) // local-only: no decision provider, no generator, the Mac's grammar
 
