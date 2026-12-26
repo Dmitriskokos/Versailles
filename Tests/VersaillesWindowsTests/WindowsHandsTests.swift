@@ -210,8 +210,9 @@ private final class Hands: @unchecked Sendable {
     }
 
     /// Three minutes at 150 words a minute still go to the editor as one message.
+    /// Without `ES_AUTOVSCROLL`, Windows answers that it took a text taller than the field and keeps none of it.
     @Test func aLongDirectInsertNeedsOneCheck() async throws {
-        let stage = Stage { let top = Stage.top(); return [top, Stage.child("EDIT", "", of: top, ES_MULTILINE)] }
+        let stage = Stage { let top = Stage.top(); return [top, Stage.child("EDIT", "", of: top, ES_MULTILINE | ES_AUTOVSCROLL)] }
         let editor = try #require(stage.made.last)
         let field = UInt(bitPattern: editor)
         let checks = OSAllocatedUnfairLock(initialState: 0)
