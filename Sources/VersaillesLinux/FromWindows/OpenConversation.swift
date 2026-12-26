@@ -80,6 +80,8 @@ actor OpenConversation {
             return
         }
         guard (try? await Task.sleep(for: wait)) != nil, !Task.isCancelled else { return }
+        // It may have ended in that moment: closed by hand, or by the lock of the screen.
+        guard voice.isConversing else { return }
         goesOn = true
         voice.goOn()
         guard await session.listen() else { return }

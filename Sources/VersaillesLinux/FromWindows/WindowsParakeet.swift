@@ -262,7 +262,8 @@ extension WindowsParakeet {
     }
 }
 
-/// Parakeet for a microphone nobody asked for, as the one left open after a request: what it hears stays on this computer.
+/// Parakeet for a microphone nobody asked for, as the one left open after a request: what it hears stays on this computer. When it
+/// cannot read, nobody hears.
 struct ParakeetOnlyHere: OnDeviceSpeechRecognizing {
     let id = ProviderID(rawValue: "windows-parakeet")
     let kind = ProviderKind.speechToText
@@ -273,7 +274,13 @@ struct ParakeetOnlyHere: OnDeviceSpeechRecognizing {
     func supportedLocales() async -> [String] { WindowsParakeetProvider.languages.sorted() }
 
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
-        try await WindowsParakeetProvider(hear: hear, reserve: nil).makeSession(locale: locale, format: format)
+        try await WindowsParakeetProvider(hear: { [hear] samples in
+            do {
+                return try await hear(samples)
+            } catch where !(error is CancellationError) {
+                throw OnlyTheRequestLeaves.nobodyHears
+            }
+        }, reserve: nil).makeSession(locale: locale, format: format)
     }
 }
 

@@ -43,14 +43,14 @@ extension WindowsSessionAssembly {
     /// Somebody said the name. With a request it is done, and otherwise listened to. False: something else goes on.
     func called(_ call: WakeActivation) async -> Bool {
         await ensureSession()
+        guard !voiceSession.isAway else { return false }
         guard call.phrase != nil || call.isByTheSound, let session = currentSession(), let voice = stateLock.withLock({ calledVoice }) else { return false }
         guard await isResting() else { return false }
         guard let request = call.request, !request.isEmpty else {
-            voice.press(by: call.origin)
             // They went on talking and none of it was written: the microphone of the request hears it again. Not with a name that
             // was written as something else, which would be part of the request.
             if call.isUnfinished, !call.isByTheSound, tail.offersACall { tail.hearTheCallAgain() }
-            await session.beginListening(locale: nil)
+            await voice.press(by: call.origin) { await session.beginListening(locale: nil) }
             return true
         }
         voice.converse()

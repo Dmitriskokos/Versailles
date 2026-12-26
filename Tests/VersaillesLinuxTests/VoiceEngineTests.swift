@@ -45,13 +45,21 @@ import Testing
         #expect(try #require(versailles_linux_library(folder.path, "uma.so", one)) != #require(versailles_linux_library(folder.path, "duas.so", other)))
     }
 
-    @Test func anEngineThatIsNotTheOneOfThisAppHearsNothing() async throws {
+    /// Not beside the test that downloads the real one: what this app knows is loaded once, wherever it was.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_VOICE_DOWNLOAD_TEST"] == nil)) func anEngineThatIsNotTheOneOfThisAppHearsNothing() async throws {
         for name in WindowsVoiceModel.engineParts.keys { _ = try library(name) }
         #expect(VoiceEngine.sherpa(in: folder) == nil)
         await #expect(throws: (any Error).self) { try await WindowsParakeet(folder: folder, keep: { false }).read([0.1]) }
     }
 
-    /// `PATH` is what any program of the person may change.
+    @Test(.timeLimit(.minutes(1))) func whatIsNoFileIsNotWaitedFor() throws {
+        let (_, sha256) = try library("fila.so")
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("fila.so"))
+        #expect(mkfifo(folder.appendingPathComponent("fila.so").path, 0o600) == 0)
+        #expect(versailles_linux_library(folder.path, "fila.so", sha256) == nil)
+        #expect(versailles_linux_library("/", "usr", sha256) == nil)
+    }
+
     @Test func aProgramIsTheOneOfTheSystemAndSoAreTheOnesItCalls() throws {
         let tool = try #require(versailles_win_tool_start("sh.exe", "-c 'echo $0 $PATH > escrito'", folder.path))
         defer { versailles_win_tool_end(tool) }

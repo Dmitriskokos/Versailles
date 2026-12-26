@@ -33,7 +33,7 @@ static void *run_tool(void *data) {
     pthread_mutex_lock(&tool->mutex);
     // It may have been given up before this thread had its turn.
     const pid_t pid = tool->pid = tool->stopped ? -1 : fork();
-    pthread_mutex_unlock(&tool->mutex);
+    if (pid != 0) pthread_mutex_unlock(&tool->mutex);
     if (pid == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         const int nothing = open("/dev/null", O_RDWR);
@@ -65,8 +65,7 @@ static void free_tool(Tool *tool) {
 
 void *versailles_win_tool_start(const char *program, const char *arguments, const char *folder) {
     if (!program || !arguments || !folder) return NULL;
-    // The names are the ones Windows gives: "curl.exe". The program is the one of Ubuntu, whatever PATH says, which any program of
-    // the person can change; and so is the bzip2 that tar looks for.
+    // The names are the ones Windows gives: "curl.exe". The programs are the ones of Ubuntu, and so is the bzip2 that tar looks for.
     char *name = g_strdup_printf("/usr/bin/%.*s", (int)(strlen(program) - (g_str_has_suffix(program, ".exe") ? 4 : 0)), program);
     char *line = g_strconcat(name, " ", arguments, NULL);
     Tool *tool = g_new0(Tool, 1);

@@ -27,9 +27,12 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private let names: @Sendable () -> [String]
     private let lock = NSLock()
     private var opening = Next.answer
+    private var presses = 0
     private var called = RequestOrigin.shortcut
     private var next = Next.anybody
     private var open = false
+    /// The microphone that is open is the one the person asked for (`OnlyTheRequestLeaves.isAsked`).
+    private var isAsked = false
     private var talking = false
     private var heardSound = false
     private var conversing = false
@@ -52,7 +55,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     /// The person pressed the button, or said the name: a conversation starts, and the next microphone to open is for their
     /// request.
-    func press(by origin: RequestOrigin = .shortcut) { lock.withLock { (opening, conversing, called) = (.request, true, origin) } }
+    func press(by origin: RequestOrigin = .shortcut) { lock.withLock { (opening, conversing, called, presses) = (.request, true, origin, presses + 1) } }
+    /// The same for the microphone that `open` opens now. When it opens none, the next one to open is not the person's.
+    func press(by origin: RequestOrigin = .shortcut, _ open: () async -> Void) async {
+        press(by: origin)
+        let mine = lock.withLock { presses }
+        await open()
+        lock.withLock { if presses == mine, opening == .request { opening = .answer } }
+    }
     /// The request came with the name: the conversation starts after it.
     func converse() { lock.withLock { conversing = true } }
     /// The next microphone to open goes on with the conversation.
@@ -160,8 +170,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let (errors, passed) = AsyncStream<VersaillesError>.makeStream()
         let forwarding = Task { [source = base.errors, weak self] in
             for await error in source {
-                // The request was heard and goes on. Nobody here can hear what comes after it, and that microphone only closes.
-                let isAfterTheRequest = error == OnlyTheRequestLeaves.nobodyHears && self?.lock.withLock { self?.next == .anybody } == true
+                // Only who hears after a request says this of a microphone the person asked for: the request was heard and goes on, and
+                // that microphone just closes.
+                let isAfterTheRequest = error == OnlyTheRequestLeaves.nobodyHears && self?.lock.withLock { self?.isAsked } == true
                 self?.failed()
                 if !isAfterTheRequest { passed.yield(error) }
             }
@@ -181,7 +192,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             opening = .answer
             open = true
             // After the name, whose words they are is only known at the end.
-            return next == .request && called == .shortcut
+            isAsked = next == .request && called == .shortcut
+            return isAsked
         }
         do {
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }

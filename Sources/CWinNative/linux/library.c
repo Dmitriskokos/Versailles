@@ -1,5 +1,4 @@
-// The engine of the voices is downloaded to a folder of the person and runs inside the app. Any program of theirs can write in
-// that folder, at any moment: only what this app knows is loaded.
+// The engine of the voices is downloaded to a folder of the person and runs inside the app: only the files this app knows are loaded.
 #define _GNU_SOURCE
 #include "versailles_win_native.h"
 
@@ -9,18 +8,25 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-// A copy in memory that nobody can write to any more, this app included. -1 when it is not the file of `sha256`.
+// A copy in memory that does not change any more. -1 when it is not the file of `sha256`.
 static int sealed_copy(const char *path, const char *name, const char *sha256) {
     const ssize_t largest = 256 << 20;
-    const int file = open(path, O_RDONLY | O_CLOEXEC);
+    // Something that is no file must not hold the voices waiting.
+    const int file = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    struct stat found_there;
     if (file < 0) return -1;
+    if (fstat(file, &found_there) != 0 || !S_ISREG(found_there.st_mode) || found_there.st_size >= largest) {
+        close(file);
+        return -1;
+    }
     const int copy = memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
     ssize_t size = 0, count = -1;
     while (copy >= 0 && size < largest && (count = sendfile(copy, file, NULL, 1 << 24)) > 0) size += count;
     close(file);
-    // Sealed first and read after: until then another program could still write in it.
+    // Sealed first and read after: what was read is what is loaded.
     int is_known = count == 0 && fcntl(copy, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) == 0;
     if (is_known) {
         char place[32], found[65];

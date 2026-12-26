@@ -10,6 +10,41 @@ final class LinuxVoiceSession: Sendable {
     let hold = LinuxHoldToTalk()
     let invocation = LinuxInvocation()
     let liveSpeech = LinuxLiveSpeech()
+
+    private struct State {
+        var isAway = false
+        var test: (any AudioInput)?
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// The screen is locked: no microphone opens, whoever asks.
+    var isAway: Bool { state.withLock { $0.isAway } }
+
+    /// Returns the microphone of the test in Settings, for whoever locks to close.
+    func away(_ isAway: Bool) -> (any AudioInput)? {
+        state.withLock {
+            $0.isAway = isAway
+            defer { $0.test = nil }
+            return $0.test
+        }
+    }
+
+    /// False: nobody is there to see that the microphone is open.
+    func testBegins(with microphone: any AudioInput) -> Bool {
+        state.withLock {
+            guard !$0.isAway else { return false }
+            $0.test = microphone
+            return true
+        }
+    }
+
+    /// False: the screen locked meanwhile, and what it heard is nobody's.
+    func testEnded() -> Bool {
+        state.withLock {
+            defer { $0.test = nil }
+            return $0.test != nil
+        }
+    }
 }
 
 // The voice of the session: what hears and says the answers, and what the person does with them.
@@ -19,6 +54,8 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
+        // Behind a locked screen no microphone opens and no request begins.
+        dependencies.confirmPresent = { [voiceSession] in !voiceSession.isAway }
     }
 
     /// What the voice decides of a session besides its ports.
@@ -97,18 +134,28 @@ extension WindowsSessionAssembly {
         case .invocationTextSubmitted(let text): Task { await submitText(text) }
         case .invocationVoiceToggle: Task { await toggleListening() }
         case .stopRequested: Task { await interrupt() }
-        case .personLeft: Task { await personLeft() }
-        case .personReturned: Task { await personReturned() }
+        case .personLeft:
+            // Before the task has its turn: nothing opens meanwhile.
+            let test = voiceSession.away(true)
+            Task { await close(test) }
+        case .personReturned:
+            _ = voiceSession.away(false)
+            Task { await tellTheName() }
         default: break
         }
     }
 
-    /// Starts a voice listening turn.
-    public func startListening() async {
+    /// Starts a voice listening turn. Whoever asks for it says when the request begins (`MicrophoneTail.beginAtThePress`).
+    private func startListening() async {
         await ensureSession()
         guard hearsSpeech else { return await sayThereIsNoVoice() }
-        stateLock.withLock { calledVoice }?.press()
-        await currentSession()?.beginListening(locale: nil)
+        await stateLock.withLock { calledVoice }?.press { await currentSession()?.beginListening(locale: nil) }
+        await closeIfAway()
+    }
+
+    /// The screen may lock while a microphone opens.
+    private func closeIfAway() async {
+        if voiceSession.isAway { await close(nil) }
     }
 
     /// Before the microphone: with nothing to understand it, opening it would only end in "couldn't start listening".
@@ -127,6 +174,8 @@ extension WindowsSessionAssembly {
 
     /// The bar opened to speak or type: listens at once, unless a request is under way. A reply read aloud gives way.
     public func listenForTheBar() async {
+        // Now, and not when the session is ready. What the microphone of the name heard before it is no part of the request.
+        tail.beginAtThePress()
         await ensureSession()
         // Still open from the last request: this is a new one.
         await endListening()
@@ -144,17 +193,33 @@ extension WindowsSessionAssembly {
 
     /// The screen locked. Nothing is heard behind it, where nothing shows that the microphone is open, and nothing is read
     /// aloud. The request under way ends: it does not go on when somebody comes back, nor leaves them its question.
-    public func personLeft() async {
+    public func personLeft() async { await close(voiceSession.away(true)) }
+
+    private func close(_ test: (any AudioInput)?) async {
+        await test?.stop()
         recentRequest.conversation.forget()
+        recentRequest.forget()
         stateLock.withLock { calledVoice }?.endConversation()
-        await names?.personLeft()
+        await tellTheName()
         await stateLock.withLock { stopListener }?.close()
-        await stateLock.withLock { calledVoice }?.stopSpeaking()
+        let voice = stateLock.withLock { calledVoice }
+        await voice?.stopSpeaking()
+        // After a request it stays open for the next one, when no request is there to be interrupted.
+        await voice?.stopListening()
+        await listening.closeIfUnused()
         await currentSession()?.interrupt(source: .safety)
     }
 
     /// The person is back, and what is shown is seen.
-    public func personReturned() async { await names?.personReturned() }
+    public func personReturned() async {
+        _ = voiceSession.away(false)
+        await tellTheName()
+    }
+
+    /// As it is now: the screen may have been unlocked before this had its turn.
+    private func tellTheName() async {
+        if voiceSession.isAway { await names?.personLeft() } else { await names?.personReturned() }
+    }
 
     /// Stops voice listening (and any active turn) back to idle.
     public func stopListening() async {
@@ -163,6 +228,7 @@ extension WindowsSessionAssembly {
 
     /// Listening when idle/thinking, stopped when listening.
     public func toggleListening() async {
+        tail.beginAtThePress()
         if await currentSession()?.state == .listening {
             await stopListening()
         } else {
@@ -175,8 +241,12 @@ extension WindowsSessionAssembly {
     func openConversation(over voice: CalledVoiceIO, _ coordinator: SessionCoordinator) -> OpenConversation {
         OpenConversation(
             voice: voice,
-            session: .init(listen: { [uiHost] in
+            session: .init(listen: { [uiHost, voiceSession] in
                 guard await coordinator.listenAgain() else { return false }
+                guard !voiceSession.isAway else {
+                    await coordinator.endListening()
+                    return false
+                }
                 uiHost?.overlayShow(stateCode: WindowsOverlay.stateCode(for: .listening), detail: appText("Pode continuar a falar", "You can keep talking"))
                 return true
             }, close: { await coordinator.endListening() }),
