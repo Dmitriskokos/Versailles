@@ -289,27 +289,41 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
 /// The visible cursor that travels to each point before the real mouse acts. The extension moves it with the frames of the screen
 /// (`cursor.js`), and says how long it takes.
-public final class WindowsPointerGuide: PointerGuide {
+public final class WindowsPointerGuide: PointerGuide, @unchecked Sendable {
     private let host: WindowsUIHost?
+    private let pulseLock = NSLock()
+    private var isPulsing = false
 
     public init(host: WindowsUIHost? = nil) { self.host = host }
 
     public func travel(to point: Point) async {
-        guard !Task.isCancelled, let time = await host?.arrowTravels(to: point), time > .zero else { return }
+        guard !Task.isCancelled else { return }
+        pulseLock.withLock { isPulsing = false }
+        guard let time = await host?.arrowTravels(to: point), time > .zero else { return }
         // One frame more, so it was drawn there when the click goes out.
         try? await Task.sleep(for: time + .milliseconds(16))
     }
 
     public func click() async {
         guard !Task.isCancelled else { return }
+        pulseLock.withLock { isPulsing = true }
         host?.arrow(.click)
     }
 
     public func beginTyping(near point: Point?) async {
         guard !Task.isCancelled else { return }
+        pulseLock.withLock { isPulsing = false }
         host?.arrow(.type, point)
     }
 
     /// The last ring is seen to its end by the extension alone, whatever comes next: nothing waits for it.
-    public func finish() async { host?.arrow(.leave) }
+    public func waitForClickPulse() async {
+        guard pulseLock.withLock({ isPulsing }) else { return }
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+
+    public func finish() async {
+        pulseLock.withLock { isPulsing = false }
+        host?.arrow(.leave)
+    }
 }
