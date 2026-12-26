@@ -1015,6 +1015,53 @@ extension SettingsLine {
         #expect(try LocalOnlyChoice.isOn(in: store) == false)
     }
 
+    /// The app then does only what is local, so the page says so and why, also to who already has a key saved.
+    @Test(arguments: ["pt-BR", "en-US"]) func aLocalModeChoiceThatCannotBeReadIsSaidUntilTheGuideIsWalkedAgain(_ language: String) async throws {
+        let secrets = InMemorySecretStore()
+        try await secrets.setSecret(Secret("jev-key-exemplo-1234"), for: #require(ConfiguredProvider.jev().secretRef))
+        let bench = try Bench(languages: [language], saved: [.jev()], secrets: secrets) {
+            $0.isScreenReaderActive = { true } // The window then waits for the person at the end.
+        }, broken = Data("{".utf8)
+        defer { bench.end() }
+        let store = await bench.settings.onboardingStore
+        await bench.settings.start()
+        await bench.settings.show(welcome: false)
+        #expect(await !Self.providerLines(bench).contains { $0.id == "provider.localOnly" }, "nothing to say about a choice that was never made")
+
+        try broken.write(to: store.fileURL)
+        await bench.take("window.activated\t", "provider.localOnly\t0")
+        let page = await Self.providerLines(bench)
+        #expect(page.contains(.toggle("provider.localOnly", true, enabled: false)))
+        let (why, way) = language == "pt-BR"
+            ? ("Não deu para ler a sua escolha de modo local", "Assistente inicial") : ("Your local-mode choice could not be read", "Welcome guide")
+        #expect(page.contains { if case let .status(.bad, said) = $0 { said.contains(why) && said.contains(way) } else { false } })
+        #expect(await bench.settings.generalPage.contains { if case let .row(title, _) = $0 { title == way } else { false } }, "the guide has that name")
+        #expect(try Data(contentsOf: store.fileURL) == broken, "it is kept until the person chooses again")
+
+        await bench.take("general.welcome\t", "welcome.next\t", "welcome.next\t", "welcome.skip\t", "welcome.next\t", "welcome.next\t")
+        _ = bench.asked.take()
+        await bench.take("welcome.skip\t")
+        #expect(try LocalOnlyChoice.isOn(in: store) == false)
+        #expect(bench.asked.take().contains("session"), "the app reads the choice again")
+        await bench.take("welcome.close\t", "window.closed\t") // The guide is there until the window closes.
+        await bench.settings.show(welcome: false)
+        let after = await Self.providerLines(bench)
+        #expect(after.contains(.toggle("provider.localOnly", false, enabled: true)))
+        #expect(!after.contains { if case let .status(_, said) = $0 { said.contains(why) } else { false } })
+    }
+
+    /// Who has no key is told about the key as before.
+    @Test func aLocalModeChoiceThatCannotBeReadDoesNotHideTheMissingKey() async throws {
+        let bench = try Bench(saved: [.quebraGalho()])
+        defer { bench.end() }
+        try Data("{".utf8).write(to: await bench.settings.onboardingStore.fileURL)
+        await bench.settings.show(welcome: false)
+        await bench.take("window.activated\t")
+        let page = await Self.providerLines(bench)
+        #expect(page.contains(.group("Falta quem decide")))
+        #expect(page.contains(.toggle("provider.localOnly", true, enabled: false)))
+    }
+
     @Test func oneSharedKeyOffersItsOtherUseInTheEditorOfOne() async throws {
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret("oc-key-exemplo-1234"), for: SharedKeyService.openCode.secretRef)
