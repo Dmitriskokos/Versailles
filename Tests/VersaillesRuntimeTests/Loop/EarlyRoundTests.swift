@@ -173,9 +173,9 @@ struct EarlyRoundTests {
         #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"])
     }
 
-    @Test("one more element appears between the early reading and the one that counts: one call, on the last screen")
+    @Test("one more element appears between the early reading and the one that counts: the early call is dropped and the round is asked again")
     func oneMoreElement() async throws {
-        let session = makeSession(["click @a\n", "click @b\ndone\n"])
+        let session = makeSession(["click @a\n", "click @a\ndone\n", "click @c\ndone\n"])
         let oneMore = button("extra", "Nova linha")
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
@@ -183,9 +183,10 @@ struct EarlyRoundTests {
             return reading(second + [oneMore], 3)
         }
         await session.run()
-        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["click", "click"])
-        #expect(session.writer.requests.count == 2, "one call for the round")
         #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"], "\(session.early)")
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["click", "click"])
+        #expect(await session.executor.executedSteps.last?.action == .click(target: .element(ElementID(rawValue: "c")), button: .left, count: 1),
+                "the step of the new screen ran")
     }
 
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
