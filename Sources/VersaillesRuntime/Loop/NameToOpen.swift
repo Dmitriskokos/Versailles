@@ -6,7 +6,8 @@ enum NameToOpen {
     case asWritten
     case completed(String)
     case several([FastPathApplication])
-    case unknown
+    /// The name it was asked for by, without the "app do" before it.
+    case unknown(String)
 
     init(_ name: String, in resolver: (any FastPathApplicationResolving)?, system: HostSystem) {
         // As written: what the executor opens already (an installed app by its exact name, a folder or a page of Windows,
@@ -15,10 +16,11 @@ enum NameToOpen {
               system != .windows || !FastPathConfig.windowsSystemFolders.values.contains(name)
                 && FastPathConfig.windowsSettingsPage(named: name) == nil,
               resolver.isApplicationRunning(bundleID: name) != true else { self = .asWritten; return }
-        let found = FastPathEngine(appResolver: resolver, system: system).applications(named: name)
+        let engine = FastPathEngine(appResolver: resolver, system: system)
+        let found = engine.applications(named: name)
         if found.count > 1 { self = .several(found); return }
         if let app = found.first { self = .completed(app.displayName); return }
-        self = name.contains(".") && !name.contains(where: \.isWhitespace) ? .asWritten : .unknown
+        self = name.contains(".") && !name.contains(where: \.isWhitespace) ? .asWritten : .unknown(engine.withoutApplicationOf(name))
     }
 
     /// What the model is told after a name that no application answers to, with those that sound like it. Apart from the
