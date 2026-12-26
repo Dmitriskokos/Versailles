@@ -24,6 +24,9 @@ public enum HeldAnswerEnding: Hashable, Sendable {
 /// or the screen gave orders, or nobody knows what the step acts on: those wait for the proof (`QuietWatch` silences the
 /// computer to have it). On a call every question waits for it: whoever is at the other end hears what is asked, and may say
 /// the name on purpose. What does not count leaves the question open.
+///
+/// The shortcut held while they are said is as good as a click, on a call too, and only for the requests that the name is enough
+/// for.
 enum SpokenApproval {
     /// `measured`: what is known of who said the words; nil when nobody can tell. `mayBeFromACall`: they may be of somebody at the
     /// other end of one.
@@ -34,7 +37,8 @@ enum SpokenApproval {
         let isInTheRoom = measured?.isSomebodyNear == true
         return switch origin {
         case .typed: !isOnlyForTheRoom(evaluation)
-        case .shortcut: isInTheRoom || !isOnlyForTheRoom(evaluation)
+        // The hand on the keys is as good as a click for what nobody doubts who asked for.
+        case .shortcut: isInTheRoom || takesTheName(evaluation, requestedBy: speaker)
         // Some of the words were heard coming out of the computer: the name may be one of them.
         case .wakePhrase:
             isInTheRoom || measured != .loudspeaker && measured != .mixed && !mayBeFromACall && takesTheName(evaluation, requestedBy: speaker)
@@ -42,7 +46,8 @@ enum SpokenApproval {
         }
     }
 
-    /// Whether the name stands for the proof that nobody has, off a call.
+    /// Whether the name stands for the proof that nobody has, off a call, and the hand on the keys anywhere: nobody doubts who asked, nor
+    /// what for.
     static func takesTheName(_ evaluation: SafetyEvaluation?, requestedBy speaker: RequestSpeaker) -> Bool {
         speaker != .loudspeaker && speaker != .overheard && !isOnlyForTheRoom(evaluation)
     }

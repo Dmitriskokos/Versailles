@@ -9,12 +9,13 @@ struct QuietWatchTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var playing = true
-        private let call: Bool?
+        private var call: Bool?
         init(call: Bool? = false) { self.call = call }
         func stop() { lock.withLock { playing = false } }
+        func hangUp() { lock.withLock { call = false } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? { lock.withLock { playing } }
-        func isInACall() async -> Bool? { call }
+        func isInACall() async -> Bool? { lock.withLock { call } }
     }
 
     @Test("a word said over a video and delivered long after it stopped was not said in silence", arguments: [
@@ -93,12 +94,22 @@ struct QuietWatchTests {
         #expect(await watch.mayBeFromACall(since: time.source.now()) == may)
         #expect(await watch.soundLeft == soundLeft)
         playback.stop()
+        playback.hangUp()
         time.advance(by: .seconds(1))
         #expect(await watch.mayBeFromACall(since: time.source.now() - .milliseconds(700)) == may, "begun as it ended")
         #expect(await watch.mayBeFromACall(since: nil) == may, "nobody knows when it began")
         #expect(await !watch.mayBeFromACall(since: time.source.now()))
         time.advance(by: .seconds(5))
         #expect(await !watch.mayBeFromACall(since: nil))
+    }
+
+    /// The other side says nothing just now, or comes out where the microphone does not hear it: it is a call all the same.
+    @Test("whether it is a call is asked with no sound too", arguments: [(true as Bool?, true), (nil, true), (false, false)])
+    func aSilentCall(call: Bool?, may: Bool) async {
+        let time = ManualTimeSource(), playback = Playback(call: call), watch = QuietWatch(playback, now: time.source.now)
+        playback.stop()
+        #expect(await watch.wasQuiet(since: time.source.now()))
+        #expect(await watch.mayBeFromACall(since: time.source.now()) == may)
     }
 
     @Test("a question nobody closed gives the sound back all the same")

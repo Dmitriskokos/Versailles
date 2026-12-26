@@ -11,14 +11,16 @@ struct SpokenApprovalTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var playing: Bool?
-        private var heard = 0
+        private var heard = 0, asked = 0
         init(_ playing: Bool?) { self.playing = playing }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
         /// How many looks found sound.
         var timesHeard: Int { lock.withLock { heard } }
+        var timesAsked: Int { lock.withLock { asked } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? {
             lock.withLock {
+                asked += 1
                 if playing == true { heard += 1 }
                 return playing
             }
@@ -80,6 +82,15 @@ struct SpokenApprovalTests {
             return turn
         }
 
+        /// From now on `sound` plays, or nothing, for longer than an answer takes: none of it reaches back to what played before.
+        func plays(_ sound: Bool?) async {
+            playback.play(sound)
+            guard sound == false else { return }
+            let before = playback.timesAsked
+            #expect(await waitUntil { playback.timesAsked > before + 1 })
+            time.advance(by: QuietWatch.answerLength + .seconds(1))
+        }
+
         /// What became of the one answer given: true once its step ran, false once the coordinator said it set the
         /// answer aside, the question still there. Neither is guessed from how long it took.
         func runs() async -> Bool {
@@ -94,7 +105,7 @@ struct SpokenApprovalTests {
     private static func answers(_ label: String, _ words: String, requestOver: Bool, answerOver: Bool?, _ way: Way) async -> Bool {
         let bench = await Bench(label, playing: requestOver)
         let turn = await bench.ask(label, sound: requestOver)
-        bench.playback.play(answerOver)
+        await bench.plays(answerOver)
         switch way {
         case .listener:
             #expect(await waitUntil { await bench.listener.isOpen })
@@ -162,12 +173,16 @@ struct SpokenApprovalTests {
         await turn.value
     }
 
-    @Test("the shortcut approves whatever plays")
-    func theShortcut() async {
-        let bench = await Bench("Enviar", playing: true)
-        let turn = await bench.ask("Enviar", sound: true)
-        await bench.coordinator.handleTranscript(bench.said("pode mandar", .shortcut))
-        #expect(await bench.runs())
+    /// The hand on the keys says who answers, and not who asked: what a sound may have asked for is answered in silence.
+    @Test("the shortcut approves whatever plays, when what was asked for was not over sound", arguments: [
+        (false, true, true), (true, true, false), (true, false, true),
+    ])
+    func theShortcut(requestOver: Bool, answerOver: Bool, approves: Bool) async {
+        let bench = await Bench("Enviar", playing: requestOver)
+        let turn = await bench.ask("Enviar", sound: requestOver)
+        await bench.plays(answerOver)
+        await bench.coordinator.handleTranscript(bench.said("pode mandar", .shortcut, sound: answerOver))
+        #expect(await bench.runs() == approves)
         await bench.coordinator.stop()
         await turn.value
     }
@@ -239,8 +254,9 @@ struct SpokenApprovalTests {
         }
         #expect(heard.isByName)
         for origin in [RequestOrigin.shortcut, .typed] {
-            let bench = await Bench("Enviar", playing: true)
-            let turn = await bench.ask("Enviar", sound: true)
+            let bench = await Bench("Enviar", playing: false)
+            let turn = await bench.ask("Enviar", sound: false)
+            await bench.plays(true)
             await bench.coordinator.handleTranscript(bench.said(words, origin))
             #expect(await bench.runs(), "\(words), \(origin)")
             await bench.coordinator.stop()
@@ -285,15 +301,20 @@ struct SpokenApprovalTests {
                     SpokenApproval.counts(origin, measured: measured, requestedBy: speaker, evaluation: evaluation, mayBeFromACall: onACall, words: words)
                 }
                 for near in [MeasuredVoice.room, .silence] {
-                    #expect(counts(.openMicrophone, near) && counts(.wakePhrase, near) && counts(.shortcut, near), "\(speaker), \(near)")
-                    #expect(counts(.openMicrophone, near, onACall: true) && counts(.wakePhrase, near, onACall: true), "\(speaker), \(near)")
+                    for onACall in [false, true] {
+                        #expect(counts(.openMicrophone, near, onACall: onACall) && counts(.wakePhrase, near, onACall: onACall)
+                            && counts(.shortcut, near, onACall: onACall), "\(speaker), \(near)")
+                    }
                 }
                 let isAskedHere = speaker != .loudspeaker && speaker != .overheard
                 for unproven in [nil, MeasuredVoice.partly] {
                     #expect(!counts(.openMicrophone, unproven))
                     #expect(counts(.wakePhrase, unproven) == (isAskedHere && !onlyForTheRoom), "\(speaker)")
                     #expect(!counts(.wakePhrase, unproven, onACall: true), "\(speaker)")
-                    #expect(counts(.shortcut, unproven) == !onlyForTheRoom)
+                    // The hand on the keys says who answers, and not who asked.
+                    for onACall in [false, true] {
+                        #expect(counts(.shortcut, unproven, onACall: onACall) == (isAskedHere && !onlyForTheRoom), "\(speaker), \(onACall)")
+                    }
                 }
                 for played in [MeasuredVoice.loudspeaker, .mixed] { #expect(!counts(.openMicrophone, played) && !counts(.wakePhrase, played)) }
                 #expect(counts(.typed, nil) == !onlyForTheRoom)

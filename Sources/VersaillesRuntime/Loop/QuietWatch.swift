@@ -23,10 +23,11 @@ actor QuietWatch {
     /// The question is being read out loud, which the silence would take away too.
     private var isReading: Bool
     private var silencing: Task<SoundSilence, Never>?
+    /// Somebody is on a call, whether anything of it is heard here or not.
     private var isInACall = false
     /// The system did not say whether sound plays.
     private var cannotTell = false
-    /// The last time somebody on a call was heard, or nobody could tell that it was not one.
+    /// The last time somebody was on a call, or nobody could tell that it was not one.
     private var lastCall: ContinuousClock.Instant?
     /// Since when nothing comes out of this computer, by the hand of `silencer`.
     private var silencedAt: ContinuousClock.Instant?
@@ -72,23 +73,25 @@ actor QuietWatch {
     /// What to tell somebody whose answer the sound that is left does not let count.
     var soundLeft: AnswerSetAside { isInACall ? .mayBeTheCall : cannotTell ? .cannotTell : .mayBeTheComputer }
 
-    /// Whether nothing played during an answer that ends now. `began`: the earliest its first word may have been said; without
-    /// it, the answer is taken to be as long as one can be.
-    func wasQuiet(since began: ContinuousClock.Instant? = nil) async -> Bool {
-        if await wasSilenced(before: began) { return true }
+    /// What there was during an answer that ends now. `began`: the earliest its first word may have been said; without it, the answer is
+    /// taken to be as long as one can be. `nothing`: no output played, at any moment from a little before it to now. `mayBeFromACall`:
+    /// somebody was on one at any of those moments, which silence alone does not deny.
+    func heard(since began: ContinuousClock.Instant? = nil) async -> (nothing: Bool, mayBeFromACall: Bool) {
         // Still playing as it ends: no beginning makes that silence, not even one read wrong.
-        if await isPlaying() { return false }
-        guard let lastSound else { return true }
+        let isPlaying = await isPlaying()
         // Whoever mutes a call and says it again is heard at once.
-        return began.map { $0 >= lastSound + Self.echoTail } ?? (now() - lastSound > Self.answerLength)
+        func reaches(_ last: ContinuousClock.Instant?) -> Bool {
+            guard let last else { return false }
+            return began.map { $0 < last + Self.echoTail } ?? (now() - last <= Self.answerLength)
+        }
+        return (!isPlaying && !reaches(lastSound), reaches(lastCall))
     }
 
-    /// Whether an answer that ends now may have come from the other end of a call. `began`: as in `wasQuiet`.
-    func mayBeFromACall(since began: ContinuousClock.Instant?) async -> Bool {
-        await isPlaying()
-        guard let lastCall else { return false }
-        return began.map { $0 < lastCall + Self.echoTail } ?? (now() - lastCall <= Self.answerLength)
-    }
+    /// Whether nothing played during an answer that ends now. `began`: as in `heard`.
+    func wasQuiet(since began: ContinuousClock.Instant? = nil) async -> Bool { await heard(since: began).nothing }
+
+    /// Whether an answer that ends now may have come from the other end of a call. `began`: as in `heard`.
+    func mayBeFromACall(since began: ContinuousClock.Instant?) async -> Bool { await heard(since: began).mayBeFromACall }
 
     /// Whether words that began at `began` were said with the computer silenced for this question.
     func wasSilenced(before began: ContinuousClock.Instant?) async -> Bool {
@@ -100,13 +103,14 @@ actor QuietWatch {
     /// Whether sound may be coming out now, once it was taken away if it is to be.
     @discardableResult func isPlaying() async -> Bool {
         let asked = now()
+        // First, and with no sound too: a call may be silent just now, or come out where nobody hears it here.
+        let call = await playback.isInACall()
+        isInACall = call == true
+        if call != false { lastCall = now() }
         let sound = await playback.isAnySoundPlaying()
         guard sound != false else { return false }
         lastSound = now()
         cannotTell = sound == nil
-        let call = await playback.isInACall()
-        isInACall = call == true
-        if call != false { lastCall = now() }
         // Something is still heard: this is no silence.
         if let silencedAt, asked > silencedAt { self.silencedAt = nil }
         guard let silencer, !isReading, !isOver else { return true }
@@ -116,11 +120,11 @@ actor QuietWatch {
         let silence = await task.value
         if silence == .inACall { isInACall = true }
         guard silence == .silent else { return true }
-        if isFirst {
-            silencedAt = now()
-            // It ended meanwhile, and gave back what was not taken yet.
-            if isOver { await silencer.giveBack(after: question) }
-        }
-        return await playback.isAnySoundPlaying() != false
+        // It ended meanwhile, and gave back what was not taken yet.
+        if isFirst, isOver { await silencer.giveBack(after: question) }
+        // One output is silent now. Another may play on.
+        let isLeft = await playback.isAnySoundPlaying() != false
+        if isLeft { lastSound = now() } else if isFirst { silencedAt = now() }
+        return isLeft
     }
 }

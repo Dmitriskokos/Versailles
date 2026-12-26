@@ -153,8 +153,13 @@ public actor ListeningVolume: SoundSilencing {
     /// The volume is about to change by request ("abaixa o volume"): it changes from what it was, not from the lowered one.
     public func giveBackNow() {
         waiting?.cancel()
-        movement?.cancel()
         silentFor = nil
+        putBack()
+    }
+
+    /// The output that was lowered gets its volume back at once. Who it was lowered for may go on with another one.
+    private func putBack() {
+        movement?.cancel()
         guard let now = lowered else { return }
         lowered = nil
         guard let volume = output.volume(of: now.output) else { return }
@@ -203,9 +208,8 @@ public actor ListeningVolume: SoundSilencing {
     private func lower() {
         guard anotherAppIsAudible() == true, let current = output.outputToLower() else { return }
         // Lowered again before the volume was all the way back: what it was before still counts.
-        if let now = lowered, now.output != current || output.volume(of: current).map({ isSame($0, now.last) }) != true {
-            giveBackNow()
-        }
+        // On another output, or moved by the person: that one is done with, and the question or the voice this is for goes on.
+        if let now = lowered, now.output != current || output.volume(of: current).map({ isSame($0, now.last) }) != true { putBack() }
         movement?.cancel()
         if lowered == nil {
             giveBackLeftovers()

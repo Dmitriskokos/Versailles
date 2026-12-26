@@ -240,22 +240,30 @@ Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por 
 
 | Situação | A voz aprova? | O que a pílula pede |
 |---|---:|---|
-| o computador em silêncio durante a resposta, ou o microfone mostrou que a voz é da sala (`VoiceInTheRoom`) | **sim, qualquer pergunta** | a palavra do botão (“confirmar”) ou o ato (“pode mandar”) |
+| o computador em silêncio durante a resposta inteira, em todas as saídas, ou o microfone mostrou que a voz é da sala (`VoiceInTheRoom`) | **sim, qualquer pergunta** | a palavra do botão (“confirmar”) ou o ato (“pode mandar”) |
 | há som, sem prova, fora de chamada, e o pedido não está sob a mesma dúvida | com o nome | “Versailles, confirmar” |
-| há som, sem prova, e o pedido também pode ter saído do computador (`loudspeaker`, `overheard`) | só com a prova | o app abaixa o som a zero enquanto a pergunta espera, e o devolve; aí vale a primeira linha |
+| há som, sem prova, e o pedido também pode ter saído do computador (`loudspeaker`, `overheard`) | só com a prova, nem com o atalho | o app abaixa o som a zero enquanto a pergunta espera, e o devolve; aí vale a primeira linha |
 | há som, sem prova, e a tela tentou dar ordens, um agente externo pediu, a tela escreveu o passo ou não se sabe qual é o alvo (`requiresPhysicalConfirmation`) | só com a prova, nunca só com o nome nem com o atalho | o mesmo: o app abaixa o som |
-| **numa chamada, com qualquer pedido** | só com a prova, nunca só com o nome | “Silencie a chamada e diga “confirmar”, ou clique”; o som da chamada não é tocado |
+| **numa chamada, com qualquer pedido** | só com a prova, nunca só com o nome; o atalho, só com o pedido sem dúvida | “Silencie a chamada e diga “confirmar”, ou clique”; o som da chamada não é tocado |
 | a palavra dita com o atalho segurado, também numa chamada, com o pedido sem dúvida | sim, sem outra prova: a mão no teclado vale como o clique | a palavra do botão ou o ato |
-| o sistema não diz se há som (macOS 14.0 e 14.1) | só com a prova, ou com o atalho | “Segure o atalho e diga “confirmar”, ou clique”; onde o atalho não responde, “Silencie o som e diga “confirmar”, ou clique” |
+| o sistema não diz se há som (macOS 14.0 e 14.1) | só com a prova, ou com o atalho num pedido sem dúvida | “Segure o atalho e diga “confirmar”, ou clique”; onde o atalho não responde, “Silencie o som e diga “confirmar”, ou clique” |
 | o pedido em dúvida, fora de chamada, numa saída sem volume que o app possa abaixar | só com a prova | “Silencie o som e diga “confirmar”, ou clique” |
 | exclusão permanente | nas mesmas condições, dizendo o ato | “pode apagar”; “confirmar” não basta |
 | rejeitar, cancelar, parar | **sim, sempre**, de qualquer origem | “não”, “cancela”, “para” |
 
 O que é bloqueado continua bloqueado, com qualquer resposta. Em risco `high`, um “sim” genérico continua não bastando. A prova da resposta vale também quando o pedido estava em dúvida: quem está na sala viu a pergunta e respondeu a ela.
 
+**A resposta é de uma pergunta só** (`ExpectedAnswer.id`, `SpokenAnswer.question`). Ela vale para a pergunta que estava na tela quando a fala começou, pelo tempo da primeira palavra, por mais tarde que chegue escrita. Se essa pergunta acabou enquanto a resposta era conferida, por clique, por tempo ou por outra fala, a resposta é jogada fora: não aprova nem recusa a seguinte, e não vira pedido novo.
+
+**O silêncio é da resposta inteira** (`QuietWatch.heard(since:)`): de meio segundo antes da primeira palavra até a hora de aprovar, em todas as saídas de som, e não só na que o sistema usa por padrão. Uma saída muda não é silêncio se outra toca. O que as palavras trazem anotado e o que o app ouviu nesse tempo têm de concordar; se um dos dois diz que havia som, havia. Sem saber quando a fala começou, contam os 5 s antes do fim dela.
+
+**“Há uma chamada?” é perguntado sempre**, também sem som nenhum e antes de olhar o som. Uma chamada que passou durante a resposta conta como chamada.
+
+**O prazo é o do relógio.** Passado o prazo, a pergunta não aprova mais nada, nem pelo clique, e não ganha mais tempo, mesmo que o aviso de fim ainda não tenha rodado.
+
 **Consequência aceita.** Quem está perto do computador também pode confirmar, por voz, qualquer pergunta que esteja na tela. A voz não identifica a pessoa. Quem não quer isso deixa o microfone fechado quando há outras pessoas por perto e responde pelo clique.
 
-**O som volta sempre** (`QuietWatch`, `SoundSilencing`, `ListeningVolume`). Volta quando a pergunta acaba, por resposta, tempo, cancelamento ou sessão encerrada, e quando o app fecha. O volume de antes fica anotado: se o app cair com o som em zero, ele volta na próxima abertura. O volume que a pessoa mexer nesse meio tempo é o dela, e o app não o desfaz. Numa chamada o som não é tocado. Com fone, ou com a chamada silenciada, a saída está muda ou o microfone prova a sala, e a voz vale direto. A regra é a mesma no Mac, no Windows e no Linux. Onde não dá para saber se há som, conta como som.
+**O som volta sempre** (`QuietWatch`, `SoundSilencing`, `ListeningVolume`). Volta quando a pergunta acaba, por resposta, tempo, cancelamento ou sessão encerrada, e quando o app fecha. O volume de antes fica anotado: se o app cair com o som em zero, ele volta na próxima abertura. O volume que a pessoa mexer nesse meio tempo é o dela, e o app não o desfaz. Se a saída muda com o som abaixado (um fone ligado, outra caixa), as duas voltam ao volume que tinham, e a pergunta continua a mesma. Numa chamada o som não é tocado. Com fone, ou com a chamada silenciada, a saída está muda ou o microfone prova a sala, e a voz vale direto. A regra é a mesma no Mac, no Windows e no Linux. Onde não dá para saber se há som, conta como som.
 
 **Uma resposta que não valeu diz por quê** (`AnswerSetAside`), cada vez, com o que dizer no lugar: veio do computador, foi dita antes da pergunta, não era a palavra, falta o nome, havia som. O tempo da pergunta recomeça uma vez só.
 

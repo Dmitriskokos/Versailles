@@ -381,6 +381,32 @@ private final class FakeOutputs: SoundOutput {
         #expect(outputs.speakers == 0.5)
     }
 
+    /// `overAListening`: the volume was lowered for the person's voice; else for the question before.
+    @Test("with another output from one lowering to the next, both get back what they had, and the question is still the same", arguments: [true, false])
+    func anotherOutput(overAListening: Bool) async {
+        let volume = make(), before = UUID(), question = UUID()
+        if overAListening {
+            volume.listeningBegan()
+            await volume.settled()
+            #expect(near(outputs.speakers, 0.1))
+        } else {
+            #expect(await volume.silence(for: before) == .silent)
+        }
+        outputs.change { ($0.current, $0.volumes["screen"]) = ("screen", 0.8) }
+        #expect(await volume.silence(for: question) == .silent)
+        #expect(outputs.speakers == 0.5, "nothing is asked of it any more")
+        #expect(outputs.volume(of: "screen") == 0)
+        await volume.giveBack(after: before)
+        volume.listeningEnded()
+        await volume.settled()
+        #expect(outputs.volume(of: "screen") == 0, "the question still waits")
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.5)
+        #expect(outputs.volume(of: "screen") == 0.8)
+        #expect(written.withLock { $0.isEmpty })
+    }
+
     // MARK: What is worn
 
     @Test func headphonesAreToldFromLoudspeakers() {

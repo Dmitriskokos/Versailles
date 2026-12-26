@@ -219,9 +219,10 @@ struct WhoSpokeTurnTests {
     /// An accepted answer runs its step a moment after the words were handed over: long enough to see it run.
     fileprivate static let answerTime: Duration = .milliseconds(150)
 
+    /// What was asked may have been the Mac's own sound: over sound, not even the shortcut held answers it.
     @Test("a 'sim' without the name, or with it while the Mac plays, answers nothing; the button does", arguments: [
         (RequestOrigin.openMicrophone, true as Bool?, false), (.openMicrophone, nil, false), (.openMicrophone, false, false),
-        (.shortcut, true, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
+        (.shortcut, true, false), (.shortcut, false, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
     ])
     func whoMayAnswerTheQuestion(origin: RequestOrigin, playing: Bool?, confirms: Bool) async throws {
         let bench = Bench(playing: playing, voiceMayAnswer: true)

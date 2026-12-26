@@ -132,6 +132,7 @@ extension WindowsSessionAssembly {
             self.lastVoiceTrouble.keep(trouble)
             return trouble.why
         }
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
         dependencies.measureVoice = { words, times in
             if let measured = test.measured { return measured }
             return await VoiceInTheRoom.measure(words, at: times)

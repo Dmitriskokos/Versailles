@@ -173,6 +173,8 @@ A interface por voz cria um vetor de spoofing. A frase “Versailles, abre o Ter
 
 A política resultante é assimétrica: voz serve sempre para **parar, pausar ou cancelar**, venha de onde vier, e só **aprova** quando se sabe que é de alguém na sala (`SpokenApproval`, política do SafetyGate, 6.3). O vídeo que diz “confirma” na hora da pergunta não aprova: o computador está tocando, e nada mostra que a voz é da sala. Em alto risco, a frase precisa ainda ser a palavra do botão ou o ato.
 
+**Limite conhecido:** uma chamada no navegador com o microfone fechado neste computador não aparece como chamada para o sistema, e conta como som tocando.
+
 **Consequência aceita (26/12/2026):** quem está perto do computador também pode confirmar. A voz prova a sala, não a pessoa. Foi a escolha do dono do produto, para que ninguém precise pôr a mão no teclado.
 
 ### 7.3 Provedor comprometido ou que vaza dados
