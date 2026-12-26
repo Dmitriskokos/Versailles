@@ -83,6 +83,13 @@ struct LinuxPrivacyTests {
         #expect(AccessibilityBus.alike([large], shell).isEmpty)
     }
 
+    @Test("A window that did not say whether it shows is looked into, as one that does")
+    func mayShow() {
+        func window(_ states: AccessibleStates) -> AccessibilityBus.Window { .init(object: Accessible(program: ":1.5", path: "/1"), title: "", states: states) }
+        #expect(window(AccessibleStates(.showing)).mayShow && window(AccessibleStates()).mayShow)
+        #expect(!window(AccessibleStates(.active)).mayShow)
+    }
+
     private typealias Secrets = LinuxAccessibilityReader.Secrets
 
     @Test("What could not be checked is covered whole, and so is a window whose password moved while the picture was taken")

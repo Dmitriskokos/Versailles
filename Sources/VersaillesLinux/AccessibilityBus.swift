@@ -399,6 +399,8 @@ final class AccessibilityBus: Sendable {
         var title: String
         var states: AccessibleStates
         var extents: Rect?
+        /// Also when it did not say: only one that says something else is left out.
+        var mayShow: Bool { states.contains(.showing) || states == AccessibleStates() }
     }
 
     func programs() async -> [Accessible] {
@@ -459,7 +461,7 @@ final class AccessibilityBus: Sendable {
     /// Whether what is in a menu is told with the window it opened from, and no window of its program has a password. The things of the menu are
     /// told at places that are not its own, maybe out of the window: they count wherever they are.
     func isClearWithItsWindows(_ menu: ShellWindow, isEnlarged: Bool) async -> Bool {
-        let windows = await siblings(of: menu), shown = windows.filter { $0.states.contains(.showing) }
+        let windows = await siblings(of: menu), shown = windows.filter(\.mayShow)
         guard let one = shown.first, Self.isToldWithItsWindow(menu, among: windows, toolkit: await toolkit(of: one.object)) else { return false }
         return await together(shown) {
             let tree = await self.tree(from: $0.object, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: true)
