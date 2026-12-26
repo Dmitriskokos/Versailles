@@ -39,26 +39,27 @@ extension WindowsSettings {
 
     /// Shared between the Permissions tab and step 2 of the welcome guide.
     var permissionsContentLines: [SettingsLine] {
-        let title = text("Microfone", "Microphone"), allowed = SettingsLine.status(.plain, text("Liberado", "Allowed"))
-        let microphone: [SettingsLine] = switch permissions.microphone {
-        case .granted: [.row(title, text("Para ouvir seus pedidos.", "To hear your requests."), mark: .check, on: .line), allowed]
+        let title = text("Microfone", "Microphone"), granted = SettingsLine.status(.plain, text("Concedida", "Granted"))
+        // Without it the person still types.
+        func microphone(_ why: String, mark: SettingsLine.Mark) -> SettingsLine { .row(title, text("Opcional · ", "Optional · ") + why, mark: mark, on: .line) }
+        let asked: [SettingsLine] = switch permissions.microphone {
+        case .granted: [microphone(text("Para ouvir seus pedidos.", "To hear your requests."), mark: .check), granted]
         case .denied, .restricted:
-            [.row(title,
-                  text("Sem ele, só dá para digitar. Na página que abre, ligue as chaves do microfone, até a dos aplicativos da área de trabalho.",
-                       "Without it, you can only type. On the page that opens, turn on the microphone switches, down to the one for desktop apps."),
-                  mark: .attention, on: .line),
+            [microphone(text("Sem ele, só dá para digitar. Na página que abre, ligue as chaves do microfone, até a dos aplicativos da área de trabalho.",
+                             "Without it, you can only type. On the page that opens, turn on the microphone switches, down to the one for desktop apps."),
+                        mark: .attention),
              .status(.plain, text("Bloqueado", "Blocked"))]
         case .notDetermined, .unknown:
-            [.row(title, text("Conecte um, ou escolha outro na página que abre.", "Connect one, or choose another on the page that opens."),
-                  mark: .attention, on: .line),
-             .status(.plain, text("Nenhum microfone encontrado", "No microphone found"))]
+            [microphone(text("Conecte um, ou escolha outro na página que abre.", "Connect one, or choose another on the page that opens."), mark: .attention),
+             .status(.plain, text("Sem microfone", "No microphone"))]
         }
-        return microphone + [
-            microphoneButton,
+        return [
             .row(text("Ler a tela, clicar e digitar", "Read the screen, click and type"),
                  text("O Windows não pede permissão para isto.", "Windows asks for no permission for this."),
                  mark: .check, on: .line),
-            allowed,
+            granted,
+        ] + asked + [
+            microphoneButton,
             .note(text("O Windows não deixa o Versailles mexer em programas abertos como administrador.",
                        "Windows does not let Versailles act on programs opened as administrator.")),
         ]

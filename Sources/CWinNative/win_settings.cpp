@@ -1407,7 +1407,10 @@ void drawDrag(HDC dc, int left, int top) {
         RECT card = drag.rows[drag.from];
         OffsetRect(&card, -left, static_cast<int>(std::lround(drag.at)) - top);
         InflateRect(&card, s(8), 0);
-        if (!g->theme.highContrast) dobra::shadow(canvas, exact(card), f(14), f(10), f(6), 0x000000, g->theme.light ? 0.16 : 0.42);
+        if (!g->theme.highContrast) {
+            dobra::shadow(canvas, exact(card), f(14), f(16), f(8), 0x000000, g->theme.light ? 0.16 : 0.42);
+            dobra::shadow(canvas, exact(card), f(14), f(3), f(1), 0x000000, g->theme.light ? 0.08 : 0.22);
+        }
         box(canvas, card, 14, g->theme.window, g->theme.border);
     }
     picture(drag.from, drag.at, s(2));
