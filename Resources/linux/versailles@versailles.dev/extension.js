@@ -23,6 +23,8 @@ export const PROGRAMS = '/usr/lib/versailles/';
 const BACK_SOON_MS = 2000;
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
+// How long a window may take to go where it is put.
+const PLACED_MS = 1000;
 // Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper of both sides, and AltGr.
 const MODIFIERS = new Set([Clutter.KEY_ISO_Level3_Shift, ...Array.from({length: 14}, (_, i) => Clutter.KEY_Shift_L + i)]);
 
@@ -355,6 +357,35 @@ const METHODS = {
         else if (byKey) await METHODS.Keys.call(this, {symbols: [Clutter.KEY_F11]}, program);
         else window.unmake_fullscreen();
         return true;
+    },
+
+    /** Puts a window on a part of its own screen: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there, so
+     *  that no number falls outside it, whatever the screen and its scale. Without a key: the person may be holding the shortcut to talk,
+     *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. False when the
+     *  window is in full screen, does not go, or needs more room: it is then as it was. */
+    async Place({id, part}, program) {
+        const [x, y, width, height] = Array.isArray(part) && part.length === 4 && part.every(Number.isFinite) ? part : [];
+        if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
+        await this._leaveOverview(program, false);
+        const window = this._window(id);
+        if (window.is_fullscreen() || !window.allows_move() || !window.allows_resize()) return false;
+        const flags = window.get_maximize_flags(), before = window.get_frame_rect();
+        if (flags) window.unmaximize();
+        const area = window.get_work_area_current_monitor();
+        const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
+        const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
+        window.move_resize_frame(true, left, top, right - left, bottom - top);
+        // A terminal keeps to whole letters, and so stays a little smaller.
+        const letter = 40 * global.display.get_monitor_scale(window.get_monitor());
+        for (const end = GLib.get_monotonic_time() / 1000 + PLACED_MS; GLib.get_monotonic_time() / 1000 < end;) {
+            await later(16);
+            const frame = this._window(id).get_frame_rect();
+            if (Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
+                && Math.abs(frame.width - right + left) <= letter && Math.abs(frame.height - bottom + top) <= letter) return true;
+        }
+        window.move_resize_frame(true, before.x, before.y, before.width, before.height);
+        if (flags) window.set_maximize_flags(flags);
+        return false;
     },
 
     /** Brings a program to the front, opening it first when it is not open. The shell gives it the right to come to the front;

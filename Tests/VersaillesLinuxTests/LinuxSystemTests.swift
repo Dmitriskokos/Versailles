@@ -131,6 +131,32 @@ struct LinuxSystemTests {
         #expect(overview.front == nil)
     }
 
+    @Test("A window goes to its half by the shell, with no key: one may be off, or be typed in a terminal", arguments: [
+        ("Left", "[0,0,0.5,1]", "true", 40, .pressed), ("Right", "[0.5,0,0.5,1]", "true", 40, .pressed),
+        // It needs more than half, the shell refused, another program came to the front.
+        ("Right", "[0.5,0,0.5,1]", "false", 40, .notPressed), ("Right", "[0.5,0,0.5,1]", nil, 40, .notPressed), ("Right", nil, "true", 41, .notPressed),
+    ] as [(String, String?, String?, Int32, MenuCommandOutcome)])
+    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async {
+        let gnome = FakeShell { method in
+            switch method {
+            case "Windows": """
+                {"windows":[{"id":7,"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":true,"x11":false,"shown":true}],
+                "screens":[],"pointer":[0,0],"overview":false,"asking":false}
+                """
+            case "Place": answer
+            default: "null"
+            }
+        }
+        let app = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: pid)
+        let done = await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
+            titledAnyOf: [title], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
+        #expect(done == outcome)
+        #expect(gnome.everythingAsked.map(\.method) == (part == nil ? ["Windows"] : ["Windows", "Place"]))
+        guard let part else { return }
+        let asked = gnome.everythingAsked.last?.arguments ?? ""
+        #expect(asked.contains("\"part\":\(part)") && asked.contains("\"id\":7"), "\(asked)")
+    }
+
     @Test("A program that counts from the shadow of its window is told by the size it gives, so a password is covered where it is")
     func shadow() throws {
         var window = try JSONDecoder().decode(ShellWindow.self, from: Data("""
