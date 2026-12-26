@@ -53,7 +53,7 @@ extension FastPathEngine {
     /// text needs more than the words of the request, which only a model that reads the screen has.
     public func textPlace(in request: String) -> TextPlace? {
         let said = Self.withoutCourtesy(LiveSpeechTokens(withoutTheCall(request)))
-        if let item = holding(said.words) ?? itemWithItsWords(request) { return item }
+        if let item = holding(said.words) ?? itemWithItsWords(request) ?? openedToWrite(said) { return item }
         for start in said.words.indices where TextPlace.prepositions.contains(said.words[start]) {
             guard var place = named(in: said, at: start) else { continue }
             guard let content = noted(said, around: start..<place.end) ?? dictated(said, around: start..<place.end)
