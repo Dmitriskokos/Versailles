@@ -3,12 +3,16 @@
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
 #include <libsecret/secret.h>
+#include <gcrypt.h>
 #include <png.h>
 #include <turbojpeg.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 
-// The C library shows it only to who defines _GNU_SOURCE, which a module cannot.
+// The C library shows them only to who defines _GNU_SOURCE, which a module cannot.
 extern int memfd_create(const char *name, unsigned int flags);
+extern int pipe2(int ends[2], int flags);
+extern int accept4(int server, struct sockaddr *address, socklen_t *size, int flags);
 
 // No other program of the person may read the memory or the files of this one, nor take its descriptors, however the system was set up.
 static inline void versailles_keep_to_itself(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); }
@@ -65,3 +69,32 @@ static inline int versailles_extension_turn_on(const char *extension) {
     return done;
 }
 
+// The digests and the signatures of the sign-in, by the library the keyring already brings. Whoever comes first gets it ready.
+static inline void versailles_crypto_ready(void) {
+    static gsize is_ready = 0;
+    if (!g_once_init_enter(&is_ready)) return;
+    if (!gcry_control(GCRYCTL_INITIALIZATION_FINISHED_P)) {
+        gcry_check_version(NULL);
+        gcry_control(GCRYCTL_INIT_SECMEM, 32768, 0);
+        gcry_control(GCRYCTL_INITIALIZATION_FINISHED, 0);
+    }
+    g_once_init_leave(&is_ready, 1);
+}
+static inline void versailles_sha256(const void *bytes, size_t count, unsigned char digest[32]) {
+    versailles_crypto_ready();
+    gcry_md_hash_buffer(GCRY_MD_SHA256, digest, count ? bytes : "", count);
+}
+/// RSASSA-PKCS1-v1_5 of a SHA-256 digest. Only public values come in here. Anything that is not a yes is a no.
+static inline int versailles_rsa_signed(const unsigned char *modulus, int modulus_count, const unsigned char *exponent, int exponent_count,
+                                        const unsigned char digest[32], const unsigned char *signature, int signature_count) {
+    versailles_crypto_ready();
+    gcry_sexp_t key = NULL, data = NULL, signed_data = NULL;
+    const int is_valid = gcry_sexp_build(&key, NULL, "(public-key (rsa (n %b) (e %b)))", modulus_count, modulus, exponent_count, exponent) == 0
+        && gcry_sexp_build(&data, NULL, "(data (flags pkcs1) (hash sha256 %b))", 32, digest) == 0
+        && gcry_sexp_build(&signed_data, NULL, "(sig-val (rsa (s %b)))", signature_count, signature) == 0
+        && gcry_pk_verify(signed_data, data, key) == 0;
+    gcry_sexp_release(key);
+    gcry_sexp_release(data);
+    gcry_sexp_release(signed_data);
+    return is_valid;
+}
