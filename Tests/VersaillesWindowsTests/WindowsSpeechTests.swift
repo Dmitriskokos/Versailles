@@ -290,7 +290,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         try await body(voice)
     }
 
-    /// The engine of Windows takes the whole app down when it generates two at once.
+    /// Concurrent generation can crash the Windows speech engine.
     @Test func theNextReplyOnlyEntersTheEngineWhenTheOneThatWasCutLeaves() async throws {
         try await whileOneThatWasCutStays { voice in
             let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice) }

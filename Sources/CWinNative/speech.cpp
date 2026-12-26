@@ -235,14 +235,15 @@ std::string cleanTabField(std::string s) {
     return s;
 }
 
-// The voice engine of Windows takes the whole app down when it generates two speeches at once. One that was cancelled goes on
-// in there after its waiter left, so the turn belongs to the operation, and is given back when the last of the two lets it go.
+// Concurrent synthesis can crash the Windows speech engine. Cancellation wakes the caller
+// before the engine stops, so both the caller and the completion handler own the turn.
 std::atomic<int> generatingNow{0};
 std::atomic<int> mostGeneratedAtOnce{0};
 std::atomic<int> waitingForTurn{0};
 
 class EngineTurn {
     bool taken = false;
+    bool pending = false;
 
     static HANDLE turn() {
         static const HANDLE one = CreateSemaphoreW(nullptr, 1, 1, nullptr);
@@ -253,8 +254,13 @@ public:
     EngineTurn() = default;
     EngineTurn(const EngineTurn&) = delete;
     EngineTurn& operator=(const EngineTurn&) = delete;
+    void started() { pending = true; }
+    void completed() { pending = false; }
+
     ~EngineTurn() {
-        if (!taken) return;
+        // Even if WinRT refuses the callback, never admit a second synthesis without
+        // evidence the first ended. Subsequent callers still have a bounded wait.
+        if (!taken || pending) return;
         generatingNow.fetch_sub(1, std::memory_order_acq_rel);
         ReleaseSemaphore(turn(), 1, nullptr);
     }
@@ -384,6 +390,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE Invoke(Op* /*asyncInfo*/, AsyncStatus /*status*/) override {
         waitAtTestGate(testPhase, testOwner);
+        if (turn) turn->completed();
         turn.reset();
         doneEvent->signal();
         return S_OK;
@@ -875,6 +882,7 @@ int versailles_win_tts_synthesize(
         if (FAILED(synth->SynthesizeTextToStreamAsync(textH.value, synthOp.out())) || !synthOp) {
             return VERSAILLES_WIN_TTS_ERROR;
         }
+        turn->started();
         const int synthWait = waitForAsync<SpeechStreamAsyncOp, SpeechStreamCompletedHandler>(synthOp.get(), cancel, 1, turn);
         if (synthWait != VERSAILLES_WIN_TTS_OK) return synthWait;
 
