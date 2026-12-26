@@ -146,8 +146,8 @@ public struct CommandGrammar: Sendable {
         if joined == "fecha tudo" || joined == "close everything" || joined == "close all" {
             return .noMatch(.openEndedTask)
         }
-        // --- hide a named app
-        if let result = hideCommand(words: words, snapshot: snapshot) { return result }
+        // --- hide, minimize or fill the screen: a named app, or the window in front
+        if let result = windowCommand(words: words, snapshot: snapshot) { return result }
         // --- close or quit a named app, a window or a tab
         if let result = closeCommand(words: words, original: originalRemainder, snapshot: snapshot) { return result }
         // --- close something else (a thing on the screen) -> decision
