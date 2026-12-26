@@ -50,10 +50,12 @@ public final class LinuxUIHost: @unchecked Sendable {
     private struct Attached: Encodable, Sendable { var portuguese: Bool, icon: Bool }
     private struct Keys: Encodable, Sendable { var accelerator: String, name: String }
     private struct Pill: Encodable, Sendable { var state: Int, title: String?, detail: String? }
+    private struct Notice: Encodable, Sendable { var title: String, text: String }
     private struct Level: Encodable, Sendable { var level: Float }
     private struct Place: Encodable, Sendable { var x: Double, y: Double, width: Double, height: Double, style: Int }
     private struct Move: Encodable, Sendable { var does: Arrow, x: Double?, y: Double? }
     private struct Question: Encodable, Sendable { var id: String, summary: String, seconds: Int }
+    private struct Hint: Encodable, Sendable { var text: String, isHeard: Bool }
     private struct Words: Encodable, Sendable { var text: String?, complete = false, brief = false }
     private struct Bar: Encodable, Sendable { var voice: Bool }
     private struct Theme: Encodable, Sendable { var theme: String }
@@ -152,6 +154,13 @@ public final class LinuxUIHost: @unchecked Sendable {
         narration.show([detail, title, name].compactMap(\.self).first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, on: .pill)
     }
 
+    /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is taken.
+    func overlayNotice(title: String, text: String) -> Bool {
+        guard shell.callNow("Notice", Notice(title: title, text: text), as: Bool.self) == true else { return false }
+        narration.show("\(title). \(text)", on: .pill)
+        return true
+    }
+
     public func setAudioLevel(_ level: Float) { if level.isFinite { shell.send("Level", Level(level: level)) } }
 
     public func overlayHighlight(x: Double, y: Double, width: Double, height: Double, style: Int) {
@@ -176,8 +185,9 @@ public final class LinuxUIHost: @unchecked Sendable {
         narration.show(summary, on: .pill)
     }
 
-    public func overlayConfirmHint(_ text: String) {
-        shell.send("Hint", Words(text: text))
+    /// `isHeard`: the words of the person, as they say them. The last ones are what is seen of a long line.
+    public func overlayConfirmHint(_ text: String, isHeard: Bool = false) {
+        shell.send("Hint", Hint(text: text, isHeard: isHeard))
         narration.show(text, on: .pill)
     }
 

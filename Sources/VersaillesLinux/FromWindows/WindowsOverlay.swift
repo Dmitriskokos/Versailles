@@ -163,7 +163,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
             answerWords = words
             return words.map(Self.drawn) ?? currentHint ?? ""
         }
-        if let line, !headless { host?.overlayConfirmHint(line) }
+        if let line, !headless { host?.overlayConfirmHint(line, isHeard: words != nil) }
     }
 
     /// The line currently under the question (what is heard, then the hint, take precedence over the invitation).
@@ -187,6 +187,13 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
     public func hide() async {
         host?.overlayHide()
+    }
+
+    /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is
+    /// taken.
+    public func showNotice(_ title: String, _ text: String) -> Bool {
+        guard !isAsking, !headless else { return false }
+        return host?.overlayNotice(title: Self.drawn(title), text: Self.drawn(text)) ?? false
     }
 
     // MARK: - Extras

@@ -102,12 +102,29 @@ struct LinuxQuestionTests {
         await overlay.showConfirmationHint("Não entendi")
         overlay.showAnswerWords("sim, pode")
         #expect(overlay.isAsking && overlay.presentedHint == "sim, pode")
+        #expect(!overlay.showNotice("Versão nova", "Reinicie para atualizar"))
         overlay.showAnswerWords(nil)
         #expect(overlay.presentedHint == "Não entendi")
         gnome.tell("stop")
         _ = await approved.value
         #expect(!overlay.isAsking && overlay.presentedHint == nil)
         host.stop()
+    }
+
+    @Test("A notice of the app is drawn and said without a secret in it, and is not when the place is taken")
+    func notice() async {
+        for (answer, isShown) in [("true", true), ("false", false)] {
+            let gnome = FakeShell { $0 == "Notice" ? answer : "null" }
+            let host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: gnome.way))
+            #expect(WindowsOverlay(host: host).showNotice("Não estou ouvindo", "O cartão 4111 1111 1111 1111 está no microfone") == isShown)
+            host.overlayHide()
+            await gnome.wasAsked("Hide")
+            let asked = gnome.everythingAsked
+            #expect(asked.contains { $0.method == "Notice" && $0.arguments.contains("Não estou ouvindo") })
+            #expect(asked.contains { $0.method == "Say" } == isShown)
+            #expect(!asked.contains { $0.arguments.contains("4111") })
+            host.stop()
+        }
     }
 
     @Test("The question is said once, when it is drawn and with the words drawn, and what follows an end is said again")
