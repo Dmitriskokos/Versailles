@@ -368,9 +368,16 @@ const METHODS = {
         if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
         await this._leaveOverview(program, false);
         const window = this._window(id);
-        if (window.is_fullscreen() || !window.allows_move() || !window.allows_resize()) return false;
+        if (window.is_fullscreen()) return false;
         const flags = window.get_maximize_flags(), before = window.get_frame_rect();
+        const stays = () => {
+            if (flags) window.set_maximize_flags(flags);
+            else window.move_resize_frame(true, before.x, before.y, before.width, before.height);
+            return false;
+        };
+        // Maximized, no window takes another size.
         if (flags) window.unmaximize();
+        if (!window.allows_move() || !window.allows_resize()) return stays();
         const area = window.get_work_area_current_monitor();
         const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
         const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
@@ -387,9 +394,7 @@ const METHODS = {
             // One that was maximized takes its old size first, and that comes after what was asked.
             if (now - asked >= 100) { asked = now; go(); }
         }
-        window.move_resize_frame(true, before.x, before.y, before.width, before.height);
-        if (flags) window.set_maximize_flags(flags);
-        return false;
+        return stays();
     },
 
     /** Brings a program to the front, opening it first when it is not open. The shell gives it the right to come to the front;
