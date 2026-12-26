@@ -28,8 +28,10 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 |---|---|
 | `LinuxVoiceSession` | Quem ouve e quem fala, a conversa aberta e o que a pessoa faz com a voz, a barra e o atalho (`heard`) |
 | `LinuxWake` | A chamada pelo nome |
-| `LinuxHoldToTalk`, `LinuxInvocation`, `LinuxLiveSpeech` | Segurar o atalho para falar, para que serve a barra aberta e as palavras enquanto a pessoa fala. Ainda vazios |
-| `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa. Nada ainda: a sessão usa as dela |
+| `LinuxHoldToTalk`, `LinuxInvocation` | Segurar o atalho para falar e tocar para digitar, e para que serve a barra aberta. As regras são `ShortcutHold`, `WindowsHoldToTalk`, `WindowsInvocation` e `HeldAnswer`, os mesmos arquivos do Mac e do Windows |
+| `LinuxLiveSpeech` | As palavras enquanto a pessoa fala. Ainda vazio |
+| `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
+| `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
 | `LinuxAgentTest` | O teste do microfone |
 | `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
@@ -67,7 +69,9 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Números que vêm de outros programas** passam por `BusValue.whole` e `AccessibilityBus.place`, que recusam o que não cabe ou não é número, em vez de derrubar o app.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
 - Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre a mesma pergunta. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
-- Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, desiste da pergunta que esperava resposta e esquece a conversa. O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
+- Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, para de falar, interrompe o pedido em andamento com a pergunta dele e esquece a conversa. Nenhum microfone abre enquanto isso, nem o que já estava abrindo: a própria voz recusa, e descarta o que ouviu antes do bloqueio (`HeardSinceTheLock`). O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
+- O motor das vozes fica na pasta da pessoa e roda dentro do app. `library.c` copia cada biblioteca para a memória, sela a cópia, confere o SHA-256 dela e só então a carrega. Custa cerca de 0,1 s, uma vez por execução do app.
+- Os programas chamados (`curl`, `tar`, `unzip`, `espeak-ng`) são os de `/usr/bin`, sem olhar o `PATH`.
 
 ## O que cada programa conta de um jeito
 
@@ -82,6 +86,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 ## Voz
 
 - **O modelo** (Parakeet, pelo sherpa-onnx) é um só para o app inteiro e sai da memória 5 min depois do último uso. Fica enquanto “Manter a voz sempre pronta” ou “Acionar pela voz” está ligado (cerca de 1 GB). A sessão que o usa é a do Mac, `ParakeetSpeechSession`.
+- **Só o pedido sai.** Quem usa um serviço de voz da internet manda para ele só a frase dita depois do atalho. O que o microfone ouve por conta própria (a conversa aberta, a resposta a uma pergunta, o que vem depois do nome) é lido aqui ou por ninguém: é o `OnlyTheRequestLeaves` do Windows. Sem um modelo neste computador para o idioma da pessoa, o microfone não abre sozinho.
 - **Uma thread.** Com mais, o motor gira meio segundo depois de cada leitura: quatro gastavam 4,9 s de processador para ler 3 s de som, e uma gasta 0,18 s.
 - **O idioma.** O modelo descobre o idioma pelo som, e uma frase curta não basta: “para” saía “But”, e o nome, “Версай”. `ParakeetOpening` põe antes do som algumas palavras do eSpeak no idioma da pessoa e tira do texto o que veio delas.
 - **Voz das respostas.** Sem nada baixado, fala o eSpeak NG do Ubuntu. Com a “Voz natural” dos Ajustes, falam duas vozes do Piper (Cadu em português, Norman em inglês), uma frase por vez, em uns 0,25 s cada (`LinuxAnswerVoice`). O eSpeak só escreve como as palavras soam, como programa à parte, porque a licença dele é GPL. Quem faz o som é o ONNX Runtime que já vem com o motor da escuta, chamado direto (`piper.c`).
@@ -91,6 +96,8 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **O som do próprio computador.** Enquanto algo toca numa caixa de som, `audio.c` ouve também a saída padrão, e `PlayedSound` tira esse som do microfone. Um aviso do servidor de som diz quando começa e quando para; com fone ou em silêncio, nada é aberto. As contas são as do Mac: `EchoCanceller`, `CleanSpeech`, `VoiceEvidence`, `PlayedSilence` e `NearbyVoice` compilam aqui sem mudança, sobre o `PortableAccelerate`, o mesmo do Windows.
 - **Quem falou.** Primeiro pelo som, como no Mac. Sem certeza, o mesmo modelo lê o que tocou, e `PlayedWords` compara as palavras e o ritmo. Mais rígido que no Mac: o ritmo conta também quando não se leu nada do que tocou. O que veio da caixa de som é ignorado; o que ficou em dúvida segue a regra de quando há som tocando.
 - **Um microfone só.** `RoomMicrophone` abre o microfone uma vez para todos que escutam. Cada abertura alinha de um jeito o microfone com o que toca, e o filme vazava 1 a 2 s depois de cada chamada.
+- **O relógio é o da captura.** Cada pedaço de som leva a hora em que saiu do microfone (`AudioChunk.hostTimeNanos`), calculada com o atraso que o servidor de som informa, e não a hora em que o app o leu. `AudioInput.latency` diz só o atraso do aparelho. O que o filtro de eco segura fica com a hora dele e sai quando o microfone fecha.
+- **Trocar ou tirar o microfone** no meio de uma frase não a encerra: `audio.c` abre o novo e ouve o antigo até ele entregar tudo. Se o que estava em uso some, segue com o que houver. Desligado no sistema (mudo), o pedido diz isso logo; a escuta do nome espera ele voltar.
 - **O que vem antes da voz** não é lido (`ParakeetOpening.beforeTheVoice`): numa conversa aberta eram até 13 s de resto de filme junto com o pedido.
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
 - **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
@@ -141,11 +148,18 @@ Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 
+O microfone tem um teste próprio, num servidor de som à parte, sem aparelho nenhum: não toca nada e não abre o microfone do computador. Precisa de `pipewire`, `wireplumber`, `pipewire-pulse` e `pactl`.
+
+```sh
+swift build --build-tests && scripts/linux-sound-test.sh
+```
+
 ## O que ainda falta
 
 - Provar quem falou em toda frase curta dita por cima de um filme com falas: algumas ficam em dúvida e são ignoradas na conversa aberta. Chamar pelo nome resolve. Tudo isso foi medido numa sala simulada, não com caixa de som e microfone de verdade.
 - O que o Mac e o Windows têm e aqui ainda não:
-  - segurar o atalho para falar, com os pedidos feitos enquanto a pessoa ainda fala, e segurá-lo para responder a uma pergunta;
+  - a extensão contar quando o atalho desce e sobe: o app já segue as duas teclas (`.shortcut(fase, at:)`), e por enquanto só recebe o toque (`gesture`, na tabela acima, ainda não é mandado);
+  - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
   - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
   - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.

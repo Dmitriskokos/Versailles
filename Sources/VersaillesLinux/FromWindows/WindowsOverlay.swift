@@ -58,6 +58,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     private var presentedQuestion: Foundation.UUID?
     private var invitation: (question: Foundation.UUID, text: String)?
     private var currentHint: String?
+    private var answerWords: String?
 
     public init(host: WindowsUIHost? = nil, headless: Bool = false, onStop: (@Sendable () -> Void)? = nil) {
         self.host = host
@@ -97,7 +98,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         let remaining = request.expiresAt.timeIntervalSinceNow
         let bufferedInvitation = lock.withLock { () -> String? in
             presentedQuestion = request.id
-            currentHint = nil
+            (currentHint, answerWords) = (nil, nil)
             return invitation?.question == request.id ? invitation?.text : nil
         }
         if !headless {
@@ -148,10 +149,26 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         host?.overlayConfirmInvitation(text)
     }
 
-    /// The line currently under the question (hint takes precedence over invitation).
+    var isAsking: Bool { lock.withLock { presentedQuestion != nil } }
+
+    /// What the held shortcut hears, under the question; nil gives the line back. The question itself does not move.
+    func showAnswerWords(_ words: String?) {
+        let line = lock.withLock { () -> String? in
+            guard presentedQuestion != nil, answerWords != words else { return nil }
+            answerWords = words
+            return words ?? currentHint ?? ""
+        }
+        if let line, !headless { host?.overlayConfirmHint(line) }
+    }
+
+    /// What was said before is still becoming words.
+    func showTranscribing() { host?.overlayShow(stateCode: Self.stateCode(for: .thinking)) }
+
+    /// The line currently under the question (what is heard, then the hint, take precedence over the invitation).
     var presentedHint: String? {
         lock.withLock {
             guard let question = presentedQuestion else { return nil }
+            if let answerWords { return answerWords }
             if let currentHint, !currentHint.isEmpty { return currentHint }
             return invitation?.question == question ? invitation?.text : nil
         }
@@ -190,7 +207,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         let continuation = confirmations.removeValue(forKey: id)
         if presentedQuestion?.uuidString == id {
             presentedQuestion = nil
-            currentHint = nil
+            (currentHint, answerWords) = (nil, nil)
             invitation = nil
         }
         lock.unlock()

@@ -1,5 +1,5 @@
-// Parakeet on this computer, through the sherpa-onnx engine kept in the model's folder. Nothing links to the engine:
-// it is loaded only when that folder is there.
+// Parakeet on this computer, through the sherpa-onnx engine downloaded with the model. Nothing links to the engine: it comes
+// from versailles_linux_library.
 
 #include "versailles_win_native.h"
 
@@ -62,12 +62,9 @@ bool find(void* library, const char* name, F& function) {
 
 } // namespace
 
-void* versailles_win_parakeet_load(const char* folder_utf8, int threads) {
-    if (!folder_utf8) return nullptr;
+void* versailles_win_parakeet_load(void* library, const char* folder_utf8, int threads) {
+    if (!library || !folder_utf8) return nullptr;
     const std::string folder(folder_utf8);
-    // The engine looks for the other library in its own folder first.
-    void* library = dlopen((folder + "/libsherpa-onnx-c-api.so").c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (!library) return nullptr;
     Engine engine;
     const char* (*version)() = nullptr;
     const void* (*create)(const RecognizerConfig*) = nullptr;
@@ -95,11 +92,7 @@ void* versailles_win_parakeet_load(const char* folder_utf8, int threads) {
         config.modelType = "nemo_transducer";
         engine.recognizer = create(&config);
     }
-    if (!engine.recognizer) {
-        dlclose(library);
-        return nullptr;
-    }
-    return new Engine(engine);
+    return engine.recognizer ? new Engine(engine) : nullptr;
 }
 
 char* versailles_win_parakeet_transcribe(void* handle, const float* samples, int count, int sample_rate) {

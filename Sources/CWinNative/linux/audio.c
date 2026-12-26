@@ -7,6 +7,7 @@
 #include <pulse/pulseaudio.h>
 #include <pulse/simple.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -23,11 +24,13 @@ typedef struct {
 
 static void nap(int ms) { usleep((useconds_t)ms * 1000); }
 
-static int64_t now_ms(void) {
+uint64_t versailles_win_host_time(void) {
     struct timespec time;
     clock_gettime(CLOCK_MONOTONIC, &time);
-    return (int64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+    return (uint64_t)time.tv_sec * 1000000000u + (uint64_t)time.tv_nsec;
 }
+
+static int64_t now_ms(void) { return (int64_t)(versailles_win_host_time() / 1000000); }
 
 static void leave(Server *server) {
     if (server->context) {
@@ -78,34 +81,55 @@ static void on_server(pa_context *context, const pa_server_info *info, void *dat
     if (info->default_sink_name) strncpy(defaults->sink, info->default_sink_name, 255);
 }
 
-typedef struct { const char *wanted; char name[256]; } Microphone;
+typedef struct { const char *wanted; char name[256]; int kind, rate, channels, is_muted; } Microphone;
+
+static int kind_of(const pa_source_info *info) {
+    const char *bus = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_BUS);
+    const char *shape = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_FORM_FACTOR);
+    if (bus && strcmp(bus, "bluetooth") == 0) return 2;
+    if (bus && strcmp(bus, "usb") == 0) return 3;
+    return (shape && strcmp(shape, "internal") == 0) || (bus && strcmp(bus, "pci") == 0) ? 1 : 0;
+}
 
 static void on_source(pa_context *context, const pa_source_info *info, int end, void *data) {
     (void)context;
     Microphone *microphone = data;
     // The monitor of an output hears what the computer plays, not the person.
     if (end || !info || !info->name || info->monitor_of_sink != PA_INVALID_INDEX) return;
-    if (!microphone->name[0] || strcmp(info->name, microphone->wanted) == 0) strncpy(microphone->name, info->name, 255);
+    if (microphone->name[0] && strcmp(info->name, microphone->wanted) != 0) return;
+    strncpy(microphone->name, info->name, 255);
+    microphone->kind = kind_of(info);
+    microphone->rate = (int)info->sample_spec.rate;
+    microphone->channels = info->sample_spec.channels;
+    microphone->is_muted = info->mute;
 }
 
 // The one the person chose, or any other real one.
-static int find_microphone(Server *server, char name[256]) {
+static int find_microphone(Server *server, Microphone *microphone) {
     Defaults defaults = {0};
     finish(server, pa_context_get_server_info(server->context, on_server, &defaults));
-    Microphone microphone = {.wanted = defaults.source};
-    finish(server, pa_context_get_source_info_list(server->context, on_source, &microphone));
-    memcpy(name, microphone.name, 256);
-    return name[0] != 0;
+    *microphone = (Microphone){.wanted = defaults.source};
+    finish(server, pa_context_get_source_info_list(server->context, on_source, microphone));
+    microphone->wanted = NULL;
+    return microphone->name[0] != 0;
 }
 
-int versailles_win_has_microphone(void) {
-    char name[256];
+int versailles_win_default_microphone_info(char *id, int capacity, int *kind, int *rate, int *channels, int *muted) {
+    Microphone microphone;
     Server server = {0};
     if (!enter(&server)) return 0;
-    const int found = find_microphone(&server, name);
+    const int found = find_microphone(&server, &microphone);
     leave(&server);
-    return found;
+    if (!found) return 0;
+    if (id && capacity > 0) snprintf(id, (size_t)capacity, "%s", microphone.name);
+    if (kind) *kind = microphone.kind;
+    if (rate) *rate = microphone.rate;
+    if (channels) *channels = microphone.channels;
+    if (muted) *muted = microphone.is_muted;
+    return 1;
 }
+
+int versailles_win_has_microphone(void) { return versailles_win_default_microphone_info(NULL, 0, NULL, NULL, NULL, NULL); }
 
 typedef struct { uint32_t *pids; int capacity, count, audible_only; } Processes;
 
@@ -206,12 +230,10 @@ int versailles_win_set_output_volume(const char *name, float level) {
 // ----------------------------------------------------------------- input ----
 
 typedef struct {
-    atomic_int stop;
-    // The person has another one now.
-    atomic_int is_old;
+    atomic_int stop, is_muted;
+    atomic_int_least64_t latency;
     pthread_t thread;
-    versailles_linux_audio_compared_callback on_block;
-    versailles_win_audio_error_callback on_error;
+    versailles_linux_audio_calls calls;
     void *context;
 } Input;
 
@@ -222,7 +244,7 @@ enum { RATE = 16000, BLOCK = 256, AHEAD = 2 * BLOCK, PATIENCE = 8 * BLOCK, KEPT 
 typedef struct {
     pa_stream *stream;
     char sink[256];
-    // Something began, ended or changed, and maybe the microphone the person chose.
+    // Something began, ended or changed, and maybe the microphone: another was chosen, or this one was muted.
     int look, chosen;
     int64_t quiet_since;
     float volume;
@@ -230,6 +252,7 @@ typedef struct {
     // What played and waits for its echo, and what was heard and waits for what played.
     float left[KEPT], right[KEPT];
     int16_t heard[PATIENCE + BLOCK];
+    uint64_t ended[PATIENCE / BLOCK + 1];
     size_t played, waiting;
     // To be thrown away as it comes: what it belongs with was handed on already.
     size_t late;
@@ -239,8 +262,9 @@ typedef struct {
 static void on_change(pa_context *context, pa_subscription_event_type_t type, uint32_t index, void *data) {
     (void)context; (void)index;
     Played *played = data;
-    played->look = 1;
-    if ((type & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_SERVER) played->chosen = 1;
+    const pa_subscription_event_type_t of = type & PA_SUBSCRIPTION_EVENT_FACILITY_MASK;
+    if (of != PA_SUBSCRIPTION_EVENT_SOURCE) played->look = 1;
+    if (of == PA_SUBSCRIPTION_EVENT_SOURCE || of == PA_SUBSCRIPTION_EVENT_SERVER) played->chosen = 1;
 }
 
 static void on_sound(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
@@ -250,8 +274,8 @@ static void on_sound(pa_context *context, const pa_sink_input_info *info, int en
 
 // The oldest that waits goes on.
 static void go_on(Input *input, Played *played, int is_compared) {
-    input->on_block(played->heard, is_compared ? played->left : NULL, is_compared ? played->right : NULL, played->volume,
-                    played->stream ? played->loudspeaker : 0, input->context);
+    input->calls.on_block(played->heard, is_compared ? played->left : NULL, is_compared ? played->right : NULL, played->volume,
+                    played->stream ? played->loudspeaker : 0, played->ended[0], input->context);
     if (is_compared) {
         played->played -= BLOCK;
         memmove(played->left, played->left + BLOCK, played->played * sizeof(float));
@@ -259,6 +283,7 @@ static void go_on(Input *input, Played *played, int is_compared) {
     }
     played->waiting -= BLOCK;
     memmove(played->heard, played->heard + BLOCK, played->waiting * sizeof(int16_t));
+    memmove(played->ended, played->ended + 1, played->waiting / BLOCK * sizeof played->ended[0]);
 }
 
 static void stop_comparing(Played *played) {
@@ -324,8 +349,9 @@ static void take_what_played(Played *played) {
     if (played->stream && !PA_STREAM_IS_GOOD(pa_stream_get_state(played->stream))) stop_comparing(played);
 }
 
-static void compare(Input *input, Played *played, const int16_t *samples) {
+static void compare(Input *input, Played *played, const int16_t *samples, uint64_t ended_at) {
     if (played->quiet_since && now_ms() - played->quiet_since > 3000) stop_comparing(played);
+    played->ended[played->waiting / BLOCK] = ended_at;
     memcpy(played->heard + played->waiting, samples, BLOCK * sizeof *samples);
     played->waiting += BLOCK;
     while (played->waiting >= BLOCK) {
@@ -337,90 +363,274 @@ static void compare(Input *input, Played *played, const int16_t *samples) {
     }
 }
 
+// A microphone while it is open.
+typedef struct {
+    pa_stream *stream;
+    char name[256];
+    int64_t deadline, began;
+    int has_sound;
+} Ear;
+
+static void close_ear(Ear *ear) {
+    if (ear->stream) {
+        pa_stream_disconnect(ear->stream);
+        pa_stream_unref(ear->stream);
+    }
+    *ear = (Ear){0};
+}
+
+static int open_ear(Server *server, Ear *ear, const char *name) {
+    const pa_sample_spec format = {.format = PA_SAMPLE_S16NE, .rate = RATE, .channels = 1};
+    const pa_buffer_attr sizes = {.maxlength = (uint32_t)-1, .tlength = (uint32_t)-1, .prebuf = (uint32_t)-1, .minreq = (uint32_t)-1,
+                                  .fragsize = BLOCK * sizeof(int16_t)};
+    *ear = (Ear){0};
+    ear->stream = pa_stream_new(server->context, "Voice", &format, NULL);
+    // Not moved: when a microphone is unplugged, the sound server would go on with what the computer itself plays, and a video
+    // would be taken for the person. The library's simple way to record cannot say so.
+    if (!ear->stream || pa_stream_connect_record(ear->stream, name, &sizes, PA_STREAM_DONT_MOVE | PA_STREAM_ADJUST_LATENCY
+                                                 | PA_STREAM_INTERPOLATE_TIMING | PA_STREAM_AUTO_TIMING_UPDATE) < 0) {
+        close_ear(ear);
+        return 0;
+    }
+    snprintf(ear->name, sizeof ear->name, "%s", name);
+    // A microphone sends sound all the time, silence too. One that is gone just stops, and nobody says so; a wireless one takes a
+    // while to begin.
+    ear->deadline = now_ms() + 5000;
+    return 1;
+}
+
+static int is_good(const Ear *ear) {
+    return ear->stream && PA_STREAM_IS_GOOD(pa_stream_get_state(ear->stream)) && now_ms() <= ear->deadline;
+}
+
+static int has_something(const Ear *ear) {
+    return ear->stream && pa_stream_get_state(ear->stream) == PA_STREAM_READY && pa_stream_readable_size(ear->stream) > 0;
+}
+
+static int64_t length_of(size_t samples) { return (int64_t)samples * 1000000000 / RATE; }
+
+static int64_t slowly(int64_t difference) {
+    const int64_t step = difference / 16;
+    return step > 1000000 ? 1000000 : step < -1000000 ? -1000000 : step;
+}
+
+// When the next sample was heard, by what the server says of its age. 0: it does not say.
+static int64_t told_by(const Ear *ear, int64_t now) {
+    pa_usec_t age = 0;
+    int is_ahead = 0;
+    return pa_stream_get_latency(ear->stream, &age, &is_ahead) >= 0 && !is_ahead && age < 10000000 ? now - (int64_t)age * 1000 : 0;
+}
+
+typedef struct {
+    int16_t samples[BLOCK];
+    size_t filled;
+    versailles_linux_audio_line line;
+    // By the microphone before this one, when there was one.
+    int64_t heard_until;
+    int has_moved;
+} Piece;
+
+// The server says how old the samples are, a little more or less each time: that moves the line slowly, and the moments of the words
+// stay even. A start, a hole and another opinion of the server move it at once. What comes out never goes back, not even when a
+// microphone gives its place to a faster one: that one begins with the delay of the first, which goes away slowly.
+void versailles_linux_audio_line_goes_on(versailles_linux_audio_line *line, int64_t now, int64_t length, int64_t told) {
+    const int64_t latest = now - length, heard = told && told < latest ? told : latest, last = line->next + line->delay;
+    if (!line->has_begun || (told && (!line->is_told || llabs(heard - line->next) > 60000000))) {
+        if (line->has_begun || !line->next) line->delay = (last > latest ? last : latest) - heard;
+        line->next = heard;
+    } else {
+        if (told) line->next += slowly(heard - line->next);
+        line->delay += slowly(latest - line->next - line->delay);
+    }
+    line->has_begun = 1;
+    line->is_told |= told != 0;
+}
+
+// Of the `count` samples about to be read.
+static void date(Ear *ear, Piece *piece, size_t count) {
+    const int64_t now = (int64_t)versailles_win_host_time();
+    versailles_linux_audio_line_goes_on(&piece->line, now, length_of(count), told_by(ear, now));
+    if (!ear->has_sound) ear->began = now_ms();
+    ear->has_sound = 1;
+    ear->deadline = now_ms() + 1000;
+}
+
+static void read_ear(Input *input, Ear *ear, Played *played, Piece *piece) {
+    while (has_something(ear)) {
+        const int16_t *sound = NULL;
+        size_t size = 0, read = 0;
+        if (pa_stream_peek(ear->stream, (const void **)&sound, &size) < 0 || !size) return;
+        const size_t count = size / sizeof *sound;
+        date(ear, piece, count);
+        const int64_t begins = piece->line.next;
+        if (piece->has_moved) input->calls.on_moved(begins > piece->heard_until ? begins - piece->heard_until : 0, input->context);
+        piece->has_moved = 0;
+        // Both were open for a moment: that part was told already.
+        if (piece->heard_until > begins) read = (size_t)((piece->heard_until - begins) * RATE / 1000000000);
+        while (read < count) {
+            const size_t part = count - read < BLOCK - piece->filled ? count - read : BLOCK - piece->filled;
+            // A hole in the recording has a length and no sound.
+            if (sound) memcpy(piece->samples + piece->filled, sound + read, part * sizeof *sound);
+            else memset(piece->samples + piece->filled, 0, part * sizeof *sound);
+            read += part;
+            piece->filled = (piece->filled + part) % BLOCK;
+            if (!piece->filled) compare(input, played, piece->samples, (uint64_t)(begins + length_of(read) + piece->line.delay));
+        }
+        piece->line.next += length_of(count);
+        atomic_store(&input->latency, piece->line.delay > 0 ? piece->line.delay : 0);
+        pa_stream_drop(ear->stream);
+    }
+}
+
+// What waited for what played goes on without it.
+static void stop_waiting(Input *input, Played *played) {
+    while (played->waiting >= BLOCK) go_on(input, played, 0);
+}
+
+static int32_t why_not(const Server *server) {
+    if (!PA_CONTEXT_IS_GOOD(pa_context_get_state(server->context))) return VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE;
+    switch (pa_context_errno(server->context)) {
+        case PA_ERR_ACCESS: return VERSAILLES_WIN_AUDIO_ERR_ACCESS_DENIED;
+        case PA_ERR_BUSY: return VERSAILLES_WIN_AUDIO_ERR_IN_USE;
+        case PA_ERR_NOENTITY: return VERSAILLES_WIN_AUDIO_ERR_NO_DEVICE;
+        default: return VERSAILLES_WIN_AUDIO_ERR_START;
+    }
+}
+
+// Of a microphone that never gave sound.
+static int32_t why_silent(const Server *server, const Ear *ear) {
+    switch (pa_stream_get_state(ear->stream)) {
+        case PA_STREAM_READY: return VERSAILLES_LINUX_AUDIO_ERR_NO_SOUND;
+        case PA_STREAM_CREATING: return VERSAILLES_WIN_AUDIO_ERR_WAIT;
+        default: return why_not(server);
+    }
+}
+
+// The one there is now. When one goes away the server may take a moment to say which that is.
+static int32_t open_the_chosen(Input *input, Server *server, Ear *ear) {
+    Microphone microphone = {0};
+    for (int attempt = 0; attempt < 3 && !atomic_load(&input->stop); ++attempt) {
+        const int64_t until = now_ms() + 150;
+        while (attempt && turn(server, until)) {}
+        if (find_microphone(server, &microphone) && open_ear(server, ear, microphone.name)) {
+            atomic_store(&input->is_muted, microphone.is_muted);
+            return VERSAILLES_WIN_AUDIO_ERR_NONE;
+        }
+    }
+    return microphone.name[0] ? why_not(server)
+        : PA_CONTEXT_IS_GOOD(pa_context_get_state(server->context)) ? VERSAILLES_WIN_AUDIO_ERR_NO_DEVICE : VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE;
+}
+
+// The person chose another one, or muted this one.
+static void look_at_the_choice(Input *input, Server *server, const Ear *ear, Ear *next) {
+    Microphone microphone;
+    if (!find_microphone(server, &microphone)) return;
+    atomic_store(&input->is_muted, microphone.is_muted);
+    const int is_heard = strcmp(microphone.name, ear->name) == 0;
+    if (next->stream && (is_heard || strcmp(microphone.name, next->name) != 0)) close_ear(next);
+    if (!is_heard && !next->stream) open_ear(server, next, microphone.name);
+}
+
+// The other gives sound, and the one that is heard has told all it heard before that: it does not wait long for it.
+static int may_change(const Piece *piece, const Ear *next) {
+    if (!has_something(next)) return 0;
+    const int64_t now = (int64_t)versailles_win_host_time(), begins = told_by(next, now);
+    return begins && (piece->line.next >= begins || now - begins > 200000000);
+}
+
 static void *listen_to_microphone(void *data) {
     Input *input = data;
     Played *played = calloc(1, sizeof *played);
-    char name[256], chosen[256];
     Server server = {0};
-    pa_stream *stream = NULL;
-    size_t filled = 0;
-    int16_t samples[BLOCK];
+    // The one that is heard, and the one that takes its place once it gives sound: until then nothing is lost.
+    Ear ear = {0}, next = {0};
+    Piece piece = {0};
+    int failed = 0, is_open = 0;
     const int entered = played && enter(&server);
-    int heard = 0;
-    if (entered && find_microphone(&server, name)) {
-        const pa_sample_spec format = {.format = PA_SAMPLE_S16NE, .rate = RATE, .channels = 1};
-        const pa_buffer_attr sizes = {.maxlength = (uint32_t)-1, .tlength = (uint32_t)-1, .prebuf = (uint32_t)-1, .minreq = (uint32_t)-1,
-                                      .fragsize = sizeof samples};
-        stream = pa_stream_new(server.context, "Voice", &format, NULL);
-        // Not moved: when a microphone is unplugged, the sound server would go on with what the computer itself plays, and a
-        // video would be taken for the person. The library's simple way to record cannot say so.
-        heard = stream && pa_stream_connect_record(stream, name, &sizes, PA_STREAM_DONT_MOVE | PA_STREAM_ADJUST_LATENCY) >= 0;
-    }
-    if (heard) {
+    int32_t why = entered ? open_the_chosen(input, &server, &ear) : VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE;
+    if (!why && ear.stream) {
         played->look = 1;
         pa_context_set_subscribe_callback(server.context, on_change, played);
         pa_operation *asked = pa_context_subscribe(server.context, PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SINK
-                                                   | PA_SUBSCRIPTION_MASK_SERVER, NULL, NULL);
+                                                   | PA_SUBSCRIPTION_MASK_SOURCE | PA_SUBSCRIPTION_MASK_SERVER, NULL, NULL);
         if (asked) pa_operation_unref(asked);
     }
-    // A microphone sends sound all the time, silence too. One that is gone just stops, and nobody says so; a wireless one takes
-    // a while to begin.
-    int64_t deadline = now_ms() + 5000;
-    while (heard && !atomic_load(&input->stop)) {
-        heard = turn(&server, deadline) && PA_STREAM_IS_GOOD(pa_stream_get_state(stream));
-        if (heard && played->chosen) {
-            played->chosen = 0;
-            if (find_microphone(&server, chosen) && strcmp(chosen, name) != 0) atomic_store(&input->is_old, 1);
+    while (!why && !atomic_load(&input->stop)) {
+        turn(&server, ear.deadline);
+        if (!PA_CONTEXT_IS_GOOD(pa_context_get_state(server.context))) {
+            why = VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE;
+            break;
         }
-        if (heard && played->look) {
+        if (!is_open && pa_stream_get_state(ear.stream) == PA_STREAM_READY) {
+            is_open = 1;
+            input->calls.on_open(input->context);
+        }
+        if (played->chosen) {
+            played->chosen = 0;
+            look_at_the_choice(input, &server, &ear, &next);
+        }
+        if (played->look) {
             played->look = 0;
             look_at_what_plays(&server, played);
         }
-        if (heard) take_what_played(played);
-        while (heard && pa_stream_get_state(stream) == PA_STREAM_READY && pa_stream_readable_size(stream) > 0) {
-            const char *piece = NULL;
-            size_t size = 0;
-            heard = pa_stream_peek(stream, (const void **)&piece, &size) >= 0;
-            if (!heard || !size) break;
-            deadline = now_ms() + 1000;
-            for (size_t read = 0; read < size && !atomic_load(&input->stop);) {
-                const size_t part = size - read < sizeof samples - filled ? size - read : sizeof samples - filled;
-                // A hole in the recording has a length and no sound.
-                if (piece) memcpy((char *)samples + filled, piece + read, part);
-                else memset((char *)samples + filled, 0, part);
-                read += part;
-                filled = (filled + part) % sizeof samples;
-                if (!filled) compare(input, played, samples);
-            }
-            pa_stream_drop(stream);
+        take_what_played(played);
+        read_ear(input, &ear, played, &piece);
+        if (next.stream && !is_good(&next)) close_ear(&next);
+        const int is_gone = !is_good(&ear);
+        if (!is_gone && !may_change(&piece, &next)) continue;
+        // One that took the place of another may go away too as it opens: there may be a third.
+        const int is_lost = piece.has_moved && !PA_STREAM_IS_GOOD(pa_stream_get_state(ear.stream));
+        if (!next.stream && !ear.has_sound && !is_lost) {
+            why = why_silent(&server, &ear);
+            break;
         }
+        // Three in a row that went away in less than a second: none works. One that the person changed for another did.
+        failed = !is_gone || (ear.has_sound && now_ms() - ear.began > 1000) ? 0 : failed + 1;
+        if (ear.has_sound) piece.heard_until = piece.line.next;
+        piece.line.has_begun = piece.line.is_told = 0;
+        piece.has_moved = 1;
+        // What played is another way from this one, and is to be learned again.
+        stop_waiting(input, played);
+        stop_comparing(played);
+        played->look = 1;
+        close_ear(&ear);
+        if (failed == 3) why = VERSAILLES_WIN_AUDIO_ERR_DISCONNECTED;
+        else if (next.stream) {
+            ear = next;
+            next = (Ear){0};
+        } else why = open_the_chosen(input, &server, &ear);
+        if (!why && !ear.stream) break;
     }
-    // After a stop nobody is there to hear of it.
-    if (!heard && input->on_error && !atomic_load(&input->stop))
-        input->on_error(1, "audio input", input->context);
-    if (played) stop_comparing(played);
-    if (stream) {
-        pa_stream_disconnect(stream);
-        pa_stream_unref(stream);
+    if (!why && ear.stream) {
+        // What was said until the stop still goes.
+        pa_mainloop_iterate(server.loop, 0, NULL);
+        read_ear(input, &ear, played, &piece);
     }
+    if (played) {
+        stop_waiting(input, played);
+        stop_comparing(played);
+    }
+    close_ear(&next);
+    close_ear(&ear);
     if (entered) leave(&server);
     free(played);
+    input->calls.on_end(atomic_load(&input->stop) ? VERSAILLES_WIN_AUDIO_ERR_NONE : why, input->context);
     return NULL;
 }
 
-void *versailles_linux_audio_input_start(versailles_linux_audio_compared_callback on_block, versailles_win_audio_error_callback on_error,
-                                         void *context) {
-    Input *input = on_block ? calloc(1, sizeof *input) : NULL;
+void *versailles_linux_audio_input_start(const versailles_linux_audio_calls *calls, void *context) {
+    Input *input = calloc(1, sizeof *input);
     if (!input) return NULL;
-    input->on_block = on_block;
-    input->on_error = on_error;
+    input->calls = *calls;
     input->context = context;
     if (pthread_create(&input->thread, NULL, listen_to_microphone, input) == 0) return input;
     free(input);
     return NULL;
 }
 
-int versailles_linux_audio_input_is_current(void *handle) { return !atomic_load(&((Input *)handle)->is_old); }
+int64_t versailles_win_audio_input_latency(void *handle) { return handle ? atomic_load(&((Input *)handle)->latency) : 0; }
+
+int versailles_linux_audio_input_is_muted(void *handle) { return handle && atomic_load(&((Input *)handle)->is_muted); }
 
 void versailles_win_audio_input_stop(void *handle) {
     Input *input = handle;
@@ -433,6 +643,23 @@ void versailles_win_audio_input_stop(void *handle) {
     if (pthread_timedjoin_np(input->thread, NULL, &deadline) == 0) free(input);
     else pthread_detach(input->thread);
 }
+
+void *versailles_win_audio_input_start(int rate, int channels, int piece_ms, versailles_win_microphone_finder find, void *find_context,
+                                       versailles_win_audio_chunk_callback on_chunk, versailles_win_audio_error_callback on_error, void *context,
+                                       int voice_processing) {
+    (void)rate; (void)channels; (void)piece_ms; (void)find; (void)find_context; (void)on_chunk; (void)on_error; (void)context;
+    (void)voice_processing;
+    return NULL;
+}
+
+int versailles_win_audio_input_wait_open(void *handle, int timeout_ms, int32_t *out_error, int32_t *out_hr) {
+    (void)handle; (void)timeout_ms;
+    *out_error = VERSAILLES_WIN_AUDIO_ERR_INIT;
+    *out_hr = 0;
+    return 0;
+}
+
+void versailles_win_audio_input_device_changed(void *handle) { (void)handle; }
 
 // ---------------------------------------------------------------- output ----
 
