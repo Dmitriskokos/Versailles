@@ -55,6 +55,14 @@
 .versailles .caption { font-size: var(--caption); }
 .versailles .heading { font-size: var(--body); font-weight: 600; }
 .versailles :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.versailles.contrast .panel > row,
+.versailles.contrast .panel > row.choice,
+.versailles.contrast .versailles entry,
+.versailles.contrast .versailles passwordentry,
+.versailles.contrast .versailles searchentry,
+.versailles.contrast .versailles .card { box-shadow: inset 0 0 0 1px var(--edge); }
+.versailles.contrast .versailles switch { box-shadow: inset 0 0 0 2px var(--edge); }
+.versailles.contrast .versailles .command { box-shadow: inset 0 0 0 1px var(--edge); }
 
 /* SetupTabs */
 .strip { padding: 20px; }
