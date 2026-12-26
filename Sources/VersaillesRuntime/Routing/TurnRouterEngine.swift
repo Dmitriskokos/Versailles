@@ -247,9 +247,10 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps(steps, metrics: metrics, route: .local)
         }
 
-        // Several sums, which the model makes up: the calculator opens now, and the loop asks for them meanwhile (`SeveralSums`).
-        if fast.route != .ignore, !fast.stop, generator != nil, let request = SeveralSums.read(transcript.text) {
-            let steps = request.actions.map { action in
+        // Several sums, which this app draws: the calculator is opened or emptied, and the loop types them (`SeveralSums`).
+        if fast.route != .ignore, !fast.stop,
+           let actions = SeveralSums.read(transcript.text)?.actions(front: snapshot?.app, opened: context.openedByThisRequest) {
+            let steps = actions.map { action in
                 ActionStep(
                     id: UUID(), action: action, rationale: SeveralSums.rationale, origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration))
@@ -1789,6 +1790,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
                   evaluate(partial: transcript, context: context).actions.isEmpty,
                   localScreenSteps(transcript, on: snapshot, generation: context.snapshotGeneration, earlier: context.earlier) == nil,
                   windowSteps(transcript, on: snapshot) == nil, itemDeletionStep(transcript, on: snapshot, generation: nil) == nil,
+                  SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) == nil,
                   !typesIntoAField(transcript, evaluate(partial: transcript, context: context), on: snapshot),
                   !snapshot.elements.isEmpty || SearchSites.webSearchPage(forUtterance: transcript.text) == nil else {
                 return .localRoute

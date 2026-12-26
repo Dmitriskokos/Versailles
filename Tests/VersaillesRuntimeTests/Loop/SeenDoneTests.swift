@@ -228,7 +228,7 @@ struct MacInFront {
     static let mail = LoopTestFixtures.sampleApp
     static let apps = [
         AppRef(bundleID: "com.apple.TextEdit", name: "Editor de Texto", pid: 71), AppRef(bundleID: "com.apple.calculator", name: "Calculadora", pid: 72),
-        AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 73),
+        AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 73), AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 75),
     ]
     static let browser = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 74)
 
@@ -249,6 +249,12 @@ struct MacInFront {
     var namesAhead = false
     /// What the person says next, to the question the first answer asks.
     var reply: String?
+    /// The application in front when the request comes.
+    var front = MacInFront.mail
+    /// Cut from the same speech and run before the request.
+    var spoken: [Transcript] = []
+    /// As the app of each system, which knows the applications a request cites: windows are placed by that.
+    var citesApps = false
 
     /// While each step runs, before anything of it is seen.
     var during: @Sendable (Action, SessionCoordinator) async -> Void = { _, _ in }
@@ -334,7 +340,7 @@ struct MacInFront {
     // MARK: The turn
 
     func run(_ request: String) async -> Run {
-        let front = Box(Self.mail), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during
+        let front = Box(front), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during
         let session = Box<SessionCoordinator?>(nil)
         let look: @Sendable (Int) -> ObservationUpdate = { index in
             let screen = show(front.value, done.value)
@@ -364,10 +370,12 @@ struct MacInFront {
         let scripted = ScriptedAnswers(answers, asked: asked), overlay = LoopFakeOverlay(), log = RetestLogLines(), time = ManualTimeSource()
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let changes: (@Sendable () -> Int)? = copies.map { count in { @Sendable in count } }
+        var engine = Self.engine(writer ?? scripted, namesAhead: namesAhead)
+        if citesApps { engine.citedApplications = CitedApplicationFinder(applications: Self.catalog, openBundleIDs: { Set(Self.apps.compactMap(\.bundleID)) }) }
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 // As the app of each system hands it to the loop, and not the engine by itself.
-                router: InvokedRouter(engine: Self.engine(writer ?? scripted, namesAhead: namesAhead), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
+                router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append, clipboardChanges: changes),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
             applicationResolver: Self.catalog, system: .mac, timeSource: time.source)
@@ -376,7 +384,10 @@ struct MacInFront {
         // A copy that did not come is waited for: what sleeps is woken, and never the turn's own limit.
         let clock = Task { while !Task.isCancelled { if !time.advanceToNextWake(within: .seconds(1)) { await Task.yield() } } }
         var transcript = LoopTestFixtures.asked(request)
-        if ["open ", "click ", "do "].contains(where: request.hasPrefix) { transcript.locale = "en-US" }
+        if ["open ", "click ", "do ", "and", "make ", "pay "].contains(where: request.hasPrefix) { transcript.locale = "en-US" }
+        for clause in spoken { await coordinator.runTurn(transcript: clause) }
+        // It began to be said with the first words.
+        if let first = spoken.first { transcript.startedAt = first.startedAt.addingTimeInterval(-1) }
         await coordinator.runTurn(transcript: transcript)
         if let reply { await coordinator.runTurn(transcript: LoopTestFixtures.asked(reply)) }
         await coordinator.stop()
