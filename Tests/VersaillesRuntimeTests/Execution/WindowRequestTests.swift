@@ -246,6 +246,18 @@ struct WindowRequestTests {
         await coordinator.stop()
     }
 
+    /// (the menu's answer, whether the window goes by itself, whether that comes first) and what is tried, in order, each once.
+    @Test("The faster way comes first where it is as good, and the other one is left for when it fails", arguments: [
+        (MenuCommandOutcome.pressed, true, true, 1, 0, true), (.pressed, false, true, 1, 1, true), (.notPressed, false, true, 1, 1, false),
+        (.pressed, true, false, 0, 1, true), (.notPressed, true, false, 1, 1, true), (.notPressed, false, false, 1, 1, false),
+    ])
+    func whichWayFirst(_ outcome: MenuCommandOutcome, moves: Bool, isFirst: Bool, moved: Int, asked: Int, isThere: Bool) async {
+        let menu = Menu(outcome, moves: moves, isFirst: isFirst)
+        #expect(await WindowPlace.topRight.place(Self.front, by: menu) == isThere)
+        #expect(await menu.moved == Array(repeating: .topRight, count: moved))
+        #expect(await menu.asked.count == asked)
+    }
+
     @Test("On Windows the window is placed by itself, and no menu is asked for it", arguments: [MenuCommandOutcome.pressed, .notPressed])
     func noMenuPlacesItOnWindows(_ outcome: MenuCommandOutcome) async throws {
         let menu = Menu(outcome)
@@ -320,15 +332,18 @@ struct WindowRequestTests {
         /// Whether it stopped there by the item: nil when nobody can tell.
         let rests: Bool?
         let isAsked: Bool
+        /// Whether that is tried before the menu.
+        let isFirst: Bool
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = []
-        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false) {
-            (self.outcome, self.moves, self.rests, self.isAsked) = (outcome, moves, rests, isAsked)
+        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false) {
+            (self.outcome, self.moves, self.rests, self.isAsked, self.isFirst) = (outcome, moves, rests, isAsked, isFirst)
         }
 
         func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
         func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { watched.append(place) }
         func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { rests }
+        func movesWindowsFirst(of app: AppRef) async -> Bool { isFirst }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
             moved.append(place)

@@ -4,7 +4,8 @@ import os
 import VersaillesCore
 import VersaillesRuntime
 
-/// Puts a window in its place where no item of a menu does: macOS 14, an application with no Window menu, an item that is greyed.
+/// Puts a window in its place by itself. It comes before the item of the Window menu, which takes over half a second to slide the window there, and
+/// stands in for it where there is none: macOS 14, an application with no Window menu, an item that is greyed.
 ///
 /// The size goes before the place and again after it: a window near the edge of the screen does not grow past it until it is moved. A browser or an
 /// Electron application whose tree is on (`AXEnhancedUserInterface`) slides there instead of jumping, and may stop halfway; turning that off would
@@ -70,6 +71,16 @@ enum AXWindowMover {
 
     private static let tolerance = 2.0
 
+    /// Whether the menu leaves a margin around the windows it places. Only the system knows how wide, so its menu goes first then.
+    /// `written`: `EnableTiledWindowMargins`, nil while nobody has touched it. macOS 27 leaves none then; the ones before are taken to leave it.
+    static func leavesMargins(_ written: CFPropertyList?, version: Int) -> Bool { written as? Bool ?? (version < 27) }
+
+    /// Whether the system places windows in less than `area`, or with something between them, as only it can tell: with its margins on, and with Stage
+    /// Manager, which keeps a strip of the screen for the other windows. `written`: what `com.apple.WindowManager` has under a name.
+    static func systemKnowsBetter(version: Int, written: (String) -> CFPropertyList?) -> Bool {
+        leavesMargins(written("EnableTiledWindowMargins"), version: version) || written("GloballyEnabled") as? Bool == true
+    }
+
     /// The part of the screen `window` is on that the menu bar and the Dock leave free, from the top left of the main screen, as Accessibility counts.
     /// `screens`: as AppKit gives them, from the bottom left, the main one first.
     static func area(for window: Rect, screens: [(frame: CGRect, visible: CGRect)]) -> Rect? {
@@ -92,15 +103,16 @@ protocol MovableWindow {
 struct AXMovableWindow: MovableWindow {
     let element: AXUIElement
 
-    /// The window `pid` has in front. Nil for none, and for one that fills a screen of its own or is in the Dock.
+    /// The window `pid` has in front, and not a sheet or a panel over it. Nil for none, and for one that fills a screen of its own or is in the Dock.
     init?(inFrontOf pid: pid_t) {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, Self.answerLimit)
-        let found = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy.compactMap { name -> AXUIElement? in
+        let windows = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy.compactMap { name -> AXUIElement? in
             guard let value = Self.value(name as String, of: application), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
             return unsafeDowncast(value, to: AXUIElement.self)
-        }.first
-        guard let found else { return nil }
+        }
+        let isOrdinary = { (window: AXUIElement) in Self.value(kAXSubroleAttribute as String, of: window) as? String == kAXStandardWindowSubrole as String }
+        guard let found = windows.first(where: isOrdinary) ?? windows.first else { return nil }
         AXUIElementSetMessagingTimeout(found, Self.answerLimit)
         guard !["AXFullScreen", kAXMinimizedAttribute as String].contains(where: { Self.value($0, of: found) as? Bool == true }) else { return nil }
         element = found
@@ -165,6 +177,18 @@ extension AXMenuCommand {
         } onCancel: { isCancelled.withLock { $0 = true } }
         ShortcutTrace.log("window rests place=\(place.rawValue) there=\(isThere.map { "\($0)" } ?? "unknown")")
         return isThere
+    }
+
+    /// Not where only the system knows how the windows go (`systemKnowsBetter`), nor in a browser or an application made with one (Chromium, Electron): there a window may slide and stop
+    /// halfway.
+    public func movesWindowsFirst(of app: AppRef) async -> Bool {
+        guard app.pid > 0, let bundle = NSRunningApplication(processIdentifier: app.pid)?.bundleURL,
+              WebEngineAccessibility.engine(ofBundleAt: bundle) == .other else { return false }
+        let windows = "com.apple.WindowManager" as CFString
+        CFPreferencesAppSynchronize(windows)
+        return !AXWindowMover.systemKnowsBetter(version: ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
+            CFPreferencesCopyAppValue($0 as CFString, windows)
+        }
     }
 
     /// A second at most, and as soon as the window is there.

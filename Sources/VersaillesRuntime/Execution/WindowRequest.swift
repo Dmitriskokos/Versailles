@@ -257,16 +257,20 @@ extension WindowPlace {
     }
 
     /// Puts the window in front of `app` there. The keys are only the name of the step: sent by an application they arrive without the mark of the
-    /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the item of the Window menu is
-    /// pressed, and where the application or this macOS has none, or it is greyed, the window itself is moved. False when that failed too.
+    /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the window itself is moved, or
+    /// the item of the Window menu is pressed: whichever comes first (`movesWindowsFirst`), the other one is for when it fails. The menu slides the
+    /// window, and moving it does not. False when both failed.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
     func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
         guard await menu.mayPlaceWindow(of: app) else { return false }
+        let movesFirst = await menu.movesWindowsFirst(of: app)
+        if movesFirst, await menu.moveWindow(of: app, to: self) { return true }
+        guard !Task.isCancelled else { return false }
         if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
-        guard !Task.isCancelled else { return false }
+        guard !movesFirst, !Task.isCancelled else { return false }
         return await menu.moveWindow(of: app, to: self)
     }
 

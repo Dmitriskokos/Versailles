@@ -150,6 +150,37 @@ struct AXWindowMoverTests {
         #expect(told.withLock { $0 } == [.right])
     }
 
+    /// (what the system keeps written about its margins, the version of macOS) and whether windows get one from the menu.
+    @Test("Where the system leaves a margin around windows, its menu is what knows how wide", arguments: [
+        (true, 27, true), (true, 15, true), (false, 27, false), (false, 15, false), (nil, 27, false), (nil, 26, true), (nil, 15, true),
+    ] as [(Bool?, Int, Bool)])
+    func margins(_ written: Bool?, version: Int, leavesThem: Bool) {
+        #expect(AXWindowMover.leavesMargins(written.map { $0 as CFPropertyList }, version: version) == leavesThem)
+    }
+
+    @Test("With Stage Manager on, or the margins, the system's menu goes first", arguments: [
+        ([:], false), (["GloballyEnabled": false], false), (["GloballyEnabled": true], true), (["EnableTiledWindowMargins": true], true),
+        (["GloballyEnabled": true, "EnableTiledWindowMargins": false], true), (["GloballyEnabled": false, "EnableTiledWindowMargins": false], false),
+    ] as [([String: Bool], Bool)])
+    func whoKnowsBetter(_ written: [String: Bool], isTheSystem: Bool) {
+        #expect(AXWindowMover.systemKnowsBetter(version: 27) { written[$0].map { $0 as CFPropertyList } } == isTheSystem)
+    }
+
+    @Test("Two windows side by side, or one above the other, meet with nothing between them and nothing shared", arguments: [
+        Rect(x: 0, y: 31, width: 2240, height: 1139), Rect(x: 0, y: 25, width: 1511, height: 877), Rect(x: 72, y: 38, width: 1367, height: 903),
+    ])
+    func neighbours(_ area: Rect) {
+        func after(_ place: WindowPlace) -> Rect {
+            let window = Window(Rect(x: 300, y: 200, width: 700, height: 450))
+            var left = 100
+            #expect(AXWindowMover.move(window, to: place, in: area, isPastDeadline: { left <= 0 }, pause: { left -= 1 }))
+            return window.now
+        }
+        #expect(after(.left).maxX == after(.right).minX && after(.topLeft).maxX == after(.topRight).minX)
+        #expect(after(.top).maxY == after(.bottom).minY && after(.topRight).maxY == after(.bottomRight).minY)
+        #expect(after(.right).maxX == area.maxX && after(.bottom).maxY == area.maxY)
+    }
+
     @Test("The screen the window is on, without the menu bar and the Dock") func screens() {
         let main = (frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), visible: CGRect(x: 0, y: 70, width: 1920, height: 985))
         let above = (frame: CGRect(x: 200, y: 1080, width: 1440, height: 900), visible: CGRect(x: 200, y: 1080, width: 1440, height: 875))
