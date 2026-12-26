@@ -32,7 +32,7 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxLiveSpeech` | As palavras enquanto a pessoa fala. Ainda vazio |
 | `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
 | `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
-| `LinuxAgentTest` | O teste do microfone |
+| `LinuxAgentTest` | O teste do microfone, com as palavras que o modelo deste computador ouve, e o que o teste falado do Assistente inicial pede daqui. O resto desse teste é o arquivo do Windows (`WindowsSessionAssembly+SpokenTest`) |
 | `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
 | `LinuxMenuCommand`, `LinuxItems`, `LinuxMedia` | Menus e tela cheia, item novo, e o que está tocando |
@@ -53,6 +53,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - No barramento fica só um pedido sem resposta, `Open`: abre o app ou, se ele já está aberto, os Ajustes. É o que o ícone faz. O app aberto de outro jeito não vê a tela nem age: pede `Open` e sai. Sem extensão para atender, ele fica aberto só para dizer nos Ajustes o que falta.
 - O app não deixa os outros programas da pessoa lerem a memória nem os arquivos abertos dele (`versailles_keep_to_itself`). A foto da tela e a conversa com a janela de Ajustes também passam por soquetes só deles.
 - `VERSAILLES_RESOURCES` só vale numa compilação de depuração. O que o pacote instala não olha essa variável.
+- **Relatar um problema.** O texto é o mesmo do Mac e do Windows, já sem o que é pessoal, e só sai quando a pessoa clica em “Enviar”. O endereço vem de `report_url.txt`, que `package-linux.sh --report-url` põe ao lado do programa: só o administrador escreve ali, e o app não olha variável de ambiente. Sem ele, o relato é copiado ou salvo.
 - O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `~diagnostics`.
 - Sem extensão para atender, o app guarda o nome `dev.versailles.Versailles` para não abrir duas vezes. Se outro programa o tem, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
@@ -65,6 +66,9 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Navegadores** dizem de uma vez os campos de senha, as páginas e os quadros (`GetMatches`). Uma página que aparece sem nada dentro ainda não foi contada, e é coberta no lugar dela. Com uma caixa que prende a janela aberta (`alert`, a de entrar num site), o Chrome para de contar a página: a janela sai coberta por inteiro até a caixa fechar. O que eles abrem por cima (lista, calendário, menu) é outra janela, muitas vezes muda: quem conta o que há nela é a página, e `AccessibilityBus.holder(of:among:)` só aceita isso quando a página diz ter algo aberto naquele mesmo lugar. O GTK conta o conteúdo dos menus junto com a janela, mas em lugares que não são os do menu: por isso um menu dele só aparece quando a janela foi lida e não tem senha.
 - **Janelas de permissão do Linux** (os portais, o pedido do snap, as de senha do gpg e do ssh) nunca são clicadas nem recebem texto: `KnownApplications.isSecurityDialogOfLinux`. A escolha de arquivo do GNOME é do Arquivos e continua funcionando.
 - **Programa sem arquivo `.desktop`** chega com o caminho do executável. `KnownApplications` olha o último pedaço dele, e um programa que tem um terminal aberto (`/dev/ptmx`) conta como terminal, com qualquer nome.
+- **Teclas pelo que fazem aqui.** `KeyCombo.meaning(at:)` lê cada tecla pelo que ela faz no GNOME e nos programas do Linux antes de julgar: `Ctrl+D` apaga a mensagem no Evolution, `Alt+←` sai da página com o que foi escrito nela, `Alt+S` responde a um diálogo. A regra é a do Windows, no mesmo arquivo (`WindowsKeys.swift`), porque o teclado é o mesmo. O que a pergunta escreve é o que o `LinuxInputDriver` digita: os dois leem `KeyCombo.typedOnLinux`. `CommonCommand.keys(on: .linux)` diz com que tecla se faz cada pedido, e fica vazio onde nenhuma faz.
+- **Comandos de terminal.** `AbsoluteBlockDetector` conhece os do Linux que nunca são rodados pela pessoa: os que mostram senhas guardadas, os que desligam a proteção do computador e os que apagam um disco ou uma pasta de que o sistema precisa.
+- **Arquivos que rodam ou instalam** quando são abertos por um endereço `file:` (`.deb`, `.rpm`, `.AppImage`, `.run`, `.desktop`, `.flatpakref`, `.snap`) pedem confirmação, como um instalador no Mac.
 - **Janela de outro processo** nunca responde pelo programa: `AccessibilityBus.siblings(of:)` só aceita o mesmo processo, ou o mesmo Flatpak.
 - **Números que vêm de outros programas** passam por `BusValue.whole` e `AccessibilityBus.place`, que recusam o que não cabe ou não é número, em vez de derrubar o app.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
@@ -117,7 +121,9 @@ Para provar antes de publicar, uma compilação de depuração aceita `--update-
 
 ## Protocolo da extensão
 
-O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
+O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`, com os métodos e o sinal abaixo.
+
+O GNOME só lê uma extensão quando a pessoa entra na conta. Depois de trocar o pacote, a antiga continua ligada até ela sair e entrar de novo, e as duas partes podem não se entender. Por isso o pacote escreve a versão dele na extensão, que a passa em `VERSAILLES_EXTENSION`. Se for outra que não a instalada, o app pede num aviso do sistema para sair e entrar (`ShellChannel.waitsForLogin`): ao abrir, mesmo quando a versão do contrato não serve e ele tem de sair, e ao abrir os Ajustes, para quem trocou o pacote com o app aberto.
 
 - `Call(método, argumentos em JSON)` devolve JSON. Os métodos estão em `METHODS`, no `extension.js`.
 - `Arrow` move a seta que mostra onde o app age: `travel` (devolve em quantos milissegundos ela chega), `click`, `type` e `leave`. Os tempos e as curvas são os do Mac e ficam no começo do `cursor.js`. O app espera só a viagem e mais um quadro. O anel do clique termina sozinho, e nada o espera.
@@ -152,6 +158,14 @@ Cada mensagem é um objeto JSON:
 
 `ShellMessage.swift` lê as mensagens e `ShellInbox` aplica as regras de validade e de ordem: uma soltura só chega se o aperto dela chegou. O que acontece antes de o app fazer o primeiro pedido espera por ele, e chega com a hora em que aconteceu. Quem depende das mensagens não precisa do GNOME para testar: `FakeShell`, em `Tests/VersaillesLinuxTests`, é a outra ponta de um canal de verdade, responde o que o teste disser e manda qualquer mensagem da tabela, inclusive as que a extensão ainda não manda.
 
+## O pacote
+
+Quem monta usa `scripts/package-linux.sh`; os passos de uma versão estão em `docs/publicar-versao.md`. Sai um `.deb` só, que põe tudo em `/usr`: o programa em `/usr/lib/versailles`, a extensão em `/usr/share/gnome-shell/extensions`, o ícone e o atalho do menu.
+
+- **Instalar e atualizar:** `sudo apt install ./versailles_<versão>_amd64.deb`, sair da sessão e entrar de novo. O GNOME só lê uma extensão ao entrar, então até lá vale a antiga.
+- **Remover:** `sudo apt remove versailles`. O pacote não mexe na pasta de ninguém: configurações, memória e vozes baixadas ficam, e as chaves ficam no chaveiro do sistema.
+- **Onde foi testado:** Ubuntu 26.04, GNOME 50, Wayland, 64 bits (Intel ou AMD), em máquinas virtuais.
+
 ## Testar sem uma tela
 
 ```sh
@@ -181,5 +195,5 @@ swift build --build-tests && scripts/linux-sound-test.sh
 - O que o Mac e o Windows têm e aqui ainda não:
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível) e enviar o relato de um problema pelo próprio app, que por enquanto vira um arquivo.
+  - nos Ajustes: o teste de chamar pelo nome e “Reduzir ruído”.
 - Outras versões do GNOME, KDE e outras distribuições.

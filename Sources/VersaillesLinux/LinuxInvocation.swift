@@ -58,6 +58,8 @@ extension WindowsSessionAssembly {
     /// The keys of the shortcut moved.
     func keys(_ phase: ShortcutPhase, at time: UInt64) {
         guard let uiHost, let presence = voiceSession.presence else { return }
+        // The setup's test by speaking has the shortcut: no request begins by it.
+        if voiceSession.settings?.takeShortcutIfSpokenTest(phase, at: time) == true { return }
         followTheHands()
         voiceSession.hold.keys(phase, at: time, for: uiHost) { [voiceSession] in
             voiceSession.isPresent(since: presence) && voiceSession.follows(phase)
@@ -132,7 +134,7 @@ extension WindowsSessionAssembly {
         invocation.withLock { $0.answerLocks = present }
         return await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
-            speechToText: HeardSinceTheLock(base: ParakeetOnlyHere(hear: engine.read), presence: { [voiceSession] in voiceSession.presence }),
+            speechToText: HeardSinceTheLock(base: WindowsOnDeviceParakeetProvider.onlyHere(engine), presence: { [voiceSession] in voiceSession.presence }),
             hostTime: { WindowsAudioInput.hostTimeNanos() }, releasedAt: { [tail] in tail.releasedAt })))
     }
 

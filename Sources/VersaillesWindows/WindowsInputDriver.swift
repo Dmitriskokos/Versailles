@@ -229,6 +229,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
     private let focusedWindow: @Sendable () -> HWND?
     /// Keeps the agent's overlay from taking the next mouse event. Called before every event, not only before a move.
     private let letInputThrough: @Sendable () -> Void
+    private let checkReach: @Sendable () throws -> Void
     private let modifiers: Modifiers
     /// Waits between the halves of a click (`ClickPacing`) and between wheel turns.
     private let pause: @Sendable (Duration) -> Void
@@ -247,6 +248,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
          letInputThrough: @escaping @Sendable () -> Void = versailles_win_ui_let_input_through,
          pause: @escaping @Sendable (Duration) -> Void = WindowsInputDriver.pauseMouse,
          runMouseSequence: MouseSequence? = nil,
+         checkReach: @escaping @Sendable () throws -> Void = WindowsInputDriver.refuseIfOutOfReach,
          beforeVolumeKey: @escaping @Sendable () async -> Void = {}) {
         self.agentTag = agentTag
         self.hub = WindowsUserActivityHub(agentTag: agentTag)
@@ -254,6 +256,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
         self.focusedWindow = focusedWindow
         self.letInputThrough = letInputThrough
         self.modifiers = modifiers
+        self.checkReach = checkReach
         self.pause = pause
         self.runMouseSequence = runMouseSequence ?? Self.runOnThread
         self.beforeVolumeKey = beforeVolumeKey
@@ -287,11 +290,12 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
         defer { giveBackModifiers() }
         switch primitive {
         case let .moveMouse(to: point):
-            try Self.refuseIfOutOfReach()
+            try checkReach()
             try move(to: point)
         case let .mouseDown(button, at: point):
-            try Self.refuseIfOutOfReach()
+            try checkReach()
             try move(to: point)
+            try checkReach()
             hands.withLock { _ = $0.buttons.insert(button) }
             try send([mouseInput(button, isDown: true)])
         case let .mouseUp(button, at: point):
@@ -299,13 +303,15 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
             try? move(to: point)
             try send([mouseInput(button, isDown: false)])
         case let .click(button, at: point, count):
-            try Self.refuseIfOutOfReach()
             guard count >= 1 else { throw VersaillesError.invalidInput("click count must be at least 1") }
             try await runMouseSequence { isCancelled in
+                try self.checkReach()
                 try self.move(to: point)
                 for index in 1...count {
                     if isCancelled() { throw CancellationError() }
                     if index > 1 { self.pause(ClickPacing.betweenClicks) }
+                    // Once pressed, the button must always come back up.
+                    try self.checkBeforeNext(sent: index - 1, total: count)
                     try self.send([self.mouseInput(button, isDown: true)])
                     // Held for a moment, as a finger would: some controls miss a press whose release arrives in the same instant.
                     self.pause(ClickPacing.pressHold)
@@ -313,23 +319,24 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
                 }
             }
         case let .scroll(at: point, dx, dy):
-            try Self.refuseIfOutOfReach()
             let vertical = Self.wheelTurns(points: dy, linesInANotch: Self.wheelSetting(SPI_GETWHEELSCROLLLINES))
             let horizontal = Self.wheelTurns(points: -dx, linesInANotch: Self.wheelSetting(SPI_GETWHEELSCROLLCHARS))
             try await runMouseSequence { isCancelled in
+                try self.checkReach()
                 try self.move(to: point)
                 // The wheel goes to the window under the cursor: the move has to land first.
                 self.pause(.milliseconds(16))
                 // Up and left are positive for the rest of the app; for the wheel of Windows, up and right are.
                 // One turn at a time, with a breath between: a burst is coalesced into 16 bits and the way wraps round.
-                try self.wheel(vertical, flags: DWORD(MOUSEEVENTF_WHEEL), isCancelled: isCancelled)
-                try self.wheel(horizontal, flags: DWORD(MOUSEEVENTF_HWHEEL), isCancelled: isCancelled)
+                let total = vertical.count + horizontal.count
+                try self.wheel(vertical, flags: DWORD(MOUSEEVENTF_WHEEL), sent: 0, total: total, isCancelled: isCancelled)
+                try self.wheel(horizontal, flags: DWORD(MOUSEEVENTF_HWHEEL), sent: vertical.count, total: total, isCancelled: isCancelled)
             }
         case .press(var combo):
             if combo.key.hasPrefix("volume-") { await beforeVolumeKey() }
-            try Self.refuseIfOutOfReach()
+            try checkReach()
             if combo.key == "return", combo.modifiers.isEmpty, let field = focusedWindow(), Self.hasManyLines(field),
-               try Self.insert("\r", into: field) { return }
+               try Self.insert("\r", into: field, checkReach: checkReach) { return }
             if combo.key == "w", combo.modifiers == [.command], let front = foregroundWindow() {
                 let program = executableStem(ofPath: processExecutablePath(pid: front.pid) ?? "")
                 guard let keys = Self.closingKeys(of: program, windowClass: windowClass(front.handle)) else {
@@ -346,12 +353,21 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
             hands.withLock { $0.lifted.formUnion(own.intersection(modifiers.down())) }
             try send(inputs, with: Set(inputs.flatMap { Self.sides[$0.ki.wVk] ?? [] }))
         case let .typeText(text):
-            try Self.refuseIfOutOfReach()
-            if try Self.insert(text, into: focusedWindow()) { return }
-            for block in UnicodeTypingChunker.chunk(text) {
+            if try Self.insert(text, into: focusedWindow(), checkReach: checkReach) { return }
+            let blocks = UnicodeTypingChunker.chunk(text)
+            for (index, block) in blocks.enumerated() {
                 try Task.checkCancellation()
+                try checkBeforeNext(sent: index, total: blocks.count)
                 try send(block.flatMap { [Self.unicodeInput($0, keyUp: false, agentTag: agentTag), Self.unicodeInput($0, keyUp: true, agentTag: agentTag)] })
             }
+        }
+    }
+
+    private func checkBeforeNext(sent: Int, total: Int) throws {
+        do {
+            try checkReach()
+        } catch let reason as ScreenOutOfReach where sent > 0 {
+            throw PartialInput(reason: reason, sent: sent, total: total)
         }
     }
 
@@ -403,10 +419,11 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
     // MARK: The mouse
 
     /// Lets the window take each turn before the next: coalesced, a hundred of −1 200 wrap in 16 bits and go the other way.
-    private func wheel(_ turns: [Int32], flags: DWORD, isCancelled: () -> Bool) throws {
+    private func wheel(_ turns: [Int32], flags: DWORD, sent: Int, total: Int, isCancelled: () -> Bool) throws {
         for (index, turn) in turns.enumerated() {
             if isCancelled() { throw CancellationError() }
             if index > 0 { pause(.milliseconds(8)) }
+            try checkBeforeNext(sent: sent + index, total: total)
             try send([Self.mouseInput(flags: flags, data: turn, agentTag: agentTag)])
         }
     }
@@ -525,12 +542,14 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
 
     /// Editors of Windows take the text itself, at the caret, even when the field already has some. False for any other
     /// window: it gets keys.
-    static func insert(_ text: String, into window: HWND?) throws -> Bool {
+    static func insert(_ text: String, into window: HWND?,
+                       checkReach: () throws -> Void = WindowsInputDriver.refuseIfOutOfReach) throws -> Bool {
         guard let window else { return false }
         // Each library writes the name of its class in its own case ("RICHEDIT50W"), which counts for nothing in Windows.
         guard ["richeditd2dpt", "richedit20w", "richedit50w", "edit"].contains(windowClass(window).lowercased()) else { return false }
-        let answered = text.withCString(encodedAs: UTF16.self) {
-            SendMessageTimeoutW(window, UINT(EM_REPLACESEL), 1, LPARAM(Int(bitPattern: $0)), UINT(SMTO_ABORTIFHUNG), 2_000, nil)
+        let answered = try text.withCString(encodedAs: UTF16.self) {
+            try checkReach()
+            return SendMessageTimeoutW(window, UINT(EM_REPLACESEL), 1, LPARAM(Int(bitPattern: $0)), UINT(SMTO_ABORTIFHUNG), 2_000, nil)
         }
         // It may still arrive: sending it again as keys could write it twice.
         guard answered != 0 else { throw VersaillesError.system(operation: "input.insertText", code: lastWin32Error()) }

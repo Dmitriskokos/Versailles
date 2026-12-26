@@ -35,6 +35,7 @@ extension WindowsSessionAssembly {
             textInserter: textInserter,
             pointerGuide: pointerGuide,
             pointerTrail: pointerTrail,
+            menuCommand: LinuxWindowCommand(),
             style: { ActionStyle.load() },
             logSink: StderrLogSink()
         )

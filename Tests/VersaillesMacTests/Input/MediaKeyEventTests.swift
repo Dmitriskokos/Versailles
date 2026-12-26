@@ -30,7 +30,7 @@ struct MediaKeyEventTests {
         var all: [Posted] { events.withLock { $0 } }
     }
 
-    @Test func playPauseIsSentAsASystemMediaEventDownThenUp() async throws {
+    @Test(DesktopSession.eventSource) func playPauseIsSentAsASystemMediaEventDownThenUp() async throws {
         let sink = Sink()
         let driver = CGEventInputDriver(canPost: { true }, modifierState: { [] }, sink: { sink.post($0) })
         try await driver.execute(.press(try KeyCombo(key: "media-play-pause")))
@@ -47,7 +47,7 @@ struct MediaKeyEventTests {
         }
     }
 
-    @Test func aMediaKeyWithModifiersIsRefusedAndSendsNothing() async throws {
+    @Test(DesktopSession.eventSource) func aMediaKeyWithModifiersIsRefusedAndSendsNothing() async throws {
         let sink = Sink()
         let driver = CGEventInputDriver(canPost: { true }, modifierState: { [] }, sink: { sink.post($0) })
         var combo = try KeyCombo(key: "media-play-pause")

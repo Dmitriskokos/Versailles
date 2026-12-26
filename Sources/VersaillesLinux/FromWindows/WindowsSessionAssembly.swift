@@ -326,9 +326,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// The session being put together: whoever needs one meanwhile waits for it.
     private var building: Task<Void, Never>?
     var silentMode: Bool
-    var calledVoice: CalledVoiceIO?
     var canListen = false
-    var parakeet: WindowsParakeet?
+    /// Behind `stateLock`.
+    var voiceState = VoiceState()
     var stopListener: StopOnlyListener?
     /// Another folder in the tests that start it: the person's model would take seconds to load, and be cut in the middle.
     var voiceModels = WindowsVoiceModels()
@@ -441,6 +441,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         await requests.leave()
         await stopWake()
         listeningVolume.giveBackBeforeQuitting()
+        await cancelSpokenTestListening(forRequest: true)
         if let current {
             await current.stop()
         }
@@ -463,7 +464,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     func ensureSession() async {
         let building = sessionLock.withLock { () -> Task<Void, Never>? in
-            if building == nil, session == nil { building = Task { await buildSession() } }
+            // It outlives the request it is made in: with the mark of that one, nothing asked by voice would be done after the next lock.
+            if building == nil, session == nil { building = LinuxVoiceSession.$asked.withValue(nil) { Task { await buildSession() } } }
             return building
         }
         await building?.value
@@ -481,7 +483,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     private func use(_ parts: Parts) {
         stateLock.withLock {
-            (calledVoice, canListen, stopListener) = (parts.voice.io, parts.voice.hears, parts.voice.stopListener)
+            (voiceState.called, canListen, stopListener) = (parts.voice.io, parts.voice.hears, parts.voice.stopListener)
+            voiceState.speechToText = parts.voice.speechToText
             (fastPath, hasTextModel) = (parts.fastPath ?? fastPath, parts.hasTextModel)
         }
     }
@@ -546,13 +549,17 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
                      voice: voice, fastPath: fastPath, hasTextModel: hooks.router != nil || engine.generator != nil)
     }
 
+    func makeFastPath(over applications: any FastPathApplicationResolving) -> FastPathEngine {
+        var configuration = FastPathConfig.default
+        configuration.systemFolders = WindowsApplicationController.systemFolders
+        return FastPathEngine(config: configuration, appResolver: applications)
+    }
+
     private func makeRouter(models: Models) async -> (TurnRouterEngine, FastPathEngine) {
-        var fastPathConfig = FastPathConfig.default
-        fastPathConfig.systemFolders = WindowsApplicationController.systemFolders
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it.
         BrowserHistorySites.shared.setupFinished()
         let resolver = resolver
-        let fastPath = FastPathEngine(config: fastPathConfig, appResolver: resolver)
+        let fastPath = makeFastPath(over: resolver)
 
         let decision = models.decision, generators = models.generators
         let generator = GeneratorFallback.make(generators)
@@ -576,7 +583,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             decisionProvider: decision,
             generator: generator,
             plannerPromptBuilder: PlannerPromptBuilder(configuration: Self.promptConfiguration),
-            planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(isWindows: true)),
+            planParser: StreamingPlanParser(configuration: Self.parserConfiguration),
             jevOnly: jevOnly
         )
         engine.onPlannerCall = { report in WindowsTrace.log(report.logLine) }
@@ -598,6 +605,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     private static let promptConfiguration = PlannerPromptConfiguration(isLinux: true)
+    /// The plan is read by the keys the prompt told of.
+    static let parserConfiguration = StreamingPlanParserConfiguration(isWindows: false, isLinux: true)
 
     /// The language of recognition and of the voice. Many people in Brazil have the system in English, and only the dates
     /// and the money are from there: that says what they speak.

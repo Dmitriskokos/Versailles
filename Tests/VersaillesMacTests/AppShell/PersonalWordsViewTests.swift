@@ -120,7 +120,7 @@ struct PersonalWordsViewTests {
         #expect(try stage.field().stringValue == "Slack")
     }
 
-    @Test func pastingAListAddsAllOfIt() async throws {
+    @Test(DesktopSession.clipboard) func pastingAListAddsAllOfIt() async throws {
         let stage = try Stage()
         defer { stage.clean() }
         try await stage.write()

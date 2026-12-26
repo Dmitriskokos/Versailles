@@ -29,6 +29,7 @@ final class LinuxVoiceSession: Sendable {
         var testsTheName = false
         var requests: RequestUnderWay?
         var conversation: OpenConversation?
+        weak var settings: WindowsSettings?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     /// The listening for the name. Nil until something asks for it.
@@ -37,6 +38,10 @@ final class LinuxVoiceSession: Sendable {
     @MainActor var tellsOfTheLock: ((SessionPresence.Signal) -> Void)?
 
     nonisolated init() {}
+
+    /// Takes the shortcut for the setup's test, and shows what the test in Settings hears.
+    var settings: WindowsSettings? { state.withLock { $0.settings } }
+    func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
     /// The screen is locked: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
@@ -217,16 +222,20 @@ extension WindowsSessionAssembly {
     /// The voice of one session, and what listens beside it while a request runs.
     struct Voice {
         let io: CalledVoiceIO, stopListener: StopOnlyListener?
-        /// There is a recognizer for what the person says.
-        let hears: Bool
+        /// What hears the person. Nil with nobody to.
+        let speechToText: (any SpeechToTextProvider)?
+        var hears: Bool { speechToText != nil }
     }
 
     func makeVoice(over registry: ProviderRegistry) async -> Voice {
         let reserve = await registry.speechToTextProvider(), parakeet = parakeetInUse()
-        let local = parakeet.map { WindowsParakeetProvider(hear: $0.read, reserve: reserve, prepare: $0.prepare) }
-        let speechToText = test.recognizer ?? local ?? reserve ?? UnavailableSpeechToTextProvider()
+        let local: (request: any SpeechToTextProvider, waiting: any OnDeviceSpeechRecognizing)? = parakeet.map { engine in
+            (withTheOtherModel(WindowsParakeetProvider(inference: engine, reserve: reserve)),
+             WindowsSecondHearing.OnlyHere(.onlyHere(engine), pair: withTheOtherModel))
+        }
+        let speechToText = test.recognizer ?? local?.request ?? reserve ?? UnavailableSpeechToTextProvider()
         let textToSpeech = await registry.textToSpeechProvider() ?? systemVoice()
-        let recognizer = HeardSinceTheLock(base: OnlyTheRequestLeaves(asked: speechToText, waiting: hearsHere ? test.recognizer ?? local?.onlyHere : nil),
+        let recognizer = HeardSinceTheLock(base: OnlyTheRequestLeaves(asked: speechToText, waiting: hearsHere ? test.recognizer ?? local?.waiting : nil),
                                            presence: { [voiceSession] in voiceSession.presence })
         let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
@@ -253,12 +262,12 @@ extension WindowsSessionAssembly {
         // recognizer on this computer: nobody asked for that sound to go anywhere.
         let stopListener = parakeet.map { engine in
             StopOnlyListener(
-                audioInput: listening.commands, recognizer: ParakeetSentences(hear: engine.read),
+                audioInput: listening.commands, recognizer: ParakeetSentences(inference: engine),
                 mayOpenMicrophone: { [voiceSession] in !voiceSession.isAway && versailles_win_has_microphone() != 0 },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
                 hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
         }
-        return Voice(io: voice, stopListener: stopListener, hears: !(speechToText is UnavailableSpeechToTextProvider))
+        return Voice(io: voice, stopListener: stopListener, speechToText: speechToText is UnavailableSpeechToTextProvider ? nil : speechToText)
     }
 
     /// What the voice does as the session goes from one state to another, until it ends. `told`: what the session did before it was the
@@ -341,6 +350,8 @@ extension WindowsSessionAssembly {
     private func startListening(held: Bool = false, conversation: Bool = false) async {
         await ensureSession()
         if hearsSpeech {
+            // The microphone is one: the setup's test gives it up, before this opens it.
+            await cancelSpokenTestListening(forRequest: true)
             await voiceOfTheSession?.press(held: held, conversation: conversation) { await currentSession()?.beginListening(locale: nil) }
         } else {
             // Nobody waits for the person to read it.
@@ -349,7 +360,7 @@ extension WindowsSessionAssembly {
         await requests.cameBack(goesOn: false)
     }
 
-    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { calledVoice } }
+    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { voiceState.called } }
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func listenOn() async {
@@ -485,6 +496,7 @@ extension WindowsSessionAssembly {
 
     private func close(_ test: (any AudioInput)?) async {
         await test?.stop()
+        await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.forget()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
@@ -561,7 +573,7 @@ extension WindowsSessionAssembly {
                 voice.endConversation()
                 if let listening { await voice.stopListening(listening) }
             }),
-            window: { WakeSettings.load().listeningDuration },
+            window: { SavedSettings.conversation().listeningDuration },
             volume: { [listeningVolume] in
                 // The person still talks.
                 guard !voice.isMidRequest else { return }
@@ -605,23 +617,44 @@ extension WindowsSessionAssembly {
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
     func whoSaid(_ words: String, at times: [UInt64]?) async -> MeasuredVoice? {
-        await NativeMicrophone.whoSaid(words, at: times, read: parakeetInUse().map {
-            ParakeetReader(hear: $0.read, reserve: nil, locale: Self.speechLocale()).readWhatPlayed
-        })
+        var read: ParakeetHearing?
+        if let engine = parakeetInUse() { read = { try await LinuxParakeet.whatPlayed($0, by: engine) } }
+        return await NativeMicrophone.whoSaid(words, at: times, read: read)
     }
 
     // MARK: - What hears and what speaks
 
     /// The model chosen for this computer. With none in use, it leaves the memory.
     func parakeetInUse() -> WindowsParakeet? {
-        let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
-        return stateLock.withLock {
-            if parakeet?.folder != folder {
-                // Settings then offers to download it again.
-                parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
-            }
-            return parakeet
+        guard let model = voiceModels.inUse else {
+            stateLock.withLock { voiceState.parakeet = nil }
+            return nil
         }
+        return engine(of: model, at: \.parakeet)
+    }
+
+    /// The model that is here and not in use, which reads again what the first one did not understand (`WindowsSecondHearing`).
+    func otherParakeet(_ model: WindowsVoiceModel) -> WindowsParakeet? { engine(of: model, at: \.secondParakeet) }
+
+    private func engine(of model: WindowsVoiceModel, at place: WritableKeyPath<VoiceState, WindowsParakeet?>) -> WindowsParakeet? {
+        guard let folder = voiceModels.folder(of: model) else { return nil }
+        return stateLock.withLock {
+            if let engine = voiceState[keyPath: place], engine.folder == folder, !engine.didFailToLoad { return engine }
+            let engine = LinuxParakeet.engine(in: folder, waits: place == \.parakeet, verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+                                              onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
+            voiceState[keyPath: place] = engine
+            return engine
+        }
+    }
+
+    /// `first`, and the other model of this computer behind it when there is one. What only one may hear, nobody outside it hears.
+    private func withTheOtherModel(_ first: any SpeechToTextProvider) -> any SpeechToTextProvider {
+        guard let model = voiceModels.inUse else { return first }
+        return WindowsSecondHearing.provider(
+            first: first, firstModel: model, installed: voiceModels.models.filter(voiceModels.isInstalled),
+            fastPath: { [weak self] in self?.stateLock.withLock { self?.fastPath } },
+            recentLine: { [recentRequest] in recentRequest.line() },
+            makeEngine: { [weak self] in self?.otherParakeet($0) })
     }
 
     /// Says the answers when no provider does.

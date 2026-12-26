@@ -24,17 +24,24 @@ private struct Internet {
     }
 }
 
+/// Without `words`, it is broken.
+private struct Engine: ParakeetTranscribing {
+    let words: String?
+    func transcribe(_ samples: [Float]) async throws -> (text: String, confidence: Double?) {
+        guard let words else { throw VersaillesError.providerUnavailable("broken") }
+        return (words, nil)
+    }
+}
+
 /// Who hears on this computer.
 enum HeardHere: CaseIterable, Sendable {
     case works, fails, missing
 
     fileprivate func provider(_ internet: Internet) -> OnlyTheRequestLeaves {
-        let local: WindowsParakeetProvider? = switch self {
-        case .works: WindowsParakeetProvider(hear: { _ in ParakeetReading(text: "daqui") }, reserve: internet.recognizer)
-        case .fails: WindowsParakeetProvider(hear: { _ in throw VersaillesError.providerUnavailable("broken") }, reserve: internet.recognizer)
-        case .missing: nil
-        }
-        return OnlyTheRequestLeaves(asked: local ?? internet.recognizer, waiting: local?.onlyHere)
+        guard self != .missing else { return OnlyTheRequestLeaves(asked: internet.recognizer, waiting: nil) }
+        let engine = Engine(words: self == .works ? "daqui" : nil)
+        return OnlyTheRequestLeaves(asked: WindowsParakeetProvider(inference: engine, reserve: internet.recognizer),
+                                    waiting: WindowsOnDeviceParakeetProvider.onlyHere(engine))
     }
 }
 

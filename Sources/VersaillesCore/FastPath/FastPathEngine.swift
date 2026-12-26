@@ -10,7 +10,7 @@ public struct FastPathEngine: Sendable {
     public var config: FastPathConfig
     public let appResolver: (any FastPathApplicationResolving)?
     /// Whose keyboard the person says the keys of.
-    let system: HostSystem
+    public let system: HostSystem
 
     var grammar: CommandGrammar {
         CommandGrammar(config: config, appResolver: appResolver, system: system)
@@ -53,6 +53,10 @@ public struct FastPathEngine: Sendable {
     /// see `SearchSites.webSearchQuery`.
     public func webSearchQuery(in transcript: Transcript, onSite: Bool = false) -> String? {
         let (words, original) = body(of: transcript)
+        return webSearchQuery(words: words, original: original, onSite: onSite)
+    }
+
+    func webSearchQuery(words: [String], original: String?, onSite: Bool) -> String? {
         guard let query = SearchSites.webSearchQuery(words: words, original: original, onSite: onSite) else { return nil }
         let asked = TextNormalizer.words(TextNormalizer.normalize(query))
         for index in asked.indices.dropLast() where SearchSites.sitePrepositions.contains(asked[index]) && asked.count - index <= 4 {
@@ -757,6 +761,9 @@ public struct FastPathEngine: Sendable {
                         actions: split.actions, reason: .compositeCommand,
                         actionItemKinds: split.itemKinds
                     )
+                }
+                if split.actions.count == 1, let whole = steps(opening: split.actions[0], then: remainder) {
+                    return FastPathDecision(addressed: true, stop: false, route: .local, actions: whole, reason: .compositeCommand)
                 }
                 return FastPathDecision(
                     addressed: true, stop: false, route: .planner,

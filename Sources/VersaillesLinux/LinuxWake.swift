@@ -15,7 +15,7 @@ public struct LinuxWakeRecognizer: WakeRecognizer {
     public let isOnDevice = true
     private let provider: any OnDeviceSpeechRecognizing
 
-    public init() { self.init(ParakeetOnlyHere(hear: { _ in throw OnlyTheRequestLeaves.nobodyHears })) }
+    public init() { self.init(WindowsOnDeviceParakeetProvider.onlyHere(ParakeetInUse { nil })) }
     init(_ provider: any OnDeviceSpeechRecognizing) { self.provider = provider }
 
     public func makeWakeSession(locale: String, format: AudioFormat, contextualPhrases: [String]) async throws -> any SpeechToTextSession {
@@ -65,7 +65,7 @@ extension WindowsSessionAssembly {
     // MARK: - On and off
 
     /// "Acionar pela voz", its words or the model changed, or the app opened. It shows itself, so it needs somewhere to.
-    @MainActor func applyWake(_ settings: WakeSettings = .load()) {
+    @MainActor func applyWake(_ settings: WakeSettings = SavedSettings.conversation()) {
         guard uiHost != nil else { return }
         let wake = wakeOnMain
         if wake.controller == nil { connect(wake) }
@@ -133,9 +133,8 @@ extension WindowsSessionAssembly {
 
     /// "Manter a voz sempre pronta" or "Acionar pela voz" changed.
     func voiceSettingsChanged() async {
-        if let parakeet = parakeetInUse() {
-            if VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive { parakeet.prepare() } else { parakeet.mayLeave() }
-        }
+        if VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive { parakeetInUse()?.prepare() }
+        for engine in stateLock.withLock({ [voiceState.parakeet, voiceState.secondParakeet] }) { engine?.residencyChanged() }
         await applyWake()
     }
 
@@ -189,6 +188,29 @@ extension WindowsSessionAssembly {
         return HeardVoice.actsAtOnce(words, calledByName: true, fastPath: fastPath, locale: WakeSettings.recognizerLocale())
     }
 
+    /// The other model of this computer, for a call the first one did not write well.
+    @MainActor private func makeSecondReader() -> SecondReader? {
+        guard let other = WindowsSecondHearing.otherModel(installed: voiceModels.models.filter(voiceModels.isInstalled), inUse: voiceModels.inUse)
+        else { return nil }
+        return SecondReader(
+            prepare: { [weak self] in await self?.otherParakeet(other)?.prepareForListening() },
+            read: { [weak self] sound in
+                guard let engine = self?.otherParakeet(other) else { return nil }
+                return await WindowsOnDeviceParakeetProvider(inference: engine).read(sound)
+            },
+            measure: { [weak self] reading in
+                guard let engine = self?.otherParakeet(other) else { return nil }
+                return await NativeMicrophone.whoSaid(reading.text, at: reading.wordTimes) { try await LinuxParakeet.whatPlayed($0, by: engine) }
+            },
+            actsAtOnce: { [weak self] request, calledByName in
+                guard let self, let fastPath = stateLock.withLock({ self.fastPath }) else { return false }
+                return recentRequest.accepts { line in
+                    HeardVoice.actsAtOnce(request, calledByName: calledByName, fastPath: fastPath, locale: WakeSettings.recognizerLocale(),
+                                          lastActionLine: line)
+                }
+            })
+    }
+
     /// "Versailles abriu notas", with an application called so: an order that was only written wrong.
     private func isOrder(_ words: String) -> Bool {
         recentRequest.isAnswered(byName: words) || stateLock.withLock { fastPath }?.isAnOrderHeardWrong(words) == true
@@ -205,10 +227,8 @@ extension WindowsSessionAssembly {
             makeRecognizer: { [weak self] in
                 if let recognizer = hooks.recognizer { return SpeechProviderWakeRecognizer(provider: recognizer, isOnDevice: true) }
                 // Whichever is in use when somebody speaks.
-                return LinuxWakeRecognizer(ParakeetOnlyHere(hear: { [weak self] in
-                    guard let engine = self?.parakeetInUse() else { throw OnlyTheRequestLeaves.nobodyHears }
-                    return try await engine.read($0)
-                }))
+                return LinuxWakeRecognizer(WindowsOnDeviceParakeetProvider.onlyHere(ParakeetInUse { [weak self] in self?.parakeetInUse() },
+                                                                                    partials: WindowsOnDeviceParakeetProvider.wakePartials))
             },
             unavailability: { [weak self] in
                 guard let self else { return .speechModelNotInstalled }
@@ -273,6 +293,7 @@ extension WindowsSessionAssembly {
         }
         controller.takenBack = { [weak wake] in wake?.inDoubt.takeBack() == true }
         controller.measure = { [weak self] in await self?.whoSaid([$0.phrase, $0.request].compactMap { $0 }.joined(separator: " "), at: $0.wordTimes) }
+        controller.secondReader = makeSecondReader()
         controller.measureBySound = { NativeMicrophone.voice(at: $0.wordTimes) }
         controller.personLeft = { [weak self, weak wake] in
             wake?.inDoubt.leave()
@@ -340,6 +361,8 @@ extension WindowsSessionAssembly {
             uiHost?.overlayHide()
             return
         }
+        // Heard just before the setup's test began: the call has the microphone.
+        await cancelSpokenTestListening(forRequest: true)
         guard let request = Self.request(of: call) else {
             await requests.begins(opensMicrophone: true)
             if voiceSession.nameGoesFirst(since: presses) { await listen(to: call, in: session, over: voice, locks: locks) }
