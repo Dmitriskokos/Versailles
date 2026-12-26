@@ -50,6 +50,9 @@ public struct SessionCoordinatorConfiguration: Hashable, Sendable {
     public var explanationDisplayDuration: Duration
     /// The shortcut held to answer a question, as a person reads it ("Fn+Control"). Nil: only the button answers.
     public var answerShortcut: String?
+    /// Whether the round after an application was opened is asked for while its window settles (`NextRoundAhead`). Off: in the real
+    /// application the window was still changing, so every such answer was thrown away and its call spent for nothing.
+    public var asksWhileOpening = false
 
     public init(
         maxStepsPerTurn: Int = 12,
@@ -6540,7 +6543,7 @@ public actor SessionCoordinator {
     }
 
     /// Whether the round after `step` may be asked for before the screen settles. Not after what takes far longer than the
-    /// wait to show (a page), nor where the loop has its own way on: results to wait for, a text to write
+    /// wait to show (a page, and an application unless `asksWhileOpening`), nor where the loop has its own way on: results to wait for, a text to write
     /// into the item just created, a limit reached.
     private func mayAskAhead(after step: ActionStep, of transcript: Transcript, continueCalls: Int) -> Bool {
         guard turnCreatedItemApplication == nil, continueCalls < configuration.maxStepsPerTurn else {
@@ -6549,7 +6552,7 @@ public actor SessionCoordinator {
         switch step.action {
         case .openURL, .activate: return false
         // "Abre as Notas e escreve um poema": it is written there, with no round.
-        case .openApplication: return step.origin != .fastPath || restForItem(of: transcript) == nil
+        case .openApplication: return configuration.asksWhileOpening && (step.origin != .fastPath || restForItem(of: transcript) == nil)
         default: return true
         }
     }
