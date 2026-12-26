@@ -53,6 +53,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - No barramento fica só um pedido sem resposta, `Open`: abre o app ou, se ele já está aberto, os Ajustes. É o que o ícone faz. O app aberto de outro jeito não vê a tela nem age: pede `Open` e sai. Sem extensão para atender, ele fica aberto só para dizer nos Ajustes o que falta.
 - O app não deixa os outros programas da pessoa lerem a memória nem os arquivos abertos dele (`versailles_keep_to_itself`). A foto da tela e a conversa com a janela de Ajustes também passam por soquetes só deles.
 - `VERSAILLES_RESOURCES` só vale numa compilação de depuração. O que o pacote instala não olha essa variável.
+- **Relatar um problema.** O texto é o mesmo do Mac e do Windows, já sem o que é pessoal, e só sai quando a pessoa clica em “Enviar”. O endereço vem de `report_url.txt`, que `package-linux.sh --report-url` põe ao lado do programa: só o administrador escreve ali, e o app não olha variável de ambiente. Sem ele, o relato é copiado ou salvo.
 - O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `~diagnostics`.
 - Sem extensão para atender, o app guarda o nome `dev.versailles.Versailles` para não abrir duas vezes. Se outro programa o tem, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
@@ -181,5 +182,5 @@ swift build --build-tests && scripts/linux-sound-test.sh
 - O que o Mac e o Windows têm e aqui ainda não:
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível) e enviar o relato de um problema pelo próprio app, que por enquanto vira um arquivo.
+  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial e as palavras ouvidas no teste do microfone (ele só mostra o nível).
 - Outras versões do GNOME, KDE e outras distribuições.

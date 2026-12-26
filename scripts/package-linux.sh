@@ -2,9 +2,12 @@
 # Packages Versailles for Ubuntu 26.04 with GNOME: builds the app and puts it, the extension of the shell and the Settings
 # window in a .deb. Everything lands in ~/.versailles-build/, outside the repository.
 #
-# Usage: scripts/package-linux.sh [--diagnostics] [VERSION]
+# Usage: scripts/package-linux.sh [--diagnostics | --for-release] [--report-url URL] [VERSION]
 #
 #   --diagnostics   adds the command `versailles-linux`. For a test machine, never for people: the version says so.
+#   --report-url    the HTTPS address that receives "Report a problem"; VERSAILLES_REPORT_URL when set. Without it the app only
+#                   copies or saves a report.
+#   --for-release   stops before building when there is no report address, or the version is not X.Y.Z.
 #
 # Needs, besides Swift: libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev
 set -euo pipefail
@@ -12,12 +15,33 @@ set -euo pipefail
 umask 022
 cd "$(dirname "$0")/.."
 
+usage() { echo "usage: scripts/package-linux.sh [--diagnostics | --for-release] [--report-url URL] [VERSION]" >&2; exit 2; }
+fail() { echo "package-linux: ERROR: $1" >&2; exit 1; }
+
 PROGRAMS=(VersaillesLinuxApp)
-if [[ "${1:-}" == --diagnostics ]]; then PROGRAMS+=(versailles-linux); shift; fi
-(( $# <= 1 )) || { echo "usage: scripts/package-linux.sh [--diagnostics] [VERSION]" >&2; exit 2; }
+REPORT_URL="${VERSAILLES_REPORT_URL:-}"
+FOR_RELEASE=0
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --diagnostics) PROGRAMS=(VersaillesLinuxApp versailles-linux) ;;
+        --for-release) FOR_RELEASE=1 ;;
+        --report-url) (( $# >= 2 )) || usage; REPORT_URL="$2"; shift ;;
+        *) usage ;;
+    esac
+    shift
+done
+(( $# <= 1 && (FOR_RELEASE == 0 || ${#PROGRAMS[@]} == 1) )) || usage
+if [[ -n "$REPORT_URL" ]]; then
+    # The same the app takes: https, with no account, query nor fragment, in plain letters.
+    LC_ALL=C grep -Eqx 'https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/-]*)?' <<< "$REPORT_URL" && [[ "$REPORT_URL" != *$'\n'* ]] ||
+        fail "the report address must be a clean https:// address, without credentials, query or fragment"
+elif (( FOR_RELEASE )); then
+    fail "a package to publish needs a report address: pass --report-url or set VERSAILLES_REPORT_URL"
+fi
 VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
 VERSION="${VERSION:-0.0.0}"
 [[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "package-linux: '$VERSION' is not a version" >&2; exit 2; }
+if (( FOR_RELEASE )) && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then fail "a package to publish has a version X.Y.Z, and not $VERSION"; fi
 # With "~" it comes before the version for people, so that one always takes its place.
 (( ${#PROGRAMS[@]} == 1 )) || VERSION+="~diagnostics"
 ARCH="$(dpkg --print-architecture)"
@@ -38,6 +62,7 @@ install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
 install -m 644 Resources/linux/settings.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
+if [[ -n "$REPORT_URL" ]]; then printf '%s\n' "$REPORT_URL" > "$LIB/report_url.txt"; fi
 install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"
 # Of whoever builds it, who may have left a copy there.
 rm -f "$SHELL_FOLDER/development.js"
