@@ -88,10 +88,17 @@ public enum KnownApplications {
         "rubymine64", "datagrip64", "rustrover64", "studio64", "sublime_text", "devenv", "notepad++",
     ]
 
+    /// The same on Linux, by the names of their desktop files or of their programs. A snap says its own name first: `code_code`.
+    private static let codeEditorNamesOfLinux: Set<String> = [
+        "code", "code_code", "code-insiders", "code-oss", "com.visualstudio.code", "codium", "codium_codium", "vscodium", "com.vscodium.codium", "cursor",
+        "windsurf", "zed", "sublime_text", "com.sublimetext.three", "android-studio", "org.gnome.builder", "org.kde.kate", "org.kde.kdevelop", "geany",
+    ]
+
     /// An editor of code: a terminal may be open beside the text, and a cut with nothing selected takes the whole line.
-    public static func isCodeEditor(_ bundleIdentifier: String?) -> Bool {
-        guard let id = bundleIdentifier?.lowercased() else { return false }
+    public static func isCodeEditor(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
         return codeEditorBundleIdentifiers.contains(id) || id.hasPrefix("com.jetbrains.") || isExecutable(id, in: codeEditorExecutableNames)
+            || system == .linux && (codeEditorNamesOfLinux.contains(id) || id.hasPrefix("jetbrains-"))
     }
 
     /// A terminal or an app that runs scripts or automations.
