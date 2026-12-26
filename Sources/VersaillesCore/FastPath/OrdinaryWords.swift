@@ -10,7 +10,8 @@ extension CommandGrammar {
         if let app = appResolver.application(wholeNamed: word) { return app }
         if let alias = effectiveAppAliases[word], let app = appResolver.resolveApplication(named: alias) { return app }
         let other = word.hasSuffix("s") ? String(word.dropLast()) : word + "s"
-        guard let app = appResolver.resolveApplication(named: word),
+        // Before the sentence is over only the name as written: "open map" may be the start of "open mail".
+        guard !isByNameOnly, let app = appResolver.resolveApplication(named: word),
               appResolver.application(wholeNamed: other)?.bundleID == app.bundleID else { return nil }
         return app
     }

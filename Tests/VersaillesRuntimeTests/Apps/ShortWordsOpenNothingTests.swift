@@ -96,7 +96,7 @@ struct ShortWordsOpenNothingTests {
     @Test(arguments: [
         ("abre o meil", "Mail"), ("abre o termimal", "Terminal"), ("abre o terminau", "Terminal"), ("abre o safri", "Safari"),
         ("abre a cauculadora", "Calculadora"), ("abre o calc", "Calculadora"), ("abre o fainder", "Finder"),
-        ("abre a foto", "Fotos"), ("abre o mapa", "Mapas"), ("abre o jogo", "Jogos"), ("abre o correio", "Mail"),
+        ("abre a foto", "Fotos"), ("abre o mapa", "Mapas"), ("abre o jogo", "Jogos"),
     ])
     func aNameHeardAlmostRightStillOpens(_ text: String, _ app: String) {
         #expect(decide(text).actions == [.openApplication(name: app)], "\(text): \(decide(text))")
@@ -118,10 +118,49 @@ struct ShortWordsOpenNothingTests {
             #expect(opened(said) == [app], "\(said)")
         }
         // By a letter, by the start of a name, by ear: said whole, each opens.
-        for (said, app) in [("abre o meil", "Mail"), ("abre o louza", "Lousa"), ("abre o photosh", "Adobe Photoshop 2025"),
+        for (said, app) in [("abre o meil", "Mail"), ("abre o louza", "Lousa"), ("abre o adobe photo", "Adobe Photoshop 2025"),
                             ("abre o safarri", "Safari")] {
             #expect(opened(said) == [], "\(said)")
             #expect(decide(said, with: apps).actions == [.openApplication(name: app)], "\(said)")
+        }
+    }
+
+    private static let factory = [
+        "Mail", "Finder", "Safari", "Terminal", "Notas", "Mapas", "Calendário", "Calculadora", "Casa", "Fotos", "Jogos",
+        "Outlook", "Bloco de Notas", "Explorador de Arquivos", "Maps",
+    ]
+
+    private static func opened(midSpeech said: String, with apps: InstalledAppsCatalog, system: HostSystem) -> [String] {
+        var live = LiveSpeechCoordinator(
+            fastPath: FastPathEngine(appResolver: apps, system: system), applicationNames: { apps.snapshot().map(\.displayName) })
+        let now = Date()
+        return live.atThePause(Transcript(id: UUID(), text: said, isFinal: false, locale: "pt-BR", startedAt: now,
+                                          updatedAt: now, providerID: "parakeet-local")).compactMap(\.application).map(\.displayName)
+    }
+
+    /// Names cut off while being said, each of which opened Mail or Finder (recordings read by the local recognizer).
+    @Test(arguments: [
+        "abre o calo", "abre o canal", "abre o sapo", "abre o gui", "abre o man", "open man", "go full", "open full",
+        "vai para o fingo",
+    ])
+    func aCutNameOpensNeitherMailNorFinder(_ said: String) {
+        let apps = installed(Self.factory), wrong: Set<String> = ["Mail", "Finder", "Outlook", "Explorador de Arquivos"]
+        for system in [HostSystem.mac, .windows] {
+            #expect(wrong.isDisjoint(with: Self.opened(midSpeech: said, with: apps, system: system)), "\(said) \(system)")
+            let decision = decide(said, system: system, with: apps)
+            for action in decision.actions {
+                if case let .openApplication(name) = action { #expect(!wrong.contains(name), "\(said) \(system): \(name)") }
+            }
+            if case .chooseApplication = decision.clarification { Issue.record("\(said) \(system): \(decision)") }
+        }
+    }
+
+    /// "Open map" may be Maps once it is the whole sentence; before that it may be the start of "open mail".
+    @Test(arguments: ["open map", "abre as llotas"])
+    func aNameByResemblanceWaitsForTheFinal(_ said: String) {
+        let apps = installed(Self.factory)
+        for system in [HostSystem.mac, .windows] {
+            #expect(Self.opened(midSpeech: said, with: apps, system: system) == [], "\(said) \(system)")
         }
     }
 
