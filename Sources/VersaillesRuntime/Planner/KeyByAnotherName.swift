@@ -4,10 +4,28 @@ import VersaillesCore
 /// `press cmd+=`, `press cmd+shift+:`, `press esc`: the key by its symbol, or by a name that is not the one of the grammar. It is
 /// turned into the grammar's own before anything judges it, so one shortcut has one name for the safety gate and the history.
 enum KeyByAnotherName {
-    static func press(in line: String, on system: HostSystem = .current) -> Action? {
+    /// `press *`, `press times`, `press ÷` on a calculator: the sign of a sum, typed as a whole sum is (`type "12*8="`). No key has × and ÷,
+    /// and where * and / are is not the same on every keyboard. Only for a calculator: elsewhere a sign alone may be a command.
+    static func signOfASum(in line: String) -> Action? {
+        guard let written = key(in: line) else { return nil }
+        let name = written.count == 1 ? written : written.replacingOccurrences(of: "[ _]+", with: "-", options: .regularExpression)
+        return signs.first { $0.value.contains(name) }.map { .typeText(text: $0.key, into: nil) }
+    }
+
+    private static let signs: [String: Set<String>] = [
+        "+": ["+", "plus", "plus-sign", "add"], "-": ["-", "−", "–", "minus", "minus-sign", "subtract"],
+        "*": ["*", "×", "times", "multiply", "multiplied-by", "asterisk", "star"], "/": ["/", "÷", "slash", "divide", "divided-by", "division"],
+    ]
+
+    /// What a `press` line says to press, in lower case and with no quotes around it.
+    private static func key(in line: String) -> String? {
         guard line.lowercased().hasPrefix("press ") else { return nil }
-        var written = line.dropFirst(6).trimmingCharacters(in: .whitespaces).lowercased()
-        if written.count > 2, written.hasPrefix("\""), written.hasSuffix("\"") { written = String(written.dropFirst().dropLast()) }
+        let written = line.dropFirst(6).trimmingCharacters(in: .whitespaces).lowercased()
+        return written.count > 2 && written.hasPrefix("\"") && written.hasSuffix("\"") ? String(written.dropFirst().dropLast()) : written
+    }
+
+    static func press(in line: String, on system: HostSystem = .current) -> Action? {
+        guard let written = key(in: line) else { return nil }
         var parts = written.split(separator: "+", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         // `cmd++`: the last one is the key.
         if parts.count > 1, parts.suffix(2) == ["", ""] { parts.replaceSubrange((parts.count - 2)..., with: ["plus"]) }

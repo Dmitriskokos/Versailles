@@ -17,6 +17,9 @@ if !ShellChannel.isOpen, instance == nil { exit(0) }
 let host = LinuxUIHost(enableShell: true)
 let assembly = WindowsSessionAssembly(uiHost: host, includeConsoleHostsAsOwn: false)
 let settings = WindowsSettings(assembly: assembly, host: host)
+let updates = MainActor.assumeIsolated {
+    LinuxUpdates(.live(), settings: settings) { assembly.uiOverlay?.showNotice($0, $1) ?? false }
+}
 
 // The level of the microphone moves the bars of the pill.
 Task {
@@ -27,7 +30,10 @@ Task {
 LinuxInputDriver.setWorking(false)
 Task {
     for await event in await assembly.eventBus.subscribe() {
-        if case let .stateChanged(state) = event { LinuxInputDriver.setWorking(state != .idle) }
+        if case let .stateChanged(state) = event {
+            LinuxInputDriver.setWorking(state != .idle)
+            Task { await updates.change(to: state) }
+        }
         assembly.note(event)
     }
 }
@@ -48,6 +54,7 @@ host.onAction = { action in
     case .openSettings: settings.open()
     case .openOnboarding: settings.open(welcome: true)
     case .settingsChanged(let change): settings.heard(change)
+    case .personReturned: Task { await updates.personReturned() }
     case .quitRequested: Task { await shutdown() }
     default: break
     }
@@ -71,6 +78,7 @@ Task {
     // Nothing listens before there is where to show it.
     if isReady { host.tellPresence() }
     if assembly.needsWelcome { settings.open(welcome: true) } else if !isReady { settings.open() }
+    updates.start()
 }
 
 dispatchMain()

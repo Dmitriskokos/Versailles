@@ -25,10 +25,10 @@ struct LiveSpeechPauseTests {
                               applicationNames: { PauseCatalog.names }, now: { [clock] in clock.instant })
     }
 
-    private func transcript(_ text: String, pause: Bool = false, final: Bool = false) -> Transcript {
+    private func transcript(_ text: String, pause: Bool = false, final: Bool = false, by recognizer: String = "parakeet-local") -> Transcript {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         return Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: now, updatedAt: now,
-                          providerID: "parakeet-local", endsSegment: pause)
+                          providerID: recognizer, endsSegment: pause)
     }
 
     /// What ran, as the words that ran.
@@ -105,11 +105,13 @@ struct LiveSpeechPauseTests {
 
     // MARK: Reversible actions do not wait (21/12/2026: "rola para baixo" acted 1.4 s after it was said)
 
-    @Test(arguments: ["Rola para baixo", "Scroll down", "Pausa o vídeo", "Vai para o fim da página", "Vai para o topo"])
-    func aReversibleRequestRunsOnceItsWordsHoldStill(_ text: String) {
+    /// Apple corrects nothing once a burst is over; Parakeet may still, when it reads again at the pause.
+    @Test(arguments: ["Rola para baixo", "Scroll down", "Pausa o vídeo", "Vai para o fim da página", "Vai para o topo"],
+          [("parakeet-local", 300), ("apple-speech", 150)])
+    func aReversibleRequestRunsOnceItsWordsHoldStill(_ text: String, by recognizer: (id: String, rest: Int)) {
         var live = coordinator()
-        _ = live.ingest(transcript(text))
-        clock.instant += .milliseconds(299)
+        _ = live.ingest(transcript(text, by: recognizer.id))
+        clock.instant += .milliseconds(recognizer.rest - 1)
         #expect(ran(live.poll()).isEmpty)
         clock.instant += .milliseconds(1)
         #expect(ran(live.poll()) == [text])

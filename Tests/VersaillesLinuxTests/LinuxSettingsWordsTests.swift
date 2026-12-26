@@ -7,9 +7,7 @@ import VersaillesPlatform
 
 /// The pages are written for Windows. Here nothing may send the person to a place that is not there.
 @Suite struct LinuxSettingsWordsTests {
-    private static let elsewhere = ["Windows", "macOS", "Apple", "Neural Engine", "Credential Manager", "Gerenciador de Credenciais", "taskbar", "barra de tarefas", "setinha", "arrow;",
-                                    // PORT: true here once the extension tells when the shortcut goes down and up.
-                                    "Segure o atalho", "Hold the shortcut", "Hold your shortcut"]
+    private static let elsewhere = ["Windows", "macOS", "Apple", "Neural Engine", "Credential Manager", "Gerenciador de Credenciais", "taskbar", "barra de tarefas", "setinha", "arrow;"]
 
     @Test func whatThisComputerSaysIsReadWhenTheWindowComesBack() async throws {
         let microphone = Asked()

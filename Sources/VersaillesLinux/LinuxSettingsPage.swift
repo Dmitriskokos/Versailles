@@ -36,13 +36,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Microfone sem permissão", "Nenhum microfone encontrado"), ("Microphone not allowed", "No microphone found"),
     ("Mexer no mouse ou teclado pausa o Versailles.", "Clicar ou digitar pausa o Versailles."),
     ("Using the mouse or keyboard pauses Versailles.", "Clicking or typing pauses Versailles."),
-    // PORT: goes away once the extension tells when the shortcut goes down and up.
-    ("Segure o atalho para falar; um toque rápido abre o campo para digitar.", "O atalho abre a barra e começa a ouvir. Para escrever, é só digitar."),
-    ("Hold the shortcut to speak; a quick tap opens the field to type.", "The shortcut opens the bar and starts listening. To write, just type."),
-    ("Segure o atalho e fale: soltar envia o pedido. Um toque rápido abre o campo para digitar, e Esc cancela.",
-     "O atalho abre a barra e começa a ouvir. Para escrever, é só digitar. Esc cancela."),
-    ("Hold the shortcut and speak: releasing sends the request. A quick tap opens the field to type, and Esc cancels.",
-     "The shortcut opens the bar and starts listening. To write, just type. Esc cancels."),
 ]
 
 func onLinux(_ text: String) -> String { wordsOfLinux.reduce(text) { $0.replacingOccurrences(of: $1.theirs, with: $1.here) } }

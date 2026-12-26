@@ -256,6 +256,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
 public final class WindowsSessionAssembly: @unchecked Sendable {
     /// In the place of the screen of this computer and of the hands on it. What asks is always the real gate.
     struct TestHooks: Sendable {
+        var reading: (any TextToSpeechProvider)?
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
     }
@@ -373,7 +374,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
         )
         self.tail = tail
-        listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in voiceSession.isAway }), tail: tail,
+        listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in !voiceSession.isPresent() }), tail: tail,
                                      mayOpen: { microphone.isThere })
         speakers = WindowsAudioOutput()
         assistantSpeakers = AssistantSpeakers(speakers, tail: tail)

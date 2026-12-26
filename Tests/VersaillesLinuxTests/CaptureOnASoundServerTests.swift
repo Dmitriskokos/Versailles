@@ -106,6 +106,30 @@ struct CaptureOnASoundServerTests {
         #expect(await why()?.hasPrefix("Nenhum microfone encontrado.") == true)
     }
 
+    /// The sound server stops answering in the middle of a reply.
+    @Test func aReplyStopsWithAServerThatDoesNotAnswer() async throws {
+        let server = try #require(ProcessInfo.processInfo.environment["VERSAILLES_SOUND_SERVER_PID"].flatMap { pid_t($0) })
+        let sink = try pactl("load-module", "module-null-sink", "sink_name=deaf"), speakers = WindowsAudioOutput()
+        let (sound, more) = AsyncThrowingStream<AudioChunk, Error>.makeStream()
+        let piece = AudioChunk(format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16),
+                               data: Data(count: 32_000), hostTimeNanos: 0)
+        for _ in 0..<10 { more.yield(piece) }
+        more.finish()
+        let reply = Task { try await speakers.play(sound) }
+        try await eventually("it plays") { await speakers.isPlaying }
+        try await Task.sleep(for: .milliseconds(300))
+        kill(server, SIGSTOP)
+        // More than what waits in the speakers: the next piece is on its way, and stays there.
+        try await Task.sleep(for: .milliseconds(600))
+        let began = ContinuousClock.now
+        await speakers.stop()
+        let took = ContinuousClock.now - began
+        kill(server, SIGCONT)
+        #expect(took < .seconds(2) && took > .milliseconds(500), "\(took)")
+        try await reply.value
+        _ = try pactl("unload-module", sink)
+    }
+
     private func why() async -> String? {
         let input = WindowsAudioInput()
         do {

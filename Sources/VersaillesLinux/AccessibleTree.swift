@@ -101,7 +101,8 @@ struct AccessibleKind: Equatable, Sendable {
             return AccessibleKind("AXTextArea", .textArea)
         }
         switch role {
-        case frame, window, 28: return AccessibleKind("AXWindow", .window)
+        // GTK says of some of its dialogs, as the one about the program, only that nothing else takes the keys while they are open.
+        case frame, window, 28: return AccessibleKind("AXWindow", .window, isRoot && states.contains(.modal) ? "AXDialog" : nil)
         // A window of its own, or a box drawn inside a page.
         case 16, 2, 9, 19, 22: return isRoot ? AccessibleKind("AXWindow", .window, "AXDialog") : AccessibleKind("AXGroup", .group, "AXApplicationDialog")
         case webDocument: return AccessibleKind("AXWebArea", .other)

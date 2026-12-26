@@ -68,10 +68,15 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Janela de outro processo** nunca responde pelo programa: `AccessibilityBus.siblings(of:)` só aceita o mesmo processo, ou o mesmo Flatpak.
 - **Números que vêm de outros programas** passam por `BusValue.whole` e `AccessibilityBus.place`, que recusam o que não cabe ou não é número, em vez de derrubar o app.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
-- Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre a mesma pergunta. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
+- Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre o botão da mesma pergunta. Os botões só aparecem 850 ms depois da pergunta, como no Mac, e o app não aceita um “sim” dado antes disso. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. A pergunta sai do mesmo `ConfirmationGate` do Mac: uma por vez, sem senha nem chave no texto, e “Parar” a recusa na hora. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
 - Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, para de falar, interrompe o pedido em andamento com a pergunta dele e esquece a conversa. Nenhum microfone abre enquanto isso, nem o que já estava abrindo: a própria voz recusa, e descarta o que ouviu antes do bloqueio (`HeardSinceTheLock`). O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
 - O motor das vozes fica na pasta da pessoa e roda dentro do app. `library.c` copia cada biblioteca para a memória, sela a cópia, confere o SHA-256 dela e só então a carrega. Custa cerca de 0,1 s, uma vez por execução do app.
 - Os programas chamados (`curl`, `tar`, `unzip`, `espeak-ng`) são os de `/usr/bin`, sem olhar o `PATH`.
+
+## Sem mouse e sem ver a tela
+
+- **Teclado.** Ctrl+Alt+Tab leva à pílula e à resposta, como leva à barra do GNOME. Tab anda pelos botões, Enter aperta e Esc devolve o teclado à janela de antes. “Confirmar” não obedece ao Enter: diz ali mesmo que se confirma com clique, toque ou “sim” na barra.
+- **Leitor de tela.** O app manda `Say` com o que acabou de desenhar, já sem senhas, e a extensão o anuncia pelo AT-SPI (`object:announcement`). Vai a pergunta, a dica, o estado e a resposta inteira, uma vez cada; nunca a resposta pela metade. Pergunta e erro interrompem o que o leitor estiver dizendo.
 
 ## O que cada programa conta de um jeito
 
@@ -102,11 +107,20 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
 - **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
 
+## Versão nova
+
+A regra é a do Mac e do Windows (`UpdateModel`), com a mesma linha em Configurações › Geral. Uma vez por dia, no fim de um pedido ou quando a pessoa volta ao computador, o app pergunta ao GitHub qual é a última versão, sem mandar nada sobre ela (`UpdateTransfer`). O primeiro olhar também pode vir 3 minutos depois de o app abrir. Fora isso nada roda (`LinuxUpdates`).
+
+Aqui ele só avisa. Instalar um pacote pede a senha de administrador, que é da pessoa, então o app não baixa nem instala nada: mostra o aviso uma vez por versão, quando não há pedido em andamento com a pessoa por perto e sem digitar há 5 s. Se não couber, tenta de novo por 2 minutos e depois espera o próximo pedido ou desbloqueio. O botão em Configurações › Geral abre a página do lançamento, também depois de reabrir o app. Um lançamento sem o pacote do Linux não conta como versão nova. Sem internet, com resposta estranha ou com versão igual ou menor, não há aviso. Um pacote com `~` na versão, como o de diagnóstico, não procura.
+
+Para provar antes de publicar, uma compilação de depuração aceita `--update-feed <arquivo>`, no formato de `docs/publicar-versao.md`.
+
 ## Protocolo da extensão
 
 O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
 
 - `Call(método, argumentos em JSON)` devolve JSON. Os métodos estão em `METHODS`, no `extension.js`.
+- `Arrow` move a seta que mostra onde o app age: `travel` (devolve em quantos milissegundos ela chega), `click`, `type` e `leave`. Os tempos e as curvas são os do Mac e ficam no começo do `cursor.js`. O app espera só a viagem e mais um quadro. O anel do clique termina sozinho, e nada o espera.
 - `Picture(arquivo, cursor)` escreve um PNG no arquivo recebido.
 - O sinal `Event(mensagem)` conta ao app o que aconteceu.
 
@@ -126,14 +140,14 @@ Cada mensagem é um objeto JSON:
 
 | `kind` | `details` | Vale por | Quem manda hoje |
 |---|---|---|---|
-| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | ninguém ainda |
+| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | atalho. Com a barra aberta, o aperto a fecha e nada é contado |
 | `presence` | `here`; se falso, `why`: `locked` ou `off` (extensão desligada) | sempre | extensão |
-| `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed` | 1 s | ninguém ainda |
-| `focus` | `id` da janela que tem o teclado ou nulo; `takesText` | 1 s | ninguém ainda |
+| `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed`. `opened` vem no primeiro quadro desenhado, e `changed` no máximo a cada 50 ms | 1 s | extensão, depois de `Watch` |
+| `focus` | `id` da janela que tem o teclado ou nulo; `takesText`: um campo dela aceita texto | 1 s | extensão, depois de `Watch` |
 | `takenBack` | nada; `about` diz qual mensagem deixou de valer | sempre | ninguém ainda |
 | `key`, `click`, `escape` | `x`, `y` | sempre | extensão, depois de `Watch` |
 | `approved`, `denied` | `id` da pergunta | `approved`, o que resta do prazo dela | pílula |
-| `shortcut`, `voice`, `text` (`text`) | | 2 s, 2 s e 30 s | atalho, barra e menu |
+| `shortcut`, `voice`, `text` (`text`) | | 2 s, 2 s e 30 s | menu e barra |
 | `stop`, `quit`, `settings`, `welcome`, `opened`, `quiet`, `cancelled` | nada | sempre | pílula, barra e menu |
 
 `ShellMessage.swift` lê as mensagens e `ShellInbox` aplica as regras de validade e de ordem: uma soltura só chega se o aperto dela chegou. O que acontece antes de o app fazer o primeiro pedido espera por ele, e chega com a hora em que aconteceu. Quem depende das mensagens não precisa do GNOME para testar: `FakeShell`, em `Tests/VersaillesLinuxTests`, é a outra ponta de um canal de verdade, responde o que o teste disser e manda qualquer mensagem da tabela, inclusive as que a extensão ainda não manda.
@@ -145,6 +159,13 @@ gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
 Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
+
+O mesmo arquivo desenha a pílula para uma foto, sem o app e sem mostrar a área de trabalho: `Draw` recebe a cena, a cor da parede e onde gravar o PNG, e responde onde ficou cada peça. A foto que vai para o modelo continua sem a pílula.
+
+```bash
+gdbus call --session -d org.gnome.Shell -o /dev/versailles/Development -m dev.versailles.Development.Draw \
+  '[["Ask",{"id":"a","summary":"Enviar para Ana?","seconds":20}],1200]' '#ffffff' /tmp/pergunta.png
+```
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 
@@ -158,8 +179,7 @@ swift build --build-tests && scripts/linux-sound-test.sh
 
 - Provar quem falou em toda frase curta dita por cima de um filme com falas: algumas ficam em dúvida e são ignoradas na conversa aberta. Chamar pelo nome resolve. Tudo isso foi medido numa sala simulada, não com caixa de som e microfone de verdade.
 - O que o Mac e o Windows têm e aqui ainda não:
-  - a extensão contar quando o atalho desce e sobe: o app já segue as duas teclas (`.shortcut(fase, at:)`), e por enquanto só recebe o toque (`gesture`, na tabela acima, ainda não é mandado);
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível), atualizações e enviar o relato de um problema pelo próprio app. Por enquanto o relato vira um arquivo. Os dois últimos dependem de uma versão publicada.
+  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível) e enviar o relato de um problema pelo próprio app, que por enquanto vira um arquivo.
 - Outras versões do GNOME, KDE e outras distribuições.

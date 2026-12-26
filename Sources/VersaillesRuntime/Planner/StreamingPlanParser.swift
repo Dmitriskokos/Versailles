@@ -50,6 +50,8 @@ public enum PlannedStep: Hashable, Sendable {
     /// A valid canonical action, always originated by the planner and carrying snapshot
     /// provenance in `ActionStep.provenance`.
     case action(ActionStep)
+    /// A step for a screen the model has not seen yet, told by name (`NamesAheadSettings`).
+    case named(StepByName)
     /// A terminal planner control (`done`, `ask`, `cannot`, `answer` or `not-for-me`).
     case control(PlannerControl)
     /// The answer so far, while its line is still being written. The whole one follows as `.control(.answer)`.
@@ -84,6 +86,8 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
     /// The same on Linux (`KeyCombo.fromLinux`).
     public var isLinux: Bool
     var system: HostSystem { isWindows ? .windows : isLinux ? .linux : .mac }
+    /// After a step that may bring another screen, a target told by name is one of that screen (`StepByName`).
+    public var namesAhead: Bool
 
     public init(
         maxConsecutiveInvalidLines: Int = 3,
@@ -91,8 +95,10 @@ public struct StreamingPlanParserConfiguration: Hashable, Sendable {
         maxOutputLines: Int = 256,
         maxOutputBytes: Int = 262_144,
         isWindows: Bool = HostSystem.current == .windows,
-        isLinux: Bool = HostSystem.current == .linux
+        isLinux: Bool = HostSystem.current == .linux,
+        namesAhead: Bool = NamesAheadSettings.isEnabled()
     ) {
+        self.namesAhead = namesAhead
         self.maxConsecutiveInvalidLines = maxConsecutiveInvalidLines
         self.maxLineBytes = maxLineBytes
         self.maxOutputLines = maxOutputLines
@@ -382,6 +388,11 @@ struct PlannerStreamCore {
     private var openQuotedLines: [String] = []
     private var openQuotedBytes = 0
     private var hasReadStep = false
+    /// What the steps read so far may have done to the screen the model saw.
+    private enum Screen { case seen, mayBeAnother, another }
+    private var screen = Screen.seen
+    /// A step by name was read: the model has not seen what is left of the answer to act on.
+    private var isByName = false
     private var hasInvalidLine = false
     /// The first sentence of an answer that has no step yet. If none comes, the answer was only words, and that is
     /// an unreadable answer, not an empty one.
@@ -455,7 +466,19 @@ struct PlannerStreamCore {
         buffer.append(contentsOf: bytes)
         drainAvailableLines(final: false, into: &batch)
         if batch.failure == nil, !batch.isTerminal { readOpenAnswer(into: &batch) }
+        dropWordsAheadOfTheScreen(from: &batch)
         return batch
+    }
+
+    /// Words about a screen the model has not seen are no answer, no question and no refusal: the round on that screen has them.
+    private func dropWordsAheadOfTheScreen(from batch: inout PlannerParseBatch) {
+        guard isByName else { return }
+        batch.steps.removeAll {
+            switch $0 {
+            case .control(.done), .action, .named, .lineError: false
+            case .control, .answering: true
+            }
+        }
     }
 
     /// The answer is shown while the model writes it, so its line is read before it ends.
@@ -510,6 +533,7 @@ struct PlannerStreamCore {
         guard !isTerminal else { return PlannerParseBatch(isTerminal: true) }
         var batch = PlannerParseBatch()
         drainAvailableLines(final: true, into: &batch)
+        dropWordsAheadOfTheScreen(from: &batch)
         guard batch.failure == nil, !batch.isTerminal else { return batch }
 
         if drainOffset < buffer.count {
@@ -547,6 +571,7 @@ struct PlannerStreamCore {
             }
         }
 
+        dropWordsAheadOfTheScreen(from: &batch)
         buffer.removeAll(keepingCapacity: false)
         drainOffset = 0
         scanOffset = 0
@@ -778,8 +803,19 @@ struct PlannerStreamCore {
             return
         }
 
+        if configuration.namesAhead, screen != .seen, var step = StepByName(line), screen == .another || actionOnNamedElement(line) == nil {
+            consecutiveInvalidLines = 0
+            isByName = true
+            // A name in the lines after it is of the new screen too, whatever the one the model saw had by that name.
+            screen = .another
+            step.textFromScreen = step.text.map { payloadMatchesScreenText(in: .typeText(text: $0, into: nil)) } ?? false
+            batch.steps.append(.named(step))
+            return
+        }
+
         guard !CopiedMarker.stands(in: line),
-              var written = (Action(line: line, on: configuration.system) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
+              var written = ((TurnRouterEngine.isCalculator(snapshot.app) ? KeyByAnotherName.signOfASum(in: line) : nil)
+                ?? Action(line: line, on: configuration.system) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
                 ?? Self.typeWithTargetFirst(line) ?? actionOnNamedElement(line) ?? KeyByAnotherName.press(in: line, on: configuration.system))?
                 .renamingElement(realReferences) else {
             recordInvalidLine(line, reason: Self.whatIsWrong(with: line), into: &batch)
@@ -837,6 +873,11 @@ struct PlannerStreamCore {
             snapshotGeneration: snapshotGeneration
         )
         hasReadStep = true
+        switch action {
+        case .openApplication, .openURL, .activate: screen = .another
+        case .click, .performElementAction, .press: if screen == .seen { screen = .mayBeAnother }
+        case .moveMouse, .drag, .scroll, .typeText, .setValue, .wait: break
+        }
         batch.steps.append(.action(ActionStep(id: UUID(), action: action, origin: .planner, provenance: provenance)))
     }
 

@@ -2,12 +2,13 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 /// A throwaway `UserDefaults` domain, so no test touches the real preferences.
 private struct ScratchDefaults {
     let name = "WakeSettingsTests.\(UUID().uuidString)"
 
-    var defaults: UserDefaults { UserDefaults(suiteName: name)! }
+    var defaults: UserDefaults { TestDefaults.open(name)! }
 
     func remove() {
         #if canImport(Darwin)

@@ -201,6 +201,19 @@ struct WhoSpokeTurnTests {
         await turn.value
     }
 
+    @Test("an order of a sentence still being said opens no second microphone")
+    func whileTheSentenceGoesOn() async {
+        let bench = Bench(playing: false, slow: true)
+        var order = bench.said("rola pra baixo", .wakePhrase)
+        order.isStillBeingSaid = true
+        let turn = Task { [order] in await bench.coordinator.runTurn(transcript: order) }
+        await bench.thinksForLong()
+        #expect(await bench.listener.openCount == 0)
+        await bench.hold.open()
+        await bench.coordinator.stop()
+        await turn.value
+    }
+
     /// An accepted answer runs its step a moment after the words were handed over: long enough to see it run.
     fileprivate static let answerTime: Duration = .milliseconds(150)
 
