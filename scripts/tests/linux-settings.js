@@ -172,7 +172,7 @@ draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null)
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 
 // Nothing of a page stays after it is drawn again.
-const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\nstatus\tkey\tSaved\nring\t1\t2\tOne of two\n`
+const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nrow\tAlpha\tOne\t\tline\nhandle\tkeep:a\tUp\tDown\nstatus\tkey\tSaved\nring\t1\t2\tOne of two\n`
     + 'group\tTyped\nrow\tKey\nsecret\tkey\t0\tPaste it\nrow\tName\ntext\tname\tAna\t200\tName\nrow\tLong\nparagraph\tlong\tWords\t3\tWrite\n'
     + 'row\tModel\nsearch\tmodel\ta\tSearch\tof\tNone\t3\nitem\ta\tOne\nitem\tb\tTwo\nrow\tList\nlist\tlist\ta\t100\nitem\ta\tOne\n'
     + 'group\tChosen\noption\ttheme\tdark\t1\tDark\tAlways\t\tdark\tHearing\noption\tvoice\tcloud\t1\tCloud\tFar\t\t\t\tcloud\tbare\nrow\tAsk\tBefore\nswitch\task\t1\t\tAsk before\n'
@@ -183,7 +183,7 @@ for (let i = 0; i <= TIMES; i++) {
     if (i) for (const piece of all(settings.drawn.get('all').widget, Gtk.Widget)) passed.push(new WeakRef(piece));
     draw(everything(i), 'all');
     // A row that was in the hand goes too.
-    const hold = named('move:a').get_ancestor(Rows), at = named('move:a').compute_bounds(hold)[1];
+    const hold = named('keep:a').get_ancestor(Rows), at = named('keep:a').compute_bounds(hold)[1];
     check(hold.take(at.get_x() + 5, middle(at)), 'The row is taken');
     hold.drop();
 }
