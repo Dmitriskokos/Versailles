@@ -131,7 +131,7 @@ struct ConfirmationHintTests {
         #expect(try render(nil, invitation: invitation, words: "pode man").tiffRepresentation == render(nil, words: "pode man").tiffRepresentation)
     }
 
-    @Test("the question is drawn with the text of the screen in it, redacted like any other")
+    @Test("the question is drawn with the text of the screen in it, redacted like any other", DesktopSession.screen, .timeLimit(.minutes(5)))
     func theTextOfTheScreenIsDrawn() async {
         let plain = "Enviar o texto escrito em Conversa?"
         for (shown, drawn) in [

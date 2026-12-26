@@ -9,7 +9,7 @@ import VersaillesPlatform
 /// Outside a text field the executor sends one `.typeText` per character (Calculator reads only the first character
 /// of an event). Each must reach the system as one press and one release that carry that character, whole.
 /// The events are collected: nothing reaches the system.
-@Suite("One key event per character")
+@Suite("One key event per character", DesktopSession.eventSource)
 struct KeyByKeyEventTests {
     private struct Key: Equatable, Sendable {
         var type: CGEventType.RawValue

@@ -824,7 +824,7 @@ public final class WakeController {
             return
         }
         // Said in silence, or it would not be here: a request as at the end of the sentence.
-        if let last = said.ran.last, environment.requestAtAPause?()?.isSiteCorrection(words, after: last) == true {
+        if let last = said.ran.last, environment.requestAtAPause?()?.goesOn(words, with: last) == true {
             order.goesOnWith = last
         }
         order.isJudgedRequest = hasNoName
