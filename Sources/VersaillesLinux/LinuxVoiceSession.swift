@@ -363,33 +363,35 @@ extension WindowsSessionAssembly {
 
     @discardableResult
     private func listen(_ press: Press, held: Bool = false, conversation: Bool = false) async -> Bool {
-        // Before anything is waited for: the microphone of the name gives way, and the request begins at the press.
-        await requests.begins(opensMicrophone: true)
-        let listens = await voiceSession.opens { [self] in
-            defer { voiceSession.pressIsOver() }
-            await ensureSession()
-            // Still open from the last request: this is a new one. What is under way keeps its conversation.
-            if let state = await currentSession()?.state, [.listening, .idle, .interrupted].contains(state) { await endWhatListens() }
-            // Another key joined, and the keys close it themselves: nothing said since is for the app.
-            if held, isCalledOff {
-                await requests.cameBack(goesOn: false)
-                return true
-            }
-            if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
-                let state = await session.state, isReadingAloud = await session.isReadingAloud
-                if [.idle, .interrupted, .error].contains(state) || isReadingAloud {
-                    await startListening(held: held, conversation: conversation)
-                    if voiceSession.isStillAsked(press.closings) { return await session.state == .listening }
-                    // Whoever closed it meanwhile may have found nothing open to close.
-                    await endWhatListens()
-                }
-            }
-            await press.opening?.value
-            if !voiceSession.isPressedAgain { await listening.closeIfUnused() }
-            return false
+        await voiceSession.opens { [self] in
+            // Before anything of it is waited for: the microphone of the name gives way. In its turn: a press that waited for this
+            // outside of it could be overtaken by the next one, and then close the microphone of that.
+            await requests.begins(opensMicrophone: true)
+            let listens = await open(press, held: held, conversation: conversation)
+            if !listens || held && isCalledOff { await requests.cameBack(goesOn: false) }
+            return listens
         }
-        if !listens { await requests.cameBack(goesOn: false) }
-        return listens
+    }
+
+    private func open(_ press: Press, held: Bool, conversation: Bool) async -> Bool {
+        defer { voiceSession.pressIsOver() }
+        await ensureSession()
+        // Still open from the last request: this is a new one. What is under way keeps its conversation.
+        if let state = await currentSession()?.state, [.listening, .idle, .interrupted].contains(state) { await endWhatListens() }
+        // Another key joined, and the keys close it themselves: nothing said since is for the app.
+        if held, isCalledOff { return true }
+        if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
+            let state = await session.state, isReadingAloud = await session.isReadingAloud
+            if [.idle, .interrupted, .error].contains(state) || isReadingAloud {
+                await startListening(held: held, conversation: conversation)
+                if voiceSession.isStillAsked(press.closings) { return await session.state == .listening }
+                // Whoever closed it meanwhile may have found nothing open to close.
+                await endWhatListens()
+            }
+        }
+        await press.opening?.value
+        if !voiceSession.isPressedAgain { await listening.closeIfUnused() }
+        return false
     }
 
     /// Now, and not when the bar and the session are ready: the person speaks with the key. ``listen(_:held:conversation:)`` ends what
