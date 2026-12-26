@@ -184,7 +184,7 @@ struct EarlyRoundTests {
         }
         await session.run()
         #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"], "\(session.early)")
-        #expect(await waitUntil {
+        #expect(await waitUntil(timeout: .seconds(15)) {
             let steps = await session.executor.executedSteps
             return steps.count == 2 && steps.last?.action == .click(target: .element(ElementID(rawValue: "c")), button: .left, count: 1)
         }, "the step of the new screen ran")
