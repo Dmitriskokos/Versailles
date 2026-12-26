@@ -184,9 +184,12 @@ struct EarlyRoundTests {
         }
         await session.run()
         #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"], "\(session.early)")
+        #expect(await waitUntil {
+            let steps = await session.executor.executedSteps
+            return steps.count == 2 && steps.last?.action == .click(target: .element(ElementID(rawValue: "c")), button: .left, count: 1)
+        }, "the step of the new screen ran")
         #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["click", "click"])
-        #expect(await session.executor.executedSteps.last?.action == .click(target: .element(ElementID(rawValue: "c")), button: .left, count: 1),
-                "the step of the new screen ran")
+        #expect(session.writer.requests.count == 3)
     }
 
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
