@@ -3,7 +3,7 @@ import Testing
 @testable import VersaillesCore
 
 private struct Installed: FastPathApplicationResolving {
-    static let names = ["Notas", "Mail", "Safari", "Calculadora", "Música"]
+    static let names = ["Notas", "Mail", "Safari", "Calculadora", "Música", "GitHub"]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
         Self.names.first { TextNormalizer.normalize($0) == TextNormalizer.normalize(name) }
@@ -16,6 +16,42 @@ struct OpeningTakenBackTests {
     private func taken(_ text: String, locale: String = "pt-BR") -> OpeningTakenBack? {
         OpeningTakenBack(text, opened: AppRef(bundleID: "com.example.Notas", name: "Notas", pid: 1), locale: locale,
                          fastPath: FastPathEngine(appResolver: Installed()))
+    }
+
+    @Test("the site of the last app, once, without a guessed address", arguments: [
+        ("pt-BR", "abre o GitHub", "não o app, o site", "abre o site do GitHub"),
+        ("pt-BR", "abre o GitHub", "não, o site", "abre o site do GitHub"),
+        ("en-US", "open GitHub", "not the app, the website", "open the website of GitHub"),
+    ])
+    func site(locale: String, first: String, change: String, expected: String) throws {
+        let engine = FastPathEngine(appResolver: Installed())
+        let rules = RequestAtAPause(fastPath: engine, applicationNames: { Installed.names }, locale: locale)
+        let app = AppRef(bundleID: "com.example.GitHub", name: "GitHub", pid: 1)
+        let whole = first + ", " + change
+        for text in [change, whole] {
+            #expect(OpeningTakenBack(text, opened: app, locale: locale, fastPath: engine) == .replaced(by: expected))
+        }
+        #expect(rules.mayRunAlready(in: whole, after: [first]) == change)
+        #expect(rules.mayRunAlready(in: whole, after: [first, change]) == nil)
+        #expect(rules.rest(of: first + ", " + change, in: whole) == .nothing)
+        #expect(rules.mayRunAlready(in: whole + " do banco", after: [first]) == nil)
+        #expect(rules.mayRunAlready(in: whole, after: []) == nil)
+        var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { Installed.names })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: first, isFinal: false, locale: locale, startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        #expect(live.atRest(speech).count == 1)
+        speech.text = whole
+        let sent = try #require(live.atRest(speech).first)
+        guard case let .immediate(order) = sent.kind else { Issue.record("expected site correction"); return }
+        #expect(order.text == change)
+        #expect(live.atRest(speech).isEmpty)
+        speech.isFinal = true
+        guard case .finalHandled? = live.ingest(speech).last?.kind else { Issue.record("repeated at release"); return }
+    }
+
+    @Test func unknownSite() {
+        #expect(taken("não o app, o site") == nil)
+        #expect(taken("não, o site") == nil)
     }
 
     @Test("another app in its place", arguments: [
