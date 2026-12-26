@@ -51,7 +51,8 @@ extension WindowsSessionAssembly {
             ownProcessIdentity: agentIdentity(),
             preferencesStore: UserDefaultsConfirmationPreferencesStore(),
             diagnostics: { WindowsTrace.log($0) },
-            readAround: { [accessibility] in await accessibility.surroundings(of: $0) }
+            readAround: { [accessibility] in await accessibility.surroundings(of: $0) },
+            fieldsAround: { [accessibility] in await accessibility.textFields(around: $0) }
         )
     }
 

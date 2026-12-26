@@ -420,7 +420,7 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 
 ### 6.13 Formulário, compartilhar, anexar e limpar o histórico (26/12/2026)
 
-Decisão de produto: estes passos perguntavam sempre, sem nenhuma linha dos Ajustes que os governasse. Com a linha ligada, continuam perguntando. Desligada, rodam sem pergunta só quando a pessoa pediu aquilo com as palavras dela.
+Decisão de produto: estes passos perguntavam sempre, sem nenhuma linha dos Ajustes que os governasse. Com a linha ligada, continuam perguntando. Desligada, a última frase da pessoa libera **um botão, uma vez, agora, com a pessoa e a coisa que ela disse**. Na dúvida, pergunta.
 
 | Pedido | Razão do passo | Linha |
 |---|---|---|
@@ -429,13 +429,15 @@ Decisão de produto: estes passos perguntavam sempre, sem nenhuma linha dos Ajus
 | “anexa essa foto” | `upload` | “Enviar ou publicar” |
 | “limpa o histórico”, “limpa todos os dados” | `permanentDelete` | “Apagar para sempre” |
 
-- **Um pedido não vale por outro.** “Compartilha com a Ana” não envia mensagem, “abre o Drive” não compartilha e “limpa o histórico” não esvazia a Lixeira. Negar, adiar, pôr uma condição ou voltar atrás tira o pedido, como em qualquer envio.
-- **“Clica em compartilhar”** não diz o quê nem com quem, e aquele botão pode dar acesso a alguém: pergunta como antes.
-- **O botão tem de dizer só aquilo.** “Confirmar”, “Cadastrar cartão”, “Compartilhar tela”, “Convidar” e “Tornar administrador” perguntam como antes. Para limpar, o que o botão limpa tem de ser o que foi dito: “limpa o histórico” não aperta “Limpar todos os dados”.
-- **O lugar** (`ReachingPlace`) é lido antes. Pergunta: campo de senha, cartão, documento, saúde ou renda; cobrança, termos ou papel de administrador à vista; pagamento, banco, login, permissão, Ajustes, Terminal e gerenciador de senhas; parte da tela que não foi lida.
-- **Para qualquer pessoa.** Se o botão, o diálogo ou a escolha à vista diz “qualquer pessoa com o link” ou “público”, pergunta, a não ser que o pedido diga isso.
+- **O pedido** (`ReachingOrder`) é lido à parte de `RequestIntent`, por uma lista curta e fechada, e só na última frase. Palavra fora da lista, negação, condição, hora marcada, citação ou pergunta: não há pedido, e o passo pergunta como antes. Uma mensagem pedida na mesma frase segue as regras dela.
+- **O botão** tem de dizer só aquilo. “Confirmar”, “Cadastrar cartão”, “Compartilhar tela”, “Convidar” e “Compartilhar pasta” perguntam. Para limpar, o que o botão limpa tem de ser o que foi dito.
+- **O lugar** (`ReachingPlace`) é lido de novo na hora do clique (`AccessibilityReader.surroundings(of:)`), e vale junto com a leitura em que o passo foi pensado. Se não veio inteiro, pergunta. Um item de menu não está em janela nenhuma, e vale pelo nome.
+  - **Formulário, compartilhar e anexar:** perguntam com campo protegido, senha, documento, cartão, saúde ou renda no campo ou ao lado dele, também dentro de um quadro; com campo que nada nomeia; com cobrança, termos ou regulamento. Se a tela não foi lida inteira, os campos fora da vista também contam para o formulário (`AccessibilityReader.textFields(around:)`).
+  - **Formulário:** precisa de um campo além da mensagem. Numa conversa, “envia o formulário” não vale. A inscrição só vale onde se fala da newsletter, e não onde se cria uma conta.
+  - **Compartilhar:** a pessoa dita tem de estar no botão, num campo ou na janela, e mais ninguém escolhido. Papel de administrador ou de edição, pasta, vários itens e “qualquer pessoa com o link” perguntam; este último só passa quando o pedido diz isso.
+  - **Limpar:** pergunta quando a janela avisa que sai da conta ou que vale em todos os aparelhos.
 - **Quem falou.** Só vale para `person` (6.6). Sem o atalho pergunta, também com o ajuste de 6.6 desligado.
-- **Uma vez por pedido** para formulário, compartilhar e anexar. Limpar o mesmo histórico de novo, no menu e depois na janela que ele abre, não leva nada a mais e não conta.
+- **Uma vez por pedido** para formulário, compartilhar e anexar, com qualquer nome de botão e quem quer que tenha escrito o passo. Limpar com o mesmo nome, no menu e depois na janela que ele abre, não leva nada a mais; com outro nome, pergunta.
 - Passo que veio de texto da tela, sinal de instrução e bloqueio não mudam.
 - **Vários itens para a Lixeira** seguem a regra de um item só (“apagar com volta”). Sem volta, são de “Apagar para sempre”.
 

@@ -43,16 +43,8 @@ struct RequestIntent {
         case clear
         case deletePermanently
         case install
-        /// A form of a page: "envia o formulário", "se inscreve na newsletter". Writing to somebody is `send`.
-        case submitForm
-        case share
-        case attach
-        /// "Limpa o histórico", "limpa todos os dados": there is no way back, and it stands for nothing else that has none.
-        case clearForGood
 
-        /// Nil for what stands for no other act of its kind: "compartilha com a Ana" sends no message, and "limpa o histórico" empties no
-        /// Trash (`ConfirmationCategoryPolicy.asksForThisVeryStep`).
-        var category: ConfirmationCategory? {
+        var category: ConfirmationCategory {
             switch self {
             case .send, .forward, .toEveryone: return .sendOrPublish
             case .pay: return .payOrBuy
@@ -61,7 +53,6 @@ struct RequestIntent {
             case .deleteRecoverably, .clear: return .deleteRecoverably
             case .deletePermanently: return .deletePermanently
             case .install: return .passwordManagersAndInstallers
-            case .submitForm, .share, .attach, .clearForGood: return nil
             }
         }
     }
@@ -108,7 +99,7 @@ struct RequestIntent {
     private let closeNames: Set<Set<String>>
 
     /// The kinds of action asked for.
-    var categories: Set<ConfirmationCategory> { Set(acts.compactMap(\.category)) }
+    var categories: Set<ConfirmationCategory> { Set(acts.map(\.category)) }
 
     init(_ requestText: String?) {
         // An answer to the assistant's question comes on its own line, after the request it continues.
@@ -796,16 +787,15 @@ struct RequestIntent {
     /// What the clause puts off (`RequestTiming`): "manda amanhã"; or, only a time, whatever is sent or bought around it
     /// ("manda pro Beto, mas só amanhã"). Nil when it puts nothing off.
     private static func deferred(by clause: Clause) -> Set<Act>? {
-        let messages: Set<Act> = [.send, .forward, .toEveryone, .submitForm, .share, .attach]
-        let others: Set<Act> = [.closeSurface, .quitApp, .signOut, .deleteRecoverably, .clear, .deletePermanently, .clearForGood]
+        let messages: Set<Act> = [.send, .forward, .toEveryone]
+        let others: Set<Act> = [.closeSurface, .quitApp, .signOut, .deleteRecoverably, .clear, .deletePermanently]
         if RequestTiming.isOnlyLater(clause.tokens) { return messages.union([.pay]).union(others) }
         guard let head = clause.headIndex else { return nil }
         let acts = asked(by: clause).acts
         if !acts.isDisjoint(with: others), RequestTiming.putsOff(clause.tokens, head: head) { return others }
         let buys = acts.contains(.pay)
         guard buys || !acts.isDisjoint(with: messages), RequestTiming.isForLater(clause.tokens, head: head, buys: buys) else { return nil }
-        // "Se inscreve na newsletter" is said with a verb that also pays.
-        return buys ? acts.contains(.submitForm) ? [.pay, .submitForm] : [.pay] : messages
+        return buys ? [.pay] : messages
     }
 
     private static func asked(by clause: Clause) -> Asked {
@@ -861,67 +851,11 @@ struct RequestIntent {
             }
         }
         if ActionVerbs.clear.contains(head), PermanentErasure.clearsThings(clause.afterHead, verb: head) { result.acts.insert(.clear) }
-        if ActionVerbs.clear.contains(head), PermanentErasure.clearedForGood(clause.afterHead) != nil { result.acts.insert(.clearForGood) }
-        result.acts.formUnion(reaching(clause, head: head))
         if ActionVerbs.copy.contains(head) || duplicating.contains(head) || makesACopy(head: head, object: object) { result.acts.insert(.copy) }
         if ActionVerbs.paste.contains(head) { result.acts.insert(.paste) }
         if ActionVerbs.install.contains(head) { result.acts.insert(.install) }
         return result
     }
-
-    // MARK: Submitting, sharing and attaching
-
-    /// Whether what the person asked to share is for anyone at all: "compartilha com qualquer pessoa com o link".
-    /// "O documento público" only says which one it is.
-    var isForAnyone: Bool {
-        clauses.contains { clause in
-            guard !clause.negated, let head = clause.head, ActionVerbs.share.contains(head) else { return false }
-            return ReachingPlace.namesAnyone(clause.afterHead.prefix { !Self.negations.contains($0) }.joined(separator: " "), besides: ["publico", "publica", "public"])
-        }
-    }
-
-    /// The person asked to clear exactly what `element` clears, in the application in front: "limpa o histórico" for "Limpar Histórico…",
-    /// and not for "Limpar todos os dados".
-    func asksToClearForGood(_ element: ScreenElement?, in app: AppRef?) -> Bool {
-        let names = [element?.title, element?.label].compactMap { $0.map(Self.normalize).map(Self.words) }.filter { !$0.isEmpty }
-        let here = Set(app.map { Self.words(Self.normalize($0.name)) } ?? [])
-        return acts.contains(.clearForGood) && !names.isEmpty && clauses.contains { clause in
-            guard !clause.negated, let head = clause.head, ActionVerbs.clear.contains(head),
-                  let asked = PermanentErasure.clearedForGood(clause.afterHead.filter { !Self.closingWords.contains($0) && !here.contains($0) }[...]) else { return false }
-            return names.allSatisfy { name in
-                name.first.map(ActionVerbs.clear.contains) == true && PermanentErasure.clearedForGood(name.dropFirst()).map(asked.covers) == true
-            }
-        }
-    }
-
-    private static func reaching(_ clause: Clause, head: String) -> Set<Act> {
-        // The one who speaks is signed up by "me inscreve", and sent something by "me envia".
-        let object = clause.afterHead.prefix { !negations.contains($0) && !beforeAPlace.contains($0) }.filter { !determiners.contains($0) && !closingWords.contains($0) }
-        let isForTheSpeaker = speaksToAssistant(clause, head: head) || !["comigo", "me", "us"].allSatisfy { !clause.afterHead.contains($0) }
-        if enrolling.contains(head) || head == "sign" && clause.tokens.contains("up") {
-            return newsletters.isDisjoint(with: clause.afterHead) ? [] : [.submitForm]
-        }
-        guard !isForTheSpeaker else { return [] }
-        if head == "submit" || ["enviar", "envia", "envie", "send", "manda", "mandar", "mande"].contains(head) {
-            // "Submit it" says which. "Envia o link do formulário" sends a link, and "send the form to Ana" is a message.
-            if object.isEmpty { return head == "submit" ? [.submitForm] : [] }
-            guard !hasRecipient(clause) else { return [] }
-            return object.first.map(["formulario", "questionario"].contains) == true || object.last.map(["form", "questionnaire"].contains) == true ? [.submitForm] : []
-        }
-        if ActionVerbs.share.contains(head) {
-            // "Share price" is a noun. What shows the screen, where somebody is or how to get in is no file.
-            let says = clause.next == nil || clause.next.map { determiners.contains($0) || beforeAPlace.contains($0) || closingWords.contains($0) } == true
-            return (says || !["com", "with"].allSatisfy { !clause.afterHead.contains($0) }) && ReachingPlace.notShared.isDisjoint(with: clause.afterHead) ? [.share] : []
-        }
-        if attaching.contains(head) { return [.attach] }
-        return ["faz", "faca", "fazer"].contains(head) && object.first == "upload" ? [.attach] : []
-    }
-
-    private static let submitting: Set<String> = ActionVerbs.forms(["inscrever", "cadastrar", "registrar"]).union(["submit", "subscribe", "register", "sign"])
-    private static let enrolling = submitting.subtracting(["submit", "sign"])
-    private static let attaching = ActionVerbs.forms(["anexar"]).union(["attach", "upload"])
-    private static let newsletters: Set<String> = ["newsletter", "newsletters", "informativo"]
-    private static let beforeAPlace: Set<String> = ["em", "no", "na", "nos", "nas", "pra", "pro", "para", "ao", "com", "por", "to", "in", "on", "at", "with", "for", "from", "about", "sobre"]
 
     // MARK: Copying and pasting by other words
 
@@ -988,22 +922,17 @@ struct RequestIntent {
             } else if own.acts.contains(.forward) {
                 own.acts = [.forward]
             } else if own.acts.contains(.send) || (ActionVerbs.send.contains(head) && !speaksToAssistant(part, head: head)) {
-                own.acts.formUnion([.send, .forward, .toEveryone, .submitForm])
+                own.acts.formUnion([.send, .forward, .toEveryone])
             } else if own.closeNames.contains(where: { !$0.isDisjoint(with: remainderWords) }) {
                 // "Fecha essa, não fecha as outras": this one was still asked for.
                 own.acts.remove(.closeSurface)
             } else if own.acts.isEmpty, own.closeNames.isEmpty {
                 // The object fits nothing, but the person said no: the whole kind is denied.
                 if ActionVerbs.pay.contains(head) { own.acts = [.pay] }
-                if ActionVerbs.share.contains(head) { own.acts = [.share] }
-                if attaching.contains(head) { own.acts = [.attach] }
-                if ActionVerbs.clear.contains(head) { own.acts = [.clearForGood] }
                 if ActionVerbs.close.contains(head) || ActionVerbs.quit.contains(head) {
                     own.acts = [.closeSurface, .quitApp, .signOut]
                 }
             }
-            // "Não se inscreve" is about paying too, by its verb.
-            if submitting.contains(head) { own.acts.insert(.submitForm) }
             result.acts.formUnion(own.acts)
             result.closeNames.formUnion(own.closeNames)
         }

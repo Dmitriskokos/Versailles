@@ -18,6 +18,12 @@ struct AskedToReachOthersTests {
     private static let all = Set(ConfirmationCategory.allCases)
     private static let now = Date(timeIntervalSince1970: 1_700_000_000)
 
+    private static func control(_ role: ElementRole, _ title: String, value: String? = nil) -> ScreenElement {
+        ScreenElement(id: ElementID(rawValue: title), role: role, rawRole: "AX", title: title, value: value, app: app)
+    }
+    /// A small form, and who gets what is shared.
+    private static let plain = [control(.staticText, "Receba a newsletter"), control(.textField, "E-mail"), control(.staticText, "Pessoas com acesso: Ana")]
+
     private static func evaluate(
         _ label: String, _ said: String?, asks: Set<ConfirmationCategory> = [], origin: ActionOrigin = .planner, by speaker: RequestSpeaker = .person,
         asksWithoutShortcut: Bool = true, taint: TaintState = .contaminated(since: now, reasons: [.externalInstructions]), injection: Double? = nil,
@@ -28,7 +34,7 @@ struct AskedToReachOthersTests {
             id: ElementID(rawValue: "e1"), role: role, rawRole: "AXButton", title: label, frame: Rect(x: 10, y: 10, width: 120, height: 30),
             isEnabled: true, isFocused: true, actions: ["AXPress"], app: app)
         var target = TargetContext(app: app, windowTitle: "Página", element: item, sensitiveFlows: flows, isWebPage: true)
-        target.reach = ReachingPlace()
+        target.reach = ReachingPlace(near: plain)
         change(&target)
         return SafetyGate().evaluate(
             step: ActionStep(id: UUID(), action: try #require(Action(line: action)), origin: origin),
@@ -155,8 +161,9 @@ struct AskedToReachOthersTests {
             #expect(try Self.evaluate(one.label, one.said, flows: one.flows.union([flow])).verdict == .confirm, "\(flow)")
         }
         let places: [(inout TargetContext) -> Void] = [
-            { $0.reach = nil }, { $0.reach = ReachingPlace(doesMore: true) }, { $0.isPasswordManagerSurface = true }, { $0.isSystemSettingsSurface = true },
-            { $0.isShellSurface = true }, { $0.dialogText = "Será cobrado R$ 50,00 no cartão" }, { $0.dialogText = "Esta ação não pode ser desfeita. Excluir a conta?" },
+            { $0.reach = nil }, { $0.reach = ReachingPlace(near: Self.plain, isUnread: true) }, { $0.reach = ReachingPlace(near: Self.plain, takesASecret: true) }, { $0.isPasswordManagerSurface = true }, { $0.isSystemSettingsSurface = true },
+            { $0.isShellSurface = true }, { $0.reach = ReachingPlace(dialog: "Será cobrado R$ 50,00 no cartão", near: Self.plain) },
+            { $0.reach = ReachingPlace(dialog: "Esta ação não pode ser desfeita. Excluir a conta?", near: Self.plain) },
         ]
         for (index, place) in places.enumerated() {
             #expect(try Self.evaluate(one.label, one.said, flows: one.flows, around: place).verdict != .allow, "place \(index)")
@@ -168,8 +175,8 @@ struct AskedToReachOthersTests {
 
     @Test("for anyone at all it asks, unless the words say so")
     func forAnyone() throws {
-        let anyone: (inout TargetContext) -> Void = { $0.reach = ReachingPlace(isForAnyone: true) }
-        let dialog: (inout TargetContext) -> Void = { $0.dialogText = "Compartilhar “Relatório”. Qualquer pessoa com o link" }
+        let anyone: (inout TargetContext) -> Void = { $0.reach = ReachingPlace(near: Self.plain + [Self.control(.popUpButton, "Acesso geral", value: "Qualquer pessoa com o link")]) }
+        let dialog: (inout TargetContext) -> Void = { $0.reach = ReachingPlace(dialog: "Compartilhar “Relatório”. Qualquer pessoa com o link", near: Self.plain) }
         for change in [anyone, dialog] {
             #expect(try Self.evaluate("Compartilhar", "compartilha esse arquivo com a Ana", around: change).verdict == .confirm)
             #expect(try Self.evaluate("Compartilhar", "compartilha o documento público com a Ana", around: change).verdict == .confirm)
@@ -227,7 +234,7 @@ struct AskedToReachOthersTests {
         func covers(_ ledger: RequestLedger, _ label: String, _ said: String, turn: UUID, flows: Set<SensitiveFlow> = []) async throws -> Bool {
             let item = ScreenElement(id: ElementID(rawValue: "e1"), role: .button, rawRole: "AXButton", title: label, app: Self.app)
             var target = TargetContext(app: Self.app, element: item, sensitiveFlows: flows, isWebPage: true)
-            target.reach = ReachingPlace()
+            target.reach = ReachingPlace(near: Self.plain)
             let context = SafetyContext(target: target, now: Self.now)
             let step = ActionStep(id: UUID(), action: try #require(Action(line: "click @e1")), origin: .planner)
             let unasked = SafetyGate().evaluate(step: step, context: context, taint: .clean, asksBefore: [], requestText: nil)
@@ -245,26 +252,23 @@ struct AskedToReachOthersTests {
         for _ in 0..<2 { #expect(try await covers(ledger, "Limpar Histórico…", "limpa o histórico", turn: clearing)) }
     }
 
-    // MARK: The place
+    // MARK: The last sentence
 
-    @Test("what is around the button says what else it does")
-    func readsThePlace() {
-        func control(_ role: ElementRole, _ title: String, value: String? = nil, subrole: String? = nil) -> ScreenElement {
-            ScreenElement(id: ElementID(rawValue: title), role: role, rawRole: "AX", subrole: subrole, title: title, value: value, app: Self.app)
-        }
-        let plain = [control(.textField, "Nome"), control(.textField, "E-mail"), control(.textArea, "Mensagem"), control(.button, "Enviar")]
-        #expect(ReachingPlace(dialog: nil, elements: plain) == ReachingPlace())
-        for sensitive in [control(.textField, "Senha", subrole: "AXSecureTextField"), control(.textField, "Password"), control(.textField, "CPF"),
-                          control(.textField, "Número do cartão"), control(.textField, "Diagnóstico médico"), control(.textField, "Renda mensal"),
-                          control(.checkbox, "Aceito os termos", value: "1"), control(.popUpButton, "Papel", value: "Administrador")] {
-            #expect(ReachingPlace(dialog: nil, elements: plain + [sensitive]).doesMore, "\(sensitive.title ?? "")")
-        }
-        #expect(ReachingPlace(dialog: "Total: R$ 50,00. Pagar agora?", elements: plain).doesMore)
-        for public_ in [control(.popUpButton, "Acesso geral", value: "Qualquer pessoa com o link"), control(.button, "Anyone with the link"),
-                        control(.radio, "Público", value: "1")] {
-            #expect(ReachingPlace(dialog: nil, elements: plain + [public_]).isForAnyone, "\(public_.title ?? "")")
-        }
-        #expect(!ReachingPlace(dialog: nil, elements: plain + [control(.radio, "Público", value: "0")]).isForAnyone)
-        #expect(ReachingPlace(dialog: "Anyone on the internet can view", elements: plain).isForAnyone)
+    @Test("what is not in the short list is no order", arguments: [
+        "envia o formulário amanhã", "envia o formulário e o relatório", "envia o formulário, depois eu vejo", "submit the form when you can", "envia três formulários",
+        "compartilha com a Ana e o Beto", "compartilha isso comigo", "share it with me", "anexa as fotos", "attach the photo and the video tomorrow", "clica em",
+        "limpa a tela", "se inscreve no canal", "a Ana disse envia o formulário", "“envia o formulário”", "enviar o formulário?",
+    ])
+    func noOrder(_ said: String) { #expect(ReachingOrder.last(in: said).isEmpty) }
+
+    @Test("the last sentence, and the last order of each kind in it")
+    func lastOrder() {
+        #expect(ReachingOrder.last(in: "por favor, envia o formulário agora") == [.submit])
+        #expect(ReachingOrder.last(in: "pode enviar o formulário?") == [.submit])
+        #expect(ReachingOrder.last(in: "me inscreve na newsletter") == [.enroll])
+        #expect(ReachingOrder.last(in: "abre o Drive e compartilha o contrato com a Ana") == [.share(thing: ["o", "contrato"], person: ["ana"])])
+        #expect(ReachingOrder.last(in: "share it with anyone. Share it only with Ana") == [.share(thing: ["it"], person: ["ana"])])
+        #expect(ReachingOrder.last(in: "envia o formulário\nanexa essa foto") == [.attach])
+        #expect(ReachingOrder.last(in: "compartilha esse arquivo com a Ana e manda oi pro Beto") == [.share(thing: ["esse", "arquivo"], person: ["ana"])])
     }
 }

@@ -3,8 +3,8 @@ import Foundation
 /// Submitting a form, sharing and attaching follow "Enviar ou publicar", and clearing the history or all the data follows "Apagar para
 /// sempre" (the owner's decision, 26/12/2026).
 ///
-/// They are narrower than a message. Only the words of the person at this Mac let them run, whoever wrote the step; the button has to say
-/// that very thing and nothing else, and somebody has to have looked at what is around it. In doubt the question stays.
+/// They are narrower than a message: the last sentence of the person at this Mac releases one button, once, now, with whom and what it says
+/// (`ReachingOrder`), and what is around that button shows nothing more (`ReachingPlace`). In doubt the question stays.
 extension ConfirmationCategoryPolicy {
     static let reaching: Set<SafetyReason> = [.submit, .sharing, .upload]
 
@@ -22,34 +22,45 @@ extension ConfirmationCategoryPolicy {
         }
     }
 
-    /// Whether the person's words ask for this very step, one that no other act of its kind stands for.
-    static func asksForThisVeryStep(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
-        let own = Set(reasons).subtracting(contextReasons), target = context.target, intent = RequestIntent(requestText)
-        if own == [.permanentDelete] { return clearsWhatWasAsked(step, target: target, requestText: requestText) }
-        let isAsked: Bool
-        if own == [.send] {
-            // "Enviar" ends most forms. On a page, a box for a message makes it look like a conversation.
-            isAsked = intent.acts.contains(.submitForm) && isOrdinary(step, target) && target.sensitiveFlows.isSubset(of: target.isWebPage ? [.messaging] : [])
-                && onlySubmits(target.element) && !SendingPlace.doesMoreThanSend(button: context)
-        } else {
-            guard onlyReaches(step, own: own, context: context) else { return false }
-            let act: RequestIntent.Act = own == [.submit] ? .submitForm : own == [.sharing] ? .share : .attach
-            // "Clica em compartilhar" says neither what nor with whom, and that button may let somebody in.
-            isAsked = intent.acts.contains(act) || act == .submitForm && intent.asksToPress([target.element?.title, target.element?.label].compactMap { $0 })
+    /// The order that asks for this very step, one that no other act of its kind stands for. Nil when none does.
+    static func orderReleasing(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> ReachingOrder? {
+        let own = Set(reasons).subtracting(contextReasons), target = context.target
+        guard let place = target.reach, isOrdinary(step, target) else { return nil }
+        let isOne = switch own {
+        case [.permanentDelete]: true
+        // "Enviar" ends most forms. On a page, a box for a message makes it look like a conversation.
+        case [.send]: target.sensitiveFlows.isSubset(of: target.isWebPage ? [.messaging] : []) && onlySubmits(target.element) && !SendingPlace.doesMoreThanSend(button: context)
+        default: onlyReaches(step, own: own, context: context)
         }
-        guard isAsked, let place = target.reach, !place.doesMore, !SendingPlace.doesMoreThanSend(dialog: target.dialogText, elements: []) else { return false }
-        let isForAnyone = place.isForAnyone || [target.element?.title, target.element?.label, target.dialogText].contains { $0.map { ReachingPlace.namesAnyone($0) } == true }
-        return !isForAnyone || intent.isForAnyone
+        return !isOne ? nil : ReachingOrder.last(in: requestText).first { order in
+            let isThis = switch order {
+            case let .press(name): names(of: target.element).allSatisfy { $0 == name }
+            case let .clear(said): clears(target.element, as: said, in: target.app)
+            default: true
+            }
+            return isThis && !own.isDisjoint(with: order.reasons) && place.holdsOnly(order, button: target.element)
+        }
     }
 
-    /// "Limpa o histórico", on the button that clears just that. Pressed twice, as a menu and its sheet are, it takes nothing more.
-    static func clearsWhatWasAsked(_ step: ActionStep, target: TargetContext, requestText: String?) -> Bool {
-        isOrdinary(step, target) && RequestIntent(requestText).asksToClearForGood(target.element, in: target.app)
+    /// Whether a step that runs was released by an order, which counts once whoever wrote it.
+    public static func isReleasedByAnOrder(_ evaluation: SafetyEvaluation, by step: ActionStep, context: SafetyContext, requestText: String?) -> Bool {
+        !reaching.isDisjoint(with: evaluation.reasons) || orderReleasing(step, reasons: evaluation.reasons, context: context, requestText: requestText) != nil
     }
 
-    /// Whether what is around `step` may decide about it, so the screen is worth reading.
-    public static func dependsOnThePlace(_ step: ActionStep, reasons: [SafetyReason], requestText: String?) -> Bool {
-        step.origin != .untrusted && (!reaching.isDisjoint(with: reasons) || reasons.contains(.send) && RequestIntent(requestText).acts.contains(.submitForm))
+    /// "Limpa o histórico", on the button that clears just that, and not on "Limpar todos os dados".
+    private static func clears(_ element: ScreenElement?, as said: [String], in app: AppRef?) -> Bool {
+        let here = Set(app.map { RequestIntent.words(SafetyTextAnalysis.normalized($0.name)) } ?? [])
+        guard let asked = PermanentErasure.clearedForGood(said.filter { !here.contains($0) }[...]) else { return false }
+        return names(of: element).allSatisfy { name in
+            ActionVerbs.clear.contains(name[0]) && PermanentErasure.clearedForGood(name.dropFirst()).map(asked.covers) == true
+        }
+    }
+
+    /// Whether what is around `step` may decide about it, so the screen is worth reading again.
+    public static func dependsOnThePlace(_ reasons: [SafetyReason], requestText: String?, asksBefore: Set<ConfirmationCategory>) -> Bool {
+        let mayRun = Set(reasons).subtracting(asksBefore.contains(.sendOrPublish) ? reaching.union([.send]) : [])
+            .subtracting(asksBefore.contains(.deletePermanently) ? [.permanentDelete] : [])
+        return ReachingOrder.last(in: requestText).contains { !$0.reasons.isDisjoint(with: mayRun) }
     }
 
     private static func isOrdinary(_ step: ActionStep, _ target: TargetContext) -> Bool {
@@ -58,7 +69,7 @@ extension ConfirmationCategoryPolicy {
             && !target.isShellSurface && !target.isSystemSettingsSurface && !target.isPasswordManagerSurface && !target.isSystemSecurityDialog && !target.isOwnConfirmationUI
     }
 
-    private static func names(of element: ScreenElement?) -> [[String]] {
+    static func names(of element: ScreenElement?) -> [[String]] {
         [element?.title, element?.label].compactMap { $0.map { RequestIntent.words(SafetyTextAnalysis.normalized($0)) } }.filter { !$0.isEmpty }
     }
 

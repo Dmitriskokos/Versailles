@@ -164,7 +164,7 @@ public enum ConfirmationCategoryPolicy {
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
         }
-        if speaker == .person, asksForThisVeryStep(step, reasons: reasons, context: context, requestText: requestText) { return (.allow, true) }
+        if speaker == .person, orderReleasing(step, reasons: reasons, context: context, requestText: requestText) != nil { return (.allow, true) }
         let askedByPerson: Bool
         switch step.origin {
         case _ where !reaching.isDisjoint(with: reasons):
