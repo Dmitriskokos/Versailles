@@ -18,6 +18,14 @@ struct ItemOpeningTests {
 
     private enum Kind { case lines, icons, fields }
 
+    private struct Installed: FastPathApplicationResolving {
+        private static let names = ["notes": "com.apple.Notes", "word": "com.microsoft.Word", "finder": "com.apple.finder"]
+        func resolveApplication(named name: String) -> FastPathApplication? {
+            Self.names[TextNormalizer.normalize(name)].map { FastPathApplication(displayName: name.capitalized, bundleID: $0) }
+        }
+        func resolveExactApplication(named name: String) -> FastPathApplication? { resolveApplication(named: name) }
+    }
+
     /// A window with one list of things called `names`, as notes and files are listed.
     private static func screen(_ app: AppRef, _ names: [String], as kind: Kind = .lines, isCut: Bool = false, asks: Bool = false, inAPage: Bool = false) -> AccessibilitySnapshot {
         var elements: [ScreenElement] = []
@@ -32,7 +40,7 @@ struct ItemOpeningTests {
         for (index, name) in names.enumerated() {
             let frame = Rect(x: 210, y: Double(60 + index * 60), width: 800, height: 56)
             switch kind {
-            case .icons: add("i\(index)", .image, "AXImage", in: "list", frame, label: name, isSelected: index == 0)
+            case .icons: add("i\(index)", .image, "AXImage", in: "list", frame, label: name)
             case .lines, .fields:
                 add("i\(index)", .row, "AXRow", in: "list", frame)
                 add("i\(index).cell", .cell, "AXCell", in: "i\(index)", frame)
@@ -45,10 +53,19 @@ struct ItemOpeningTests {
         return AccessibilitySnapshot(app: app, windowTitle: app.name, elements: elements, capturedAt: Date(timeIntervalSince1970: 0), truncated: isCut)
     }
 
+    /// A list of notes with `heading` over them, a line with nothing beside its name.
+    private static func under(_ heading: String, _ names: [String]) -> AccessibilitySnapshot {
+        var screen = screen(notes, [heading] + names)
+        screen.elements.removeAll { $0.id.rawValue == "i0.date" }
+        return screen
+    }
+
     /// The item that is pressed and how many times.
-    private func pressed(_ said: String, on screen: AccessibilitySnapshot) -> String? {
-        guard let local = LocalScreenTargets.resolve(said, on: screen) else { return nil }
-        guard local.origin == .planner, local.actions.count == 1, case let .click(.element(id), .left, count) = local.actions[0] else { return "\(local.actions)" }
+    private func pressed(_ said: String, _ origin: RequestOrigin = .shortcut, on screen: AccessibilitySnapshot) -> String? {
+        var transcript = RoutingFixtures.transcript(said)
+        transcript.origin = origin
+        guard let steps = DecisionBatchBuilder().localSteps(transcript: transcript, snapshot: screen, snapshotGeneration: nil) else { return nil }
+        guard steps.count == 1, steps[0].origin == .planner, case let .click(.element(id), .left, count) = steps[0].action else { return "\(steps)" }
         return "\(id.rawValue) x\(count)"
     }
 
@@ -87,11 +104,22 @@ struct ItemOpeningTests {
         ("abre a nota Mercado", Self.screen(Self.notes, ["Mercado", "Viagem"], asks: true)), ("abre o arquivo Contrato", Self.screen(Self.finder, ["Contrato"], as: .fields)),
         ("abre a nota Mercado", Self.screen(Self.unknown, ["Mercado"])), ("abre o arquivo Contrato", Self.screen(Self.mail, ["Contrato"])),
         ("abre a nota Mercado", Self.screen(Self.notes, ["Mercado"], inAPage: true)),
+        // The month over its notes, a gallery, where one click only chooses, and a file whose ending is hidden.
+        ("abre a nota de novembro", Self.under("Novembro", ["Reunião de novembro", "Mercado"])), ("abre a nota Mercado", Self.screen(Self.notes, ["Mercado", "Viagem"], as: .icons)),
+        ("abre o PDF do contrato", Self.screen(Self.explorer, ["Contrato", "Clientes"])), ("abre a planilha Gastos", Self.screen(Self.explorer, ["Gastos"])),
         // More is asked than to open it.
         ("abre a nota Mercado e apaga a primeira linha", Self.screen(Self.notes, ["Mercado"])), ("abre a nota Mercado?", Self.screen(Self.notes, ["Mercado"])),
         ("abre uma nota sobre o mercado", Self.screen(Self.notes, ["Mercado"])), ("abre a última nota", Self.screen(Self.notes, ["Última", "Mercado"])),
     ])
     func inDoubt(_ said: String, _ screen: AccessibilitySnapshot) { #expect(pressed(said, on: screen) == nil, "\(said)") }
+
+    @Test("What was only heard in the room goes on as before, and the name of the assistant is enough")
+    func whoCalled() {
+        let screen = Self.screen(Self.notes, ["Mercado", "Viagem"])
+        #expect(pressed("abre a nota Mercado", .openMicrophone, on: screen) == nil)
+        #expect(pressed("Versailles, abre a nota Mercado", .openMicrophone, on: screen) == "i0 x1")
+        #expect(pressed("ele disse abre a nota Mercado", on: screen) == nil && pressed("“abre a nota Mercado”", on: screen) == nil)
+    }
 
     @Test("The whole name wins over a part of another one")
     func whole() { #expect(pressed("abre a nota Mercado", on: Self.screen(Self.notes, ["Lista do mercado", "Mercado"])) == "i1 x1") }
@@ -106,10 +134,13 @@ struct ItemOpeningTests {
         #expect(await decider.recordedRequests().count == 1)
     }
 
-    @Test("No model is asked", arguments: [("abre a nota Mercado", Self.notes), ("open the folder Mercado", Self.explorer), ("abre a pasta Mercado", Self.finder)])
+    @Test("No model is asked, and no application is looked for", arguments: [
+        ("abre a nota Mercado", Self.notes), ("open the folder Mercado", Self.explorer), ("abre a pasta Mercado", Self.finder), ("open the Mercado note", Self.notes),
+        ("open the Mercado document", Self.finder), ("open the Mercado folder", Self.explorer), ("open the Mercado file please", Self.explorer),
+    ])
     func needsNoModel(_ said: String, _ app: AppRef) async throws {
         let generator = FakeGeneratorProvider(events: [.textDelta("done\n"), .finished(GenerationUsage(model: "fake", total: .zero))]), decider = FakeDecisionProvider()
-        let engine = TurnRouterEngine(decisionProvider: decider, generator: generator)
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: Installed()), decisionProvider: decider, generator: generator)
         var transcript = RoutingFixtures.transcript(said)
         transcript.origin = .typed
         for (names, isLocal) in [(["Viagem", "Mercado"], true), (["Viagem", "Dentista"], false)] {

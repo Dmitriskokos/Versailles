@@ -1346,7 +1346,7 @@ public struct LocalScreenTarget: Hashable, Sendable {
     }
 }
 
-/// The steps for a request the screen closes alone: a clear ordinal, an item by its name, or a search in the page's own field.
+/// The steps for a request the screen closes alone: a clear ordinal, or a search in the page's own field.
 /// Nil leaves the request to the normal route.
 public enum LocalScreenTargets {
     public static func resolve(_ utterance: String, on snapshot: AccessibilitySnapshot?) -> LocalScreenTarget? {
@@ -1355,8 +1355,6 @@ public enum LocalScreenTargets {
             guard case let .target(id) = OrdinalTargeting().resolve(reference, on: snapshot) else { return nil }
             return LocalScreenTarget(actions: [.click(target: .element(id), button: .left, count: 1)], origin: .planner)
         }
-        // Judged as a click that the model picks: the words say a name, and not where it leads.
-        if let opening = ItemOpening.action(for: utterance, on: snapshot) { return LocalScreenTarget(actions: [opening], origin: .planner) }
         return SearchFieldTargeting().actions(for: utterance, on: snapshot)
             .map { LocalScreenTarget(actions: $0, origin: .fastPath) }
     }

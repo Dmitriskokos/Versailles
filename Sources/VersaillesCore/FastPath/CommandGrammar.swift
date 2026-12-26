@@ -963,6 +963,9 @@ public struct CommandGrammar: Sendable {
         "sua", "que", "qual", "quais", "quem", "onde", "como", "this", "that", "my", "your", "what", "which",
     ]
 
+    /// In English what it is comes after its name.
+    private static let itemNouns: Set<String> = ["note", "file", "folder", "document", "spreadsheet", "presentation", "pdf"]
+
     /// What "the browser" is called after "abre", normalized and without the article.
     static let browserObjects: Set<String> = [
         "navegador", "navegador padrao", "navegador de internet", "navegador da internet", "navegador web",
@@ -996,6 +999,8 @@ public struct CommandGrammar: Sendable {
         if system == .windows, words.count > 1,
            [head, words[words.count - 1]].contains(where: { FastPathConfig.windowsAppAliases[$0] == "Settings" }) { return nil }
         if words.contains(where: Self.sentenceWords.contains) { return nil }
+        // "The Contract document", "o PDF do contrato".
+        if words.count > 1, head == "pdf" || Self.itemNouns.contains(words[words.count - 1]) { return nil }
         // A site the table knows by name ("abre o YouTube") is not an app request either.
         if SearchSites.isKnownSite(words: words) { return nil }
         // Digits alone, or a name that has a dot, a slash or a tilde, is a number, a file or an address.
