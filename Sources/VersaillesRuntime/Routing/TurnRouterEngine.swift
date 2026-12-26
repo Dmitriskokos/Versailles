@@ -1636,11 +1636,12 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
     }
 
     public func earlyRound(transcript: Transcript, context: RoutingContext) async -> EarlyPlannerRound? {
-        guard let generator, let snapshot = context.snapshot else { return nil }
+        guard let generator, let snapshot = context.snapshot,
+              let wasted = await plannerSpeculation.callsAhead(of: transcript) else { return nil }
         let request = await roundRequest(transcript: transcript, snapshot: snapshot, context: context, for: generator)
         guard !Task.isCancelled else { return nil }
         return EarlyPlannerRound(
-            request: request, snapshot: snapshot, answer: guardedGeneration(generator, request, round: context.iteration)
+            request: request, snapshot: snapshot, wasted: wasted, answer: guardedGeneration(generator, request, round: context.iteration)
         )
     }
 
@@ -1682,21 +1683,21 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
         let prepared: PreparedRoute? = if case let .probableRoute(route) = speculation { route } else { nil }
         guard plannerSpeculationEnabled, let generator else { return prepared }
         guard transcript.endsSegment else {
-            await plannerSpeculation.hear(transcript.text, report: onSpeculation)
+            await plannerSpeculation.hear(transcript.text, speech: context.speech, report: onSpeculation)
             return prepared
         }
         var obstacle = draftObstacle(speculation, transcript: transcript, context: context)
         // What this Mac tells by itself needs no paid draft either.
         if obstacle == nil, await clockAnswer(to: transcript) != nil { obstacle = .localRoute }
         if let obstacle {
-            await plannerSpeculation.hold(for: obstacle, report: onSpeculation)
+            await plannerSpeculation.hold(for: obstacle, speech: context.speech, report: onSpeculation)
             return prepared
         }
         let check = plannerScreenImage(context.screenImage) != nil ? context.pictureCheck : nil
         await plannerSpeculation.update(
             text: transcript.text, speech: context.speech, report: onSpeculation,
             maySend: { await check?.maySend() ?? true }
-        ) { [self] text in
+        ) { [self] text, wasted in
             guard let snapshot = context.snapshot else { return nil }
             let request: GenerationRequest
             if case let .planner(ready)? = prepared?.payload {
@@ -1727,7 +1728,8 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
                 events: events,
                 parser: planParser.answering(request, to: text, imageFrameInPoints: context.screenImageFrameInPoints),
                 snapshot: snapshot,
-                snapshotGeneration: context.snapshotGeneration
+                snapshotGeneration: context.snapshotGeneration,
+                wasted: wasted
             )
         }
         return prepared

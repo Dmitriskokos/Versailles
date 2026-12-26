@@ -2066,9 +2066,9 @@ public actor SessionCoordinator {
         // An earlier partial being taken up for the screen that just arrived goes first.
         if let resuming = panelSpeech?.resuming { await resuming.value }
 
-        // Held partials only: a final or a turn that came in during the waits above makes this one stale, and a draft
-        // started from it now would outlive the routing that should have used or dropped it.
-        if !publishes, activeTurnTask != nil || finalTranscriptsReceived != finalsAtStart { return }
+        // A turn that runs changes the screen, and may have its next round asked for already: nothing is drafted over it. A held
+        // partial that a final overtook in the waits above is stale, and its draft would outlive the routing that should have used it.
+        if activeTurnTask != nil || !publishes && finalTranscriptsReceived != finalsAtStart { return }
         await prepareRoute(forPartial: transcript)
     }
 
