@@ -320,7 +320,7 @@ private final class UnansweredOverlay: Overlay {
     }
 
     @Test func aYesThatComesTooLateIsNobodys() async throws {
-        let app = try await App(asks: 1.5)
+        let app = try await App(asks: 3)
         try await app.call()
         app.writer.hears("abre a calculadora e")
         try await app.talks(until: "it asks") { app.overlay.recordedStates().last?.state == .awaitingConfirmation }
@@ -330,7 +330,8 @@ private final class UnansweredOverlay: Overlay {
         app.writer.ends(with: "Confirmar.")
         app.isNow()
         // It begins with the question there, and ends without it.
-        try await app.talks(until: "nobody waits for it") { await app.assembly.currentSession()?.pendingQuestion == nil }
+        for _ in 0..<100 where await app.assembly.currentSession()?.pendingQuestion != nil { try await app.talks(for: 100) }
+        #expect(await app.assembly.currentSession()?.pendingQuestion == nil, "nobody waits for it")
         try await app.pauses(until: "nobody talks") { app.assembly.voiceOfTheSession?.isHearing != true }
         try await app.rests()
         #expect(await app.opened.isEmpty)
