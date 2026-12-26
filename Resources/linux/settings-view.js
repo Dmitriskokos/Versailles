@@ -793,7 +793,7 @@ export class Settings {
                 if (row.title && !(control instanceof Gtk.Button) && control.tooltip_text == null) control.update_property?.([Gtk.AccessibleProperty.LABEL], [row.title]);
                 if (control instanceof Gtk.Switch) trailing.push(control);
                 else if (control.get_css_classes().includes('inline-link')) prefix.push(control);
-                else if (fromPermissions && control instanceof Gtk.Label) right.push(control);
+                else if (fromPermissions && control instanceof Gtk.Label) { control.wrap = false; control.max_width_chars = -1; right.push(control); }
                 else trailing.push(control);
             }
             const leadingSwitch = trailing[0];
