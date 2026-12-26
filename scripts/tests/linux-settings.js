@@ -161,6 +161,8 @@ draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames i
 const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(named('words'));
 check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
 check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
+const minus = place(named('wake.phrase.remove:1').child);
+check(minus.get_width() === minus.get_height(), 'What takes a phrase away is in a circle');
 check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:Linear')).get_y(), 'The words are side by side');
 check(!words.some(w => w.label === 'Phrase 1'), 'A phrase is not numbered');
 check(!named('words.add').sensitive, 'There is nothing to add yet');

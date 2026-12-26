@@ -925,6 +925,8 @@ export class Settings {
             if (kind === 'text') field = control;
             if (fields[0].startsWith('wake.phrase.remove:')) {
                 control.icon_name = 'list-remove-symbolic';
+                // Its circle is around the drawing: as wide as the button it would be an oval.
+                control.child.set({halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER});
                 control.add_css_class('take-out');
             }
             end.append(control);
