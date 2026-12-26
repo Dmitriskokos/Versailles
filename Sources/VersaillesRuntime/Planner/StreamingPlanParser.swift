@@ -774,7 +774,8 @@ struct PlannerStreamCore {
         }
 
         guard !CopiedMarker.stands(in: line),
-              let written = (Action(line: line, on: configuration.isWindows ? .windows : .mac) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
+              let written = ((TurnRouterEngine.isCalculator(snapshot.app) ? KeyByAnotherName.signOfASum(in: line) : nil)
+                ?? Action(line: line, on: configuration.isWindows ? .windows : .mac) ?? Self.scrollWithoutPoint(line) ?? Self.openWithActivateFields(line)
                 ?? Self.typeWithTargetFirst(line) ?? actionOnNamedElement(line) ?? KeyByAnotherName.press(in: line, on: configuration.isWindows ? .windows : .mac))?
                 .renamingElement(realReferences) else {
             recordInvalidLine(line, reason: Self.whatIsWrong(with: line), into: &batch)

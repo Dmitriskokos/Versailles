@@ -135,7 +135,8 @@ struct SeenDone {
     private static func closesASum(_ action: Action, on screen: AccessibilitySnapshot) -> Bool {
         switch action {
         case let .typeText(text, _): return text.last == "=" || text.last?.isNewline == true
-        case let .press(combo): return ["return", "enter", "="].contains(combo.key)
+        // With Shift, the key of "=" is the one of "+".
+        case let .press(combo): return ["return", "enter", "equal"].contains(combo.key) && combo.modifiers.isEmpty
         case let .click(.element(id), _, _), let .performElementAction(id, _):
             guard let key = screen.elements.first(where: { $0.id == id }) else { return false }
             return [key.label, key.title].contains { ["=", "igual", "igual a", "equals"].contains($0?.lowercased()) }
