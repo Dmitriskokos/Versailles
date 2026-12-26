@@ -112,8 +112,6 @@ public final class LinuxUIHost: @unchecked Sendable {
         case let .action(action): act(action)
         case let .gesture(gesture):
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
-            // Until `LinuxHoldToTalk` follows the keys, the press alone opens the bar.
-            if gesture == .pressed { act(.hotkeyPressed) }
         case let .presence(absence):
             // The extension took everything away meanwhile.
             if absence == nil { attach() }
@@ -308,7 +306,7 @@ final class LinuxSettingsWindow: @unchecked Sendable {
 
     /// Beside the program, or where whoever builds it says.
     private static var script: String {
-        if let folder = ProcessInfo.processInfo.environment["VERSAILLES_RESOURCES"] { return folder + "/settings.js" }
+        if let folder = developmentResources { return folder + "/settings.js" }
         return (processExecutablePath(pid: getpid()) ?? "").split(separator: "/").dropLast().reduce("") { $0 + "/" + $1 } + "/settings.js"
     }
 

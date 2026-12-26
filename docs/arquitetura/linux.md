@@ -52,6 +52,9 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Um canal só dos dois.** A extensão abre o app e lhe entrega um soquete particular (`channel.js`, `ShellChannel.swift`). Ele não tem nome nem passa pelo barramento: nenhum outro programa da pessoa consegue abri-lo, escutá-lo ou ficar no lugar de um dos lados. A extensão só atende quem ela mesma abriu, e o app só aceita um soquete cuja outra ponta é o processo do GNOME desta sessão.
 - No barramento fica só um pedido sem resposta, `Open`: abre o app ou, se ele já está aberto, os Ajustes. É o que o ícone faz. O app aberto de outro jeito não vê a tela nem age: pede `Open` e sai. Sem extensão para atender, ele fica aberto só para dizer nos Ajustes o que falta.
 - O app não deixa os outros programas da pessoa lerem a memória nem os arquivos abertos dele (`versailles_keep_to_itself`). A foto da tela e a conversa com a janela de Ajustes também passam por soquetes só deles.
+- `VERSAILLES_RESOURCES` só vale numa compilação de depuração. O que o pacote instala não olha essa variável.
+- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `~diagnostics`.
+- Sem extensão para atender, o app guarda o nome `dev.versailles.Versailles` para não abrir duas vezes. Se outro programa o tem, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
 - Nada é clicado, digitado ou fotografado enquanto o sistema pede uma senha. Isso vale também para o que passa por fora da extensão, pelo AT-SPI: `ShellState.whenFree` recusa antes.
 - O teclado e o mouse da pessoa só são escutados enquanto há um pedido em andamento (`LinuxInputDriver.setWorking`), e só chegam ao app como "tecla", "clique" ou "Esc", nunca qual tecla.
@@ -147,7 +150,7 @@ Cada mensagem é um objeto JSON:
 gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
-Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz ao app onde está o `settings.js`.
+Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
 
 O mesmo arquivo desenha a pílula para uma foto, sem o app e sem mostrar a área de trabalho: `Draw` recebe a cena, a cor da parede e onde gravar o PNG, e responde onde ficou cada peça. A foto que vai para o modelo continua sem a pílula.
 
@@ -168,7 +171,6 @@ swift build --build-tests && scripts/linux-sound-test.sh
 
 - Provar quem falou em toda frase curta dita por cima de um filme com falas: algumas ficam em dúvida e são ignoradas na conversa aberta. Chamar pelo nome resolve. Tudo isso foi medido numa sala simulada, não com caixa de som e microfone de verdade.
 - O que o Mac e o Windows têm e aqui ainda não:
-  - a extensão contar quando o atalho desce e sobe: o app já segue as duas teclas (`.shortcut(fase, at:)`), e por enquanto só recebe o toque (`gesture`, na tabela acima, ainda não é mandado);
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
   - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
