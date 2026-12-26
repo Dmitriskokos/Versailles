@@ -259,6 +259,7 @@ import VersaillesRuntime
         #expect(PersonalWordsSoundFixer.fix("liga pra marle", words: tied, wordMinLogProbs: [-0.01, -0.01, -0.8]) == "liga pra marle")
     }
 
+#if os(Windows)
     @Test func heardLanguageUsesWindowsDetectorConservatively() {
         let brazilian = HeardLanguage.spoken(preferredLanguages: ["pt-BR"], locale: "pt-BR")
         // Unambiguously foreign phrases (none of Windows ELS candidates match pt/en).
@@ -276,6 +277,7 @@ import VersaillesRuntime
         let withItalian = HeardLanguage.spoken(preferredLanguages: ["pt-BR", "it-IT"], locale: "pt-BR")
         #expect(!HeardLanguage.isForeign("Va bene così", spoken: withItalian))
     }
+#endif
 
     @Test func wordsEndpointSeesPausesFromWindowsParakeetProvider() async throws {
         // Complete utterance gets marked pause via ParakeetSpeechSession; WordsEndpoint uses marksPauses=true.

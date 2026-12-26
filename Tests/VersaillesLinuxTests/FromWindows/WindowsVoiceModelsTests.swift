@@ -123,6 +123,8 @@ extension WindowsVoiceModels {
         try models.pretendToHave(model)
         try Data("abc".utf8).write(to: file)
         #expect(WindowsVoiceModels.hasValidFiles(of: model, in: folder) && WindowsVoiceModels.hasValidFiles(of: model, in: folder))
+        // The clock of the files counts a few milliseconds at a time.
+        try await Task.sleep(for: .milliseconds(20))
         try Data("abd".utf8).write(to: file)
         #expect(!WindowsVoiceModels.hasValidFiles(of: model, in: folder), "one that was right is read again when it changes")
         #expect(models.isInstalled(model))

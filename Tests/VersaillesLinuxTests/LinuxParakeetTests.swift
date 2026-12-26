@@ -96,24 +96,19 @@ import VersaillesRuntime
     /// 100 ms of a voice, or of a quiet room.
     private static func sound(_ isVoice: Bool) -> AudioChunk { chunk([Int16](repeating: isVoice ? 6_000 : 10, count: 1_600)) }
 
-    /// Waits for what a reading under way will write, without a clock.
-    private static func settled(_ readings: Readings, _ count: Int) async {
-        while await readings.count < count { await Task.yield() }
-        for _ in 0..<200 { await Task.yield() }
-    }
-
-    @Test func aSentenceEndsByItselfAndTheNextStartsFromNothing() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSentenceEndsByItselfAndTheNextStartsFromNothing() async throws {
         let readings = Readings(["para", "para", "role para cima", "role para cima"])
         let session = try await ParakeetSentences(inference: readings).makeSession(locale: "pt-BR", format: Self.format)
-        for expected in [1, 3] {
+        // A microphone gives 100 ms every 100 ms: here each word is waited for instead.
+        var written = session.transcripts.makeAsyncIterator(), heard: [Transcript] = []
+        for _ in 1...2 {
             for _ in 0..<5 { try await session.append(Self.sound(true)) }
             for _ in 0..<3 { try await session.append(Self.sound(false)) }
-            await Self.settled(readings, expected)
+            heard.append(try #require(try await written.next()))
             for _ in 0..<5 { try await session.append(Self.sound(false)) }
-            await Self.settled(readings, expected + 1)
+            heard.append(try #require(try await written.next()))
         }
         await session.cancel()
-        let heard = try await session.transcripts.reduce(into: [Transcript]()) { $0.append($1) }
         #expect(heard.map(\.text) == ["para", "para", "role para cima", "role para cima"])
         #expect(heard.map(\.isFinal) == [false, true, false, true])
         // The second one has only its own sound.
