@@ -18,30 +18,39 @@ public struct UpdateSettings: @unchecked Sendable {
     /// On until the person turns it off.
     public var automatic: Bool {
         get { defaults.object(forKey: Self.automaticKey) as? Bool ?? true }
-        nonmutating set { defaults.set(newValue, forKey: Self.automaticKey) }
+        nonmutating set { write(newValue, Self.automaticKey) }
     }
 
     public var lastCheck: Date? {
         get { defaults.object(forKey: Self.lastCheckKey) as? Date }
-        nonmutating set { defaults.set(newValue, forKey: Self.lastCheckKey) }
+        // While a version waits for power, it looks again at the end of every request: that is saved once a day at most.
+        nonmutating set { write(newValue, Self.lastCheckKey, saves: newValue.map(isDue) ?? true) }
     }
 
     /// The version the person was already told about.
     public var announced: AppVersionNumber? {
         get { version(Self.announcedKey) }
-        nonmutating set { defaults.set(newValue?.description, forKey: Self.announcedKey) }
+        nonmutating set { write(newValue?.description, Self.announcedKey) }
     }
 
     /// The version this copy was just updated to, until the menu says so.
     public var updatedTo: AppVersionNumber? {
         get { version(Self.updatedKey) }
-        nonmutating set { defaults.set(newValue?.description, forKey: Self.updatedKey) }
+        nonmutating set { write(newValue?.description, Self.updatedKey) }
     }
 
     /// Once a day. A date ahead of the clock says nothing.
     public func isDue(at now: Date) -> Bool {
         guard let lastCheck, lastCheck <= now else { return true }
         return now.timeIntervalSince(lastCheck) >= Self.interval
+    }
+
+    private func write(_ value: Any?, _ key: String, saves: Bool = true) {
+        defaults.set(value, forKey: key)
+        #if !canImport(Darwin)
+        // Foundation keeps what is set in memory here until it is told to write it.
+        if saves { defaults.synchronize() }
+        #endif
     }
 
     private func version(_ key: String) -> AppVersionNumber? { defaults.string(forKey: key).flatMap(AppVersionNumber.init) }
