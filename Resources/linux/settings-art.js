@@ -93,6 +93,40 @@ const SIGNS = {
         cover(cr);
         stroke(cr, [[-.24, .04], [.5, .04]]);
     },
+    computer(cr) {
+        box(cr, -.52, -.44, 1.04, .7, .1);
+        cr.stroke();
+        stroke(cr, [[-.66, .48], [.66, .48]]);
+    },
+    cloud(cr, light) {
+        cr.newPath();
+        cr.arc(-.32, .12, .25, TURN / 4, TURN * .72);
+        cr.arc(-.02, -.12, .32, TURN * .56, TURN * .95);
+        cr.arc(.38, .13, .24, TURN * .72, TURN * 1.25);
+        cr.closePath();
+        cr.setSource(light(.27));
+        cr.fillPreserve();
+        cr.setSource(light(1));
+        cr.stroke();
+    },
+    attention(cr, light) {
+        cr.newPath();
+        for (const [x, y] of [[0, -.5], [.56, .42], [-.56, .42]]) cr.lineTo(x, y);
+        cr.closePath();
+        cr.setSource(light(.27));
+        cr.fillPreserve();
+        cr.stroke();
+        cr.setSource(light(1));
+        stroke(cr, [[0, -.16], [0, .1]]);
+        dot(cr, 0, .28, .07);
+    },
+    /** What is written: a letter and the place to write. */
+    words(cr) {
+        stroke(cr, [[-.56, .34], [-.24, -.36], [.08, .34]], [[-.45, .1], [-.03, .1]], [[.4, -.5], [.4, .5]], [[.26, -.5], [.54, -.5]], [[.26, .5], [.54, .5]]);
+    },
+    bars(cr) {
+        [.2, .42, .62, .34, .5, .16].forEach((half, i) => stroke(cr, [[-.5 + .2 * i, -half], [-.5 + .2 * i, half]]));
+    },
     key(cr) {
         cr.setLineWidth(.24);
         cr.arc(0, -.36, .24, 0, TURN);
@@ -126,7 +160,7 @@ function cover(cr) {
 }
 
 /** A sign on the dark circle with the prism around it: `DobraIcon` on the Mac. */
-export function mark(name, side, thickness = 1.4) {
+export function mark(name, side, thickness = 1.4, isFlat = name === 'key') {
     const art = picture(side, side, (cr, width, height) => {
         cr.translate(width / 2, height / 2);
         const radius = side / 2;
@@ -138,8 +172,8 @@ export function mark(name, side, thickness = 1.4) {
             microphone(cr, side - 6);
             return;
         }
-        // The key has one flat colour and no prism, there too.
-        if (name !== 'key') {
+        // The key, and what is before the title of a group, have one flat colour and no prism, there too.
+        if (!isFlat) {
             cr.arc(0, 0, radius - .4, 0, TURN);
             cr.setSource(fade(new Cairo.LinearGradient(-radius, -radius, radius, radius), PRISM));
             cr.setLineWidth(.8);
@@ -150,7 +184,7 @@ export function mark(name, side, thickness = 1.4) {
         cr.setLineCap(Cairo.LineCap.ROUND);
         cr.setLineJoin(Cairo.LineJoin.ROUND);
         const light = alpha => fade(new Cairo.LinearGradient(0, -.65, 0, .65), [0xffffff, ACTION], alpha);
-        if (name === 'key') paint(cr, 0x65f3ff);
+        if (isFlat) paint(cr, 0x65f3ff);
         else cr.setSource(light(1));
         SIGNS[name](cr, light);
     });
@@ -169,6 +203,38 @@ export function tick(side) {
         cr.setLineCap(Cairo.LineCap.ROUND);
         cr.setLineJoin(Cairo.LineJoin.ROUND);
         stroke(cr, [[-.38, .06], [-.11, .36], [.38, -.35]]);
+    });
+}
+
+/** Six dots: what a row is dragged by. */
+export function grip() {
+    return picture(30, 44, (cr, width, height, art) => {
+        const {red, green, blue, alpha} = art.get_color();
+        cr.setSourceRGBA(red, green, blue, alpha);
+        for (const x of [-3, 3]) for (const y of [-6, 0, 6]) dot(cr, width / 2 + x, height / 2 + y, 1.5);
+    });
+}
+
+/** How many of them are done, one arc for each: `PermissionDial` on the Mac. */
+export function dial(done, of) {
+    const SIDE = 122, RADIUS = 55, part = TURN / of;
+    return picture(SIDE, SIDE, (cr, width, height, art) => {
+        const {red, green, blue, alpha} = art.get_color(), ink = opacity => cr.setSourceRGBA(red, green, blue, alpha * opacity);
+        cr.translate(width / 2, height / 2);
+        cr.setLineWidth(8);
+        cr.setLineCap(Cairo.LineCap.ROUND);
+        for (let i = 0; i < of; i++) {
+            cr.newPath();
+            cr.arc(0, 0, RADIUS, i * part - TURN / 4, (i + .8) * part - TURN / 4);
+            if (i < done) paint(cr, Adw.StyleManager.get_default().dark ? 0xa8edff : 0x14458c);
+            else ink(.1);
+            cr.stroke();
+        }
+        const count = String(done), total = `/ ${of}`, first = write(null, art, count, 31, 600), whole = first + 3 + write(null, art, total, 13, 700);
+        ink(1);
+        write(cr, art, count, 31, 600, -whole / 2, 0, true);
+        ink(.82);
+        write(cr, art, total, 13, 700, first + 3 - whole / 2, 6, true);
     });
 }
 

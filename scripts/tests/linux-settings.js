@@ -2,6 +2,7 @@
 import Adw from 'gi://Adw?version=1';
 import Gtk from 'gi://Gtk?version=4.0';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
+import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
 installStyle();
@@ -56,3 +57,36 @@ check(place(key).get_x() === story.get_x() && switchName.get_x() + switchName.ge
 const back = place([...all(window.content, Gtk.Button)].find(b => b.name === 'welcome.back'));
 check(back.get_width() === 46 && back.get_height() === 46, 'The way back is round');
 check(Math.abs(middle(place(key)) - middle(switchName)) <= 1, 'A switch is level with its name');
+
+// The capsule that divides a page is at the left, and the button after it at the right. A note stays under what it explains.
+draw('window\tExample\npage\tparts\tParts\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nbutton\tadd\tAdd\ticon\nnote\tWhat it is\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\n'
+    + `row\tBeta\tTwo\t\tline\nhandle\tmove:b\tUp\tDown\nrow\tGamma\tThree\t\tline\nhandle\tmove:c\tUp\tDown\nnote\tAbout Gamma\nrow\tDelta\tFour\tcheck\tbare\nswitch\tdelta\t1\t\t\tleft\n${close}`, 'parts');
+const named = name => [...all(window.content, Gtk.Widget)].find(w => w.name === name);
+const [first, second] = ['First', 'Second'].map(title => [...all(named('part'), Gtk.ToggleButton)].find(b => b.label === title));
+check(!first.active && second.active, 'The capsule shows the choice');
+const line = place(named('part')), plus = place(named('add'));
+check(line.get_x() === 24 && Math.abs(plus.get_x() + plus.get_width() - 840) < 1 && Math.abs(middle(line) - middle(plus)) <= 1, 'The capsule and its button share a line');
+check(bounds('Gamma').get_y() < bounds('About Gamma').get_y() && bounds('About Gamma').get_y() < bounds('Delta').get_y(), 'A note is under its row');
+check(place(named('delta')).get_x() < bounds('Delta').get_x(), 'A switch of the left side is there');
+
+// A row that is dragged changes places with those it passes, and says how many.
+const list = named('move:a').get_ancestor(Rows), [alpha, beta, gamma] = list.all, moves = [];
+check(list.all.length === 3, 'Rows with a line touch each other');
+check(placesMoved([50, 50, 50], 0, 20) === 0 && placesMoved([50, 50, 50], 0, 60) === 1 && placesMoved([50, 50, 50], 2, -110) === -2, 'It counts the places');
+named('move:a').versaillesMove = places => moves.push(places);
+const controllers = list.observe_controllers();
+const hand = Array.from({length: controllers.get_n_items()}, (_none, i) => controllers.get_item(i)).find(c => c instanceof Gtk.GestureDrag), grip = named('move:a').compute_bounds(list)[1];
+hand.emit('drag-begin', bounds('Alpha').get_x(), 10);
+check(!list.lifted, 'Only the handle takes a row');
+hand.emit('drag-begin', grip.get_x() + grip.get_width() / 2, middle(grip));
+check(list.lifted === alpha, 'The handle takes its row');
+hand.emit('drag-update', 0, 1000);
+check(list.moved === 2 && list.away.get(alpha) === beta.get_height() + gamma.get_height(), 'It stays inside its list');
+hand.emit('drag-end', 0, 1000);
+check(moves.join() === '2', 'It says how many places it moved');
+list.motion.skip();
+list.forget();
+
+// The column at the left of a step, with its ring.
+draw('window\tSetup\nsetup\t2\t7\tStep\t226\tAllow\tWhat it needs.\ncolumn\tleft\nring\t1\t2\tOne of two\nbutton\tagain\tCheck again\ncolumn\tright\nrow\tMicrophone\tTo hear\tcheck\tline\nstatus\tok\tAllowed', null);
+check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 + 226, 'Each side has what is its own');
