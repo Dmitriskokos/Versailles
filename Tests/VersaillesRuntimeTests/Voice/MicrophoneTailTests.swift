@@ -140,6 +140,29 @@ struct MicrophoneTailTests {
         #expect(samples(heard.map(\.chunk)) == all(780, 860))
     }
 
+    /// Said right after a request, on a busy computer: the window's microphone hears the next words while the first of them are
+    /// still on their way from the request's.
+    @Test func theWindowWaitsForWhatTheRequestsMicrophoneStillBrings() {
+        func window(_ from: Int, _ to: Int) -> [Int] {
+            samples(tail.take(room(from, to), level: 0.1, from: .wake, keeps: true).map(\.chunk))
+        }
+        tail.opening(.request)
+        _ = request(0, 400)
+        tail.opening(.wake)
+        #expect(window(480, 560).isEmpty, "going on now would lose what the other one still brings")
+        _ = tail.take(room(400, 480), level: 0.1, from: .request, keeps: true, isRead: false)
+        #expect(window(560, 640) == all(400, 640))
+    }
+
+    /// A reply is nobody's words, and with the name off nothing is kept: there is nothing to wait for.
+    @Test("a microphone waits only for what it may be given", arguments: [true, false])
+    func nothingToWaitFor(speaks: Bool) {
+        wake(to: 400)
+        if speaks { tail.assistantSpeaks(true) } else { tail.keep(false) }
+        tail.opening(.request)
+        #expect(samples(request(480, 560)) == all(480, 560))
+    }
+
     @Test func theAssistantsVoiceIsNeverHandedOn() {
         _ = tail.take(room(0, 400), level: 0.1, from: .request, keeps: true)
         time.value = moment(400)
