@@ -5,7 +5,7 @@ import Testing
 private struct Catalog: FastPathApplicationResolving {
     /// Name, and whether it is open.
     static let apps: [(name: String, isOpen: Bool)] = [
-        ("Notas", true), ("Mail", true), ("Terminal", false), ("Calculator", false), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
+        ("Notas", true), ("Mail", true), ("Terminal", false), ("Calculator", false), ("1Password", false), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
     ]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
@@ -135,7 +135,7 @@ struct RequestAtAPauseTests {
     }
 
     @Test("a side alone, a denial and words to write never place windows", arguments: [
-        "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
+        "abre o 1Password na direita", "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
         "escreve abre o Terminal na direita e faz", "open Unknown on the left and do", "open Terminal on the right of the text",
     ])
     func noWindow(_ text: String) { #expect(pause.mayRunAlready(in: text, after: []) == nil) }

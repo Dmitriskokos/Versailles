@@ -745,7 +745,7 @@ public struct LiveSpeechCoordinator: Sendable {
         var requests: [LiveSpeechRequest] = []
         for window in windows where window.end > segmenter.consumedWords.count {
             let action = Action.openApplication(name: window.application.displayName)
-            guard let request = immediate(window.segment, clause: Reading(kind: .open, action: action)) else { break }
+            guard let request = immediate(window.segment, clause: Reading(kind: .open, action: action), placing: true) else { break }
             segmenter.consumed = Array(words.prefix(window.end))
             requests.append(request)
         }
@@ -884,7 +884,7 @@ public struct LiveSpeechCoordinator: Sendable {
         return OpeningTakenBack(text, opened: AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0), locale: source.locale, fastPath: fastPath) == .dropped
     }
 
-    private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading) -> LiveSpeechRequest? {
+    private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading, placing: Bool = false) -> LiveSpeechRequest? {
         let transcript = Self.transcript(Self.canonical(segment.text), like: source)
         guard let action = clause.action else {
             // A screen command is resolved on the screen without a model; the continuous scroll never runs early.
@@ -899,7 +899,7 @@ public struct LiveSpeechCoordinator: Sendable {
         case let .openApplication(name):
             // The grammar already resolved this complete clause, by ear if need be ("not ion" for "Notion"): the
             // name in the action is the app's own, which resolves exactly.
-            guard let app = lowRiskApplication(named: name, action: action), app.displayName == name else { return nil }
+            guard let app = lowRiskApplication(named: name, action: action, placing: placing), app.displayName == name else { return nil }
             openedApplication = app
             acted.append(Acted(segment: segment, clause: .open, transcriptID: transcript.id, action: action, application: app,
                                lineBefore: lastLocalActionLine))
@@ -1062,12 +1062,17 @@ public struct LiveSpeechCoordinator: Sendable {
 
     /// The installed app called exactly `object` (the name the grammar settled on, not the words as heard),
     /// when opening it is harmless.
-    private func lowRiskApplication(named object: String, action: Action) -> FastPathApplication? {
+    private func lowRiskApplication(named object: String, action: Action, placing: Bool = false) -> FastPathApplication? {
         guard !object.isEmpty, let app = fastPath.resolveApplicationForLiveSpeech(named: object) else { return nil }
         let step = ActionStep(id: UUID(), action: action, origin: .fastPath)
         let classified = RiskClassifier.classify(step: step, context: SafetyContext(target: TargetContext(), now: Date()),
                                                  bundleIdentifier: app.bundleID)
-        return classified.risk == .low && classified.reasons.isEmpty ? app : nil
+        guard classified.risk == .low else { return nil }
+        if classified.reasons.isEmpty { return app }
+        // An explicit placement names the window itself. The session still judges both steps on the real screen.
+        guard placing, classified.reasons == [.remoteCodeExecution],
+              !RiskClassifier.openApplicationNeedsConfirmation(step: step, bundleIdentifier: app.bundleID, applicationNameFromUserRequest: true) else { return nil }
+        return app
     }
 
     private static func object(of words: [String]) -> ArraySlice<String> {
