@@ -543,7 +543,7 @@ public struct LiveSpeechCoordinator: Sendable {
         "um", "pouco", "pouquinho", "devagar", "devagarinho", "por", "favor", "please", "a", "bit", "little",
         "slowly", "ai", "ja", "agora", "now", "obrigado", "obrigada", "thanks",
     ]
-    private static let correctionWords: Set<String> = ["nao", "no", "minto", "alias", "ops", "desculpa", "actually"]
+    static let correctionWords: Set<String> = ["nao", "no", "minto", "alias", "ops", "desculpa", "actually"]
     /// "rola para baixo… até o fim", "… não, para cima": how what completes a scroll begins.
     private static let completionStarts: [[String]] = [
         ["ate"], ["to"], ["all", "the", "way"], ["para", "baixo"], ["para", "cima"], ["pra", "baixo"],
@@ -729,6 +729,13 @@ public struct LiveSpeechCoordinator: Sendable {
         var partial = partial
         partial.endsSegment = true
         return ingest(partial) + poll()
+    }
+
+    /// The requests in `partial`, whose words came to rest with the person still speaking.
+    mutating func atRest(_ partial: Transcript) -> [LiveSpeechRequest] {
+        let requests = ingest(partial)
+        lastChange = lastChange.map { $0 - LiveSpeechSegmenter.stabilityDelay }
+        return requests + poll()
     }
 
     /// Every word of the last partial was handed over.

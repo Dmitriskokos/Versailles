@@ -11,6 +11,8 @@ final class WindowsWakeState {
     /// Whether a recognizer on this computer may hear what nobody asked to be heard. Without one the listening is never turned on by itself:
     /// it would go and download a voice model.
     var hearsHere: @MainActor () -> Bool = { false }
+    /// Whether the last request opened an app.
+    var lastRequestOpened: @MainActor () async -> Bool = { true }
     /// Nothing waits for the next sentence: says that the shortcut is how to speak again.
     var tellHow: @MainActor () async -> Void = {}
     /// "Testar se ele me ouve", in the Voice page.
@@ -90,7 +92,7 @@ final class WindowsWakeState {
         if pressesTold > 0 { voiceTest.shortcutPressed() }
     }
 
-    func requestStarted(opensMicrophone: Bool) {
+    func requestStarted(opensMicrophone: Bool, isStillBeingSaid: Bool = false) {
         earlyCall.taken()
         inDoubt.leave()
         guard let controller else { return }
@@ -101,7 +103,7 @@ final class WindowsWakeState {
         requestsStarted += 1
         keepsWindow = false
         isSpoken = opensMicrophone
-        controller.requestStarted(opensMicrophone: opensMicrophone)
+        controller.requestStarted(opensMicrophone: opensMicrophone, isStillBeingSaid: isStillBeingSaid)
     }
 
     /// `goesOn`: there was a request, and the person may want to say another one. `wasStopped`: they stopped it, and the listening comes
@@ -109,6 +111,10 @@ final class WindowsWakeState {
     func requestEnded(goesOn: Bool, wasStopped: Bool = false) async {
         let goesOn = goesOn && (!wasStopped || chosen.isActive)
         guard let controller else { return }
+        // What waits for the end goes by these. Another request may start while the session answers: it has its own end.
+        let ended = requestsStarted, opened = await lastRequestOpened()
+        guard ended == requestsStarted else { return }
+        (controller.lastRequestOpened, controller.lastRequestWasStopped) = (opened, wasStopped)
         if goesOn { notListening.aRequestEnded() }
         let hears = hearsHere()
         if !goesOn {

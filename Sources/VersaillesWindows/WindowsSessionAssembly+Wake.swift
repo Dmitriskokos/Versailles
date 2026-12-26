@@ -51,12 +51,12 @@ extension WindowsSessionAssembly {
     /// The request of the person, told to the only one who waits for the next sentence.
     func makeRequestUnderWay() -> RequestUnderWay {
         RequestUnderWay(.init(
-            started: { [weak self] opensMicrophone in
+            started: { [weak self] opensMicrophone, isStillBeingSaid in
                 if opensMicrophone {
                     await self?.stopMicrophoneTest(forRequest: true)
                     await self?.cancelSpokenTestListening(forRequest: true)
                 }
-                await self?.wakeOnMain.requestStarted(opensMicrophone: opensMicrophone)
+                await self?.wakeOnMain.requestStarted(opensMicrophone: opensMicrophone, isStillBeingSaid: isStillBeingSaid)
             },
             ended: { [weak self] in await self?.wakeOnMain.requestEnded(goesOn: $0, wasStopped: $1) },
             isConversing: { [weak self] in self?.isConversing == true },
@@ -277,6 +277,7 @@ extension WindowsSessionAssembly {
         wake.testChanged = { [weak self] on in self?.stateLock.withLock { self?.voiceState.testsTheName = on } }
         wake.keyWatchingChanged = { [weak self] on in self?.input.setKeyWatching(on) }
         wake.hearsHere = { [weak self] in self?.hearsHere == true }
+        wake.lastRequestOpened = { [weak self] in await self?.currentSession()?.lastTurnDid.hasOpened ?? false }
         wake.tellHow = { [weak self] in
             if let session = self?.currentSession() { await self?.tellHowToSpeakAgain(session) }
         }
@@ -497,7 +498,7 @@ extension WindowsSessionAssembly {
                 await wakeOnMain.endWindowAfterRequest()
                 return true
             }
-            await requests.begins(opensMicrophone: true)
+            await requests.begins(opensMicrophone: true, isStillBeingSaid: call.isStillBeingSaid)
             let now = Date()
             var transcript = Transcript(
                 id: UUID(), text: request, isFinal: true, locale: Self.speechLocale(),
@@ -507,10 +508,9 @@ extension WindowsSessionAssembly {
             transcript.measured = call.measured
             transcript.goesOn = call.goesOn
             transcript.continuesLastAction = call.continuesLastAction
+            transcript.isStillBeingSaid = call.isStillBeingSaid
             uiHost?.hideInvocation()
             await session.runTurn(transcript: transcript)
-            let hasOpened = await session.lastTurnDid.hasOpened
-            wakeOnMain.controller?.lastRequestOpened = hasOpened
             // "Para" ends "Which one?" too. With nothing running to stop, the window goes on.
             let stops = StopPhrases.stopsTheAssistant(request)
             if stops {

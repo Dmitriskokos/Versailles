@@ -7733,7 +7733,7 @@ public actor SessionCoordinator {
     /// so does an open conversation, whose microphone this would close; a continuous scroll opens its own.
     private func listenForStop(during transcript: Transcript, generation: UInt64) {
         guard transcript.origin == .wakePhrase || transcript.origin == .openMicrophone, voiceMonitorTask == nil,
-              transcript.conversation == nil, !ScreenIntent.isContinuousScroll(transcript.text),
+              transcript.conversation == nil, !transcript.isStillBeingSaid, !ScreenIntent.isContinuousScroll(transcript.text),
               canContinueGeneration(generation) else { return }
         listen(during: .request, of: transcript, generation: generation)
     }
@@ -10742,7 +10742,8 @@ public actor SessionCoordinator {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, activeTurnGeneration == generation else { return }
         await dependencies.eventBus.publish(.assistantSpeech(trimmed))
-        guard configuration.speakReplies && !configuration.silentMode else { return }
+        // Nor over the person, whose microphone would hear it.
+        guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
         try? await dependencies.voice.speak(trimmed, voice: nil, locale: configuration.defaultLocale)

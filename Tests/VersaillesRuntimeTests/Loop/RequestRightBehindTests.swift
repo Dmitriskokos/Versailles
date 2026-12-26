@@ -118,6 +118,16 @@ struct RequestRightBehindTests {
         await harness.coordinator.stop()
     }
 
+    @Test("nothing is spoken over a person still saying the sentence", arguments: [false, true])
+    func anOrderWhileTheSentenceGoesOn(isStillBeingSaid: Bool) async {
+        let harness = LoopTestHarness(router: FakeTurnRouter { _, _ in .local(steps: [], spokenReply: "Pronto.") })
+        var order = LoopTestFixtures.transcript("rola pra baixo")
+        order.isStillBeingSaid = isStillBeingSaid
+        await harness.coordinator.runTurn(transcript: order)
+        #expect(await harness.voice.spokenTexts == (isStillBeingSaid ? [] : ["Pronto."]))
+        await harness.coordinator.stop()
+    }
+
     @Test("a turn tells whether its app opened", arguments: [ActionOutcome.success, .failed(reason: "não veio para a frente")])
     func whetherItOpened(outcome: ActionOutcome) async {
         let step = LoopTestFixtures.step(.openApplication(name: "Notas"), origin: .fastPath)

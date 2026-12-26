@@ -127,6 +127,9 @@ public actor WakeListener {
     /// `heardFrom`, `heardUntil` and `last` of the recognizer before this one.
     private var heardBefore: (from: UInt64, until: UInt64, last: (transcript: Transcript, words: [String])?) = (0, 0, nil)
     private var tickTask: Task<Void, Never>?
+    /// Waits for the last words written to come to rest, only while somebody speaks.
+    private var wordsRest: Task<Void, Never>?
+    private let runsWhileSaid: Bool
     private var started = false
     private var reportedState = WakeListeningState.disabled
     private var reportedSince: ContinuousClock.Instant?
@@ -188,6 +191,7 @@ public actor WakeListener {
         nameSound: (any NameSoundScoring)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
         mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
         onReport: @escaping @Sendable (WakeListenerReport) -> Void = { _ in }
     ) {
         self.tail = tail
@@ -206,8 +210,9 @@ public actor WakeListener {
         self.clock = clock
         self.machine = WakeListeningMachine(
             settings: settings, timings: configuration.timings, lexicon: configuration.lexicon, clock: clock, isOrder: isOrder,
-            actsAtOnce: actsAtOnce, mayRunAtAPause: mayRunAtAPause
+            actsAtOnce: actsAtOnce, mayRunAtAPause: mayRunAtAPause, mayRunAlready: mayRunAlready
         )
+        self.runsWhileSaid = mayRunAlready != nil
         self.gate = WakeVoiceGate(configuration: configuration.gate)
         self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500)))
     }
@@ -270,7 +275,10 @@ public actor WakeListener {
     /// The person closed the open window.
     public func endFollowUp() async { await send(.endFollowUp) }
     /// Checks time limits now (the internal timer does this when ``WakeListenerConfiguration/tickInterval`` is set).
-    public func tick() async { await send(.tick) }
+    public func tick() async {
+        machine.isKnownToBeQuiet = isKnownToBeQuiet
+        await send(.tick)
+    }
 
     /// The model of the name is in memory while the listening is on and may ask it, and no longer.
     private func keepTheSoundOfTheName() {
@@ -399,6 +407,11 @@ public actor WakeListener {
                 // The final text comes in the recognizer's own task, cancelled by now, where whatever the app waits for would end
                 // at once.
                 await Task { [handler, activation] in await handler.openVoiceMode(activation) }.value
+            case .runWhileSaid(var order):
+                order.soundWhileSaid = soundSoFar()
+                order.voiceSince = voiceSince
+                order.voiceLevel = voiceHeard.level
+                await handler.runWhileSaid(order)
             case .hearAgain(var mention):
                 guard let sound else { break }
                 mention.soundWhileSaid = await heardSound()
@@ -870,6 +883,12 @@ public actor WakeListener {
         guard recognition?.generation == generation else { return }
         (machine.wordTimes, machine.voiceBegan) = (transcript.wordTimes, voiceBegan)
         await send(.transcript(transcript.text, isFinal: transcript.isFinal))
+        wordsRest?.cancel()
+        guard runsWhileSaid, !transcript.isFinal, machine.state == .recognizing else { return }
+        wordsRest = Task { [weak self, clock] in
+            guard (try? await clock.sleep(for: WakeListeningMachine.wordsAtRest)) != nil else { return }
+            await self?.tick()
+        }
     }
 
     private func recognitionFailed(_ error: any Error, generation: Int) async {
@@ -944,7 +963,7 @@ public actor WakeListener {
 
     /// Returns whether the timer should keep going.
     private func timerFired() async -> Bool {
-        await send(.tick)
+        await tick()
         return machine.needsTicks
     }
 }

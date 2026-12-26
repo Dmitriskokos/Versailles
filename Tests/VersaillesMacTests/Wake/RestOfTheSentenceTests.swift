@@ -24,15 +24,19 @@ private struct OpenApps: FastPathApplicationResolving {
 @Suite("Wake: the rest of a sentence whose start ran", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct RestOfTheSentenceTests {
-    private func opened(by rest: String, after done: String = "abre o Notas", source: WakeActivationSource = .wakePhrase,
-                        soundWhileSaid: Bool? = false, hasOpened: Bool = true) async -> (calls: [WakeActivation], isFree: Bool) {
-        let session = ScriptedPresence()
-        let controller = WakeController(status: WakeStatusModel(), environment: .init(
+    private func controller(for session: ScriptedPresence, soundPlaying: Bool? = false, tail: MicrophoneTail? = nil,
+                            status: WakeStatusModel = WakeStatusModel()) -> WakeController {
+        WakeController(status: status, environment: .init(
             makeAudio: { ScriptedWakeAudio() }, makeRecognizer: { ScriptedWakeRecognizer() }, unavailability: { _ in nil },
-            requestMicrophoneOpened: {}, assistantIsSpeaking: { false }, soundPlaying: { soundWhileSaid },
+            requestMicrophoneOpened: {}, assistantIsSpeaking: { false }, soundPlaying: { soundPlaying },
             requestAtAPause: {
                 RequestAtAPause(fastPath: FastPathEngine(appResolver: OpenApps()), applicationNames: { OpenApps.names }, locale: "pt-BR")
-            }, clock: SteppedClock()), presence: session.presence)
+            }, clock: SteppedClock(), tail: tail), presence: session.presence)
+    }
+
+    private func opened(by rest: String, after done: String = "abre o Notas", source: WakeActivationSource = .wakePhrase,
+                        soundWhileSaid: Bool? = false, hasOpened: Bool = true) async -> (calls: [WakeActivation], isFree: Bool) {
+        let session = ScriptedPresence(), controller = controller(for: session, soundPlaying: soundWhileSaid)
         var calls: [WakeActivation] = []
         controller.open = { calls.append($0); return true }
         controller.isForTheAssistant = { words, _ in words.contains("Mail") }
@@ -90,5 +94,207 @@ struct RestOfTheSentenceTests {
     func overSound(soundWhileSaid: Bool?) async {
         let (calls, _) = await opened(by: "e apaga essa linha", soundWhileSaid: soundWhileSaid)
         #expect(calls.isEmpty)
+    }
+
+    // MARK: Orders of a sentence still being said
+
+    private func whileSaid(_ order: String, source: WakeActivationSource = .wakePhrase, phrase: String? = "Versailles") -> WakeActivation {
+        var call = WakeActivation(source: source, phrase: phrase, request: order, soundWhileSaid: false)
+        call.isStillBeingSaid = true
+        return call
+    }
+
+    /// `orders`: handed over while it is said. `runs`: what the app does with each one: nil refuses it, false means that the app it asked for did not come.
+    private func said(_ sentence: String, orders: [String], runs: [Bool?], endsBeforeTheLast: Bool = false,
+                      isStopped: Bool = false, madeRequest: Bool = true, isTyped: Bool = false,
+                      source: WakeActivationSource = .wakePhrase, beforeTheEnd: (WakeController) -> Void = { _ in }) async -> (calls: [String?], stillSaid: [Bool], isFree: Bool) {
+        let session = ScriptedPresence(), controller = controller(for: session, tail: isTyped ? MicrophoneTail(now: { 0 }) : nil)
+        var calls: [WakeActivation] = [], runs = runs
+        controller.open = { [weak controller] call in
+            calls.append(call)
+            guard call.isStillBeingSaid else { return true }
+            guard let opens = runs.removeFirst() else { return false }
+            controller?.requestStarted(opensMicrophone: false, isStillBeingSaid: true)
+            controller?.lastRequestOpened = opens
+            return true
+        }
+        controller.apply(WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        await controller.settleForTesting()
+        if isTyped {
+            controller.requestStarted(opensMicrophone: false)
+            controller.requestIsTyped()
+            await waitWhile { controller.requestRunning }
+            await controller.settleForTesting()
+        }
+        for (index, order) in orders.enumerated() {
+            controller.runWhileSaid(whileSaid(order, source: source))
+            controller.lastRequestWasStopped = isStopped
+            if controller.requestRunning, !(endsBeforeTheLast && index == orders.count - 1) { controller.requestEnded(madeRequest: madeRequest) }
+        }
+        beforeTheEnd(controller)
+        var call = WakeActivation(source: source, phrase: "Versailles", request: sentence, soundWhileSaid: false)
+        (call.goesOnWith, call.hadOrdersWhileSaid) = (orders.joined(separator: ", "), true)
+        if endsBeforeTheLast {
+            let whole = call
+            async let end: Void = controller.called(whole)
+            await Task.yield()
+            #expect(calls.count == orders.count, "the rest waits for the order that runs")
+            controller.requestEnded(madeRequest: true)
+            await end
+        } else {
+            await controller.called(call)
+        }
+        let isFree = !controller.requestRunning
+        controller.shutdown()
+        await controller.settleForTesting()
+        withExtendedLifetime(session) {}
+        return (calls.map(\.request), calls.map(\.isStillBeingSaid), isFree)
+    }
+
+    @Test("each order runs once, and the end asks for the rest", arguments: [false, true])
+    func theRestAfterOrders(endsBeforeTheLast: Bool) async {
+        let (calls, stillSaid, _) = await said("abre o Notas e rola pra baixo e fecha o Mail", orders: ["abre o Notas", "rola pra baixo"], runs: [true, false],
+                                               endsBeforeTheLast: endsBeforeTheLast)
+        #expect(calls == ["abre o Notas", "rola pra baixo", "e fecha o Mail"])
+        #expect(stillSaid == [true, true, false])
+    }
+
+    @Test func aSentenceWithNothingLeftOpensNothingMore() async {
+        let (calls, _, isFree) = await said("abre o Notas e abre o Mail", orders: ["abre o Notas", "abre o Mail"], runs: [true, true])
+        #expect(calls == ["abre o Notas", "abre o Mail"] && isFree)
+    }
+
+    /// Saving any setting closes the window too, and a sentence said outside it goes on.
+    @Test("the window closed ends the sentence said in it, and no other", arguments: [
+        (WakeActivationSource.wakePhrase, ["abre o Notas", "e fecha o Mail"]), (.followUp, ["abre o Notas"]),
+    ])
+    func theWindowClosedMeanwhile(source: WakeActivationSource, asked: [String]) async {
+        let (calls, _, _) = await said("abre o Notas e fecha o Mail", orders: ["abre o Notas"], runs: [true], source: source) { $0.endWindow() }
+        #expect(calls == asked)
+    }
+
+    @Test("what nobody knows to have run is not done again") func forgotten() async {
+        let (calls, _, isFree) = await said("abre o Notas e fecha o Mail", orders: ["abre o Notas"], runs: [true]) { $0.wordsInDoubtTaken() }
+        #expect(calls == ["abre o Notas"] && !isFree, "the words that were in doubt are the request now")
+    }
+
+    /// A controller that listens, with what it opened. `starts`: whether the app takes each order.
+    private func listening(_ session: ScriptedPresence, starts: Bool = true,
+                           status: WakeStatusModel = WakeStatusModel()) async -> (controller: WakeController, calls: Calls) {
+        let controller = controller(for: session, status: status), calls = Calls()
+        controller.open = { [weak controller] in
+            calls.all.append($0)
+            if starts { controller?.requestStarted(opensMicrophone: false, isStillBeingSaid: $0.isStillBeingSaid) }
+            return true
+        }
+        controller.isForTheAssistant = { _, _ in true }
+        controller.lastRequestOpened = true
+        controller.apply(WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        await controller.settleForTesting()
+        return (controller, calls)
+    }
+
+    @MainActor private final class Calls {
+        var all: [WakeActivation] = []
+        var requests: [String?] { all.map(\.request) }
+    }
+
+    private func end(of sentence: String, after order: String) -> WakeActivation {
+        var call = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: sentence, soundWhileSaid: false)
+        (call.goesOnWith, call.hadOrdersWhileSaid) = (order, true)
+        return call
+    }
+
+    private func close(_ controller: WakeController, _ session: ScriptedPresence) async {
+        controller.shutdown()
+        await controller.settleForTesting()
+        withExtendedLifetime(session) {}
+    }
+
+    /// "…e abre o Mail e… não": kept for when the first is over, it would open after the "não".
+    @Test("an order that comes while another runs waits for the end of the sentence") func oneAtATime() async {
+        let session = ScriptedPresence(), (controller, calls) = await listening(session)
+        for order in ["abre o Notas", "abre o Mail"] { controller.runWhileSaid(whileSaid(order)) }
+        controller.requestEnded(madeRequest: true)
+        for _ in 0..<10 { await Task.yield() }
+        #expect(calls.requests == ["abre o Notas"] && !controller.requestRunning)
+        await controller.called(end(of: "abre o Notas e abre o Mail", after: "abre o Notas, abre o Mail"))
+        #expect(calls.requests == ["abre o Notas", "e abre o Mail"])
+        await close(controller, session)
+    }
+
+    @Test("the test of the settings, turned on meanwhile, ends the sentence for the next one too") func theTestMeanwhile() async {
+        let session = ScriptedPresence(), status = WakeStatusModel(), (controller, calls) = await listening(session, status: status)
+        controller.runWhileSaid(whileSaid("abre o Notas"))
+        controller.requestEnded(madeRequest: true)
+        status.isTesting = true
+        await controller.called(end(of: "abre o Notas e fecha o Mail", after: "abre o Notas"))
+        status.isTesting = false
+        await controller.settleForTesting()
+        controller.runWhileSaid(whileSaid("rola pra baixo"))
+        controller.requestEnded(madeRequest: true)
+        await controller.called(end(of: "rola pra baixo e fecha o Mail", after: "rola pra baixo"))
+        #expect(calls.requests == ["abre o Notas", "rola pra baixo", "e fecha o Mail"])
+        await close(controller, session)
+    }
+
+    @Test("nothing runs with the screen locked, even before the system tells") func locked() async {
+        let session = ScriptedPresence(), (controller, calls) = await listening(session)
+        session.facts.locked = true
+        controller.runWhileSaid(whileSaid("abre o Notas"))
+        #expect(calls.requests.isEmpty)
+        await close(controller, session)
+    }
+
+    @Test("with no name, an order is as much a request as at the end of the sentence", arguments: [true, false])
+    func isJudged(hasName: Bool) async {
+        let session = ScriptedPresence(), (controller, calls) = await listening(session)
+        controller.runWhileSaid(whileSaid("abre o Notas", source: .followUp, phrase: hasName ? "Versailles" : nil))
+        #expect(calls.all.map(\.isJudgedRequest) == [!hasName])
+        await close(controller, session)
+    }
+
+    @Test("an order the app gave up before it began is asked again with the rest") func givenUp() async {
+        let session = ScriptedPresence(), (controller, calls) = await listening(session, starts: false)
+        controller.runWhileSaid(whileSaid("abre o Notas"))
+        controller.callGivenUp()
+        await controller.called(end(of: "abre o Notas e fecha o Mail", after: "abre o Notas"))
+        #expect(calls.requests == ["abre o Notas", "abre o Notas e fecha o Mail"])
+        await close(controller, session)
+    }
+
+    @Test("a shortcut pressed with an order on its way is its own request, and ends the sentence")
+    func aShortcutMeanwhile() async {
+        let session = ScriptedPresence(), controller = controller(for: session)
+        controller.open = { _ in true }
+        controller.apply(WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        await controller.settleForTesting()
+        controller.runWhileSaid(whileSaid("abre o Notas"))
+        controller.requestStarted(opensMicrophone: false)
+        await controller.settleForTesting()
+        #expect(await controller.listenerForTesting?.state == .busy)
+        controller.shutdown()
+        await controller.settleForTesting()
+        withExtendedLifetime(session) {}
+    }
+
+    @Test("over the typing field an order waits for the end of the sentence")
+    func overTheTypingField() async {
+        let (calls, _, _) = await said("abre o Notas e abre o Mail", orders: ["abre o Notas"], runs: [true], isTyped: true)
+        #expect(calls == ["abre o Notas e abre o Mail"])
+    }
+
+    @Test("an order the person stopped, or closed before it was made, takes the rest of the sentence with it", arguments: [true, false])
+    func aStopIsOfTheWholeSentence(isStopped: Bool) async {
+        let (calls, _, isFree) = await said("abre o Notas e abre o Mail e escreve bom dia", orders: ["abre o Notas", "abre o Mail"], runs: [true, true],
+                                            isStopped: isStopped, madeRequest: isStopped)
+        #expect(calls == ["abre o Notas"] && isFree)
+    }
+
+    @Test("what was refused, or did not come, is asked again whole, and nothing after it ran", arguments: [nil, false])
+    func whatDidNotRun(first: Bool?) async {
+        let whole = "abre o Notas e abre o Mail e escreve bom dia"
+        let (calls, _, _) = await said(whole, orders: ["abre o Notas", "abre o Mail"], runs: [first, true])
+        #expect(calls == ["abre o Notas", whole])
     }
 }
