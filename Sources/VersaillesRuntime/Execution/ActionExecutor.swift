@@ -747,6 +747,11 @@ public struct ActionExecutor: Sendable {
             outcome = .cancelled
         } catch VersaillesError.cancelled {
             outcome = .cancelled
+        } catch let partial as PartialInput {
+            // Part of it went out: the request ends for the same reason, and the record says how far it got.
+            await tracker.markEffectApplied()
+            refused = partial.reason
+            outcome = Task.isCancelled ? .cancelled : .failed(reason: "\(partial.reason.rawValue) (\(partial.sent)/\(partial.total))")
         } catch {
             refused = error as? ScreenOutOfReach
             outcome = Task.isCancelled ? .cancelled : .failed(reason: Self.describe(error))
@@ -2805,7 +2810,7 @@ public struct ActionExecutor: Sendable {
                 try await requireFront(context.approvedTarget)
                 try Task.checkCancellation()
                 try await sendKeys(group, lineBreak: lineBreak, tracker: context.tracker)
-            } catch where takesAway && index > 0 {
+            } catch where takesAway && (index > 0 || error is PartialInput) {
                 await context.tracker.stopHalfway()
                 throw TargetResolutionError.stoppedHalfway(Self.describe(error))
             }
@@ -2837,6 +2842,9 @@ public struct ActionExecutor: Sendable {
         } catch VersaillesError.cancelled {
             await tracker.markEffectApplied()
             throw VersaillesError.cancelled
+        } catch let partial as PartialInput {
+            await tracker.markEffectApplied()
+            throw partial
         }
     }
 

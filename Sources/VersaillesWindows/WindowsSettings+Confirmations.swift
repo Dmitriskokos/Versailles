@@ -28,7 +28,7 @@ extension WindowsSettings {
         return [
             .page(.confirmations, title: Shared.tabTitle(locale: locale), detail: Shared.sectionFooter(locale: locale)),
             .group(Shared.sectionTitle(locale: locale)),
-            .button("confirm.restore", Shared.restore(locale: locale), .link, enabled: model.preferences != .default),
+            .button("confirm.restore", Shared.restore(locale: locale), .plain, enabled: model.preferences != .default),
         ] + model.lines.flatMap { line -> [SettingsLine] in
             guard case let .category(category) = line else { return [] }
             let detail = category == .sendOrPublish
@@ -38,7 +38,7 @@ extension WindowsSettings {
                 ? model.preferences.asksWhenSaidWithoutShortcut
                 : model.preferences.asks(before: category)
             return [.row(Shared.title(category, locale: locale), detail),
-                    .toggle("confirm.\(category.rawValue)", isOn)]
+                    .toggle("confirm.\(category.rawValue)", isOn, word: Shared.ask(locale: locale))]
         } + [
             .group(Shared.blockedTitle(locale: locale)),
             .row(Shared.blockedDetails(locale: locale), Shared.blockedFooter(locale: locale)),

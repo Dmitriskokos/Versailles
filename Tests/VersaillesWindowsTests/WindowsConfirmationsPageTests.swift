@@ -20,9 +20,9 @@ import VersaillesRuntime
             "confirm.restore", "confirm.payOrBuy", "confirm.sendOrPublish",
             "confirm.deletePermanently", "confirm.passwordManagersAndInstallers",
         ])
-        #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", true))
+        #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", true, word: "Perguntar antes"))
         #expect(await Self.line("confirm.withoutShortcut", bench) == nil)
-        #expect(await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .link, enabled: false))
+        #expect(await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .plain, enabled: false))
     }
 
     @Test(arguments: [true, false])
@@ -31,7 +31,7 @@ import VersaillesRuntime
         defer { bench.end() }
         await bench.take("confirm.sendOrPublish\t\(chosen ? 1 : 0)")
         let words = OnboardingLocale.ptBR
-        #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", chosen))
+        #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", chosen, word: "Perguntar antes"))
         #expect(await bench.settings.confirmationsPage.contains(.row(
             ConfirmationPreferencesStrings.title(.sendOrPublish, locale: words),
             ConfirmationPreferencesStrings.sendDetails(asksBeforeEverySend: false, locale: words))))
@@ -46,7 +46,7 @@ import VersaillesRuntime
         let store = UserDefaultsConfirmationPreferencesStore(defaults: bench.defaults)
         store.save(.init(asksBefore: [.sendOrPublish], asksWithoutShortcut: false))
         let words = OnboardingLocale.ptBR
-        #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", true))
+        #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", true, word: "Perguntar antes"))
         #expect(await bench.settings.confirmationsPage.contains(.row(
             ConfirmationPreferencesStrings.title(.sendOrPublish, locale: words),
             ConfirmationPreferencesStrings.sendDetails(asksBeforeEverySend: true, locale: words))))
@@ -61,7 +61,7 @@ import VersaillesRuntime
         let store = UserDefaultsConfirmationPreferencesStore(defaults: bench.defaults)
         store.save(.init(asksBefore: [legacy]))
         let id = "confirm.\(legacy.rawValue)"
-        #expect(await Self.line(id, bench) == .toggle(id, true))
+        #expect(await Self.line(id, bench) == .toggle(id, true, word: "Perguntar antes"))
         await bench.take("\(id)\t0")
         #expect(await Self.line(id, bench) == nil)
         #expect(!store.load().asks(before: legacy))
@@ -70,7 +70,7 @@ import VersaillesRuntime
     @Test func thereIsSomethingToRestoreOnlyWhenAChoiceIsNotTheFactoryOne() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        func canRestore() async -> Bool { await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .link) }
+        func canRestore() async -> Bool { await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .plain) }
         #expect(await !canRestore())
         for change in ["confirm.payOrBuy\t0", "confirm.deletePermanently\t0", "confirm.sendOrPublish\t0"] {
             await bench.take(change)
