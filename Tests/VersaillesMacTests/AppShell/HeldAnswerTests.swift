@@ -8,7 +8,7 @@ import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 /// The shortcut held over a question answers it; a tap keeps closing the request.
-@Suite("Answering a question with the shortcut held", .timeLimit(.minutes(5)))
+@Suite("Answering a question with the shortcut held", DesktopSession.screen, .timeLimit(.minutes(5)))
 @MainActor
 struct HeldAnswerTests {
     private actor Voice: InvocationVoiceControlling {
@@ -658,9 +658,7 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("the question already declined is still being cleared as the final ends: the request runs once all the same", arguments: [
-        ("tela cheia", "tela cheia"), ("tela cheia", "vai para o topo"), ("manda oi pra Ana", "manda oi pra Ana"),
-    ])
+    /// Run by `HeldAnswerOffScreenTests`.
     func theQuestionTakesLongToClear(pause: String, final: String) async {
         let speaker = SlowToFallSilent()
         let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
@@ -682,9 +680,7 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("a question closed by its button before the final comes, and still being cleared: the request runs once, as the final says it", arguments: [
-        ("tela cheia", "pause: tela cheia"), ("vai para o topo", "vai para o topo"),
-    ])
+    /// Run by `HeldAnswerOffScreenTests`.
     func theQuestionEndsBeforeTheFinal(final: String, request: String) async {
         let speaker = SlowToFallSilent()
         let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
@@ -706,7 +702,7 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("a request said while the declined question is still being cleared waits for the one that took its place")
+    /// Run by `HeldAnswerOffScreenTests`.
     func anotherBeforeTheQuestionClears() async {
         let speaker = SlowToFallSilent()
         let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
@@ -729,9 +725,7 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("a second yes, said while the question it answered is still being cleared, is no request", arguments: [
-        "confirmar", "Versailles, confirmar",
-    ])
+    /// Run by `HeldAnswerOffScreenTests`.
     func aSecondYesBeforeTheQuestionClears(words: String) async {
         let speaker = SlowToFallSilent()
         let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
@@ -853,9 +847,7 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("with no question, a final that changes a command still in the queue is the request", arguments: [
-        ("vai para o topo", ["vai para o topo"]), ("tela cheia", ["pause: tela cheia"]),
-    ])
+    /// Run by `HeldAnswerOffScreenTests`.
     func theFinalChangesWhatStillWaits(final: String, requests: [String]) async {
         let bench = await Bench(.possibleDataLoss, asks: false, questions: 0)
         await bench.router.hold("fecha o documento")
@@ -897,7 +889,10 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
-    @Test("the same thing said twice, in two speeches, is two requests", arguments: [true, false])
+    @Test("the same thing said twice, in two speeches, is two requests, over a question")
+    func saidTwiceOverAQuestion() async { await saidTwiceOnPurpose(overAQuestion: true) }
+
+    /// With no question, run by `HeldAnswerOffScreenTests`.
     func saidTwiceOnPurpose(overAQuestion: Bool) async {
         let bench = await Bench(.possibleDataLoss, asks: false, questions: overAQuestion ? 1 : 0)
         let (controller, voice) = await conversation(bench, asks: overAQuestion)
@@ -1059,9 +1054,12 @@ struct HeldAnswerTests {
     }
 
     /// The conversation asked for something before, so words that are no request are left alone, as "pode cancelar" is with nothing running.
-    @Test("a stop reaches a typed request, at work or with its question on the screen", arguments: [
-        "pare", "pode cancelar", "pare já entendi", "chega, já entendi",
-    ], [true, false])
+    @Test("a stop reaches a typed request with its question on the screen", arguments: stopsOfATypedOne)
+    func theStopOfATypedOneThatAsks(words: String) async { await theStopOfATypedOne(words: words, asks: true) }
+
+    nonisolated static let stopsOfATypedOne = ["pare", "pode cancelar", "pare já entendi", "chega, já entendi"]
+
+    /// At work, run by `HeldAnswerOffScreenTests`.
     func theStopOfATypedOne(words: String, asks: Bool) async {
         let bench = await Bench(.possibleDataLoss, asks: false, questions: 0)
         let (controller, voice) = await conversation(bench, asks: false, first: "tela cheia", isRequest: { $0 != words })
@@ -1243,8 +1241,42 @@ struct HeldAnswerTests {
         controller.cancel()
         await bench.session.stop()
     }
+}
 
-    // MARK: The keys
+/// What puts no question on the screen, so it runs on a Mac without one too.
+@Suite("Answering a question with the shortcut held: with none on the screen", .timeLimit(.minutes(5)))
+@MainActor
+struct HeldAnswerOffScreenTests {
+    @Test("the question already declined is still being cleared as the final ends: the request runs once all the same", arguments: [
+        ("tela cheia", "tela cheia"), ("tela cheia", "vai para o topo"), ("manda oi pra Ana", "manda oi pra Ana"),
+    ])
+    func theQuestionTakesLongToClear(pause: String, final: String) async { await HeldAnswerTests().theQuestionTakesLongToClear(pause: pause, final: final) }
+
+    @Test("a question closed by its button before the final comes, and still being cleared: the request runs once, as the final says it", arguments: [
+        ("tela cheia", "pause: tela cheia"), ("vai para o topo", "vai para o topo"),
+    ])
+    func theQuestionEndsBeforeTheFinal(final: String, request: String) async { await HeldAnswerTests().theQuestionEndsBeforeTheFinal(final: final, request: request) }
+
+    @Test("a request said while the declined question is still being cleared waits for the one that took its place")
+    func anotherBeforeTheQuestionClears() async { await HeldAnswerTests().anotherBeforeTheQuestionClears() }
+
+    @Test("a second yes, said while the question it answered is still being cleared, is no request", arguments: [
+        "confirmar", "Versailles, confirmar",
+    ])
+    func aSecondYesBeforeTheQuestionClears(words: String) async { await HeldAnswerTests().aSecondYesBeforeTheQuestionClears(words: words) }
+
+    @Test("a final that changes a command still in the queue is the request", arguments: [
+        ("vai para o topo", ["vai para o topo"]), ("tela cheia", ["pause: tela cheia"]),
+    ])
+    func theFinalChangesWhatStillWaits(final: String, requests: [String]) async {
+        await HeldAnswerTests().theFinalChangesWhatStillWaits(final: final, requests: requests)
+    }
+
+    @Test("the same thing said twice, in two speeches, is two requests")
+    func saidTwiceOnPurpose() async { await HeldAnswerTests().saidTwiceOnPurpose(overAQuestion: false) }
+
+    @Test("a stop reaches a typed request at work", arguments: HeldAnswerTests.stopsOfATypedOne)
+    func theStopOfATypedOne(words: String) async { await HeldAnswerTests().theStopOfATypedOne(words: words, asks: false) }
 
     @Test func theKeysOverAQuestion() {
         let start = ContinuousClock.now
