@@ -701,7 +701,7 @@ public struct LiveSpeechCoordinator: Sendable {
         if let app = acted.last?.application, acted.last?.clause == .open, !hasDeferred {
             let said = LiveSpeechTokens(lastPartial), read = segmenter.consumedWords
             if said.words.starts(with: read),
-               OpeningTakenBack.site(in: Array(said.words.dropFirst(read.count)), for: app.displayName, locale: source.locale, fastPath: fastPath) != nil {
+               OpeningTakenBack.site(in: said, from: read.count, for: app.displayName, isOver: false, locale: source.locale, fastPath: fastPath) != nil {
                 let rest = LiveSpeechSegment(text: said.text(from: read.count))
                 let order = Self.transcript(rest.text, like: source)
                 acted.append(Acted(segment: rest, clause: .search, transcriptID: order.id, lineBefore: lastLocalActionLine))

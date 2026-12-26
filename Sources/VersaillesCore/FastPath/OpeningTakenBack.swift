@@ -13,17 +13,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
         let said = LiveSpeechTokens(SpokenImperatives.canonical(text)), words = said.words
         let isEnglish = locale.hasPrefix("en")
 
-        func application(in clause: String) -> FastPathApplication? {
-            if let window = SpokenWindow.prefix(of: clause, using: fastPath).first,
-               window.end == LiveSpeechTokens(clause).words.count { return window.application }
-            let now = Date()
-            let heard = Transcript(id: UUID(), text: clause, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
-                                   providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
-            let decision = fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: nil, lastActionLine: nil)
-            guard decision.route == .local, decision.intent == nil, decision.actions.count == 1,
-                  case let .openApplication(name) = decision.actions[0] else { return nil }
-            return fastPath.appResolver?.resolveExactApplication(named: name)
-        }
+        func application(in clause: String) -> FastPathApplication? { Self.application(in: clause, locale, fastPath) }
         /// How many words from `index` on correct what was said before them.
         func correction(at index: Int) -> Int {
             // "Abre o Notas no Safari" corrects nothing. "No o Safari" is how Apple's recognizer writes some "não, o Safari".
@@ -34,6 +24,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
         func isTheOpened(_ application: FastPathApplication) -> Bool {
             application.bundleID == opened.bundleID || TextNormalizer.normalize(application.displayName) == TextNormalizer.normalize(opened.name)
         }
+        func asksForTheSite(_ index: Int) -> Bool { Self.asksForTheSite(said, from: index, isOver: true, isEnglish: isEnglish) }
         func isDropped(from index: Int) -> Bool {
             RequestRefusal.takesBackWhatRan(said.text(from: index), isEnglish: isEnglish)
         }
@@ -41,11 +32,11 @@ public enum OpeningTakenBack: Hashable, Sendable {
         var start = words.firstIndex { !LiveSpeechSegmenter.connectors.contains($0) } ?? words.count
         guard start < words.count else { return nil }
         if Self.opens(words[start]) {
-            guard let cut = (start + 1..<words.count).first(where: { correction(at: $0) > 0 || isEnglish && words[$0] == "not" || isDropped(from: $0) }),
+            guard let cut = (start + 1..<words.count).first(where: { correction(at: $0) > 0 || isEnglish && words[$0] == "not" || asksForTheSite($0) || isDropped(from: $0) }),
                   let first = application(in: said.text(of: start..<cut).trimmingConnectors()), isTheOpened(first) else { return nil }
             start = cut
         }
-        if let request = Self.site(in: Array(words[start...]), for: opened.name, locale: locale, fastPath: fastPath) {
+        if let request = Self.site(in: said, from: start, for: opened.name, isOver: true, locale: locale, fastPath: fastPath) {
             self = .replaced(by: request)
             return
         }
@@ -77,27 +68,65 @@ public enum OpeningTakenBack: Hashable, Sendable {
         self = .replaced(by: verb + said.text(from: next))
     }
 
-    /// Only the site of the app just named. "Não, o site do banco" names something else.
-    static func site(in words: [String], for name: String, locale: String, fastPath: FastPathEngine) -> String? {
-        let english = locale.hasPrefix("en")
-        guard let first = words.first, (english ? ["no", "not"] : ["nao"]).contains(first) else { return nil }
-        let article = english ? "the" : "o"
-        var rest = words.dropFirst()
-        if rest.first == article { rest = rest.dropFirst() }
-        if let app = rest.first, ["app", "aplicativo", "application"].contains(app) {
-            rest = rest.dropFirst()
-            if rest.first == article { rest = rest.dropFirst() }
-        } else if first == "not" { return nil }
-        guard rest.count == 1, let last = rest.first, ["site", "website"].contains(last),
+    /// The request for the site of the app `name`, when that is all that is said from `start` on: "não o app, o site", which Apple writes
+    /// "no app o site". "Não, o site do banco" names something else. `isOver`: nothing may still come after it.
+    static func site(in said: LiveSpeechTokens, from start: Int, for name: String, isOver: Bool, locale: String, fastPath: FastPathEngine) -> String? {
+        let isEnglish = locale.hasPrefix("en")
+        guard asksForTheSite(said, from: start, isOver: isOver, isEnglish: isEnglish),
               let url = fastPath.grammar.tabSite(TextNormalizer.words(TextNormalizer.normalize(name))),
               ["https", "http"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
-        let request = english ? "open the website of \(name)" : "abre o site do \(name)"
-        let now = Date()
-        let heard = Transcript(id: UUID(), text: request, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
-                               providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
-        let decision = fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        let request = isEnglish ? "open the website of \(name)" : "abre o site do \(name)"
+        let decision = fastPath.evaluate(transcript: heard(request, locale), sessionOpen: true, snapshot: nil, lastActionLine: nil)
         guard decision.route == .local, decision.actions == [.openURL(url)], decision.clarification == nil else { return nil }
         return request
+    }
+
+    /// "Abre o GitHub, não o app, o site", said in one breath: nothing opened before it.
+    public static func site(inWhole text: String, locale: String, fastPath: FastPathEngine) -> String? {
+        let said = LiveSpeechTokens(SpokenImperatives.canonical(text)), words = said.words
+        guard let last = words.last(where: { !LiveSpeechCoordinator.softWords.contains($0) }), sites.contains(last), opens(words[0]) else { return nil }
+        return words.indices.dropFirst().lazy.filter { ["nao", "no", "not"].contains(words[$0]) }.compactMap { cut in
+            application(in: said.text(of: 0..<cut).trimmingConnectors(), locale, fastPath).flatMap {
+                site(in: said, from: cut, for: $0.displayName, isOver: true, locale: locale, fastPath: fastPath)
+            }
+        }.first
+    }
+
+    private static func asksForTheSite(_ said: LiveSpeechTokens, from start: Int, isOver: Bool, isEnglish: Bool) -> Bool {
+        let words = said.words
+        guard let first = words[start...].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }),
+              let last = words.lastIndex(where: { !LiveSpeechCoordinator.softWords.contains($0) }), first < last, sites.contains(words[last]) else { return false }
+        let before = words[first..<last], denials = isEnglish ? ["not"] : ["nao"]
+        guard (denials + ["no"]).contains(words[first]), before.allSatisfy((isEnglish ? englishWords : portugueseWords).contains) else { return false }
+        // "No app, não o site": the app it is.
+        if let app = before.lastIndex(where: apps.contains) { return !before[app...].contains(where: denials.contains) }
+        if isEnglish { return words[first] == "no" && !before.contains("not") }
+        // "Abre o YouTube no site" may still go on: "… do banco".
+        if words[first] == "no" { return isOver && before.count == 1 }
+        // "Abre o GitHub, não o site": the app it is, as with another app.
+        return !before.contains("e") && (first == 0 || said.tokens[first].punctuationAfter
+            || words[first - 1] != "e" && !said.tokens[first - 1].punctuationAfter)
+    }
+
+    private static let sites: Set<String> = ["site", "website"]
+    /// "Ab": how Apple writes some "app".
+    private static let apps: Set<String> = ["app", "aplicativo", "aplicacao", "application", "ab"]
+    private static let portugueseWords = apps.union(["nao", "no", "o", "a", "na", "e", "em", "mas", "sim"])
+    private static let englishWords = apps.union(["no", "not", "the", "but", "it", "is", "s", "i", "mean", "meant", "on", "in"])
+
+    private static func heard(_ text: String, _ locale: String) -> Transcript {
+        let now = Date()
+        return Transcript(id: UUID(), text: text, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
+                          providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
+    }
+
+    private static func application(in clause: String, _ locale: String, _ fastPath: FastPathEngine) -> FastPathApplication? {
+        if let window = SpokenWindow.prefix(of: clause, using: fastPath).first,
+           window.end == LiveSpeechTokens(clause).words.count { return window.application }
+        let decision = fastPath.evaluate(transcript: heard(clause, locale), sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        guard decision.route == .local, decision.intent == nil, decision.actions.count == 1,
+              case let .openApplication(name) = decision.actions[0] else { return nil }
+        return fastPath.appResolver?.resolveExactApplication(named: name)
     }
 
     private static func isWholeName(_ clause: String, _ fastPath: FastPathEngine) -> Bool {

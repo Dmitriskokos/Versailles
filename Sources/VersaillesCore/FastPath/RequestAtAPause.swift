@@ -51,8 +51,7 @@ public struct RequestAtAPause: Sendable {
         if let last = done.last {
             let said = LiveSpeechTokens(sentence), read = done.flatMap { LiveSpeechTokens($0).words }
             if said.words.starts(with: read) {
-                let rest = said.text(from: read.count)
-                if isSiteCorrection(rest, after: last) { return rest }
+                if isSiteCorrection(said, from: read.count, after: last) { return said.text(from: read.count) }
             }
         }
         guard !Self.held(sentence, locale: locale) else { return nil }
@@ -75,10 +74,12 @@ public struct RequestAtAPause: Sendable {
         return ready[done.count]
     }
 
-    public func isSiteCorrection(_ text: String, after order: String) -> Bool {
+    public func isSiteCorrection(_ text: String, after order: String) -> Bool { isSiteCorrection(LiveSpeechTokens(text), from: 0, after: order) }
+
+    private func isSiteCorrection(_ said: LiveSpeechTokens, from start: Int, after order: String) -> Bool {
         var live = coordinator()
         guard let last = live.atThePause(transcript(order)).last, last.clause == .open, let app = last.application else { return false }
-        return OpeningTakenBack.site(in: LiveSpeechTokens(text).words, for: app.displayName, locale: locale, fastPath: fastPath) != nil
+        return OpeningTakenBack.site(in: said, from: start, for: app.displayName, isOver: false, locale: locale, fastPath: fastPath) != nil
     }
 
     /// Whether `order`, one that ran, asked for an app.

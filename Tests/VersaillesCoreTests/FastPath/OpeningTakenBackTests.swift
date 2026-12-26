@@ -49,6 +49,28 @@ struct OpeningTakenBackTests {
         guard case .finalHandled? = live.ingest(speech).last?.kind else { Issue.record("repeated at release"); return }
     }
 
+    /// From 16 recordings: what Apple writes for "não o app, o site" and "not the app, the website".
+    @Test("the site as Apple's recognizer writes it, after the app opened and in one breath", arguments: [
+        ("pt-BR", "abre o GitHub no app o site.", true), ("pt-BR", "abre o GitHub no aplicativo o site", true), ("pt-BR", "Abre o GitHub no site.", true),
+        ("pt-BR", "abre o GitHub não é o app, é o site", true), ("pt-BR", "abre o GitHub. Não, o site", true), ("pt-BR", "abre o GitHub não o site", true),
+        ("en-US", "open GitHub, not the app, the website.", true), ("en-US", "open GitHub. No, not the ab. The website.", true),
+        ("pt-BR", "abre o GitHub, não o site", false), ("pt-BR", "abre o GitHub e não o site", false), ("pt-BR", "abre o GitHub no app, não o site", false),
+        ("pt-BR", "abre o GitHub não, o site do banco", false), ("pt-BR", "abre o GitHub e o site", false), ("pt-BR", "abre o Notas, não o app, o site", false),
+        ("en-US", "open GitHub, not the website", false), ("en-US", "open GitHub, no, not the website", false), ("en-US", "open the app, not the website", false),
+    ])
+    func siteAsHeard(locale: String, sentence: String, asks: Bool) {
+        let engine = FastPathEngine(appResolver: Installed()), site = locale == "pt-BR" ? "abre o site do GitHub" : "open the website of GitHub"
+        let app = AppRef(bundleID: "com.example.GitHub", name: "GitHub", pid: 1)
+        #expect(OpeningTakenBack.site(inWhole: sentence, locale: locale, fastPath: engine) == (asks ? site : nil))
+        #expect((OpeningTakenBack(sentence, opened: app, locale: locale, fastPath: engine) == .replaced(by: site)) == asks)
+    }
+
+    @Test func aSiteThatMayGoOnWaits() {
+        let rules = RequestAtAPause(fastPath: FastPathEngine(appResolver: Installed()), applicationNames: { Installed.names }, locale: "pt-BR")
+        #expect(rules.mayRunAlready(in: "abre o GitHub no site", after: ["abre o GitHub"]) == nil)
+        #expect(rules.mayRunAlready(in: "abre o GitHub no app o site", after: ["abre o GitHub"]) == "no app o site")
+    }
+
     @Test func unknownSite() {
         #expect(taken("não o app, o site") == nil)
         #expect(taken("não, o site") == nil)
