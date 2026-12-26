@@ -213,7 +213,7 @@ extension WindowsSessionAssembly {
         let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
             speechToText: recognizer,
-            textToSpeech: textToSpeech,
+            textToSpeech: test.reading ?? textToSpeech,
             audioOutput: assistantSpeakers,
             hostTime: { WindowsAudioInput.hostTimeNanos() },
             releasedAt: { [tail] in tail.releasedAt },
@@ -292,7 +292,7 @@ extension WindowsSessionAssembly {
         case .invocationListeningStopped, .invocationCancelled:
             // Before the task has its turn: the person may press again.
             voiceSession.closes()
-            Task { await endWhatListens() }
+            voiceSession.hold.enqueue { [self] in await endWhatListens() }
         case .invocationTextSubmitted(let text):
             voiceSession.closes()
             Task { await submitText(text) }
