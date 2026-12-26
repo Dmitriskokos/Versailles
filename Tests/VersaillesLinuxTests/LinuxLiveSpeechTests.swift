@@ -362,25 +362,24 @@ private final class UnansweredOverlay: Overlay {
         await app.end()
     }
 
-    /// Between one part and the next the app waits for what is being drawn, and what was given up meanwhile must not begin again.
-    @Test func theLockAsAPartIsAboutToRunLeavesNothingToEnd() async throws {
+    /// Between one part and the next the app waits for what is being drawn. The screen may lock meanwhile, and nobody would end what begins
+    /// after it.
+    @Test func aPartGivenUpAsItWaitsForThePillLeavesNothingToEnd() async throws {
         let app = try await App()
-        try await app.press()
+        try await app.call()
+        app.writer.hears("abre", pause: false)
+        try await app.shows("abre")
+        let voice = try #require(app.assembly.voiceOfTheSession), live = try #require(voice.live)
         app.pill.gate.shut()
-        app.writer.hears("abre a calculadora e")
-        try await app.talks(until: "the part waits for the pill") {
-            let queue = await app.assembly.voiceOfTheSession?.live?.live.queueTask
-            return queue != nil && app.pill.gate.isReached
-        }
-        try await Task.sleep(for: .milliseconds(100))
-        let leaving = Task { [assembly = app.assembly] in await assembly.personLeft() }
-        try await eventually("it is given up") { await app.assembly.voiceOfTheSession?.live?.live.queueTask == nil }
+        await live.clauseIgnored()
+        try await eventually("the pill draws") { app.pill.gate.isReached }
+        let part = Task { await live.makeWay(early: true) }
+        try await Task.sleep(for: .milliseconds(50))
+        part.cancel()
+        await live.giveUp()
         app.pill.gate.open()
-        await leaving.value
-        try await app.rests()
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(app.assembly.voiceOfTheSession?.isMidRequest == false)
-        #expect(await app.opened.isEmpty)
+        await part.value
+        #expect(!voice.isMidRequest)
         await app.end()
     }
 

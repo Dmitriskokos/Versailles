@@ -374,14 +374,18 @@ const METHODS = {
         const area = window.get_work_area_current_monitor();
         const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
         const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
-        window.move_resize_frame(true, left, top, right - left, bottom - top);
+        const go = () => window.move_resize_frame(true, left, top, right - left, bottom - top);
+        go();
         // A terminal keeps to whole letters, and so stays a little smaller.
         const letter = 40 * global.display.get_monitor_scale(window.get_monitor());
-        for (const end = GLib.get_monotonic_time() / 1000 + PLACED_MS; GLib.get_monotonic_time() / 1000 < end;) {
+        const began = GLib.get_monotonic_time() / 1000;
+        for (let asked = began, now = began; now < began + PLACED_MS; now = GLib.get_monotonic_time() / 1000) {
             await later(16);
             const frame = this._window(id).get_frame_rect();
             if (Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
                 && Math.abs(frame.width - right + left) <= letter && Math.abs(frame.height - bottom + top) <= letter) return true;
+            // One that was maximized takes its old size first, and that comes after what was asked.
+            if (now - asked >= 100) { asked = now; go(); }
         }
         window.move_resize_frame(true, before.x, before.y, before.width, before.height);
         if (flags) window.set_maximize_flags(flags);
