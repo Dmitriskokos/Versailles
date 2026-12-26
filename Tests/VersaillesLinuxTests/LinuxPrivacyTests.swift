@@ -1,0 +1,163 @@
+import Foundation
+import Glibc
+import Testing
+import VersaillesCore
+import VersaillesRuntime
+@testable import VersaillesLinux
+
+@Suite("What a picture of Linux may show")
+struct LinuxPrivacyTests {
+    private func window(_ id: Int, pid: Int = 40, kind: Int = 0, app: String? = "org.example.Notes.desktop", at x: Double = 0, width: Double = 300) throws -> ShellWindow {
+        let app = app.map { "\"\($0)\"" } ?? "null"
+        return try JSONDecoder().decode(ShellWindow.self, from: Data("""
+            {"id":\(id),"pid":\(pid),"title":"Notes","kind":\(kind),"app":\(app),"wmClass":\(app),"frame":[\(x),0,\(width),200],"focused":true,"x11":false,"shown":true}
+            """.utf8))
+    }
+
+    private func node(_ role: Int, _ extents: Rect?, parent: Int? = 0) -> AccessibleNode {
+        AccessibleNode(object: Accessible(program: ":1.5", path: "/a"), role: role, states: AccessibleStates(.showing), extents: extents, parent: parent)
+    }
+
+    // MARK: No password, or nobody could tell
+
+    @Test("A window read to its end tells its passwords; one that was not tells nothing")
+    func passwords() {
+        let root = node(23, Rect(x: 0, y: 0, width: 300, height: 200), parent: nil), field = Rect(x: 10, y: 20, width: 100, height: 30)
+        #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(29, field)])) == [])
+        #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(AccessibleKind.passwordText, field)]))?.count == 1)
+        #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(29, field)], unread: true)) == nil, "too long, or a part of it did not answer")
+        #expect(AccessibilityBus.passwords(in: .init(nodes: [root])) == nil, "a window with nothing inside")
+        #expect(AccessibilityBus.passwords(in: .init()) == nil)
+        #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(AccessibleKind.passwordText, nil)])) == nil, "there is one, nobody says where")
+    }
+
+    @Test("Only a window with the size the shell gives is taken for it, and all the ones that may be it")
+    func alike() throws {
+        let shell = try window(1)
+        func shown(_ title: String, _ width: Double, _ path: String) -> AccessibilityBus.Window {
+            .init(object: Accessible(program: ":1.5", path: path), title: title, states: AccessibleStates(.showing), extents: Rect(x: 0, y: 0, width: width, height: 200))
+        }
+        let same = shown("Notes", 300, "/1"), twin = shown("Notes", 300, "/2"), renamed = shown("Other", 300, "/3"), large = shown("Notes", 900, "/4")
+        #expect(AccessibilityBus.alike([large, renamed, same, twin], shell).map(\.object.path) == ["/1", "/2"])
+        #expect(AccessibilityBus.alike([large, renamed], shell).map(\.object.path) == ["/3"], "the title came later")
+        #expect(AccessibilityBus.alike([large], shell).isEmpty)
+    }
+
+    private typealias Secrets = LinuxAccessibilityReader.Secrets
+
+    @Test("What could not be checked is covered whole, and so is a window whose password moved while the picture was taken")
+    func paint() {
+        let frame = Rect(x: 0, y: 0, width: 300, height: 200), field = Rect(x: 10, y: 20, width: 100, height: 30), lower = Rect(x: 10, y: 60, width: 100, height: 30)
+        func secrets(_ fields: [Rect]?, _ frame: Rect = frame) -> Secrets { Secrets(shown: [frame], fields: fields) }
+        #expect(Secrets.paint(secrets([]), secrets([])) == [])
+        #expect(Secrets.paint(secrets([field]), secrets([field])) == [field])
+        #expect(Secrets.paint(secrets(nil), secrets(nil)).contains(frame))
+        #expect(Secrets.paint(secrets([]), secrets(nil)).contains(frame))
+        #expect(Secrets.paint(secrets(nil), secrets([])).contains(frame))
+        #expect(Secrets.paint(secrets([field]), secrets([lower])).contains(frame), "it was somewhere between the two")
+        #expect(Secrets.paint(nil, secrets([])) == [], "a window that opened has none")
+        #expect(Secrets.paint(nil, secrets([field])).contains(frame))
+        #expect(Secrets.paint(secrets([field]), nil).contains(frame), "one that closed had one")
+        let moved = Rect(x: 400, y: 0, width: 300, height: 200)
+        #expect(Secrets.paint(secrets(nil), secrets(nil, moved)).contains(Rect(x: 0, y: 0, width: 700, height: 200)), "wherever it was on the way")
+    }
+
+    // MARK: Which windows are looked into
+
+    private func plan(_ windows: ShellWindow...) -> LinuxAccessibilityReader.Look {
+        LinuxAccessibilityReader.look(at: windows, own: [99]) { AppRef(bundleID: $0.app.map(DesktopEntry.identifier), name: "", pid: $0.pid) }
+    }
+
+    @Test("Every kind of window that may take a password is looked into, not only the plain ones", arguments: [0, 2, 3, 4, 5, 7, 8, 11, 12, 15])
+    func kinds(kind: Int) throws { #expect(try plan(window(1, kind: kind)).parts.map(\.window.id) == [1]) }
+
+    @Test("The desktop, our own windows and what is wholly behind another are not")
+    func leftOut() throws {
+        #expect(try plan(window(1, kind: 1)).parts.isEmpty)
+        #expect(try plan(window(1, pid: 99)).parts.isEmpty)
+        #expect(try plan(window(1), window(2)).parts.map(\.window.id) == [1])
+        #expect(try plan(window(1), window(2, width: 500)).parts.map(\.window.id) == [1, 2])
+    }
+
+    @Test("What is behind a terminal, which may be see-through, or behind a tip counts as shown")
+    func seeThrough() throws {
+        #expect(try plan(window(1, app: "org.gnome.Ptyxis.desktop"), window(2)).parts.map(\.window.id) == [1, 2])
+        #expect(try plan(window(1, kind: 11), window(2)).parts.map(\.window.id) == [1, 2])
+        #expect(try plan(window(1, kind: 14), window(2)).parts.map(\.window.id) == [2], "what is being dragged is a picture")
+    }
+
+    @Test("A menu that its program does not tell apart is a part of its window, and is hidden unless that one was read and has none")
+    func menus() throws {
+        let menu = Rect(x: 0, y: 0, width: 300, height: 200), field = Rect(x: 400, y: 20, width: 50, height: 30)
+        func hidden(_ pid: Int, _ answers: [Rect]?...) throws -> [Rect]? {
+            LinuxAccessibilityReader.Hidden(try plan(window(1, kind: 9), window(2, pid: pid, width: 500)), answers: answers).windows[1]?.fields
+        }
+        #expect(try hidden(40, nil, []) == [])
+        #expect(try hidden(40, nil, [field]) == nil && hidden(40, nil, nil) == nil)
+        #expect(try hidden(41, nil, []) == nil, "of another program")
+        #expect(try hidden(40, [field], []) == [field])
+        #expect(LinuxAccessibilityReader.Hidden.paint(before: .init(try plan(window(1, kind: 9)), answers: [nil]), after: .init(plan(), answers: [])).contains(menu))
+    }
+
+    @Test("A password manager is covered whole")
+    func manager() throws {
+        let look = try plan(window(1, app: "org.gnome.seahorse.Application.desktop"))
+        #expect(look.rects == [Rect(x: 0, y: 0, width: 300, height: 200)] && look.parts.isEmpty)
+    }
+
+    // MARK: Whose window it is
+
+    @Test("A program in a box of Flatpak is the one that talks for it, and no other", arguments: [
+        ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.example.Notes-41.scope\n", "app-flatpak-org.example.Notes-41.scope"),
+        ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.example.Notes-41.scope\n", nil),
+        ("0::/\n", nil), ("0::/app-flatpak-x-1.scope/app-gnome-y-2.scope\n", nil), ("", nil),
+    ] as [(String, String?)])
+    func boxes(cgroup: String, scope: String?) { #expect(flatpakScope(in: cgroup) == scope) }
+
+    @Test("A program that keeps a terminal open is one, whatever its name")
+    func holdsATerminal() throws {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let file = open("/dev/ptmx", O_RDWR | O_NOCTTY)
+        try #require(file >= 0)
+        #expect(applicationReference(pid: own, desktopFile: nil, entries: DesktopEntries(folders: [])).name == "Terminal")
+        close(file)
+        #expect(applicationReference(pid: -1, desktopFile: "window:7", wmClass: "XTerm", entries: DesktopEntries(folders: [])).bundleID == "XTerm")
+        let element = AccessibleKind.of(role: AccessibleKind.terminal)
+        #expect(element.role == .textArea && element.subrole == ScreenElement.terminalSubrole)
+    }
+
+    // MARK: Numbers of other programs
+
+    @Test("A number that makes no sense is no number", arguments: [
+        (0, 0), (41, 41), (-1, -1), (2.9, 2), (2_147_483_647, 2_147_483_647),
+        (.nan, nil), (.infinity, nil), (-.infinity, nil), (1e300, nil), (2_147_483_648, nil), (-9e18, nil),
+    ] as [(Double, Int?)])
+    func numbers(told: Double, read: Int?) { #expect(BusValue.number(told).whole == read) }
+
+    @Test("States that make no sense are none, and a place that makes no sense is nowhere")
+    func nonsense() {
+        for wrong in [-1, .nan, .infinity, 1e300, 4_294_967_296] as [Double] {
+            #expect(AccessibleStates(.list([.number(wrong), .number(512)])) == AccessibleStates(.checkable), "\(wrong)")
+            #expect(AccessibilityBus.place(.list([.number(wrong), .number(0), .number(10), .number(wrong)])) == nil || wrong == -1)
+        }
+        #expect(AccessibilityBus.place(.list([.number(1), .number(2), .number(3), .number(4)])) == Rect(x: 1, y: 2, width: 3, height: 4))
+        #expect(AccessibilityBus.place(.list([.number(1), .number(2)])) == nil)
+    }
+
+    @Test("A place far out of the picture, or that is no place, is painted as far as the picture goes")
+    func paintsAnything() {
+        var picture = LinuxScreenSource.Pixels(bytes: [UInt8](repeating: 9, count: 4 * 4 * 4), width: 4, height: 4)
+        LinuxScreenSource.cover([Rect(x: .nan, y: 0, width: 1, height: 1)], in: &picture)
+        #expect(picture.bytes.prefix(16).allSatisfy { $0 != 9 } && picture.bytes.dropFirst(16).allSatisfy { $0 == 9 }, "the column nobody knows, the row is the first")
+        LinuxScreenSource.cover([Rect(x: .nan, y: .nan, width: 1, height: 1)], in: &picture)
+        #expect(picture.bytes.allSatisfy { $0 != 9 }, "where it is nobody knows")
+        LinuxScreenSource.cover([Rect(x: -1e300, y: -1e300, width: .infinity, height: 1e301), Rect(x: 1e300, y: 0, width: 5, height: 5)], in: &picture)
+    }
+
+    @Test("An address no program can have is an answer of failure, not a wait without end")
+    func addresses() async {
+        for (program, path) in [(":1.5", "not a path"), ("no name", "/a"), ("", "/a")] {
+            await #expect(throws: VersaillesError.self) { try await SessionBus.session.call(program, path, "org.example.Nothing", "Ask", timeout: .milliseconds(50)) }
+        }
+    }
+}

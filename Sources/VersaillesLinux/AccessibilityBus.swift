@@ -86,7 +86,7 @@ final class AccessibilityBus: Sendable {
     }
 
     func role(of object: Accessible) async -> Int? {
-        try? await ask(object, Interface.accessible, "GetRole")[0]?.number.map { Int($0) }
+        try? await ask(object, Interface.accessible, "GetRole")[0]?.whole
     }
 
     /// Nil when the object is not there any more.
@@ -106,16 +106,21 @@ final class AccessibilityBus: Sendable {
 
     func parent(of object: Accessible) async -> Accessible? { Accessible(await property(object, Interface.accessible, "Parent")) }
 
-    func children(of object: Accessible) async -> [Accessible] {
-        ((try? await ask(object, Interface.accessible, "GetChildren", timeout: .seconds(2)))?[0]?.list ?? []).compactMap(Accessible.init)
+    func children(of object: Accessible) async -> [Accessible] { await childrenTold(by: object) ?? [] }
+
+    /// Nil when it does not answer, which is not the same as having none.
+    private func childrenTold(by object: Accessible) async -> [Accessible]? {
+        (try? await ask(object, Interface.accessible, "GetChildren", timeout: .seconds(2)))?[0]?.list.compactMap(Accessible.init)
     }
 
     func name(of object: Accessible) async -> String { await property(object, Interface.accessible, "Name")?.text ?? "" }
 
     func extents(of object: Accessible) async -> Rect? {
         guard let answer = try? await ask(object, Interface.component, "GetExtents", [Self.ofWindow])[0] else { return nil }
-        return try? Rect(numbers: answer.list.compactMap(\.number))
+        return Self.place(answer)
     }
+
+    static func place(_ told: BusValue) -> Rect? { try? Rect(numbers: told.list.compactMap(\.whole).map(Double.init)) }
 
     func text(of object: Accessible, limit: Int32 = -1) async -> String? {
         let text = try? await ask(object, Interface.text, "GetText", [.int(0), .int(limit)])[0]?.text
@@ -125,9 +130,9 @@ final class AccessibilityBus: Sendable {
     }
 
     func actions(of object: Accessible) async -> [String] {
-        guard let count = await property(object, Interface.action, "NActions")?.number, count > 0 else { return [] }
+        guard let count = await property(object, Interface.action, "NActions")?.whole, count > 0 else { return [] }
         return await withTaskGroup(of: (Int, String).self) { group in
-            for index in 0..<min(Int(count), 24) {
+            for index in 0..<min(count, 24) {
                 group.addTask { (index, (try? await self.ask(object, Interface.action, "GetName", [.int(Int32(index))]))?[0]?.text ?? "") }
             }
             return await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
@@ -228,6 +233,8 @@ final class AccessibilityBus: Sendable {
         var truncated = false
         /// Something of a page is there but beyond what its window shows.
         var leftOutOffscreen = false
+        /// Something that shows was not looked into: there was more than the limits, or a part did not answer.
+        var unread = false
     }
 
     /// Reads a window level by level.
@@ -245,12 +252,14 @@ final class AccessibilityBus: Sendable {
         while !level.isEmpty, nodes[level[0]].depth < maxDepth {
             var next: [Int] = []
             let families = await together(level) { [nodes] in ($0, await self.contents(of: nodes[$0], in: area, withCells: !onlyPlaces)) }
-            let asked = families.flatMap { parent, children in children.map { (parent, $0) } }
+            tree.unread = tree.unread || families.contains { $0.1 == nil }
+            let asked = families.flatMap { parent, children in (children ?? []).map { (parent, $0) } }
             let depth = nodes[level[0]].depth + 1
             for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
                 let read = await together(part) { await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen) }
+                tree.unread = tree.unread || read.contains { $0 == nil }
                 for case var node? in read {
                     let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
                         : isEnlarged ? Self.scale(ofPage: node.extents, in: nodes[node.parent!].extents) : 1)
@@ -270,12 +279,15 @@ final class AccessibilityBus: Sendable {
             }
             level = next
         }
-        let filled = onlyPlaces ? nodes : await together(nodes) { await self.filled($0) }
-        return Tree(nodes: Self.inReadingOrder(filled), truncated: tree.truncated, leftOutOffscreen: tree.leftOutOffscreen)
+        // The last level was not asked what it holds.
+        tree.unread = tree.unread || tree.truncated || !level.isEmpty
+        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0) })
+        return tree
     }
 
-    private func contents(of node: AccessibleNode, in area: Rect?, withCells: Bool) async -> [Accessible] {
-        guard node.states.contains(.managesDescendants), node.role == 55 || node.role == 92 else { return await children(of: node.object) }
+    /// Nil when it does not answer.
+    private func contents(of node: AccessibleNode, in area: Rect?, withCells: Bool) async -> [Accessible]? {
+        guard node.states.contains(.managesDescendants), node.role == 55 || node.role == 92 else { return await childrenTold(by: node.object) }
         return withCells ? await cellsShown(in: node, area: area) : []
     }
 
@@ -325,10 +337,12 @@ final class AccessibilityBus: Sendable {
     }
 
     private func place(of cell: Accessible, in table: Accessible) async -> (row: Int32, column: Int32)? {
-        guard let index = try? await ask(cell, Interface.accessible, "GetIndexInParent")[0]?.number, index >= 0 else { return nil }
-        async let row = ask(table, Interface.table, "GetRowAtIndex", [.int(Int32(index))])[0]?.number
-        async let column = ask(table, Interface.table, "GetColumnAtIndex", [.int(Int32(index))])[0]?.number
-        guard let row = try? await row, let column = try? await column, row >= 0, column >= 0 else { return nil }
+        guard let index = try? await ask(cell, Interface.accessible, "GetIndexInParent")[0]?.whole, index >= 0 else { return nil }
+        async let row = ask(table, Interface.table, "GetRowAtIndex", [.int(Int32(index))])[0]?.whole
+        async let column = ask(table, Interface.table, "GetColumnAtIndex", [.int(Int32(index))])[0]?.whole
+        // More than any sheet has, with room for the steps `cellsShown` counts from there.
+        let most = 1 << 30
+        guard let row = try? await row, let column = try? await column, (0..<most).contains(row), (0..<most).contains(column) else { return nil }
         return (Int32(row), Int32(column))
     }
 
@@ -399,8 +413,7 @@ final class AccessibilityBus: Sendable {
         }
     }
 
-    /// The object of a window the shell tells of. One of another container (Flatpak) has another process on the bus: it is
-    /// then known by its title and size.
+    /// The object of a window the shell tells of.
     func window(for window: ShellWindow) async -> Window? {
         guard let found = await match(for: window) else { return nil }
         await wake(found.object)
@@ -421,21 +434,29 @@ final class AccessibilityBus: Sendable {
         await connection.leave(window)
     }
 
-    private func match(for window: ShellWindow) async -> Window? {
-        let all = await together(await programs()) { ($0, await self.process(of: $0)) }
-        let own = all.filter { $0.1 == window.pid }.map(\.0)
-        for programs in [own, own.isEmpty ? all.map(\.0) : []] where !programs.isEmpty {
-            let windows = await together(programs) { await self.windows(of: $0) }.flatMap { $0 }
-            let sameSize = { (candidate: Window) in window.place(sized: candidate.extents) != nil }
-            let titled = windows.filter { $0.title == window.title && !window.title.isEmpty }
-            // Two windows on the same page differ in which one is used.
-            let alike = titled.filter(sameSize)
-            if let found = alike.first(where: { $0.states.contains(.active) == window.focused }) ?? alike.first ?? titled.first { return found }
-            guard !own.isEmpty else { continue }
-            if let found = windows.filter({ $0.states.contains(.showing) }).first(where: sameSize)
-                ?? windows.first(where: { $0.states.contains(.active) }) ?? windows.first(where: { $0.states.contains(.showing) }) { return found }
+    /// The windows of the program that a window of the shell is of, and of no other: any program can call a window as it likes. One in a box
+    /// of Flatpak talks through a helper, another process of the same box.
+    private func siblings(of window: ShellWindow) async -> [Window] {
+        let box = flatpakScope(of: window.pid)
+        let own = await together(await programs()) { ($0, await self.process(of: $0)) }.filter { _, process in
+            process == window.pid || box != nil && process.flatMap(flatpakScope(of:)) == box
         }
-        return nil
+        return await together(own) { await self.windows(of: $0.0) }.flatMap { $0 }
+    }
+
+    private func match(for window: ShellWindow) async -> Window? {
+        let windows = await siblings(of: window), alike = Self.alike(windows, window)
+        // Two windows on the same page differ in which one is used.
+        return alike.first { $0.states.contains(.active) == window.focused } ?? alike.first
+            ?? windows.first { $0.title == window.title && !window.title.isEmpty }
+            ?? windows.first { $0.states.contains(.active) } ?? windows.first { $0.states.contains(.showing) }
+    }
+
+    /// The ones that may be `window`: with its size and its title, or the ones that show with its size.
+    static func alike(_ windows: [Window], _ window: ShellWindow) -> [Window] {
+        let sized = windows.filter { window.place(sized: $0.extents) != nil }
+        let titled = sized.filter { $0.title == window.title && !window.title.isEmpty }
+        return titled.isEmpty ? sized.filter { $0.states.contains(.showing) } : titled
     }
 
     /// The window that holds an object, the last before the program itself.
@@ -537,21 +558,42 @@ final class AccessibilityBus: Sendable {
         .unsigned(1), .int(0), .flag(true),
     ]
 
-    /// The password fields that show in a window.
-    func secrets(in window: Accessible, isEnlarged: Bool) async -> [Rect] {
+    /// The password fields that show in a window, on the screen. Nil when nobody can tell: its program shows nothing to assistive technologies,
+    /// did not answer, or has more in the window than is read.
+    func secrets(of window: ShellWindow, isEnlarged: Bool) async -> [Rect]? {
+        // Of two that may be the one, both.
+        var found: [Rect] = [], candidates = Self.alike(await siblings(of: window), window)
+        if candidates.isEmpty { return nil }
+        candidates = await together(candidates) { await self.wake($0.object); return $0 }
+        for (candidate, fields) in await together(candidates, { ($0, await self.secrets(in: $0.object, isEnlarged: isEnlarged)) }) {
+            guard let fields else { return nil }
+            found += fields.map(window.layout(root: candidate.extents).onScreen)
+        }
+        return found
+    }
+
+    private func secrets(in window: Accessible, isEnlarged: Bool) async -> [Rect]? {
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
         if ["Gecko", "Chromium"].contains(await toolkit(of: window)), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.passwordFields, timeout: .seconds(2)) {
             let objects = (answer[0]?.list ?? []).compactMap(Accessible.init)
-            return await together(objects) { object -> Rect? in
+            let places = await together(objects) { object -> (shows: Bool, place: Rect?) in
                 async let extents = self.extents(of: object)
-                guard await self.states(of: object)?.contains(.showing) == true else { return nil }
+                guard await self.states(of: object)?.contains(.showing) != false else { return (false, nil) }
                 let scale = isEnlarged ? await self.page(around: object)?.scale ?? 1 : 1
-                return await extents?.divided(by: scale)
-            }.compactMap { $0 }
+                return (true, await extents?.divided(by: scale))
+            }.filter(\.shows).map(\.place)
+            return places.contains(nil) ? nil : places.compactMap { $0 }
         }
         let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true)
-        return tree.nodes.indices.filter { tree.nodes[$0].isSecret }.compactMap { Self.cover($0, in: tree.nodes) }
+        return Self.passwords(in: tree)
+    }
+
+    /// Nil when some part of the window was not read, when a password is there and nobody says where, and for a window with nothing inside.
+    static func passwords(in tree: Tree) -> [Rect]? {
+        guard !tree.unread, tree.nodes.count > 1 else { return nil }
+        let places = tree.nodes.indices.filter { tree.nodes[$0].isSecret }.map { cover($0, in: tree.nodes) }
+        return places.contains(nil) ? nil : places.compactMap { $0 }
     }
 
     /// GTK 4 leaves the padding of the boxes around an element out of its sums, and tells it above and to the left of where
@@ -605,7 +647,7 @@ final class AccessibilityBus: Sendable {
     /// the cell it was, and what is typed next would be written over that one. The click of the mouse takes it along.
     func select(_ object: Accessible) async -> Outcome? {
         guard await role(of: object) != AccessibleKind.cell, let list = await parent(of: object),
-              let place = try? await ask(object, Interface.accessible, "GetIndexInParent")[0]?.number, place >= 0,
+              let place = try? await ask(object, Interface.accessible, "GetIndexInParent")[0]?.whole, place >= 0,
               let offered = try? await ask(list, Interface.accessible, "GetInterfaces")[0],
               offered.list.contains(.text(Interface.selection)) else { return nil }
         func choose() async -> Outcome { await act(list, Interface.selection, "SelectChild", [.int(Int32(place))]) }

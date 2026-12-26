@@ -370,28 +370,73 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
     }
 
     /// Looks into every window once, which is what makes a browser build its tree.
-    func wakePages() async throws { _ = await hiddenRects(in: try await shell.state()) }
+    func wakePages() async throws { _ = await hidden(in: try await shell.state()) }
 
-    /// What is painted over in every picture: the password fields that show, and the windows of password managers. What
-    /// another window covers is left alone.
-    func hiddenRects(in state: ShellState) async -> [Rect] {
-        var covers: [Rect] = [], hidden: [Rect] = [], toAsk: [ShellWindow] = []
-        for window in state.windows where window.shown && window.frame.size.width > 0 && window.frame.size.height > 0 {
-            let shown = covers.reduce([window.frame]) { left, cover in left.flatMap { uncovered($0, by: cover) } }
-            let app = window.appRef
-            if KnownApplications.isPasswordManager(app.bundleID, name: app.name) { hidden += shown; continue }
-            if !shown.isEmpty, window.isMain, !ownProcessIDs.contains(window.pid) { toAsk.append(window) }
-            covers.append(window.frame)
+    /// What of one window must not be in a picture.
+    struct Secrets: Equatable, Sendable {
+        /// The parts of the window that no other covers.
+        var shown: [Rect]
+        /// The password fields in it. Nil when nobody could tell.
+        var fields: [Rect]?
+
+        /// What to paint for it in a picture taken between two readings: the fields alone when both name the same places. Otherwise the window
+        /// whole: it could not be checked, or a field may have been anywhere between the two.
+        static func paint(_ was: Secrets?, _ now: Secrets?) -> [Rect] {
+            func places(_ secrets: Secrets?) -> Set<Rect>? { secrets.map { $0.fields.map(Set.init) } ?? [] }
+            if let before = places(was), before == places(now) { return now?.fields ?? [] }
+            let parts = (was?.shown ?? []) + (now?.shown ?? []), fields = (was?.fields ?? []) + (now?.fields ?? [])
+            guard let was, let now, was.shown != now.shown else { return parts + fields }
+            let left = parts.map(\.minX).min() ?? 0, top = parts.map(\.minY).min() ?? 0
+            return parts + fields + [Rect(x: left, y: top, width: (parts.map(\.maxX).max() ?? 0) - left, height: (parts.map(\.maxY).max() ?? 0) - top)]
         }
-        return await withTaskGroup(of: [Rect].self) { group in
-            for window in toAsk {
-                group.addTask { [bus] in
-                    guard let root = await bus.window(for: window) else { return [] }
-                    return await bus.secrets(in: root.object, isEnlarged: state.isEnlarged).map(window.layout(root: root.extents).onScreen)
-                }
+    }
+
+    /// What is painted over in every picture: the windows of password managers, the password fields that show, and whole the windows that could
+    /// not be checked for them.
+    struct Hidden: Sendable {
+        var rects: [Rect] = []
+        var windows: [UInt64: Secrets] = [:]
+
+        /// - Parameter answers: the password fields of each part of `look`, in the same order.
+        init(_ look: Look, answers: [[Rect]?]) {
+            rects = look.rects
+            // GTK tells what is in a menu with the window it opened from, in places that are not the menu's own.
+            let clear = Dictionary(grouping: zip(look.parts, answers).filter { !$0.0.window.isMenu }, by: \.0.window.pid)
+                .filter { $0.value.allSatisfy { $0.1 == [] } }
+            for (part, fields) in zip(look.parts, answers) {
+                let isClearWithItsWindow = fields == nil && part.window.isMenu && clear[part.window.pid] != nil
+                windows[part.window.id] = Secrets(shown: part.shown, fields: isClearWithItsWindow ? [] : fields)
             }
-            return await group.reduce(into: hidden) { $0 += $1 }
         }
+
+        static func paint(before: Hidden, after: Hidden) -> [Rect] {
+            before.rects + after.rects + Set(before.windows.keys).union(after.windows.keys).flatMap { Secrets.paint(before.windows[$0], after.windows[$0]) }
+        }
+    }
+
+    /// What is hidden because of whose window it is, and the windows whose password fields are still to be asked for, each with what of it shows.
+    struct Look: Sendable {
+        struct Part: Sendable { var window: ShellWindow, shown: [Rect] }
+        var rects: [Rect] = [], parts: [Part] = []
+    }
+
+    /// What another window covers is left alone, unless that one may be see-through.
+    static func look(at windows: [ShellWindow], own: Set<Int32>, app: (ShellWindow) -> AppRef = \.appRef) -> Look {
+        var look = Look(), covers: [Rect] = []
+        // The desktop has nothing to type in.
+        for window in windows where window.shown && window.kind != 1 && window.frame.size.width > 0 && window.frame.size.height > 0 {
+            let shown = covers.reduce([window.frame]) { left, cover in left.flatMap { uncovered($0, by: cover) } }, app = app(window)
+            if KnownApplications.isPasswordManager(app.bundleID, name: app.name) { look.rects += shown; continue }
+            if !shown.isEmpty, !own.contains(window.pid), !window.isBeingDragged { look.parts.append(.init(window: window, shown: shown)) }
+            // The shell does not say which let what is behind them be seen; terminals are the programs with a setting for it.
+            if window.isMain || window.isMenu || window.kind == 7, !KnownApplications.isTerminal(app: app) { covers.append(window.frame) }
+        }
+        return look
+    }
+
+    func hidden(in state: ShellState) async -> Hidden {
+        let look = Self.look(at: state.windows, own: ownProcessIDs)
+        return Hidden(look, answers: await bus.together(look.parts) { [bus] in await bus.secrets(of: $0.window, isEnlarged: state.isEnlarged) })
     }
 
     // MARK: Changes

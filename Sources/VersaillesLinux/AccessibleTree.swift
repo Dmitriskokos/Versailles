@@ -67,7 +67,7 @@ struct AccessibleStates: Sendable, Equatable {
     private var bits: UInt64 = 0
 
     init(_ value: BusValue?) {
-        for (index, word) in (value?.list ?? []).prefix(2).enumerated() { bits |= UInt64(word.number ?? 0) << (32 * index) }
+        for (index, word) in (value?.list ?? []).prefix(2).enumerated() { bits |= UInt64(word.number.flatMap { UInt32(exactly: $0) } ?? 0) << (32 * index) }
     }
 
     init(_ states: AccessibleState...) { for state in states { bits |= 1 << state.rawValue } }
@@ -105,7 +105,7 @@ struct AccessibleKind: Equatable, Sendable {
         case 16, 2, 9, 19, 22: return isRoot ? AccessibleKind("AXWindow", .window, "AXDialog") : AccessibleKind("AXGroup", .group, "AXApplicationDialog")
         case webDocument: return AccessibleKind("AXWebArea", .other)
         case passwordText: return AccessibleKind("AXTextField", .textField, "AXSecureTextField")
-        case terminal: return AccessibleKind("AXTextArea", .textArea)
+        case terminal: return AccessibleKind("AXTextArea", .textArea, ScreenElement.terminalSubrole)
         case 61, 76, 77, 79, 82, 94, 96:
             if isEditable { return states.contains(.multiLine) || role == document ? AccessibleKind("AXTextArea", .textArea) : AccessibleKind("AXTextField", .textField) }
             return role == 79 ? AccessibleKind("AXTextField", .textField) : role == 61 ? AccessibleKind("AXStaticText", .staticText)

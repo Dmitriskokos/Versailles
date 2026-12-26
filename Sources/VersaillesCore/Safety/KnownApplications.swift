@@ -24,7 +24,7 @@ public enum KnownApplications {
         "org.codeberg.dnkl.foot", "foot", "footclient", "foot-server", "xterm", "uxterm", "debian-xterm", "debian-uxterm",
         "terminator", "guake", "xfce4-terminal", "xfce4-terminal-emulator", "lxterminal", "qterminal", "rxvt", "urxvt",
         "tabby", "rio", "cool-retro-term", "gnome-terminal", "gnome-terminal-server", "ptyxis", "kgx", "konsole", "tilix",
-        "io.elementary.terminal", "deepin-terminal", "mate-terminal",
+        "io.elementary.terminal", "deepin-terminal", "mate-terminal", "st", "stterm", "wezterm-gui", "terminology",
     ]
 
     /// The same on Windows, by the name of the executable ("powershell", "windowsterminal"), which is also how the application is called there.
@@ -59,23 +59,30 @@ public enum KnownApplications {
         "shutdown", "logoff", "tsdiscon", "slidetoshutdown",
     ]
 
-    public static func isTerminal(_ bundleIdentifier: String?) -> Bool {
-        guard let id = bundleIdentifier?.lowercased() else { return false }
-        return terminalBundleIdentifiers.contains(id) || isExecutable(id, in: terminalExecutableNames)
+    public static func isTerminal(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
+        return terminalBundleIdentifiers.contains(id) || isExecutable(id, in: terminalExecutableNames, on: system)
+            || system == .linux && terminalNamesEverywhere.contains(id)
+    }
+
+    /// `identifier` as the lists have it. On Linux a program without a desktop file goes by the path of its file, `/usr/bin/xterm`: its last part.
+    private static func named(_ identifier: String, on system: HostSystem) -> String {
+        let id = identifier.lowercased()
+        return system == .linux && id.hasPrefix("/") ? id.split(separator: "/").last.map(String.init) ?? id : id
     }
 
     /// The same, also by the displayed name, for an app whose identifier could not be read.
     public static func isTerminal(app: AppRef?, on system: HostSystem = .current) -> Bool {
         guard let app else { return false }
-        return isTerminal(app.bundleID) || terminals(on: system).contains(app.name.lowercased())
+        return isTerminal(app.bundleID, on: system) || terminals(on: system).contains(app.name.lowercased())
     }
 
     /// A terminal or an app that runs scripts or automations.
-    public static func runsCommands(_ bundleIdentifier: String?) -> Bool {
+    public static func runsCommands(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
-        return isTerminal(id)
+        return isTerminal(id, on: system)
             || scriptRunnerBundleIdentifiers.contains(id)
-            || isExecutable(id, in: scriptRunnerExecutableNames)
+            || isExecutable(id, in: scriptRunnerExecutableNames, on: system)
     }
 
     /// Whether `identifier`, in lowercase, is of one of these executables. On Windows what reaches the gate is a resolved path
@@ -162,9 +169,28 @@ public enum KnownApplications {
         "bdeunlock",
     ]
 
-    /// The same on Linux, by the names of their desktop files.
+    /// The same on Linux, by the names of their desktop files or of their programs: the windows through which an application is let out of its box
+    /// (`xdg-desktop-portal-gnome`), what Ubuntu asks before a snap goes on, and the ones that want the password of a key, of a server or of the
+    /// administrator. What GNOME asks by itself never gets this far: nothing is done meanwhile.
+    package static func isSecurityDialogOfLinux(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard system == .linux, let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
+        return securityDialogNamesOfLinux.contains(id) || securityDialogPrefixesOfLinux.contains(where: id.hasPrefix)
+    }
+
+    private static let securityDialogPrefixesOfLinux = [
+        "xdg-desktop-portal-", "org.freedesktop.impl.portal.", "prompting-client_", "desktop-security-center_", "pinentry-", "org.gnupg.pinentry-",
+    ]
+    private static let securityDialogNamesOfLinux: Set<String> = [
+        "prompting_client_ui", "security_center",
+        "ssh-askpass", "x11-ssh-askpass", "sshaskpass", "gnome-ssh-askpass", "ksshaskpass", "org.kde.ksshaskpass", "lxqt-openssh-askpass",
+        "gcr-prompter", "gcr-ssh-askpass", "gcr4-ssh-askpass",
+        "lxpolkit", "xfce-polkit", "lxqt-policykit-agent", "polkit-mate-authentication-agent-1", "polkit-gnome-authentication-agent-1",
+        "polkit-kde-authentication-agent-1", "org.kde.polkit-kde-authentication-agent-1",
+    ]
+
+    /// The tools that change the system on Linux, by the names of their desktop files.
     public static let systemToolDesktopNames: Set<String> = [
-        "org.gnome.settings", "gnome-control-center", "org.gnome.diskutility", "gparted", "org.gnome.tweaks",
+        "org.gnome.settings", "gnome-control-center", "org.gnome.diskutility", "gparted", "gpartedbin", "org.gnome.tweaks",
         "ca.desrt.dconf-editor", "software-properties-gtk", "software-properties-drivers", "software-properties-livepatch",
         "org.gnome.extensions", "com.mattjakeman.extensionmanager", "org.gnome.firmware", "nm-connection-editor",
         "nvidia-settings", "gufw", "timeshift-gtk", "org.kde.partitionmanager", "firmware-updater_firmware-updater",
@@ -172,9 +198,9 @@ public enum KnownApplications {
     ]
 
     /// A tool that changes machine-wide settings, by an identifier in any of the systems.
-    public static func isSystemTool(_ identifier: String?) -> Bool {
-        guard let id = identifier?.lowercased() else { return false }
-        return systemToolDesktopNames.contains(id) || isExecutable(id, in: systemToolExecutableNames)
+    public static func isSystemTool(_ identifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = identifier.map({ named($0, on: system) }) else { return false }
+        return systemToolDesktopNames.contains(id) || isExecutable(id, in: systemToolExecutableNames, on: system)
     }
 
     /// Where Linux installs programs from, by the names of their desktop files.
@@ -182,6 +208,9 @@ public enum KnownApplications {
         "snap-store_snap-store", "snap-store_ubuntu-software", "org.gnome.software", "org.kde.discover", "gdebi", "gdebi-gtk",
         "synaptic", "com.github.donadigo.eddy", "update-manager", "io.elementary.appcenter",
     ]
+
+    /// One of them, also by the path of its program.
+    static func isInstaller(_ identifier: String, on system: HostSystem = .current) -> Bool { installerDesktopNames.contains(named(identifier, on: system)) }
 
     // MARK: Password managers
 
@@ -239,6 +268,18 @@ public enum KnownApplications {
         "one.ablaze.floorp", "io.github.ungoogled_software.ungoogled_chromium", "midori", "thorium",
     ]
 
+    /// A browser of Linux without a desktop file of its own: one taken out of its archive, by the name of its program, or a site that one installed as
+    /// an application, `chrome-<32 letters>-Default` or `chrome-mail.example.com__-Default`.
+    private static func isLooseBrowser(_ identifier: String) -> Bool {
+        if identifier.hasPrefix("/") {
+            let name = named(identifier, on: .linux)
+            return browserExecutableNames.contains(name) || browserDesktopNames.contains(name) || name == "firefox-bin"
+        }
+        let parts = identifier.split(separator: "-", maxSplits: 1)
+        guard parts.count == 2, ["chrome", "chromium", "msedge", "brave", "vivaldi", "opera"].contains(parts[0]) else { return false }
+        return parts[1].hasSuffix("-default") || parts[1].contains("-profile_") || parts[1].contains("-profile ")
+    }
+
     /// The file managers of Linux, by the names of their desktop files.
     public static let fileManagerDesktopNames: Set<String> = [
         "org.gnome.nautilus", "org.kde.dolphin", "nemo", "thunar", "pcmanfm", "pcmanfm-qt", "io.elementary.files", "caja",
@@ -294,10 +335,11 @@ public enum KnownApplications {
     /// A browser by bundle identifier: a known family, or the generic rule that a component of the identifier
     /// is or ends with "browser" (`com.ardia.browser`, `app.zen-browser.zen`, a new one tomorrow). An app
     /// wrongly taken as a browser only makes the gate stricter (its fields count as connected).
-    public static func isBrowser(_ bundleIdentifier: String?) -> Bool {
+    public static func isBrowser(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased(), !id.isEmpty else { return false }
         if browserBundlePrefixes.contains(where: { id.hasPrefix($0) }) || browserDesktopNames.contains(id) { return true }
         if id.hasSuffix(".exe"), isExecutable(id, in: browserExecutableNames) { return true }
+        if system == .linux, isLooseBrowser(id) { return true }
         return id.split(separator: ".").contains { $0.hasSuffix("browser") }
     }
 }
