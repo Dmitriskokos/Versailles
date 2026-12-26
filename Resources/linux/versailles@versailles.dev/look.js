@@ -34,6 +34,8 @@ export function palette({theme, isDesktopDark, hasContrast}) {
         failed: ink(pick(0xb51532, 0xff9caf, 0x9e0f29)),
         paused: ink(isLight ? 0x33486e : 0xb9cbff),
         shield: ink(isLight ? 0x114ea8 : ACTION),
+        accent: ink(isLight ? 0x1152b5 : ACTION),
+        meterAccent: ink(isLight ? 0x1254bf : ACTION),
         meter: (isLight ? [0x0e47b0, 0x176ae0, 0x2382eb] : [0xffffff, REFLECTION, 0x7096ff]).map(rgb => ink(rgb)),
         ring: isLight ? [ink(0x0f4ec4), ink(0x2478f0), null, ink(0x5d62e6), ink(0x3540b8), null, ink(0x0f4ec4)]
             : [ink(ACTION), ink(0x228bff), null, ink(0xb7b6ff), ink(0x6760ff), null, ink(ACTION)],
