@@ -38,6 +38,38 @@ public struct RequestAtAPause: Sendable {
         }
     }
 
+    /// What denies, corrects or takes back.
+    private static let holding = WithheldRequestData.negations.union(LiveSpeechCoordinator.correctionWords)
+        .union(RequestRefusal.holding).union(["sem", "without"])
+    private static let holdingPairs = [["quer", "dizer"], ["ou", "melhor"], ["na", "verdade"], ["i", "mean"], ["or", "rather"]]
+
+    /// The next order of `sentence`, still being said, that is over and may run now: the person went on to another one. The same
+    /// orders as at a pause, and none once anything is denied or taken back. `done`: those that ran already, as they were told.
+    public func mayRunAlready(in sentence: String, after done: [String]) -> String? {
+        // "Entra no site" denies nothing.
+        let words = LiveSpeechTokens(sentence).words.filter { $0 != "no" || locale.hasPrefix("en") }
+        guard Self.holding.isDisjoint(with: words), !zip(words, words.dropFirst()).contains(where: { Self.holdingPairs.contains([$0, $1]) })
+        else { return nil }
+        var live = coordinator()
+        let requests = live.atRest(transcript(sentence))
+        // Nothing after the last one: the pause tells.
+        guard !live.hasReadEverything else { return nil }
+        var ready: [String] = []
+        for request in requests {
+            // Read alone, as ``rest(of:in:)`` will: one that is not whole there would be asked again.
+            guard case let .immediate(order) = request.kind, mayRun(order.text) else { break }
+            ready.append(order.text)
+        }
+        guard ready.count > done.count, ready.starts(with: done) else { return nil }
+        return ready[done.count]
+    }
+
+    /// Whether `order`, one that ran, asked for an app.
+    public func opensAnApp(_ order: String) -> Bool {
+        var live = coordinator()
+        return live.atThePause(transcript(order)).first?.clause == .open
+    }
+
     /// What is left of `sentence`, read again from its first word, once `done` ran at a pause of it. `opened`: the app it asked for
     /// did come to the front.
     public func rest(of done: String, in sentence: String, opened: Bool = true) -> Rest {
