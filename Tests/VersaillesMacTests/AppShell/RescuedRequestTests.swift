@@ -13,7 +13,10 @@ struct RescuedRequestTests {
             InstalledApp(displayName: "Terminal", bundleID: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app"),
         ]), defaultBrowser: { nil }, isRunning: { _ in true })), locale: "pt-BR")
 
-    @Test("done at once, a stop or an answer: nobody is waited for", arguments: ["Nova aba.", "Rola para baixo.", "Pare.", "Sim.", "Confirmar.", "New tab.", "Vai pro meio.", "Go to the middle."])
+    @Test("done at once, a stop or an answer: nobody is waited for", arguments: [
+        "Nova aba.", "Rola para baixo.", "Pare.", "Sim.", "Confirmar.", "New tab.", "Vai pro meio.", "Go to the middle.",
+        "Abre o Safari e procura passagens para Lisboa.",
+    ])
     func standsAlone(text: String) { #expect(SecondHearing.standsAlone(text, grammar: grammar)) }
 
     @Test(arguments: ["Now będzie.", "Besser sagen.", "Me explica esse gráfico.", ""])
@@ -56,7 +59,7 @@ struct RescuedRequestTests {
     }
 
     @Test("a piece of what was said", arguments: [
-        ("Abre o Safari e procura passagens para Lisboa.", "Abre o Safari."), ("Open Safari and look for flights to Lisbon.", "Open Safari."),
+        ("Abre o Safari e me explica esse gráfico.", "Abre o Safari."), ("Open Safari and look for flights to Lisbon.", "Open Safari."),
         ("Ontem foi dia de cinema.", "Nova aba."),
     ])
     func aPiece(first: String, second: String) {
