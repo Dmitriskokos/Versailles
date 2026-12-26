@@ -189,3 +189,47 @@
 .versailles.contrast switch slider { background: var(--ink); }
 .versailles.contrast switch:checked slider { background: var(--paper); }
 .versailles.contrast entry, .versailles.contrast passwordentry, .versailles.contrast searchentry { outline: 1px solid var(--ink); }
+
+/* ShellView, SetupGlass */
+.welcome { background: linear-gradient(to bottom right, #f6fcff, #e7f1f4); border-radius: 43px; }
+.night .welcome { background: linear-gradient(to bottom right, #243238, #111c22); }
+.contrast .welcome { background: var(--paper); }
+.welcome-header { padding: 14px 24px; }
+.brand { font-size: 1.159rem; font-weight: 600; letter-spacing: -.6px; }
+.dot { min-height: 7px; min-width: 7px; background: alpha(currentColor, .14); border-radius: var(--capsule); }
+.dot.reached { background: var(--accent); }
+.dot.current { min-width: 29px; }
+.story .hero, .story .short-title, .story .step-title { font-weight: 700; letter-spacing: -1.5px; }
+.story .hero { font-size: 3.409rem; letter-spacing: -2px; }
+.story .short-title { font-size: 2.523rem; }
+.story .step-title { font-size: 3rem; }
+.story .intro, .story .body-copy { color: var(--secondary); letter-spacing: -.2px; line-height: 1.38; font-size: 1.091rem; }
+.story .intro { font-size: 1.159rem; }
+.footer { padding: 8px 42px 28px; }
+.versailles .footer .next {
+    background: linear-gradient(to bottom right, #585756, #292a2d, #101114);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%);
+    min-width: 96px;
+    min-height: 48px;
+    font-size: 1.023rem;
+    font-weight: 600;
+    padding: 0 24px;
+}
+.footer .symbol { min-width: 22px; min-height: 22px; opacity: 1; }
+.compact .footer { padding: 8px 16px 16px; }
+.compact .welcome-header { padding: 4px; }
+.compact .story .hero, .compact .story .step-title, .compact .story .short-title { font-size: 2.2rem; }
+.request {
+    padding: 9px 19px;
+    color: white;
+    font-size: 1.023rem;
+    font-weight: 500;
+    background: linear-gradient(#303640, #111720);
+    border-radius: var(--capsule);
+    box-shadow: 0 7px 16px rgb(0 0 0 / 20%);
+}
+@keyframes complete {
+    from { transform: rotate(-54deg) scale(.35); }
+    to { transform: rotate(0deg) scale(1); }
+}
+.motion .complete { animation: complete 590ms cubic-bezier(.2,.95,.3,1.18); }

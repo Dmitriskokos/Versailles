@@ -7,6 +7,7 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
+import {scene} from './settings-scenes.js';
 
 const SHELL = {width: 864, height: 554, wide: 805, side: 24, inset: 8, groupGap: 18, rowGap: 8, pageTurn: 450};
 // Let the controls move to another line before the words become a column of letters.
@@ -14,12 +15,12 @@ function wrapping() {
     return new Adw.WrapBox({child_spacing: SHELL.rowGap, line_spacing: SHELL.rowGap, wrap_policy: Adw.WrapPolicy.NATURAL});
 }
 
+const APP_ICON = 'dev.versailles.Versailles';
 const TONES = {ok: 'success', bad: 'error', plain: 'dim-label'};
 /** What a button without words draws: `SettingsLine.Icon` has the characters of the icon font of Windows. */
 const DRAWINGS = {
     '\uE74A': 'go-up-symbolic', '\uE74B': 'go-down-symbolic', '\uE70F': 'document-edit-symbolic', '\uE74D': 'user-trash-symbolic', '\uE710': 'list-add-symbolic',
 };
-const SCENES = {calendar: 'x-office-calendar-symbolic', calculator: 'accessories-calculator-symbolic', completion: 'object-select-symbolic'};
 /** These take the whole width, under the words of their row. */
 const WIDE = new Set(['paragraph', 'preview', 'search', 'scene']);
 const pt = (GLib.get_language_names()[0] ?? '').startsWith('pt');
@@ -39,8 +40,8 @@ function read(description) {
         switch (kind) {
         case 'window': [window.title, window.at = ''] = fields; break;
         case 'setup': {
-            const [step, of, label, , title, body, detail] = fields;
-            window.setup = {step: Number(step), of: Number(of), label, title, body, detail};
+            const [step, of, label, width, title, body, detail] = fields;
+            window.setup = {step: Number(step), of: Number(of), label, width: Number(width), title, body, detail};
             window.pages.push(page = {id: `setup${step}`, title: window.title, detail: '', groups: [], story: window.setup});
             group = row = null;
             break;
@@ -239,15 +240,7 @@ const CONTROLS = {
         return all;
     },
 
-    scene([kind, label, extra]) {
-        const all = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 16, halign: Gtk.Align.CENTER, margin_top: 24, margin_bottom: 24});
-        const drawing = new Gtk.Image({icon_name: SCENES[kind], pixel_size: 96, css_classes: ['accent']});
-        if (label) drawing.update_property([Gtk.AccessibleProperty.LABEL], [label]);
-        all.append(drawing);
-        // The calendar says the day it moved to, and the request that moved it.
-        if (kind === 'calendar') all.append(pill('dark', inLines(extra).split('\n').at(-1)));
-        return all;
-    },
+    scene(fields) { return scene(fields, APP_ICON); },
 
     keys(names) {
         const control = new Gtk.Box({spacing: 4, valign: Gtk.Align.CENTER});
@@ -313,14 +306,19 @@ export class Settings {
         this.main = new Adw.ToolbarView({content: this.stack});
         this.main.add_top_bar(new Adw.HeaderBar());
         this.main.add_top_bar(this.strip);
-        this.steps = new Gtk.Stack({transition_duration: 180});
-        this.footer = new Gtk.CenterBox({margin_top: 12, margin_bottom: 12, margin_start: 16, margin_end: 16});
-        this.setup = new Adw.ToolbarView({content: this.steps, bottom_bar_style: Adw.ToolbarStyle.RAISED});
-        this.setup.add_top_bar(new Adw.HeaderBar());
+        this.steps = new Gtk.Stack({transition_duration: SHELL.pageTurn, hhomogeneous: false, vhomogeneous: false});
+        this.footer = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 9, css_classes: ['footer']});
+        this.setup = new Adw.ToolbarView({content: this.steps, css_classes: ['welcome']});
+        const header = new Adw.HeaderBar({title_widget: new Gtk.Box(), css_classes: ['welcome-header']});
+        header.pack_start(new Gtk.Image({icon_name: APP_ICON, pixel_size: 32}));
+        header.pack_start(new Gtk.Label({label: 'Versailles', css_classes: ['brand']}));
+        this.progress = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.GROUP});
+        header.pack_end(this.progress);
+        this.setup.add_top_bar(header);
         this.setup.add_bottom_bar(this.footer);
         this.window = new Adw.ApplicationWindow({
             application: app, default_width: SHELL.width, default_height: SHELL.height, content: this.main,
-            icon_name: 'dev.versailles.Versailles',
+            icon_name: APP_ICON,
         });
         this.window.add_css_class('versailles');
         const theme = Adw.StyleManager.get_default(), system = Gtk.Settings.get_default();
@@ -355,6 +353,17 @@ export class Settings {
         this.drawn = new Map();
         this.controls = new Map();
         this.buttons = new Map();
+        const narrow = new Adw.Breakpoint({condition: Adw.BreakpointCondition.parse(`max-width: ${SHELL.wide - 1}sp`)});
+        const resize = compact => {
+            this.compact = compact;
+            if (compact) this.setup.add_css_class('compact');
+            else this.setup.remove_css_class('compact');
+            for (const page of this.drawn.values()) page.layout?.(compact);
+        };
+        narrow.connect('apply', () => resize(true));
+        narrow.connect('unapply', () => resize(false));
+        this.window.set_size_request(320, 300);
+        this.window.add_breakpoint(narrow);
     }
 
     choose(id) {
@@ -400,9 +409,20 @@ export class Settings {
     showStep({setup, pages: [page], footer, at}) {
         const isNew = this.window.content !== this.setup;
         if (isNew) this.window.content = this.setup;
+        if (this.progressLabel !== setup.label) {
+            this.progressLabel = setup.label;
+            this.progress.update_property([Gtk.AccessibleProperty.LABEL], [setup.label]);
+            while (this.progress.get_first_child()) this.progress.remove(this.progress.get_first_child());
+            for (let i = 1; i <= setup.of; i++) {
+                const dot = new Gtk.Box({css_classes: ['dot']});
+                if (i <= setup.step) dot.add_css_class('reached');
+                if (i === setup.step) dot.add_css_class('current');
+                this.progress.append(dot);
+            }
+        }
         this.draw(page, this.steps);
         const before = this.steps.visible_child_name;
-        this.steps.set_visible_child_full(page.id, isNew || before === page.id ? Gtk.StackTransitionType.NONE : Gtk.StackTransitionType.CROSSFADE);
+        this.steps.set_visible_child_full(page.id, isNew || before === page.id ? Gtk.StackTransitionType.NONE : Gtk.StackTransitionType.ROTATE_LEFT_RIGHT);
         const text = JSON.stringify(footer);
         if (text !== this.footerText) {
             this.footerText = text;
@@ -412,24 +432,36 @@ export class Settings {
     }
 
     drawFooter(lines) {
-        const [start, center, end] = [0, 0, 0].map(() => new Gtk.Box({spacing: 8, valign: Gtk.Align.CENTER}));
         const held = this.held;
+        while (this.footer.get_first_child()) this.footer.remove(this.footer.get_first_child());
+        const bar = wrapping(), start = new Gtk.Box({spacing: 5, hexpand: true, valign: Gtk.Align.CENTER});
+        bar.child_spacing = 14;
+        bar.append(start);
         for (const {kind, fields} of lines) {
             if (kind === 'footer_button') {
                 const [id, title, look, off, side] = fields;
-                (side === 'left' ? start : end).append(this.control({kind: 'button', fields: [id, title, look, off]}));
+                const button = this.control({kind: 'button', fields: [id, title, look, off]});
+                if (look === 'main' && id !== 'welcome.close') {
+                    const label = new Gtk.Box({spacing: 13, halign: Gtk.Align.CENTER});
+                    label.append(new Gtk.Label({label: title, wrap: title.length > 20}));
+                    label.append(new Gtk.Image({icon_name: 'go-next-symbolic', valign: Gtk.Align.CENTER, css_classes: ['symbol']}));
+                    button.child = label;
+                    button.add_css_class('next');
+                    button.update_property([Gtk.AccessibleProperty.LABEL], [title]);
+                }
+                (side === 'left' ? start : bar).append(button);
             } else if (kind === 'footer_status') {
-                center.append(this.control({kind: 'status', fields}));
+                const status = this.control({kind: 'status', fields});
+                status.set({wrap: true, xalign: 0, max_width_chars: -1});
+                this.footer.append(status);
             } else {
                 const [text, ...keys] = fields;
                 start.append(CONTROLS.keys(keys));
-                start.append(new Gtk.Label({label: text, css_classes: ['dim-label']}));
+                start.append(new Gtk.Label({label: text, wrap: true, css_classes: ['dim-label']}));
             }
         }
-        // Its text may be long: never against a button.
-        center.set({margin_start: 16, margin_end: 16});
-        this.footer.set({start_widget: start, center_widget: center, end_widget: end});
-        if (held && this.controls.get(held.name)?.get_ancestor(Gtk.CenterBox)) this.controls.get(held.name).grab_focus();
+        this.footer.append(bar);
+        if (held && this.controls.get(held.name)?.is_ancestor(this.footer)) this.controls.get(held.name).grab_focus();
     }
 
     /** What the person just did put this control here, or is about it. */
@@ -461,16 +493,35 @@ export class Settings {
             return;
         }
         const place = last?.widget.vadjustment.value ?? 0, held = this.held;
-        const inside = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.groupGap, margin_top: SHELL.inset, margin_bottom: SHELL.side, margin_start: SHELL.side, margin_end: SHELL.side});
-        if (page.story) inside.append(this.story(page.story));
-        if (page.detail) inside.append(new Gtk.Label({label: page.detail, wrap: true, xalign: 0, css_classes: ['dim-label']}));
-        for (const group of page.groups) inside.append(this.group(group));
+        const inside = new Gtk.Box({spacing: SHELL.groupGap, orientation: Gtk.Orientation.VERTICAL,
+            margin_top: SHELL.inset, margin_bottom: SHELL.inset, margin_start: SHELL.side, margin_end: SHELL.side});
+        const cards = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.groupGap, hexpand: true});
+        let layout;
+        if (page.story) {
+            const story = this.story(page.story);
+            // A long list of providers must not push its heading below the first screen.
+            const column = new Gtk.Box({valign: Gtk.Align.START});
+            column.append(story);
+            inside.append(column);
+            cards.valign = Gtk.Align.CENTER;
+            layout = compact => {
+                inside.set({orientation: compact ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL,
+                    spacing: compact ? 20 : 28, margin_start: compact ? SHELL.side : 48, margin_end: compact ? SHELL.side : 48,
+                    height_request: compact ? -1 : 368});
+                column.height_request = compact ? -1 : 368;
+                story.set({width_request: compact ? -1 : page.story.width, hexpand: !!compact});
+            };
+            layout(this.compact);
+        }
+        if (page.detail) cards.append(new Gtk.Label({label: page.detail, wrap: true, xalign: 0, css_classes: ['dim-label']}));
+        for (const group of page.groups) cards.append(this.group(group));
+        inside.append(cards);
         const widget = new Gtk.ScrolledWindow({child: inside, hscrollbar_policy: Gtk.PolicyType.NEVER});
         const visible = stack.visible_child_name;
         if (last) stack.remove(last.widget);
         stack.add_named(widget, page.id);
         if (visible && stack.get_child_by_name(visible)) stack.visible_child_name = visible;
-        this.drawn.set(page.id, {text, widget});
+        this.drawn.set(page.id, {text, widget, layout});
         const again = held && visible === page.id && this.controls.get(held.name);
         if (again) {
             (again.versaillesKeyboard ?? again).grab_focus();
@@ -487,13 +538,15 @@ export class Settings {
         return control && this.known(control, kind === 'level' ? kind : fields[0]);
     }
 
-    story({step, of, label, title, body, detail}) {
-        const story = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
-        story.append(new Gtk.Label({label, xalign: 0, css_classes: ['caption-heading', 'dim-label']}));
-        story.append(new Gtk.ProgressBar({fraction: step / of, margin_bottom: 12}));
-        story.append(new Gtk.Label({label: title, wrap: true, xalign: 0, css_classes: ['title-1']}));
-        story.append(new Gtk.Label({label: body, wrap: true, xalign: 0}));
-        if (detail) story.append(new Gtk.Label({label: detail, wrap: true, xalign: 0, css_classes: ['dim-label']}));
+    story({step, width, title, body, detail}) {
+        const story = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 17, valign: Gtk.Align.CENTER, css_classes: ['story']});
+        const line = (label, style) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR,
+            xalign: 0, max_width_chars: 1, css_classes: [style]});
+        const heading = line(title, step === 1 ? 'hero' : width < 260 ? 'short-title' : 'step-title');
+        heading.accessible_role = Gtk.AccessibleRole.HEADING;
+        story.append(heading);
+        story.append(line(body, step === 1 ? 'intro' : 'body-copy'));
+        if (detail) story.append(line(detail, 'detail'));
         return story;
     }
 
