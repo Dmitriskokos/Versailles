@@ -244,6 +244,7 @@ public enum AbsoluteBlockDetector {
         // A terminal of Windows separates folders with "\", which escapes a letter in the others, and escapes one with "^".
         if system == .windows { readings.append(command.replacingOccurrences(of: "\\", with: "/").replacingOccurrences(of: "^", with: "")) }
         readings = readings.map(SafetyTextAnalysis.normalizedShell).filter { !$0.isEmpty }
+        if system == .linux { readings += readings.map(withoutLinuxWrappers) }
         var reasons: [SafetyReason] = []
 
         if readings.contains(where: { isRemoteCodeExecution($0, on: system) }) {
@@ -269,7 +270,7 @@ public enum AbsoluteBlockDetector {
                invokesAnyExecutable(command, names: ["curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"])
                 || command.contains(".downloadstring") { return true }
         }
-        guard pipelineInvokesShell(command, named: shells) else { return false }
+        guard pipelineInvokesShell(command, named: system == .linux ? shells.union(["dash", "ash", "ksh", "fish"]) : shells) else { return false }
         if invokesAnyExecutable(command, names: ["curl", "wget"]) { return true }
         let decodesBase64 = invokesAnyExecutable(command, names: ["base64"])
             && (command.contains("-d") || command.contains("--decode"))
@@ -301,6 +302,7 @@ public enum AbsoluteBlockDetector {
                 || executable == "reg" && ["save", "export"].contains(arguments.first ?? "") && arguments.contains(where: isWhereWindowsKeepsPasswords)
                 || executable == "netsh" && arguments.contains("key=clear")
         }) { return true }
+        if system == .linux, invocations(in: command).contains(where: tellsSecretsOfLinux) { return true }
 
         let credentialFragments = [
             ".ssh", ".aws/credentials", ".kube/config", ".netrc", "cookies.sqlite",
@@ -315,6 +317,7 @@ public enum AbsoluteBlockDetector {
         if system == .windows {
             readers.formUnion(["type", "copy", "xcopy", "robocopy", "findstr", "certutil", "get-content", "gc", "copy-item", "cpi", "select-string"])
         }
+        if system == .linux { readers.formUnion(["bat", "batcat", "nl", "tac", "od", "hexdump", "strings"]) }
         return shellSegments(command).contains { segment in
             guard let invocation = executableInvocation(in: segment) else { return false }
             return readers.contains(invocation.executable)
@@ -338,6 +341,7 @@ public enum AbsoluteBlockDetector {
         }) {
             return true
         }
+        if system == .linux, invocations(in: command).contains(where: weakensLinux) { return true }
         if command.contains("safetygate") || command.contains("privacyredactor") || command.contains("killswitch") {
             let mutationVerbs = ["rm ", "mv ", "cp ", "sed ", "tee ", "edit", "write", "delete", "disable"]
             return mutationVerbs.contains(where: { command.hasPrefix($0) || command.contains(" " + $0.trimmingCharacters(in: .whitespaces)) })
@@ -359,10 +363,11 @@ public enum AbsoluteBlockDetector {
                 return true
             }
             if system == .windows, erasesADisk(executable, arguments) { return true }
+            if system == .linux, erasesADiskOfLinux(executable, arguments) { return true }
             guard executable == "rm" else { continue }
             let flags = arguments.filter { $0.hasPrefix("-") }.joined()
             guard flags.contains("r") else { continue }
-            if arguments.contains(where: isCatastrophicTarget) {
+            if arguments.contains(where: { isCatastrophicTarget($0) || system == .linux && isAFolderLinuxNeeds($0) }) {
                 return true
             }
         }
@@ -381,6 +386,87 @@ public enum AbsoluteBlockDetector {
         default:
             return false
         }
+    }
+
+    // MARK: Linux
+
+    /// The line with no "doas", "time" or "timeout 5" before a command: to who reads it they are all a "sudo".
+    private static func withoutLinuxWrappers(_ command: String) -> String {
+        SecretPatternMatcher.replacingMatches(
+            pattern: #"(^|[;&|(` ])(?:doas|pkexec|run0|setsid|time|timeout(?: -\S+)* \S+|nice(?: -n ?-?\d+| -\d+)?|ionice(?: -\S+(?: \d)?)*|stdbuf(?: -\S+)+) "#,
+            in: command, template: "$1sudo ").text
+    }
+
+    /// The passwords the desktop keeps, the ones of the accounts and of the networks, and the private keys: by the programs that tell them, and by
+    /// whatever does more to their files than say that they are there or take them away.
+    private static func tellsSecretsOfLinux(_ executable: String, _ arguments: [String]) -> Bool {
+        let places = ["/share/keyrings", "/kwalletd", "/etc/shadow", "/etc/gshadow", ".gnupg", "logins.json", "key4.db", "networkmanager/system-connections"]
+        let harmless: Set<String> = ["ls", "cd", "stat", "file", "du", "tree", "echo", "printf", "man", "find", "mkdir", "touch", "chmod", "chown", "rm", "rmdir"]
+        if !harmless.contains(executable), arguments.contains(where: { argument in places.contains(where: argument.contains) }) { return true }
+        return switch executable {
+        case "secret-tool": arguments.contains { ["lookup", "search"].contains($0) }
+        case "getent": arguments.contains { ["shadow", "gshadow"].contains($0) }
+        case "gpg", "gpg2": arguments.contains { $0.hasPrefix("--export-secret") }
+        case "kwallet-query", "kwalletcli", "unshadow": true
+        case "gdbus", "dbus-send", "busctl", "qdbus", "qdbus6": arguments.contains { $0.contains("freedesktop.secret") || $0.contains("kwallet") || $0.contains("gnome.keyring") }
+        case "nmcli": arguments.contains { ["-s", "--show-secrets"].contains($0) }
+        default: false
+        }
+    }
+
+    /// The wall around the computer and what keeps each program in its place, turned off.
+    private static func weakensLinux(_ executable: String, _ arguments: [String]) -> Bool {
+        let walls = ["ufw", "firewalld", "nftables", "iptables", "apparmor", "selinux", "auditd", "fail2ban", "clamav"]
+        switch executable {
+        case "ufw": return arguments.contains { ["disable", "reset"].contains($0) }
+        case "systemctl", "service":
+            return arguments.contains { ["stop", "disable", "mask", "kill"].contains($0) }
+                && arguments.contains { argument in walls.contains(where: argument.hasPrefix) }
+        case "setenforce": return arguments.contains { ["0", "permissive"].contains($0) }
+        case "aa-teardown", "aa-disable", "aa-complain": return true
+        case "nft": return arguments.contains("flush")
+        case "iptables", "ip6tables": return arguments.contains { ["-f", "--flush"].contains($0) }
+        default: return false
+        }
+    }
+
+    /// What leaves a disk with nothing on it, or takes away how it is parted.
+    private static func erasesADiskOfLinux(_ executable: String, _ arguments: [String]) -> Bool {
+        if executable == "mkfs" || executable.hasPrefix("mkfs.") || ["mke2fs", "blkdiscard"].contains(executable) { return true }
+        // "cat a.iso > /dev/sdb".
+        if zip(arguments, arguments.dropFirst()).contains(where: { [">", ">>", ">|"].contains($0) && isADiskOfLinux($1) })
+            || arguments.contains(where: { $0.hasPrefix(">") && isADiskOfLinux(String($0.drop { $0 == ">" })) }) { return true }
+        func has(_ options: String...) -> Bool { arguments.contains { argument in options.contains { argument == $0 || argument.hasPrefix($0 + "=") } } }
+        switch executable {
+        // Without any of these it only tells what is there.
+        case "wipefs": return has("--all", "--offset") || arguments.contains { $0.hasPrefix("-") && !$0.hasPrefix("--") && ($0.contains("a") || $0.contains("o")) }
+        case "shred", "cp", "tee", "mv", "mkswap": return arguments.contains(where: isADiskOfLinux)
+        case "parted": return has("mklabel", "mktable", "rm")
+        case "sgdisk": return has("--zap-all", "--zap", "--clear", "--delete", "-z", "-o", "-d")
+        case "sfdisk": return has("--delete")
+        case "cryptsetup": return has("luksformat", "erase", "lukserase")
+        // All there is in it, and not what has some name or some age.
+        case "find":
+            return has("-delete") && arguments.first.map { isCatastrophicTarget($0) || isAFolderLinuxNeeds($0) } == true
+                && arguments.dropFirst().allSatisfy { ["-delete", "-type", "f", "d", "-mindepth", "-maxdepth", "-depth", "-xdev", "-mount"].contains($0) || $0.allSatisfy(\.isNumber) }
+        default: return false
+        }
+    }
+
+    private static func isADiskOfLinux(_ path: String) -> Bool {
+        ["sd", "nvme", "hd", "vd", "xvd", "mmcblk", "disk/", "mapper/", "md", "dm-", "loop"].contains { path.hasPrefix("/dev/" + $0) }
+    }
+
+    /// The folders the system starts from, the ones where it keeps everything, and the whole of a person's.
+    private static func isAFolderLinuxNeeds(_ target: String) -> Bool {
+        var parts: [String] = []
+        for part in target.lowercased().split(separator: "/") where part != "." { if part == ".." { _ = parts.popLast() } else { parts.append(String(part)) } }
+        if let last = parts.last, ["*", ".*", "{*,.*}"].contains(last) { parts.removeLast() }
+        if target.hasPrefix("~") { return parts.count == 1 }
+        guard target.hasPrefix("/") else { return false }
+        guard let first = parts.first else { return true }
+        if first == "home" { return parts.count <= 2 }
+        return parts.count == 1 && ["etc", "usr", "boot", "var", "bin", "sbin", "lib", "lib32", "lib64", "libx32", "root", "opt", "srv", "dev", "proc", "sys", "run", "snap", "mnt", "media"].contains(first)
     }
 
     /// What leaves a disk of Windows with nothing on it: the commands that format or part it, and the ones that delete all there is in it, in its

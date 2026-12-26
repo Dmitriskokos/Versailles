@@ -71,6 +71,24 @@ import VersaillesProviders
         #expect(try await pressed(written, isWindows: false, isLinux: true) == [Action(line: read)])
     }
 
+    @Test("A model that still thinks of a Mac is read by what it means there too", arguments: [
+        ("press cmd+h", ["press cmd+h"]), ("press ctrl+fn+left", ["press ctrl+fn+left"]), ("press cmd+space", ["press start-menu"]), ("press cmd+tab", ["press opt+tab"]),
+        ("press cmd+shift+z", ["press cmd+shift+z"]), ("press cmd+f", ["press cmd+f"]), ("press ctrl+left", ["press cmd+left"]), ("press ctrl+d", ["press cmd+d"]),
+    ] as [(String, [String])])
+    func onLinuxAChordOfAMacBecomesWhatItMeans(_ written: String, _ read: [String]) async throws {
+        #expect(try await pressed(written, isWindows: false, isLinux: true) == read.map { Action(line: $0, on: .linux) })
+    }
+
+    @Test("And the ones of the Finder, in the files of GNOME", arguments: [
+        ("press cmd+d", ["press cmd+c", "press cmd+v"]), ("press cmd+down", ["press return"]), ("press cmd+up", ["press opt+up"]), ("press cmd+i", ["press opt+return"]),
+        ("press cmd+y", ["press space"]), ("press cmd+delete", ["press cmd+delete"]), ("press f2", ["press f2"]),
+    ] as [(String, [String])])
+    func inTheFilesOfLinux(_ written: String, _ read: [String]) async throws {
+        var screen = Fixtures.snapshot()
+        screen.app = AppRef(bundleID: "org.gnome.Nautilus", name: "Arquivos", pid: 9)
+        #expect(try await pressed(written, isWindows: false, isLinux: true, on: screen) == read.map { Action(line: $0, on: .linux) })
+    }
+
     /// Win+R runs a command and Win+L locks the person out: no way of writing them is a step.
     @Test(arguments: ["press win+r", "press win+l", "press win", "press ctrl+start-menu", "press shift+print-screen"])
     func nothingElseOfTheWindowsKeyIsAStep(_ written: String) async throws {

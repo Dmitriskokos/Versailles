@@ -528,7 +528,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             decisionProvider: decision,
             generator: generator,
             plannerPromptBuilder: PlannerPromptBuilder(configuration: Self.promptConfiguration),
-            planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(isWindows: true)),
+            planParser: StreamingPlanParser(configuration: Self.parserConfiguration),
             jevOnly: jevOnly
         )
         engine.onPlannerCall = { report in WindowsTrace.log(report.logLine) }
@@ -550,6 +550,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     private static let promptConfiguration = PlannerPromptConfiguration(isLinux: true)
+    /// The plan is read by the keys the prompt told of.
+    static let parserConfiguration = StreamingPlanParserConfiguration(isWindows: false, isLinux: true)
 
     /// The language of recognition and of the voice. Many people in Brazil have the system in English, and only the dates
     /// and the money are from there: that says what they speak.

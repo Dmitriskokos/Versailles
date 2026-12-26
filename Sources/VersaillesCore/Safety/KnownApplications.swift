@@ -318,6 +318,32 @@ public enum KnownApplications {
         return isExecutable(id, in: mailExecutableNames)
     }
 
+    /// The ones of Linux, by the names of their desktop files and of their programs. In Evolution Ctrl+D deletes the message.
+    private static let mailNamesOfLinux: Set<String> = [
+        "org.gnome.evolution", "evolution", "org.gnome.geary", "geary", "thunderbird", "thunderbird-bin", "thunderbird_thunderbird", "org.mozilla.thunderbird",
+        "eu.betterbird.betterbird", "betterbird", "org.kde.kmail2", "org.kde.kmail", "kmail", "org.kde.kontact", "kontact", "claws-mail", "org.claws_mail.claws-mail",
+        "mailspring", "mailspring_mailspring", "com.getmailspring.mailspring", "sylpheed", "balsa", "org.desktop.balsa", "io.elementary.mail", "trojita",
+        "bluemail", "bluemail_bluemail", "me.bluemail.bluemail", "tutanota-desktop", "com.tutanota.tutanota", "proton-mail",
+    ]
+
+    /// An application of e-mail of `system`; on the Mac the keys that need to know it say which by themselves.
+    static func isMail(_ identifier: String?, on system: HostSystem) -> Bool {
+        guard system == .linux else { return isMailOfWindows(identifier) }
+        return identifier.map { mailNamesOfLinux.contains(named($0, on: system)) } == true
+    }
+
+    /// The same for the spreadsheets, where Ctrl+D copies the cell above. The whole LibreOffice may answer for its own.
+    static func isSpreadsheet(_ identifier: String?, on system: HostSystem) -> Bool {
+        guard system == .linux else { return isSpreadsheetOfWindows(identifier) }
+        return identifier.map { spreadsheetNamesOfLinux.contains(named($0, on: system)) } == true
+    }
+
+    private static let spreadsheetNamesOfLinux: Set<String> = [
+        "libreoffice-calc", "org.libreoffice.libreoffice.calc", "org.libreoffice.libreoffice", "libreoffice_calc", "libreoffice-startcenter", "soffice", "soffice.bin",
+        "org.gnumeric.gnumeric", "gnumeric", "org.kde.calligrasheets", "org.kde.calligra.sheets", "calligrasheets", "onlyoffice-desktopeditors",
+        "org.onlyoffice.desktopeditors", "onlyoffice-desktopeditors_onlyoffice-desktopeditors", "wps-office-et", "et",
+    ]
+
     /// The spreadsheets of Windows, where Ctrl+D copies the cell above.
     static func isSpreadsheetOfWindows(_ bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }

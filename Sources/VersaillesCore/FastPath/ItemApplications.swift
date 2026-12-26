@@ -106,7 +106,7 @@ public enum ItemApplications {
            let row = windowsStandard.first(where: { $0.bundleID == stem + ".exe" }) {
             return row.kinds
         }
-        return (standard + linuxStandard).first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }?.kinds ?? []
+        return table(on: system == .linux ? .linux : .mac).first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }?.kinds ?? []
     }
 
     /// Applications known to make none of these with Command-N, whatever their menu says or does not: a window, a tab or
@@ -153,15 +153,14 @@ public enum ItemApplications {
     ) -> Bool {
         if kinds(madeBy: bundleID, on: system).contains(kind) { return true }
         if isMail, kind == .message, let bundleID,
-           mailApplications.contains(bundleID.lowercased()) || KnownApplications.isMailOfWindows(bundleID) { return true }
+           mailApplications.contains(bundleID.lowercased()) || KnownApplications.isMail(bundleID, on: system) { return true }
         return menuItem.map { names(kind, in: TextNormalizer.words(TextNormalizer.normalize($0))) } ?? false
     }
 
-    /// The mail applications of the Mac, of Office and of Linux. Not rows of the table, which choose where to open: an e-mail goes to
+    /// The mail applications of the Mac and of Office. Not rows of the table, which choose where to open: an e-mail goes to
     /// the application the person chose for it.
     private static let mailApplications: Set<String> = [
         "com.apple.mail", "com.microsoft.outlook",
-        "thunderbird", "thunderbird_thunderbird", "org.mozilla.thunderbird", "org.gnome.geary", "org.gnome.evolution",
     ]
 
     /// Whether the words say the item goes in the application in front (`NewItemRequest.saysHere`).
