@@ -6830,9 +6830,10 @@ public actor SessionCoordinator {
             switch NameToOpen(name, in: applicationResolver, system: system) {
             case .asWritten: break
             case let .completed(whole):
-                // Not the name the model gave: the person is asked, as for a name heard wrong.
+                // A name the person did not say (the model swapped or guessed it) is asked about, as one heard wrong. One
+                // they said opens as "abre X" does, and the gate still asks what it asks about any open.
+                if !Self.applicationNamed(in: currentRequestText, names: [name]) { step.rationale = ApplicationClarification.rationale }
                 step.action = .openApplication(name: whole)
-                step.rationale = ApplicationClarification.rationale
             case let .several(apps):
                 diagnose("step refused action=open reason=severalApps")
                 let skipped: ActionOutcome = .skipped(reason: "several applications answer to the name")

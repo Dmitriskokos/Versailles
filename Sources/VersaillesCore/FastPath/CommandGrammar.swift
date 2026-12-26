@@ -601,6 +601,14 @@ public struct CommandGrammar: Sendable {
         let openVerbs: Set<String> = ["abre", "abra", "abrir", "open"]
         let goVerbs: Set<String> = ["vai", "go"]
 
+        // A recognizer writes "WhatsApp" as "whats app": one name, installed or not, and never the address whats.app.
+        if let start = words.indices.dropLast().first(where: { words[$0] == "whats" && words[$0 + 1] == "app" }) {
+            var one = words
+            one.replaceSubrange(start...(start + 1), with: ["whatsapp"])
+            let written = originalRemainder?.replacingOccurrences(of: "whats app", with: "WhatsApp", options: .caseInsensitive)
+            return openAction(words: one, joined: one.joined(separator: " "), originalRemainder: written, snapshot: snapshot)
+        }
+
         // Polite wrappers handled by caller stripping; here require verb-first.
         guard let first = words.first else { return nil }
         let isOpen = openVerbs.contains(first)
@@ -679,8 +687,7 @@ public struct CommandGrammar: Sendable {
         // Said to be an application ("the Zimbro app", "o app Net"), it is a name, never an address.
         let bare = isOpen ? Self.withoutApplicationNoun(rest) : nil
         if bare == nil, let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
-            // ... except that a recognizer writes "WhatsApp" as "whats app", and ".app" is a domain: an
-            // installed app of that name wins, and one that only sounds like it opens too.
+            // ... except that an installed app of that name wins, and one that only sounds like it opens too.
             if let appResolver, rest.first != "https", rest.first != "http" {
                 if let app = appResolver.resolveApplication(named: object) ?? similarApplication(to: object) {
                     return .local([.openApplication(name: app.displayName)])

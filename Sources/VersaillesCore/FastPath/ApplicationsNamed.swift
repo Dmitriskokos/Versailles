@@ -32,7 +32,8 @@ extension CommandGrammar {
 
     /// `words` without the one that says they name an application, before the name or after it; nil when none does.
     static func withoutApplicationNoun(_ words: [String]) -> [String]? {
-        guard words.count > 1 else { return nil }
+        // The "app" of "whats app" is part of the name.
+        guard words.count > 1, words.suffix(2) != ["whats", "app"] else { return nil }
         if leadingApplicationNouns.contains(words[0]) { return Array(words.dropFirst()) }
         if trailingApplicationNouns.contains(words[words.count - 1]) { return Array(words.dropLast()) }
         return nil

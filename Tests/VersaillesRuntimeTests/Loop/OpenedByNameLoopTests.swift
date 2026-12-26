@@ -52,13 +52,21 @@ struct OpenedByNameLoopTests {
         var opened: [String] { applications.recordedOpenedApplications() }
     }
 
-    @Test func aNameWithoutItsEndingIsAskedAboutByTheWholeNameAndThatAppOpens() async {
+    @Test func aNameTheRequestDoesNotSayIsAskedAboutByTheWholeNameAndThatAppOpens() async {
         let turn = Turn("Bloco Azul")
         await turn.run()
         let asked = await turn.asked
         #expect(asked.count == 1, "\(asked)")
         #expect(asked.first?.contains("Bloco Azul (Nightly)") == true, "\(asked)")
         #expect(turn.opened == ["dev.test.blocoazul"])
+        #expect(await turn.journal.entries().first?.redactedLine?.contains("Bloco Azul (Nightly)") == true)
+    }
+
+    @Test func aNameTheRequestSaysOpensByTheWholeNameWithNoQuestion() async {
+        let turn = Turn("Bloco Azul")
+        await turn.run("abre o Bloco Azul e cria uma nota")
+        #expect(await turn.asked.isEmpty)
+        #expect(turn.opened.first == "dev.test.blocoazul")
         #expect(await turn.journal.entries().first?.redactedLine?.contains("Bloco Azul (Nightly)") == true)
     }
 
@@ -75,12 +83,13 @@ struct OpenedByNameLoopTests {
         #expect(turn.opened == ["dev.test.lousa"])
     }
 
-    @Test func aTerminalNamedInPartIsStillAskedAbout() async {
+    @Test(arguments: ["abre aquele programa de comandos", "abre o Term e roda um comando"])
+    func aTerminalNamedInPartIsStillAskedAbout(_ request: String) async {
         let turn = Turn("Term")
-        await turn.run()
+        await turn.run(request)
         let asked = await turn.asked
-        #expect(asked.count == 1 && asked.first?.contains("Terminal") == true, "\(asked)")
-        #expect(turn.opened == ["com.apple.Terminal"])
+        #expect(asked.first?.contains("Terminal") == true, "\(asked)")
+        #expect(turn.opened.first == "com.apple.Terminal")
     }
 
     @Test func severalAppsAreAskedForByNameAndNothingOpens() async {

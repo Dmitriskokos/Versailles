@@ -16,11 +16,13 @@ struct OpenTheAppCalledTests {
         InstalledApp(displayName: "Lousa", bundleID: "dev.test.lousa", path: "/Applications/Lousa.app"),
     ])
 
-    private func decide(_ text: String, origin: RequestOrigin = .shortcut, typed: Bool = false) -> FastPathDecision {
+    private func decide(
+        _ text: String, origin: RequestOrigin = .shortcut, typed: Bool = false, in installed: InstalledAppsCatalog? = nil
+    ) -> FastPathDecision {
         let now = Date()
         let transcript = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
                                     providerID: typed ? FastPathEngine.typedProviderID : "apple-speech", origin: origin)
-        return FastPathEngine(appResolver: catalog, system: .mac)
+        return FastPathEngine(appResolver: installed ?? catalog, system: .mac)
             .evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
     }
 
@@ -36,16 +38,14 @@ struct OpenTheAppCalledTests {
         ("okay now open the Bloco Azul application", "Bloco Azul (Nightly)"),
         ("open the calculator app", "Calculadora"),
         ("open the calculator program", "Calculadora"),
-        ("abre o app da Lousa", nil),
         ("abre o aplicativo Lousa", "Lousa"),
         ("abre o App Azul", "App Azul"),
         ("abre o app App Azul", "App Azul"),
-        ("abre o aplicativo Azul", nil),
+        ("abre o aplicativo Azul", "App Azul"),
     ])
-    func theNameOpensWithNoModel(_ text: String, _ app: String?) {
+    func theNameOpensWithNoModel(_ text: String, _ app: String) {
         for typed in [true, false] {
             let decision = decide(text, typed: typed)
-            guard let app else { continue }
             #expect(decision.route == .local, "\(text) typed=\(typed)")
             #expect(decision.actions == [.openApplication(name: app)], "\(text) typed=\(typed)")
             #expect(decision.clarification == nil, "\(text) typed=\(typed)")
@@ -81,6 +81,23 @@ struct OpenTheAppCalledTests {
         let decision = decide(text)
         #expect(decision.route != .local, "\(text): \(decision)")
         #expect(decision.actions.isEmpty, "\(text)")
+    }
+
+    /// A recognizer writes "WhatsApp" as "whats app": one name, installed or not, and never the address whats.app.
+    @Test(arguments: [
+        ("abre o WhatsApp", "abre o Whats App"), ("open WhatsApp", "open whats app"),
+        ("abre o aplicativo WhatsApp", "abre o aplicativo Whats App"),
+    ])
+    func bothSpellingsOfWhatsAppDoTheSame(_ one: String, _ two: String) {
+        let with = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "WhatsApp", bundleID: "net.whatsapp.WhatsApp", path: "/Applications/WhatsApp.app"),
+        ])
+        for text in [one, two] {
+            #expect(decide(text, in: with).actions == [.openApplication(name: "WhatsApp")], "\(text): \(decide(text, in: with))")
+            let without = decide(text)
+            #expect(without.actions.isEmpty, "\(text): \(without.actions)")
+            #expect(without.clarification == .applicationNotFound(name: "WhatsApp"), "\(text): \(without)")
+        }
     }
 
     @Test func aSpokenDomainIsStillAnAddress() {
