@@ -87,14 +87,19 @@ struct SeenDoneTests {
 
     @Test("The text was not read back where it went")
     func notReadBack() async {
-        #expect(await MacInFront(answers: ["type \"bom dia\" @e2", "done"], readsBack: false).run("abre o Editor de Texto e escreve bom dia e faz um resumo").calls == 2)
+        #expect(await MacInFront(answers: ["type \"bom dia\" @e2", "done"], readsBack: false).run("abre o app Editor de Texto e escreve bom dia").calls == 2)
     }
 
     @Test("Other words, only some of them, or more to do after them", arguments: [
+        ("abre o app Editor de Texto e escreve bom dia pessoal", "bom dia"), ("abre o app Editor de Texto e escreve bom dia pra Ana", "bom dia"),
+        ("abre o app Editor de Texto, escreve bom dia e salva", "bom dia"), ("abre o app Editor de Texto, escreve bom dia e copia tudo", "bom dia"),
+        ("abre o app Editor de Texto e escreve bom dia, depois fecha", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
+        ("abre o app Editor de Texto e escreve bom dia em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
+        ("abre o Editor de Texto e escreve um número negativo -5", "5"), ("open Notes and write good morning twice", "good morning"), ("abre as Notas e escreve 3,5", "35"),
+        ("abre o Editor de Texto, maximiza a janela e escreve bom dia", "bom dia"),
         ("abre o Editor de Texto e escreve bom dia e manda pra Ana", "bom dia"), ("abre o Editor de Texto, escreve bom dia e traduz tudo", "bom dia"),
-        ("abre o Editor de Texto e escreve bom dia e depois faz um resumo", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
+        ("abre o Editor de Texto e escreve bom dia e depois faz um resumo", "bom dia"), ("open Notes and write three reasons to travel", "good morning"),
         ("abre o Editor de Texto e escreve bom dia e traduz em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
-        ("abre o Editor de Texto, maximiza a janela e escreve bom dia", "bom dia"), ("abre as Notas e escreve 3,5", "35"),
         ("abre o Editor de Texto e faz um resumo e escreve bom dia", "bom dia"),
     ])
     func notTheWords(_ request: String, _ typed: String) async {
@@ -120,7 +125,7 @@ struct SeenDoneTests {
                 (screen.elements[1].rawRole, screen.elements[1].subrole, screen.elements[1].label) = ("AXTextField", "AXSearchField", "Buscar")
             }
             return screen
-        }).run("abre o Editor de Texto e escreve bom dia e faz um resumo")
+        }).run("abre o app Editor de Texto e escreve bom dia")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
@@ -156,7 +161,7 @@ struct SeenDoneTests {
 
     @Test("A step after the text did not work")
     func failedAfterIt() async {
-        let run = await MacInFront(answers: ["type \"bom dia\" @e2\nclick @e1", "done"], fails: { AfterStep.isClick($0) }).run("abre o Editor de Texto e escreve bom dia e faz um resumo")
+        let run = await MacInFront(answers: ["type \"bom dia\" @e2\nclick @e1", "done"], fails: { AfterStep.isClick($0) }).run("abre o app Editor de Texto e escreve bom dia e faz um resumo")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
@@ -187,7 +192,7 @@ struct SeenDoneTests {
                 screen.elements += [MacInFront.element("e8", .other, "AXSheet", nil, app: app), MacInFront.element("e9", .button, "AXButton", "Salvar", app: app, in: "e8")]
             }
             return screen
-        }).run("abre o Editor de Texto, escreve bom dia e faz um resumo")
+        }).run("abre o Editor de Texto, escreve bom dia e salva")
         #expect(run.verbs == ["open", "type", "press", "click"])
         #expect(run.calls == 2)
     }
