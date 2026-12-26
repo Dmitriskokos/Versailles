@@ -562,7 +562,8 @@ extension WindowsSessionAssembly {
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
     func whoSaid(_ words: String, at times: [UInt64]?) async -> MeasuredVoice? {
-        let read: ParakeetHearing? = parakeetInUse().map { engine in { sound in try await LinuxParakeet.whatPlayed(sound, by: engine) } }
+        var read: ParakeetHearing?
+        if let engine = parakeetInUse() { read = { try await LinuxParakeet.whatPlayed($0, by: engine) } }
         return await NativeMicrophone.whoSaid(words, at: times, read: read)
     }
 
