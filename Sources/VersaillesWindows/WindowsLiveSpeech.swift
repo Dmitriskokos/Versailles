@@ -344,6 +344,8 @@ extension WindowsLiveSpeech: InvocationLiveSpeechHost {
         // The hand stopped what ran: what waited behind it was stopped too.
         if await session.wasStopped, !stopsItself { return giveUp() }
         await drawing?.value
+        // Given up meanwhile, as the screen locked: it will not run, and nobody would end it.
+        guard !Task.isCancelled else { return }
         (stopsItself, owesTheEnd, pillStays) = (false, early, early)
         kept = (nil, nil)
     }

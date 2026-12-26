@@ -73,7 +73,12 @@ private struct HearsTalk: TurnRouter {
 /// What was drawn, and questions nobody clicks on.
 private final class UnansweredOverlay: Overlay {
     let base = FakeOverlay()
-    func show(state: AgentState, detail: String?) async { await base.show(state: state, detail: detail) }
+    /// Drawing takes this long.
+    let gate = Gate()
+    func show(state: AgentState, detail: String?) async {
+        await Task.detached { [gate] in gate.waits() }.value
+        await base.show(state: state, detail: detail)
+    }
     func highlight(_ rect: Rect, style: HighlightStyle) async {}
     func showPointerIntent(at point: Point) async {}
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
@@ -157,10 +162,12 @@ private final class UnansweredOverlay: Overlay {
         func opens(_ count: Int) async throws { try await talks(until: "\(count) opened") { await opened.count >= count } }
         func shows(_ words: String) async throws { try await talks(until: "\(words) is shown") { shown.contains { $0.hasPrefix(words) } } }
         /// Nothing of the request is left to run or to begin: between a part and the turn of the final there is a moment that looks the
-        /// same. The microphone of the conversation may be open again, for what comes next.
+        /// same. The microphone of the conversation may be open again, for what comes next, and hears the quiet of the room.
         func rests() async throws {
             let session = assembly.currentSession(), voice = assembly.voiceOfTheSession, live = voice?.live
             func isOver() async -> Bool {
+                microphone.hear([0], from: now)
+                now += 10_000_000
                 guard voice?.isMidRequest != true, voice?.isHearing != true, await live?.live.queueTask == nil else { return false }
                 if await assembly.isResting() { return true }
                 return await session?.state == .listening && voice?.listensFor == .conversation
@@ -352,6 +359,28 @@ private final class UnansweredOverlay: Overlay {
         try await Task.sleep(for: .milliseconds(400))
         #expect(await app.opened == ["Calculadora"])
         #expect(!app.microphone.isOpen)
+        await app.end()
+    }
+
+    /// Between one part and the next the app waits for what is being drawn, and what was given up meanwhile must not begin again.
+    @Test func theLockAsAPartIsAboutToRunLeavesNothingToEnd() async throws {
+        let app = try await App()
+        try await app.press()
+        app.pill.gate.shut()
+        app.writer.hears("abre a calculadora e")
+        try await app.talks(until: "the part waits for the pill") {
+            let queue = await app.assembly.voiceOfTheSession?.live?.live.queueTask
+            return queue != nil && app.pill.gate.isReached
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let leaving = Task { [assembly = app.assembly] in await assembly.personLeft() }
+        try await eventually("it is given up") { await app.assembly.voiceOfTheSession?.live?.live.queueTask == nil }
+        app.pill.gate.open()
+        await leaving.value
+        try await app.rests()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(app.assembly.voiceOfTheSession?.isMidRequest == false)
+        #expect(await app.opened.isEmpty)
         await app.end()
     }
 
