@@ -97,8 +97,8 @@ extension WindowsSessionAssembly {
     var listensFor: CalledVoiceIO.Reason { voiceOfTheSession?.listensFor ?? .conversation }
     /// It listens until it is told otherwise ("Ativar escuta").
     var isConversing: Bool { voiceOfTheSession?.isUntilTold ?? false }
-    /// PORT: a sentence that runs in parts, while it is said (`WindowsLiveSpeech`).
-    var isMidRequest: Bool { false }
+    /// A part of a sentence ran, and the person may still be saying the rest.
+    var isMidRequest: Bool { voiceOfTheSession?.isMidRequest ?? false }
     /// PORT: "Testar se ele me ouve", in Settings.
     var testsTheName: Bool { false }
     func shortcutInTheNameTest() {}
@@ -113,8 +113,11 @@ extension WindowsSessionAssembly {
     func lowerTheSound(after delay: Duration) { listeningVolume.listeningBegan(after: delay) }
     func soundMayComeBack() { listeningVolume.listeningEnded() }
 
-    /// The bar closed, by hand or by itself.
-    func closeTheRequest() async { await endListening() }
+    /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
+    func closeTheRequest() async {
+        await endListening()
+        await voiceOfTheSession?.live?.leave()
+    }
 
     /// The microphone closes by itself, and the pill says why when there is something to say. Not over what came meanwhile.
     func closeUnused(_ why: String?) async {
