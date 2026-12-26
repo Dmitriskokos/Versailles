@@ -49,10 +49,11 @@ struct OpeningTakenBackLoopTests {
         }
         let first = session(), second = inPieces ? first : session()
         var beginning = LoopTestFixtures.transcript("abre o Contas")
-        if inPieces { beginning.providerID = LiveSpeechCoordinator.clauseProviderID }
+        if inPieces { beginning.providerID = LiveSpeechCoordinator.clauseProviderID } else { beginning.providerID = "first-call" }
         await first.runTurn(transcript: beginning)
         if !inPieces, isTold { await second.goesOn(with: first.lastTurnDid) }
         var end = LoopTestFixtures.transcript(rest)
+        end.providerID = "final-call"
         // It began to be said with the first words.
         end.startedAt = beginning.startedAt.addingTimeInterval(-1)
         await second.runTurn(transcript: end)

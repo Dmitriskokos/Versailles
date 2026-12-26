@@ -3,7 +3,7 @@ import Testing
 @testable import VersaillesCore
 
 private struct Installed: FastPathApplicationResolving {
-    static let names = ["Notas", "Mail", "Safari", "Calculadora"]
+    static let names = ["Notas", "Mail", "Safari", "Calculadora", "Música"]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
         Self.names.first { TextNormalizer.normalize($0) == TextNormalizer.normalize(name) }
@@ -46,7 +46,7 @@ struct OpeningTakenBackTests {
     @Test("what is about something else leaves it open", arguments: [
         "", "e escreve bom dia", "e abre o Safari", "e não fecha o Mail", "e não abre o Safari", "não abre o Safari", "abre o Notas, não abre o Safari", "aliás, cria uma nota", "na verdade, escreve bom dia",
         "não, o Notas", "não, o site do banco", "no Safari", "abre o Notas no Safari", "e escreve que não", "e escreve não, o Safari", "aliás", "abre o Notas", "abre o Notas do trabalho",
-        "rola pra baixo, não, o Safari", "abre o Notas e não o Safari", "e não o Safari", "abre o Notas, não o Safari", "e abre o Safari, não, o Mail", "abre o Safari, não", "não, para a Calculadora", "não, obrigado", "não, valeu", "não precisa de mais nada", "não quero mais nada", "espera um pouco", "abre o Notas, espera", "para", "não sei", "não, sim", "não, tá", "não, o meu", "não vai", "depois eu vejo", "não esquece de salvar", "e manda pra Ana, deixa pra lá",
+        "rola pra baixo, não, o Safari", "abre o Notas e não o Safari", "e não o Safari", "abre o Notas, não o Safari", "e abre o Safari, não, o Mail", "abre o Safari, não", "não, para a Calculadora", "não, para a música", "não, para, a música", "não, obrigado", "não, valeu", "não precisa de mais nada", "não quero mais nada", "espera um pouco", "abre o Notas, espera", "para", "não sei", "não, sim", "não, tá", "não, o meu", "não vai", "depois eu vejo", "não esquece de salvar", "e manda pra Ana, deixa pra lá",
     ])
     func stays(said: String) { #expect(taken(said) == nil) }
 }
