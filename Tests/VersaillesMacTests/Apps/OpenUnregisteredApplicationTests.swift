@@ -56,6 +56,8 @@ struct OpenUnregisteredApplicationTests {
         try #require(app.ownProcesses() == [opened.pid])
         // As one of the menu bar, which is no app that is seen open: it was there before the request.
         await #expect(throws: VersaillesError.self) { try await controller.quit(opened, launchedSince: Date()) }
+        let gone = AppRef(bundleID: opened.bundleID, name: opened.name, pid: -1)
+        await #expect(throws: VersaillesError.self) { try await controller.quit(gone, launchedSince: before) }
         try await Task.sleep(for: .milliseconds(300))
         #expect(app.ownProcesses() == [opened.pid])
         try await controller.quit(opened, launchedSince: before)

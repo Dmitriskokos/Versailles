@@ -74,7 +74,7 @@ struct OpeningTakenBackLoopTests {
         #expect(outcome.activated.isEmpty)
     }
 
-    @Test("with nothing in its place the person is back where they were", 
+    @Test("with nothing in its place the person is back where they were",
           arguments: [false, true], [("não, deixa pra lá", true), ("não, deixa pra lá", false), ("deixa pra lá", true), ("cancela", true), ("cancela", false)])
     func dropped(wasRunning: Bool, rest: (words: String, inPieces: Bool)) async {
         let inPieces = rest.inPieces, outcome = await said(rest.words, wasRunning: wasRunning, inPieces: inPieces)
