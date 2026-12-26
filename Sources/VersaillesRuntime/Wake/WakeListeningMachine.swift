@@ -163,6 +163,8 @@ public enum WakeEvent: Hashable, Sendable {
     /// The app's typing field is open, and its microphone is not coming: the name calls meanwhile, and nothing else. The
     /// field ends as any request: sent (``requestStarted``) or closed.
     case requestIsTyped
+    /// The order of a sentence still being said (``WakeEffect/runWhileSaid(_:)``) is over.
+    case orderOver
     /// The person closed the open window (clicked the microphone indicator).
     case endFollowUp
     /// Time passed; checks the limits.
@@ -296,6 +298,8 @@ public struct WakeListeningMachine: Sendable {
         /// The orders that ran while the rest of the sentence was being said, and the last text they were looked for in.
         var ran: [String] = []
         var lookedIn = ""
+        /// The last of them is not over. The next one is looked for once it is, in what was said by then: a "não" may have come.
+        var isRunningOne = false
         /// When the text last changed.
         var textSince: ContinuousClock.Instant
         /// New speech that began while this one was heard, oldest first.
@@ -475,6 +479,8 @@ public struct WakeListeningMachine: Sendable {
             return requestDismissed()
         case .requestIsTyped:
             return requestIsTyped()
+        case .orderOver:
+            return orderOver()
         case .endFollowUp:
             return endFollowUp()
         case .tick:
@@ -561,7 +567,7 @@ public struct WakeListeningMachine: Sendable {
     /// The words came to rest with the person still speaking: an order that is over runs, and what follows is heard on.
     private mutating func runWhatIsWhole(of recognition: Recognition) -> [WakeEffect] {
         guard let mayRunAlready, isKnownToBeQuiet, !recognition.wasRise, recognition.heldSince == nil, recognition.restOf == nil,
-              recognition.pause == nil, !recognition.isBehind, recognition.lookedIn != recognition.lastText,
+              recognition.pause == nil, !recognition.isBehind, !recognition.isRunningOne, recognition.lookedIn != recognition.lastText,
               clock.now - recognition.textSince >= Self.wordsAtRest else { return [] }
         var recognition = recognition
         recognition.lookedIn = recognition.lastText
@@ -576,9 +582,17 @@ public struct WakeListeningMachine: Sendable {
         if let order {
             (call.request, call.isStillBeingSaid) = (order, true)
             recognition.ran.append(order)
+            recognition.isRunningOne = true
         }
         phase = .recognizing(recognition)
         return order == nil ? [] : [.runWhileSaid(call)]
+    }
+
+    private mutating func orderOver() -> [WakeEffect] {
+        guard case .recognizing(var recognition) = phase, recognition.isRunningOne else { return [] }
+        (recognition.isRunningOne, recognition.lookedIn) = (false, "")
+        phase = .recognizing(recognition)
+        return runWhatIsWhole(of: recognition)
     }
 
     /// Apple writes a burst of partials, each under 100 ms after the one before. The Windows model reads the whole sentence again every

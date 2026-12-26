@@ -37,6 +37,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
         var openedURLs: [URL] = []
         var openedURLsWithApplication: [(url: URL, application: AppRef)] = []
         var activatedApplications: [AppRef] = []
+        var quitApplications: [AppRef] = []
         var performed: [(command: WindowsCommand, application: AppRef)] = []
         var refusesCommands = false
     }
@@ -60,6 +61,19 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
     /// Returns applications passed to `activate(_:)`.
     public func recordedActivatedApplications() -> [AppRef] {
         state.withValue { $0.activatedApplications }
+    }
+
+    /// Returns applications passed to `quit(_:launchedSince:)`.
+    public func recordedQuitApplications() -> [AppRef] {
+        state.withValue { $0.quitApplications }
+    }
+
+    public func quit(_ app: AppRef, launchedSince start: Date) async throws {
+        try state.withValue { value in
+            if value.refusesCommands { throw VersaillesError.providerUnavailable("\(app.name) stays open") }
+            value.quitApplications.append(app)
+            value.running.removeAll { $0 == app }
+        }
     }
 
     public func open(application: String) async throws -> AppRef {
