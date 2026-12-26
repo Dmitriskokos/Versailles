@@ -698,6 +698,18 @@ public struct LiveSpeechCoordinator: Sendable {
               segmentEnded || lastChange.duration(to: now()) >= stabilityDelay else { return [] }
         let unread = segmenter
         source.said = (date(of: wordsSince ?? lastChange), date(of: now()))
+        if let app = acted.last?.application, acted.last?.clause == .open, !hasDeferred {
+            let said = LiveSpeechTokens(lastPartial), read = segmenter.consumedWords
+            if said.words.starts(with: read),
+               OpeningTakenBack.site(in: Array(said.words.dropFirst(read.count)), for: app.displayName, locale: source.locale, fastPath: fastPath) != nil {
+                let rest = LiveSpeechSegment(text: said.text(from: read.count))
+                let order = Self.transcript(rest.text, like: source)
+                acted.append(Acted(segment: rest, clause: .search, transcriptID: order.id, lineBefore: lastLocalActionLine))
+                segmenter.consumed = said.words
+                openedApplication = nil
+                return [LiveSpeechRequest(kind: .immediate(order), detail: localizedText("Abrindo o site", "Opening the site"), clause: .search)]
+            }
+        }
         if let windows = placeWindows() { return windows }
         let ingested = segmenter.ingestTokens(lastPartial)
         let paused = createsAfterPause && !speaksAgain

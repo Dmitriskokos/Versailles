@@ -48,6 +48,13 @@ public struct RequestAtAPause: Sendable {
     /// The next order of `sentence`, still being said, that is over and may run now: the person went on to another one. The same
     /// orders as at a pause, and none once anything is denied or taken back. `done`: those that ran already, as they were told.
     public func mayRunAlready(in sentence: String, after done: [String]) -> String? {
+        if let last = done.last {
+            let said = LiveSpeechTokens(sentence), read = done.flatMap { LiveSpeechTokens($0).words }
+            if said.words.starts(with: read) {
+                let rest = said.text(from: read.count)
+                if isSiteCorrection(rest, after: last) { return rest }
+            }
+        }
         guard !Self.held(sentence, locale: locale) else { return nil }
         var live = coordinator()
         let requests = live.atRest(transcript(sentence))
@@ -66,6 +73,12 @@ public struct RequestAtAPause: Sendable {
         }
         guard ready.count > done.count, ready.starts(with: done) else { return nil }
         return ready[done.count]
+    }
+
+    public func isSiteCorrection(_ text: String, after order: String) -> Bool {
+        var live = coordinator()
+        guard let last = live.atThePause(transcript(order)).last, last.clause == .open, let app = last.application else { return false }
+        return OpeningTakenBack.site(in: LiveSpeechTokens(text).words, for: app.displayName, locale: locale, fastPath: fastPath) != nil
     }
 
     /// Whether `order`, one that ran, asked for an app.

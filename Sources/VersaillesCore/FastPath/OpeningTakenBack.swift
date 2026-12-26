@@ -41,9 +41,13 @@ public enum OpeningTakenBack: Hashable, Sendable {
         var start = words.firstIndex { !LiveSpeechSegmenter.connectors.contains($0) } ?? words.count
         guard start < words.count else { return nil }
         if Self.opens(words[start]) {
-            guard let cut = (start + 1..<words.count).first(where: { correction(at: $0) > 0 || isDropped(from: $0) }),
+            guard let cut = (start + 1..<words.count).first(where: { correction(at: $0) > 0 || isEnglish && words[$0] == "not" || isDropped(from: $0) }),
                   let first = application(in: said.text(of: start..<cut).trimmingConnectors()), isTheOpened(first) else { return nil }
             start = cut
+        }
+        if let request = Self.site(in: Array(words[start...]), for: opened.name, locale: locale, fastPath: fastPath) {
+            self = .replaced(by: request)
+            return
         }
         if isDropped(from: start) {
             self = .dropped
@@ -71,6 +75,29 @@ public enum OpeningTakenBack: Hashable, Sendable {
         // With no verb only a whole name is one: "abre sim" would be read as the Mail.
         guard hasVerb || Self.isWholeName(clause, fastPath), let other = application(in: verb + clause), !isTheOpened(other) else { return nil }
         self = .replaced(by: verb + said.text(from: next))
+    }
+
+    /// Only the site of the app just named. "Não, o site do banco" names something else.
+    static func site(in words: [String], for name: String, locale: String, fastPath: FastPathEngine) -> String? {
+        let english = locale.hasPrefix("en")
+        guard let first = words.first, (english ? ["no", "not"] : ["nao"]).contains(first) else { return nil }
+        let article = english ? "the" : "o"
+        var rest = words.dropFirst()
+        if rest.first == article { rest = rest.dropFirst() }
+        if let app = rest.first, ["app", "aplicativo", "application"].contains(app) {
+            rest = rest.dropFirst()
+            if rest.first == article { rest = rest.dropFirst() }
+        } else if first == "not" { return nil }
+        guard rest.count == 1, let last = rest.first, ["site", "website"].contains(last),
+              let url = fastPath.grammar.tabSite(TextNormalizer.words(TextNormalizer.normalize(name))),
+              ["https", "http"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
+        let request = english ? "open the website of \(name)" : "abre o site do \(name)"
+        let now = Date()
+        let heard = Transcript(id: UUID(), text: request, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
+                               providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
+        let decision = fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        guard decision.route == .local, decision.actions == [.openURL(url)], decision.clarification == nil else { return nil }
+        return request
     }
 
     private static func isWholeName(_ clause: String, _ fastPath: FastPathEngine) -> Bool {
