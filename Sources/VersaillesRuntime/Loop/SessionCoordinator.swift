@@ -5098,7 +5098,13 @@ public actor SessionCoordinator {
         var rest = transcript
         rest.text = left
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
-        if let steps = await localSteps(for: rest) {
+        let steps: [ActionStep]?
+        do throws(ScreenOutOfReach) {
+            steps = try await localSteps(for: rest)
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let steps {
             _ = await executeBatchRoute(
                 transcript: rest, steps: steps, spokenReply: nil, turnDeadline: turnDeadline,
                 executedSteps: &executedSteps, mayRedecide: false, generation: generation)
@@ -5109,15 +5115,22 @@ public actor SessionCoordinator {
     }
 
     /// The router's own steps for words that need no model, on the screen in hand; nil when they do.
-    private func localSteps(for transcript: Transcript) async -> [ActionStep]? {
+    private func localSteps(for transcript: Transcript) async throws(ScreenOutOfReach) -> [ActionStep]? {
         guard let local = dependencies.router as? any LeftoverRouting, local.hasLocalPath(transcript) else { return nil }
         let observation = currentObservation
         let context = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation?.snapshot), screenImage: observation?.image,
             history: await currentTurnHistory(), sessionOpen: true, snapshotGeneration: observation?.generation,
             screenImageFrameInPoints: observation?.imageFrameInPoints, observationMetadata: observation?.metadata)
-        guard case let .local(steps, _)? = try? await dependencies.router.route(
-            transcript: transcript, context: context), !steps.isEmpty else { return nil }
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return nil
+        }
+        guard case let .local(steps, _) = route, !steps.isEmpty else { return nil }
         return steps
     }
 
