@@ -71,6 +71,42 @@ struct LinuxSystemTests {
         #expect(LinuxHardwareProfileProvider.read(cpu: nil, release: nil).osName == "Linux")
     }
 
+    @Test("Settings that cannot be read are kept aside and leave the microphone closed after a request", arguments: [
+        ("<plist version=\"1.0\"><dict><key>a</key><real>0,25</real></dict></plist>", false), ("", false),
+        ("<plist version=\"1.0\"><dict><key>a</key><real>0.25</real></dict></plist>", true), (nil, true),
+    ])
+    func unreadableSettings(contents: String?, isOpen: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = folder.lastPathComponent, file = folder.appendingPathComponent("App.plist")
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer {
+            settings.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try contents.map { try Data($0.utf8).write(to: file) }
+        SavedSettings.check(file, settings, now: Date(timeIntervalSince1970: 7))
+        #expect(SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled == isOpen)
+        #expect(FileManager.default.contents(atPath: folder.path + "/App-unreadable-7.plist") == (isOpen ? nil : contents.map { Data($0.utf8) }))
+        #expect(FileManager.default.fileExists(atPath: file.path) == (isOpen && contents != nil))
+    }
+
+    @Test("What the person chose of the conversation stays, and one that is gone while the app runs does not open the microphone")
+    func chosenConversation() throws {
+        let name = "versailles-test-\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer { settings.removePersistentDomain(forName: name) }
+        let nowhere = URL(fileURLWithPath: "/nonexistent/App.plist")
+        settings.set(false, forKey: WakeSettings.followUpEnabledKey)
+        SavedSettings.check(nowhere, settings)
+        #expect(!SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled)
+        settings.set(true, forKey: WakeSettings.followUpEnabledKey)
+        SavedSettings.check(nowhere, settings)
+        #expect(SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled)
+        settings.removeObject(forKey: WakeSettings.followUpEnabledKey)
+        #expect(!SavedSettings.conversation(from: settings, areChecked: true).followUpEnabled)
+    }
+
     @Test("The languages of the person come from the environment, and the plain one of the machine is English", arguments: [
         (["LANG": "pt_BR.UTF-8"], ["pt-BR"]),
         (["LANG": "en_US.UTF-8", "LANGUAGE": "pt_BR:pt:en"], ["pt-BR", "pt", "en", "en-US"]),
@@ -129,6 +165,30 @@ struct LinuxSystemTests {
         #expect(overview.front?.id == 7, "the one on top gets the keyboard back")
         overview.windows[0].shown = false
         #expect(overview.front == nil)
+    }
+
+    @Test("A setting just saved is there, whoever else asks for the name of the person at the same time", .timeLimit(.minutes(1)))
+    func settingsAmongThreads() throws {
+        let name = "versailles-test-\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: name))
+        let isOver = OSAllocatedUnfairLock(initialState: false), others = DispatchGroup()
+        defer {
+            isOver.withLock { $0 = true }
+            others.wait()
+            settings.removePersistentDomain(forName: name)
+        }
+        for _ in 0..<8 {
+            others.enter()
+            Thread.detachNewThread {
+                while !isOver.withLock({ $0 }) { _ = NSUserName() }
+                others.leave()
+            }
+        }
+        let lost = (1...2_000).filter { turn in
+            settings.set(turn, forKey: "turn")
+            return settings.integer(forKey: "turn") != turn
+        }
+        #expect(lost.isEmpty)
     }
 
     @Test("A program that counts from the shadow of its window is told by the size it gives, so a password is covered where it is")
