@@ -131,7 +131,7 @@ struct UnreadPageTests {
     }
 
     /// The words settle these, whatever the page shows.
-    @Test(arguments: ["aumenta o volume", "rola pra baixo", "abre uma nova aba", "abre o Notas"])
+    @Test(arguments: ["aumenta o volume", "rola pra baixo", "abre uma nova aba", "abre o Notas", "toca Queen"])
     func whatThePageDoesNotDecideDoesNotWaitForIt(said: String) async {
         let did = await say(said, over: Self.unread(), then: Self.page(), after: nil)
         #expect(!did.pressed.isEmpty && did.waited == .zero && !did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(did)")

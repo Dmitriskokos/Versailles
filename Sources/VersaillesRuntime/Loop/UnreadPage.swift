@@ -19,7 +19,7 @@ enum UnreadPage {
         let decision = FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
         guard !decision.stop, decision.route != .ignore else { return false }
         if case .item? = decision.intent { return true }
-        return decision.actions.isEmpty && AskedHere(transcript, on: nil) != nil
+        return decision.actions.isEmpty && AskedHere(transcript, on: nil)?.isOnlyHere == true
     }
 
     /// The first reading that shows something of the page. Nil when none does before the ceiling.
