@@ -497,10 +497,12 @@ extension WindowsSessionAssembly {
         OpenConversation(
             voice: voice,
             session: .init(listen: { [uiOverlay] in
-                guard await coordinator.listenAgain() else { return false }
                 let seconds = WakeSettings.load().followUpSeconds
+                // Up before the session listens, so no pill of listening comes first.
                 uiOverlay?.showOpenMicrophone(remaining: seconds, total: seconds, ofTheSession: true)
-                return true
+                if await coordinator.listenAgain() { return true }
+                uiOverlay?.hideOpenMicrophone()
+                return false
             }, close: { await coordinator.endListening() },
             hearsHere: { [weak self] in self?.hearsHere == true },
             tellHow: { [weak self] in await self?.tellHowToSpeakAgain(coordinator) }, over: { await requests.conversationEnded() }),

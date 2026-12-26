@@ -67,7 +67,7 @@ struct AccessibleStates: Sendable, Equatable {
     private var bits: UInt64 = 0
 
     init(_ value: BusValue?) {
-        for (index, word) in (value?.list ?? []).prefix(2).enumerated() { bits |= UInt64(word.number ?? 0) << (32 * index) }
+        for (index, word) in (value?.list ?? []).prefix(2).enumerated() { bits |= UInt64(word.number.flatMap { UInt32(exactly: $0) } ?? 0) << (32 * index) }
     }
 
     init(_ states: AccessibleState...) { for state in states { bits |= 1 << state.rawValue } }
@@ -87,7 +87,8 @@ struct AccessibleKind: Equatable, Sendable {
         (self.rawRole, self.role, self.subrole) = (rawRole, role, subrole)
     }
 
-    static let application = 75, frame = 23, window = 69, webDocument = 95, passwordText = 40, menuBar = 34, terminal = 60, cell = 56, document = 94
+    static let application = 75, frame = 23, window = 69, webDocument = 95, webFrame = 28, passwordText = 40, menuBar = 34, terminal = 60, cell = 56, document = 94
+    static let comboBox = 11, menu = 33, panel = 39
     /// Roles whose words are only in their text, not in their name.
     static let wordsInText: Set<Int> = [29, 73, 81, 83, 85, 109, 116, 122, 123, 32, 56, 88, 105, 108]
     static let withRange: Set<Int> = [42, 48, 51, 52, 103]
@@ -105,7 +106,7 @@ struct AccessibleKind: Equatable, Sendable {
         case 16, 2, 9, 19, 22: return isRoot ? AccessibleKind("AXWindow", .window, "AXDialog") : AccessibleKind("AXGroup", .group, "AXApplicationDialog")
         case webDocument: return AccessibleKind("AXWebArea", .other)
         case passwordText: return AccessibleKind("AXTextField", .textField, "AXSecureTextField")
-        case terminal: return AccessibleKind("AXTextArea", .textArea)
+        case terminal: return AccessibleKind("AXTextArea", .textArea, ScreenElement.terminalSubrole)
         case 61, 76, 77, 79, 82, 94, 96:
             if isEditable { return states.contains(.multiLine) || role == document ? AccessibleKind("AXTextArea", .textArea) : AccessibleKind("AXTextField", .textField) }
             return role == 79 ? AccessibleKind("AXTextField", .textField) : role == 61 ? AccessibleKind("AXStaticText", .staticText)

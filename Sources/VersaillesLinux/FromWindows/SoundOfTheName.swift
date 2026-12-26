@@ -19,7 +19,7 @@ final class SoundOfTheName: NameSoundScoring, @unchecked Sendable {
 
     /// Beside the program, where the installer puts it. Nil without it: only the words count then.
     static func inTheApp(_ program: URL? = Bundle.main.executableURL) -> SoundOfTheName? {
-        let folder = ProcessInfo.processInfo.environment["VERSAILLES_RESOURCES"].map { URL(fileURLWithPath: $0) } ?? program?.deletingLastPathComponent()
+        let folder = developmentResources.map { URL(fileURLWithPath: $0) } ?? program?.deletingLastPathComponent()
         guard let file = folder?.appendingPathComponent("versailles.f16"), FileManager.default.fileExists(atPath: file.path) else { return nil }
         return SoundOfTheName(file: file)
     }

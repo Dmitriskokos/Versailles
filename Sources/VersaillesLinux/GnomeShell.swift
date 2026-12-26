@@ -9,7 +9,8 @@ struct ShellWindow: Decodable, Sendable, Equatable {
     var id: UInt64
     var pid: Int32
     var title: String
-    /// `MetaWindowType`: 0 normal, 1 desktop, 2 dock, 3 dialog, 4 modal dialog; the menus come from 8 on.
+    /// `MetaWindowType`: 0 normal, 1 desktop, 2 dock, 3 dialog, 4 modal dialog, 5 toolbar, 6 menu, 7 utility, 8 splash, 9 and 10 menus, 11 tip,
+    /// 12 notice, 13 list of a box, 14 what is being dragged, 15 any other that opens over the rest.
     var kind: Int
     /// The file that describes its application, `org.gnome.Calculator.desktop`.
     var app: String?
@@ -41,6 +42,8 @@ struct ShellWindow: Decodable, Sendable, Equatable {
 
     /// A program's own window, not its menus nor the desktop.
     var isMain: Bool { [0, 3, 4, 5].contains(kind) }
+    var isMenu: Bool { [6, 9, 10, 13].contains(kind) }
+    var isBeingDragged: Bool { kind == 14 }
 
     /// The window as its program counts it, told by the size the program gives: Chrome's has the shadow, most have not.
     /// Nil when it is the size of neither.
