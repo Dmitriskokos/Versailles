@@ -69,7 +69,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
     }
 
     /// The request for the site of the app `name`, when that is all that is said from `start` on: "não o app, o site", which Apple writes
-    /// "no app o site". "Não, o site do banco" names something else. `isOver`: nothing may still come after it.
+    /// "no app o site" or "na o app o site". "Não, o site do banco" names something else. `isOver`: nothing may still come after it.
     static func site(in said: LiveSpeechTokens, from start: Int, for name: String, isOver: Bool, locale: String, fastPath: FastPathEngine) -> String? {
         let isEnglish = locale.hasPrefix("en")
         guard asksForTheSite(said, from: start, isOver: isOver, isEnglish: isEnglish),
@@ -85,7 +85,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
     public static func site(inWhole text: String, locale: String, fastPath: FastPathEngine) -> String? {
         let said = LiveSpeechTokens(SpokenImperatives.canonical(text)), words = said.words
         guard let last = words.last(where: { !LiveSpeechCoordinator.softWords.contains($0) }), sites.contains(last), opens(words[0]) else { return nil }
-        return words.indices.dropFirst().lazy.filter { ["nao", "no", "not"].contains(words[$0]) }.compactMap { cut in
+        return words.indices.dropFirst().lazy.filter { ["nao", "no", "na", "not"].contains(words[$0]) }.compactMap { cut in
             application(in: said.text(of: 0..<cut).trimmingConnectors(), locale, fastPath).flatMap {
                 site(in: said, from: cut, for: $0.displayName, isOver: true, locale: locale, fastPath: fastPath)
             }
@@ -97,10 +97,11 @@ public enum OpeningTakenBack: Hashable, Sendable {
         guard let first = words[start...].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }),
               let last = words.lastIndex(where: { !LiveSpeechCoordinator.softWords.contains($0) }), first < last, sites.contains(words[last]) else { return false }
         let before = words[first..<last], denials = isEnglish ? ["not"] : ["nao"]
-        guard (denials + ["no"]).contains(words[first]), before.allSatisfy((isEnglish ? englishWords : portugueseWords).contains) else { return false }
+        guard (denials + (isEnglish ? ["no"] : ["no", "na"])).contains(words[first]), before.allSatisfy((isEnglish ? englishWords : portugueseWords).contains) else { return false }
         // "No app, não o site": the app it is.
         if let app = before.lastIndex(where: apps.contains) { return !before[app...].contains(where: denials.contains) }
         if isEnglish { return words[first] == "no" && !before.contains("not") }
+        guard words[first] != "na" else { return false }
         // "Abre o YouTube no site" may still go on: "… do banco".
         if words[first] == "no" { return isOver && before.count == 1 }
         // "Abre o GitHub, não o site": the app it is, as with another app.
