@@ -52,7 +52,7 @@ extension FastPathEngine {
         while next < words.count, CompoundRequest.connectors.contains(words[next]) { next += 1 }
         guard let content = DictatedItem.words(in: said, afterVerbAt: next) else { return nil }
         var found = place.found
-        found.content = .words(content)
+        (found.content, found.isOnlyInApplication) = (.words(content), true)
         return found
     }
 
@@ -63,7 +63,7 @@ extension FastPathEngine {
         guard let bundleID = application.bundleID, let kind = [NewItemKind.note, .document].first(where: kinds.contains),
               let words = DictatedItem.words(in: Self.withoutCourtesy(LiveSpeechTokens(rest)), afterVerbAt: 0) else { return nil }
         return TextPlace(kind: kind, application: FastPathApplication(displayName: application.name, bundleID: bundleID),
-                         name: wasInFront ? TextNormalizer.normalize(application.name) : "", content: .words(words))
+                         name: wasInFront ? TextNormalizer.normalize(application.name) : "", content: .words(words), isOnlyInApplication: true)
     }
 }
 
@@ -81,33 +81,52 @@ extension DictatedItem {
         let opener = ["write", "jot", "type"].contains(said.words[verb]) ? "saying" : "dizendo"
         guard let text = Self.words(afterTheItem: opener + (said.tokens[start - 1].punctuationAfter ? ": " : " ") + said.text(from: start)) else { return nil }
         let words = LiveSpeechTokens(text).words
-        guard let first = words.first, !words.contains(where: DirectWriteRequest.followUpWords.contains),
+        guard let first = words.first, !asides.contains(first), !isWhatIsStillToBeSaid(words), !words.contains(where: DirectWriteRequest.followUpWords.contains),
               !DirectWriteRequest.titleIntroducers.contains(where: { title in words.indices.contains { NewItemRequest.words(words, at: $0, are: title) } }),
               !saysHowOrWhere(words) else { return nil }
-        return typing.contains(said.words[verb]) || !mayBeToMake(first, words) ? text : nil
+        return typing.contains(said.words[verb]) || !mayBeToMake(first, words, inEnglish: opener == "saying") ? text : nil
     }
 
     /// "Dicas de viagem", "três motivos pra viajar", "poema", "a shopping list", "algo bonito", "why the sky is blue".
-    private static func mayBeToMake(_ first: String, _ words: [String]) -> Bool {
+    private static func mayBeToMake(_ first: String, _ words: [String], inEnglish: Bool) -> Bool {
         let counts = first.allSatisfy(\.isNumber) || numbers.contains(first)
         return words.count > 1 && (counts || ["de", "do", "da", "dos", "das", "of", "about", "sobre"].contains(words[1]) && !SearchSites.isInfinitive(first))
             || made.contains(first) || asking.contains(first)
             || WrittenComposition.nouns.contains { $0 == [first] || WrittenComposition.articles.contains(first) && $0.count == 1 && words.contains($0[0]) }
+            // "Outro poema", "cover letter", "some nice tips". "Comprar papel de carta" is something to do.
+            || (inEnglish || !SearchSites.isInfinitive(first)) && words.prefix(4).contains { word in kinds.contains(word) || WrittenComposition.nouns.contains([word]) }
+    }
+
+    /// "Tudo que eu falar", "exatamente o que eu disser", "everything I say": the words are yet to come. "Eu disse que sim" is a text.
+    private static func isWhatIsStillToBeSaid(_ words: [String]) -> Bool {
+        ["tudo", "everything", "all"].contains(words[0]) && words.count > 1 && ["que", "o", "that", "i", "you", "we"].contains(words[1])
+            || words.indices.dropFirst().dropLast().contains { ["eu", "i"].contains(words[$0]) && saying.contains(words[$0 + 1]) }
     }
 
     /// "Bom dia em inglês", "oi três vezes", "comprar pão na lista de compras", "oi no topo".
     private static func saysHowOrWhere(_ words: [String]) -> Bool {
         if ["vezes", "times", "vez", "twice"].contains(words[words.count - 1]) { return true }
         return words.indices.dropLast().contains { at in
-            guard TextPlace.prepositions.contains(words[at]) || words[at] == "at" else { return false }
-            let next = words[(at + 1)...].drop { CompoundRequest.placeDeterminers.contains($0) }.first ?? ""
-            return WritingRequest.isLanguage(next) || looks.contains(next) || places.contains(next)
+            let isWith = ["com", "with"].contains(words[at])
+            guard isWith || TextPlace.prepositions.contains(words[at]) || words[at] == "at" else { return false }
+            let after = words[(at + 1)...].drop { CompoundRequest.placeDeterminers.contains($0) }, next = after.first ?? ""
+            // "Em letras bem grandes", "with big letters", "in all caps".
+            if after.prefix(3).contains(where: lettering.contains) { return true }
+            return !isWith && (WritingRequest.isLanguage(next) || looks.contains(next) || colors.contains(next) || places.contains(next))
         }
     }
 
     private static let numbers: Set<String> = [
         "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "alguns", "algumas", "varios", "varias", "muitos", "muitas", "mais",
         "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "several", "many", "more", "few",
+    ]
+    /// Said on the way to the words, and no part of them: "escreve aí um poema", "write out a list".
+    private static let asides: Set<String> = ["ai", "agora", "aqui", "la", "entao", "now", "then", "there", "here", "just", "up", "out"]
+    private static let saying: Set<String> = ["falar", "falo", "falei", "disser", "digo", "disse", "ditar", "dito", "say", "said", "dictate"]
+    /// Texts and lists that somebody has to think of.
+    private static let kinds: Set<String> = [
+        "ideia", "ideias", "dica", "dicas", "motivo", "motivos", "razoes", "exemplo", "exemplos", "sugestoes", "topicos", "argumentos", "instrucoes", "receita", "receitas",
+        "idea", "ideas", "tip", "tips", "reason", "reasons", "example", "examples", "suggestions", "topics", "arguments", "instructions", "recipe", "recipes",
     ]
     /// What a text is made of, and what says no words at all.
     private static let made: Set<String> = [
@@ -119,8 +138,16 @@ extension DictatedItem {
     private static let asking: Set<String> = [
         "como", "quem", "qual", "quais", "quanto", "quanta", "quantos", "quantas", "onde", "quando", "how", "who", "what", "which", "where", "when", "why",
     ]
+    private static let lettering: Set<String> = [
+        "negrito", "italico", "maiusculas", "maiuscula", "maiusculo", "minusculas", "minuscula", "minusculo", "letra", "letras", "fonte",
+        "bold", "italic", "italics", "caps", "uppercase", "lowercase", "letter", "letters", "font",
+    ]
+    private static let colors: Set<String> = [
+        "vermelho", "azul", "verde", "amarelo", "preto", "branco", "roxo", "rosa", "laranja", "cinza",
+        "red", "blue", "green", "yellow", "black", "white", "purple", "pink", "orange", "gray", "grey",
+    ]
     private static let looks: Set<String> = [
-        "negrito", "italico", "maiusculas", "maiuscula", "minusculas", "letra", "letras", "topicos", "caixa", "bold", "italic", "italics", "caps", "uppercase", "lowercase", "capital",
+        "topicos", "caixa", "capital",
         "python", "javascript", "java", "swift", "html", "c", "ruby", "go", "rust", "sql", "codigo", "code",
     ]
     private static let places: Set<String> = [

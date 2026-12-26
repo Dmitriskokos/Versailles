@@ -25,6 +25,8 @@ public struct TextPlace: Hashable, Sendable {
     /// "Cria uma nota com isso" asks for the item, and the text is in the words after it: the request to put that one there, which says which
     /// one it is. Always for a new item, whatever is open.
     public var asPut: String?
+    /// "Abre o Notas e escreve X" is of that application: a text of another one with the same name is not the place.
+    public var isOnlyInApplication = false
 
     static let prepositions: Set<String> = ["em", "no", "na", "nos", "nas", "num", "numa", "in", "into", "on", "to"]
     fileprivate static let english: Set<String> = ["in", "into", "on", "to"]

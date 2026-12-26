@@ -39,6 +39,26 @@ struct OpenThenWriteLoopTests {
         }
     }
 
+    @Test("With the cursor in another application's text called notes, still in a new note of the one that was named", arguments: [
+        ["abre o Notas e escreve comprar pão"], ["open Notas and write comprar pão"], ["abre o Notas", "e escreve comprar pão"],
+    ])
+    func anotherTextCalledNotes(_ pieces: [String]) async {
+        var editor = ItemMac.editor("Editor", "com.example.editor", pid: 604)
+        (editor.pages, editor.cursor, editor.title) = (["rascunho"], 0, "notas.txt")
+        let apps = [editor, ItemMac.notes], room = ItemRoom(ItemMac(front: "Editor", apps), installed: apps, probes: true)
+        await room.hold(pieces)
+        #expect(room.mac.pages("Editor") == ["rascunho"], "\(room.mac.done) \(room.lines)")
+        #expect(room.mac.pages("Notas") == [ItemMac.oldNote, "comprar pão"], "\(room.mac.done) \(room.lines)")
+    }
+
+    @Test("With the cursor already in a note, where it is", arguments: [["abre o Notas e escreve comprar pão"], ["abre o Notas", "e escreve comprar pão"]])
+    func whereTheCursorIs(_ pieces: [String]) async {
+        let room = Self.room(front: "Notas")
+        await room.hold(pieces)
+        #expect(room.mac.pages("Notas") == [ItemMac.oldNote + "comprar pão"], "\(room.mac.done) \(room.lines)")
+        #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
+    }
+
     @Test("A text to be made is still written by the text model", arguments: [["abre as Notas e escreve um poema sobre o mar"], ["abre as Notas", "e escreve um poema sobre o mar"]])
     func composed(_ pieces: [String]) async {
         let room = Self.room(front: "Ardia")

@@ -91,6 +91,8 @@ struct OpenThenOrderTests {
         ("open Notes and write hello", "hello"), ("open Notes and type good morning", "good morning"), ("open Notes and write call John tomorrow", "call John tomorrow"),
         ("open up Notes and write buy bread", "buy bread"), ("open Notes and write down buy milk", "buy milk"), ("Open Notes for me and type see you soon, please.", "see you soon"),
         ("open Notes and write that the meeting moved to Friday", "the meeting moved to Friday"),
+        ("abre o Notas e escreve comprar papel de carta", "comprar papel de carta"), ("abre o Notas e escreve almoço com a Ana na terça", "almoço com a Ana na terça"),
+        ("abre o Notas e escreve eu disse que sim", "eu disse que sim"), ("open Notes and write lunch with Ana on Friday", "lunch with Ana on Friday"),
     ])
     func written(_ text: String, _ words: String) {
         let place = engine().textPlace(in: text)
@@ -143,6 +145,13 @@ struct OpenThenOrderTests {
         "open Notes and write buy bread in the shopping list", "open Notes and write hello at the top", "open Notes and write my password", "open Notes and write to Ana",
         "open Notes and write names for a cat", "open Notes and write ideas for the party", "open Notes and delete everything", "open Notes and read the last note",
         "open Mail and write good morning", "open Slack and type good morning", "open Safari and type flights to Lisbon", "open Terminal and run ls", "open Terminal and type ls",
+        "abre o Notas e escreve aí um poema", "abre o Notas e escreve agora um poema", "abre o Notas e escreve outro poema", "abre o Notas e escreve aqui comprar pão",
+        "abre o Notas e escreve tudo que eu falar", "abre o Notas e escreve exatamente o que eu disser", "abre o Notas e digita tudo o que eu falar", "abre o Notas e escreve mais umas dicas",
+        "abre o Notas e escreve oi com letras maiúsculas", "abre o Notas e escreve oi em vermelho", "abre o Notas e escreve oi em letras bem grandes", "abre o Notas e escreve oi todo em maiúsculo",
+        "open Notes and write another poem", "open Notes and write everything I say", "open Notes and type exactly what I say", "open Notes and write cover letter",
+        "open Notes and write thank you note", "open Notes and write up a summary", "open Notes and write out a shopping list", "open Notes and write some tips for travelling",
+        "open Notes and write now a poem", "open Notes and write hello in all caps", "open Notes and write hello in big letters", "open Notes and write hello with capital letters",
+        "open Notes and write hello in red",
         "open the note and write buy bread", "open the last note and write buy bread", "open the meeting notes and write buy bread",
         "abre o Finder e abre a pasta Trabalho", "abre o Finder e abre a pasta Downloads e apaga tudo", "abre o Finder e apaga a pasta Downloads", "abre o Finder e procura o contrato",
         "abre o Finder e abre o arquivo mais recente", "abre o Finder e cria uma pasta chamada Downloads", "abre o Finder e abre a pasta Downloads do pendrive",
