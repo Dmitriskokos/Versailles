@@ -400,11 +400,10 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         /// - Parameter answers: the password fields of each part of `look`, in the same order.
         init(_ look: Look, answers: [[Rect]?]) {
             rects = look.rects
-            // GTK tells what is in a menu with the window it opened from, in places that are not the menu's own.
             let clear = Dictionary(grouping: zip(look.parts, answers).filter { !$0.0.window.isMenu }, by: \.0.window.pid)
                 .filter { $0.value.allSatisfy { $0.1 == [] } }
             for (part, fields) in zip(look.parts, answers) {
-                let isClearWithItsWindow = fields == nil && part.window.isMenu && clear[part.window.pid] != nil
+                let isClearWithItsWindow = fields == nil && part.isToldByItsWindow && clear[part.window.pid] != nil
                 windows[part.window.id] = Secrets(shown: part.shown, fields: isClearWithItsWindow ? [] : fields)
             }
         }
@@ -416,7 +415,11 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
 
     /// What is hidden because of whose window it is, and the windows whose password fields are still to be asked for, each with what of it shows.
     struct Look: Sendable {
-        struct Part: Sendable { var window: ShellWindow, shown: [Rect] }
+        struct Part: Sendable {
+            var window: ShellWindow, shown: [Rect]
+            /// A menu whose program tells what is in it with the window it opened from.
+            var isToldByItsWindow = false
+        }
         var rects: [Rect] = [], parts: [Part] = []
     }
 
@@ -435,8 +438,18 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
     }
 
     func hidden(in state: ShellState) async -> Hidden {
-        let look = Self.look(at: state.windows, own: ownProcessIDs)
-        return Hidden(look, answers: await bus.together(look.parts) { [bus] in await bus.secrets(of: $0.window, isEnlarged: state.isEnlarged) })
+        var look = Self.look(at: state.windows, own: ownProcessIDs)
+        let windows = look.parts.map(\.window)
+        let answers = await bus.together(look.parts) { [bus] part -> [Rect]? in
+            guard part.window.isMenu, let holder = await bus.holder(of: part.window, among: windows, isEnlarged: state.isEnlarged) else {
+                return await bus.secrets(of: part.window, isEnlarged: state.isEnlarged)
+            }
+            return await bus.secrets(of: holder, isEnlarged: state.isEnlarged)?.filter { $0.intersection(part.window.frame) != nil }
+        }
+        for index in look.parts.indices where answers[index] == nil && look.parts[index].window.isMenu {
+            look.parts[index].isToldByItsWindow = await bus.tellsMenusWithTheirWindow(look.parts[index].window)
+        }
+        return Hidden(look, answers: answers)
     }
 
     // MARK: Changes

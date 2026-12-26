@@ -87,7 +87,8 @@ struct AccessibleKind: Equatable, Sendable {
         (self.rawRole, self.role, self.subrole) = (rawRole, role, subrole)
     }
 
-    static let application = 75, frame = 23, window = 69, webDocument = 95, passwordText = 40, menuBar = 34, terminal = 60, cell = 56, document = 94
+    static let application = 75, frame = 23, window = 69, webDocument = 95, webFrame = 28, passwordText = 40, menuBar = 34, terminal = 60, cell = 56, document = 94
+    static let comboBox = 11, menu = 33, panel = 39
     /// Roles whose words are only in their text, not in their name.
     static let wordsInText: Set<Int> = [29, 73, 81, 83, 85, 109, 116, 122, 123, 32, 56, 88, 105, 108]
     static let withRange: Set<Int> = [42, 48, 51, 52, 103]

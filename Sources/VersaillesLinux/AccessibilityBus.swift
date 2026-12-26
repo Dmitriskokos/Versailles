@@ -144,8 +144,11 @@ final class AccessibilityBus: Sendable {
         async let least = property(object, Interface.value, "MinimumValue")?.number
         async let most = property(object, Interface.value, "MaximumValue")?.number
         guard let value = await value, let least = await least, let most = await most else { return nil }
-        return [value, least, most]
+        return Self.range([value, least, most])
     }
+
+    /// Nil when one of them is no number or is out of any scale, a time in microseconds included: who counts with them turns them into an `Int`.
+    static func range(_ told: [Double]) -> [Double]? { told.allSatisfy { abs($0) < 1e15 } ? told : nil }
 
     private func placeholder(of object: Accessible) async -> String? {
         guard let answer = try? await ask(object, Interface.accessible, "GetAttributes") else { return nil }
@@ -264,6 +267,7 @@ final class AccessibilityBus: Sendable {
                     let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
                         : isEnlarged ? Self.scale(ofPage: node.extents, in: nodes[node.parent!].extents) : 1)
                     let page = scale != nil
+                    if isEnlarged, node.role == AccessibleKind.webDocument, node.extents == nil || nodes[node.parent!].extents == nil { tree.unread = true }
                     if nodes[node.parent!].role == AccessibleKind.document { node.states.set(.focused, false) }
                     if let scale { node.extents = node.extents?.divided(by: scale) }
                     if !includeOffscreen, isOffscreen(node, in: area) {
@@ -406,7 +410,8 @@ final class AccessibilityBus: Sendable {
     }
 
     func windows(of program: Accessible) async -> [Window] {
-        await together(await children(of: program)) { object in
+        // A program may name objects of another as its own, and who it is was asked of this one alone.
+        await together(await children(of: program).filter { $0.program == program.program }) { object in
             async let title = self.name(of: object)
             async let extents = self.extents(of: object)
             return Window(object: object, title: await title, states: await self.states(of: object) ?? AccessibleStates(), extents: await extents)
@@ -442,6 +447,12 @@ final class AccessibilityBus: Sendable {
             process == window.pid || box != nil && process.flatMap(flatpakScope(of:)) == box
         }
         return await together(own) { await self.windows(of: $0.0) }.flatMap { $0 }
+    }
+
+    /// GTK tells what is in a menu with the window it opened from, in places that are not the menu's own. The others tell it by itself, if at all.
+    func tellsMenusWithTheirWindow(_ window: ShellWindow) async -> Bool {
+        guard let one = await siblings(of: window).first else { return false }
+        return await toolkit(of: one.object).lowercased().hasPrefix("gtk")
     }
 
     private func match(for window: ShellWindow) async -> Window? {
@@ -510,7 +521,9 @@ final class AccessibilityBus: Sendable {
         }
         guard let page else { return nil }
         async let extents = extents(of: page.0)
-        return (page.0, Self.scale(ofPage: await extents, in: await self.extents(of: page.holder)))
+        // Without both places nobody knows how it counts.
+        guard let holder = await self.extents(of: page.holder), let place = await extents else { return nil }
+        return (page.0, Self.scale(ofPage: place, in: holder))
     }
 
     /// What is at a point of a window, the innermost.
@@ -551,12 +564,50 @@ final class AccessibilityBus: Sendable {
         return found
     }
 
-    /// Every object with the role 40 (a password field), whatever its states, attributes and interfaces: the roles are a set
-    /// of bits, 32 in each number.
-    private static let passwordFields: [BusArgument] = [
-        .written(type: "(aiia{ss}iaiiasib)", "([0, 0], 1, {}, 1, [0, \(1 << (AccessibleKind.passwordText - 32)), 0, 0], 2, [], 1, false)"),
-        .unsigned(1), .int(0), .flag(true),
-    ]
+    /// Every object with one of `roles` and all of `states`, whatever its attributes and interfaces: both are sets of bits, 32 in each number.
+    private static func matches(_ roles: [Int], _ states: [AccessibleState] = [], most: Int = 0) -> [BusArgument] {
+        func bits(_ values: [Int], words: Int) -> String {
+            var all = [UInt32](repeating: 0, count: words)
+            for value in values { all[value / 32] |= 1 << (value % 32) }
+            return all.map { "\(Int32(bitPattern: $0))" }.joined(separator: ", ")
+        }
+        return [
+            .written(type: "(aiia{ss}iaiiasib)", "([\(bits(states.map { Int($0.rawValue) }, words: 2))], 1, {}, 1, [\(bits(roles, words: 4))], 2, [], 1, false)"),
+            .unsigned(1), .int(Int32(most)), .flag(true),
+        ]
+    }
+
+    private static let fieldsAndPages = matches([AccessibleKind.passwordText, AccessibleKind.webDocument, AccessibleKind.webFrame])
+    private static let openThings = matches([AccessibleKind.menu, AccessibleKind.panel, AccessibleKind.comboBox], [.showing], most: 300)
+
+    /// The window that tells what is in a menu, each thing at its own place, as browsers do with the menus, lists and calendars they open.
+    func holder(of menu: ShellWindow, among windows: [ShellWindow], isEnlarged: Bool) async -> ShellWindow? {
+        for window in windows where window.pid == menu.pid && !window.isMenu {
+            for candidate in Self.alike(await siblings(of: window), window) where ["Gecko", "Chromium"].contains(await toolkit(of: candidate.object)) {
+                guard let answer = try? await ask(candidate.object, Interface.collection, "GetMatches", Self.openThings, timeout: .seconds(2)) else { continue }
+                let layout = window.layout(root: candidate.extents)
+                let isTold = await together((answer[0]?.list ?? []).compactMap(Accessible.init)) { object in
+                    async let role = self.role(of: object), states = self.states(of: object)
+                    guard let place = await self.extents(of: object), let states = await states, states.contains(.showing) else { return false }
+                    let isField = await role == AccessibleKind.comboBox
+                    guard !isField || states.contains(.expanded) else { return false }
+                    let scale = isEnlarged ? await self.page(around: object)?.scale ?? 1 : 1
+                    return Self.isDrawn(layout.onScreen(place.divided(by: scale)), isOpenField: isField, in: menu.frame)
+                }
+                if isTold.contains(true) { return window }
+            }
+        }
+        return nil
+    }
+
+    /// Whether what is told at `place` is what a menu shows: the same place or, for an open field, the one its list hangs from.
+    static func isDrawn(_ place: Rect, isOpenField: Bool, in menu: Rect) -> Bool {
+        // Borders and roundings differ by a point or two.
+        func near(_ one: Double, _ other: Double) -> Bool { abs(one - other) <= 4 }
+        guard near(place.minX, menu.minX) else { return false }
+        if isOpenField { return near(place.maxY, menu.minY) || near(place.minY, menu.maxY) }
+        return near(place.minY, menu.minY) && near(place.maxX, menu.maxX) && near(place.maxY, menu.maxY)
+    }
 
     /// The password fields that show in a window, on the screen. Nil when nobody can tell: its program shows nothing to assistive technologies,
     /// did not answer, or has more in the window than is read.
@@ -575,25 +626,41 @@ final class AccessibilityBus: Sendable {
     private func secrets(in window: Accessible, isEnlarged: Bool) async -> [Rect]? {
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
-        if ["Gecko", "Chromium"].contains(await toolkit(of: window)), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.passwordFields, timeout: .seconds(2)) {
-            let objects = (answer[0]?.list ?? []).compactMap(Accessible.init)
-            let places = await together(objects) { object -> (shows: Bool, place: Rect?) in
-                async let extents = self.extents(of: object)
-                guard await self.states(of: object)?.contains(.showing) != false else { return (false, nil) }
-                let scale = isEnlarged ? await self.page(around: object)?.scale ?? 1 : 1
-                return (true, await extents?.divided(by: scale))
-            }.filter(\.shows).map(\.place)
-            return places.contains(nil) ? nil : places.compactMap { $0 }
+        if ["Gecko", "Chromium"].contains(await toolkit(of: window)), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
+            guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count else { return nil }
+            let found = Self.passwords(in: await together(objects) { await self.browserPart($0, isEnlarged: isEnlarged) })
+            // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
+            if found.sawAPage { return found.fields }
         }
         let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true)
         return Self.passwords(in: tree)
+    }
+
+    /// A password field, a page or a frame of one, as a browser tells it. Without `role`, `isEmpty` or `place` it did not say.
+    struct BrowserPart: Sendable { var role: Int?, shows = true, isEmpty: Bool?, place: Rect? }
+
+    private func browserPart(_ object: Accessible, isEnlarged: Bool) async -> BrowserPart {
+        async let role = role(of: object), children = childrenTold(by: object), extents = extents(of: object)
+        let shows = await states(of: object)?.contains(.showing) != false
+        var part = BrowserPart(role: await role, shows: shows, isEmpty: await children?.isEmpty, place: await extents)
+        if isEnlarged, shows, let place = part.place { part.place = await page(around: object).map { place.divided(by: $0.scale) } }
+        return part
+    }
+
+    /// The places to hide of what a browser found. A page that shows with nothing in it is one the browser did not tell yet: it is hidden as a field is.
+    static func passwords(in parts: [BrowserPart]) -> (sawAPage: Bool, fields: [Rect]?) {
+        let shown = parts.filter(\.shows), pages: Set<Int?> = [AccessibleKind.webDocument, AccessibleKind.webFrame]
+        let hidden = shown.filter { !pages.contains($0.role) || $0.isEmpty != false }.map(\.place)
+        // -1 is how a program says that it does not know.
+        let isTold = hidden.allSatisfy { $0.map { $0.size.width >= 0 && $0.size.height >= 0 } == true }
+        return (shown.contains { $0.role == AccessibleKind.webDocument }, isTold ? hidden.compactMap { $0 } : nil)
     }
 
     /// Nil when some part of the window was not read, when a password is there and nobody says where, and for a window with nothing inside.
     static func passwords(in tree: Tree) -> [Rect]? {
         guard !tree.unread, tree.nodes.count > 1 else { return nil }
         let places = tree.nodes.indices.filter { tree.nodes[$0].isSecret }.map { cover($0, in: tree.nodes) }
-        return places.contains(nil) ? nil : places.compactMap { $0 }
+        return places.contains { $0.map { $0.size.width < 0 || $0.size.height < 0 } != false } ? nil : places.compactMap { $0 }
     }
 
     /// GTK 4 leaves the padding of the boxes around an element out of its sums, and tells it above and to the left of where

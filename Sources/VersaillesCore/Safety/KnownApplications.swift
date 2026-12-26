@@ -24,8 +24,10 @@ public enum KnownApplications {
         "org.codeberg.dnkl.foot", "foot", "footclient", "foot-server", "xterm", "uxterm", "debian-xterm", "debian-uxterm",
         "terminator", "guake", "xfce4-terminal", "xfce4-terminal-emulator", "lxterminal", "qterminal", "rxvt", "urxvt",
         "tabby", "rio", "cool-retro-term", "gnome-terminal", "gnome-terminal-server", "ptyxis", "kgx", "konsole", "tilix",
-        "io.elementary.terminal", "deepin-terminal", "mate-terminal", "st", "stterm", "wezterm-gui", "terminology",
+        "io.elementary.terminal", "deepin-terminal", "mate-terminal",
     ]
+    /// The ones that only the name of their program tells.
+    private static let terminalProgramNamesOfLinux: Set<String> = ["st", "stterm", "wezterm-gui", "terminology", "blackbox-terminal"]
 
     /// The same on Windows, by the name of the executable ("powershell", "windowsterminal"), which is also how the application is called there.
     public static let terminalExecutableNames = terminalNamesEverywhere.union([
@@ -62,7 +64,7 @@ public enum KnownApplications {
     public static func isTerminal(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
         return terminalBundleIdentifiers.contains(id) || isExecutable(id, in: terminalExecutableNames, on: system)
-            || system == .linux && terminalNamesEverywhere.contains(id)
+            || system == .linux && (terminalNamesEverywhere.contains(id) || terminalProgramNamesOfLinux.contains(id))
     }
 
     /// `identifier` as the lists have it. On Linux a program without a desktop file goes by the path of its file, `/usr/bin/xterm`: its last part.
@@ -181,7 +183,7 @@ public enum KnownApplications {
         "xdg-desktop-portal-", "org.freedesktop.impl.portal.", "prompting-client_", "desktop-security-center_", "pinentry-", "org.gnupg.pinentry-",
     ]
     private static let securityDialogNamesOfLinux: Set<String> = [
-        "prompting_client_ui", "security_center",
+        "prompting_client_ui", "security_center", "pinentry",
         "ssh-askpass", "x11-ssh-askpass", "sshaskpass", "gnome-ssh-askpass", "ksshaskpass", "org.kde.ksshaskpass", "lxqt-openssh-askpass",
         "gcr-prompter", "gcr-ssh-askpass", "gcr4-ssh-askpass",
         "lxpolkit", "xfce-polkit", "lxqt-policykit-agent", "polkit-mate-authentication-agent-1", "polkit-gnome-authentication-agent-1",
@@ -190,17 +192,24 @@ public enum KnownApplications {
 
     /// The tools that change the system on Linux, by the names of their desktop files.
     public static let systemToolDesktopNames: Set<String> = [
-        "org.gnome.settings", "gnome-control-center", "org.gnome.diskutility", "gparted", "gpartedbin", "org.gnome.tweaks",
+        "org.gnome.settings", "gnome-control-center", "org.gnome.diskutility", "gparted", "org.gnome.tweaks",
         "ca.desrt.dconf-editor", "software-properties-gtk", "software-properties-drivers", "software-properties-livepatch",
         "org.gnome.extensions", "com.mattjakeman.extensionmanager", "org.gnome.firmware", "nm-connection-editor",
         "nvidia-settings", "gufw", "timeshift-gtk", "org.kde.partitionmanager", "firmware-updater_firmware-updater",
         "gnome-language-selector", "system-config-printer",
     ]
 
+    /// The ones whose program is called something else.
+    private static let systemToolProgramNamesOfLinux: Set<String> = [
+        "gnome-disks", "gpartedbin", "gnome-tweaks", "dconf-editor", "gnome-extensions-app", "extension-manager", "gnome-firmware", "partitionmanager",
+        "systemsettings", "org.kde.systemsettings",
+    ]
+
     /// A tool that changes machine-wide settings, by an identifier in any of the systems.
     public static func isSystemTool(_ identifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = identifier.map({ named($0, on: system) }) else { return false }
         return systemToolDesktopNames.contains(id) || isExecutable(id, in: systemToolExecutableNames, on: system)
+            || system == .linux && systemToolProgramNamesOfLinux.contains(id)
     }
 
     /// Where Linux installs programs from, by the names of their desktop files.
@@ -210,7 +219,10 @@ public enum KnownApplications {
     ]
 
     /// One of them, also by the path of its program.
-    static func isInstaller(_ identifier: String, on system: HostSystem = .current) -> Bool { installerDesktopNames.contains(named(identifier, on: system)) }
+    static func isInstaller(_ identifier: String, on system: HostSystem = .current) -> Bool {
+        let id = named(identifier, on: system)
+        return installerDesktopNames.contains(id) || system == .linux && ["gnome-software", "plasma-discover", "snap-store"].contains(id)
+    }
 
     // MARK: Password managers
 
@@ -273,7 +285,7 @@ public enum KnownApplications {
     private static func isLooseBrowser(_ identifier: String) -> Bool {
         if identifier.hasPrefix("/") {
             let name = named(identifier, on: .linux)
-            return browserExecutableNames.contains(name) || browserDesktopNames.contains(name) || name == "firefox-bin"
+            return browserExecutableNames.contains(name) || browserDesktopNames.contains(name) || ["firefox-bin", "epiphany", "epiphany-browser", "falkon", "konqueror"].contains(name)
         }
         let parts = identifier.split(separator: "-", maxSplits: 1)
         guard parts.count == 2, ["chrome", "chromium", "msedge", "brave", "vivaldi", "opera"].contains(parts[0]) else { return false }

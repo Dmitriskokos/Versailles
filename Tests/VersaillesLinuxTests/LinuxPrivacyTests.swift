@@ -31,6 +31,28 @@ struct LinuxPrivacyTests {
         #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(AccessibleKind.passwordText, nil)])) == nil, "there is one, nobody says where")
     }
 
+    @Test("A browser tells its passwords only with a page that has something in it")
+    func browsers() {
+        typealias Part = AccessibilityBus.BrowserPart
+        let page = AccessibleKind.webDocument, frame = AccessibleKind.webFrame, password = AccessibleKind.passwordText
+        let whole = Rect(x: 0, y: 0, width: 300, height: 200), field = Rect(x: 10, y: 20, width: 100, height: 30)
+        func fields(_ parts: Part...) -> [Rect]? { AccessibilityBus.passwords(in: parts).fields }
+        let full = Part(role: page, isEmpty: false, place: whole)
+        #expect(fields(full) == [])
+        #expect(fields(full, Part(role: password, isEmpty: true, place: field)) == [field])
+        #expect(fields(full, Part(role: password, shows: false, isEmpty: true, place: nil)) == [], "it does not show")
+        #expect(fields(Part(role: page, isEmpty: true, place: whole)) == [whole], "not told yet")
+        #expect(fields(Part(role: page, isEmpty: nil, place: whole)) == [whole], "it did not answer")
+        #expect(fields(full, Part(role: frame, isEmpty: true, place: field)) == [field], "the page of another site inside this one")
+        #expect(fields(full, Part(role: nil, isEmpty: false, place: field)) == [field], "nobody says what it is")
+        for unknown in [nil, Rect(x: -1, y: -1, width: -1, height: -1)] {
+            #expect(fields(full, Part(role: password, isEmpty: true, place: unknown)) == nil, "there is one, nobody says where")
+            #expect(fields(full, Part(role: page, isEmpty: true, place: unknown)) == nil)
+        }
+        #expect(!AccessibilityBus.passwords(in: []).sawAPage && AccessibilityBus.passwords(in: [full]).sawAPage)
+        #expect(!AccessibilityBus.passwords(in: [Part(role: page, shows: false, isEmpty: false, place: whole)]).sawAPage, "the page of another tab")
+    }
+
     @Test("Only a window with the size the shell gives is taken for it, and all the ones that may be it")
     func alike() throws {
         let shell = try window(1)
@@ -86,15 +108,32 @@ struct LinuxPrivacyTests {
         #expect(try plan(window(1, kind: 14), window(2)).parts.map(\.window.id) == [2], "what is being dragged is a picture")
     }
 
-    @Test("A menu that its program does not tell apart is a part of its window, and is hidden unless that one was read and has none")
+    @Test("What a browser opened is known by its place: the thing itself, or the open field its list hangs from")
+    func opened() {
+        let menu = Rect(x: 359, y: 478, width: 408, height: 356)
+        #expect(AccessibilityBus.isDrawn(Rect(x: 358, y: 477, width: 408, height: 355), isOpenField: false, in: menu))
+        #expect(!AccessibilityBus.isDrawn(Rect(x: 359, y: 478, width: 408, height: 300), isOpenField: false, in: menu))
+        #expect(!AccessibilityBus.isDrawn(Rect(x: 160, y: 61, width: 1280, height: 810), isOpenField: false, in: menu))
+        let list = Rect(x: 327, y: 451, width: 320, height: 50)
+        #expect(AccessibilityBus.isDrawn(Rect(x: 327, y: 410, width: 280, height: 40), isOpenField: true, in: list))
+        #expect(AccessibilityBus.isDrawn(Rect(x: 327, y: 501, width: 320, height: 40), isOpenField: true, in: list))
+        #expect(!AccessibilityBus.isDrawn(Rect(x: 327, y: 200, width: 320, height: 40), isOpenField: true, in: list))
+        #expect(!AccessibilityBus.isDrawn(Rect(x: 40, y: 410, width: 320, height: 40), isOpenField: true, in: list))
+        #expect(!AccessibilityBus.isDrawn(Rect(x: 327, y: 410, width: 320, height: 40), isOpenField: false, in: list))
+    }
+
+    @Test("A menu that its program tells with the window it opened from is hidden unless that one was read and has no password")
     func menus() throws {
         let menu = Rect(x: 0, y: 0, width: 300, height: 200), field = Rect(x: 400, y: 20, width: 50, height: 30)
-        func hidden(_ pid: Int, _ answers: [Rect]?...) throws -> [Rect]? {
-            LinuxAccessibilityReader.Hidden(try plan(window(1, kind: 9), window(2, pid: pid, width: 500)), answers: answers).windows[1]?.fields
+        func hidden(_ pid: Int, told: Bool = true, _ answers: [Rect]?...) throws -> [Rect]? {
+            var look = try plan(window(1, kind: 9), window(2, pid: pid, width: 500))
+            look.parts[0].isToldByItsWindow = told
+            return LinuxAccessibilityReader.Hidden(look, answers: answers).windows[1]?.fields
         }
         #expect(try hidden(40, nil, []) == [])
         #expect(try hidden(40, nil, [field]) == nil && hidden(40, nil, nil) == nil)
         #expect(try hidden(41, nil, []) == nil, "of another program")
+        #expect(try hidden(40, told: false, nil, []) == nil, "its program would tell it apart, and did not")
         #expect(try hidden(40, [field], []) == [field])
         #expect(LinuxAccessibilityReader.Hidden.paint(before: .init(try plan(window(1, kind: 9)), answers: [nil]), after: .init(plan(), answers: [])).contains(menu))
     }
@@ -142,6 +181,15 @@ struct LinuxPrivacyTests {
         }
         #expect(AccessibilityBus.place(.list([.number(1), .number(2), .number(3), .number(4)])) == Rect(x: 1, y: 2, width: 3, height: 4))
         #expect(AccessibilityBus.place(.list([.number(1), .number(2)])) == nil)
+    }
+
+    @Test("A slider with a value that makes no sense has none")
+    func ranges() {
+        for wrong in [.nan, .infinity, -.infinity, 1e300, -1e15] as [Double] {
+            #expect(AccessibilityBus.range([wrong, 0, 1]) == nil && AccessibilityBus.range([0, wrong, 1]) == nil && AccessibilityBus.range([0, 0, wrong]) == nil, "\(wrong)")
+        }
+        #expect(AccessibilityBus.range([0.5, 0, 1]) == [0.5, 0, 1])
+        #expect(AccessibilityBus.range([5_400_000_000, 0, 86_400_000_000]) != nil, "a film, in microseconds")
     }
 
     @Test("A place far out of the picture, or that is no place, is painted as far as the picture goes")

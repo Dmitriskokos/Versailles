@@ -55,7 +55,8 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
 
     private func take(_ config: CaptureConfiguration) async throws -> (frame: ScreenFrame, pixels: Pixels) {
         let state = try await shell.state()
-        async let hidden = reader.hidden(in: state)
+        // One reading ends before the picture and the other starts after it: a field that moved in between is in different places in them.
+        let before = await reader.hidden(in: state)
         guard var whole = Self.decode(try await shell.picture(cursor: config.showsCursor)) else {
             throw VersaillesError.system(operation: "capture.decode", code: 0)
         }
@@ -69,7 +70,7 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         let origin = Point(x: screens.map(\.minX).min()!, y: screens.map(\.minY).min()!)
         let scale = Double(whole.width) / max(1, screens.map(\.maxX).max()! - origin.x)
         // What moved while the picture was taken, with its window or inside it, is covered where it was and where it is.
-        let secrets = await LinuxAccessibilityReader.Hidden.paint(before: hidden, after: reader.hidden(in: try await shell.state()))
+        let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: try await shell.state()))
         func inPixels(_ rect: Rect) -> Rect {
             Rect(x: (rect.minX - origin.x) * scale, y: (rect.minY - origin.y) * scale, width: rect.size.width * scale, height: rect.size.height * scale)
         }

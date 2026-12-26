@@ -32,7 +32,7 @@ struct LinuxDialogsTests {
         "prompting-client_daemon", "/snap/prompting-client/104/bin/prompting_client_ui",
         "desktop-security-center_desktop-security-center", "/snap/desktop-security-center/74/bin/security_center",
         // The password of a key.
-        "org.gnupg.pinentry-qt", "/usr/bin/pinentry-qt", "/usr/bin/pinentry-fltk", "/usr/bin/pinentry-gtk-2", "Pinentry-gtk-2",
+        "org.gnupg.pinentry-qt", "/usr/bin/pinentry-qt", "/usr/local/bin/pinentry", "/usr/bin/pinentry-fltk", "/usr/bin/pinentry-gtk-2", "Pinentry-gtk-2",
         "/usr/libexec/ssh-askpass/x11-ssh-askpass", "SshAskpass", "/usr/lib/openssh/gnome-ssh-askpass", "gnome-ssh-askpass", "org.kde.ksshaskpass",
         "/usr/bin/lxqt-openssh-askpass", "/usr/libexec/gcr-prompter", "/usr/libexec/gcr4-ssh-askpass",
         // The one of the administrator.
