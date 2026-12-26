@@ -419,7 +419,7 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 - **Comandos que nunca rodam**, além dos da seção 5: os que baixam e executam (`iwr … | iex`, `mshta https:…`), o PowerShell codificado, `format`, `diskpart`, apagar a raiz de um disco, desligar o antivírus, o firewall ou o Controle de Conta, e copiar as senhas guardadas.
 
 
-### 6.13 As quatro linhas dos Ajustes (26/12/2026)
+### 6.14 As quatro linhas dos Ajustes (26/12/2026)
 
 A página **Confirmações**, igual no Mac, no Windows e no Linux, tem quatro linhas, todas ligadas por padrão:
 
