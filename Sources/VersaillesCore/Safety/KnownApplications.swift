@@ -172,9 +172,10 @@ public enum KnownApplications {
     }
 
     /// Whether `identifier` is of the calculator that comes with the system, by where it lives and never by its name: another one, or one on
-    /// a page, may do anything with a key.
-    static func isSystemCalculator(_ identifier: String?) -> Bool {
+    /// a page, may do anything with a key. On Linux it is the one of GNOME, by its desktop file: the package's and Flatpak's, or the snap's.
+    package static func isSystemCalculator(_ identifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = identifier?.lowercased() else { return false }
+        if system == .linux { return ["org.gnome.calculator", "gnome-calculator_gnome-calculator", "/usr/bin/gnome-calculator"].contains(id) }
         if id == "com.apple.calculator" { return true }
         if isSystemStoreProgram(id) { return id.contains(#"\windowsapps\microsoft.windowscalculator_"#) }
         return comesWithWindows(id) && ["calc", "win32calc"].contains(executableName(id, on: .windows) ?? "")

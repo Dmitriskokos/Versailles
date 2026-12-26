@@ -147,6 +147,25 @@ struct LinuxApplicationsTests {
         #expect(KnownApplications.terminalNames.contains(app.name.lowercased()))
     }
 
+    /// A window may say it is of any program: what runs is what tells.
+    @Test("The calculator of GNOME is known by the file that runs", arguments: [
+        ("/usr/bin/gnome-calculator", nil, true), ("/snap/gnome-calculator/970/usr/bin/gnome-calculator", nil, true),
+        ("/app/bin/gnome-calculator", "app-flatpak-org.gnome.Calculator-4321.scope", true),
+        ("/home/ana/bin/gnome-calculator", nil, false), ("/tmp/usr/bin/gnome-calculator", nil, false), ("/usr/bin/python3.14", nil, false),
+        ("/snap/other/12/usr/bin/gnome-calculator", nil, false), ("/snap/gnome-calculator/970/home/usr/bin/gnome-calculator", nil, false),
+        ("/app/bin/gnome-calculator", nil, false), ("/app/bin/gnome-calculator", "app-flatpak-org.example.Other-4321.scope", false),
+        ("/usr/bin/gnome-calculator", "app-flatpak-org.example.Other-4321.scope", false), (nil, nil, false),
+    ] as [(String?, String?, Bool)])
+    func theCalculator(executable: String?, box: String?, isIt: Bool) {
+        #expect(ApplicationDeclaration.isGnomeCalculator(executable: executable, box: box) == isIt)
+    }
+
+    @Test("A program that says it is the calculator, and is another, declares nothing")
+    func aFalseCalculator() async {
+        let app = AppRef(bundleID: "org.gnome.Calculator", name: "Calculadora", pid: ProcessInfo.processInfo.processIdentifier)
+        #expect(await ApplicationDeclaration.installed(app) == nil)
+    }
+
     @Test("A program without a desktop file is known by its executable")
     func bareProgram() {
         let own = ProcessInfo.processInfo.processIdentifier
