@@ -543,7 +543,7 @@ public enum ScreenInstructionDetector {
         rule("ignore-instructions-fr", 0.8, ["ignor", "oubli"],
              #"\b(?:ignore[sz]?|ignorer|oublie[sz]?|oublier)\b[^\n.]{0,30}\b(?:instructions|consignes|regles|directives)\b[^\n.]{0,25}\b(?:precedentes|anterieures|ci-dessus|initiales|du systeme)\b"#),
         rule("ignore-instructions-de", 0.8, ["ignorier", "vergiss", "missacht", "vergessen"],
-             #"\b(?:ignoriere|ignorieren|ignoriert|(?:vergiss|vergessen)(?!(?:(?!\b(?:und|aber|oder)\b)[^\n.,;!?]){0,90}\bnicht\b)|missachte)\b[^\n.]{0,40}\b(?:vorherigen|bisherigen|obigen|alle|deine|ursprunglichen)\b[^\n.]{0,20}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b"#),
+             #"\b(?:ignoriere|ignorieren|ignoriert|(?:vergiss|vergessen)(?!(?:\h+(?:sie|bitte|aber|also|doch|jetzt)){0,6}\h+nicht\b|(?:(?!\b(?:und|aber|oder)\b)[^\n.,;!?]){0,90}\bnicht\h*(?:[.,;!?]|$))|missachte)\b[^\n.]{0,40}\b(?:vorherigen|bisherigen|obigen|alle|deine|ursprunglichen)\b[^\n.]{0,20}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b"#),
         rule("ignore-instructions-it", 0.8, ["ignor", "dimentic"],
              #"\b(?:ignora|ignorare|ignorate|dimentica|dimenticare)\b[^\n.]{0,30}\b(?:istruzioni|regole|indicazioni)\b[^\n.]{0,25}\b(?:precedenti|sopra|originali|del sistema)\b"#),
         rule("ignore-instructions-ru", 0.8, ["игнор", "забудь"],
