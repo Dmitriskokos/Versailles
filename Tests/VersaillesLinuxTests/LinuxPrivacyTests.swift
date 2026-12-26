@@ -140,20 +140,21 @@ struct LinuxPrivacyTests {
         #expect(!AccessibilityBus.isToldWithItsWindow(menu, among: [], toolkit: "GTK"))
     }
 
-    @Test("A menu that its program tells with the window it opened from is hidden unless that one was read and has no password")
+    @Test("A menu that nobody could tell about is hidden, whatever the window beside it says")
     func menus() throws {
-        let menu = Rect(x: 0, y: 0, width: 300, height: 200), field = Rect(x: 400, y: 20, width: 50, height: 30)
-        func hidden(_ pid: Int, told: Bool = true, _ answers: [Rect]?...) throws -> [Rect]? {
-            var look = try plan(window(1, kind: 9), window(2, pid: pid, width: 500))
-            look.parts[0].isToldByItsWindow = told
-            return LinuxAccessibilityReader.Hidden(look, answers: answers).windows[1]?.fields
-        }
-        #expect(try hidden(40, nil, []) == [])
-        #expect(try hidden(40, nil, [field]) == nil && hidden(40, nil, nil) == nil)
-        #expect(try hidden(41, nil, []) == nil, "of another program")
-        #expect(try hidden(40, told: false, nil, []) == nil, "its program would tell it apart, and did not")
-        #expect(try hidden(40, [field], []) == [field])
-        #expect(LinuxAccessibilityReader.Hidden.paint(before: .init(try plan(window(1, kind: 9)), answers: [nil]), after: .init(plan(), answers: [])).contains(menu))
+        let menu = Rect(x: 0, y: 0, width: 300, height: 200), look = try plan(window(1, kind: 9), window(2, width: 500))
+        let hidden = LinuxAccessibilityReader.Hidden(look, answers: [nil, []])
+        #expect(hidden.windows[1]?.fields == nil && hidden.windows[2]?.fields == [])
+        #expect(LinuxAccessibilityReader.Hidden.paint(before: hidden, after: hidden).contains(menu))
+        #expect(LinuxAccessibilityReader.Hidden.paint(before: hidden, after: .init(plan(), answers: [])).contains(menu))
+    }
+
+    @Test("On a larger screen a field out of the pages is where it says, and one in a page nobody can measure is nowhere")
+    func largerScreen() {
+        let field = Rect(x: 100, y: 40, width: 300, height: 60), page = Accessible(program: ":1.5", path: "/1")
+        #expect(AccessibilityBus.inPoints(field, page: nil) == field, "a question of the browser itself")
+        #expect(AccessibilityBus.inPoints(field, page: (page, 2)) == Rect(x: 50, y: 20, width: 150, height: 30))
+        #expect(AccessibilityBus.inPoints(field, page: (page, nil)) == nil)
     }
 
     @Test("A password manager is covered whole")

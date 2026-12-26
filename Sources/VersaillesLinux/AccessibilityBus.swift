@@ -169,19 +169,25 @@ final class AccessibilityBus: Sendable {
     private func outline(_ object: Accessible, parent: Int?, depth: Int, hiddenToo: Bool = true) async -> AccessibleNode? {
         guard let states = await states(of: object) else { return nil }
         guard hiddenToo || states.contains(.showing) else { return AccessibleNode(object: object, role: 0, states: states, parent: parent, depth: depth) }
-        async let extents = extents(of: object)
+        async let extents = states.contains(.showing) ? placed(object) : extents(of: object)
         async let interfaces = try? ask(object, Interface.accessible, "GetInterfaces")[0]
         guard let role = await role(of: object) else { return nil }
         var node = AccessibleNode(object: object, role: role, states: states)
         node.interfaces = Set((await interfaces?.list ?? []).compactMap(\.text))
         node.extents = await extents
-        for _ in 0..<10 where Self.isYetToBePlaced(node.extents) && node.offers(Interface.component) && states.contains(.showing) {
-            try? await Task.sleep(for: .milliseconds(30))
-            node.extents = await self.extents(of: object)
-        }
         if let size = node.extents?.size, size.width < 0 || size.height < 0 { node.extents = nil }
         (node.parent, node.depth) = (parent, depth)
         return node
+    }
+
+    /// The place of something that shows, waiting for the program to work it out.
+    private func placed(_ object: Accessible) async -> Rect? {
+        var place = await extents(of: object)
+        for _ in 0..<10 where Self.isYetToBePlaced(place) {
+            try? await Task.sleep(for: .milliseconds(30))
+            place = await extents(of: object)
+        }
+        return place
     }
 
     /// Firefox only works out where the things of a page are once somebody asks, and until then says a size of -1. Not any
@@ -244,14 +250,15 @@ final class AccessibilityBus: Sendable {
     /// - Parameter maxInPage: how many elements of web pages, apart from the limit of the others.
     /// - Parameter isEnlarged: some screen shows everything larger; see `scale(ofPage:in:)`.
     /// - Parameter onlyPlaces: neither what the elements say nor the cells of the long lists and of the sheets.
+    /// - Parameter pastItsEdges: what says that it shows is read wherever it says that it is.
     func tree(from root: Accessible, maxElements: Int, maxInPage: Int? = nil, maxDepth: Int, includeOffscreen: Bool, isEnlarged: Bool,
-              onlyPlaces: Bool = false) async -> Tree {
+              onlyPlaces: Bool = false, pastItsEdges: Bool = false) async -> Tree {
         guard let first = await outline(root, parent: nil, depth: 0) else { return Tree() }
         var tree = Tree()
         // The scale of the page each is in, nil outside of pages.
         var nodes = [first], pages: [Double?] = [first.role == AccessibleKind.webDocument ? 1 : nil], level = [0]
         var left = maxElements - 1, leftInPage = maxInPage ?? maxElements
-        let area = first.extents
+        let area = pastItsEdges ? nil : first.extents
         while !level.isEmpty, nodes[level[0]].depth < maxDepth {
             var next: [Int] = []
             let families = await together(level) { [nodes] in ($0, await self.contents(of: nodes[$0], in: area, withCells: !onlyPlaces)) }
@@ -449,11 +456,15 @@ final class AccessibilityBus: Sendable {
         return await together(own) { await self.windows(of: $0.0) }.flatMap { $0 }
     }
 
-    /// Whether what is in a menu is told with the window it opened from, in places that are not the menu's own.
-    func tellsMenusWithTheirWindow(_ menu: ShellWindow) async -> Bool {
-        let windows = await siblings(of: menu)
-        guard let one = windows.first else { return false }
-        return Self.isToldWithItsWindow(menu, among: windows, toolkit: await toolkit(of: one.object))
+    /// Whether what is in a menu is told with the window it opened from, and no window of its program has a password. The things of the menu are
+    /// told at places that are not its own, maybe out of the window: they count wherever they are.
+    func isClearWithItsWindows(_ menu: ShellWindow, isEnlarged: Bool) async -> Bool {
+        let windows = await siblings(of: menu), shown = windows.filter { $0.states.contains(.showing) }
+        guard let one = shown.first, Self.isToldWithItsWindow(menu, among: windows, toolkit: await toolkit(of: one.object)) else { return false }
+        return await together(shown) {
+            let tree = await self.tree(from: $0.object, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: true)
+            return Self.passwords(in: tree) == []
+        }.allSatisfy { $0 }
     }
 
     /// GTK does so. A menu that is there by itself tells its own things, and one that could not be read is not known by its window.
@@ -515,21 +526,32 @@ final class AccessibilityBus: Sendable {
         return scale > 1.05 && scale < 4.2 && abs(page.size.height / holder.size.height - scale) < 0.05 * scale ? scale : 1
     }
 
-    /// The outermost page an object is in, with its scale.
-    func page(around object: Accessible) async -> (object: Accessible, scale: Double)? {
-        var page: (Accessible, holder: Accessible)?, current = object
+    /// The outermost page an object is in, with its scale. Without a scale nobody knows how it counts.
+    func page(around object: Accessible) async -> (object: Accessible, scale: Double?)? { await wayUp(from: object).page }
+
+    /// The outermost page on the way up from an object to its program, and whether the whole way is known: half of it may miss that page.
+    private func wayUp(from object: Accessible) async -> (page: (object: Accessible, scale: Double?)?, isWhole: Bool) {
+        var page: (Accessible, holder: Accessible)?, current = object, isTold = true, isWhole = false
         for _ in 0..<80 {
             let here = current
-            async let role = role(of: here)
-            guard let parent = await parent(of: here) else { break }
-            if await role == AccessibleKind.webDocument { page = (here, parent) }
+            async let told = role(of: here), above = parent(of: here)
+            let role = await told
+            isTold = isTold && role != nil
+            if role == AccessibleKind.application { isWhole = isTold; break }
+            guard let parent = await above else { break }
+            if role == AccessibleKind.webDocument { page = (here, parent) }
             current = parent
         }
-        guard let page else { return nil }
+        guard let page else { return (nil, isWhole) }
         async let extents = extents(of: page.0)
-        // Without both places nobody knows how it counts.
-        guard let holder = await self.extents(of: page.holder), let place = await extents else { return nil }
-        return (page.0, Self.scale(ofPage: place, in: holder))
+        guard let holder = await self.extents(of: page.holder), let place = await extents else { return ((page.0, nil), isWhole) }
+        return ((page.0, Self.scale(ofPage: place, in: holder)), isWhole)
+    }
+
+    /// `place` in points, as what is in no page is told already. Nil in a page that nobody knows how it counts.
+    static func inPoints(_ place: Rect, page: (object: Accessible, scale: Double?)?) -> Rect? {
+        guard let page else { return place }
+        return page.scale.map(place.divided(by:))
     }
 
     /// What is at a point of a window, the innermost.
@@ -540,8 +562,8 @@ final class AccessibilityBus: Sendable {
             return await object(at: Point(x: point.x * scale, y: point.y * scale), in: window)
         }
         let found = await object(at: point, in: window)
-        guard scale != 1, let found, let page = await page(around: found), page.scale != 1 else { return found }
-        return await object(at: Point(x: point.x * page.scale, y: point.y * page.scale), in: page.object) ?? page.object
+        guard scale != 1, let found, let page = await page(around: found), let larger = page.scale, larger != 1 else { return found }
+        return await object(at: Point(x: point.x * larger, y: point.y * larger), in: page.object) ?? page.object
     }
 
     private func object(at point: Point, in window: Accessible) async -> Accessible? {
@@ -583,7 +605,9 @@ final class AccessibilityBus: Sendable {
         ]
     }
 
-    private static let fieldsAndPages = matches([AccessibleKind.passwordText, AccessibleKind.webDocument, AccessibleKind.webFrame])
+    /// The most fields and frames a window is asked about: a page may have as many as it likes, and each takes some questions.
+    private static let mostInAWindow = 300
+    private static let fieldsAndPages = matches([AccessibleKind.passwordText, AccessibleKind.webDocument, AccessibleKind.webFrame], most: mostInAWindow)
     private static let openThings = matches([AccessibleKind.menu, AccessibleKind.panel, AccessibleKind.comboBox], [.showing], most: 300)
 
     /// The window that tells what is in a menu, each thing at its own place, as browsers do with the menus, lists and calendars they open.
@@ -633,7 +657,8 @@ final class AccessibilityBus: Sendable {
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
         if ["Gecko", "Chromium"].contains(await toolkit(of: window)), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
-            guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count else { return nil }
+            guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
+                  told.count < Self.mostInAWindow else { return nil }
             let found = Self.passwords(in: await together(objects) { await self.browserPart($0, isEnlarged: isEnlarged) })
             // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
             if found.sawAPage { return found.fields }
@@ -646,10 +671,13 @@ final class AccessibilityBus: Sendable {
     struct BrowserPart: Sendable { var role: Int?, shows = true, isEmpty: Bool?, place: Rect? }
 
     private func browserPart(_ object: Accessible, isEnlarged: Bool) async -> BrowserPart {
-        async let role = role(of: object), children = childrenTold(by: object), extents = extents(of: object)
+        async let role = role(of: object), children = childrenTold(by: object)
         let shows = await states(of: object)?.contains(.showing) != false
-        var part = BrowserPart(role: await role, shows: shows, isEmpty: await children?.isEmpty, place: await extents)
-        if isEnlarged, shows, let place = part.place { part.place = await page(around: object).map { place.divided(by: $0.scale) } }
+        var part = BrowserPart(role: await role, shows: shows, isEmpty: await children?.isEmpty, place: shows ? await placed(object) : nil)
+        if isEnlarged, let place = part.place {
+            let up = await wayUp(from: object)
+            part.place = up.isWhole ? Self.inPoints(place, page: up.page) : nil
+        }
         return part
     }
 
