@@ -604,6 +604,20 @@ struct SharedMicrophoneTests {
         await shared.requests.stop()
     }
 
+    /// On a busy computer, the sound of the answer still on its way when the next one takes the microphone.
+    @Test func whatWasSaidToAQuestionIsNobodysHoweverLateItComes() async throws {
+        tail.keep(true)
+        let shared = shared()
+        _ = try await shared.commands.startToStop(configuration)
+        tail.begin(at: moment(400))
+        await shared.commands.stop(leavingItFor: .nextRequest)
+        let next = Ear(try await shared.requests.start(configuration))
+        for from in stride(from: 0, to: 560, by: 80) { device.hear(from, from + 80) }
+        #expect(await eventually { next.heard.last == all(0, 560).last })
+        #expect(next.heard == all(400, 560))
+        await shared.requests.stop()
+    }
+
     @Test("a command is nobody's next request, and what follows it is", arguments: [("pt-BR", "pare"), ("en-US", "stop")])
     func afterACommand(locale: String, words: String) async throws {
         let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = shared(tail)

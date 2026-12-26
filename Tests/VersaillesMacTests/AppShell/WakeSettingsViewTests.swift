@@ -55,7 +55,7 @@ struct WakeSettingsViewTests {
     }
 
     /// The dictionaries of the Mac, without case: "Verdade" at the start of a sentence is still a word.
-    @Test func aWordOfTheLanguageIsOrdinary() {
+    @Test(DesktopSession.spelling) func aWordOfTheLanguageIsOrdinary() {
         for word in ["Verdade", "vestido", "verses"] { #expect(OrdinaryWords.contains(word), "\(word)") }
         for word in ["Versales", "Versurras"] { #expect(!OrdinaryWords.contains(word), "\(word)") }
     }

@@ -402,6 +402,7 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
     private var nextFrameID: UInt64 = 1
 
     private let away: @Sendable () -> ScreenOutOfReach?
+    private let windowForPID: @Sendable (Int32) -> WindowInfo?
     /// Nil: Graphics Capture when it answers, otherwise BitBlt.
     public var forcedWay: CaptureWay?
     /// So a test can move a password field between a list and the picture, and see the picture before it is painted.
@@ -411,7 +412,11 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
     public private(set) var lastTiming = CaptureTiming(way: .gdi, windows: 0, capture: 0, paint: 0, reduce: 0, encode: 0)
 
     public convenience init() { self.init(outOfReach: { ScreenOutOfReach.now() }) }
-    init(outOfReach: @escaping @Sendable () -> ScreenOutOfReach?) { away = outOfReach }
+    init(outOfReach: @escaping @Sendable () -> ScreenOutOfReach?,
+         windowForPID: @escaping @Sendable (Int32) -> WindowInfo? = largestVisibleWindow) {
+        away = outOfReach
+        self.windowForPID = windowForPID
+    }
 
     public var outOfReach: ScreenOutOfReach? { away() }
 
@@ -569,7 +574,7 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
     public func captureWindow(pid: Int32, maxDimension: Int, format: CaptureFormat = .png) throws -> ScreenFrame {
         if let reason = outOfReach { throw reason }
         guard pid != OwnWindows.process else { throw VersaillesError.invalidInput("capture.window") }
-        guard let window = largestVisibleWindow(pid: pid) else { throw VersaillesError.system(operation: "capture.window", code: 0) }
+        guard let window = windowForPID(pid) else { throw VersaillesError.system(operation: "capture.window", code: 0) }
         // The same rule as a whole screen: a window of Versailles, or of a password manager, never goes into a picture.
         guard !captureWindowRefused(app: window.appRef) else { throw VersaillesError.invalidInput("capture.window") }
         let displays = collectDisplays(), center = window.frame.center
@@ -586,8 +591,12 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
         }
         let before = try secrets()
         try pixels.take(window.handle)
+        afterThePicture?(pixels)
+        if let reason = outOfReach { throw reason }
         pixels.paint(passwordPaint(before: before, after: try secrets()))
-        return try frame(of: pixels, display: DisplayID(rawValue: UInt32(index + 1)), maxDimension: maxDimension, format: format)
+        let picture = try frame(of: pixels, display: DisplayID(rawValue: UInt32(index + 1)), maxDimension: maxDimension, format: format)
+        if let reason = outOfReach { throw reason }
+        return picture
     }
 
     private static func changeRatio(_ previous: [UInt8], _ current: [UInt8]) -> Double {

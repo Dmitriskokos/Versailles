@@ -157,9 +157,43 @@ struct ReadInPiecesTests {
         }
     }
 
+    @Test("New window orders run only once, at the end of the sentence", arguments: [
+        "minimiza o Safari", "minimize the Safari window", "maximiza o Safari",
+        "coloca a janela em tela cheia", "põe o Safari em tela cheia",
+        "divide a tela entre o Safari e o Notas", "Safari de um lado e Notas do outro",
+        "abre o Safari na esquerda e o Notas na direita",
+    ])
+    func windowOrdersAreNotDoneTwice(_ sentence: String) {
+        let locale = sentence.hasPrefix("minimize") ? "en-US" : "pt-BR"
+        let whole = Self.outcome(of: [sentence], locale: locale)
+        let words = LiveSpeechTokens(sentence).words.joined(separator: " ")
+        for (how, texts) in Self.readings(of: sentence, locale: locale) {
+            let outcome = Self.outcome(of: texts, locale: locale)
+            let isWhole = !outcome.asked.isEmpty && outcome.asked.allSatisfy { words.hasPrefix($0) }
+            #expect(isWhole || outcome == whole, "\(how) \(texts): \(outcome) vs \(whole)")
+        }
+    }
+
     @Test func eachWindowInItsPlace() {
         check("abre o Safari na esquerda e o Notas na direita", "pt-BR",
               Outcome(open: ["Safari", "Notas"], done: ["press ctrl+fn+left in Safari", "press ctrl+fn+right in Notas"]))
+    }
+
+    /// Its side came after it was opened, or never: whatever takes its place finds it the same.
+    @Test("the mind changes with the place half said", arguments: [
+        ("abre o Notas na não o Safari", ["Safari"]), ("abre o Notas na, na verdade o Safari", ["Safari"]), ("abre o Notas na, deixa pra lá", []),
+        ("abre o Notas no o Safari", ["Safari"]), ("open Safari on the, no, Mail", ["Mail"]),
+    ])
+    func halfAPlace(sentence: String, open: [String]) {
+        check(sentence, sentence.hasPrefix("open") ? "en-US" : "pt-BR", Outcome(open: open))
+    }
+
+    @Test func aWindowTakenBack() {
+        let sentence = "abre o Safari na esquerda, não, o Notas"
+        for (how, texts) in Self.readings(of: sentence, locale: "pt-BR") {
+            let outcome = Self.outcome(of: texts, locale: "pt-BR")
+            #expect(outcome.open == ["Notas"] && outcome.asked.isEmpty, "\(how) \(texts)")
+        }
     }
 
     @Test("the site or the app", arguments: [
