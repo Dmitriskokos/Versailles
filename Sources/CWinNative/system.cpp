@@ -299,4 +299,17 @@ int versailles_win_set_output_volume(const char* device_id_utf8, float level) {
         && SUCCEEDED(volume->SetMasterVolumeLevelScalar(level, nullptr)) ? 1 : 0;
 }
 
+int versailles_win_output_muted(const char* device_id_utf8) {
+    useCOM();
+    ComPtr<IAudioEndpointVolume> volume;
+    BOOL muted = FALSE;
+    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->GetMute(&muted)) && muted ? 1 : 0;
+}
+
+int versailles_win_unmute_output(const char* device_id_utf8) {
+    useCOM();
+    ComPtr<IAudioEndpointVolume> volume;
+    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->SetMute(FALSE, nullptr)) ? 1 : 0;
+}
+
 } // extern "C"

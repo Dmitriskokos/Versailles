@@ -404,7 +404,10 @@ O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modi
 A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
 devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
 (já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
-Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo.
+Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
+acima de zero tira o mudo (`unmute`), e tirar o mudo conta como `changed`.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
+hoje), o pedido segue para o modelo como qualquer outro.
 
 ## 7. VersaillesTestSupport
 

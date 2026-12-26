@@ -10,11 +10,19 @@ private final class FakeOutputs: SoundOutput {
         var current: String? = "speakers"
         var volumes: [String: Float] = ["speakers": 0.5]
         var ignoresWrites = false
+        var muted = false
         var history: [Float] = []
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     func currentOutput() -> String? { state.withLock { $0.current } }
+    func isMuted(_ output: String) -> Bool { state.withLock { $0.muted } }
+    func unmute(_ output: String) -> Bool {
+        state.withLock {
+            if !$0.ignoresWrites { $0.muted = false }
+            return true
+        }
+    }
     func outputToLower() -> String? { state.withLock { $0.current } }
     func volume(of output: String) -> Float? { state.withLock { $0.volumes[output] } }
     func setVolume(_ volume: Float, of output: String) -> Bool {
@@ -65,6 +73,36 @@ private final class FakeOutputs: SoundOutput {
         #expect(await volume.setVolume(percent: 100) == .failed)
         outputs.change { $0.current = nil }
         #expect(await volume.setVolume(percent: 30) == .unavailable)
+    }
+
+    @Test func aNamedLevelTakesTheMuteOffAndZeroLeavesIt() async {
+        let volume = make()
+        outputs.change { $0.muted = true }
+        #expect(await volume.setVolume(percent: 0) == .changed)
+        #expect(outputs.isMuted("speakers"))
+        #expect(await volume.setVolume(percent: 0) == .already)
+        // Already at the level, and muted: it is heard only after this.
+        outputs.change { $0.volumes["speakers"] = 0.5 }
+        #expect(await volume.setVolume(percent: 50) == .changed)
+        #expect(!outputs.isMuted("speakers") && outputs.speakers == 0.5)
+        #expect(await volume.setVolume(percent: 50) == .already)
+        outputs.change { ($0.muted, $0.ignoresWrites) = (true, true) }
+        #expect(await volume.setVolume(percent: 50) == .failed)
+    }
+
+    /// The wiring of the app: without it the request would go to the model.
+    @Test func theAppSetsTheVolumeItself() async throws {
+        let router = await RoutingServices(registry: ProviderRegistry()).makeRouter()
+        let now = Date()
+        let route = try await router.route(
+            transcript: Transcript(id: UUID(), text: "volume em 50", isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                   providerID: FastPathEngine.typedProviderID),
+            context: RoutingContext(sessionOpen: true))
+        guard case let .local(steps, _) = route else {
+            Issue.record("\(route)")
+            return
+        }
+        #expect(steps.map(\.action.lineRepresentation) == ["press volume-50"])
     }
 
     private func near(_ value: Float?, _ expected: Float) -> Bool { value.map { abs($0 - expected) < 0.001 } ?? false }

@@ -29,6 +29,19 @@ public struct SystemSoundOutput: SoundOutput {
         return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float>.size), &value) == noErr
     }
 
+    public func isMuted(_ output: String) -> Bool {
+        guard let device = Self.device(named: output) else { return false }
+        return Self.read(kAudioDevicePropertyMute, of: device, scope: kAudioObjectPropertyScopeOutput) == UInt32(1)
+    }
+
+    public func unmute(_ output: String) -> Bool {
+        guard let device = Self.device(named: output) else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioObjectPropertyScopeOutput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var muted: UInt32 = 0
+        return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muted) == noErr
+    }
+
     /// Whether an output plays into the ears, where the microphone does not hear it. A Bluetooth one counts as worn
     /// unless it says it is a loudspeaker.
     static func isWorn(transport: UInt32?, source: UInt32?, terminals: [UInt32]) -> Bool {

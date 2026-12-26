@@ -26,13 +26,26 @@ struct SystemControlsTests {
         let output = Output()
         let voice = FakeVoiceIO()
         let session = SessionCoordinator(dependencies: .init(
-            router: InvokedRouter(engine: TurnRouterEngine(), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
             controls: SystemControls(setVolume: { await output.set($0) }),
             gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await session.runTurn(transcript: LoopTestFixtures.asked(said))
         #expect(await output.requests == [percent])
         #expect(await voice.spokenTexts.isEmpty)
+        await session.stop()
+    }
+
+    /// A system with no control of its own (Linux, today) keeps the way the request had before.
+    @Test func withNoControlTheRequestGoesToTheModel() async {
+        let voice = FakeVoiceIO()
+        let session = SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
+        await session.runTurn(transcript: LoopTestFixtures.asked("coloca o volume em 20 por cento"))
+        // With no model connected, the model's way ends asking for its key.
+        #expect(await voice.spokenTexts.first?.contains("Jev") == true)
         await session.stop()
     }
 }

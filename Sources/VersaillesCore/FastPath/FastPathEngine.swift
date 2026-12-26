@@ -605,7 +605,8 @@ public struct FastPathEngine: Sendable {
         var grammar = self.grammar
         grammar.isAskedBack = Self.isAskedBackOrQuoted(stripped.originalRemainder ?? original)
         let bodyNormalized = Self.stripRequestLeadIns(joinedAfter)
-        if !grammar.isAskedBack, let setting = SystemSetting.request(TextNormalizer.words(bodyNormalized), original: original) {
+        if !grammar.isAskedBack, let setting = SystemSetting.request(TextNormalizer.words(bodyNormalized), original: original),
+           config.settings.contains(setting.kind) {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [.press(KeyCombo(setting))],
                                     reason: stripped.hasWakeWord ? .wakeWord : .openSessionCommand)
         }

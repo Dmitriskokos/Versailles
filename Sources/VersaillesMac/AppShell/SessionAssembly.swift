@@ -73,7 +73,7 @@ public struct RoutingServices: Sendable {
             + "planner=[\(generators.map(\.id.rawValue).joined(separator: ", "))] jevonly=\(jevOnly != nil)", category: "router")
         var engine = TurnRouterEngine(fastPath: fastPath,
             decisionProvider: decision, generator: generator, plannerPromptBuilder: prompt, planParser: parser,
-            jevOnly: jevOnly)
+            jevOnly: jevOnly, settings: [.volume])
         // One line per text-model call: who answered, how fast, how it ended. Ids, times and tags only.
         engine.onPlannerCall = { report in ShortcutTrace.log(report.logLine, category: "router") }
         // One line per decision call: provider, model, ms, image metadata and outcome. No utterance or screen text.
