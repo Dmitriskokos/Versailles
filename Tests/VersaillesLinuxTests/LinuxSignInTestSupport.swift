@@ -25,7 +25,7 @@ struct TestRSAKey: Sendable {
 
     /// RSASSA-PKCS1-v1_5 with SHA-256.
     func sign(_ message: Data) throws -> Data {
-        let hex = SignInSystem.sha256(message).map { String($0 + 0x100, radix: 16).dropFirst() }.joined()
+        let hex = SignInSystem.sha256(message).map { String(Int($0) + 0x100, radix: 16).dropFirst() }.joined()
         let key = try Self.expression(privateKey), data = try Self.expression("(data (flags pkcs1) (hash sha256 #\(hex)#))")
         defer { [key, data].forEach(gcry_sexp_release) }
         var signed: gcry_sexp_t?
@@ -75,7 +75,7 @@ func closeSocket(_ descriptor: Int) { close(Int32(descriptor)) }
 /// Sends `data` and says whether the other side ends the connection within three seconds.
 func serverEnds(_ descriptor: Int, after data: Data) -> Bool {
     let socket = Int32(descriptor)
-    _ = data.withUnsafeBytes { send(socket, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL.rawValue)) }
+    _ = data.withUnsafeBytes { send(socket, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL)) }
     var limit = timeval(tv_sec: 3, tv_usec: 0), byte: UInt8 = 0
     setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     let count = recv(socket, &byte, 1, 0)

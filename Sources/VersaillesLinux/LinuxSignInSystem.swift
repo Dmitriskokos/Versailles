@@ -21,8 +21,10 @@ enum SignInSystem {
     }
 
     static func isRS256Signature(_ signature: Data, of message: Data, modulus: Data, exponent: Data) -> Bool {
-        // A signature is as long as its key: RFC 8017, 8.2.2.
-        guard let first = modulus.first, first != 0, !exponent.isEmpty, signature.count == modulus.count else { return false }
+        // As long as its key, and a smaller number (RFC 8017, 8.2.2 and 5.2.2): the library takes the same signature written in
+        // other ways.
+        guard let first = modulus.first, first != 0, !exponent.isEmpty, signature.count == modulus.count,
+              signature.lexicographicallyPrecedes(modulus) else { return false }
         return versailles_rsa_signed([UInt8](modulus), Int32(modulus.count), [UInt8](exponent), Int32(exponent.count),
                                      [UInt8](sha256(message)), [UInt8](signature), Int32(signature.count)) != 0
     }
@@ -35,7 +37,8 @@ enum SignInSystem {
     @MainActor private static func show(_ url: URL) -> Bool {
         guard defaultHandler(of: "x-scheme-handler/https") != nil else { return false }
         Task {
-            // The shell brings the browser to the front; without the extension the page still opens, maybe behind.
+            // The shell brings the browser to the front; without the extension the page still opens, maybe behind. With a browser
+            // that opens neither way, the wait goes on with its button to cancel.
             do { try await WindowsApplicationController().open(url: url) } catch {
                 g_app_info_launch_default_for_uri(url.absoluteString, nil, nil)
             }
@@ -225,7 +228,7 @@ final class LoopbackCallbackListener: @unchecked Sendable {
         response.withUnsafeBytes { bytes in
             var sent = 0
             while sent < bytes.count {
-                let count = send(socket, bytes.baseAddress.map { $0 + sent }, bytes.count - sent, Int32(MSG_NOSIGNAL.rawValue))
+                let count = send(socket, bytes.baseAddress.map { $0 + sent }, bytes.count - sent, Int32(MSG_NOSIGNAL))
                 if count < 0, errno == EINTR { continue }
                 guard count > 0 else { return }
                 sent += count

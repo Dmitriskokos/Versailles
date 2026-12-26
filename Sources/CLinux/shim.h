@@ -6,9 +6,12 @@
 #include <gcrypt.h>
 #include <png.h>
 #include <turbojpeg.h>
+#include <sys/socket.h>
 
-// The C library shows it only to who defines _GNU_SOURCE, which a module cannot.
+// The C library shows them only to who defines _GNU_SOURCE, which a module cannot.
 extern int memfd_create(const char *name, unsigned int flags);
+extern int pipe2(int ends[2], int flags);
+extern int accept4(int server, struct sockaddr *address, socklen_t *size, int flags);
 
 // The keyring. Its functions take a list of any length, which Swift cannot call. Each secret has one name; the errors carry
 // no secret.

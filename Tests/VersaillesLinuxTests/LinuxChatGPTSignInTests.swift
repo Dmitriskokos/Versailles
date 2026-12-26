@@ -62,6 +62,33 @@ struct LinuxChatGPTSignInTests {
         await listener.close()
     }
 
+    /// The library takes any number that leaves the same rest, and any count of zeros before it.
+    @Test func aSignatureIsWrittenInOneWayOnly() throws {
+        // The sum below has to fit in the length of the key. With one under three quarters of the largest, one signature in three
+        // does. A short key is made at once, and the length is checked elsewhere.
+        var key = try TestRSAKey(bits: 1024)
+        while try #require(key.modulus.first) >= 0xC0 { key = try TestRSAKey(bits: 1024) }
+        func isValid(_ signature: Data, _ message: Data) -> Bool {
+            SignInSystem.isRS256Signature(Data(signature), of: message, modulus: key.modulus, exponent: key.exponent)
+        }
+        var isTried = false
+        for turn in 0..<100 where !isTried {
+            let message = Data("header.payload\(turn)".utf8), signature = try key.sign(message)
+            #expect(isValid(signature, message))
+            #expect(!isValid(Data([0]) + signature, message) && !isValid(signature.dropLast(), message))
+            var sum = [UInt8](), carry = 0
+            for (one, other) in zip(signature.reversed(), key.modulus.reversed()) {
+                let digit = Int(one) + Int(other) + carry
+                sum.append(UInt8(digit & 0xff))
+                carry = digit >> 8
+            }
+            guard carry == 0 else { continue }
+            isTried = true
+            #expect(!isValid(Data(sum.reversed()), message))
+        }
+        #expect(isTried)
+    }
+
     @Test func onlyASecurePageOfTheWebIsOpened() throws {
         let page = try #require(URL(string: "https://auth.openai.com/"))
         #expect(SignInSystem.openBrowser(page) { _ in true })
