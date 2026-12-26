@@ -10,7 +10,7 @@ public struct FastPathEngine: Sendable {
     public var config: FastPathConfig
     public let appResolver: (any FastPathApplicationResolving)?
     /// Whose keyboard the person says the keys of.
-    let system: HostSystem
+    public let system: HostSystem
 
     var grammar: CommandGrammar {
         CommandGrammar(config: config, appResolver: appResolver, system: system)
