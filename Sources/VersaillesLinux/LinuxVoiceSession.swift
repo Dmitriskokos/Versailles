@@ -182,7 +182,7 @@ extension WindowsSessionAssembly {
         let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
             speechToText: recognizer,
-            textToSpeech: textToSpeech,
+            textToSpeech: test.reading ?? textToSpeech,
             audioOutput: assistantSpeakers,
             hostTime: { WindowsAudioInput.hostTimeNanos() },
             releasedAt: { [tail] in tail.releasedAt },
