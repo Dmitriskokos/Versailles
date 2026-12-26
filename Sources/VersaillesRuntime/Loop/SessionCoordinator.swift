@@ -3004,7 +3004,7 @@ public actor SessionCoordinator {
         let goingBack = isANewRequest && mayBeAboutAText(transcript) ? dependencies.recentRequest.conversation.goingBack(
             transcript, now: timeSource.now(), with: FastPathEngine(appResolver: applicationResolver)) : nil
 
-        let place = isANewRequest && turnItem == nil && goingBack == nil ? namedPlace(in: transcript) : nil
+        let place = isANewRequest && turnItem == nil && goingBack == nil ? namedPlace(in: transcript, after: spoken) : nil
         let isOfAText = writing != nil || place != nil || goingBack != nil
 
         // "Vai pro meio", "pula 10": about the media only if a player is there, which the screen says.
@@ -3091,7 +3091,7 @@ public actor SessionCoordinator {
                 }
             }
 
-            if turnItem == nil, createdItemApplication == nil, turnRequestedNewItem == nil, let opened = spoken?.opened,
+            if turnItem == nil, createdItemApplication == nil, turnRequestedNewItem == nil, place == nil, let opened = spoken?.opened,
                let instruction = DirectWriteRequest.instruction(fromRemainder: Self.droppingLeadingConnector(transcript.text)) {
                 // Live speech opened the application, and the rest only writes: it is for a new item there.
                 (turnOpenedApplication, turnLaunchedIt) = (opened, spoken?.launched == true)
@@ -10103,9 +10103,12 @@ public actor SessionCoordinator {
 
     /// The new item in a place that `transcript` names and wants a text in (`TextPlace`). Nil over sound that may have said it, and when it
     /// names what is never written.
-    private func namedPlace(in transcript: Transcript) -> TextPlace? {
+    private func namedPlace(in transcript: Transcript, after spoken: SpokenPart?) -> TextPlace? {
         guard transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker, turnWithheldKinds.isEmpty else { return nil }
-        return FastPathEngine(appResolver: applicationResolver, system: system).textPlace(in: transcript.text)
+        let engine = FastPathEngine(appResolver: applicationResolver, system: system)
+        return engine.textPlace(in: transcript.text) ?? spoken?.opened.flatMap {
+            engine.textPlace(in: $0, after: Self.droppingLeadingConnector(transcript.text), wasInFront: Self.sameApplication(spoken?.frontBefore, $0))
+        }
     }
 
     /// "Escreve um poema nas notas", "anota nas notas: comprar pão": in a new note, with no model to plan it. With the cursor in one already
@@ -10115,7 +10118,8 @@ public actor SessionCoordinator {
         turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
     ) async -> Bool {
         guard let writer = dependencies.router as? any DirectTextWriting else { return false }
-        let isThere = !place.name.isEmpty && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
+        let isInApplication = !place.isOnlyInApplication || place.application.map { Self.sameApplication(currentObservation?.snapshot.app, Self.reference(to: $0)) } == true
+        let isThere = !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
         var text = ItemText(title: place.title)
         switch place.content {
         case let .words(words):
