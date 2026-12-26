@@ -169,11 +169,11 @@ export function ring(context, side, colours) {
 /** The colours of the voice, from `top` to `bottom`. */
 export const voice = (top, bottom, colours) => blend(new Cairo.LinearGradient(0, top, 0, bottom), colours.meter);
 
-/** The voice, seven bars in the middle of `height`. In every theme the same colours, as in the Mac's pill. */
-export function meter(context, height, heights) {
+/** The voice, seven bars in the middle of `height`. */
+export function meter(context, height, heights, colours) {
     heights.forEach((tall, i) => {
         capsule(context, i * 6, (height - tall) / 2, 3, tall, 1.5);
-        context.setSource(blend(new Cairo.LinearGradient(0, (height - tall) / 2, 0, (height + tall) / 2), [0xffffff, REFLECTION, 0x7096ff].map(rgb => ink(rgb))));
+        context.setSource(voice((height - tall) / 2, (height + tall) / 2, colours));
         context.fill();
     });
 }
