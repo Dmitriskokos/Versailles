@@ -336,6 +336,13 @@ const METHODS = {
         Main.activateWindow(this._window(id), NOW());
     },
 
+    /** As its close button: the program may still ask about what was not saved. */
+    Close({id}) {
+        const window = this._window(id);
+        if (!window.can_close()) throw new Error('This window does not close');
+        window.delete(NOW());
+    },
+
     /** Puts a window in full screen or takes it out. False when there was nothing to take out: a page or a program may still
      *  fill its own window, and it leaves that with Esc. `byKey` is for browsers: Chrome taken out by the shell leaves its
      *  notice about Esc on the screen for good, and in other programs F11 may be something else. */

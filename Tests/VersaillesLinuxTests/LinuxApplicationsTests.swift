@@ -174,4 +174,69 @@ struct LinuxApplicationsTests {
         #expect(app.pid == own)
         #expect(parentProcess(of: own) == getppid())
     }
+
+    // MARK: An app opened too soon goes
+
+    /// This very process stands for the program: no other is opened.
+    private func shell(closes: Bool = true) -> FakeShell {
+        let own = ProcessInfo.processInfo.processIdentifier
+        func window(_ id: Int, _ pid: Int32, kind: Int = 0) -> String {
+            #"{"id":\#(id),"pid":\#(pid),"title":"","kind":\#(kind),"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":false,"x11":false,"shown":true}"#
+        }
+        let windows = [window(4, own), window(5, getppid()), window(6, own, kind: 6), window(7, own)].joined(separator: ",")
+        return FakeShell { method in
+            switch method {
+            case "Windows": #"{"windows":[\#(windows)],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"#
+            case "Close": closes ? "null" : nil
+            default: "null"
+            }
+        }
+    }
+
+    private func closed(_ gnome: FakeShell) -> [String] { gnome.everythingAsked.filter { $0.method == "Close" }.map(\.arguments) }
+
+    private var opened: AppRef {
+        applicationReference(pid: ProcessInfo.processInfo.processIdentifier, desktopFile: nil, entries: DesktopEntries(folders: []))
+    }
+
+    @Test("When a process began is read from the system")
+    func whenItBegan() throws {
+        let own = try #require(processBegan(pid: ProcessInfo.processInfo.processIdentifier)), first = try #require(processBegan(pid: getppid()))
+        #expect(own < Date())
+        // The system counts in hundredths, and one may start the other within the same.
+        #expect(first <= own.addingTimeInterval(0.02))
+        // Never told later than it was, or one that was there before would pass for new.
+        #expect(processBegan(ticks: 1_000, perSecond: 100, sinceBoot: 25, now: Date(timeIntervalSince1970: 100)) == Date(timeIntervalSince1970: 85))
+        #expect(processBegan(pid: -1) == nil)
+        #expect(processBegan(pid: 0) == nil)
+    }
+
+    @Test("The app the request opened closes, by each window of its own and no other")
+    func anAppOpenedTooSoonCloses() async throws {
+        let gnome = shell()
+        try await LinuxApplicationController(entries: .shared, shell: GnomeShell(bus: gnome.way)).quit(opened, launchedSince: .distantPast)
+        #expect(closed(gnome) == [#"{"id":4}"#, #"{"id":7}"#])
+    }
+
+    @Test("One that was there before, that is gone, that has no window or that is another stays as it is")
+    func anyOtherStaysOpen() async {
+        let own = opened
+        for (app, start) in [(own, Date()), (AppRef(bundleID: own.bundleID, name: own.name, pid: 0), .distantPast), (AppRef(bundleID: own.bundleID, name: own.name, pid: -1), .distantPast),
+                             (AppRef(bundleID: "org.example.Other", name: own.name, pid: own.pid), .distantPast), (AppRef(bundleID: nil, name: own.name, pid: own.pid), .distantPast),
+                             (AppRef(bundleID: own.bundleID, name: own.name, pid: 1), .distantPast)] {
+            let gnome = shell()
+            await #expect(throws: VersaillesError.self) {
+                try await LinuxApplicationController(entries: .shared, shell: GnomeShell(bus: gnome.way)).quit(app, launchedSince: start)
+            }
+            #expect(closed(gnome).isEmpty)
+        }
+    }
+
+    @Test("What the shell does not close is told as open: an extension from before the update closes nothing")
+    func theShellRefuses() async {
+        let gnome = shell(closes: false), app = opened
+        await #expect(throws: (any Error).self) {
+            try await LinuxApplicationController(entries: .shared, shell: GnomeShell(bus: gnome.way)).quit(app, launchedSince: .distantPast)
+        }
+    }
 }
