@@ -695,8 +695,9 @@ public final class InvocationPanelController {
                 if case let .transcript(transcript) = event, transcript.isFinal, self?.conversing == true,
                    let running = self?.live.running?.id,
                    let adapter = self?.coordinator as? InvocationCoordinatorAdapter,
-                   let question = await adapter.session.pendingQuestion, self?.comesWithAStop(transcript) == false,
+                   let question = await adapter.session.pendingQuestion,
                    await adapter.session.isSaid(self?.conversation?.saidByName(transcript.text) ?? transcript.text, to: question),
+                   self?.comesWithAStop(transcript) == false,
                    // Once the queue went on, the question is over: words that do not answer it are like any other.
                    self?.live.running?.id == running || ConfirmationMatcher.isAnswer(transcript.text) {
                     if self?.say(transcript, over: question, in: adapter.session) == false { await adapter.session.endUtterance() }

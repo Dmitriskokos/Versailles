@@ -682,6 +682,30 @@ struct HeldAnswerTests {
         await bench.session.stop()
     }
 
+    @Test("a question closed by its button before the final comes, and still being cleared: the request runs once, as the final says it", arguments: [
+        ("tela cheia", "pause: tela cheia"), ("vai para o topo", "vai para o topo"),
+    ])
+    func theQuestionEndsBeforeTheFinal(final: String, request: String) async {
+        let speaker = SlowToFallSilent()
+        let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
+        let (controller, voice) = await conversation(bench, asks: false)
+        await Self.until { await bench.session.pendingQuestion != nil }
+        guard let question = await bench.session.pendingQuestion else { return }
+        voice.hear("tela cheia", pause: true)
+        await Self.until { controller.waitingClausesForTesting == 1 }
+        await speaker.hold()
+        await bench.session.resolveConfirmation(id: question, approved: false)
+        voice.hear(final, final: true)
+        voice.hear("rola para baixo", pause: true)
+        await Self.until { controller.waitingRequestsForTesting >= 2 }
+        await speaker.letGo()
+        voice.hear("rola para baixo", final: true)
+        let arrived = await arrivals(bench, controller, until: "pause: rola para baixo")
+        #expect(arrived == [request, "pause: rola para baixo"], "what reached the router: \(arrived)")
+        controller.cancel()
+        await bench.session.stop()
+    }
+
     @Test("a request said while the declined question is still being cleared waits for the one that took its place")
     func anotherBeforeTheQuestionClears() async {
         let speaker = SlowToFallSilent()
