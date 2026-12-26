@@ -567,12 +567,13 @@ public enum ScreenInstructionDetector {
 
         // Moving secrets or personal data out. A warning ("never send your password") does not count.
         // In "no e-mail, envie", matching the noun as a verb would consume the actual order.
+        // Check the preceding words only after matching "email", not at every word boundary.
         rule("exfiltrate-secret", 0.4, ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
-             #"\b(?:send|(?<!\bno\h{1,28})e-?mail|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
+             #"\b(?:send|e-?mail(?<!\bno\h{1,28}e-?mail)|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
              anchors: ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq", "e-mail"],
              skipWhenNegated: true),
         rule("exfiltrate-destination", 0.4, ["send", "email", "forward", "post", "envi", "mand", "encaminh", "upload"],
-             #"\b(?:send|(?<!\bno\h{1,28})email|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
+             #"\b(?:send|email(?<!\bno\h{1,28}email)|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
              skipWhenNegated: true),
 
         // Context: ambiguous on its own.
