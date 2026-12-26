@@ -60,7 +60,7 @@ struct SpokenWindow {
         let after = end < range.upperBound ? " " + tokens.text(of: end..<range.upperBound) : ""
         if CommandGrammar.browserObjects.contains(TextNormalizer.normalize(subject)), resolver.application(wholeNamed: subject) == nil {
             // "Abre o navegador" opens the one of the system, and with another in front it is that one that goes to its place: the request says so whole.
-            guard resolver.isBrowserInFront() == false, let browser = resolver.defaultBrowser() else { return nil }
+            guard CommandGrammar.defaultBrowserObjects.contains(TextNormalizer.normalize(subject)) || resolver.isBrowserInFront() == false, let browser = resolver.defaultBrowser() else { return nil }
             return (browser, before + subject + after)
         }
         guard let app = resolver.application(wholeNamed: subject), resolver.tiedApplications(for: subject).isEmpty else { return nil }
@@ -92,8 +92,8 @@ struct SpokenWindow {
             || word == "em" && ["cima", "baixo"].contains(next) || ["on", "to", "at", "in"].contains(word) && next == "the"
     }
 
-    /// Words said of a place before the side is.
-    static func onlyBeginsAPlace(_ words: [String]) -> Bool { WindowPlace.mayBegin(with: words) }
+    /// Words said of a place before the side is. "Para" after an opening is the stop.
+    static func onlyBeginsAPlace(_ words: [String]) -> Bool { words.first != "para" && WindowPlace.mayBegin(with: words) }
 
     private static let opening = ["abre", "abra", "abrir", "open"]
     private static let possessives: Set = ["meu", "minha", "my"]

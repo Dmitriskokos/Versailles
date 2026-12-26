@@ -38,9 +38,11 @@ enum WindowsWindowPlacement {
         }
         let target = Self.target(place, in: monitor.rcWork, frame: frame.whole, seen: frame.seen, isResizable: isResizable)
         guard move(window, to: target, resizing: isResizable), await settles({ isAt(target) }) else { return false }
+        let now = frames(of: window)
+        guard place.isPossible(for: Rect(now.seen).size, in: Rect(monitor.rcWork)) else { return false }
         guard isResizable else { return true }
         // One that does not get as narrow as that, or as low, stays larger, and leans on the edges it was asked for.
-        let now = frames(of: window), own = Self.target(place, in: monitor.rcWork, frame: now.whole, seen: now.seen, isResizable: false)
+        let own = Self.target(place, in: monitor.rcWork, frame: now.whole, seen: now.seen, isResizable: false)
         guard now.whole.right - now.whole.left > target.right - target.left + 2 || now.whole.bottom - now.whole.top > target.bottom - target.top + 2 else { return true }
         return move(window, to: own, resizing: false) ? await settles { isAt(own) } : false
     }
@@ -75,7 +77,7 @@ enum WindowsWindowPlacement {
 
     /// Where the frame goes for what is seen of it to be in its place: there is a border around it that nobody sees.
     static func target(_ place: WindowPlace, in area: RECT, frame: RECT, seen: RECT, isResizable: Bool) -> RECT {
-        let free = Rect(x: Double(area.left), y: Double(area.top), width: Double(area.right - area.left), height: Double(area.bottom - area.top))
+        let free = Rect(area)
         let own = Size(width: Double(seen.right - seen.left), height: Double(seen.bottom - seen.top))
         let shown = isResizable ? place.frame(in: free) : place.frame(in: free, keeping: own)
         return RECT(left: LONG(shown.minX) - (seen.left - frame.left), top: LONG(shown.minY) - (seen.top - frame.top),
@@ -97,4 +99,8 @@ enum WindowsWindowPlacement {
         }
         return isDone()
     }
+}
+
+private extension Rect {
+    init(_ area: RECT) { self.init(x: Double(area.left), y: Double(area.top), width: Double(area.right - area.left), height: Double(area.bottom - area.top)) }
 }

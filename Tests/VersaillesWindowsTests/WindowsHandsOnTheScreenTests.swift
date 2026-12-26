@@ -377,6 +377,19 @@ extension WindowsPillTests {
             #expect(await Apps.place(own, at: place))
             #expect(await fixed.settles { covers(place.frame(in: free, keeping: size), own) }, "\(place): \(seen(own)) in \(free)")
         }
+        // As large as the screen, it is in none of them.
+        #expect(SetWindowPos(own, nil, area.left, area.top, area.right - area.left + 40, area.bottom - area.top + 40, UINT(SWP_NOZORDER | SWP_NOACTIVATE)))
+        for place in WindowPlace.allCases { #expect(await !Apps.place(own, at: place), "\(place): \(seen(own)) in \(free)") }
+    }
+
+    @Test func theWindowOfThisDesktopIsTheOneInUse() {
+        typealias Apps = WindowsApplicationController
+        func chosen(_ windows: [String]) -> String? { Apps.inUse(windows, isOnTheScreen: { $0.hasPrefix("here") }, isMinimized: { $0.hasPrefix("minimized") }) }
+        #expect(chosen(["away", "here", "here too"]) == "here")
+        #expect(chosen(["minimized", "away", "here"]) == "here")
+        #expect(chosen(["minimized", "away"]) == "away")
+        #expect(chosen(["minimized", "minimized too"]) == "minimized")
+        #expect(chosen([]) == nil)
     }
 
     /// "Aperta control h" and "esconde esse app" are not the same: the first types, and the window stays where it is.

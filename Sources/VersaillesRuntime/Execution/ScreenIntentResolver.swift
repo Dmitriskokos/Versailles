@@ -50,6 +50,17 @@ public protocol MenuCommandPressing: Sendable {
 
     /// Moves the window in front of `app` to `place`, where no item of a menu does. Whether it is there at the end.
     func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool
+
+    /// Asked before the window in front of `app` is placed, in whatever way. False with a question of the system about a password or a permission in
+    /// front: it is for the person alone, and nothing moves behind it. What an earlier placement of that window still had to look at ends here.
+    func mayPlaceWindow(of app: AppRef) async -> Bool
+
+    /// The item for `place` was pressed in `app`. Comes back at once: where the window stops is looked at behind (`WindowPlace.check`), and
+    /// the next request does not wait for it.
+    func watchWindow(of app: AppRef, goingTo place: WindowPlace) async
+
+    /// Whether the window in front of `app` stopped at `place`, once it rests. Nil when nobody can tell, or somebody else moved it meanwhile.
+    func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool?
 }
 
 extension MenuCommandPressing {
@@ -60,6 +71,12 @@ extension MenuCommandPressing {
     public func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool { false }
 
     public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool { false }
+
+    public func mayPlaceWindow(of app: AppRef) async -> Bool { true }
+
+    public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {}
+
+    public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { nil }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.

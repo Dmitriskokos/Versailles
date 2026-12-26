@@ -1011,6 +1011,9 @@ public struct CommandGrammar: Sendable {
         "the browser",
     ]
 
+    /// Of those, what asks for the one of the system, whichever is in front.
+    package static let defaultBrowserObjects: Set<String> = ["navegador padrao", "default browser"]
+
     /// Words that say "app" before the name: "abre o app Photoshop Mágico".
     private static let applicationNouns: Set<String> = [
         "app", "aplicativo", "aplicacao", "programa", "application", "program",

@@ -266,6 +266,15 @@ struct RequestAtAPauseTests {
         else { #expect(last?.kind == .finalHandled) }
     }
 
+    @Test("the default browser is no matter of what is in front", arguments: ["com.apple.finder", "com.apple.Safari"])
+    func theDefaultBrowser(front: String) {
+        let resolver = DefaultBrowserApplicationResolver(
+            base: Catalog(), defaultBrowser: { FastPathApplication(displayName: "Google Chrome", bundleID: "com.example.Google Chrome") }, frontBundleID: { front })
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: resolver), applicationNames: { Catalog.apps.map(\.name) })
+        #expect(Self.orders(live.atRest(Self.speech("abre o navegador padrão na", "pt-BR"))) == ["abre o navegador padrão"])
+        #expect(Self.orders(live.atRest(Self.speech("abre o navegador padrão na direita", "pt-BR"))) == ["põe Google Chrome na direita"])
+    }
+
     private static func rules(_ locale: String) -> RequestAtAPause {
         RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: locale)
     }
@@ -339,8 +348,32 @@ struct RequestAtAPauseTests {
         }
     }
 
+    /// Who calls by name hears the end only once, with what ran before it.
+    @Test("called by its name, the side that comes only with the end of the sentence is still asked for", arguments: [
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita", "põe Terminal na direita"),
+        ("pt-BR", "abre o Terminal", "Abre o Terminal na direita, por favor.", "põe Terminal na direita"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita e depois a Calculadora na esquerda", "põe Terminal na direita e a Calculadora na esquerda"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita e faz várias contas", "põe Terminal na direita e faz várias contas"),
+        ("pt-BR", "abre o Terminal, põe Terminal na direita, abre Calculadora", "abre o Terminal na direita e depois a Calculadora na esquerda", "põe Calculadora na esquerda"),
+        ("en-US", "open Terminal", "open Terminal on the right", "put Terminal on the right"),
+        ("en-US", "open Terminal", "open Terminal on the right and then the Calculator on the left", "put Terminal on the right and the Calculator on the left"),
+        ("en-US", "open Terminal", "open Terminal on the right and do some math", "put Terminal on the right and do some math"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita do Mail", "abre o Terminal na direita do Mail"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, abre o Mail e escreve oi", "põe Terminal na direita, abre o Mail e escreve oi"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na esquerda e o Notas na direita do Mail", "abre o Terminal na esquerda e o Notas na direita do Mail"),
+        // Open already, and opened again at its name alone.
+        ("pt-BR", "abre o Notas", "abre o Notas na direita", "põe Notas na direita"), ("en-US", "open Mail", "open Mail on the left and do some math", "put Mail on the left and do some math"),
+    ])
+    func theSideAfterTheName(locale: String, done: String, sentence: String, rest: String) {
+        #expect(Self.rules(locale).rest(of: done, in: sentence, opened: true) == .request(rest, continues: false))
+    }
+
     @Test("the name was all: nothing is asked again", arguments: ["abre o Terminal na", "abre o Terminal", "abre o Terminal, por favor", "abre Terminal na"])
     func onlyTheName(final: String) {
+        if final.hasPrefix("abre o") {
+            #expect(pause.rest(of: "abre o Terminal", in: final) == .nothing)
+            #expect(pause.rest(of: "abre o Notas", in: final.replacingOccurrences(of: "Terminal", with: "Notas")) == .nothing)
+        }
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
         #expect(Self.orders(live.atRest(Self.speech("abre o Terminal na", "pt-BR"))) == ["abre o Terminal"])
         guard case .finalHandled? = live.ingest(Self.speech(final, "pt-BR", isFinal: true)).last?.kind else { Issue.record("something is left"); return }

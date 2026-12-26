@@ -23,6 +23,14 @@ struct WindowPlaceTests {
         #expect(there.minX >= other.minX && there.maxX <= other.maxX && there.minY >= other.minY && there.maxY <= other.maxY)
     }
 
+    @Test("A window as large as the screen is in no place", arguments: WindowPlace.allCases)
+    func tooLarge(_ place: WindowPlace) {
+        #expect(!place.isPossible(for: Self.area.size, in: Self.area))
+        #expect(!place.isPossible(for: Size(width: 2000, height: 1500), in: Self.area))
+        #expect(place.isPossible(for: place.frame(in: Self.area).size, in: Self.area) && place.isPossible(for: Size(width: 800, height: 700), in: Self.area))
+        #expect(place.isPossible(for: Size(width: 400, height: Self.area.size.height), in: Self.area) == [.left, .right].contains(place))
+    }
+
     @Test("A window of one size leans on the edges it was asked for", arguments: [
         (.left, 60, 208), (.right, 771, 208), (.top, 415, 25), (.bottom, 415, 392), (.topLeft, 60, 25), (.topRight, 771, 25), (.bottomLeft, 60, 392),
         (.bottomRight, 771, 392),

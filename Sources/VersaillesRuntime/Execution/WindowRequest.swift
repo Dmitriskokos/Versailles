@@ -10,7 +10,8 @@ enum WindowRequest {
     /// Each application comes to the front, and there the system does the rest (`CommonCommand`). Nil for any other request.
     static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current) -> [Action]? {
         let words = Reader(request, system, front)
-        guard words.mayBeAboutWindows,
+        // "Safari embaixo?" asks about what somebody sees, and what is quoted is not asked for. "Pode pôr o Safari embaixo?" is.
+        guard !words.isAskedBack, words.mayBeAboutWindows,
               let orders = words.hides(applications) ?? words.standsSideBySide(applications) ?? words.places(applications) else { return nil }
         var front = front?.bundleID
         return orders.flatMap { order -> [Action] in
@@ -48,7 +49,7 @@ enum WindowRequest {
         private let plain: [String]
         /// Whether a comma or another mark comes after each word.
         private let isMarked: [Bool]
-        private let isAskedBack: Bool
+        let isAskedBack: Bool
         private var isForThePerson = false
         private var start = 0
         private let system: HostSystem
@@ -105,9 +106,9 @@ enum WindowRequest {
             // "Abre um Safari" is how "abre o Safari" is heard; "abre uma janela" asks for a new one.
             if ["um", "uma"].contains(plain[start]), start + 1 < end, !windows.contains(plain[start + 1]) { start += 1 }
             let nameEnd = end > start + 1 && plain[end - 1] == "app" ? end - 1 : end
-            // An application of that name first.
-            if CommandGrammar.browserObjects.contains(plain[start..<nameEnd].joined(separator: " ")),
-               let browser = applications.browser(front: front) { return .application(browser) }
+            let name = plain[start..<nameEnd].joined(separator: " ")
+            if CommandGrammar.browserObjects.contains(name),
+               let browser = applications.browser(front: CommandGrammar.defaultBrowserObjects.contains(name) ? nil : front) { return .application(browser) }
             return applications.application(named: written[start..<nameEnd].joined(separator: " "), isAskedToOpen: isAskedToOpen).map(Subject.application)
         }
 
@@ -128,8 +129,7 @@ enum WindowRequest {
         func standsSideBySide(_ applications: CitedApplicationFinder) -> [Order]? {
             var asked = self
             asked.skip(courtesy)
-            // "Safari de um lado e Notas do outro?" tells what somebody sees.
-            let opening = isAskedBack ? nil : asked.splitting, other = isAskedBack ? nil : theOtherSide
+            let opening = asked.splitting, other = theOtherSide
             guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowPlace.left.keys(on: system), let toRight = WindowPlace.right.keys(on: system) else { return nil }
             var rest = self
             rest.skip(courtesy)
@@ -166,13 +166,42 @@ enum WindowRequest {
                       opens || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
                       let subject = rest.subject(upTo: end, applications, isAskedToOpen: opens) else { return nil }
                 orders.append(Order(application: subject.application, keys: keys))
-                rest.start = said.words.upperBound
-                rest.skip(ofTheScreen)
-                // "Em cima do…": the rest was not heard.
-                if said.mayBeOfSomething, ["do", "da", "of", "the", "my"].contains(plain[rest.start - 1]) { return nil }
-                guard rest.skip(courtesy) || rest.start == plain.count || !isAskedBack && isMarked[rest.start - 1] else { return nil }
+                guard rest.goPast(said) else { return nil }
+                while let isDenied = rest.takesBack() {
+                    rest.skip(placing)
+                    guard let other = WindowPlace.said(in: plain, from: rest.start), other.words.lowerBound == rest.start,
+                          let keys = other.place.keys(on: system), rest.goPast(other) else { return nil }
+                    if !isDenied { orders[orders.count - 1].keys = keys }
+                }
+                guard rest.skip(courtesy) || rest.start == plain.count || isMarked[rest.start - 1] else { return nil }
             }
             return orders.isEmpty ? nil : orders
+        }
+
+        /// False when the rest of it was not heard: "em cima do…".
+        private mutating func goPast(_ said: WindowPlace.Said) -> Bool {
+            start = said.words.upperBound
+            skip(ofTheScreen)
+            return !(said.mayBeOfSomething && ["do", "da", "of", "the", "my"].contains(plain[start - 1]))
+        }
+
+        /// "Na direita, não, na esquerda": past the words that put another place in that one's. True when it is the other one that is denied
+        /// ("na direita, não na esquerda", "on the right, not the left"), as for an application (`OpeningTakenBack`). Nil when nothing is.
+        private mutating func takesBack() -> Bool? {
+            let from = start
+            var isDenied = false
+            while start < plain.count {
+                if let two = OpeningTakenBack.corrections.first(where: { plain[start...].starts(with: $0) }) {
+                    (start, isDenied) = (start + two.count, false)
+                } else if plain[start] == "not" {
+                    (start, isDenied) = (start + 1, true)
+                // "No" is said of a place in Portuguese: "no canto".
+                } else if LiveSpeechCoordinator.correctionWords.contains(plain[start]),
+                          plain[start] != "no" || isMarked[start] || start + 1 < plain.count && ["on", "in", "at", "to", "the", "left", "right"].contains(plain[start + 1]) {
+                    (start, isDenied) = (start + 1, ["nao", "no"].contains(plain[start]) && isMarked[start - 1] && !isMarked[start])
+                } else { break }
+            }
+            return start > from ? isDenied : nil
         }
 
         /// "Põe as notas embaixo", "put the photos at the top": what is on a page, though applications are called so.
@@ -227,10 +256,18 @@ extension WindowPlace {
     /// pressed, and where the application or this macOS has none, or it is greyed, the window itself is moved. False when that failed too.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
     func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
+        guard await menu.mayPlaceWindow(of: app) else { return false }
         if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+            await menu.watchWindow(of: app, goingTo: self)
             return true
         }
         guard !Task.isCancelled else { return false }
+        return await menu.moveWindow(of: app, to: self)
+    }
+
+    /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too.
+    public func check(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
+        guard await menu.windowRests(at: self, of: app) == false, !Task.isCancelled else { return true }
         return await menu.moveWindow(of: app, to: self)
     }
 }

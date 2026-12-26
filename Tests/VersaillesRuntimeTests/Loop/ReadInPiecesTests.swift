@@ -147,13 +147,27 @@ struct ReadInPiecesTests {
     }
 
     @Test("the side was not all", arguments: [
-        "abre o Safari na direita do Notas", "abre o Safari na direita, não, na esquerda", "abre o Safari na esquerda e o Notas na direita do Mail",
+        "abre o Safari na direita do Notas", "abre o Safari na esquerda e o Notas na direita do Mail",
         "abre o Notas, não, na direita do Safari", "open Safari on the right of Mail",
     ])
     func besideAnother(sentence: String) {
         let locale = sentence.hasPrefix("open") ? "en-US" : "pt-BR", words = LiveSpeechTokens(sentence).words.joined(separator: " ")
         for (how, texts) in Self.readings(of: sentence, locale: locale) {
             #expect(Self.outcome(of: texts, locale: locale).asked == [words], "\(how) \(texts)")
+        }
+    }
+
+    /// By then the window may be in the first place, or on its way there.
+    @Test("another side in its place: the window ends there", arguments: [
+        ("abre o Safari na direita, não, na esquerda", "Safari", "ctrl+fn+left"), ("abre o Safari na direita, aliás, em cima", "Safari", "window-top"),
+        ("abre o Notas na esquerda e o Safari na direita, não, embaixo", "Safari", "window-bottom"),
+        ("open Safari on the right, no, on the left", "Safari", "ctrl+fn+left"), ("abre o Safari na direita, não na esquerda", "Safari", "ctrl+fn+right"),
+    ])
+    func anotherSide(sentence: String, app: String, keys: String) {
+        let locale = sentence.hasPrefix("open") ? "en-US" : "pt-BR"
+        for (how, texts) in [("whole", [sentence])] + Self.readings(of: sentence, locale: locale) {
+            let outcome = Self.outcome(of: texts, locale: locale)
+            #expect(outcome.asked.isEmpty && outcome.done.last == "press \(keys) in \(app)", "\(how) \(texts) \(outcome)")
         }
     }
 

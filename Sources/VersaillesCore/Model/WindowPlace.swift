@@ -44,6 +44,12 @@ public enum WindowPlace: String, CaseIterable, Hashable, Sendable {
                     width: size.width, height: size.height)
     }
 
+    /// Whether a window of this size can be in this place at all: one as large as `area` is on every edge of it, and in none of the places.
+    public func isPossible(for size: Size, in area: Rect) -> Bool {
+        let sides = sides
+        return (sides.across == nil || size.width < area.size.width - 2) && (sides.down == nil || size.height < area.size.height - 2)
+    }
+
     /// Whole points, and the two halves meet with nothing left between them.
     private static func part(_ side: Side?, of start: Double, _ length: Double) -> (start: Double, length: Double) {
         let half = (length / 2).rounded(.down)

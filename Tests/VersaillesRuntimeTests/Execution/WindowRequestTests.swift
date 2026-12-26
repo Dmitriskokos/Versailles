@@ -56,7 +56,7 @@ struct WindowRequestTests {
     @Test("The other places, for any application and for the window in front", arguments: [
         ("Põe o Lumora em cima", [.top]), ("lumora embaixo", [.bottom]), ("Lumora em baixo.", [.bottom]), ("joga essa janela na parte de cima da tela", [.top]),
         ("coloca o Lumora na metade de baixo", [.bottom]), ("põe o Lumora no topo", [.top]), ("deixa o Lumora na metade de cima", [.top]),
-        ("deixa essa janela no topo da tela", [.top]), ("deixa o Lumora embaixo", [.bottom]),
+        ("pode pôr o Lumora embaixo?", [.bottom]), ("can you put Lumora at the bottom?", [.bottom]), ("deixa essa janela no topo da tela", [.top]), ("deixa o Lumora embaixo", [.bottom]),
         ("põe o Lumora no canto superior direito", [.topRight]), ("Lumora no canto de cima à direita", [.topRight]), ("manda a janela pro canto inferior esquerdo", [.bottomLeft]),
         ("põe o Lumora em cima à esquerda, por favor", [.topLeft]), ("joga o Lumora na direita embaixo", [.bottomRight]),
         ("put Lumora at the top", [.top]), ("Lumora on the top half", [.top]), ("move this window to the bottom half of the screen", [.bottom]),
@@ -72,13 +72,25 @@ struct WindowRequestTests {
     ])
     func several(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
 
+    @Test("The place said last is the one", arguments: [
+        ("põe o Lumora na direita, não, na esquerda", [left]), ("põe o Lumora na direita não na esquerda", [left]), ("Lumora na direita, aliás, na esquerda", [left]),
+        ("põe o Lumora na direita, quer dizer, em cima", ["press window-top"]), ("põe o Lumora na direita, não, na verdade no canto superior esquerdo", ["press window-top-left"]),
+        ("põe o Lumora na direita, não, põe na esquerda", [left]), ("põe o Lumora na direita, não, embaixo, não, na esquerda", [left]),
+        ("Lumora na esquerda e Cartas na direita, não, embaixo", [left, "open \"Cartas\"", "press window-bottom"]),
+        ("abre o Bloco Azul na direita, não, na esquerda", ["open \"Bloco Azul\"", left]), ("põe o Lumora na direita, não na esquerda", [right]),
+        ("put Lumora on the right, no, on the left", [left]), ("put Lumora on the right no on the left", [left]), ("put Lumora on the right, I mean the left", [left]),
+        ("put Lumora on the right, not on the left", [right]), ("put Lumora on the right, actually at the top", ["press window-top"]),
+    ])
+    func saidAgain(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
+
     /// Above another window, over all of them, further up a page: none is a place on the screen.
     @Test("What only sounds like it goes to whoever reads the screen", arguments: [
         "põe o Lumora em cima do Cartas", "deixa a janela sempre em cima", "deixa a janela em cima", "deixa o Lumora no topo", "deixa o Lumora em cima de tudo",
         "põe o título em cima", "põe a foto embaixo do texto", "coloca a música lá em cima", "coloca o Lumora lá em cima", "abre o link de cima", "clica no botão de baixo",
         "volume lá embaixo", "põe o Lumora no topo da lista", "põe o Lumora embaixo da pasta Cartas", "põe o Lumora em cima do", "abre o Lumora em cima da",
         "põe as cartas embaixo", "põe os lumora em cima", "põe o Lumora pra cima", "joga o Lumora pra baixo", "o Lumora de cima", "põe a janela de cima", "abre a janela de baixo",
-        "Lumora em cima, Cartas embaixo?", "põe o Lumora no canto", "põe o Lumora no canto direito", "põe o Lumora em cima e o texto embaixo", "fixa o Lumora no topo", "rola até em cima", "vai pro topo",
+        "Lumora em cima, Cartas embaixo?", "Lumora embaixo?", "Lumora na direita?", "“põe o Lumora embaixo”", "\"put Lumora on the left\"", "Lumora on the left?",
+        "põe o Lumora na direita, não, o Cartas", "põe o Lumora na direita, não", "põe o Lumora na direita, não, em cima do Cartas", "põe o Lumora na direita, não, na esquerda do Cartas", "põe o Lumora no canto", "põe o Lumora no canto direito", "põe o Lumora em cima e o texto embaixo", "fixa o Lumora no topo", "rola até em cima", "vai pro topo",
         "abre o de cima", "em cima", "embaixo", "põe em cima", "o texto embaixo", "sobe o Lumora pro topo da página",
         "put Lumora on top of Letters", "keep the window on top", "keep this window on the top", "put Lumora on top", "put the title at the top", "put the photo at the bottom of the text",
         "turn the music up to the top", "open the top link", "open the link at the top", "click the bottom button", "volume at the bottom", "put Lumora at the top of the list",
@@ -104,6 +116,16 @@ struct WindowRequestTests {
         #expect(Self.browsers(request, front: Self.front, on: .mac) == ["open \"Google Chrome\""] + placed)
         #expect(Self.browsers(request, front: Self.front, on: .windows) == ["open \"Google Chrome\""] + placed.map(Self.onWindows))
         #expect(lines(request) == nil, "nobody says which one is the browser")
+    }
+
+    @Test("The default browser is the one of the system, also with another in front", arguments: [
+        ("põe o navegador padrão na direita", right), ("abre o meu navegador padrão na esquerda", left), ("put my default browser on the left", left), ("the default browser on the right", right),
+    ])
+    func theDefaultBrowser(_ request: String, _ placed: String) {
+        for front in [AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 9), Self.front] {
+            #expect(Self.browsers(request, front: front, on: .mac) == ["open \"Google Chrome\"", placed])
+        }
+        #expect(Self.browsers(request, front: AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 9), on: .mac) == [placed])
     }
 
     @Test("The browser is hidden and stands beside another application too")
@@ -272,9 +294,18 @@ struct WindowRequestTests {
         let outcome: MenuCommandOutcome
         /// Whether the window goes there when it is moved by itself.
         let moves: Bool
+        /// Whether it stopped there by the item: nil when nobody can tell.
+        let rests: Bool?
+        let isAsked: Bool
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
-        private(set) var moved: [WindowPlace] = []
-        init(_ outcome: MenuCommandOutcome, moves: Bool = false) { (self.outcome, self.moves) = (outcome, moves) }
+        private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = []
+        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false) {
+            (self.outcome, self.moves, self.rests, self.isAsked) = (outcome, moves, rests, isAsked)
+        }
+
+        func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
+        func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { watched.append(place) }
+        func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { rests }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
             moved.append(place)
@@ -318,7 +349,7 @@ struct WindowRequestTests {
         #expect(try await press(Self.right, menu: Menu(.unconfirmed)).outcome == .success, "it may have happened")
     }
 
-    @Test("Without the item the window itself is moved, once, and never after an item was pressed", arguments: WindowPlace.allCases)
+    @Test("Without the item the window itself is moved, once, and after an item was pressed only when it did not get there", arguments: WindowPlace.allCases)
     func movesTheWindow(_ place: WindowPlace) async throws {
         let line = try Action.press(#require(place.keys(on: .mac))).line(on: .mac)
         let menu = Menu(.notPressed, moves: true), pressed = try await press(line, menu: menu)
@@ -326,15 +357,30 @@ struct WindowRequestTests {
         #expect(await menu.moved == [place])
         #expect(await menu.asked.map(\.titles) == [place.itemTitles])
         for outcome in [MenuCommandOutcome.pressed, .unconfirmed] {
-            let menu = Menu(outcome, moves: true)
-            #expect(try await press(line, menu: menu).outcome == .success)
-            #expect(await menu.moved.isEmpty)
+            for (rests, moves) in [(true, false), (nil, false), (false, true), (false, false)] as [(Bool?, Bool)] {
+                let menu = Menu(outcome, moves: moves, rests: rests)
+                #expect(try await press(line, menu: menu).outcome == .success, "whoever asks next does not wait for the window to stop")
+                #expect(await menu.watched == [place])
+                #expect(await place.check(Self.front, by: menu) == (rests != false || moves))
+                #expect(await menu.moved == (rests == false ? [place] : []))
+            }
         }
         // The window in front, with no step at all.
         let direct = Menu(.notPressed, moves: true)
         guard case let .steps(steps, _, _) = try await route("põe o Lumora \(place.said(english: false))", menu: direct).decision else { Issue.record("not local"); return }
         #expect(steps.isEmpty)
         #expect(await direct.moved == [place])
+    }
+
+    @Test("With a question of the system about a password or a permission in front, no item is pressed and no window moves")
+    func nothingBehindAQuestion() async throws {
+        let menu = Menu(.pressed, moves: true, isAsked: true)
+        guard case let .failed(reason) = try await press(Self.right, menu: menu).outcome else { Issue.record("not a failure"); return }
+        #expect(ActionExecutor.windowNotPlaced(reason) == .right)
+        guard case .planned = try await route("põe essa janela na direita", menu: menu).decision else { Issue.record("not told"); return }
+        #expect(await menu.asked.isEmpty)
+        #expect(await menu.moved.isEmpty)
+        #expect(await menu.watched.isEmpty)
     }
 
     @Test("Without the item the step fails with its reason, and no key is sent")

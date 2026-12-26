@@ -195,7 +195,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
     private static func opens(_ word: String) -> Bool { ["abre", "abra", "abrir", "open"].contains(word) }
 
     /// Two words each.
-    static let corrections = [["quer", "dizer"], ["ou", "melhor"], ["na", "verdade"], ["i", "mean"], ["or", "rather"]]
+    package static let corrections = [["quer", "dizer"], ["ou", "melhor"], ["na", "verdade"], ["i", "mean"], ["or", "rather"]]
 }
 
 private extension String {

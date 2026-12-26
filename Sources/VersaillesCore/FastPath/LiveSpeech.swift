@@ -565,7 +565,7 @@ public struct LiveSpeechCoordinator: Sendable {
         "um", "pouco", "pouquinho", "devagar", "devagarinho", "por", "favor", "please", "a", "bit", "little",
         "slowly", "ai", "ja", "agora", "now", "obrigado", "obrigada", "thanks",
     ]
-    static let correctionWords: Set<String> = ["nao", "no", "minto", "alias", "ops", "desculpa", "actually"]
+    package static let correctionWords: Set<String> = ["nao", "no", "minto", "alias", "ops", "desculpa", "actually"]
     /// "rola para baixo… até o fim", "… não, para cima": how what completes a scroll begins.
     private static let completionStarts: [[String]] = [
         ["ate"], ["to"], ["all", "the", "way"], ["para", "baixo"], ["para", "cima"], ["pra", "baixo"],
@@ -775,8 +775,7 @@ public struct LiveSpeechCoordinator: Sendable {
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
         // "Abre o Terminal" ran before "na direita" was written.
-        let isOpen = acted.last?.clause == .open && acted.last?.window?.isBegun != false
-        let begun = isOpen ? windows.first { $0.start < read && read < $0.end && $0.application == acted.last?.application } : nil
+        let begun = hasJustOpened ? windows.first { $0.start < read && read < $0.end && $0.application == acted.last?.application } : nil
         // Never dispatch a second opening when a previous pause cut the request anywhere else.
         guard read == 0 || begun != nil || windows.contains(where: { $0.actedEnd == read }) else { return [] }
         var requests: [LiveSpeechRequest] = []
@@ -808,6 +807,9 @@ public struct LiveSpeechCoordinator: Sendable {
         lastChange = lastChange.map { $0 - LiveSpeechSegmenter.stabilityDelay }
         return requests + poll()
     }
+
+    /// The last thing done was opening an application, with no place for its window yet.
+    private var hasJustOpened: Bool { acted.last?.clause == .open && acted.last?.window?.isBegun != false }
 
     /// An application was opened with its place still being said.
     var hasOpenedBeforeThePlace: Bool { acted.contains { $0.placedBy != nil || $0.window?.isBegun == true } }
@@ -1225,7 +1227,7 @@ public struct LiveSpeechCoordinator: Sendable {
         finished = true
         finalTranscript = transcript
         var placed: [LiveSpeechRequest] = []
-        if acted.last?.window?.isBegun == true {
+        if hasJustOpened {
             // Its side came with the end of the sentence.
             lastPartial = transcript.text
             source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now()))
@@ -1288,7 +1290,7 @@ public struct LiveSpeechCoordinator: Sendable {
             return [LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
         }
         let remaining = LiveSpeechSegment(text: tokens.text(from: restStart), words: Array(words[restStart...]))
-        if asksForNothingMore(remaining.words) || acted.last?.window?.isBegun == true && SpokenWindow.onlyBeginsAPlace(remaining.words) {
+        if asksForNothingMore(remaining.words) || hasJustOpened && SpokenWindow.onlyBeginsAPlace(remaining.words) {
             return [LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
         }
         if let completion = completed(remaining) {

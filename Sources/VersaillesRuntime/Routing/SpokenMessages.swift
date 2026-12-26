@@ -716,7 +716,7 @@ public enum SpokenMessages: Sendable {
     }
 
     /// A window that did not go to the place it was asked to.
-    static func windowNotPlaced(_ place: WindowPlace, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+    public static func windowNotPlaced(_ place: WindowPlace, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "Não deu pra pôr a janela \(place.said(english: false))." : "I couldn't put the window \(place.said(english: true))."
     }
 
