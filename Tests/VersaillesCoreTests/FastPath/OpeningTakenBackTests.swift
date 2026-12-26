@@ -33,7 +33,7 @@ struct OpeningTakenBackTests {
         }
         #expect(rules.mayRunAlready(in: whole, after: [first]) == change)
         #expect(rules.mayRunAlready(in: whole, after: [first, change]) == nil)
-        #expect(rules.rest(of: first + ", " + change, in: whole) == .nothing)
+        #expect(rules.rest(of: first + ", " + change, in: whole, whileSaid: true) == .nothing)
         #expect(rules.mayRunAlready(in: whole + " do banco", after: [first]) == nil)
         #expect(rules.mayRunAlready(in: whole, after: []) == nil)
         var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { Installed.names })

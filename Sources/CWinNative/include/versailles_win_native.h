@@ -245,6 +245,11 @@ int versailles_win_default_microphone_info(
 // 0...1, or -1 when the device is not connected.
 float versailles_win_output_volume(const char* device_id_utf8);
 int versailles_win_set_output_volume(const char* device_id_utf8, float level);
+// Device id of the default output, headphones and a muted one too; NULL for none.
+char* versailles_win_output_in_use(void);
+// 1 or 0, or -1 when the device is not connected.
+int versailles_win_output_muted(const char* device_id_utf8);
+int versailles_win_set_output_muted(const char* device_id_utf8, int muted);
 
 // --- Native Win32 Overlay, PointerGuide & Desktop Shell --------------------
 // What the agent's own keys and clicks carry (`WindowsInputDriver.agentTag`): an Esc of its own closes no answer.

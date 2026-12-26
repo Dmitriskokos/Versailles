@@ -1,4 +1,5 @@
 import Foundation
+import VersaillesPlatform
 
 /// The volume of the outputs of this Mac, by the unique name each keeps across launches. `SystemSoundOutput` is the real one.
 public protocol SoundOutput: Sendable {
@@ -8,6 +9,17 @@ public protocol SoundOutput: Sendable {
     /// From 0 to 1; nil when the output is not connected.
     func volume(of output: String) -> Float?
     func setVolume(_ volume: Float, of output: String) -> Bool
+    /// The output in use, whatever it is.
+    func outputInUse() -> String?
+    /// Nil when the output has no such switch, or is not connected.
+    func isMuted(_ output: String) -> Bool?
+    func setMuted(_ isMuted: Bool, of output: String) -> Bool
+}
+
+public extension SoundOutput {
+    func outputInUse() -> String? { outputToLower() }
+    func isMuted(_ output: String) -> Bool? { nil }
+    func setMuted(_ isMuted: Bool, of output: String) -> Bool { false }
 }
 
 /// Lowers the sound of the Mac while the person speaks, so the microphone hears them and not the music, and gives the
@@ -19,7 +31,7 @@ public protocol SoundOutput: Sendable {
 /// volume changed meanwhile is the person's choice.
 ///
 /// Runs on a queue of its own: Core Audio may take long to answer, and quitting waits for this one in turn.
-public actor ListeningVolume {
+public actor ListeningVolume: SoundLevelKeeping {
     /// What has to be given back to one output.
     struct Lowered: Codable, Equatable {
         var before: Float
@@ -150,6 +162,19 @@ public actor ListeningVolume {
         guard let volume = output.volume(of: now.output) else { return }
         if isSame(volume, now.last), !output.setVolume(now.before, of: now.output) { return }
         write(nil, for: now.output)
+    }
+
+    /// What the person hears it at, and not where this put it while they spoke.
+    public func level() -> SoundLevel? {
+        giveBackNow()
+        guard let name = output.outputInUse(), let volume = output.volume(of: name) else { return nil }
+        return SoundLevel(output: name, volume: volume, isMuted: output.isMuted(name) ?? false)
+    }
+
+    public func restore(_ level: SoundLevel) -> Bool {
+        giveBackNow()
+        guard output.setVolume(level.volume, of: level.output) else { return false }
+        return output.isMuted(level.output).map { $0 == level.isMuted || output.setMuted(level.isMuted, of: level.output) } ?? !level.isMuted
     }
 
     /// Returns when nothing is waiting or moving (read by tests).

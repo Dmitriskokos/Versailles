@@ -190,7 +190,7 @@ public actor WakeListener {
         knownVoiceLevel: (@Sendable () -> Float?)? = nil,
         nameSound: (any NameSoundScoring)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
         onReport: @escaping @Sendable (WakeListenerReport) -> Void = { _ in }
     ) {

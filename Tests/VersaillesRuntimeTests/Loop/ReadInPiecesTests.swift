@@ -89,8 +89,12 @@ struct ReadInPiecesTests {
     static func called(_ sentence: String, cut: String, locale: String) -> [String]? {
         let rules = RequestAtAPause(fastPath: engine, applicationNames: { Installed.names }, locale: locale)
         guard rules.mayRun(cut) else { return nil }
-        guard case let .request(rest, _) = rules.rest(of: cut, in: sentence) else { return [cut] }
-        return [cut, rest]
+        return switch rules.rest(of: cut, in: sentence) {
+        case let .request(rest, _): [cut, rest]
+        case .nothing: [cut]
+        // What ran is taken back.
+        case let .instead(whole): [whole]
+        }
     }
 
     /// Called by name, with no pause: each order runs as soon as it is over.
@@ -101,7 +105,7 @@ struct ReadInPiecesTests {
             while let order = rules.mayRunAlready(in: piece, after: ran) { ran.append(order) }
         }
         guard !ran.isEmpty else { return [sentence] }
-        guard case let .request(rest, _) = rules.rest(of: ran.joined(separator: ", "), in: sentence) else { return ran }
+        guard case let .request(rest, _) = rules.rest(of: ran.joined(separator: ", "), in: sentence, whileSaid: true) else { return ran }
         return ran + [rest]
     }
 

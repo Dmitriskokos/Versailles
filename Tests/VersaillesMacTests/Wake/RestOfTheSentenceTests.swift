@@ -35,7 +35,7 @@ struct RestOfTheSentenceTests {
     }
 
     private func opened(by rest: String, after done: String = "abre o Notas", source: WakeActivationSource = .wakePhrase,
-                        soundWhileSaid: Bool? = false, hasOpened: Bool = true) async -> (calls: [WakeActivation], isFree: Bool) {
+                        soundWhileSaid: Bool? = false, hasOpened: Bool = true, isBack: Bool = true) async -> (calls: [WakeActivation], isFree: Bool, takenBack: Int) {
         let session = ScriptedPresence(), controller = controller(for: session, soundPlaying: soundWhileSaid)
         var calls: [WakeActivation] = []
         controller.open = { calls.append($0); return true }
@@ -45,19 +45,25 @@ struct RestOfTheSentenceTests {
         var call = WakeActivation(source: source, phrase: source == .wakePhrase ? "Versailles" : nil, request: "\(done) \(rest)", soundWhileSaid: soundWhileSaid)
         call.goesOnWith = done
         controller.lastRequestOpened = hasOpened
+        var takenBack = 0
+        controller.takeBackTheLastRequest = {
+            #expect(calls.isEmpty, "before anything of the whole sentence")
+            takenBack += 1
+            return isBack
+        }
         await controller.called(call)
         let isFree = !controller.requestRunning
         controller.shutdown()
         await controller.settleForTesting()
         withExtendedLifetime(session) {}
-        return (calls, isFree)
+        return (calls, isFree, takenBack)
     }
 
     @Test("what is left is a request of the same call", arguments: [
         ("abre o Notas", "e fecha o Mail", "e fecha o Mail"), ("open Notas", "and close Mail", "and close Mail"),
     ])
     func whatIsLeft(done: String, rest: String, request: String) async {
-        let (calls, _) = await opened(by: rest, after: done)
+        let (calls, _, _) = await opened(by: rest, after: done)
         #expect(calls.map(\.request) == [request])
         #expect(calls.first?.origin == .wakePhrase && calls.first?.continuesLastAction == false)
     }
@@ -66,12 +72,12 @@ struct RestOfTheSentenceTests {
         ("abre o Notas", "por favor"), ("open Notas", "please"), ("rola pra baixo", "um pouco"),
     ])
     func nothingLeft(done: String, rest: String) async {
-        let (calls, isFree) = await opened(by: rest, after: done)
+        let (calls, isFree, _) = await opened(by: rest, after: done)
         #expect(calls.isEmpty && isFree)
     }
 
     @Test func aChangeOfMindIsReadWhole() async {
-        let (calls, _) = await opened(by: "não, o Mail")
+        let (calls, _, _) = await opened(by: "não, o Mail")
         #expect(calls.map(\.request) == ["abre o Notas não, o Mail"])
     }
 
@@ -80,19 +86,33 @@ struct RestOfTheSentenceTests {
         ("rola pra baixo", "e abre o Mail", ["e abre o Mail"]),
     ])
     func whatDidNotOpen(done: String, rest: String, requests: [String]) async {
-        let (calls, _) = await opened(by: rest, after: done, hasOpened: false)
+        let (calls, _, _) = await opened(by: rest, after: done, hasOpened: false)
         #expect(calls.map(\.request) == requests)
     }
 
-    @Test func whatChangesTheActionSaysSo() async {
-        let (calls, _) = await opened(by: "daqui a dez minutos", after: "pausa o vídeo")
-        #expect(calls.first?.continuesLastAction == true)
+    @Test("what is no other request takes back what ran, and is asked whole", arguments: [true, false])
+    func takesItBack(isBack: Bool) async {
+        let (calls, _, takenBack) = await opened(by: "daqui a dez minutos", after: "pausa o vídeo", isBack: isBack)
+        #expect(takenBack == 1 && calls.map(\.request) == ["pausa o vídeo daqui a dez minutos"])
+        // Only what stayed done is told.
+        #expect(calls.first?.continuesLastAction == !isBack && (calls.first?.goesOnWith == nil) == isBack)
+    }
+
+    /// "Rola pra baixo a bola e corre": in the open window, the whole of it is for nobody here.
+    @Test func aTalkIsTakenBackToo() async {
+        let (calls, isFree, takenBack) = await opened(by: "a bola e corre", after: "rola pra baixo", source: .followUp)
+        #expect(takenBack == 1)
+        #expect(calls.map(\.request) == [] && isFree)
+    }
+
+    @Test func anotherRequestTakesNothingBack() async {
+        #expect(await opened(by: "e fecha o Mail").takenBack == 0)
     }
 
     /// The name was said in silence. A video that began with the action could say the rest.
     @Test("over a sound of this Mac the rest is judged as in the open window", arguments: [true, nil] as [Bool?])
     func overSound(soundWhileSaid: Bool?) async {
-        let (calls, _) = await opened(by: "e apaga essa linha", soundWhileSaid: soundWhileSaid)
+        let (calls, _, _) = await opened(by: "e apaga essa linha", soundWhileSaid: soundWhileSaid)
         #expect(calls.isEmpty)
     }
 

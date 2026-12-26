@@ -219,6 +219,15 @@ public struct SystemSoundOutput: SoundOutput {
     public func setVolume(_ volume: Float, of output: String) -> Bool {
         versailles_win_set_output_volume(output, volume) != 0
     }
+
+    public func outputInUse() -> String? { nativeString(versailles_win_output_in_use()) }
+
+    public func isMuted(_ output: String) -> Bool? {
+        let isMuted = versailles_win_output_muted(output)
+        return isMuted >= 0 ? isMuted == 1 : nil
+    }
+
+    public func setMuted(_ isMuted: Bool, of output: String) -> Bool { versailles_win_set_output_muted(output, isMuted ? 1 : 0) != 0 }
 }
 
 // MARK: - Browser history

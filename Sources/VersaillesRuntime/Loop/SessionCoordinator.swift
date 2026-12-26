@@ -147,6 +147,8 @@ public actor SessionCoordinator {
         public var stopListener: (any StopOnlyListening)?
         /// Whether something is playing, for the system's play/pause key. Nil: that is never known.
         public var mediaPlayback: (any MediaPlaybackProbing)?
+        /// The sound as it is, to put it back. Nil: a request that changed it at a pause cannot be taken back.
+        public var sound: (any SoundLevelKeeping)?
         /// What the request before left to go on with. The app gives every session the same one.
         public var recentRequest: RecentRequest
         /// What the microphone says of words heard while this Mac had an output open, by when each one was said
@@ -184,6 +186,7 @@ public actor SessionCoordinator {
             newItemMenuProbe: (any NewItemMenuProbing)? = nil,
             stopListener: (any StopOnlyListening)? = nil,
             mediaPlayback: (any MediaPlaybackProbing)? = nil,
+            sound: (any SoundLevelKeeping)? = nil,
             recentRequest: RecentRequest = RecentRequest(),
             measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
@@ -205,6 +208,7 @@ public actor SessionCoordinator {
             self.confirmPresent = confirmPresent
             self.keepsMicrophoneOnVoiceStop = keepsMicrophoneOnVoiceStop
             self.mediaPlayback = mediaPlayback
+            self.sound = sound
             self.gate = gate
             self.executor = executor
             self.observer = observer
@@ -649,9 +653,34 @@ public actor SessionCoordinator {
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
         fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
-        public var hasOpened: Bool { steps.contains { if case .openApplication = $0 { true } else { false } } }
+        fileprivate var goBack: @Sendable () async -> Bool
+        /// All of it undone, as if it had never been asked, with no session. False: some of it stays, and whoever goes on should be told of it.
+        public func takeBack() async -> Bool { await goBack() }
+        public var hasOpened: Bool {
+            steps.contains {
+                switch $0 {
+                case .openApplication: true
+                case let .openURL(url): WaysBack.application(of: url) != nil
+                default: false
+                }
+            }
+        }
     }
-    public var lastTurnDid: TurnDone { TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening) }
+    public var lastTurnDid: TurnDone {
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+            let isBack = await ways.takeBack(with: dependencies)
+            diagnostics?("taken back at a pause=\(isBack)")
+            return isBack
+        })
+    }
+    /// How to go back from what this turn does.
+    private var turnWaysBack = WaysBack()
+    private var waysBack: WaysBack {
+        var ways = turnWaysBack
+        ways.said = turnRequest?.transcript.text
+        if let opening = turnOpening { ways.opening = .init(app: opening.app, launchedSince: opening.launchedSince, frontBefore: opening.frontBefore) }
+        return ways
+    }
     /// The next request is the rest of the sentence whose beginning `turn` did.
     public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore) = (turn.steps, turn.baseline, turn.opening) }
 
@@ -2952,6 +2981,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
+            turnWaysBack = WaysBack(recent: dependencies.recentRequest.moment)
             turnWasOnMoney = false
             turnPageLookedAt = nil
         }
@@ -7674,6 +7704,7 @@ public actor SessionCoordinator {
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
+        let wayBack = await wayBack(from: step, on: resolvedElement, scroll: scroll, context: gateContext)
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
@@ -7715,6 +7746,7 @@ public actor SessionCoordinator {
         if case .wait = step.action {} else { lastStepOpened = executionResult.openedApplication }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
+        if executionResult.effectApplied || executionResult.outcome == .success { turnWaysBack.steps.append(wayBack) }
         if executionResult.outcome == .success {
             noteFollowUp(of: step)
             if case let .click(target, _, _) = step.action {
@@ -9408,6 +9440,24 @@ public actor SessionCoordinator {
             onlyAnswer: onlyAnswer,
             generation: generation
         )
+    }
+
+    /// Kept before the step runs.
+    private func wayBack(from step: ActionStep, on target: ScreenElement?, scroll: ScrollChoice?, context: StepGateContext) async -> WaysBack.Step {
+        var way = WaysBack.Step(action: step.action, screen: currentObservation?.snapshot, scroll: scroll, target: target, context: context)
+        if WaysBack.changesTheSound(step.action), !turnWaysBack.steps.contains(where: { WaysBack.changesTheSound($0.action) }) {
+            way.sound = await dependencies.sound?.level()
+        }
+        // By what is pressed: "pausa" alone reads as a stop, and is a pause only with nothing running.
+        way.movesThePlayer = step.action == ScreenIntentResolver.mediaKey || target.map {
+            ScreenIntentResolver.movesThePlayer(step.action, for: .media(.pause), on: currentObservation?.snapshot)
+                && !ScreenIntentResolver.buttons(in: [$0], named: ScreenControlVocabulary.pause).isEmpty
+        } == true
+        if case let .openURL(url) = step.action, let bundle = WaysBack.application(of: url), let applications = dependencies.applications {
+            let there = try? await applications.runningApplications().first { $0.bundleID == bundle }
+            turnWaysBack.opening = .init(app: there ?? AppRef(bundleID: bundle, name: bundle, pid: 0), launchedSince: there == nil ? turnBegan : nil, frontBefore: turnFrontBefore)
+        }
+        return way
     }
 
     /// Remembers what the turn's own local steps did: the app it opened, the new item it created there.

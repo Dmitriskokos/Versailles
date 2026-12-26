@@ -28,7 +28,7 @@ struct WholeRequestAtAPauseTests {
     private func machine(inTheWindow: Bool = false, quiet: Bool = true) -> WakeListeningMachine {
         var machine = WakeListeningMachine(
             settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], followUpEnabled: inTheWindow, preferredLanguages: ["pt-BR"]),
-            clock: clock, mayRunAtAPause: { pause.mayRun($0) })
+            clock: clock, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) })
         _ = machine.start()
         machine.isKnownToBeQuiet = quiet
         if inTheWindow {
@@ -290,7 +290,7 @@ struct PausesThatCrossTests {
             soundPlaying: { [playing, playingIsSlow] in
                 if playingIsSlow.value { _ = await SignalWait.poll { !playingIsSlow.value } }
                 return playing.value
-            }, mayRunAtAPause: { pause.mayRun($0) })
+            }, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) })
         await listener.start()
         await listener.requestStarted()
         await listener.settle()
@@ -468,7 +468,7 @@ struct PausesInARoomTests {
 
     private func outcome(_ sentence: String, pause length: Int, pace: Double = 1, voice: Float = 0.12, window: Bool = true, playing: Bool? = false,
                          early: Bool, sound: @escaping (Duration) -> Float = Room.fan(0.002)) async -> Outcome {
-        let mayRun: (@Sendable (String) -> Bool)? = early ? { @Sendable in pause.mayRun($0) } : nil
+        let mayRun: (@Sendable (String, Bool) -> Bool)? = early ? { @Sendable in pause.mayRun($0, isCalled: $1) } : nil
         let room = Room(voice: voice, window: window, soundPlaying: { playing }, mayRunAtAPause: mayRun, sound: sound)
         room.finalOnNextFrame = playing != false
         await room.open()
@@ -509,7 +509,7 @@ struct PausesInARoomTests {
         for sentence in ["Versailles fecha a janela | do Safari", "Versailles abre o Mail | e fecha o Notas", "abre o Mail | e fecha o Notas"] {
             var words: [[String]] = []
             for early in [true, false] {
-                let mayRun: (@Sendable (String) -> Bool)? = early ? { @Sendable in pause.mayRun($0) } : nil
+                let mayRun: (@Sendable (String, Bool) -> Bool)? = early ? { @Sendable in pause.mayRun($0, isCalled: $1) } : nil
                 let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: mayRun, sound: Room.fan(0.002))
                 await room.open()
                 let end = room.say("Versailles manda um oi pra Ana", at: .seconds(4))
@@ -525,7 +525,7 @@ struct PausesInARoomTests {
     @Test("a sentence is read again from where it was read first", arguments: ["abre o 320 Notas", "abre o Notas 320 e fecha o Mail", "abre o Notas 320 e 640 fecha o Mail"],
           [Duration.seconds(4), .milliseconds(4_080)])
     func readFromTheSameStart(sentence: String, begins: Duration) async {
-        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { pause.mayRun($0) }, sound: Room.fan(0.002))
+        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) }, sound: Room.fan(0.002))
         await room.open()
         let end = room.say("Versailles " + sentence, at: begins)
         let calls = await room.live(until: end + .seconds(5))
@@ -536,7 +536,7 @@ struct PausesInARoomTests {
     }
 
     @Test func theRestOfWhatWasRefusedIsNoRequest() async {
-        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { pause.mayRun($0) }, sound: Room.fan(0.002))
+        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { pause.mayRun($0, isCalled: $1) }, sound: Room.fan(0.002))
         await room.open()
         let end = room.say("Versailles abre o Notas 320 e fecha o Mail", at: .seconds(4))
         let calls = await room.live(until: end + .seconds(5), isTaken: false)
@@ -544,7 +544,7 @@ struct PausesInARoomTests {
         await room.listener.shutdown()
     }
 
-    @Test("a whole request runs about a quarter of a second after its last word", arguments: ["abre o Notas", "pausa o vídeo", "rola pra baixo", "vai pro topo"],
+    @Test("a whole request runs about a quarter of a second after its last word", arguments: ["abre o Notas", "pausa o vídeo", "rola pra baixo", "rola pra cima"],
           [Float(0.0005), 0.002, 0.0126])
     func soon(request: String, noise: Float) async throws {
         let voice = max(0.12, noise * 6)

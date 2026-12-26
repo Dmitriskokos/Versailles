@@ -1035,11 +1035,7 @@ public struct LiveSpeechCoordinator: Sendable {
         // "abre o WhatsApp no…" resembles the name enough to be read as it, and the browser may come next.
         if object.count > 1, ["no", "em", "in", "on"].contains(object.last), spoken != LiveSpeechSegmenter.identity(app.displayName) { return nil }
         guard paused || spoken.count > 2 else { return nil }
-        let own = LiveSpeechSegmenter.identity(app.displayName)
-        var probes = [spoken, own]
-        // "Os ajustes", of "Ajustes do Sistema": the only longer name is its own.
-        if opensSystemTools, RiskClassifier.changesTheSystem(app.bundleID),
-           !names.contains(where: { let name = LiveSpeechSegmenter.identity($0); return name != own && name.hasPrefix(spoken + " ") }) { probes = [own] }
+        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)]
         // The resolver knows which names count (a build folder's copy never continues the installed app's
         // name); without it, any installed name that goes on from the spoken one does.
         let answers = probes.compactMap { fastPath.isApplicationNameContinued($0) }

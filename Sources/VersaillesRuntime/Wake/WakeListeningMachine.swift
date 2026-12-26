@@ -356,7 +356,7 @@ public struct WakeListeningMachine: Sendable {
     /// Whether the grammar does these words now, for what follows a name that only the sound had.
     private let actsAtOnce: @Sendable (String) -> Bool
     /// Whether a request may run at a short pause. Nil: none does, and no pause is read.
-    private let mayRunAtAPause: (@Sendable (String) -> Bool)?
+    private let mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)?
     /// The next order of a sentence still being said that may run, after those that did (`RequestAtAPause.mayRunAlready(in:after:)`).
     private let mayRunAlready: (@Sendable (String, [String]) -> String?)?
     /// Whether this computer is known to have been quiet since the voice began.
@@ -392,7 +392,7 @@ public struct WakeListeningMachine: Sendable {
         clock: any WakeClock = ContinuousWakeClock(),
         isOrder: (@Sendable (String) -> Bool)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil
     ) {
         self.mayRunAtAPause = mayRunAtAPause
@@ -634,14 +634,14 @@ public struct WakeListeningMachine: Sendable {
     /// The words before the pause. A whole request runs; anything else waits for the end, which then has nothing left to wait for.
     private mutating func readAtThePause(_ recognition: Recognition) -> [WakeEffect] {
         var recognition = recognition
-        var request = recognition.inFollowUp ? recognition.lastText : nil
+        var request = recognition.inFollowUp ? recognition.lastText : nil, isCalled = false
         if case .match(_, let asked) = detector.evaluate(recognition.lastText, isFinal: true) {
-            request = asked
+            (request, isCalled) = (asked, true)
             // Known from here on, however long it takes to be written again.
             if !recognition.inFollowUp { recognition.heardPhrase = true }
         }
         // A sound may have begun since.
-        if let request, isKnownToBeQuiet, mayRunAtAPause?(request) == true {
+        if let request, isKnownToBeQuiet, mayRunAtAPause?(request, isCalled) == true {
             recognition.endedBy = .pause
             let effects = conclude(recognition)
             for case .openVoiceMode(let call) in effects { ranAtAPause = (call, recognition.lastText) }

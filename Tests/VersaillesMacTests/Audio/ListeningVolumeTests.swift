@@ -10,6 +10,7 @@ private final class FakeOutputs: SoundOutput {
         var current: String? = "speakers"
         var volumes: [String: Float] = ["speakers": 0.5]
         var history: [Float] = []
+        var muted: [String: Bool] = ["speakers": false]
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -20,6 +21,15 @@ private final class FakeOutputs: SoundOutput {
             guard $0.volumes[output] != nil else { return false }
             $0.volumes[output] = volume
             $0.history.append(volume)
+            return true
+        }
+    }
+    func outputInUse() -> String? { state.withLock { $0.current } }
+    func isMuted(_ output: String) -> Bool? { state.withLock { $0.muted[output] } }
+    func setMuted(_ isMuted: Bool, of output: String) -> Bool {
+        state.withLock {
+            guard $0.muted[output] != nil else { return false }
+            $0.muted[output] = isMuted
             return true
         }
     }
@@ -289,6 +299,35 @@ private final class FakeOutputs: SoundOutput {
         volume.listeningBegan()
         await volume.settled()
         #expect(near(outputs.speakers, 0.1))
+    }
+
+    // MARK: Taken back
+
+    @Test("the sound goes back to where it was, at an end of the scale and muted too", arguments: [Float(1), 0.5, 0], [true, false])
+    func goesBack(before: Float, isMuted: Bool) async throws {
+        outputs.change { ($0.volumes["speakers"], $0.muted["speakers"]) = (before, isMuted) }
+        let volume = make(), level = try #require(await volume.level())
+        outputs.change { ($0.volumes["speakers"], $0.muted["speakers"]) = (0.7, false) }
+        #expect(await volume.restore(level))
+        #expect(near(outputs.speakers, before) && outputs.isMuted("speakers") == isMuted)
+    }
+
+    /// Nobody chose the volume this put it at while they spoke.
+    @Test func whatWasLoweredToHearIsNotTheLevel() async throws {
+        let volume = make()
+        volume.listeningBegan()
+        await volume.settled()
+        #expect(near(outputs.speakers, 0.1))
+        #expect(near(try #require(await volume.level()).volume, 0.5))
+        #expect(near(outputs.speakers, 0.5))
+    }
+
+    /// The headphones were taken off: the loudspeakers never had that level.
+    @Test func anOutputThatIsGoneTakesNothing() async throws {
+        let volume = make(), level = try #require(await volume.level())
+        outputs.change { ($0.current, $0.volumes, $0.muted) = ("others", ["others": 0.3], ["others": false]) }
+        #expect(!(await volume.restore(level)))
+        #expect(near(outputs.volume(of: "others"), 0.3))
     }
 
     // MARK: What is worn

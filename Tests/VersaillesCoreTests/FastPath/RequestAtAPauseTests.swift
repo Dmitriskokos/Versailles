@@ -28,7 +28,7 @@ struct RequestAtAPauseTests {
 
     @Test("what is whole and leaves nothing behind runs", arguments: [
         "abre o Notas", "Abre o Notas.", "abra o Mail", "open Mail", "pausa", "pausa o vídeo", "pause the video",
-        "rola pra baixo", "scroll down", "vai pro topo", "tela cheia", "abre a Calculadora",
+        "rola pra baixo", "scroll down", "abre a Calculadora",
     ])
     func runs(request: String) { #expect(pause.mayRun(request)) }
 
@@ -49,11 +49,15 @@ struct RequestAtAPauseTests {
     @Test("what would stay open if the person changed their mind waits", arguments: ["abre o youtube.com", "nova janela"])
     func leavesNothingOpen(request: String) { #expect(!pause.mayRun(request)) }
 
+    @Test("so does what does not tell how to go back", arguments: ["vai pro topo", "tela cheia", "abre o Notas na direita"])
+    func hasNoWayBack(request: String) { #expect(!pause.mayRun(request)) }
+
     @Test("what is left of the sentence, once its start ran", arguments: [
         ("Abre o Notas.", "Abre o Notas e fecha o Mail.", RequestAtAPause.Rest.request("e fecha o Mail.", continues: false)),
         ("open Notas", "Open Notas, and close Mail", .request("and close Mail", continues: false)),
         ("abre o Notas", "abra o Notas e fecha o Mail", .request("e fecha o Mail", continues: false)),
         ("rola pra baixo", "rola pra baixo um pouco", .nothing),
+        ("pausa", "pausa o vídeo e abre o Mail", .request("e abre o Mail", continues: false)), ("pausa", "pausa o vídeo amanhã", .instead("pausa o vídeo amanhã")),
         ("pausa", "pausa o vídeo", .nothing),
         ("abre o Notas", "abre o Notas, por favor.", .nothing),
         ("abre o Notas.", "Abre o Notas", .nothing),
@@ -72,13 +76,11 @@ struct RequestAtAPauseTests {
     }
 
     /// Said without the pause it would have been read whole, and so it is.
-    @Test("a change of mind is read with what it changes", arguments: ["não, o Mail", "do trabalho", "em tela cheia"])
+    @Test("a change of mind is read with what it changes", arguments: ["não, o Mail", "do trabalho", "em outra tela"])
     func readWhole(more: String) {
-        guard case let .request(text, _) = pause.rest(of: "Abre o Notas.", in: "Abre o Notas \(more)") else {
-            Issue.record("nothing left of it")
-            return
-        }
-        #expect(text == "Abre o Notas \(more)")
+        let rest = pause.rest(of: "Abre o Notas.", in: "Abre o Notas \(more)")
+        // Who takes back an opening closes what it opened.
+        #expect(rest == .instead("Abre o Notas \(more)") || more.hasPrefix("não") && rest == .request("Abre o Notas \(more)", continues: false))
     }
 
     @Test("read as something else the second time, no word is lost", arguments: [
@@ -86,23 +88,19 @@ struct RequestAtAPauseTests {
         "escreve abre o Notas e fecha o Mail",
     ])
     func readOtherwise(sentence: String) {
-        guard case let .request(text, _) = pause.rest(of: "abre o Notas", in: sentence) else {
-            Issue.record("nothing left of it")
-            return
-        }
-        #expect(text == sentence)
+        #expect(pause.rest(of: "abre o Notas", in: sentence) == .instead(sentence))
     }
 
     @Test("a denial is never taken for the word that ran", arguments: [
         ("pausa", "não fecha a janela"), ("pausa o vídeo", "não o vídeo e fecha a janela"), ("pause", "don't close the window"),
     ])
     func aDenial(done: String, sentence: String) {
-        #expect(pause.rest(of: done, in: sentence) == .request(sentence, continues: false))
+        #expect(pause.rest(of: done, in: sentence) == .instead(sentence))
     }
 
     @Test("nor is another action", arguments: [("pausa o vídeo", "envia o vídeo e fecha o Mail"), ("pause the video", "send the video and close Mail")])
     func anotherAction(done: String, sentence: String) {
-        #expect(pause.rest(of: done, in: sentence) == .request(sentence, continues: false))
+        #expect(pause.rest(of: done, in: sentence) == .instead(sentence))
     }
 
     @Test("a cough read as less than what ran asks for nothing", arguments: ["abre", "abre o"])
@@ -121,8 +119,8 @@ struct RequestAtAPauseTests {
         #expect(pause.mayRunAlready(in: first, after: []) == first)
         #expect(pause.mayRunAlready(in: both, after: [first]) == second)
         #expect(pause.mayRunAlready(in: whole, after: [first, second]) == nil)
-        #expect(pause.rest(of: first + ", " + second, in: whole) == .request(rest, continues: false))
-        #expect(pause.rest(of: first + ", " + second, in: both) == .nothing)
+        #expect(pause.rest(of: first + ", " + second, in: whole, whileSaid: true) == .request(rest, continues: false))
+        #expect(pause.rest(of: first + ", " + second, in: both, whileSaid: true) == .nothing)
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
         let now = Date()
         var speech = Transcript(id: UUID(), text: whole, isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
@@ -148,7 +146,7 @@ struct RequestAtAPauseTests {
         var done: [String] = []
         while let next = rules.mayRunAlready(in: sentence, after: done), done.count < 4 { done.append(next) }
         #expect(done == windows)
-        #expect(rules.rest(of: done.joined(separator: ", "), in: sentence) == .request(rest, continues: false))
+        #expect(rules.rest(of: done.joined(separator: ", "), in: sentence, whileSaid: true) == .request(rest, continues: false))
     }
 
     @Test("an app that opened before its side was written is only placed", arguments: [
@@ -245,12 +243,12 @@ struct RequestAtAPauseTests {
                 #expect(pause.opensAnApp(order) == !places)
                 #expect((done.last.map { pause.goesOn(order, with: $0) } ?? false) == places)
                 // Told that it goes on with the opening, it is still all there is to do.
-                if places { #expect(pause.rest(of: done.last!, in: order) == .request(order, continues: false)) }
+                if places { #expect(pause.rest(of: done.last!, in: order, whileSaid: true) == .request(order, continues: false)) }
                 done.append(order)
             }
             #expect(pause.mayRunAlready(in: text, after: done) == nil, "\(text)")
         }
-        #expect(pause.rest(of: done.joined(separator: ", "), in: sentence) == .request(rest, continues: false))
+        #expect(pause.rest(of: done.joined(separator: ", "), in: sentence, whileSaid: true) == .request(rest, continues: false))
     }
 
     @Test("a name that may still grow, two applications by one name, and no name wait", arguments: [
@@ -328,7 +326,7 @@ struct RequestAtAPauseTests {
         #expect(Self.orders(live.atRest(Self.speech(sentence, "pt-BR"))).isEmpty)
         guard case let .finalTurn(rest)? = live.ingest(Self.speech(sentence, "pt-BR", isFinal: true)).last?.kind else { Issue.record("no rest"); return }
         #expect(rest.text == sentence)
-        #expect(pause.rest(of: "abre o Notas", in: sentence) == .request(sentence, continues: false))
+        #expect(pause.rest(of: "abre o Notas", in: sentence) == .instead(sentence))
     }
 
     @Test("an opening that did not come takes its place with it", arguments: [true, false])
@@ -386,14 +384,14 @@ struct RequestAtAPauseTests {
 
     @Test("what is left after two orders ran")
     func restAfterTwo() {
-        #expect(pause.rest(of: "abre o Notas, rola pra baixo", in: "Abre o Notas e rola pra baixo e fecha o Mail.") == .request("e fecha o Mail.", continues: false))
-        #expect(pause.rest(of: "abre o Notas, rola pra baixo", in: "Abre o Notas e rola pra baixo.") == .nothing)
+        #expect(pause.rest(of: "abre o Notas, rola pra baixo", in: "Abre o Notas e rola pra baixo e fecha o Mail.", whileSaid: true) == .request("e fecha o Mail.", continues: false))
+        #expect(pause.rest(of: "abre o Notas, rola pra baixo", in: "Abre o Notas e rola pra baixo.", whileSaid: true) == .nothing)
     }
 
     @Test("which orders ask for an app", arguments: [("abre o Notas", true), ("rola pra baixo", false), ("pausa o vídeo", false)])
     func opensAnApp(order: String, opens: Bool) { #expect(pause.opensAnApp(order) == opens) }
 
-    @Test func whatOnlyGoesOnWithAPauseIsNotDoneTwice() {
-        #expect(pause.rest(of: "pausa o vídeo", in: "pausa o vídeo daqui a dez minutos") == .request("pausa o vídeo daqui a dez minutos", continues: true))
+    @Test func aTimeForItTakesThePauseBack() {
+        #expect(pause.rest(of: "pausa o vídeo", in: "pausa o vídeo daqui a dez minutos") == .instead("pausa o vídeo daqui a dez minutos"))
     }
 }

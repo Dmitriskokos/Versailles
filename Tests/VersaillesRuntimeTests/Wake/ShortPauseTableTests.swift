@@ -22,31 +22,44 @@ private func rules(_ locale: String = "pt-BR", front: String? = "com.apple.Safar
 /// What a person who calls by name waits for: the short pause, or the silence that ends any sentence.
 @Suite("Requests at the short pause")
 struct ShortPauseTableTests {
-    @Test("a whole request runs at the pause", arguments: [
+    @Test("what has a sure way back runs at the pause", arguments: [
         // Applications, by the names people give them.
-        "abre a calculadora", "abre os ajustes do sistema", "Abre os Ajustes do Sistema.", "abre os ajustes", "abre as configurações",
-        "abre as preferências do sistema", "abra os ajustes do sistema, por favor", "abre o Finder", "abre o utilitário de disco",
+        "abre a calculadora", "abre os ajustes do sistema", "Abre os Ajustes do Sistema.", "abre as preferências do sistema",
+        "abra os ajustes do sistema, por favor", "abre o Finder",
         // Pages of the Settings.
         "abre os ajustes de som", "Abre as configurações de som.", "abre os ajustes de bluetooth", "abre os ajustes do teclado",
         "abre as configurações de data e hora", "abre as configurações de privacidade e segurança",
         // Folders.
         "abre a pasta downloads", "Abre a pasta Downloads.", "abre a pasta de documentos", "abra a pasta aplicativos", "abre a pasta imagens",
         "abre a pasta mesa, por favor",
-        // Pages and tabs.
-        "volta a página", "volta para a página anterior", "avança uma página", "fecha esta aba", "fecha essa aba", "próxima aba",
-        "aba anterior", "vai pra aba 4", "vai pra última aba", "terceira aba",
-        // What plays.
-        "aumenta o volume", "abaixa o som", "muta o som", "tira o som", "próxima música", "música anterior", "próximo vídeo", "pausa o vídeo",
-        "continua o vídeo", "despausa",
+        // The tab beside this one, the page and the sound.
+        "próxima aba", "aba anterior", "rola pra baixo", "rola pra cima", "aumenta o volume", "abaixa o som", "muta o som", "tira o som", "pausa o vídeo",
     ])
     func runs(request: String) { #expect(rules().mayRun(request)) }
 
-    @Test("a whole request runs at the pause, in English", arguments: [
-        "open System Settings", "open the settings", "open Finder", "open Sound settings", "open the display settings", "open the Downloads folder",
-        "open my Documents folder", "open the Pictures folder", "go back a page", "close this tab", "next tab", "previous tab", "turn the volume down",
-        "next song", "resume the video", "pause the video",
+    @Test("what has a sure way back runs at the pause, in English", arguments: [
+        "open System Settings", "open Finder", "open Sound settings", "open the display settings", "open the Downloads folder", "open my Documents folder",
+        "open the Pictures folder", "next tab", "previous tab", "turn the volume down", "pause the video", "scroll down",
     ])
     func runsInEnglish(request: String) { #expect(rules("en-US").mayRun(request)) }
+
+    /// A form loses what was written in it, a song its place, and "os ajustes" may be the ones of any application.
+    @Test("what has no sure way back waits for the silence", arguments: [
+        ("pt-BR", "fecha essa aba"), ("pt-BR", "fecha esta aba"), ("pt-BR", "fecha a janela"), ("pt-BR", "nova aba"), ("pt-BR", "volta a página"), ("pt-BR", "volta para a página anterior"),
+        ("pt-BR", "avança uma página"), ("pt-BR", "próxima música"), ("pt-BR", "música anterior"), ("pt-BR", "próximo vídeo"), ("pt-BR", "continua o vídeo"), ("pt-BR", "despausa"),
+        ("pt-BR", "vai pra aba 4"), ("pt-BR", "vai pra última aba"), ("pt-BR", "terceira aba"), ("pt-BR", "tela cheia"), ("pt-BR", "vai pro topo"), ("pt-BR", "fecha o Mail"),
+        ("pt-BR", "abre o utilitário de disco"), ("pt-BR", "abre os ajustes"), ("pt-BR", "abre os ajustes só"), ("pt-BR", "abre as configurações"), ("pt-BR", "abre a calculadora na direita"),
+        ("en-US", "close this tab"), ("en-US", "go back a page"), ("en-US", "next song"), ("en-US", "resume the video"), ("en-US", "open the settings"), ("en-US", "full screen"),
+    ])
+    func hasNoWayBack(locale: String, request: String) { #expect(!rules(locale).mayRun(request)) }
+
+    @Test("without the name nothing new runs at a pause", arguments: [
+        "abre a pasta downloads", "abre os ajustes de som", "abre os ajustes do sistema", "próxima aba", "aba anterior", "aumenta o volume", "muta o som",
+    ])
+    func notWithoutTheName(request: String) {
+        #expect(rules().mayRun(request) && !rules().mayRun(request, isCalled: false))
+        #expect(rules().mayRun("abre a calculadora", isCalled: false))
+    }
 
     @Test("what may go on, is asked about or needs the screen waits for the silence", arguments: [
         // Half a name, and names that others go on from.
@@ -73,13 +86,6 @@ struct ShortPauseTableTests {
     ])
     func waitsInEnglish(request: String) { #expect(!rules("en-US").mayRun(request)) }
 
-    @Test("pages go back and tabs close early only where that is undone", arguments: ["com.apple.TextEdit", "com.apple.Terminal", nil] as [String?])
-    func onlyInABrowser(front: String?) {
-        for request in ["volta para a página anterior", "volta a página", "fecha essa aba", "fecha esta aba"] {
-            #expect(!rules(front: front).mayRun(request), "\(request)")
-        }
-    }
-
     /// An application installed here may have a longer name.
     @Test func aNameThatAnotherGoesOnFromWaits() {
         let more = InstalledAppsCatalog(initialApps: applications.snapshot() + [
@@ -92,88 +98,57 @@ struct ShortPauseTableTests {
         #expect(rules.mayRun("abre os ajustes de bluetooth"))
     }
 
-    /// Nothing of the sentence is lost, and nothing is done twice: `whole` says that the model or the session is told what ran.
-    @Test("the person went on after the pause", arguments: [
+    /// Whole, as if nothing had run.
+    private static func taken(_ sentence: String) -> RequestAtAPause.Rest { .instead(sentence) }
+
+    @Test("another request leaves what ran, and anything else takes it back", arguments: [
         ("abre a pasta downloads", "abre a pasta downloads e apaga tudo", RequestAtAPause.Rest.request("e apaga tudo", continues: false)),
         ("abre a pasta downloads", "Abre a pasta Downloads e abre o Mail.", .request("e abre o Mail.", continues: false)),
         ("abre a pasta downloads", "abre a pasta downloads, por favor", .nothing),
         ("Abre a pasta downloads.", "Abra a pasta Downloads", .nothing),
         ("abre a pasta downloads", "abre a pasta", .nothing),
-        ("abre a pasta downloads", "abre a pasta downloads do servidor", .request("abre a pasta downloads do servidor", continues: true)),
-        ("abre a pasta downloads", "abre a pasta downloads, não, a pasta documentos", .request("abre a pasta downloads, não, a pasta documentos", continues: true)),
-        ("abre a pasta downloads", "abre a pasta downloads e a pasta documentos", .request("abre a pasta downloads e a pasta documentos", continues: true)),
-        ("abre a pasta downloads", "abre a pasta downloads na direita", .request("abre a pasta downloads na direita", continues: true)),
-        ("abre a pasta downloads", "não abre a pasta downloads", .request("não abre a pasta downloads", continues: false)),
-        ("abre a pasta downloads", "abre a planilha downloads", .request("abre a planilha downloads", continues: false)),
-        ("abre os ajustes", "abre os ajustes de som", .request("abre os ajustes de som", continues: false)),
-        ("abre as configurações", "abre as configurações do Safari", .request("abre as configurações do Safari", continues: false)),
+        ("abre a pasta downloads", "abre a pasta downloads do servidor", taken("abre a pasta downloads do servidor")),
+        ("abre a pasta downloads", "abre a pasta downloads e a pasta documentos", taken("abre a pasta downloads e a pasta documentos")),
+        ("abre a pasta downloads", "não abre a pasta downloads", taken("não abre a pasta downloads")),
+        ("abre a pasta downloads", "abre a planilha downloads", taken("abre a planilha downloads")),
         ("abre os ajustes do sistema", "abre os ajustes do sistema e fecha o Mail", .request("e fecha o Mail", continues: false)),
-        ("abre os ajustes do sistema", "abre os ajustes do sistema, não, o Mail", .request("abre os ajustes do sistema, não, o Mail", continues: false)),
-        ("abre os ajustes do sistema", "abre os ajustes do sistema, por favor", .nothing),
         ("abre os ajustes de som", "abre os ajustes de som e áudio", .nothing),
+        ("abre os ajustes de som", "abre os ajustes de som do Spotify", taken("abre os ajustes de som do Spotify")),
         ("abre os ajustes de som", "abre os ajustes de som e aumenta o volume", .request("e aumenta o volume", continues: false)),
-        ("aumenta o volume", "aumenta o volume um pouco", .nothing),
         ("aumenta o volume", "aumenta o volume da música", .nothing),
-        ("aumenta o volume", "aumenta o volume e pausa a música", .request("e pausa a música", continues: false)),
-        ("aumenta o volume", "aumenta o volume do Spotify", .request("aumenta o volume do Spotify", continues: true)),
-        ("aumenta o volume", "aumenta o volume, não, abaixa o volume", .request("aumenta o volume, não, abaixa o volume", continues: true)),
-        ("fecha essa aba", "fecha essa aba e abre o Mail", .request("e abre o Mail", continues: false)),
-        ("fecha essa aba", "fecha essa aba do YouTube", .request("fecha essa aba do YouTube", continues: true)),
-        ("fecha essa aba", "fecha essa aba e a outra", .request("fecha essa aba e a outra", continues: true)),
-        ("fecha essa aba", "fecha essa aba, cancela", .nothing),
-        ("volta a página", "volta a página 12", .request("volta a página 12", continues: true)),
-        ("volta a página", "volta a página e rola pra baixo", .request("e rola pra baixo", continues: false)),
-        ("próxima música", "próxima música e aumenta o volume", .request("e aumenta o volume", continues: false)),
+        ("aumenta o volume", "aumenta o volume, pausa a música", .request("pausa a música", continues: false)),
+        ("aumenta o volume", "aumenta o volume em 5", taken("aumenta o volume em 5")),
+        ("aumenta o volume", "aumenta o volume, para 80", taken("aumenta o volume, para 80")),
+        ("aumenta o volume", "aumenta o volume bastante", taken("aumenta o volume bastante")),
+        ("aumenta o volume", "aumenta o volume, não", taken("aumenta o volume, não")),
+        ("aumenta o volume", "aumenta o volume só se der", taken("aumenta o volume só se der")),
         ("próxima aba", "próxima aba, próxima aba", .request("próxima aba", continues: false)),
         ("próxima aba", "próxima aba e fecha essa aba", .request("e fecha essa aba", continues: false)),
-        ("vai pra aba 4", "vai pra aba 4 e clica em caneca azul", .request("e clica em caneca azul", continues: false)),
+        ("próxima aba", "próxima aba cancela", taken("próxima aba cancela")),
+        ("pausa o vídeo", "pausa o vídeo daqui a dez minutos", taken("pausa o vídeo daqui a dez minutos")),
     ])
     func wentOn(done: String, sentence: String, rest: RequestAtAPause.Rest) {
         #expect(rules().mayRun(done))
         #expect(rules().rest(of: done, in: sentence) == rest)
     }
 
-    @Test("the person went on after the pause, in English", arguments: [
+    @Test("the same in English", arguments: [
         ("open the Downloads folder", "open the Downloads folder and delete everything", RequestAtAPause.Rest.request("and delete everything", continues: false)),
-        ("open Sound settings", "open Sound settings and close Mail", .request("and close Mail", continues: false)),
-        ("close this tab", "close this tab, please", .nothing),
-        ("close this tab", "close this tab and the other one", .request("close this tab and the other one", continues: true)),
-        ("turn the volume down", "turn the volume down a little", .nothing),
-        ("next song", "next song on the album", .request("next song on the album", continues: true)),
+        ("open Sound settings", "open Sound settings, then close Mail", .request("then close Mail", continues: false)),
+        ("next tab", "next tab, please", .nothing),
+        ("next tab", "next tab and the other one", taken("next tab and the other one")),
+        ("turn the volume down", "turn the volume down by 5 percent", taken("turn the volume down by 5 percent")),
+        ("open the Downloads folder", "open the Downloads folder never mind", taken("open the Downloads folder never mind")),
     ])
     func wentOnInEnglish(done: String, sentence: String, rest: RequestAtAPause.Rest) {
         #expect(rules("en-US").mayRun(done))
         #expect(rules("en-US").rest(of: done, in: sentence) == rest)
     }
 
-    /// The last tab took its window with it, and what is in front now has none.
-    @Test func whatClosedIsNotClosedAgain() {
-        #expect(rules(front: "com.apple.finder").rest(of: "fecha essa aba", in: "fecha essa aba, por favor, e abre o Mail") == .request("e abre o Mail", continues: false))
-    }
-
     /// The folder did not come, and what is said next would land in another window.
     @Test func aFolderThatDidNotOpenIsAskedForAgain() {
         #expect(rules().rest(of: "abre a pasta downloads", in: "abre a pasta downloads e apaga tudo", opened: false)
             == .request("abre a pasta downloads e apaga tudo", continues: false))
-    }
-
-    /// Two presses ran at the pause, and "bastante" asks for four.
-    @Test("how much, said after the pause, is only what is missing", arguments: [
-        ("pt-BR", "aumenta o volume", "bastante", 4), ("pt-BR", "aumenta o volume", "em 50 por cento", 8), ("pt-BR", "abaixa o volume", "bastante", -4),
-        ("en-US", "turn the volume up", "by 50 percent", 8),
-    ])
-    func howMuch(locale: String, done: String, more: String, steps: Int) throws {
-        guard case let .request(rest, continues) = rules(locale).rest(of: done, in: done + " " + more) else { Issue.record("lost"); return }
-        func volume(_ text: String) -> Int? {
-            let now = Date()
-            let decision = FastPathEngine(system: .mac).evaluate(
-                transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: locale, startedAt: now, updatedAt: now, providerID: "test", origin: .wakePhrase),
-                sessionOpen: true, snapshot: nil, lastActionLine: nil)
-            if case let .volume(steps)? = decision.intent { return steps }
-            return nil
-        }
-        #expect(try #require(volume(done)) + #require(volume(rest)) == steps, "\(rest)")
-        #expect(!continues)
     }
 
     /// While the person still speaks, only what already ran there does: these change the sound, close or go away from the page.
@@ -187,7 +162,7 @@ struct ShortPauseTableTests {
 
     private func firstStep(after request: String, early: Bool) async -> Duration? {
         let rules = rules()
-        let mayRun: (@Sendable (String) -> Bool)? = early ? { @Sendable in rules.mayRun($0) } : nil
+        let mayRun: (@Sendable (String, Bool) -> Bool)? = early ? { @Sendable in rules.mayRun($0, isCalled: $1) } : nil
         let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: mayRun, sound: Room.fan(0.002))
         room.finalOnNextFrame = true
         await room.open()
@@ -199,7 +174,8 @@ struct ShortPauseTableTests {
     }
 
     @Test("from the last word to the first step", arguments: [
-        ("abre a calculadora", true), ("pause the video", true), ("abre os ajustes do sistema", true), ("abre a pasta downloads", true),
+        ("abre a calculadora", true), ("pause the video", true), ("rola pra baixo", true), ("abre os ajustes do sistema", true), ("abre os ajustes de som", true),
+        ("abre a pasta downloads", true), ("próxima aba", true), ("aumenta o volume", true), ("muta o som", true), ("fecha essa aba", false), ("próxima música", false),
         ("clica em caneca azul", false), ("escreve comprar pão e leite", false),
     ])
     func theClock(request: String, isEarly: Bool) async throws {
@@ -213,13 +189,13 @@ struct ShortPauseTableTests {
     }
 
     @Test("no word is lost, whatever the pause", arguments: [200, 320, 440], [
-        "abre a pasta downloads | e apaga tudo", "abre os ajustes | de som", "clica em caneca azul | escuro", "abre o Terminal | na direita", "fecha essa aba | do YouTube",
+        "abre a pasta downloads | e apaga tudo", "abre os ajustes de som | do Spotify", "clica em caneca azul | escuro", "abre o Terminal | na direita", "próxima aba | do YouTube",
         "aumenta o volume | da música", "abre a pasta | downloads", "escreve comprar pão | e leite",
         "abre os ajustes do sistema | e abre o Mail", "abre as configurações de teclado | e abre o Mail",
     ])
     func noWordIsLost(length: Int, sentence: String) async {
         let rules = rules()
-        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { rules.mayRun($0) }, sound: Room.fan(0.002))
+        let room = Room(voice: 0.12, soundPlaying: { false }, mayRunAtAPause: { rules.mayRun($0, isCalled: $1) }, sound: Room.fan(0.002))
         room.finalOnNextFrame = true
         await room.open()
         let end = room.say("Versailles " + sentence.replacing("|", with: "\(length)"), at: .seconds(4))

@@ -299,4 +299,28 @@ int versailles_win_set_output_volume(const char* device_id_utf8, float level) {
         && SUCCEEDED(volume->SetMasterVolumeLevelScalar(level, nullptr)) ? 1 : 0;
 }
 
+char* versailles_win_output_in_use(void) {
+    useCOM();
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> device;
+    TaskText id;
+    if (!enumerator(devices) || FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, device.out())) || !device
+        || FAILED(device->GetId(&id.text)) || !id.text) return nullptr;
+    return utf8Copy(id.text);
+}
+
+int versailles_win_output_muted(const char* device_id_utf8) {
+    useCOM();
+    ComPtr<IAudioEndpointVolume> volume;
+    BOOL muted = FALSE;
+    if (!endpointVolume(device_id_utf8, volume) || FAILED(volume->GetMute(&muted))) return -1;
+    return muted ? 1 : 0;
+}
+
+int versailles_win_set_output_muted(const char* device_id_utf8, int muted) {
+    useCOM();
+    ComPtr<IAudioEndpointVolume> volume;
+    return endpointVolume(device_id_utf8, volume) && SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, nullptr)) ? 1 : 0;
+}
+
 } // extern "C"
