@@ -105,7 +105,7 @@ private final class FakeOutputs: SoundOutput {
             Issue.record("\(route)")
             return
         }
-        #expect(steps.map(\.action.lineRepresentation) == ["press volume-50"])
+        #expect(steps.compactMap { try? $0.action.line } == ["press volume-50"])
     }
 
     private func near(_ value: Float?, _ expected: Float) -> Bool { value.map { abs($0 - expected) < 0.001 } ?? false }
