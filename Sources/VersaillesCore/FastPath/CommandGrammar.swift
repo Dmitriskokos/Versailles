@@ -22,6 +22,8 @@ public struct CommandGrammar: Sendable {
     let appResolver: (any FastPathApplicationResolving)?
     /// Whose keyboard the person says the keys of.
     let system: HostSystem
+    /// Whether the request asks back or quotes, "open Sound settings?" (`FastPathEngine.isAskedBackOrQuoted`).
+    var isAskedBack = false
 
     public init(
         config: FastPathConfig = .default,

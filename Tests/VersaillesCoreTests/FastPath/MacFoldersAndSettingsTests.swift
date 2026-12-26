@@ -66,6 +66,8 @@ struct MacFoldersAndSettingsTests {
         ("abre as configurações de data e hora", "com.apple.Date-Time-Settings.extension"),
         ("abre as preferências do teclado", "com.apple.Keyboard-Settings.extension"), ("open keyboard preferences", "com.apple.Keyboard-Settings.extension"),
         ("abre as configurações da bateria, por favor", "com.apple.Battery-Settings.extension"),
+        ("você consegue abrir as configurações de som?", "com.apple.Sound-Settings.extension"),
+        ("can you open Sound settings?", "com.apple.Sound-Settings.extension"),
     ])
     func pages(text: String, page: String) {
         #expect(lines(evaluate(text)) == ["open-url x-apple.systempreferences:\(page)"], "\(text)")
@@ -99,11 +101,31 @@ struct MacFoldersAndSettingsTests {
         return AccessibilitySnapshot(app: app, elements: elements, capturedAt: Date(timeIntervalSinceReferenceDate: 0))
     }
 
+    @Test("In a room they open as any folder does: by the name, or in a talk with the assistant", arguments: [false, true])
+    func inARoom(isJudged: Bool) {
+        func heard(_ text: String, sessionOpen: Bool) -> FastPathDecision {
+            var config = FastPathConfig.default
+            config.systemFolders = FastPathConfig.macSystemFolders(home: Self.home)
+            let now = Date(timeIntervalSince1970: 1_700_000_000)
+            return FastPathEngine(config: config, appResolver: Apps(), system: .mac).evaluate(
+                transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .openMicrophone,
+                                       conversation: isJudged ? .silence : nil, soundWhileSaid: false, isJudgedRequest: isJudged),
+                sessionOpen: sessionOpen, snapshot: nil, lastActionLine: nil)
+        }
+        for sessionOpen in [false, true] {
+            for text in ["abre a pasta Imagens", "abre as configurações de som", "abre as configurações do Safari"] {
+                let known = heard("abre a pasta Downloads", sessionOpen: sessionOpen), new = heard(text, sessionOpen: sessionOpen)
+                #expect(new.route == known.route && new.addressed == known.addressed && new.actions.isEmpty == known.actions.isEmpty, "\(text) \(sessionOpen)")
+            }
+        }
+        #expect(!heard("Versailles, abre as configurações de som", sessionOpen: false).actions.isEmpty)
+    }
+
     /// Questions, denials, quotes, other verbs, other things: nothing of the settings nor of these folders opens.
     static let lookAlikes: [String] = [
         "como eu abro as configurações de som?", "como abro a pasta Imagens?", "onde ficam as configurações de som?",
         "onde fica a pasta Imagens?", "o que tem na pasta Imagens?", "o que são as configurações de privacidade?",
-        "quais são as configurações do Safari?", "por que as configurações de som abriram?", "você consegue abrir as configurações de som?",
+        "quais são as configurações do Safari?", "por que as configurações de som abriram?",
         "dá para abrir a pasta Imagens?", "não abre as configurações de som", "não abre a pasta Imagens", "não abra os ajustes do Safari",
         "nunca abre as configurações do Wi-Fi", "fecha as configurações de som", "fecha a pasta Imagens", "apaga a pasta Imagens",
         "apaga as imagens", "move a pasta Imagens", "renomeia a pasta Imagens", "copia a pasta Imagens", "compartilha a pasta Imagens",
@@ -114,6 +136,8 @@ struct MacFoldersAndSettingsTests {
         "abre a pasta Imagens do projeto", "abre a pasta de imagens da Ana", "abre a pasta Imagens antigas", "abre a pasta Imagens 2025",
         "abre a pasta Músicas novas", "abre a pasta Vídeos da viagem", "abre a pasta de fotos da viagem", "abre a pasta Fotos",
         "abre a pasta do projeto", "abre a pasta Contratos", "abre uma pasta", "abre outra pasta", "abre essa pasta", "abre a primeira pasta",
+        "abre as configurações de som?", "abre a pasta Imagens?", "abre as configurações do Safari?", "“abre as configurações de som”",
+        "abre a pasta “Imagens”", "open Sound settings?", "open the Pictures folder?", "\"open Safari settings\"",
         "abre as imagens da pasta", "abre as imagens", "abre os vídeos", "abre as músicas", "abre uma imagem", "abre o vídeo da Ana",
         "abre a imagem da pasta Imagens", "abre a última foto da pasta Imagens", "abre o arquivo da pasta Imagens",
         "abre as configurações do som do Zoom", "abre as configurações do meu Wi-Fi", "abre as configurações de som do Safari",
@@ -132,7 +156,7 @@ struct MacFoldersAndSettingsTests {
         "abre a página de configurações de som", "abre o site de configurações do Safari", "abre o artigo sobre configurações de som",
         "how do I open Sound settings?", "how do I open the Pictures folder?", "where are the Sound settings?",
         "where is the Pictures folder?", "what is in the Pictures folder?", "what are Privacy settings?", "which are the Safari settings?",
-        "why did Sound settings open?", "can you open Sound settings?", "could it open the Pictures folder?", "don't open Sound settings",
+        "why did Sound settings open?", "could it open the Pictures folder?", "don't open Sound settings",
         "do not open the Pictures folder", "never open Safari settings", "close Sound settings", "close the Pictures folder",
         "delete the Pictures folder", "delete my pictures", "move the Pictures folder", "rename the Pictures folder",
         "copy the Pictures folder", "share the Pictures folder", "send the Pictures folder to Ana", "empty the Pictures folder",

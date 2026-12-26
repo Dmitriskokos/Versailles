@@ -602,6 +602,8 @@ public struct FastPathEngine: Sendable {
         }
 
         // 3) Grammar (§3). Composite -> planner (multiple dependent steps).
+        var grammar = self.grammar
+        grammar.isAskedBack = Self.isAskedBackOrQuoted(stripped.originalRemainder ?? original)
         let bodyNormalized = Self.stripRequestLeadIns(joinedAfter)
         if TabCommands.reopens(words: TextNormalizer.words(bodyNormalized)), let action = TabCommands.reopening {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [action],

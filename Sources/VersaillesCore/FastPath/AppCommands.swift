@@ -256,8 +256,8 @@ extension CommandGrammar {
             return name == nil ? nil : .noMatch(.openEndedTask)
         }
         guard let name else { return nil }
-        let spoken = name.joined(separator: " ")
-        if let address = config.systemFolders[spoken].flatMap(URL.init(string:)) { return .local([.openURL(address)]) }
+        let spoken = Self.withoutPossessive(Array(name)).joined(separator: " ")
+        if !isAskedBack, let address = config.systemFolders[spoken].flatMap(URL.init(string:)) { return .local([.openURL(address)]) }
         guard let folder = Self.folderShortcuts.first(where: { $0.names.contains(spoken) }),
               let combo = try? KeyCombo(key: folder.key, modifiers: folder.modifiers) else {
             return .noMatch(.openEndedTask)
@@ -269,14 +269,13 @@ extension CommandGrammar {
     /// music") is the person's own folder too. Said bare, the names of applications stay applications: "a música"
     /// is the Media Player and "as fotos" are Photos, and only "a pasta Música"/"a pasta Fotos" are folders.
     private func windowsFolder(_ words: [String], isBare: Bool) -> String? {
-        var candidate = words
-        if let first = candidate.first, candidate.count > 1,
-           ["meu", "minha", "meus", "minhas", "my"].contains(first) {
-            candidate.removeFirst()
-        }
-        let spoken = candidate.joined(separator: " ")
+        let spoken = Self.withoutPossessive(words).joined(separator: " ")
         if isBare, Self.windowsBareFolderExclusions.contains(spoken) { return nil }
         return config.systemFolders[spoken] ?? FastPathConfig.windowsSystemFolders[spoken]
+    }
+
+    private static func withoutPossessive(_ words: [String]) -> [String] {
+        words.count > 1 && ["meu", "minha", "meus", "minhas", "my"].contains(words[0]) ? Array(words.dropFirst()) : words
     }
 
     private static let windowsBareFolderExclusions: Set<String> = [
@@ -306,6 +305,7 @@ extension CommandGrammar {
         } else {
             return nil
         }
+        guard !isAskedBack else { return .noMatch(.openEndedTask) }
         let isInFront = snapshot?.elements.contains { element in
             [element.title, element.label, element.value].contains { name in
                 name.flatMap { FastPathConfig.settingsSubject(of: TextNormalizer.words(TextNormalizer.normalize($0))) } == subject
