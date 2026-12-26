@@ -127,8 +127,8 @@ extension AccessibilityBus {
 
     /// How many are selected in a list, the ones out of sight too, and one of them. Nil when it does not say.
     func selectedItems(of list: Accessible) async -> (count: Int, first: Accessible?)? {
-        guard let count = await property(list, Interface.selection, "NSelectedChildren")?.number, count >= 0 else { return nil }
-        return (Int(count), count > 0 ? Accessible(try? await ask(list, Interface.selection, "GetSelectedChild", [.int(0)])[0]) : nil)
+        guard let count = await property(list, Interface.selection, "NSelectedChildren")?.whole, count >= 0 else { return nil }
+        return (count, count > 0 ? Accessible(try? await ask(list, Interface.selection, "GetSelectedChild", [.int(0)])[0]) : nil)
     }
 
     /// What an element says of itself, to be compared later. Nil when it does not answer, which says nothing.

@@ -444,10 +444,13 @@ extension WindowsSessionAssembly {
     func openConversation(over voice: CalledVoiceIO, _ coordinator: SessionCoordinator) -> OpenConversation {
         OpenConversation(
             voice: voice,
-            session: .init(listen: { [uiHost] in
-                guard await coordinator.listenAgain() else { return false }
-                uiHost?.overlayShow(stateCode: WindowsOverlay.stateCode(for: .listening), detail: appText("Pode continuar a falar", "You can keep talking"))
-                return true
+            session: .init(listen: { [uiOverlay] in
+                let seconds = WakeSettings.load().followUpSeconds
+                // Up before the session listens, so no pill of listening comes first.
+                uiOverlay?.showOpenMicrophone(remaining: seconds, total: seconds, ofTheSession: true)
+                if await coordinator.listenAgain() { return true }
+                uiOverlay?.hideOpenMicrophone()
+                return false
             }, close: { await coordinator.endListening() }),
             window: { [weak self] in
                 let settings = WakeSettings.load()
