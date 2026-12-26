@@ -263,3 +263,6 @@
 {"text": "Versailles, refresh the page", "locale": "en", "addressed": true, "stop": false, "route": "local", "expected": ["press cmd+r"], "context": {"sessionOpen": true, "snapshot": "browser-search-pt"}}
 {"text": "Versailles, go down", "locale": "en", "addressed": true, "stop": false, "route": "local", "expected": ["scroll @focused 0,-400"], "context": {"sessionOpen": true}}
 {"text": "Versailles, go down the street", "locale": "en", "addressed": true, "stop": false, "route": "decision", "expected": null, "context": {"sessionOpen": true}}
+{"text": "Versailles, coloca a janela em tela cheia", "locale": "pt-BR", "addressed": true, "stop": false, "route": "local", "expected": ["press ctrl+cmd+f"], "context": {"sessionOpen": true}}
+{"text": "Versailles, minimize the window", "locale": "en", "addressed": true, "stop": false, "route": "local", "expected": ["press cmd+m"], "context": {"sessionOpen": true}}
+{"text": "Versailles, aumenta a janela", "locale": "pt-BR", "addressed": true, "stop": false, "route": "planner", "expected": null, "context": {"sessionOpen": true}}

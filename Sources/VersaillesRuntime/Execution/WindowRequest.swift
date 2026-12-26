@@ -37,16 +37,27 @@ enum WindowRequest {
     private struct Reader {
         private let written: [String]
         private let plain: [String]
+        /// Whether a comma or another mark comes after each word.
+        private let isMarked: [Bool]
         private var start = 0
         private let system: HostSystem
 
         init(_ request: String, _ system: HostSystem) {
             self.system = system
-            written = request.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
+            var words = request.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.contains { !$0.isPunctuation } }
+            let compared = words.map { TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters)) }
+            if let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count) }
+            written = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
             plain = written.map(TextNormalizer.normalize)
+            isMarked = words.map { $0.last?.isPunctuation == true }
         }
 
-        var mayBeAboutWindows: Bool { plain.contains { sides[$0] != nil || hiding.contains($0) } || sideBySideEnding != nil }
+        var mayBeAboutWindows: Bool {
+            plain.contains { sides[$0] != nil || hiding.contains($0) } || sideBySideEnding != nil || theOtherSide != nil || splitting != nil
+        }
+        private var theOtherSide: [String]? { WindowRequest.theOtherSide.first { plain.suffix($0.count).elementsEqual($0) } }
+        /// "Divide a tela entre", wherever the courtesies before it end.
+        private var splitting: [String]? { WindowRequest.splitting.first { plain[start...].starts(with: $0) } }
         private var sideBySideEnding: [String]? { sideBySide.first { plain.suffix($0.count).elementsEqual($0) } }
 
         /// Whether any was there.
@@ -82,15 +93,26 @@ enum WindowRequest {
             return [Order(application: subject.application, keys: keys)]
         }
 
+        /// "Notes and Mail side by side", "divide a tela entre o Safari e o Notas", "Safari de um lado e Notas do outro".
         func standsSideBySide(_ applications: CitedApplicationFinder) -> [Order]? {
-            guard let ending = sideBySideEnding, let toLeft = WindowHalf.left.keys(on: system), let toRight = WindowHalf.right.keys(on: system) else { return nil }
+            var asked = self
+            asked.skip(courtesy)
+            let opening = asked.splitting, other = theOtherSide
+            guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowHalf.left.keys(on: system), let toRight = WindowHalf.right.keys(on: system) else { return nil }
             var rest = self
             rest.skip(courtesy)
-            rest.skip(placing)
-            let end = plain.count - ending.count
-            guard rest.start < end, let middle = plain[rest.start..<end].firstIndex(where: { ["e", "and", "com", "with"].contains($0) }),
-                  let left = rest.subject(upTo: middle, applications)?.application else { return nil }
-            rest.start += 1
+            if let opening { rest.start += opening.count } else { rest.skip(placing) }
+            var end = plain.count - ending.count
+            while opening != nil, end > rest.start, courtesy.contains(plain[end - 1]) { end -= 1 }
+            guard rest.start < end, let middle = plain[rest.start..<end].firstIndex(where: { ["e", "and", "com", "with"].contains($0) }) else { return nil }
+            var leftEnd = middle
+            if other != nil, sideBySideEnding == nil {
+                guard let one = oneSide.first(where: { plain[rest.start..<middle].count > $0.count && plain[rest.start..<middle].suffix($0.count).elementsEqual($0) })
+                else { return nil }
+                leftEnd -= one.count
+            }
+            guard let left = rest.subject(upTo: leftEnd, applications)?.application else { return nil }
+            rest.start = middle + 1
             guard rest.start < end, let right = rest.subject(upTo: end, applications)?.application else { return nil }
             return [Order(application: left, keys: toLeft), Order(application: right, keys: toRight)]
         }
@@ -109,7 +131,7 @@ enum WindowRequest {
                 orders.append(Order(application: subject.application, keys: keys))
                 rest.start = side + 1
                 rest.skip(ofTheScreen)
-                guard rest.skip(courtesy) || rest.start == plain.count else { return nil }
+                guard rest.skip(courtesy) || rest.start == plain.count || isMarked[rest.start - 1] else { return nil }
             }
             return orders.isEmpty ? nil : orders
         }
@@ -120,6 +142,11 @@ enum WindowRequest {
     ]
     private static let sideBySide = [["lado", "a", "lado"], ["side", "by", "side"], ["um", "do", "lado", "do", "outro"], ["um", "ao", "lado", "do", "outro"],
                                      ["next", "to", "each", "other"]]
+    private static let splitting = ["divide", "divida", "dividir"].map { [$0, "a", "tela", "entre"] } + ["split", "divide"].map { [$0, "the", "screen", "between"] }
+    private static let oneSide = [["de", "um", "lado"], ["num", "lado"], ["em", "um", "lado"], ["on", "one", "side"]]
+    private static let theOtherSide = [["do", "outro"], ["no", "outro"], ["do", "outro", "lado"], ["no", "outro", "lado"], ["on", "the", "other"], ["on", "the", "other", "side"]]
+    /// Said at the end, it asks for nothing more.
+    private static let forThePerson = [["pra", "mim"], ["para", "mim"], ["for", "me"]]
     private static let hiding: Set<String> = ["esconde", "esconda", "esconder", "oculta", "oculte", "ocultar", "hide"]
     private static let placing: Set<String> = [
         "poe", "ponha", "por", "coloca", "coloque", "colocar", "bota", "bote", "botar", "joga", "jogue", "jogar", "deixa", "deixe", "deixar", "encosta",

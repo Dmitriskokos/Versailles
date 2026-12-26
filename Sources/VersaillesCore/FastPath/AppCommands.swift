@@ -143,42 +143,80 @@ extension CommandGrammar {
         }
     }
 
-    // MARK: - hide
+    // MARK: - hide, minimize, full screen
 
-    private static let hideVerbs: Set<String> = ["esconde", "esconda", "esconder", "oculta", "oculte", "ocultar", "hide"]
+    /// What the keys of the system do to a window, by the verb that asks for it.
+    private static let windowVerbs: [String: CommonCommand] = {
+        var verbs: [String: CommonCommand] = [:]
+        for verb in ["esconde", "esconda", "esconder", "oculta", "oculte", "ocultar", "hide"] { verbs[verb] = .hideApp }
+        for verb in ["minimiza", "minimizar", "minimize"] { verbs[verb] = .minimizeWindow }
+        for verb in ["maximiza", "maximizar", "maximize"] { verbs[verb] = .maximizeWindow }
+        return verbs
+    }()
 
-    /// "Esconde o Safari", "hide Safari": that app comes to the front and is hidden (Cmd+H on a Mac). Only a running app by its whole
-    /// name; the rest ("esconde as fotos", "hide the comments") is the model's, which sees the screen. So is a name that
-    /// the window of another app shows too: in an editor "esconde o terminal" is its panel. Nil then.
-    func hideCommand(words: [String], snapshot: AccessibilitySnapshot? = nil) -> CommandMatch? {
-        guard let asked = Self.askedToHide(words),
-              let app = appResolver?.application(wholeNamed: asked.name.joined(separator: " ")),
-              appResolver?.isApplicationRunning(bundleID: app.bundleID) == true,
-              let combo = CommonCommand.hideApp.keys(on: system).first else { return nil }
+    /// "Esconde o Safari", "minimiza o Safari", "põe o Safari em tela cheia": that app comes to the front, and the keys of the system do the rest.
+    /// Only a running app by its whole name; the rest ("esconde as fotos", "hide the comments", "maximiza o gráfico") is the model's, which sees
+    /// the screen. So is a name that the window of another app shows too: in an editor "esconde o terminal" is its panel. Nil then.
+    ///
+    /// "Minimiza a tela", "põe a janela em tela cheia": the window in front.
+    func windowCommand(words: [String], snapshot: AccessibilitySnapshot? = nil) -> CommandMatch? {
+        guard let asked = Self.askedOfAWindow(words), let combo = asked.command.keys(on: system).first else { return nil }
+        if asked.isTheOneInFront { return .local([.press(combo)]) }
+        guard let app = appResolver?.application(wholeNamed: asked.name.joined(separator: " ")),
+              appResolver?.isApplicationRunning(bundleID: app.bundleID) == true else { return nil }
         if !asked.isSaidToBeAnApp, let snapshot, snapshot.app.bundleID != app.bundleID,
            Self.showsAPart(named: asked.name, of: snapshot) { return nil }
         return .local([.openApplication(name: app.displayName), .press(combo)])
     }
 
-    /// What "esconde o Safari" and "hide the Safari app" name, and whether they say that it is an app.
-    fileprivate static func askedToHide(_ words: [String]) -> (name: [String], isSaidToBeAnApp: Bool)? {
-        var rest = withoutCourtesy(words)
-        guard rest.count >= 2, hideVerbs.contains(rest.removeFirst()) else { return nil }
-        rest = strippingThisComputer(rest)
+    fileprivate struct AskedOfAWindow {
+        var command: CommonCommand
+        var name: [String]
+        var isSaidToBeAnApp = false
+        var isTheOneInFront = false
+    }
+
+    /// What "esconde o Safari", "hide the Safari app" and "put this window in full screen" are about, and whether they say that it is an app.
+    fileprivate static func askedOfAWindow(_ words: [String]) -> AskedOfAWindow? {
+        var rest = strippingThisComputer(withoutCourtesy(words)), command = rest.first.flatMap { windowVerbs[$0] }
+        if command == nil, let object = filledUp(rest) { (rest, command) = (object, .maximizeWindow) } else if !rest.isEmpty { rest.removeFirst() }
+        guard let command, !rest.isEmpty else { return nil }
+        if command != .hideApp, namesTheWindowInFront(rest) { return AskedOfAWindow(command: command, name: [], isTheOneInFront: true) }
         var article: String?
         if let first = rest.first, ["o", "a", "os", "as", "the"].contains(first), rest.count > 1 { article = rest.removeFirst() }
-        var isSaidToBeAnApp = false
-        if rest.count > 1, ["app", "aplicativo", "programa"].contains(rest[0]) {
-            rest.removeFirst()
-            isSaidToBeAnApp = true
-        }
-        if rest.count > 1, ["app", "application", "program"].contains(rest[rest.count - 1]) {
-            rest.removeLast()
-            isSaidToBeAnApp = true
+        var asked = AskedOfAWindow(command: command, name: rest)
+        func dropsFirst(_ said: Set<String>) { if asked.name.count > 1, said.contains(asked.name[0]) { asked.name.removeFirst(); asked.isSaidToBeAnApp = true } }
+        func dropsLast(_ said: Set<String>) { if asked.name.count > 1, said.contains(asked.name[asked.name.count - 1]) { asked.name.removeLast(); asked.isSaidToBeAnApp = true } }
+        dropsFirst(["app", "aplicativo", "programa"])
+        dropsLast(["app", "application", "program"])
+        // "A janela do Safari", "the Safari window".
+        if command != .hideApp {
+            if asked.name.count > 2, asked.name[0] == "janela", ["do", "da", "de"].contains(asked.name[1]) { asked.name.removeFirst(2); asked.isSaidToBeAnApp = true }
+            dropsLast(["window"])
         }
         // "As fotos" and "the photos" are things shown, unless they are said to be an app.
-        if !isSaidToBeAnApp, let article, article != "o", article != "a" { return nil }
-        return (rest, isSaidToBeAnApp)
+        if !asked.isSaidToBeAnApp, let article, article != "o", article != "a" { return nil }
+        return asked
+    }
+
+    /// "Coloca essa janela em tela cheia", "make Safari full screen": what is to fill the screen.
+    private static func filledUp(_ words: [String]) -> [String]? {
+        var rest = MediaCommands.expandingFullScreen(words)
+        guard let verb = rest.first, MediaCommands.putVerbs.contains(verb) || ["put", "make"].contains(verb) else { return nil }
+        if ["mode", "modo"].contains(rest.last) { rest.removeLast() }
+        guard let end = MediaCommands.wholeScreen.first(where: { rest.count > $0.count && rest.suffix($0.count).elementsEqual($0) }) else { return nil }
+        rest.removeLast(end.count)
+        while let last = rest.last, ["em", "na", "no", "modo", "in", "on", "to", "into", "the"].contains(last) { rest.removeLast() }
+        rest.removeFirst()
+        return rest
+    }
+
+    /// "A janela", "essa tela", "this window", "o aplicativo".
+    private static func namesTheWindowInFront(_ words: [String]) -> Bool {
+        var words = words[...]
+        if words.count > 1, ["aqui", "here"].contains(words.last) { words.removeLast() }
+        if words.count > 1, ["o", "a", "esse", "essa", "este", "esta", "meu", "minha", "the", "this", "my"].contains(words.first) { words.removeFirst() }
+        return words.count == 1 && words.first.map(["janela", "tela", "window", "app", "aplicativo", "programa"].contains) == true
     }
 
     /// Whether the person sees in this window a tab, a panel or the title of a section with this whole name. A file in a
@@ -417,11 +455,11 @@ extension CommandGrammar {
 }
 
 extension FastPathEngine {
-    /// Whether `decision` hides an app that was only named ("esconde o terminal"): something in front may have that name,
-    /// and only the screen tells. "Esconde o app Terminal" is settled by the words.
+    /// Whether `decision` hides, minimizes or fills the screen with an app that was only named ("esconde o terminal"): something in front may have
+    /// that name, and only the screen tells. "Esconde o app Terminal" is settled by the words.
     public func mayHideAPartOfTheWindow(_ decision: FastPathDecision, _ transcript: Transcript) -> Bool {
         guard decision.actions.count == 2, case .openApplication = decision.actions[0], case let .press(combo) = decision.actions[1],
-              [combo] == CommonCommand.hideApp.keys(on: system) else { return false }
-        return CommandGrammar.askedToHide(body(of: transcript).words)?.isSaidToBeAnApp != true
+              [.hideApp, .minimizeWindow, .maximizeWindow].contains(where: { (command: CommonCommand) in command.keys(on: system) == [combo] }) else { return false }
+        return CommandGrammar.askedOfAWindow(body(of: transcript).words)?.isSaidToBeAnApp != true
     }
 }

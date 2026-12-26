@@ -50,12 +50,17 @@ struct WindowRequestTests {
     @Test("Two windows, each on its side", arguments: [
         "põe o Lumora na esquerda e o Cartas na direita", "abre o Lumora e o Cartas lado a lado", "deixa Lumora e Cartas um do lado do outro",
         "put Lumora on the left and Letters on the right", "Lumora and Letters side by side",
+        "Lumora à esquerda, Cartas à direita", "Lumora on the left, Letters on the right", "coloca Lumora e Cartas lado a lado pra mim",
+        "put Lumora and Letters side by side for me", "divide a tela entre o Lumora e o Cartas", "divide a tela entre o Lumora e o Cartas, por favor",
+        "split the screen between Lumora and Letters", "please split the screen between Lumora and Letters for me",
+        "põe o Lumora de um lado e o Cartas do outro", "deixa o Lumora num lado e o Cartas no outro lado", "put Lumora on one side and Letters on the other",
     ])
     func sideBySide(_ request: String) { #expect(lines(request) == [Self.left, "open \"Cartas\"", Self.right]) }
 
     @Test("An application or a window out of the way", arguments: [
         ("Esconde o Lumora.", [hide]), ("oculta essa janela", [hide]), ("esconde o cartas", ["open \"Cartas\"", hide]),
         ("Hide Lumora", [hide]), ("please hide this window", [hide]), ("hide Letters now", ["open \"Cartas\"", hide]),
+        ("esconde o Lumora pra mim", [hide]), ("hide Letters for me", ["open \"Cartas\"", hide]),
     ])
     func hides(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
 
@@ -64,7 +69,11 @@ struct WindowRequestTests {
         "clica no Lumora na direita", "põe o Lumora na esquerda e o texto na direita", "põe o Lumora na esquerda da planilha", "abre o bloco azul na esquerda",
         "esconde os comentários", "esconde isso", "esconde o Bloco Azul", "põe o texto e a foto lado a lado", "o Lumora ficou à esquerda no mercado",
         "put France on the map", "put the text on the left", "scroll right", "move the picture to the right", "hide the comments", "hide this", "turn left",
-        "Lumora left", "", "abre o Lumora",
+        "Lumora left", "", "abre o Lumora", "divide a tela", "divide a tela entre o Lumora e o texto", "divide a conta entre o Lumora e o Cartas",
+        "divide a tela entre o Lumora, o Cartas e o Safari", "split the screen", "split the bill between Lumora and Letters", "split the screen between Lumora and the text",
+        "põe o Lumora de um lado", "põe o Lumora do outro lado", "o Lumora de um lado e o texto do outro", "put Lumora on the other side",
+        "put Lumora and Letters on the other side", "põe o Lumora e o Cartas do outro lado", "Lumora à esquerda, texto à direita", "esconde isso pra mim", "pra mim", "for me",
+        "por que a tela se divide entre o Lumora e o Cartas?", "como divide a tela entre o Lumora e o Cartas?",
     ])
     func nearMisses(_ request: String) { #expect(lines(request) == nil) }
 

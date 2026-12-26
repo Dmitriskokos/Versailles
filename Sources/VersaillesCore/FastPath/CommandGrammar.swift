@@ -118,7 +118,7 @@ public struct CommandGrammar: Sendable {
         // --- navigation phrases (exact / contains-key-phrase)
         if let action = navigationAction(normalized: normalized, words: words) { return .local([action]) }
 
-        // --- close/minimize/maximize window-level shortcuts (no app argument)
+        // --- shortcuts for what is in front
         if let action = windowAction(normalized: normalized) { return .local([action]) }
 
         // --- undo/redo
@@ -146,8 +146,8 @@ public struct CommandGrammar: Sendable {
         if joined == "fecha tudo" || joined == "close everything" || joined == "close all" {
             return .noMatch(.openEndedTask)
         }
-        // --- hide a named app
-        if let result = hideCommand(words: words, snapshot: snapshot) { return result }
+        // --- hide, minimize or fill the screen: a named app, or the window in front
+        if let result = windowCommand(words: words, snapshot: snapshot) { return result }
         // --- close or quit a named app, a window or a tab
         if let result = closeCommand(words: words, original: originalRemainder, snapshot: snapshot) { return result }
         // --- close something else (a thing on the screen) -> decision
@@ -518,15 +518,10 @@ public struct CommandGrammar: Sendable {
         return nil
     }
 
-    // MARK: - window shortcuts
+    // MARK: - shortcuts for what is in front
 
     private func windowAction(normalized: String) -> Action? {
         switch normalized {
-        case "minimiza esta janela", "minimiza essa janela", "minimize this window", "minimiza a janela":
-            return keyAction(.minimizeWindow)
-        case "maximiza esta janela", "maximiza essa janela", "maximize this window", "maximiza a janela":
-            // Full-screen toggle: cmd+ctrl+f (fastpath.md corpus).
-            return keyAction(.maximizeWindow)
         case "seleciona tudo", "select all":
             return combo("a", [.command])
         case "salva o arquivo", "save the file":
