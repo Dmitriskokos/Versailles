@@ -1480,6 +1480,9 @@ bool gripped(HWND window, const Item& item, UINT message, WPARAM w, LPARAM l, LR
         if (!drag.active) tell(item.id, w == VK_UP ? L"-1" : L"1");
         return true;
     case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_SIZENS))); answer = TRUE; return true;
+    case BM_CLICK: // a screen reader presses it
+        if (!drag.active) tell(item.id, item.look == L"up" ? L"-1" : L"1");
+        return true;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
         if (drag.active) return true;
         SetFocus(window);
@@ -1709,7 +1712,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 for (size_t k = first; k < end; ++k) {
                     Item& control = items[k];
                     const bool link = control.kind == Kind::Button && control.look == L"link";
-                    const int asks = link ? static_cast<int>(measure(control.text, Strong).cx) + s(16) : widthOf(control, wide);
+                    const int asks = link ? static_cast<int>(measure(control.text, Strong).cx) + s(16 - 2 * kRing) : widthOf(control, wide);
                     if (x + (std::min)(asks, s(160)) > right) nextLine();
                     const int width = (std::min)(asks, right - x);
                     const int tall = control.kind == Kind::Status
@@ -1717,7 +1720,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     high = (std::max)(high, tall);
                     control.at = {x, y + (high - tall) / 2, x + width, y + (high - tall) / 2 + tall};
                     if (isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
-                    x += width + s(link ? 0 : kPad);
+                    x += width + s(link ? 2 * kRing : kPad);
                 }
                 y += high;
                 i = end - 1;
@@ -2428,7 +2431,7 @@ LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 
 // The font of now, and what each kind of control works out again when the font changes.
 void dress(HWND window, Kind kind = Kind::Note) {
-    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[Body]), FALSE);
+    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[kind == Kind::Detail ? Small : Body]), FALSE);
     if (kind == Kind::Text || kind == Kind::Secret || kind == Kind::Search || isTall(kind)) SendMessageW(window, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     if (kind == Kind::Found) SendMessageW(window, LB_SETITEMHEIGHT, 0, s(32));
     if (kind == Kind::Found || isTall(kind)) SetWindowTheme(window, g->theme.light ? L"Explorer" : L"DarkMode_Explorer", nullptr); // its scroll bar

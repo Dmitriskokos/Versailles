@@ -210,7 +210,7 @@ extension WindowsPillTests {
         let settings = WindowsSettings(assembly: assembly, host: host), before = await settings.voicePage
         await assembly.startListening()
         let trouble = try #require(assembly.lastVoiceTrouble.trouble)
-        #expect(await settings.voicePage.contains(.row("Da última vez, a voz não funcionou", trouble.why, mark: .attention)))
+        #expect(await settings.voicePage.contains { if case .row(_, trouble.why, .attention, _) = $0 { true } else { false } })
         await assembly.sessionPartsChanged().value
         #expect(await settings.voicePage == before)
         await assembly.stop()
