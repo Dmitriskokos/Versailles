@@ -17,8 +17,14 @@ final class SteppedInvocationTime: InvocationClock, @unchecked Sendable {
         let id = Foundation.UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (wake: CheckedContinuation<Void, any Error>) in
-                lock.withLock { waiting[id] = (time + duration, wake) }
-                if Task.isCancelled { cancel(id) }
+                // One that was cancelled already is never seen waiting: the test would take it for the next one, and let the time
+                // pass before that one began to wait.
+                let isCancelled = lock.withLock {
+                    if Task.isCancelled { return true }
+                    waiting[id] = (time + duration, wake)
+                    return false
+                }
+                if isCancelled { wake.resume(throwing: CancellationError()) }
             }
         } onCancel: { cancel(id) }
     }
