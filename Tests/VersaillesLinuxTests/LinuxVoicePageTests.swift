@@ -10,8 +10,8 @@ import VersaillesTestSupport
 @Suite struct LinuxVoicePageTests {
     private static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
 
-    private func assembly(_ bench: Bench) -> WindowsSessionAssembly {
-        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(),
+    private func assembly(_ bench: Bench, host: LinuxUIHost? = nil) -> WindowsSessionAssembly {
+        let assembly = WindowsSessionAssembly(uiHost: host, overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(),
                                               configurationStore: bench.store, defaults: bench.defaults)
         assembly.voiceModels = bench.voice
         return assembly
@@ -33,17 +33,28 @@ import VersaillesTestSupport
         for words in elsewhere { #expect(!said.contains(words), "\(words)") }
     }
 
-    @Test func theNameWithNoVoiceToHearItSaysWhatIsMissing() async throws {
-        let bench = try Bench(), own = assembly(bench)
+    /// To turn it on asks for the voice that is missing. This one does not come.
+    @Test func theNameWithNoVoiceToHearItSaysWhyItDidNotCome() async throws {
+        let bench = try Bench(), host = LinuxUIHost(), own = assembly(bench, host: host)
         defer { bench.end() }
-        let page = try Bench { $0.wakeTest = { await own.wakeTestSnapshot() } }
+        let page = try Bench {
+            $0.wakeTest = { await own.wakeTestSnapshot() }
+            $0.wakeChanged = { settings in Task { await own.applyWake(settings) } }
+        }
         defer { page.end() }
-        let missing = SettingsLine.status(.bad, WakeSettingsText.unavailable(.speechModelNotInstalled, preferredLanguages: ["pt-BR"]))
         await page.settings.show(welcome: false)
-        await page.take("wake.enabled\t1", "window.activated\t")
-        #expect(await page.settings.lines.contains(missing))
-        try bench.voice.pretendToHave(.parakeet)
-        #expect(await own.wakeTestSnapshot().unavailability == nil)
+        #expect(await !page.settings.lines.contains { $0.id == "wake.retry" }, "the name is off")
+        await page.take("wake.enabled\t1")
+        try await eventually("it did not come") { await own.wakeTestSnapshot().downloadProblem != nil }
+        await page.take("window.activated\t")
+        let snapshot = await own.wakeTestSnapshot(), problem = try #require(snapshot.downloadProblem)
+        #expect(snapshot.unavailability == .speechModelNotInstalled && !snapshot.canTest)
+        try await eventually("the page says it") {
+            await page.settings.lines.contains(.status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: ["pt-BR"])))
+        }
+        #expect(await page.settings.lines.contains { $0.id == "wake.retry" })
+        await own.stopWake()
+        host.stop()
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func aComputerWithNoMicrophoneIsNotToldToAllowOne(_ language: String) async throws {
