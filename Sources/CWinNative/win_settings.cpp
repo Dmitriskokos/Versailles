@@ -404,6 +404,7 @@ struct Drag {
     int start = 0;        // where the mouse was, on the page
     size_t from = 0, to = 0;
     double at = 0;        // how far the row is from its place
+    double larger = 1;    // in the hand
     std::vector<RECT> rows;
     std::vector<HBITMAP> looks;
     std::vector<double> shifts; // of the others, on the way to theirs
@@ -1282,6 +1283,66 @@ int mouseOnPage(HWND handle, LPARAM l) {
     return at.y + g->scroll;
 }
 
+bool isAnimated() {
+    BOOL animated = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
+    return animated;
+}
+
+void makeFonts() {
+    for (int i = 0; i < Faces; ++i) {
+        const Gdiplus::FontFamily there(kFaces[i].name);
+        g->fonts[i] = CreateFontW(-s(kFaces[i].size), 0, 0, 0, kFaces[i].weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, there.IsAvailable() ? kFaces[i].name : kFaces[i].older);
+    }
+}
+
+// A picture of one row, `by` times as large. It is drawn at that size, not stretched: the letters stay sharp.
+HBITMAP lookOf(RECT row, double by) {
+    std::vector<Item>& items = g->items();
+    const std::vector<Panel> panels = g->panels;
+    std::vector<RECT> places;
+    for (const Item& item : items) places.push_back(item.at);
+    const UINT dpi = g->dpi;
+    HFONT fonts[Faces];
+    std::copy(std::begin(g->fonts), std::end(g->fonts), fonts);
+    if (by != 1) {
+        const auto grow = [by](RECT& r) { for (LONG* edge : {&r.left, &r.top, &r.right, &r.bottom}) *edge = std::lround(*edge * by); };
+        g->dpi = static_cast<UINT>(std::lround(dpi * by));
+        makeFonts();
+        for (Item& item : items) grow(item.at);
+        for (Panel& panel : g->panels) grow(panel);
+        grow(row);
+    }
+    HDC screen = GetDC(g->page), dc = CreateCompatibleDC(screen), part = CreateCompatibleDC(screen);
+    HBITMAP look = CreateCompatibleBitmap(screen, row.right - row.left, row.bottom - row.top);
+    HGDIOBJ old = SelectObject(dc, look);
+    drawPage(dc, row.left, row.top);
+    for (const Item& item : items) {
+        if (!item.window || item.at.top < row.top || item.at.bottom > row.bottom || !(GetWindowLongPtrW(item.window, GWL_STYLE) & WS_VISIBLE)) continue;
+        const RECT whole{0, 0, item.at.right - item.at.left, item.at.bottom - item.at.top};
+        if (whole.right <= 0 || whole.bottom <= 0) continue;
+        HBITMAP one = CreateCompatibleBitmap(screen, whole.right, whole.bottom);
+        HGDIOBJ none = SelectObject(part, one);
+        drawItem(item, part, whole);
+        BitBlt(dc, item.at.left - row.left, item.at.top - row.top, whole.right, whole.bottom, part, 0, 0, SRCCOPY);
+        SelectObject(part, none);
+        DeleteObject(one);
+    }
+    SelectObject(dc, old);
+    DeleteDC(part);
+    DeleteDC(dc);
+    ReleaseDC(g->page, screen);
+    if (by != 1) {
+        for (HFONT font : g->fonts) if (font) DeleteObject(font);
+        std::copy(std::begin(fonts), std::end(fonts), g->fonts);
+        g->dpi = dpi;
+        g->panels = panels;
+        for (size_t i = 0; i < items.size(); ++i) items[i].at = places[i];
+    }
+    return look;
+}
+
 // Takes the rows as they are drawn now, and puts their controls out of sight. Not hidden: the one that has the keyboard and the mouse keeps them.
 void liftRows() {
     Drag& drag = g->drag;
@@ -1295,23 +1356,8 @@ void liftRows() {
         }
     }
     if (drag.rows.size() < 2) { drag = {}; return; }
-    HDC screen = GetDC(g->page);
-    for (const RECT& row : drag.rows) {
-        HDC dc = CreateCompatibleDC(screen);
-        HBITMAP look = CreateCompatibleBitmap(screen, row.right - row.left, row.bottom - row.top);
-        HGDIOBJ old = SelectObject(dc, look);
-        SetViewportOrgEx(dc, -row.left, g->scroll - row.top, nullptr);
-        SendMessageW(g->page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-        for (const Item& item : g->items()) {
-            if (!item.window || item.at.top < row.top || item.at.bottom > row.bottom || !(GetWindowLongPtrW(item.window, GWL_STYLE) & WS_VISIBLE)) continue;
-            SetViewportOrgEx(dc, item.at.left - row.left, item.at.top - row.top, nullptr);
-            SendMessageW(item.window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-        }
-        SelectObject(dc, old);
-        DeleteDC(dc);
-        drag.looks.push_back(look);
-    }
-    ReleaseDC(g->page, screen);
+    if (isAnimated()) drag.larger = 1.015;
+    for (size_t i = 0; i < drag.rows.size(); ++i) drag.looks.push_back(lookOf(drag.rows[i], i == from ? drag.larger : 1));
     drag.from = drag.to = from;
     drag.shifts.assign(drag.rows.size(), 0);
     drag.active = true;
@@ -1362,9 +1408,7 @@ void moveRows() {
     Drag& drag = g->drag;
     if (!drag.active) { KillTimer(g->page, kDragTimer); return; }
     if (drag.told) { dropRows(); place(); return; } // nobody answered
-    BOOL animated = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
-    const double part = animated ? 0.3 : 1;
+    const double part = isAnimated() ? 0.3 : 1;
     bool moved = false;
     const auto near0 = [&](double& now, double wanted) {
         const double next = std::abs(wanted - now) < 0.5 ? wanted : now + (wanted - now) * part;
@@ -1396,7 +1440,10 @@ void drawDrag(HDC dc, int left, int top) {
         const RECT& row = drag.rows[i];
         HDC from = CreateCompatibleDC(dc);
         HGDIOBJ old = SelectObject(from, drag.looks[i]);
-        BitBlt(dc, row.left - left, row.top - top + static_cast<int>(std::lround(shift)), row.right - row.left, row.bottom - row.top - less, from, 0, 0, SRCCOPY);
+        BITMAP look;
+        GetObjectW(drag.looks[i], sizeof(look), &look);
+        BitBlt(dc, (row.left + row.right - look.bmWidth) / 2 - left, (row.top + row.bottom - look.bmHeight) / 2 - top + static_cast<int>(std::lround(shift)),
+               look.bmWidth, look.bmHeight - less, from, 0, 0, SRCCOPY);
         SelectObject(from, old);
         DeleteDC(from);
     };
@@ -1407,6 +1454,8 @@ void drawDrag(HDC dc, int left, int top) {
         RECT card = drag.rows[drag.from];
         OffsetRect(&card, -left, static_cast<int>(std::lround(drag.at)) - top);
         InflateRect(&card, s(8), 0);
+        const double more = (drag.larger - 1) / 2;
+        InflateRect(&card, static_cast<int>(std::lround((card.right - card.left) * more)), static_cast<int>(std::lround((card.bottom - card.top) * more)));
         if (!g->theme.highContrast) {
             dobra::shadow(canvas, exact(card), f(14), f(16), f(8), 0x000000, g->theme.light ? 0.16 : 0.42);
             dobra::shadow(canvas, exact(card), f(14), f(3), f(1), 0x000000, g->theme.light ? 0.08 : 0.22);
@@ -3028,11 +3077,7 @@ void freeLook() {
 void look() {
     HFONT before[Faces];
     std::copy(std::begin(g->fonts), std::end(g->fonts), before);
-    for (int i = 0; i < Faces; ++i) {
-        const Gdiplus::FontFamily there(kFaces[i].name);
-        g->fonts[i] = CreateFontW(-s(kFaces[i].size), 0, 0, 0, kFaces[i].weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, there.IsAvailable() ? kFaces[i].name : kFaces[i].older);
-    }
+    makeFonts();
     g->theme = themeNow(liquid::windowsIsLight());
     for (HBRUSH brush : {g->fieldBrush, g->keyBrush}) if (brush) DeleteObject(brush);
     g->fieldBrush = CreateSolidBrush(g->theme.field.ToCOLORREF());
