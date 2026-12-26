@@ -92,6 +92,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
 
 - `Call(método, argumentos em JSON)` devolve JSON. Os métodos estão em `METHODS`, no `extension.js`.
+- `Arrow` move a seta que mostra onde o app age: `travel` (devolve em quantos milissegundos ela chega), `click`, `type` e `leave`. Os tempos e as curvas são os do Mac e ficam no começo do `cursor.js`. O app espera só a viagem e mais um quadro. O anel do clique termina sozinho, e nada o espera.
 - `Picture(arquivo, cursor)` escreve um PNG no arquivo recebido.
 - O sinal `Event(mensagem)` conta ao app o que aconteceu.
 

@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {SortGroup} from 'resource:///org/gnome/shell/ui/ctrlAltTab.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {Cursor, TargetMark} from './cursor.js';
 import {Shortcut} from './shortcut.js';
 
 // As in `WindowsOverlay.stateCode`.
@@ -70,7 +71,8 @@ export class Interface {
         this._buildPill();
         this._buildAnswer();
         this._buildBar();
-        this._buildPointer();
+        this._target = new TargetMark(this._marks);
+        this._cursor = new Cursor(this._marks, folder);
 
         this._style = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._style.connectObject('changed::color-scheme', () => this._paint(), this);
@@ -476,31 +478,15 @@ export class Interface {
 
     // MARK: Where it acts
 
-    _buildPointer() {
-        this._frame = new St.Widget({style_class: 'versailles-frame', visible: false});
-        this._pointer = new St.Icon({icon_size: 48, visible: false});
-        this._marks.add_child(this._frame);
-        this._marks.add_child(this._pointer);
-    }
+    highlight({style, ...target}) { this._target.show(target, style); }
 
-    highlight({x, y, width, height}) {
-        this._frame.set({x: x - 3, y: y - 3, width: width + 6, height: height + 6, visible: width > 0 && height > 0});
-    }
+    /** What the arrow does. Going somewhere, how many ms until it is there. */
+    arrow({does, x, y}) { return this._cursor[{travel: 'travelTo', click: 'click', type: 'type', leave: 'leave'}[does]](x, y); }
 
-    /** `mode`: as in `WindowsUIHost.pointerUpdate`. */
-    point({x, y, mode}) {
-        const picture = [null, 'moving', 'click', 'typing'][mode];
-        this._pointer.visible = !!picture;
-        if (!picture) return;
-        if (picture !== this._picture) {
-            this._picture = picture;
-            this._pointer.gicon = Gio.icon_new_for_string(`${this._folder}/${picture}.svg`);
-        }
-        // The tip of the arrow, in the picture.
-        this._pointer.set_position(Math.round(x) - 16, Math.round(y) - 14);
+    _clearMarks() {
+        this._target.hide();
+        this._cursor.leave();
     }
-
-    _clearMarks() { this._frame.visible = this._pointer.visible = false; }
 
     // MARK: Bar
 

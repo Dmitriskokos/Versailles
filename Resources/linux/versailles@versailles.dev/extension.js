@@ -388,7 +388,7 @@ const METHODS = {
     Say({where, text}, program) { this._shown(program)?.say(where, text); },
     Hide(_none, program) { this._shown(program)?.hide(); },
     Highlight(place, program) { this._shown(program)?.highlight(place); },
-    Point(place, program) { this._shown(program)?.point(place); },
+    Arrow(move, program) { return this._shown(program)?.arrow(move) ?? 0; },
     Bar(options, program) { this._shown(program)?.openBar(options); },
     GiveWay(_none, program) { return this._shown(program)?.giveWay() ?? true; },
     CloseBar(_none, program) { this._shown(program)?.closeBar(); },

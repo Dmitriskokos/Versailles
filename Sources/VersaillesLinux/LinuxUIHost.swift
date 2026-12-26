@@ -51,7 +51,8 @@ public final class LinuxUIHost: @unchecked Sendable {
     private struct Keys: Encodable, Sendable { var accelerator: String, name: String }
     private struct Pill: Encodable, Sendable { var state: Int, title: String?, detail: String? }
     private struct Level: Encodable, Sendable { var level: Float }
-    private struct Place: Encodable, Sendable { var x: Double, y: Double, width = 0.0, height = 0.0, mode = 0 }
+    private struct Place: Encodable, Sendable { var x: Double, y: Double, width: Double, height: Double, style: Int }
+    private struct Move: Encodable, Sendable { var does: Arrow, x: Double?, y: Double? }
     private struct Question: Encodable, Sendable { var id: String, summary: String, seconds: Int }
     private struct Words: Encodable, Sendable { var text: String?, complete = false, brief = false }
     private struct Bar: Encodable, Sendable { var voice: Bool }
@@ -154,11 +155,20 @@ public final class LinuxUIHost: @unchecked Sendable {
     public func setAudioLevel(_ level: Float) { if level.isFinite { shell.send("Level", Level(level: level)) } }
 
     public func overlayHighlight(x: Double, y: Double, width: Double, height: Double, style: Int) {
-        shell.send("Highlight", Place(x: x, y: y, width: width, height: height))
+        shell.send("Highlight", Place(x: x, y: y, width: width, height: height, style: style))
     }
 
-    public func overlayPointerIntent(x: Double, y: Double) { pointerUpdate(x: x, y: y, mode: 1) }
-    public func pointerUpdate(x: Double, y: Double, mode: Int) { shell.send("Point", Place(x: x, y: y, mode: mode)) }
+    public func overlayPointerIntent(x: Double, y: Double) { arrow(.travel, Point(x: x, y: y)) }
+
+    /// What the arrow that shows where it acts does (`cursor.js`).
+    enum Arrow: String, Encodable, Sendable { case travel, click, type, leave }
+
+    func arrow(_ does: Arrow, _ point: Point? = nil) { shell.send("Arrow", Move(does: does, x: point?.x, y: point?.y)) }
+
+    /// How long the arrow takes to be there.
+    func arrowTravels(to point: Point) async -> Duration {
+        .milliseconds((try? await shell.call("Arrow", Move(does: .travel, x: point.x, y: point.y), as: Int.self)) ?? 0)
+    }
 
     public func overlayConfirm(requestID: String, summary: String, risk: String, timeoutSeconds: Int) {
         lock.withLock { asked = DispatchTime.now().uptimeNanoseconds }

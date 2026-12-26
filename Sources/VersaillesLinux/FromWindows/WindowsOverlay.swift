@@ -267,56 +267,29 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 }
 
-/// The visible cursor that travels to each point before the real mouse acts,
-/// drawn by the native pointer-guide window (`mode` 1=moving, 2=clicking,
-/// 3=typing). Never receives input itself.
-public final class WindowsPointerGuide: PointerGuide, @unchecked Sendable {
-    private let lock = NSLock()
+/// The visible cursor that travels to each point before the real mouse acts. The extension moves it with the frames of the screen
+/// (`cursor.js`), and says how long it takes.
+public final class WindowsPointerGuide: PointerGuide {
     private let host: WindowsUIHost?
-    private var current: Point?
 
-    public init(host: WindowsUIHost? = nil) {
-        self.host = host
-    }
+    public init(host: WindowsUIHost? = nil) { self.host = host }
 
     public func travel(to point: Point) async {
-        let origin = lock.withLock { current } ?? point
-        let distance = hypot(point.x - origin.x, point.y - origin.y)
-        let totalMilliseconds = Self.milliseconds(PointerTravel.duration(distance: distance))
-        let steps = max(1, totalMilliseconds / 16)
-        for step in 1...steps {
-            let t = Double(step) / Double(steps)
-            host?.pointerUpdate(
-                x: origin.x + (point.x - origin.x) * t,
-                y: origin.y + (point.y - origin.y) * t,
-                mode: 1
-            )
-            try? await Task.sleep(nanoseconds: 16_000_000)
-        }
-        host?.pointerUpdate(x: point.x, y: point.y, mode: 1)
-        lock.withLock { current = point }
+        guard !Task.isCancelled, let time = await host?.arrowTravels(to: point), time > .zero else { return }
+        // One frame more, so it was drawn there when the click goes out.
+        try? await Task.sleep(for: time + .milliseconds(16))
     }
 
     public func click() async {
-        guard let point = lock.withLock({ current }) else { return }
-        host?.pointerUpdate(x: point.x, y: point.y, mode: 2)
+        guard !Task.isCancelled else { return }
+        host?.arrow(.click)
     }
 
     public func beginTyping(near point: Point?) async {
-        if let point {
-            await travel(to: point)
-        }
-        guard let current = lock.withLock({ current }) else { return }
-        host?.pointerUpdate(x: current.x, y: current.y, mode: 3)
+        guard !Task.isCancelled else { return }
+        host?.arrow(.type, point)
     }
 
-    public func finish() async {
-        host?.pointerUpdate(x: 0, y: 0, mode: 0)
-        lock.withLock { current = nil }
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Int {
-        let components = duration.components
-        return Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
-    }
+    /// The last ring is seen to its end by the extension alone, whatever comes next: nothing waits for it.
+    public func finish() async { host?.arrow(.leave) }
 }
