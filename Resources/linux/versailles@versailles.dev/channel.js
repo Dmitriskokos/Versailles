@@ -58,9 +58,10 @@ export class Program {
     /**
      * @param {string[]} argv the program to start
      * @param {{call: Function, picture: Function, left: Function}} hands do what it asks, and hear once that it left
+     * @param {string} version of the package this extension came in: GNOME keeps the one it read at login
      * @param {{files?: number[], folder?: string}} terminal its input, output and errors, for the ones started from a terminal
      */
-    constructor(argv, hands, {files, folder} = {}) {
+    constructor(argv, hands, version, {files, folder} = {}) {
         this._hands = hands;
         this._last = 0;
         // What it is told before it can hear.
@@ -70,6 +71,7 @@ export class Program {
         launcher.set_environ(global.create_app_launch_context(0, -1).get_environment());
         for (const name of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT']) launcher.unsetenv(name);
         launcher.setenv('VERSAILLES_CHANNEL', `${VERSION}`, true);
+        launcher.setenv('VERSAILLES_EXTENSION', version, true);
         if (folder) launcher.set_cwd(folder);
         files?.forEach((file, i) => launcher.take_fd(file, i));
         // A copy, which the launcher closes after handing it over.

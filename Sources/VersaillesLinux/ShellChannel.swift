@@ -9,7 +9,7 @@ import VersaillesCore
 ///
 /// Without it this program has no screen and no hands: opened from its icon, it only asks the extension to open the one that has.
 public enum ShellChannel {
-    private static let end: Int32 = 3, variable = "VERSAILLES_CHANNEL", shell = "org.gnome.Shell"
+    private static let end: Int32 = 3, variable = "VERSAILLES_CHANNEL", package = "VERSAILLES_EXTENSION", shell = "org.gnome.Shell"
 
     static let bus = SessionBus(connection: open())
 
@@ -20,11 +20,28 @@ public enum ShellChannel {
     public static var isRefused: Bool { !isOpen && wasGiven.withLock { $0 } }
     private static let wasGiven = Mutex(false)
 
+    /// The package was replaced and the person has not logged in again: GNOME still runs the extension of the other one. The two may
+    /// not understand each other, and a program that says nothing looks broken.
+    public static var waitsForLogin: Bool {
+        // Read first: it is what finds out how this program was started.
+        _ = isOpen
+        return wasGiven.withLock { $0 } && isOfAnotherPackage(loaded.withLock { $0 }, installed: WindowsSettings.installedVersion())
+    }
+    private static let loaded = Mutex<String?>(nil)
+
+    /// `loaded`: the version the extension says it came in. Nil when it is from before it said so, and empty when no package brought it.
+    static func isOfAnotherPackage(_ loaded: String?, installed: String?) -> Bool {
+        guard let installed, !installed.isEmpty else { return false }
+        return loaded != "" && loaded != installed
+    }
+
     private static func open() -> OpaquePointer? {
         guard let version = ProcessInfo.processInfo.environment[variable] else { return nil }
         wasGiven.withLock { $0 = true }
+        loaded.withLock { $0 = ProcessInfo.processInfo.environment[package] }
         // Neither the socket nor the news of it goes to the programs this one starts.
         unsetenv(variable)
+        unsetenv(package)
         guard fcntl(end, F_SETFD, FD_CLOEXEC) == 0, version == String(ShellMessage.version) else { return nil }
         versailles_keep_to_itself()
         let answer = busOfTheLogin().callNow("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",

@@ -26,7 +26,7 @@ export class OpenMicrophone {
         this._glass = new Glass(this.actor, [WIDE, HEIGHT], HEIGHT / 2, [[28, 9], [8, 3]]);
         this._ring = this._drawing(8 - GLOW, RING + 2 * GLOW, context => this._drawRing(context));
         this._words = new St.Widget({layout_manager: new Clutter.FixedLayout(), x: LEFT, height: HEIGHT});
-        [this._title, this._detail] = [new St.Label({y: 6}), new St.Label({y: 24})];
+        [this._title, this._detail] = [new St.Label(), new St.Label()];
         for (const label of [this._title, this._detail]) this._words.add_child(label);
         this.actor.add_child(this._words);
         this._stop = this._drawing(0, RING, context => this._drawStop(context));
@@ -130,7 +130,10 @@ export class OpenMicrophone {
         this._title.clutter_text.set({line_wrap: isLong, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
         const [, high, lines] = this._measure(text, size, weight, isLong ? room : -1), height = Math.ceil(high / lines * Math.min(3, lines));
         this._title.set_size(room, height);
-        this._title.y = isReady ? 6 : Math.round((HEIGHT - height) / 2);
+        // The two lines of "Pode falar" are one block in the middle, as on the Mac.
+        const under = isReady ? this._measure('Ag', 12, 400)[1] : 0;
+        this._title.y = Math.round((HEIGHT - height - under) / 2);
+        this._detail.y = this._title.y + height;
         this._title.clutter_text.ellipsize = words ? Pango.EllipsizeMode.START : Pango.EllipsizeMode.END;
         this._detail.visible = isReady;
         this._detail.text = this._say(`Microfone aberto · ${this._left} s`, `Microphone open · ${this._left} s`);
@@ -176,7 +179,7 @@ export class OpenMicrophone {
         context.stroke();
         // The voice: a light that fills the ring, and the microphone growing with it. Nothing in silence.
         if (level > 0) {
-            const [ar, ag, ab] = this._colours.meter[1];
+            const [ar, ag, ab] = this._colours.meterAccent;
             context.arc(middle, middle, radius * (this._isReduced ? 1 : 0.62 + 0.38 * level), 0, 2 * Math.PI);
             context.setSourceRGBA(ar, ag, ab, 0.42 * level);
             context.fill();

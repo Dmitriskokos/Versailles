@@ -36,10 +36,28 @@ struct LinuxKeysTests {
         ("q", [.command], [0xFFE9, 0xFFC1]), ("f", [.command, .control], [0xFFC8]), ("up", [.command], [0xFFE3, 0xFF50]),
         ("left-bracket", [.command], [0xFFE9, 0xFF51]), ("delete", [.command, .option], [0xFFE1, 0xFFFF]),
         ("m", [.command], [0xFFEB, 0x68]), ("h", [.command], [0xFFEB, 0x68]), ("m", [.control], [0xFFE3, 0x6D]), ("h", [.control], [0xFFE3, 0x68]),
+        // A file goes to the bin with Delete, and Ctrl+Backspace would only erase a word.
+        ("delete", [.command], [0xFFFF]), ("left", [.control, .option], [0xFFE3, 0xFFE9, 0xFF51]), ("print-screen", [], [0xFFE1, 0xFF61]),
         ("show-desktop", [], [0xFFEB, 0x64]), ("return", [], [0xFF0D]), ("f5", [], [0xFFC2]), ("7", [], [0x37]),
     ] as [(String, Set<Modifier>, [UInt32])])
     func chords(key: String, modifiers: Set<Modifier>, expected: [UInt32]) throws {
         #expect(try LinuxInputDriver.symbols(for: KeyCombo(key: key, modifiers: modifiers)) == expected)
+    }
+
+    /// What is asked, written and judged is what goes down: the same table for the keyboard and for the words.
+    @Test("What is written on the question is what is typed", arguments: CommonCommand.allCases)
+    func writtenAsTyped(_ command: CommonCommand) throws {
+        for combo in command.keys(on: .linux) {
+            let symbols = try LinuxInputDriver.symbols(for: combo), written = combo.written(on: .linux, english: true)
+            #expect(symbols.contains(0xFFEB) == written.contains("Super") && symbols.contains(0xFFE3) == written.contains("Ctrl"), "\(written)")
+            #expect(symbols.contains(0xFFE9) == written.contains("Alt") && symbols.contains(0xFFE1) == written.contains("Shift"), "\(written)")
+        }
+    }
+
+    @Test("The plan of a model is read by the keys of Linux")
+    func readAsLinux() {
+        let configuration = WindowsSessionAssembly.parserConfiguration
+        #expect(configuration.isLinux && !configuration.isWindows)
     }
 
     @Test("A key that does not exist is refused, never another one in its place", arguments: ["f25", "f0", "hyper", "", "ç"])

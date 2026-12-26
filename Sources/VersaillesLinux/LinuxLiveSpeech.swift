@@ -4,9 +4,6 @@ import VersaillesRuntime
 
 // What the person is saying, while they say it: the words on the pill, and what runs before the end (`WindowsLiveSpeech`).
 extension WindowsSessionAssembly {
-    /// The shared files find the voice of the session here, with `stateLock` held.
-    var voiceState: (called: CalledVoiceIO?, hears: Bool) { (calledVoice, canListen) }
-
     /// `tell`: the session came to rest, and its events do not say it.
     func actBeforeTheEnd(of coordinator: SessionCoordinator, over voice: CalledVoiceIO, tell: @escaping @Sendable (AgentState) async -> Void) async {
         voice.live = await WindowsLiveSpeech(

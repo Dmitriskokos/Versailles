@@ -28,6 +28,7 @@ final class LinuxVoiceSession: Sendable {
         var test: (any AudioInput & AnyObject)?
         var requests: RequestUnderWay?
         var conversation: OpenConversation?
+        weak var settings: WindowsSettings?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     /// The listening for the name. Nil until something asks for it.
@@ -36,6 +37,10 @@ final class LinuxVoiceSession: Sendable {
     @MainActor var tellsOfTheLock: ((SessionPresence.Signal) -> Void)?
 
     nonisolated init() {}
+
+    /// Takes the shortcut for the setup's test, and shows what the test in Settings hears.
+    var settings: WindowsSettings? { state.withLock { $0.settings } }
+    func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
     /// The screen is locked: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
@@ -210,8 +215,9 @@ extension WindowsSessionAssembly {
     /// The voice of one session, and what listens beside it while a request runs.
     struct Voice {
         let io: CalledVoiceIO, stopListener: StopOnlyListener?
-        /// There is a recognizer for what the person says.
-        let hears: Bool
+        /// What hears the person. Nil with nobody to.
+        let speechToText: (any SpeechToTextProvider)?
+        var hears: Bool { speechToText != nil }
     }
 
     func makeVoice(over registry: ProviderRegistry) async -> Voice {
@@ -254,7 +260,7 @@ extension WindowsSessionAssembly {
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
                 hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
         }
-        return Voice(io: voice, stopListener: stopListener, hears: !(speechToText is UnavailableSpeechToTextProvider))
+        return Voice(io: voice, stopListener: stopListener, speechToText: speechToText is UnavailableSpeechToTextProvider ? nil : speechToText)
     }
 
     /// What the voice does as the session goes from one state to another, until it ends. `told`: what the session did before it was the
@@ -337,6 +343,8 @@ extension WindowsSessionAssembly {
     private func startListening(held: Bool = false, conversation: Bool = false) async {
         await ensureSession()
         if hearsSpeech {
+            // The microphone is one: the setup's test gives it up, before this opens it.
+            await cancelSpokenTestListening(forRequest: true)
             await voiceOfTheSession?.press(held: held, conversation: conversation) { await currentSession()?.beginListening(locale: nil) }
         } else {
             // Nobody waits for the person to read it.
@@ -345,7 +353,7 @@ extension WindowsSessionAssembly {
         await requests.cameBack(goesOn: false)
     }
 
-    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { calledVoice } }
+    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { voiceState.called } }
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func listenOn() async {
@@ -481,6 +489,7 @@ extension WindowsSessionAssembly {
 
     private func close(_ test: (any AudioInput)?) async {
         await test?.stop()
+        await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.forget()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
@@ -557,7 +566,7 @@ extension WindowsSessionAssembly {
                 voice.endConversation()
                 if let listening { await voice.stopListening(listening) }
             }),
-            window: { WakeSettings.load().listeningDuration },
+            window: { SavedSettings.conversation().listeningDuration },
             volume: { [listeningVolume] in
                 // The person still talks.
                 guard !voice.isMidRequest else { return }
@@ -611,7 +620,7 @@ extension WindowsSessionAssembly {
     /// The model chosen for this computer. With none in use, it leaves the memory.
     func parakeetInUse() -> WindowsParakeet? {
         guard let model = voiceModels.inUse else {
-            stateLock.withLock { parakeet = nil }
+            stateLock.withLock { voiceState.parakeet = nil }
             return nil
         }
         return engine(of: model, at: \.parakeet)
@@ -620,13 +629,13 @@ extension WindowsSessionAssembly {
     /// The model that is here and not in use, which reads again what the first one did not understand (`WindowsSecondHearing`).
     func otherParakeet(_ model: WindowsVoiceModel) -> WindowsParakeet? { engine(of: model, at: \.secondParakeet) }
 
-    private func engine(of model: WindowsVoiceModel, at place: ReferenceWritableKeyPath<WindowsSessionAssembly, WindowsParakeet?>) -> WindowsParakeet? {
+    private func engine(of model: WindowsVoiceModel, at place: WritableKeyPath<VoiceState, WindowsParakeet?>) -> WindowsParakeet? {
         guard let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock {
-            if let engine = self[keyPath: place], engine.folder == folder, !engine.didFailToLoad { return engine }
+            if let engine = voiceState[keyPath: place], engine.folder == folder, !engine.didFailToLoad { return engine }
             let engine = LinuxParakeet.engine(in: folder, waits: place == \.parakeet, verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
                                               onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
-            self[keyPath: place] = engine
+            voiceState[keyPath: place] = engine
             return engine
         }
     }

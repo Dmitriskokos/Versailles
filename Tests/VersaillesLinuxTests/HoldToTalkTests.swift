@@ -41,6 +41,17 @@ final class Gate: @unchecked Sendable {
             while isShut, condition.wait(until: limit) {}
         }
     }
+
+    /// For a task, on a thread of its own. Tasks share as few threads as the computer has cores: with one held by each test that waits,
+    /// none was left for the test that would open the gate.
+    func isPassed() async {
+        await withCheckedContinuation { done in
+            Thread.detachNewThread { [self] in
+                waits()
+                done.resume()
+            }
+        }
+    }
 }
 
 /// The session asks it for the key of its service, before there is a session.
@@ -48,7 +59,7 @@ private struct SlowSecrets: SecretStore {
     let base = InMemorySecretStore(), gate: Gate
 
     func secret(for ref: SecretRef) async throws -> Secret? {
-        await Task.detached { gate.waits() }.value
+        await gate.isPassed()
         return try await base.secret(for: ref)
     }
     func setSecret(_ secret: Secret, for ref: SecretRef) async throws { try await base.setSecret(secret, for: ref) }
@@ -100,7 +111,7 @@ actor CountingHands: StepExecutor {
     init(on programs: FakeApplicationController? = nil) { self.programs = programs }
     func executeStep(_ step: ActionStep, approvedTarget: ScreenElement?) async -> ActionExecutionResult {
         actions.append(step.action)
-        await Task.detached { [gate] in gate.waits() }.value
+        await gate.isPassed()
         var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
         if let programs, case let .openApplication(name) = step.action {
             result.openedApplicationWasRunning = try? await programs.runningApplications().contains { $0.name == name }
