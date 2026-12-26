@@ -305,6 +305,8 @@ public actor SessionCoordinator {
         var sawSpeculation = false
         var sawFirstPlannerLine = false
         var sawSpeechEnded = false
+        /// Its turn is being stopped: a request that comes meanwhile never takes it.
+        var isStopped = false
 
         init(turnID: UUID, startedAt: ContinuousClock.Instant) {
             self.turnID = turnID
@@ -329,6 +331,8 @@ public actor SessionCoordinator {
     /// The system the notes told to the model after a step are written for: its keys and apps.
     private let system: HostSystem
     private let timingBus = LoopTimingBus()
+    /// The turn that this task, and every `Task` it starts, works for; nil outside of one.
+    @TaskLocal private static var turnAtWork: UUID?
     private var interruptDetector: ExecutionInterruptDetector
     private let applicationResolver: (any FastPathApplicationResolving)?
 
@@ -1185,6 +1189,7 @@ public actor SessionCoordinator {
         turnItemText = nil
         Task { [router = dependencies.router] in await router.cancelSpeculation() }
         let capturedTurnID = activeTurnID
+        activeTurnClock?.isStopped = true
         let taskToCancel = activeTurnTask
         activeTurnTask = nil
         if let taskToCancel { stoppedTurnTask = taskToCancel }
@@ -1854,7 +1859,7 @@ public actor SessionCoordinator {
         let previousTurnTask = activeTurnTask
         // Reuse the speculative clock only when there is no prior root turn. During barge-in
         // the existing clock belongs to the turn being cancelled and must never be recycled.
-        let reusesSpeculativeClock = previousTurnTask == nil
+        let reusesSpeculativeClock = previousTurnTask == nil && activeTurnClock?.isStopped != true
         let turnID = reusesSpeculativeClock ? (activeTurnID ?? UUID()) : UUID()
         let clock = reusesSpeculativeClock
             ? (activeTurnClock ?? TurnClock(turnID: turnID, startedAt: ContinuousClock().now))
@@ -1876,19 +1881,21 @@ public actor SessionCoordinator {
         let publishesBargeInInterruption = previousTurnTask != nil
         let turnTask = Task { [weak self, whichOne] in
             guard let self else { return }
-            await self.executeTurn(
-                transcript: transcript,
-                heard: heard,
-                turnID: turnID,
-                generation: generation,
-                previousTurnTask: previousTurnTask,
-                publishesBargeInInterruption: publishesBargeInInterruption,
-                preparedRoute: preparedRoute,
-                createdItemApplication: createdItemApplication,
-                continuedQuestion: continuedQuestion,
-                whichOne: whichOne,
-                pausesPlayer: pausesPlayer
-            )
+            await Self.$turnAtWork.withValue(turnID) {
+                await self.executeTurn(
+                    transcript: transcript,
+                    heard: heard,
+                    turnID: turnID,
+                    generation: generation,
+                    previousTurnTask: previousTurnTask,
+                    publishesBargeInInterruption: publishesBargeInInterruption,
+                    preparedRoute: preparedRoute,
+                    createdItemApplication: createdItemApplication,
+                    continuedQuestion: continuedQuestion,
+                    whichOne: whichOne,
+                    pausesPlayer: pausesPlayer
+                )
+            }
         }
         activeTurnTask = turnTask
 
@@ -11023,6 +11030,7 @@ public actor SessionCoordinator {
         endVerification()
         let task = activeTurnTask
         activeTurnTask = nil
+        activeTurnClock?.isStopped = true
         resolvePendingConfirmation(.cancelled)
         task?.cancel()
         drawing?.cancel()
@@ -11175,8 +11183,7 @@ public actor SessionCoordinator {
     }
 
     private func emitSpeechEndedOnce(detail: String) async {
-        guard activeTurnClock != nil else { return }
-        if activeTurnClock?.sawSpeechEnded == true { return }
+        guard let clock = ownClock(), !clock.sawSpeechEnded else { return }
         activeTurnClock?.sawSpeechEnded = true
         if activeTurnClock?.speechEndedAt == nil {
             activeTurnClock?.speechEndedAt = ContinuousClock().now
@@ -11216,10 +11223,17 @@ public actor SessionCoordinator {
         await transition(to: .error, detail: message, expectedGeneration: expectedGeneration)
     }
 
+    /// The clock of now, when it is the one of `turnID` (nil: of the turn this task works for, if any). A turn left behind may still
+    /// tell how it ended, and that is no end of the one that came after it.
+    private func ownClock(_ turnID: UUID? = nil) -> TurnClock? {
+        guard let clock = activeTurnClock, (turnID ?? Self.turnAtWork ?? clock.turnID) == clock.turnID else { return nil }
+        return clock
+    }
+
     private func emitTiming(stage: LoopTimingStage, turnID: UUID? = nil, detail: String? = nil) async {
         // Timing markers are emitted only while their real turn clock exists. Dropping late or
         // orphaned markers is better than fabricating a zero elapsed measurement.
-        guard let clock = activeTurnClock, turnID == nil || turnID == clock.turnID else { return }
+        guard let clock = ownClock(turnID) else { return }
         if stage == .turnFinished {
             guard !finishedTurnIDs.contains(clock.turnID) else { return }
             finishedTurnIDs.insert(clock.turnID)
