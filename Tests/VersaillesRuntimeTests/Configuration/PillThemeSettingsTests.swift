@@ -1,11 +1,12 @@
 import Foundation
 import Testing
 import VersaillesRuntime
+import VersaillesTestSupport
 
 private struct ScratchThemeDefaults {
     let name = "PillThemeSettingsTests.\(UUID().uuidString)"
 
-    var defaults: UserDefaults { UserDefaults(suiteName: name)! }
+    var defaults: UserDefaults { TestDefaults.open(name)! }
 
     func remove() {
         #if canImport(Darwin)

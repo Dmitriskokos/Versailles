@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 struct UpdateFeedTests {
     private static let digest = String(repeating: "ab", count: 32)
@@ -159,7 +160,7 @@ struct UpdateFeedTests {
 
     @Test func looksOnceADay() throws {
         let suite = "Versailles.UpdateFeedTests." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(TestDefaults.open(suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = UpdateSettings(defaults: defaults), now = Date()
         #expect(settings.automatic && settings.isDue(at: now))
@@ -231,11 +232,11 @@ struct UpdateFeedTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let suite = folder.appending(path: "now").path
-        let defaults = try #require(UserDefaults(suiteName: suite)), settings = UpdateSettings(defaults: defaults)
+        let defaults = try #require(TestDefaults.open(suite)), settings = UpdateSettings(defaults: defaults)
         func openedAgain() throws -> UpdateSettings {
             let copy = folder.appending(path: UUID().uuidString).path
             try FileManager.default.copyItem(atPath: suite + ".plist", toPath: copy + ".plist")
-            return UpdateSettings(defaults: try #require(UserDefaults(suiteName: copy)))
+            return UpdateSettings(defaults: try #require(TestDefaults.open(copy)))
         }
         let version = AppVersionNumber("0.2.2"), day = Date(timeIntervalSinceReferenceDate: 800_000_000)
         settings.automatic = false
