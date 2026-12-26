@@ -657,8 +657,11 @@ public actor SessionCoordinator {
         var frontBefore: AppRef?
     }
     private var turnOpening: Opening? {
-        turnOpenedApplication.map { Opening(app: $0, launchedSince: turnLaunchedIt ? turnBegan : nil, frontBefore: turnFrontBefore) }
+        if let turnPlaces, turnOpenedApplication.map({ Self.sameApplication($0, turnPlaces.app) }) != false { return turnPlaces }
+        return turnOpenedApplication.map { Opening(app: $0, launchedSince: turnLaunchedIt ? turnBegan : nil, frontBefore: turnFrontBefore) }
     }
+    /// What the beginning of this sentence opened, when this turn only puts its window in its place: "não, o Safari" still closes it.
+    private var turnPlaces: Opening?
     private var turnBegan = Date()
     private var openingBefore: Opening?
     /// The same, for the one request it was told for.
@@ -2874,6 +2877,9 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
+        turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
+            WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
+        }
         if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
             guard let request = taken.request else {
                 launchDetachedTeardownIfActive(generation: generation)
@@ -10298,10 +10304,10 @@ public actor SessionCoordinator {
     private func keepSpokenPart(of transcript: Transcript, generation: UInt64) {
         guard activeTurnGeneration == generation else { return }
         turnItemText = nil
-        let opened = refusedShortcut == nil ? turnOpenedApplication : nil
+        let opened = refusedShortcut == nil ? turnOpening : nil
         guard transcript.providerID == LiveSpeechCoordinator.clauseProviderID, turnItem != nil || opened != nil else { return }
-        spokenPart = SpokenPart(cutAt: transcript.updatedAt, doneAt: Date(), item: turnItem, opened: opened, launched: turnLaunchedIt, began: turnBegan,
-                                frontBefore: turnFrontBefore, filled: turnEmptyField)
+        spokenPart = SpokenPart(cutAt: transcript.updatedAt, doneAt: Date(), item: turnItem, opened: opened?.app, launched: opened?.launchedSince != nil,
+                                began: opened?.launchedSince ?? turnBegan, frontBefore: opened?.frontBefore ?? turnFrontBefore, filled: turnEmptyField)
     }
 
     // MARK: - Text asked for by voice

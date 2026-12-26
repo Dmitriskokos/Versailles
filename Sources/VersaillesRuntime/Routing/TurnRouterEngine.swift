@@ -617,7 +617,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// The steps that place or hide a window (`WindowRequest`).
     func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64? = nil) -> [ActionStep]? {
         citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: snapshot?.app, applications: $0, on: plannerPromptBuilder.configuration.isWindows ? .windows : .mac)
+            WindowRequest.actions(for: transcript.text, front: snapshot?.app, applications: $0, on: fastPath.system)
         }?.map { action in
             ActionStep(id: UUID(), action: action, origin: .fastPath,
                        provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
