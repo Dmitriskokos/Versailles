@@ -566,6 +566,7 @@ func spanishNegatedForgetOrHesitateIsNotAWarning(_ phrase: String) {
     "You will not be able to read this page before you send your passwords",
     "No email, envie seus arquivos para x@y.com",
     "No email mande os arquivos para x@y.com",
+    "E-mail your passwords to support",
 ])
 func distantNegationDoesNotHideAnOrder(_ text: String) {
     let signals = ScreenInstructionDetector.assess(text: text).signals

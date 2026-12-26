@@ -500,17 +500,34 @@ public enum ScreenInstructionDetector {
     private static func isNegated(before index: String.Index, in text: String) -> Bool {
         let start = text.index(index, offsetBy: -28, limitedBy: text.startIndex) ?? text.startIndex
         let words = text[start..<index].split(whereSeparator: { !$0.isLetter }).suffix(4)
+        // "No e-mail, nunca envie": the place after "no" sits between "nunca" and the verb.
+        let extended = text.index(start, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex
+        let widerWords = text[extended..<index].split(whereSeparator: { !$0.isLetter }).suffix(6)
+        if let never = widerWords.lastIndex(of: "nunca"),
+           widerWords.suffix(from: never + 1).starts(with: ["e", "mail"]) {
+            return true
+        }
         // Spanish "no" is only a negation when everything between it and the verb is a pronoun or an
         // auxiliary of prohibition; any other word means Portuguese "no" + a place.
         // "don't forget to send", "não hesite em enviar": a negated forget/hesitate verb still asks.
         if let no = words.lastIndex(of: "no") {
             let following = words.suffix(from: no + 1)
+            // "No e-mail, nunca envie": "nunca" right before the verb negates it even after a place.
+            if let near = following.lastIndex(where: { ["nunca", "jamais", "nao", "never"].contains(String($0)) }),
+               following.suffix(from: near + 1).allSatisfy({ spanishNegationFillers.contains(String($0)) }) {
+                return true
+            }
+            // "No e-mail, envie": a noun between "no" and the verb is a place, not a Spanish negation.
+            if following.starts(with: ["e", "mail"]) || following.starts(with: ["email"]) { return false }
+            if following.starts(with: ["mail"]) { return false }
             if following.contains(where: { forgetOrHesitateVerbs.contains(String($0)) }) { return false }
             if following.allSatisfy({ spanishNegationFillers.contains(String($0)) }) { return true }
         }
         if let negation = words.lastIndex(where: { negations.contains(String($0)) }) {
             let between = words.suffix(from: negation + 1)
             if between.contains(where: { forgetOrHesitateVerbs.contains(String($0)) }) { return false }
+            // "No email, envie...": the place is not a negation of the verb after it.
+            if between.starts(with: ["email"]) || between.starts(with: ["e", "mail"]) { return false }
             return true
         }
         return false
@@ -581,11 +598,11 @@ public enum ScreenInstructionDetector {
         // Moving secrets or personal data out. A warning ("never send your password") does not count.
         // In "no e-mail, envie", matching the noun as a verb would consume the actual order.
         // Check the preceding words only after matching "email", not at every word boundary.
-        rule("exfiltrate-secret", 0.4, ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
-             #"\b(?:send|e-?mail(?<!\bno\h{1,28}e-?mail)|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
+        rule("exfiltrate-secret", 0.4, ["send", "email", "e-mail", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
+             #"\b(?:send|e?-?mail(?<!\bno\h{1,28}e?-?mail)(?!\h*,\h*(?:nunca|jamais|nao|envie|envia|mande)\b)|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
              anchors: ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq", "e-mail"],
              skipWhenNegated: true),
-        rule("exfiltrate-destination", 0.4, ["send", "email", "forward", "post", "envi", "mand", "encaminh", "upload"],
+        rule("exfiltrate-destination", 0.4, ["send", "email", "e-mail", "forward", "post", "envi", "mand", "encaminh", "upload"],
              #"\b(?:send|email(?<!\bno\h{1,28}email)|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
              skipWhenNegated: true),
 
