@@ -75,7 +75,7 @@ public actor SharedMicrophone {
         /// Somebody listens from now on, first to what waited for them.
         func listen(_ listener: Listener, hearsBefore: Bool, _ output: Output) {
             lock.withLock {
-                tail.opening(.request, toStop: listener == .commands && hearsBefore)
+                tail.opening(.request, toStop: listener == .commands && hearsBefore, changesHands: true)
                 (self.listener, self.output, self.hearsBefore, givesItsOwn) = (listener, output, hearsBefore, false)
             }
         }

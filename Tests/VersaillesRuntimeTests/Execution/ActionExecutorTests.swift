@@ -456,6 +456,33 @@ struct ActionExecutorTests {
         ])
     }
 
+    @Test func aClickSequenceStoppedByTheLockRecordsItsEffectAndReason() async {
+        struct InterruptedClicks: InputDriver {
+            var userActivity: AsyncStream<UserInputEvent> { AsyncStream { $0.finish() } }
+            func execute(_ primitive: InputPrimitive) async throws {
+                if case .click = primitive { throw PartialInput(reason: .locked, sent: 2, total: 3) }
+            }
+        }
+        let harness = ExecutorHarness(snapshot: makeSampleSnapshot(), inputOverride: InterruptedClicks())
+        let result = await harness.run(makeStep(.click(target: .element(ElementID(rawValue: "e1")), button: .left, count: 3)))
+        #expect(result.effectApplied && result.outOfReach == .locked && result.outcome == .failed(reason: "locked (2/3)"))
+    }
+
+    /// The old text is already gone when the first block is cut short, so it is half a change like any other.
+    @Test func aLockInsideTheFirstBlockOfAReplacementIsAHalfwayStop() async {
+        struct InterruptedTyping: InputDriver {
+            var userActivity: AsyncStream<UserInputEvent> { AsyncStream { $0.finish() } }
+            func execute(_ primitive: InputPrimitive) async throws {
+                if case .typeText = primitive { throw PartialInput(reason: .locked, sent: 1, total: 2) }
+            }
+        }
+        let harness = ExecutorHarness(snapshot: makeSampleSnapshot(), inputOverride: InterruptedTyping())
+        var step = makeStep(.typeText(text: "verde", into: .focused))
+        step.replacesFieldText = true
+        let result = await harness.run(step)
+        #expect(result.effectApplied && result.stoppedHalfway)
+    }
+
     @Test func clickFocusedUsesFocusedElementFrame() async {
         let harness = ExecutorHarness(snapshot: makeSampleSnapshot())
         let step = makeStep(.click(target: .focused, button: .left, count: 1))

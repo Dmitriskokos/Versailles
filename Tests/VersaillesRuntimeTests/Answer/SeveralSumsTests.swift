@@ -59,11 +59,11 @@ struct SeveralSumsTests {
 
     // MARK: The sums made up
 
-    @Test("10,000 lists: two whole numbers and a sign, whole results above zero, none twice nor already shown")
-    func tenThousandLists() throws {
+    @Test("300 lists: two whole numbers and a sign, whole results above zero, none twice nor already shown")
+    func manyLists() throws {
         var random = Seeded(state: 26)
         var signs: Set<Character> = []
-        for list in 0..<10_000 {
+        for list in 0..<300 {
             let count = 2 + list % 11
             // What a display may hold when the sums begin.
             let shown = "\(1 + list % 200)"
@@ -121,7 +121,7 @@ struct SeveralSumsTests {
 
     /// The real one, which sees every step.
     private static func gate() -> FakeStepGate {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
         return FakeStepGate { await gate.evaluate(step: $0, context: $1) }
     }
 

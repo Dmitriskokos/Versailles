@@ -115,6 +115,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         var seam: UInt64 = 0
         /// Who listens next only looks for "pare".
         var isToStop = false
+        /// The microphone that joins was open already, and somebody else listened to it.
+        var changesHands = false
         var repliesPlaying = 0
         var quietAt: UInt64 = 0
         var waiting: [AsyncStream<Void>.Continuation] = []
@@ -242,12 +244,13 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     // MARK: - The microphones
 
-    /// `microphone` is about to open, or somebody else starts to listen to it. `toStop`: only for "pare", which is worth
-    /// hearing even with a hole after it.
-    public func opening(_ microphone: Microphone, toStop: Bool = false) {
+    /// `microphone` is about to open, or somebody else starts to listen to it (`changesHands`). `toStop`: only for "pare", which is
+    /// worth hearing even with a hole after it.
+    public func opening(_ microphone: Microphone, toStop: Bool = false, changesHands: Bool = false) {
         withState { state in
             state.joining = microphone
             state.isToStop = toStop
+            state.changesHands = changesHands
             if microphone == .request { state.limit = nil }
             state.aside = []
         }
@@ -388,6 +391,11 @@ public final class MicrophoneTail: @unchecked Sendable {
             before = state.line.compactMap { $0.since(begins) }
             own = own.compactMap { $0.since(last.end) }
             state.seam = last.end
+        }
+        // What somebody read already may still be on its way, on a busy computer: it is nobody's, as what is in the line.
+        if state.changesHands {
+            own = own.compactMap { $0.since(state.begins) }
+            state.seam = max(state.seam, state.begins)
         }
         // The shortcut's own microphone gives all it hears, as always; the one of the window never the end of a reply.
         if microphone == .wake { own = own.compactMap { $0.since(begins) } }
