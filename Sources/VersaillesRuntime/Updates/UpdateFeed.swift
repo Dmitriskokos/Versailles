@@ -122,19 +122,18 @@ public enum UpdateFeed {
         switch system {
         case .mac: "Versailles-\(version).dmg"
         case .windows: "Versailles-Setup-\(version).exe"
-        // PORT: nothing is published for Linux yet; `package-linux.sh` makes this file.
         case .linux: "versailles_\(version)_amd64.deb"
         }
     }
 
-    /// Nil when the latest is not a version to update to: a draft, a preview or, on Windows, one published without its installer.
+    /// Nil when the latest is not a version to update to: a draft, a preview or, outside the Mac, one published without what installs there.
     public static func offer(from data: Data, source: UpdateSource, on system: HostSystem = .current) throws -> UpdateOffer? {
         let release = try JSONDecoder().decode(Release.self, from: data)
         guard release.draft != true, release.prerelease != true, let version = AppVersionNumber(release.tag_name)
         else { return nil }
         let name = fileName(of: version, on: system)
-        // Both systems read the same latest release, and some are only for the Mac.
-        if system == .windows, release.assets?.contains(where: { $0.name == name }) != true { return nil }
+        // All the systems read the same latest release, and some are only for the Mac.
+        if system != .mac, release.assets?.contains(where: { $0.name == name }) != true { return nil }
         func file(_ name: String) -> (Release.Asset, URL)? {
             guard let asset = release.assets?.first(where: { $0.name == name }),
                   let url = URL(string: asset.browser_download_url),

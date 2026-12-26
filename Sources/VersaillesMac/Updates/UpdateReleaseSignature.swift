@@ -1,7 +1,7 @@
 import Foundation
 #if canImport(CryptoKit)
 import CryptoKit
-#elseif canImport(CWinNative)
+#elseif os(Windows)
 import CWinNative
 #endif
 
@@ -29,7 +29,7 @@ enum UpdateReleaseSignature {
         guard let key = try? P256.Signing.PublicKey(x963Representation: x963),
               let parsed = try? P256.Signing.ECDSASignature(rawRepresentation: raw) else { return false }
         return key.isValidSignature(parsed, for: message)
-        #elseif canImport(CWinNative)
+        #elseif os(Windows)
         return message.withUnsafeBytes { messageBytes in
             raw.withUnsafeBytes { signatureBytes in
                 publicKey.withUnsafeBytes { keyBytes in
@@ -41,6 +41,7 @@ enum UpdateReleaseSignature {
             }
         }
         #else
+        // Linux brings no version by itself: none is ever taken for a good one there.
         return false
         #endif
     }

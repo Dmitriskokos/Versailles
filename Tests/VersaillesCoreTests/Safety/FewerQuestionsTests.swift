@@ -121,9 +121,10 @@ struct ArrangingKeysTests {
         for (app, element) in [(Room.notes, Room.element("Nota", in: Room.notes)), (Room.safari, Room.element("Página", .group, in: Room.safari)), (Room.shop, nil)] {
             try Self.expect(line, on: element, in: app, .allow, page: app == Room.safari)
         }
-        // In a terminal Control with a letter stops what is running.
-        let terminal = Room.app("com.apple.Terminal", "Terminal")
-        #expect(try Room.verdict(Room.key(line), on: Room.element("shell", in: terminal), in: terminal, by: .person, target: { $0.isShellSurface = true }) != .allow)
+        // In a terminal Control with a letter stops what is running. The two halves of the screen go by the menu (`WindowOfATerminalTests`).
+        let terminal = Room.app("com.apple.Terminal", "Terminal"), isAHalf = ["ctrl+fn+left", "ctrl+fn+right"].contains(line)
+        let there = try Room.verdict(Room.key(line), on: Room.element("shell", in: terminal), in: terminal, by: .person, target: { $0.isShellSurface = true })
+        #expect((there == .allow) == isAHalf)
     }
 
     @Test("other keys with the same modifiers", arguments: ["ctrl+fn+q", "ctrl+fn+delete", "ctrl+f", "ctrl+fn+n", "ctrl+option+left", "ctrl+cmd+up"])

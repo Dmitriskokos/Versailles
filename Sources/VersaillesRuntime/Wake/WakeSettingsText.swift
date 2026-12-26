@@ -16,9 +16,11 @@ public enum WakeSettingsText {
     public static func explanation(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         let names = SystemNames.on(system)
         // How each system shows that the microphone is open.
-        let sign = system == .mac
-            ? (pt: "o macOS mostra o ponto laranja", en: "macOS shows the orange dot")
-            : (pt: "o Windows mostra um microfone na barra de tarefas", en: "Windows shows a microphone on the taskbar")
+        let sign = switch system {
+        case .mac: (pt: "o macOS mostra o ponto laranja", en: "macOS shows the orange dot")
+        case .windows: (pt: "o Windows mostra um microfone na barra de tarefas", en: "Windows shows a microphone on the taskbar")
+        case .linux: (pt: "o GNOME mostra um microfone no alto da tela", en: "GNOME shows a microphone at the top of the screen")
+        }
         return pick(
             "Diga uma das frases abaixo, como “Versailles, abre o YouTube”, e o Versailles abre no modo de fala. "
                 + "Com isto ligado, o microfone fica ligado enquanto o app está aberto (\(sign.pt)). "

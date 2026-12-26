@@ -54,9 +54,16 @@ public final class SessionPresence {
         }
         #elseif os(Windows)
         public static func current() -> Facts {
-            var locked: Int32 = 0, onScreen: Int32 = 1
+            var locked: Int32 = -1, onScreen: Int32 = 1
             _ = versailles_win_session_facts(&locked, &onScreen)
-            return Facts(locked: locked != 0, onScreen: onScreen != 0, displayAsleep: false)
+            return windows(session: locked, desktop: versailles_win_desktop_locked(), onScreen: onScreen != 0)
+        }
+
+        /// Only a screen known to be locked is an absence, which nothing but the unlock takes back. When neither
+        /// source answers, the check before each click, key and picture refuses instead, and asks again every time.
+        static func windows(session: Int32, desktop: Int32, onScreen: Bool) -> Facts {
+            let lock = WindowsScreenLock.decide(session: { session }, desktop: { desktop })
+            return Facts(locked: lock.decision == .locked, onScreen: onScreen, displayAsleep: false)
         }
         #endif
     }

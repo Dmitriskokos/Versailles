@@ -11,6 +11,11 @@ final class LinuxHoldToTalk: Sendable {
         var running = false
     }
     private let queue = OSAllocatedUnfairLock(initialState: Queue())
+    /// How long the next press waits for one work: more than an opening may take (`LinuxVoiceSession.opens`), which says itself that it
+    /// did not open. What takes longer is left behind.
+    private let limit: Duration
+    init(limit: Duration = .seconds(15)) { self.limit = limit }
+
     var isPressed: Bool { queue.withLock { $0.down } }
     func isHeard() { queue.withLock { $0.down = false } }
 
@@ -51,8 +56,21 @@ final class LinuxHoldToTalk: Sendable {
             while let next = queue.withLock({ queue -> (@Sendable () async -> Void)? in
                 guard !queue.work.isEmpty else { queue.running = false; return nil }
                 return queue.work.removeFirst()
-            }) { await next() }
+            }) { _ = await isDone(within: limit) { await next(); return true } }
             deliver()
         }
     }
+}
+
+/// What `work` answers, or nil when it is not done `within` the limit: it is cancelled then, and nobody waits for it any more. What
+/// goes on by itself has to ask `Task.isCancelled` before it touches the microphone, which may be of the next press.
+func isDone(within limit: Duration, _ work: @escaping @Sendable () async -> Bool) async -> Bool? {
+    let (answers, answer) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let working = Task { answer.yield(await work()) }
+    let waiting = Task {
+        try? await Task.sleep(for: limit)
+        answer.finish()
+    }
+    defer { working.cancel(); waiting.cancel() }
+    return await answers.first { _ in true }
 }

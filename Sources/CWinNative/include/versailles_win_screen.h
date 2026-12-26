@@ -9,8 +9,10 @@
 extern "C" {
 #endif
 
-// 1 while the session of this process is locked. A fraction of a millisecond.
-int versailles_win_is_locked(void);
+// What the Windows session query says: 1 locked, 0 unlocked, -1 the query could not answer.
+int versailles_win_session_locked(void);
+// What the active input desktop says: 1 a secure desktop, 0 the ordinary desktop, -1 could not answer.
+int versailles_win_desktop_locked(void);
 
 // 1 when Windows.Graphics.Capture can run on this machine.
 int versailles_win_capture_supported(void);

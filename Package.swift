@@ -288,6 +288,12 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Audio/VoiceEvidenceTests.swift",
     "VersaillesMacTests/Support/SignalPolling.swift",
     "VersaillesMacTests/Support/TestEnvironment.swift",
+    "VersaillesMacTests/Updates/UpdateModelTests.swift",
+    "VersaillesMacTests/Updates/UpdateTransferTests.swift",
+    "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
+    "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
+    "VersaillesWindowsTests/WindowsSettingsTests.swift",
+    "VersaillesWindowsTests/WindowsVoicePageTests.swift",
 ]
 if hasDesktopLibraries {
     targets += [
@@ -304,7 +310,7 @@ if hasDesktopLibraries {
         .executableTarget(name: "VersaillesLinuxApp", dependencies: ["VersaillesCore", "VersaillesPlatform", "VersaillesRuntime", "VersaillesLinux"], path: "Sources/VersaillesLinuxApp"),
         .testTarget(
             name: "VersaillesLinuxTests",
-            dependencies: ["VersaillesLinux", "VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "VersaillesTestSupport"],
+            dependencies: ["VersaillesLinux", "VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "VersaillesTestSupport", "VersaillesTestServer"],
             path: "Tests",
             exclude: allBut("VersaillesLinuxTests", sharedTests, in: "Tests"),
             sources: ["VersaillesLinuxTests"] + sharedTests

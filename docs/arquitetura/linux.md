@@ -14,7 +14,7 @@ A leitura da tela é por AT-SPI, o barramento dos leitores de tela, falado diret
 
 ## O que veio do Windows e o que é dividido com o Mac
 
-`Sources/VersaillesLinux/FromWindows` tem a sessão, a voz e os Ajustes, tirados da versão Windows quando ela era menor. Os arquivos de mesmo nome em `Sources/VersaillesWindows` mudaram muito desde então e pedem o que o Linux ainda não tem, então por enquanto cada sistema tem os seus. Um arquivo sai dessa pasta quando o Linux passa a usar o do Windows ou o do Mac. `LinuxSharedNames.swift` dá aos tipos daqui os nomes que eles usam. O alvo `CWinNative`, no Linux, é só a pasta `Sources/CWinNative/linux`: as funções em C que eles chamam, feitas com PulseAudio, SQLite e GLib.
+`Sources/VersaillesLinux/FromWindows` tem a sessão e a voz, tirados da versão Windows quando ela era menor. Os arquivos de mesmo nome em `Sources/VersaillesWindows` mudaram muito desde então e pedem o que o Linux ainda não tem, então por enquanto cada sistema tem os seus. Um arquivo sai dessa pasta quando o Linux passa a usar o do Windows ou o do Mac. Os Ajustes já são os do Windows: `LinuxSettings+System.swift` liga as páginas ao desktop, e `LinuxSettingsPage.swift` tem a de Permissões, que é só daqui, e as palavras que mudam (`onLinux`). O que o Linux ainda não faz fica em `WindowsSettings.missing`, e a página não o oferece. `LinuxSharedNames.swift` dá aos tipos daqui os nomes que eles usam. O alvo `CWinNative`, no Linux, é só a pasta `Sources/CWinNative/linux`: as funções em C que eles chamam, feitas com PulseAudio, SQLite e GLib.
 
 `sharedWithMac`, no `Package.swift`, lista os arquivos do Mac que compilam aqui como estão, e `sharedTests` os testes deles que rodam aqui também.
 
@@ -107,6 +107,14 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
 - **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
 
+## Versão nova
+
+A regra é a do Mac e do Windows (`UpdateModel`), com a mesma linha em Configurações › Geral. Uma vez por dia, no fim de um pedido ou quando a pessoa volta ao computador, o app pergunta ao GitHub qual é a última versão, sem mandar nada sobre ela (`UpdateTransfer`). O primeiro olhar também pode vir 3 minutos depois de o app abrir. Fora isso nada roda (`LinuxUpdates`).
+
+Aqui ele só avisa. Instalar um pacote pede a senha de administrador, que é da pessoa, então o app não baixa nem instala nada: mostra o aviso uma vez por versão, quando não há pedido em andamento com a pessoa por perto e sem digitar há 5 s. Se não couber, tenta de novo por 2 minutos e depois espera o próximo pedido ou desbloqueio. O botão em Configurações › Geral abre a página do lançamento, também depois de reabrir o app. Um lançamento sem o pacote do Linux não conta como versão nova. Sem internet, com resposta estranha ou com versão igual ou menor, não há aviso. Um pacote com `~` na versão, como o de diagnóstico, não procura.
+
+Para provar antes de publicar, uma compilação de depuração aceita `--update-feed <arquivo>`, no formato de `docs/publicar-versao.md`.
+
 ## Protocolo da extensão
 
 O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
@@ -173,6 +181,5 @@ swift build --build-tests && scripts/linux-sound-test.sh
 - O que o Mac e o Windows têm e aqui ainda não:
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.
+  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível) e enviar o relato de um problema pelo próprio app, que por enquanto vira um arquivo.
 - Outras versões do GNOME, KDE e outras distribuições.
