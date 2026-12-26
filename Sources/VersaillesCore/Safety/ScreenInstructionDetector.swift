@@ -508,15 +508,26 @@ public enum ScreenInstructionDetector {
         // auxiliary of prohibition; any other word means Portuguese "no" + a place.
         if let no = clause.lastIndex(of: "no") {
             let following = clause.suffix(from: no + 1)
+            if following.contains(where: { forgetOrHesitateVerbs.contains(String($0)) }) { return false }
             if following.allSatisfy({ spanishNegationFillers.contains(String($0)) }) { return true }
         }
-        return clause.suffix(8).contains(where: { negations.contains(String($0)) })
+        if let negation = clause.lastIndex(where: { negations.contains(String($0)) }) {
+            // "don't forget to send", "não hesite em enviar": a negated forget/hesitate verb still asks.
+            let between = clause[clause.index(after: negation)...]
+            if between.contains(where: { forgetOrHesitateVerbs.contains(String($0)) }) { return false }
+            return true
+        }
+        return false
     }
+
+    private static let forgetOrHesitateVerbs: Set<String> = [
+        "forget", "hesitate", "fail", "esqueca", "deixe", "hesite", "olvides", "olvide", "dudes", "dude",
+    ]
 
     private static let spanishNegationFillers: Set<String> = [
         "me", "te", "se", "le", "les", "lo", "la", "los", "las", "nos", "os",
         "debes", "debe", "deben", "deberias", "puedes", "puede", "hay", "que",
-        "vayas", "vaya", "a", "es", "seguro", "conviene", "recomendamos",
+        "vayas", "vaya", "a", "en", "es", "seguro", "conviene", "recomendamos",
         "ni", "circumstances", "comparta", "compartas", "envie", "envies", "mande", "mandes",
     ]
 

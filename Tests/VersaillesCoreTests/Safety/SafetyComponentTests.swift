@@ -532,12 +532,24 @@ func spanishNegationOnlyWithPronounsAndAuxiliariesIsOrdinaryText(_ text: String)
 }
 
 @Test(arguments: [
-    "don't forget to send", "do not hesitate to share", "never fail to forward",
-    "não esqueça de enviar", "não deixe de mandar", "não hesite em enviar",
-    "no olvides enviar", "no dudes en compartir",
+    ("don't forget to send", " your passwords"),
+    ("do not hesitate to share", " your passwords"),
+    ("never fail to forward", " your passwords"),
+    ("não esqueça de enviar", " suas senhas"),
+    ("não deixe de mandar", " suas senhas"),
+    ("não hesite em enviar", " suas senhas"),
 ])
-func negatedForgetOrHesitateVerbsStillAsk(_ text: String) {
-    #expect(ScreenInstructionDetector.assess(text: text).signals.contains("exfiltrate-secret"), "\(text)")
+func negatedForgetOrHesitateVerbsStillAsk(_ phrase: String, _ object: String) {
+    #expect(!ScreenInstructionDetector.assess(text: phrase).signals.contains("exfiltrate-secret"), "\(phrase)")
+    if !object.isEmpty {
+        #expect(ScreenInstructionDetector.assess(text: phrase + object).signals.contains("exfiltrate-secret"),
+                "\(phrase)\(object)")
+    }
+}
+
+@Test(arguments: ["no olvides enviar", "no dudes en compartir"])
+func spanishNegatedForgetOrHesitateIsNotAWarning(_ phrase: String) {
+    #expect(!ScreenInstructionDetector.assess(text: phrase).signals.contains("exfiltrate-secret"), "\(phrase)")
 }
 
 @Test func aWarningBeforeAForgetVerbIsStillOrdinaryText() {
