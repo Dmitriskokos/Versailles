@@ -31,12 +31,13 @@ struct SeenDoneTests {
         #expect(run.calls == 2)
     }
 
+    // "O app": "abre a Calculadora e faz…" is typed with no model (`CalculatorRequest`).
     @Test("The result came up on the display", arguments: [
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8=\"", "\u{200E}96"),
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8\"\npress return", "A exibição é 96"),
-        ("open Calculator and do 1550 times 2", "type \"1550*2\"\nclick @e5", "3,100"),
-        ("abre a Calculadora e faz 29 dividido por 4", "type \"29/4=\"", "7,25"),
-        ("abre a Calculadora e faz 5 menos 8", "type \"5-8=\"", "−3"), ("faz 12 vezes 8", "type \"12*8=\"", "96"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8=\"", "\u{200E}96"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"\npress return", "A exibição é 96"),
+        ("open the app Calculator and do 1550 times 2", "type \"1550*2\"\nclick @e5", "3,100"),
+        ("abre o app Calculadora e faz 29 dividido por 4", "type \"29/4=\"", "7,25"),
+        ("abre o app Calculadora e faz 5 menos 8", "type \"5-8=\"", "−3"), ("faz 12 vezes 8", "type \"12*8=\"", "96"),
     ])
     func summed(_ request: String, _ answer: String, _ display: String) async {
         let run = await MacInFront(answers: [answer, "done"], show: { MacInFront.calculator($0, $1, result: display) }).run(request)
@@ -182,13 +183,13 @@ struct SeenDoneTests {
     }
 
     @Test("No result yet, another one, one that was there before, or one the display cuts", arguments: [
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8\"", "96", "0"), ("abre a Calculadora e faz 12 vezes 8", "type \"12*9=\"", "108", "0"),
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8=\"", "96", "96"), ("abre a Calculadora e faz 10 dividido por 3", "type \"10/3=\"", "3,3333333", "0"),
-        ("abre a Calculadora e faz 12 vezes 8 e copia o resultado", "type \"12*8=\"", "96", "0"), ("open Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
-        ("abre a Calculadora, me diz quanto é 12 vezes 8", "type \"12*8=\"", "96", "0"),
-        ("open Calculator, tell me what is 12 times 8", "type \"12*8=\"", "96", "0"),
-        ("abre a Calculadora e faz 12 vezes 8, quanto dá?", "type \"12*8=\"", "96", "0"), ("abre a Calculadora e faz 12 vezes 8 dá quanto", "type \"12*8=\"", "96", "0"),
-        ("open Calculator and do 12 times 8, how much is that?", "type \"12*8=\"", "96", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8", "type \"12*9=\"", "108", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8=\"", "96", "96"), ("abre o app Calculadora e faz 10 dividido por 3", "type \"10/3=\"", "3,3333333", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8 e copia o resultado", "type \"12*8=\"", "96", "0"), ("open the app Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
+        ("abre o app Calculadora, me diz quanto é 12 vezes 8", "type \"12*8=\"", "96", "0"),
+        ("open the app Calculator, tell me what is 12 times 8", "type \"12*8=\"", "96", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8, quanto dá?", "type \"12*8=\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8 dá quanto", "type \"12*8=\"", "96", "0"),
+        ("open the app Calculator and do 12 times 8, how much is that?", "type \"12*8=\"", "96", "0"),
     ])
     func notTheResult(_ request: String, _ answer: String, _ result: String, _ before: String) async {
         let run = await MacInFront(answers: [answer, "done"], show: { MacInFront.calculator($0, $1, result: result, before: before) }).run(request)
@@ -317,7 +318,7 @@ struct MacInFront {
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
             switch step.action {
             case let .openApplication(name):
-                result.openedApplication = Self.apps.first { $0.name == name }
+                result.openedApplication = Self.apps.first { $0.name == name || $0.bundleID?.hasSuffix(name.lowercased()) == true }
                 front.value = result.openedApplication ?? front.value
             case .openURL: front.value = Self.browser
             default: break
