@@ -292,16 +292,19 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 public actor WindowsPointerGuide: PointerGuide {
     private let host: WindowsUIHost?
     private let clock: any Clock<Duration>
-    private var ring: (@Sendable () async -> Void)?
+    private let now: @Sendable () -> Duration
+    private var ringEnd: Duration?
 
-    public init(host: WindowsUIHost? = nil, clock: any Clock<Duration> = ContinuousClock()) {
+    public init(host: WindowsUIHost? = nil, clock: some Clock<Duration> = ContinuousClock()) {
         self.host = host
         self.clock = clock
+        let origin = clock.now
+        now = { origin.duration(to: clock.now) }
     }
 
     public func travel(to point: Point) async {
         guard !Task.isCancelled else { return }
-        ring = nil
+        ringEnd = nil
         guard let time = await host?.arrowTravels(to: point), time > .zero else { return }
         // One frame more, so it was drawn there when the click goes out.
         try? await clock.sleep(for: time + .milliseconds(16))
@@ -310,29 +313,24 @@ public actor WindowsPointerGuide: PointerGuide {
     public func click() async {
         guard !Task.isCancelled, let host else { return }
         host.arrow(.click)
-        ring = Self.pulse(on: clock)
-    }
-
-    // The click goes out at once. The last step may finish well after the ring started.
-    private static func pulse(on clock: some Clock<Duration>) -> @Sendable () async -> Void {
-        let end = clock.now.advanced(by: .milliseconds(200))
-        return {
-            if clock.now < end { try? await clock.sleep(until: end, tolerance: nil) }
-        }
+        ringEnd = now() + .milliseconds(200)
     }
 
     public func beginTyping(near point: Point?) async {
         guard !Task.isCancelled else { return }
-        ring = nil
+        ringEnd = nil
         host?.arrow(.type, point)
     }
 
     public func waitForClickPulse() async {
-        await ring?()
+        // The last step may finish well after the ring started.
+        guard let ringEnd else { return }
+        let left = ringEnd - now()
+        if left > .zero { try? await clock.sleep(for: left) }
     }
 
     public func finish() async {
-        ring = nil
+        ringEnd = nil
         host?.arrow(.leave)
     }
 }
