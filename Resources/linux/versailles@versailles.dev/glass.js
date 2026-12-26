@@ -37,6 +37,58 @@ export function reach(actor, whole, edge, height, kept = 0) {
     if (isCut) effect.set(whole, edge, kept);
 }
 
+// The reference range for the material under the veil is measured in DobraTheme.swift.
+// The fragment program samples only the part of the window group clipped to the capsule.
+const Refraction = GObject.registerClass(class VersaillesRefraction extends Shell.GLSLEffect {
+    vfunc_build_pipeline() {
+        this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, 'uniform vec2 size; uniform float radius; uniform vec2 range;', `
+            vec2 uv = cogl_tex_coord_in[0].xy;
+            vec2 point = (uv - 0.5) * size;
+            vec2 corner = max(abs(point) - (size * 0.5 - radius), 0.0);
+            float rim = length(corner);
+            float cover = 1.0 - smoothstep(radius - 1.0, radius, rim);
+            vec2 normal = sign(point) * corner / max(rim, 1.0);
+            vec2 center = uv - normal * (4.0 * smoothstep(radius - 6.0, radius, rim)) / size;
+            vec3 colour = vec3(0.0);
+            for (int i = -2; i <= 2; i++) {
+                for (int j = -2; j <= 2; j++) {
+                    vec2 offset = vec2(float(i), float(j)) * 4.0 / size;
+                    colour += texture2D(cogl_sampler0, clamp(center + offset, 0.0, 1.0)).rgb;
+                }
+            }
+            vec3 material = mix(vec3(range.x), vec3(range.y), colour / 25.0);
+            cogl_color_out = vec4(material, 1.0) * cover * cogl_color_in.a;
+        `, false);
+    }
+
+    place(width, height, radius, light) {
+        this._names ??= ['size', 'radius', 'range'].map(name => this.get_uniform_location(name));
+        this.set_uniform_float(this._names[0], 2, [width, height]);
+        this.set_uniform_float(this._names[1], 1, [Math.min(radius, width / 2, height / 2)]);
+        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, 222 / 255] : [60 / 255, 189 / 255]);
+        this.queue_repaint();
+    }
+});
+
+// On GNOME 50 the window group itself has size zero. Clone its visible layers in stacking order,
+// never the shell UI (which contains the pill itself).
+function windows() {
+    const group = new Clutter.Actor();
+    const stack = () => {
+        group.destroy_all_children();
+        for (const source of global.window_group.get_children()) {
+            const layer = new Clutter.Clone({source});
+            layer.add_constraint(new Clutter.BindConstraint({source, coordinate: Clutter.BindCoordinate.POSITION}));
+            for (const name of ['visible', 'opacity']) source.bind_property(name, layer, name, GObject.BindingFlags.SYNC_CREATE);
+            group.add_child(layer);
+        }
+    };
+    global.window_group.connectObject('child-added', stack, 'child-removed', stack, group);
+    global.display.connectObject('restacked', stack, group);
+    stack();
+    return group;
+}
+
 export class Glass {
     /** Under everything of `actor`. `most`: how wide and how high it gets. `shadows`: how far each one spreads and falls, when not as the pill's. */
     constructor(actor, most, radius, shadows = null) {
@@ -60,10 +112,13 @@ export class Glass {
             return corner;
         }));
         actor.add_child(this._body);
+        this._actor = actor;
+        actor.connect('notify::visible', () => this._syncBackdrop());
     }
 
     paint(colours) {
         this._colours = colours;
+        this._syncBackdrop();
         this._shadows.forEach((shadow, i) => {
             const [blur, down, colour] = colours.shadows[i], [wide, low] = this._distances?.[i] ?? [blur, down];
             this._falls[i] = low;
@@ -74,10 +129,33 @@ export class Glass {
     }
 
     setSize(width, height) {
-        if (this._body.width === width && this._body.height === height) return;
+        if (this._body.width === width && this._body.height === height) {
+            this._backdrop?.get_child_at_index(0).set_position(-this._actor.x, -this._actor.y);
+            return;
+        }
         this._body.set_size(width, height);
+        this._syncBackdrop();
         this._body.queue_repaint();
         this._placeShadows(width, height);
+    }
+
+    _syncBackdrop() {
+        const {visible, x, y} = this._actor;
+        const {width, height} = this._body;
+        if (!visible || !this._colours?.translucent || !width || !height) {
+            this._backdrop?.destroy();
+            this._backdrop = null;
+            return;
+        }
+        if (!this._backdrop) {
+            this._backdrop = new Clutter.Actor({clip_to_allocation: true});
+            this._backdrop.add_child(this.wall ? new Clutter.Clone({source: this.wall}) : windows());
+            this._backdrop.add_effect_with_name('glass', new Refraction());
+            this._actor.insert_child_below(this._backdrop, this._body);
+        }
+        this._backdrop.set_size(width, height);
+        this._backdrop.get_child_at_index(0).set_position(-x, -y);
+        this._backdrop.get_effect('glass').place(width, height, this._radius, this._colours.isLight);
     }
 
     _placeShadows(width, height) {
