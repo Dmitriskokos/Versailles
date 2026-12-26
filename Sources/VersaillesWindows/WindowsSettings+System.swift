@@ -6,6 +6,9 @@ import VersaillesProviders
 import VersaillesRuntime
 import WinSDK
 
+/// What the lines of this system alone remember.
+struct OwnPageState {}
+
 /// What Settings asks of Windows itself, and how it is joined to the app. The pages and `WindowsSettings.swift` call no Windows function.
 extension WindowsSettings {
     public init(assembly: WindowsSessionAssembly, host: WindowsUIHost) {
@@ -140,6 +143,15 @@ extension WindowsSettings {
             return false
         }
     }
+
+    func text(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
+
+    /// What only this system has, at the end of a page: here, nothing.
+    func ownLines(of section: SettingsSection) -> [SettingsLine] { [] }
+
+    func takeOwn(_ id: String, _ value: String) async -> Taken { .elsewhere }
+
+    static func systemName(of computer: HardwareInfo) -> String { "Windows \(computer.osVersion.patch >= 22_000 ? 11 : 10)" }
 
     static func isScreenReaderActive() -> Bool { versailles_win_screen_reader_active() != 0 }
 

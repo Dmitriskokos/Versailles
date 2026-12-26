@@ -2,15 +2,24 @@ import Foundation
 import VersaillesCore
 
 /// "abre a calculadora e calcula 90 vezes 52", "quanto é 12 mais 7 na calculadora": the calculator is asked for by
-/// name, so the sum is typed there, with no model. A sum the reader does not take whole stays with the model.
+/// name, so the sum is typed there, with no model. A sum the reader does not take whole stays with the model. It is done
+/// when the display shows the result; with another number there, or none, the model goes on from that screen.
 struct CalculatorRequest: Equatable {
     /// The name the person used, which the catalog resolves like in "abre X".
     let appName: String
     /// What goes on the keyboard: "90*52=".
     let keys: String
+    /// The result as a display may write it. Nil for one that a display would cut, which nobody can check.
+    let results: Set<String>?
+
+    /// On the steps of such a request.
+    static let rationale = "sum on the calculator"
+    static let unseenNote = "The sum was typed on the calculator, and its display does not show the result. Look at what it shows now, and only then finish what was asked."
 
     private static let asking =
-        #"(?:calcula|calcule|calcular|faz a conta de|faca a conta de|quanto e|quanto da|calculate|compute|what is|how much is)"#
+        #"(?:calcula|calcule|calcular|faz a conta de|faca a conta de|quanto e|quanto da|calculate|compute|what is|how much is|"# + doing + ")"
+    /// Said of anything else too: only with a result that can be checked.
+    private static let doing = "faz|faca|fazer|do"
     private static let calculator = #"(calculadora|calculator)"#
     /// "abre a calculadora e …"
     private static let opening = #"^(?:abre|abra|abrir|open)(?: a| o| the)? "# + calculator
@@ -34,8 +43,11 @@ struct CalculatorRequest: Equatable {
         } else {
             return nil
         }
-        guard let keys = SpokenArithmetic.answer("calcula " + sum, locale: locale)?.keys else { return nil }
-        return CalculatorRequest(appName: name.capitalized, keys: keys)
+        guard let answer = SpokenArithmetic.answer("calcula " + sum, locale: locale), let keys = answer.keys else { return nil }
+        let results = SeenDone.written(answer.value.value), isOnlyDone = text.has(pattern: #"\b(?:"# + doing + #")\b(?! a conta de )"#)
+        // "…, quanto dá?": the result is to be told as well.
+        guard !isOnlyDone || results != nil && !sum.has(pattern: #"\b(?:quanto|how|what)\b"#) else { return nil }
+        return CalculatorRequest(appName: name.capitalized, keys: keys, results: results)
     }
 
     /// The two captured groups of `pattern`, or nil.

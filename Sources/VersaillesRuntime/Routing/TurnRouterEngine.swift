@@ -238,7 +238,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
            let request = CalculatorRequest.read(transcript.text, locale: transcript.locale) {
             let steps = request.actions.map { action in
                 ActionStep(
-                    id: UUID(), action: action, rationale: nil, origin: .fastPath,
+                    id: UUID(), action: action, rationale: CalculatorRequest.rationale, origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot,
                                                 snapshotGeneration: context.snapshotGeneration)
                 )

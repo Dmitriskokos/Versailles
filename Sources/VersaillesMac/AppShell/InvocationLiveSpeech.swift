@@ -186,16 +186,16 @@ final class InvocationLiveSpeech {
             feedSpeculation(transcript)
         }
         stabilityTask?.cancel()
-        let characters = transcript.text.count
+        let characters = transcript.text.count, rest = LiveSpeechSegmenter.stabilityDelay(writtenBy: transcript.providerID)
         stabilityTask = Task { [weak self, speechTime] in
-            try? await speechTime.sleep(LiveSpeechSegmenter.stabilityDelay)
+            try? await speechTime.sleep(rest)
             guard !Task.isCancelled, let self, self.host?.actsOnPartials == true else { return }
             if !paused {
                 ShortcutTrace.log("live: partial chars=\(characters) stable=true")
                 enqueuePolled()
             }
             // Still nothing new: a pause. A creation said last ("crie uma nova nota") may run now.
-            try? await speechTime.sleep(LiveSpeechSegmenter.pauseDelay - LiveSpeechSegmenter.stabilityDelay)
+            try? await speechTime.sleep(LiveSpeechSegmenter.pauseDelay - rest)
             guard !Task.isCancelled, self.host?.actsOnPartials == true else { return }
             enqueuePolled()
         }

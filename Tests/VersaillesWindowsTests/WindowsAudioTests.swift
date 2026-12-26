@@ -5,7 +5,7 @@ import VersaillesPlatform
 @testable import VersaillesWindows
 
 /// The sound of the app with devices of the test: none of these opens a microphone or plays anything.
-@Suite("the microphone and the speakers of Windows")
+@Suite("the microphone and the speakers of Windows", .serialized)
 struct WindowsAudioTests {
     /// What the calls of a test did, in order.
     private final class Calls: @unchecked Sendable {
@@ -98,6 +98,30 @@ struct WindowsAudioTests {
                 done.signal()
             }
             done.wait()
+        }
+        let output = WindowsAudioOutput(device: device)
+        box.output = output
+        try await output.play(AsyncThrowingStream { $0.yield(Self.sound); $0.finish() })
+        #expect(calls.told == ["close 1"])
+    }
+
+    /// Stopped while the speakers open: they are not there yet to be stopped, and nothing stops them later.
+    @Test func aReplyStoppedWhileTheSpeakersOpenStaysSilent() async throws {
+        let calls = Calls()
+        var device = silent(calls)
+        let box = Box()
+        device.open = { _, _ in
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                await box.output?.stop()
+                done.signal()
+            }
+            done.wait()
+            return calls.open()
+        }
+        device.write = { _, samples in
+            calls.note("write")
+            return Int32(samples.count)
         }
         let output = WindowsAudioOutput(device: device)
         box.output = output

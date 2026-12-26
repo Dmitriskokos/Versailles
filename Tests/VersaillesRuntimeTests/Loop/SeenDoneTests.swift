@@ -31,12 +31,13 @@ struct SeenDoneTests {
         #expect(run.calls == 2)
     }
 
+    // "O app": "abre a Calculadora e faz…" is typed with no model (`CalculatorRequest`).
     @Test("The result came up on the display", arguments: [
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8=\"", "\u{200E}96"),
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8\"\npress return", "A exibição é 96"),
-        ("open Calculator and do 1550 times 2", "type \"1550*2\"\nclick @e5", "3,100"),
-        ("abre a Calculadora e faz 29 dividido por 4", "type \"29/4=\"", "7,25"),
-        ("abre a Calculadora e faz 5 menos 8", "type \"5-8=\"", "−3"), ("faz 12 vezes 8", "type \"12*8=\"", "96"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8=\"", "\u{200E}96"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"\npress return", "A exibição é 96"),
+        ("open the app Calculator and do 1550 times 2", "type \"1550*2\"\nclick @e5", "3,100"),
+        ("abre o app Calculadora e faz 29 dividido por 4", "type \"29/4=\"", "7,25"),
+        ("abre o app Calculadora e faz 5 menos 8", "type \"5-8=\"", "−3"), ("faz 12 vezes 8", "type \"12*8=\"", "96"),
     ])
     func summed(_ request: String, _ answer: String, _ display: String) async {
         let run = await MacInFront(answers: [answer, "done"], show: { MacInFront.calculator($0, $1, result: display) }).run(request)
@@ -182,13 +183,13 @@ struct SeenDoneTests {
     }
 
     @Test("No result yet, another one, one that was there before, or one the display cuts", arguments: [
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8\"", "96", "0"), ("abre a Calculadora e faz 12 vezes 8", "type \"12*9=\"", "108", "0"),
-        ("abre a Calculadora e faz 12 vezes 8", "type \"12*8=\"", "96", "96"), ("abre a Calculadora e faz 10 dividido por 3", "type \"10/3=\"", "3,3333333", "0"),
-        ("abre a Calculadora e faz 12 vezes 8 e copia o resultado", "type \"12*8=\"", "96", "0"), ("open Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
-        ("abre a Calculadora, me diz quanto é 12 vezes 8", "type \"12*8=\"", "96", "0"),
-        ("open Calculator, tell me what is 12 times 8", "type \"12*8=\"", "96", "0"),
-        ("abre a Calculadora e faz 12 vezes 8, quanto dá?", "type \"12*8=\"", "96", "0"), ("abre a Calculadora e faz 12 vezes 8 dá quanto", "type \"12*8=\"", "96", "0"),
-        ("open Calculator and do 12 times 8, how much is that?", "type \"12*8=\"", "96", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8", "type \"12*9=\"", "108", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8=\"", "96", "96"), ("abre o app Calculadora e faz 10 dividido por 3", "type \"10/3=\"", "3,3333333", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8 e copia o resultado", "type \"12*8=\"", "96", "0"), ("open the app Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
+        ("abre o app Calculadora, me diz quanto é 12 vezes 8", "type \"12*8=\"", "96", "0"),
+        ("open the app Calculator, tell me what is 12 times 8", "type \"12*8=\"", "96", "0"),
+        ("abre o app Calculadora e faz 12 vezes 8, quanto dá?", "type \"12*8=\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8 dá quanto", "type \"12*8=\"", "96", "0"),
+        ("open the app Calculator and do 12 times 8, how much is that?", "type \"12*8=\"", "96", "0"),
     ])
     func notTheResult(_ request: String, _ answer: String, _ result: String, _ before: String) async {
         let run = await MacInFront(answers: [answer, "done"], show: { MacInFront.calculator($0, $1, result: result, before: before) }).run(request)
@@ -233,14 +234,24 @@ struct MacInFront {
     /// How many times something was copied, which no step changes; nil when nobody can tell.
     var copies: Int?
     var fails: @Sendable (Action) -> Bool = { _ in false }
+    var gate: any StepGate = FakeStepGate()
+    /// Steps told by name on a screen the model has not seen (`StepByName`).
+    var namesAhead = false
+    /// What the person says next, to the question the first answer asks.
+    var reply: String?
 
-    static func engine(_ writer: ScriptedAnswers) -> TurnRouterEngine {
+    /// The applications on this Mac, for whoever reads a name and for the gate.
+    static var catalog: InstalledAppsCatalog {
         let names = ["TextEdit": "TextEdit", "calculator": "Calculator", "Notes": "Notes"]
-        let catalog = InstalledAppsCatalog(initialApps: apps.map { app in
+        return InstalledAppsCatalog(initialApps: apps.map { app in
             InstalledApp(displayName: app.name, bundleID: app.bundleID ?? "", path: "/System/Applications/\(app.name).app",
                          alternateNames: names.filter { app.bundleID?.hasSuffix($0.key) == true }.map(\.value))
         })
-        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: writer, plannerSpeculationEnabled: false)
+    }
+
+    static func engine(_ writer: ScriptedAnswers, namesAhead: Bool = false) -> TurnRouterEngine {
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: writer,
+                                      planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(namesAhead: namesAhead)), plannerSpeculationEnabled: false)
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60), firstTextBeforeNewTry: .seconds(60))
         return engine
     }
@@ -317,7 +328,7 @@ struct MacInFront {
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
             switch step.action {
             case let .openApplication(name):
-                result.openedApplication = Self.apps.first { $0.name == name }
+                result.openedApplication = Self.apps.first { $0.name == name || $0.bundleID?.hasSuffix(name.lowercased()) == true }
                 front.value = result.openedApplication ?? front.value
             case .openURL: front.value = Self.browser
             default: break
@@ -336,15 +347,16 @@ struct MacInFront {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 // As the app of each system hands it to the loop, and not the engine by itself.
-                router: InvokedRouter(engine: Self.engine(writer), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
+                router: InvokedRouter(engine: Self.engine(writer, namesAhead: namesAhead), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append, clipboardChanges: changes),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
-            system: .mac, timeSource: time.source)
+            applicationResolver: Self.catalog, system: .mac, timeSource: time.source)
         // A copy that did not come is waited for: what sleeps is woken, and never the turn's own limit.
         let clock = Task { while !Task.isCancelled { if !time.advanceToNextWake(within: .seconds(1)) { await Task.yield() } } }
         var transcript = LoopTestFixtures.asked(request)
         if ["open ", "click ", "do "].contains(where: request.hasPrefix) { transcript.locale = "en-US" }
         await coordinator.runTurn(transcript: transcript)
+        if let reply { await coordinator.runTurn(transcript: LoopTestFixtures.asked(reply)) }
         await coordinator.stop()
         clock.cancel()
         let steps = await executor.executedSteps.map(\.action)

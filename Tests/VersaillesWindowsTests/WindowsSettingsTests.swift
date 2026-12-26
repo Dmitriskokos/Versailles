@@ -5,7 +5,11 @@ import VersaillesPlatform
 import VersaillesProviders
 @testable import VersaillesRuntime
 import VersaillesTestSupport
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 /// What the pages asked of the rest of the app, in order.
 final class Asked: @unchecked Sendable {
@@ -18,7 +22,7 @@ final class Asked: @unchecked Sendable {
 extension UserDefaults {
     /// What the next opening of the app finds.
     static func written(_ suite: String) throws -> [String: Any] {
-        let folder = try #require(ProcessInfo.processInfo.environment["LOCALAPPDATA"])
+        let folder = try #require(Here.preferences)
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent(suite + ".plist")) else { return [:] }
         return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     }
@@ -108,7 +112,7 @@ extension SettingsLine {
         let lines = await bench.settings.lines
         #expect(lines.compactMap { if case let .page(section, _, _) = $0 { section } else { nil } } == SettingsSection.allCases)
         let texts = SettingsLine.encode(lines).replacingOccurrences(of: "Português", with: "")
-        #expect(MacWords.found(in: texts) == [])
+        #expect(Here.foreignWords(in: texts) == [])
         #expect(texts.contains { "ãçéêíóõú".contains($0) } == (language == "pt-BR"), "a text is in one language only")
     }
 
@@ -228,6 +232,7 @@ extension SettingsLine {
         #expect(await bench.settings.lines == before)
     }
 
+    #if os(Windows)
     @Test func whatThisComputerSaysIsReadWhenTheWindowComesBack() async throws {
         let microphone = Asked()
         let bench = try Bench {
@@ -247,6 +252,7 @@ extension SettingsLine {
         await bench.settings.take("window.activated\t")
         #expect(await bench.settings.lines.contains(.status(.bad, "Bloqueado")))
     }
+    #endif
 
     @Test func theVersionIsTheOneBesideTheProgram() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versão-\(UUID().uuidString)", isDirectory: true)
@@ -281,7 +287,7 @@ extension SettingsLine {
         )
         let notifyLines = await bench.settings.lines
         let notifyEncoded = SettingsLine.encode(notifyLines).replacingOccurrences(of: "Português", with: "")
-        #expect(MacWords.found(in: notifyEncoded).isEmpty)
+        #expect(Here.foreignWords(in: notifyEncoded).isEmpty)
         #expect(notifyLines.contains(.toggle("general.updates.automatic", true)))
         #expect(!notifyLines.contains(.row(words.automatic, words.automaticDetail)))
         if language == "pt-BR" {
@@ -306,7 +312,7 @@ extension SettingsLine {
         )
         let autoLines = await bench.settings.lines
         let autoEncoded = SettingsLine.encode(autoLines).replacingOccurrences(of: "Português", with: "")
-        #expect(MacWords.found(in: autoEncoded).isEmpty)
+        #expect(Here.foreignWords(in: autoEncoded).isEmpty)
         #expect(autoLines.contains(.row(words.automatic, words.automaticDetail)))
         #expect(autoLines.contains(.toggle("general.updates.automatic", true)))
     }
@@ -366,8 +372,8 @@ extension SettingsLine {
         #expect(await model("Parakeet v3", .idle) == [.button("voice.ask:parakeet-v3", "Remover"), .button("voice.use:parakeet-v3", "Usar")])
         #expect(bench.asked.take() == ["session"])
         let lines = await bench.settings.modelLines(.downloading("fluid-speech-pro", percent: 42))
-        #expect(lines.contains(.row("Fluid Speech Pro", "Mais preciso, mais lento. Baixando 42% de 822 MB.")))
-        #expect(lines.contains(.row("Parakeet v3", "Rápido. 692 MB. O áudio não sai deste computador.")))
+        #expect(lines.contains(.row("Fluid Speech Pro", "Mais preciso, mais lento. Baixando 42% de \(Here.megabytes(.fluidPro)) MB.")))
+        #expect(lines.contains(.row("Parakeet v3", "Rápido. \(Here.megabytes(.parakeet)) MB. O áudio não sai deste computador.")))
     }
 
     @Test func aDamagedModelSaysSoAndOffersDownloadAgain() async throws {
@@ -671,11 +677,11 @@ extension SettingsLine {
     }
 
     @Test func theAppOpensWithTheSavedOnesInForce() async throws {
-        let (bench, asked) = try Self.bench(saved: "6,120")
+        let (bench, asked) = try Self.bench(saved: "6,\(Here.keyF9)")
         defer { bench.end() }
         PillThemeSettings(theme: .dark).save(to: bench.defaults)
         await bench.settings.start()
-        #expect(asked.take() == ["6,120 Ctrl+Shift+F9"] && bench.asked.take() == ["theme dark"])
+        #expect(asked.take() == ["6,\(Here.keyF9) Ctrl+Shift+F9"] && bench.asked.take() == ["theme dark"])
         #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], nil, true))
     }
 
@@ -688,11 +694,11 @@ extension SettingsLine {
     }
 
     @Test func aSavedOneThatAnotherProgramTookIsSaidAndKept() async throws {
-        let (bench, _) = try Self.bench(saved: "6,120", taken: ["6,120"])
+        let (bench, _) = try Self.bench(saved: "6,\(Here.keyF9)", taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
         await bench.settings.start()
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação.", true))
-        #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,120", "for when that program is gone")
+        #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,\(Here.keyF9)", "for when that program is gone")
         await bench.take("shortcut.restore\t")
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], nil, false))
     }
@@ -701,21 +707,21 @@ extension SettingsLine {
         let (bench, asked) = try Self.bench()
         defer { bench.end() }
         await bench.settings.start()
-        await bench.take("shortcut.record\t", "shortcut.record\t6,120")
-        #expect(asked.take().last == "6,120 Ctrl+Shift+F9")
+        await bench.take("shortcut.record\t", "shortcut.record\t6,\(Here.keyF9)")
+        #expect(asked.take().last == "6,\(Here.keyF9) Ctrl+Shift+F9")
         #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], nil, true))
-        #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,120")
+        #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,\(Here.keyF9)")
         await bench.take("shortcut.record\t3,32")
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], nil, false))
         #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == nil)
     }
 
     @Test(arguments: [
-        ("2,67", "Essa combinação é do Windows ou dos programas. Use duas entre Ctrl, Alt e Shift com outra tecla, ou só uma de F1 a F11."),
-        ("6,120", "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação."),
+        ("2,\(Here.keyC)", Here.says("Essa combinação é do Windows ou dos programas. Use duas entre Ctrl, Alt e Shift com outra tecla, ou só uma de F1 a F11.")),
+        ("6,\(Here.keyF9)", "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação."),
         ("6,0", "Outro programa já usa essa combinação com Ctrl+Shift. Tente outra."),
     ]) func aRefusedOneChangesNothingAndTheReasonIsThereUntilTheNextAnswer(_ pressed: String, _ why: String) async throws {
-        let (bench, _) = try Self.bench(taken: ["6,120"])
+        let (bench, _) = try Self.bench(taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
         await bench.settings.start()
         await bench.take("shortcut.record\t\(pressed)")
@@ -724,10 +730,11 @@ extension SettingsLine {
         let refused = await bench.settings.lines
         await bench.take("shortcut.record\t")
         #expect(await bench.settings.lines == refused, "with other lines the window makes the page again, and gives up the recording")
-        await bench.take("shortcut.record\t5,121")
+        await bench.take("shortcut.record\t5,\(Here.keyF10)")
         #expect(await Self.page(bench) == (["Alt", "Shift", "F10"], nil, true))
     }
 
+    #if os(Windows)
     @Test func aPhysicalModifierChordIsRecordedWithItsSides() async throws {
         let (bench, asked) = try Self.bench()
         defer { bench.end() }
@@ -749,6 +756,7 @@ extension SettingsLine {
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], why, false))
         #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == nil)
     }
+    #endif
 
     @Test func withoutAnyThePageSaysSo() async throws {
         let (bench, _) = try Self.bench(taken: ["3,32", "6,32"])
@@ -756,7 +764,7 @@ extension SettingsLine {
         await bench.settings.start()
         #expect(await Self.page(bench) == (nil, nil, false))
         #expect(await bench.settings.lines.contains(.row("Nenhum", "Outros programas já usam os de fábrica. Grave um seu.")))
-        await bench.take("shortcut.record\t6,120", "shortcut.restore\t")
+        await bench.take("shortcut.record\t6,\(Here.keyF9)", "shortcut.restore\t")
         #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Outro programa já usa Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
     }
 }
@@ -781,7 +789,7 @@ extension SettingsLine {
         #expect(page.contains(.row("Anthropic", pt ? "Principal · claude-haiku-5-5" : "Primary · claude-haiku-5-5")))
         // Decision missing notice uses plain words and offers key links for all four decision services.
         let encoded = SettingsLine.encode(page)
-        #expect(encoded.contains(pt ? "Bloco de Notas" : "Notepad"))
+        #expect(encoded.contains(pt ? Here.notes.portuguese : Here.notes.english))
         for source in ["jev", "gemini-decision", "opencode-decision", "quebragalho-decision"] {
             #expect(page.contains { $0.id == "provider.keyPage:\(source)" })
         }
@@ -1218,8 +1226,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? "O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo."
-            : "Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again."
+            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
+            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1248,8 +1256,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? "O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo."
-            : "Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again."
+            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
+            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1294,7 +1302,7 @@ extension SettingsLine {
         await bench.settings.show(welcome: false)
         await bench.take("provider.edit:anthropic\t", "provider.edit.model\tclaude-outro",
                          "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
-        #expect(await Self.providerLines(bench).contains(.status(.bad, "O Windows não guardou a chave, e nada foi alterado.")))
+        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não guardou a chave, e nada foi alterado."))))
         #expect(try bench.store.load().providers == before)
         #expect(!bench.asked.take().contains("session"))
     }
@@ -1400,6 +1408,7 @@ extension SettingsLine {
     }
 }
 
+#if os(Windows)
 @Suite struct SessionPartsTests {
     /// Every building of the session reads the provider's key once.
     private actor CountingSecretStore: SecretStore {
@@ -1447,3 +1456,4 @@ extension SettingsLine {
         await assembly.stop()
     }
 }
+#endif

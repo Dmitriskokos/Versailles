@@ -18,7 +18,7 @@ struct JevOnlyBasicsTests {
 
     @Test func theAppPreferenceTurnsItOnForAnAppOpenedFromTheDock() throws {
         let suite = "dev.versailles.tests.jevonly.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(TestDefaults.open(suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(!JevOnlySettings.isEnabled(environment: [:], defaults: defaults))
         defaults.set(true, forKey: "VERSAILLES_JEV_ONLY")

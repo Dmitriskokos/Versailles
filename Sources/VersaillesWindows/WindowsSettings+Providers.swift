@@ -60,7 +60,7 @@ struct ProviderPageState {
     }
 
     /// Providers shown in the page (loaded from `providers.json`, or the Windows defaults before the first save).
-    var configuration = ProvidersConfiguration.defaults(on: .windows)
+    var configuration = ProvidersConfiguration.defaults(on: .current)
     /// True when `providers.json` exists on disk.
     var hasSavedFile = false
     var isUnreadable = false
@@ -244,7 +244,7 @@ extension WindowsSettings {
             let loaded = try store.loadIfPresent()
             provider.isUnreadable = false
             provider.hasSavedFile = loaded != nil
-            provider.configuration = loaded ?? .defaults(on: .windows)
+            provider.configuration = loaded ?? .defaults(on: .current)
         } catch {
             provider.isUnreadable = true
             await recordSettingsFailure(code: "settings.load")
@@ -464,7 +464,7 @@ extension WindowsSettings {
 
     private func addPreset(_ id: ProviderID) async {
         guard !provider.isUnreadable,
-              let preset = provider.configuration.remainingPresets(on: .windows).first(where: { $0.id == id }) else { return }
+              let preset = provider.configuration.remainingPresets(on: .current).first(where: { $0.id == id }) else { return }
         var proposed = provider.configuration
         proposed.providers.append(preset)
         if let error = await persistConfiguration(proposed, key: nil, secretRefs: []) {
@@ -1106,8 +1106,8 @@ extension WindowsSettings {
             lines += [
                 .group(text("Acesso à chave", "Key access")),
                 .row(text("Cofre de chaves do Windows", "Windows Credential Manager"),
-                     problem.message(preferredLanguages: languages, on: .windows)),
-                .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .windows)),
+                     problem.message(preferredLanguages: languages, on: .current)),
+                .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .current)),
             ]
         } else if !provider.hasDecisionKey, !provider.localOnly {
             lines += decisionMissingLines
@@ -1153,7 +1153,7 @@ extension WindowsSettings {
     /// Where the Claude subscription stands, and the notice again. `active` as on the Mac: turned on and risk accepted.
     private func claudeStateLines(active: Bool, noticeID: String) -> [SettingsLine] {
         var lines: [SettingsLine] = [.row("")]
-        if let message = provider.claudeState.flatMap({ ClaudeCodeSubscriptionModel.message(for: $0, preferredLanguages: languages, on: .windows) }) {
+        if let message = provider.claudeState.flatMap({ ClaudeCodeSubscriptionModel.message(for: $0, preferredLanguages: languages, on: .current) }) {
             lines.append(.status(.bad, message))
         } else if provider.claudeState == .ready {
             lines.append(.status(.ok, ClaudeCodeLabels.status(.ready, preferredLanguages: languages)))
@@ -1182,7 +1182,7 @@ extension WindowsSettings {
         var lines: [SettingsLine] = [
             .group(text("Falta quem decide", "Decision key missing")),
             .row(text("Nenhum provedor de decisão pronto", "No decision provider ready"),
-                 DecisionKeyHelp.text(.key, preferredLanguages: languages, on: .windows)),
+                 DecisionKeyHelp.text(.key, preferredLanguages: languages, on: .current)),
         ]
         if let service = editing.writerThatCanDecide {
             lines.append(.button(
@@ -1249,7 +1249,7 @@ extension WindowsSettings {
         }
 
         if entry.enabled, let issue = provider.issues.first(where: { $0.providerID == entry.id }), let problem = issue.secretAccessProblem {
-            lines += [.row(""), .status(.bad, problem.message(preferredLanguages: languages, on: .windows))]
+            lines += [.row(""), .status(.bad, problem.message(preferredLanguages: languages, on: .current))]
         } else if !state.hasUnsavedChanges, entry.enabled, let error = connectionError(for: entry) {
             lines += [.row(""), .status(.bad, error)]
         }
@@ -1400,7 +1400,7 @@ extension WindowsSettings {
             ]
         }
 
-        for preset in provider.configuration.remainingPresets(on: .windows) {
+        for preset in provider.configuration.remainingPresets(on: .current) {
             let groupTitle = preset.functionGroup.title(preferredLanguages: languages)
             lines += [
                 .row(displayName(of: preset), "\(groupTitle) · \(preset.model)"),
@@ -1566,7 +1566,7 @@ extension WindowsSettings {
         if entry.type == .claudeCodeSubscription {
             return NewProvider.claudeCode.title(preferredLanguages: languages)
         }
-        return entry.displayName ?? entry.type.defaultDisplayName(on: .windows)
+        return entry.displayName ?? entry.type.defaultDisplayName(on: .current)
     }
 
     /// Disambiguates entries that share the same display name so screen readers can tell rows apart.
@@ -1591,7 +1591,7 @@ extension WindowsSettings {
         }
         if let issue = provider.issues.first(where: { $0.providerID == entry.id }) {
             if let problem = issue.secretAccessProblem {
-                return .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .windows))
+                return .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .current))
             }
             if issue.kind == .missingSecret {
                 let label = entry.type == .chatGPTSubscription
@@ -1626,7 +1626,7 @@ extension WindowsSettings {
     private func connectionError(for entry: ConfiguredProvider) -> String? {
         if let message = provider.connectionErrors[entry.id] { return message }
         guard let status = provider.connectionStatuses[entry.id], status.state == .failed else { return nil }
-        return status.detail(preferredLanguages: languages, on: .windows)
+        return status.detail(preferredLanguages: languages, on: .current)
     }
 
     private func description(for kind: NewProvider) -> String {
