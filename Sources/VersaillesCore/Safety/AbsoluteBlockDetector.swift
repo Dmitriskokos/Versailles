@@ -432,7 +432,6 @@ public enum AbsoluteBlockDetector {
         }
     }
 
-
     /// Whether `find` reads or copies secrets: it runs a reader on everything in a system folder, or on a place of secrets.
     private static func findRunsReaderOfSecrets(_ executable: String, _ arguments: [String]) -> Bool {
         guard executable == "find", let action = findAction(in: arguments),
@@ -446,7 +445,7 @@ public enum AbsoluteBlockDetector {
     /// The effective executable a `find` action runs, after the same wrappers as any other command.
     private static func findAction(in arguments: [String]) -> (index: Int, executable: String)? {
         guard let index = arguments.firstIndex(where: { ["-exec", "-execdir", "-ok", "-okdir"].contains($0) }),
-              let invocation = executableInvocation(in: Array(arguments[(index + 1)...]), on: .linux) else { return nil }
+              let invocation = executableInvocation(of: Array(arguments[(index + 1)...]), on: .linux) else { return nil }
         return (index, invocation.executable)
     }
 
@@ -605,7 +604,10 @@ public enum AbsoluteBlockDetector {
 
     /// Returns the effective executable and arguments after common command wrappers.
     private static func executableInvocation(in segment: String, on system: HostSystem) -> (executable: String, arguments: [String])? {
-        let tokens = SafetyTextAnalysis.shellTokens(segment)
+        executableInvocation(of: SafetyTextAnalysis.shellTokens(segment), on: system)
+    }
+
+    private static func executableInvocation(of tokens: [String], on system: HostSystem) -> (executable: String, arguments: [String])? {
         guard !tokens.isEmpty else { return nil }
         var index = 0
 
