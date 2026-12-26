@@ -66,6 +66,30 @@ struct CommonActionsWithoutConfirmationTests {
         #expect(result.verdict == .allow, "\(result.reasons)")
     }
 
+    @Test func verbsInADictatedListArePartOfTheText() {
+        let list = "Lista:\ncomprar pão\npagar a luz\nenviar o convite"
+        let document = AppRef(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 206)
+        for app in [notes, document, messages] {
+            let chat = app == messages
+            let field = element("body", role: .textArea, rawRole: "AXTextArea", label: chat ? "Mensagem" : "Texto", app: app)
+            let target = context(app: app, element: field, flows: chat ? [.messaging] : [])
+            for taint in [TaintState.clean, screenTaint] {
+                func judge(_ action: Action) -> SafetyEvaluation {
+                    gate.evaluate(step: ActionStep(id: UUID(), action: action, origin: .planner), context: target, taint: taint)
+                }
+                let plain = "Lista:\npão\nluz\nconvite"
+                let typed = judge(.typeText(text: list, into: nil))
+                let written = judge(.setValue(field.id, value: list))
+                for (result, control) in [(typed, judge(.typeText(text: plain, into: nil))),
+                                          (written, judge(.setValue(field.id, value: plain)))] {
+                    #expect(result.verdict == control.verdict && result.reasons == control.reasons, "\(app.name) \(result.reasons)")
+                }
+                #expect(typed.verdict == (chat ? .confirm : .allow), "\(app.name) \(typed.reasons)")
+                #expect(written.verdict == (chat && taint != .clean ? .confirm : .allow), "\(app.name) \(written.reasons)")
+            }
+        }
+    }
+
     @Test func clickingAnOrdinaryLinkDoesNotAsk() throws {
         let link = element("e3", role: .link, rawRole: "AXLink", title: "Lumière (clipe oficial)", app: safari)
         let click = try step("click @e3")
