@@ -172,12 +172,12 @@ public enum KnownApplications {
 
     // MARK: Password managers
 
-    public static let passwordManagerBundleIdentifiers: Set<String> = ["com.apple.passwords"]
+    public static let passwordManagerBundleIdentifiers: Set<String> = ["com.apple.passwords", "me.proton.pass"]
 
     /// Pieces of a bundle identifier that name a password manager, in any vendor's prefix.
     public static let passwordManagerBundleNeedles: [String] = [
         "1password", "onepassword", "bitwarden", "lastpass", "dashlane", "keepass", "keychain",
-        "in.sinew.enpass-desktop", "com.nordsec.nordpass", "me.proton.pass.electron",
+        "in.sinew.enpass-desktop", "com.nordsec.nordpass",
     ]
 
     // Match the program itself, not a folder in its path or the end of another name like OpenPass.
@@ -189,7 +189,8 @@ public enum KnownApplications {
 
     public static func isPasswordManager(_ bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
-        return passwordManagerBundleIdentifiers.contains(id) || passwordManagerBundleNeedles.contains { id.contains($0) }
+        return passwordManagerBundleIdentifiers.contains(id) || id.hasPrefix("me.proton.pass.")
+            || passwordManagerBundleNeedles.contains { id.contains($0) }
             || passwordManagerPrograms.contains(id) || isExecutable(id, in: passwordManagerPrograms)
     }
 

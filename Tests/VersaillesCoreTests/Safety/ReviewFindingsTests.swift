@@ -217,6 +217,12 @@ struct ReviewFindingsTests {
         #expect(KnownApplications.isPasswordManager(nil, name: program))
     }
 
+    @Test func protonPassIsRecognizedAcrossDesktopVariants() {
+        #expect(KnownApplications.isPasswordManager("me.proton.pass"))
+        #expect(KnownApplications.isPasswordManager("me.proton.pass.beta"))
+        #expect(!KnownApplications.isPasswordManager("me.proton.passport"))
+    }
+
     @Test func onlyThePasswordManagerIsRecognizedByItsProgramName() {
         #expect(KnownApplications.isPasswordManager(nil, name: "Proton Pass"))
         #expect(!KnownApplications.isPasswordManager("C:\\Apps\\OpenPass.exe", name: "OpenPass"))
