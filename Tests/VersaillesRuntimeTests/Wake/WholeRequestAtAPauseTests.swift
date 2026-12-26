@@ -498,7 +498,7 @@ struct PausesInARoomTests {
                 #expect(now.calls.count <= 2)
                 if now.calls.count == 2 {
                     #expect(now.calls[1].call.goesOnWith == now.calls[0].call.request && now.calls[1].call.origin == .wakePhrase)
-                    #expect(pause.mayRun(now.calls[0].call.request ?? ""))
+                    #expect(pause.mayRun(now.calls[0].call.request ?? "", isCalled: true))
                 }
             }
         }

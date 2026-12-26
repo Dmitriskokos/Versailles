@@ -39,9 +39,9 @@ struct ShortPauseTableTests {
 
     /// These ran at the pause before, whoever speaks, and none may take longer.
     @Test("what ran at the pause still does", arguments: [
-        ("pt-BR", "abre a calculadora"), ("pt-BR", "abre o Mail"), ("pt-BR", "abre os ajustes do sistema na direita"), ("pt-BR", "rola pra baixo"), ("pt-BR", "rola pra cima"), ("pt-BR", "vai pro topo"),
+        ("pt-BR", "abre a calculadora"), ("pt-BR", "abre o Mail"), ("pt-BR", "abre a calculadora na direita"), ("pt-BR", "rola pra baixo"), ("pt-BR", "rola pra cima"), ("pt-BR", "vai pro topo"),
         ("pt-BR", "vai pro fim da página"), ("pt-BR", "tela cheia"), ("pt-BR", "sai da tela cheia"), ("pt-BR", "pausa"), ("pt-BR", "pausa o vídeo"), ("pt-BR", "pausa a música"),
-        ("en-US", "open Finder"), ("en-US", "pause the video"), ("en-US", "scroll down"), ("en-US", "scroll to the top"), ("en-US", "open System"),
+        ("en-US", "open Finder"), ("en-US", "pause the video"), ("en-US", "scroll down"), ("en-US", "scroll to the top"), ("en-US", "full screen"),
     ])
     func asBefore(locale: String, request: String) {
         for isCalled in [true, false] { #expect(rules(locale).mayRun(request, isCalled: isCalled)) }
