@@ -785,6 +785,7 @@ extension WindowsSettings {
                 "voice.micTest",
                 hearing.micTesting ? text("Parar teste", "Stop Test") : text("Testar microfone", "Test Microphone")
             ))
+            if hearing.micTesting { lines += ownMicrophoneLines }
         } else {
             lines.append(.status(.plain, text("Microfone sem permissão", "Microphone not allowed")))
         }

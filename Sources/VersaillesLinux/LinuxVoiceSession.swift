@@ -26,8 +26,13 @@ final class LinuxVoiceSession: Sendable {
         var lastOpening: Task<Bool, Never>?
         var limit = Duration.seconds(10)
         var test: (any AudioInput & AnyObject)?
+        weak var settings: WindowsSettings?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// Takes the shortcut for the setup's test, and shows what the test in Settings hears.
+    var settings: WindowsSettings? { state.withLock { $0.settings } }
+    func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
     /// The screen is locked: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
@@ -186,7 +191,7 @@ extension WindowsSessionAssembly {
     func makeVoice(over registry: ProviderRegistry) async -> (voice: CalledVoiceIO, stopListener: StopOnlyListener?) {
         let reserve = await registry.speechToTextProvider(), parakeet = parakeetInUse()
         let local = parakeet.map { WindowsParakeetProvider(hear: $0.read, reserve: reserve, prepare: $0.prepare) }
-        let speechToText = local ?? reserve ?? UnavailableSpeechToTextProvider()
+        let speechToText = test.recognizer ?? local ?? reserve ?? UnavailableSpeechToTextProvider()
         let textToSpeech = await registry.textToSpeechProvider() ?? systemVoice()
         let recognizer = HeardSinceTheLock(base: OnlyTheRequestLeaves(asked: speechToText, waiting: hearsHere ? local?.onlyHere : nil),
                                            presence: { [voiceSession] in voiceSession.presence })
@@ -221,7 +226,9 @@ extension WindowsSessionAssembly {
                 hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
         }
         stateLock.withLock {
-            (calledVoice, canListen, self.stopListener) = (voice, !(speechToText is UnavailableSpeechToTextProvider), stopListener)
+            let isHeard = !(speechToText is UnavailableSpeechToTextProvider)
+            (calledVoice, canListen, self.stopListener) = (voice, isHeard, stopListener)
+            voiceState.speechToText = isHeard ? speechToText : nil
         }
         return (voice, stopListener)
     }
@@ -285,6 +292,8 @@ extension WindowsSessionAssembly {
         await ensureSession()
         // Nobody waits for the person to read it.
         guard hearsSpeech else { return _ = Task { await sayThereIsNoVoice() } }
+        // The microphone is one: the setup's test gives it up, before this opens it.
+        await cancelSpokenTestListening(forRequest: true)
         await voiceOfTheSession?.press(held: held, untilTold: untilTold) { await currentSession()?.beginListening(locale: nil) }
     }
 
@@ -407,6 +416,7 @@ extension WindowsSessionAssembly {
 
     private func close(_ test: (any AudioInput)?) async {
         await test?.stop()
+        await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.forget()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
@@ -520,11 +530,11 @@ extension WindowsSessionAssembly {
     func parakeetInUse() -> WindowsParakeet? {
         let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
         return stateLock.withLock {
-            if parakeet?.folder != folder {
+            if voiceState.parakeet?.folder != folder {
                 // Settings then offers to download it again.
-                parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
+                voiceState.parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
             }
-            return parakeet
+            return voiceState.parakeet
         }
     }
 

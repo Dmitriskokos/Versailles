@@ -259,6 +259,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var reading: (any TextToSpeechProvider)?
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
+        var recognizer: (any SpeechToTextProvider)?
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -309,7 +310,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     var silentMode: Bool
     var calledVoice: CalledVoiceIO?
     var canListen = false
-    var parakeet: WindowsParakeet?
+    /// Behind `stateLock`.
+    var voiceState = VoiceState()
     var stopListener: StopOnlyListener?
     /// Listens for the name between requests. Nil with nothing on the screen to show it.
     private(set) var names: NameListening?
@@ -421,6 +423,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         listeningTask?.cancel()
         await names?.stop()
         listeningVolume.giveBackBeforeQuitting()
+        await cancelSpokenTestListening(forRequest: true)
         if let current {
             await current.stop()
         }
@@ -500,13 +503,17 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         return SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver)
     }
 
+    func makeFastPath(over applications: any FastPathApplicationResolving) -> FastPathEngine {
+        var configuration = FastPathConfig.default
+        configuration.systemFolders = WindowsApplicationController.systemFolders
+        return FastPathEngine(config: configuration, appResolver: applications)
+    }
+
     private func makeRouter(models: Models) async -> any TurnRouter {
-        var fastPathConfig = FastPathConfig.default
-        fastPathConfig.systemFolders = WindowsApplicationController.systemFolders
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it.
         BrowserHistorySites.shared.setupFinished()
         let resolver = resolver
-        let fastPath = FastPathEngine(config: fastPathConfig, appResolver: resolver)
+        let fastPath = makeFastPath(over: resolver)
         stateLock.withLock { self.fastPath = fastPath }
 
         let decision = models.decision, generators = models.generators

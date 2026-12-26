@@ -148,6 +148,9 @@ extension WindowsSettings {
 
     func text(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
 
+    /// Windows shows only how loud its microphone hears.
+    var ownMicrophoneLines: [SettingsLine] { [] }
+
     /// What only this system has, at the end of a page: here, nothing.
     func ownLines(of section: SettingsSection) -> [SettingsLine] { [] }
 
