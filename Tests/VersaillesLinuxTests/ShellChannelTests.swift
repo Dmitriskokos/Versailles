@@ -223,6 +223,7 @@ struct ShellChannelTests {
         let press = extensionOfGnome.tell("gesture", #"{"phase":"pressed"}"#, lasts: .seconds(60))
         guard case let .shortcut(.pressed, at) = await next.next() else { Issue.record("The press did not arrive"); return }
         #expect(at <= DispatchTime.now().uptimeNanoseconds)
+        #expect(await next.next() == .hotkeyPressed)
         extensionOfGnome.tell("gesture", #"{"phase":"repeated"}"#, about: press)
         extensionOfGnome.tell("gesture", #"{"phase":"released"}"#, about: press)
         guard case .shortcut(.released, _) = await next.next() else { Issue.record("The release did not arrive"); return }

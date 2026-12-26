@@ -94,7 +94,10 @@ public final class LinuxUIHost: @unchecked Sendable {
         // Written before the question was there to be read, it is no answer to it.
         case .action(.invocationTextSubmitted) where message.at < lock.withLock({ asked }): break
         case let .action(action): act(action)
-        case let .gesture(gesture): if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
+        case let .gesture(gesture):
+            if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
+            // Until `LinuxHoldToTalk` follows the keys, the press alone opens the bar.
+            if gesture == .pressed { act(.hotkeyPressed) }
         case let .presence(absence):
             // The extension took everything away meanwhile.
             if absence == nil { attach() }

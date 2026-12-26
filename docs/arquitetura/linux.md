@@ -106,14 +106,14 @@ Cada mensagem é um objeto JSON:
 
 | `kind` | `details` | Vale por | Quem manda hoje |
 |---|---|---|---|
-| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | ninguém ainda |
+| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | atalho. Com a barra aberta, o aperto a fecha e nada é contado |
 | `presence` | `here`; se falso, `why`: `locked` ou `off` (extensão desligada) | sempre | extensão |
-| `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed` | 1 s | ninguém ainda |
-| `focus` | `id` da janela que tem o teclado ou nulo; `takesText` | 1 s | ninguém ainda |
+| `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed`. `opened` vem no primeiro quadro desenhado, e `changed` no máximo a cada 50 ms | 1 s | extensão, depois de `Watch` |
+| `focus` | `id` da janela que tem o teclado ou nulo; `takesText`: um campo dela aceita texto | 1 s | extensão, depois de `Watch` |
 | `takenBack` | nada; `about` diz qual mensagem deixou de valer | sempre | ninguém ainda |
 | `key`, `click`, `escape` | `x`, `y` | sempre | extensão, depois de `Watch` |
 | `approved`, `denied` | `id` da pergunta | `approved`, o que resta do prazo dela | pílula |
-| `shortcut`, `voice`, `text` (`text`) | | 2 s, 2 s e 30 s | atalho, barra e menu |
+| `shortcut`, `voice`, `text` (`text`) | | 2 s, 2 s e 30 s | menu e barra |
 | `stop`, `quit`, `settings`, `welcome`, `opened`, `quiet`, `cancelled` | nada | sempre | pílula, barra e menu |
 
 `ShellMessage.swift` lê as mensagens e `ShellInbox` aplica as regras de validade e de ordem: uma soltura só chega se o aperto dela chegou. O que acontece antes de o app fazer o primeiro pedido espera por ele, e chega com a hora em que aconteceu. Quem depende das mensagens não precisa do GNOME para testar: `FakeShell`, em `Tests/VersaillesLinuxTests`, é a outra ponta de um canal de verdade, responde o que o teste disser e manda qualquer mensagem da tabela, inclusive as que a extensão ainda não manda.

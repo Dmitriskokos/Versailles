@@ -3,13 +3,13 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {Shortcut} from './shortcut.js';
 
 // As in `WindowsOverlay.stateCode`.
 const IDLE = 0, LISTENING = 1, THINKING = 2, ACTING = 3, ASKING = 4, SPEAKING = 5, INTERRUPTED = 6, FAILED = 7;
@@ -29,18 +29,27 @@ const {KEY_PRESS, KEY_RELEASE, BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_
 
 export class Interface {
     /**
-     * @param {(kind: string, details?: object, lasts?: number) => void} tell what the person did, and for how many ms it holds
+     * @param {(kind: string, details?: object, life?: {lasts?: number, about?: number}) => number} tell what the person did, for how many
+     *     ms it holds and what it goes on from
      * @param {(event: Clutter.Event) => boolean} isOwnInput whether the program itself did it
+     * @param {() => void} keysMoved the ones of the shortcut went down or up
      * @param {string} folder of the extension
      */
-    constructor(tell, isOwnInput, folder, {portuguese, icon}) {
+    constructor(tell, isOwnInput, keysMoved, folder, {portuguese, icon}) {
         this._tell = tell;
         this._isOwnInput = isOwnInput;
         this._folder = folder;
         this._pt = portuguese;
         this._state = IDLE;
         this._timers = new Map();
-        this._shortcuts = new Map();
+        this._shortcut = new Shortcut((phase, about) => {
+            // The microphone hears from the press on, and what is not a press is about one.
+            const id = phase === 'pressed' && this._bar.visible ? null : phase === 'pressed' || about ? this._tell('gesture', {phase}, {about}) : null;
+            // As on the Mac, the shortcut also closes what it opened.
+            if (phase === 'pressed' && !id) this._cancelBar();
+            if (phase !== 'repeated') keysMoved();
+            return id;
+        }, isOwnInput);
 
         this._layer = new St.Widget({name: 'versailles', layout_manager: new Clutter.FixedLayout()});
         Main.layoutManager.addTopChrome(this._layer);
@@ -56,12 +65,6 @@ export class Interface {
         this._style.connectObject('changed::color-scheme', () => this._paint(), this);
         this.setTheme('system');
         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
-        global.display.connectObject('accelerator-activated', (_d, action) => {
-            if (!this._shortcuts.has(action)) return;
-            // As on the Mac, the shortcut also closes what it opened.
-            if (this._bar.visible) this._cancelBar();
-            else this._tell('shortcut');
-        }, this);
         if (icon) this._buildIcon();
     }
 
@@ -69,10 +72,9 @@ export class Interface {
         this.closeBar();
         for (const timer of this._timers.values()) GLib.source_remove(timer);
         this._timers.clear();
-        this._releaseShortcuts();
+        this._shortcut.destroy();
         this._style.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
-        global.display.disconnectObject(this);
         this._icon?.destroy();
         this._layer.destroy();
     }
@@ -333,7 +335,7 @@ export class Interface {
         const id = this._question, left = this._deadline * 1000 - GLib.get_monotonic_time() / 1000;
         this._endQuestion();
         // A yes is worth nothing after the time the question gave for it. A no always is.
-        if (id) this._tell(answer, {id}, answer === 'approved' ? left : undefined);
+        if (id) this._tell(answer, {id}, answer === 'approved' ? {lasts: left} : {});
     }
 
     _endQuestion() {
@@ -462,6 +464,7 @@ export class Interface {
         this._grab = Main.pushModal(this._bar, {actionMode: Shell.ActionMode.POPUP});
         this._entry.grab_key_focus();
         this._bar.connectObject('captured-event', (_b, event) => {
+            if ([KEY_PRESS, KEY_RELEASE].includes(event.type()) && this._shortcut.isLeftOver(event)) return Clutter.EVENT_STOP;
             if (event.type() === KEY_PRESS && isVirtual(event)) this._isWrittenByProgram = true;
             const outside = event.type() === Clutter.EventType.BUTTON_PRESS && !this.holds(...event.get_coords());
             const escape = event.type() === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape;
@@ -521,23 +524,16 @@ export class Interface {
 
     /** False when another program has them: the ones before stay. */
     setShortcut({accelerator, name}) {
-        const action = global.display.grab_accelerator(accelerator, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
-        if (action === Meta.KeyBindingAction.NONE) return [...this._shortcuts.values()].includes(accelerator);
-        this._releaseShortcuts();
-        this._shortcuts.set(action, accelerator);
-        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP);
+        if (!this._shortcut.set(accelerator)) return false;
         this._shortcutName = name;
         this._talk?.label.set_text(this._talkWords());
         return true;
     }
 
-    _releaseShortcuts() {
-        for (const action of this._shortcuts.keys()) {
-            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
-            global.display.ungrab_accelerator(action);
-        }
-        this._shortcuts.clear();
-    }
+    get isShortcutDown() { return this._shortcut.isDown; }
+
+    /** A key or a button was pressed: with the ones of the shortcut down, it makes them something else. */
+    joinShortcut(event) { this._shortcut.joined(event); }
 
     _talkWords() { return this._say('Falar agora', 'Speak now') + (this._shortcutName ? `  (${this._shortcutName})` : ''); }
 

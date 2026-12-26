@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
 import {Interface, isVirtual} from './ui.js';
+import {WindowNews, box, describe} from './windows.js';
 
 // All that is on the bus for everyone: to ask for the Versailles program, or for its Settings when it is open. Whoever asks gets
 // nothing back, and what the two say to each other never passes there (`channel.js`).
@@ -22,8 +23,9 @@ export const PROGRAMS = '/usr/lib/versailles/';
 const BACK_SOON_MS = 2000;
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
+// Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper of both sides, and AltGr.
+const MODIFIERS = new Set([Clutter.KEY_ISO_Level3_Shift, ...Array.from({length: 14}, (_, i) => Clutter.KEY_Shift_L + i)]);
 
-const box = r => [r.x, r.y, r.width, r.height];
 const later = ms => new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     done();
     return GLib.SOURCE_REMOVE;
@@ -145,14 +147,20 @@ export default class Versailles extends Extension {
         this._ui = this._shower = null;
         if (program) {
             this._shower = program;
-            this._ui = new Interface((kind, details, lasts) => program.tell(kind, details, {lasts}), event => this._isOwnInput(event), this.path, options);
+            this._ui = new Interface((kind, details, life) => program.tell(kind, details, life), event => this._isOwnInput(event), () => this._updateWatch(), this.path, options);
         }
     }
 
     /** The mouse and the keyboard are listened to only while a program asks for it, which is while a request runs: an idle
      *  assistant costs nothing. */
     _updateWatch() {
-        const on = this._watchers.size > 0;
+        const isWatched = this._watchers.size > 0;
+        if (isWatched !== !!this._news) {
+            this._news?.destroy();
+            this._news = isWatched ? new WindowNews((kind, details) => { for (const program of this._watchers) program.tell(kind, details); }) : null;
+        }
+        // The keys that joined the ones of the shortcut are heard here too.
+        const on = isWatched || !!this._ui?.isShortcutDown;
         if (on === !!this._captured) return;
         if (this._captured) global.stage.disconnect(this._captured);
         if (this._active) global.backend.get_core_idle_monitor().remove_watch(this._active);
@@ -183,6 +191,9 @@ export default class Versailles extends Extension {
         let kind = kinds[event.type()];
         if (!kind) return;
         if (this._isOwnInput(event)) return;
+        this._ui?.joinShortcut(event);
+        // Ctrl alone says nothing yet.
+        if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
         const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
         // What is done on the pill or in the bar is said by them.
@@ -255,19 +266,9 @@ const NOW = () => Math.floor(GLib.get_monotonic_time() / 1000) >>> 0;
 const METHODS = {
     /** Every window, the one in front first, with the screens and the mouse, all at the same instant. */
     Windows() {
-        const tracker = Shell.WindowTracker.get_default();
         const primary = Main.layoutManager.primaryIndex;
         return {
-            windows: global.get_window_actors().reverse().map(actor => {
-                const w = actor.meta_window;
-                return {
-                    id: w.get_id(), pid: w.get_pid(), title: w.get_title() ?? '', kind: w.get_window_type(),
-                    app: tracker.get_window_app(w)?.get_id() ?? null, wmClass: w.get_wm_class() ?? null,
-                    frame: box(w.get_frame_rect()), surface: box(w.get_buffer_rect()), focused: w.has_focus(), x11: w.get_client_type() === Meta.WindowClientType.X11,
-                    shown: actor.visible && !w.minimized && w.showing_on_its_workspace()
-                        && w.located_on_workspace(global.workspace_manager.get_active_workspace()),
-                };
-            }),
+            windows: global.get_window_actors().reverse().map(describe),
             screens: Main.layoutManager.monitors.map((m, i) => ({
                 frame: box(m), primary: i === primary, scale: global.display.get_monitor_scale(i),
             })),
