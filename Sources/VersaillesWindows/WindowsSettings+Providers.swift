@@ -1113,7 +1113,7 @@ extension WindowsSettings {
             lines += decisionMissingLines
         }
 
-        if provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile {
+        if provider.localOnly || provider.localOnlyUnreadable || provider.onboardingCompleted || !provider.hasSavedFile {
             lines += localOnlyLines
         }
 
