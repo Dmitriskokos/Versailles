@@ -466,7 +466,8 @@ public enum RiskClassifier {
         if combo.isSystemKey { return (.low, []) }
         // Individual keypresses can compose a shell command just like typeText fragments.
         // Evaluate the reconstructed final line before falling back to key-specific rules.
-        if context.target.isShellSurface {
+        // What only moves the window writes nothing in it, and leaves the line that was being written as it was.
+        if context.target.isShellSurface, !CommonCommand.onlyMovesTheWindow(combo, on: context.target.system) {
             return classifyShellInput(step: step, context: context, policy: policy)
         }
         if ComputerPower.ended(by: step.action, context.target) != nil { return (.medium, [.possibleDataLoss]) }
@@ -650,6 +651,9 @@ public enum RiskClassifier {
         if SafetyTextAnalysis.isSecureTextField(context.target) {
             return (.low, [])
         }
+
+        // "Apagar" and "Limpar tudo" are keys of a sum there, and delete nothing.
+        if context.target.isAtACalculator, CalculatorKeys.isOneThatClears(context.target.element) { return (.low, []) }
 
         // A click in a text puts the cursor there. What the text says ("copiar a lista", "fechar a conta") is what the
         // person wrote, not the name of a button (a note asked "Clicar em Notas?", 21/12/2026).

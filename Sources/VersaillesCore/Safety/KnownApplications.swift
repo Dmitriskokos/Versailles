@@ -148,6 +148,15 @@ public enum KnownApplications {
             && systemStorePackagePrefixes.contains(where: { segment.hasPrefix($0) })
     }
 
+    /// Whether `identifier` is of the calculator that comes with the system, by where it lives and never by its name: another one, or one on
+    /// a page, may do anything with a key.
+    static func isSystemCalculator(_ identifier: String?) -> Bool {
+        guard let id = identifier?.lowercased() else { return false }
+        if id == "com.apple.calculator" { return true }
+        if isSystemStoreProgram(id) { return id.contains(#"\windowsapps\microsoft.windowscalculator_"#) }
+        return comesWithWindows(id) && ["calc", "win32calc"].contains(executableName(id, on: .windows) ?? "")
+    }
+
     /// Whether `identifier` is of one of the system's own applications: Apple's there, a program of the Windows
     /// folder here. By where the program lives, never by its name: a copy of `calc.exe` in Downloads is not one,
     /// and neither is a Store app in WindowsApps. (On Windows the gate also asks who signed it before trusting

@@ -12,6 +12,7 @@ extension WindowsSessionAssembly {
             readAgain: { [accessibility] in await StepReread.of($0, on: $1, with: accessibility) })
         dependencies.frontWaiter = WindowsFrontApplicationWaiter()
         dependencies.openApplications = WindowsOpenApplications()
+        dependencies.applications = applications
         dependencies.newItemMenuProbe = WindowsNewItemMenuProbe()
         // To know that a copy worked before it is pasted.
         dependencies.clipboardChanges = { Int(GetClipboardSequenceNumber()) }

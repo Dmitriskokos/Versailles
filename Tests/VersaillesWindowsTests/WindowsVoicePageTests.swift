@@ -6,12 +6,16 @@ import VersaillesPlatform
 import VersaillesProviders
 import VersaillesRuntime
 import VersaillesTestSupport
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 /// Removing a voice: what it takes away are hundreds of MB.
 @Suite struct WindowsVoiceRemovalTests {
     private static let asks: [SettingsLine] = [
-        .row(""), .status(.plain, "Remover o modelo Parakeet v3 deste computador? Para usar de novo, será preciso baixar 692 MB."),
+        .row(""), .status(.plain, "Remover o modelo Parakeet v3 deste computador? Para usar de novo, será preciso baixar \(Here.megabytes(.parakeet)) MB."),
         .button("voice.remove:parakeet-v3", "Remover modelo"), .button("voice.keep", "Cancelar"),
     ]
 
@@ -42,7 +46,7 @@ import VersaillesTestSupport
         await bench.voice.markDamaged("parakeet-v3")
         await bench.settings.show()
         #expect(await bench.settings.modelLines(bench.voice.phase, damaged: bench.voice.damaged).prefix(5) == [
-            .row("Parakeet v3", "Rápido. 692 MB. O áudio não sai deste computador."),
+            .row("Parakeet v3", "Rápido. \(Here.megabytes(.parakeet)) MB. O áudio não sai deste computador."),
             .button("voice.ask:parakeet-v3", "Remover"), .button("voice.get:parakeet-v3", "Baixar de novo"),
             .row(""), .status(.bad, "Não deu para carregar esta voz. Os arquivos podem estar estragados."),
         ])
@@ -170,7 +174,7 @@ import VersaillesTestSupport
         let before = await bench.settings.voicePage
         last.keep(VoiceTrouble("Um motivo", isTheMicrophone: true))
         await bench.settings.show()
-        let says: [SettingsLine] = [.group("Da última vez, a voz não funcionou"), .row(""), .status(.bad, "Um motivo"), .button("permission.microphone", "Abrir no Windows")]
+        let says: [SettingsLine] = [.group("Da última vez, a voz não funcionou"), .row(""), .status(.bad, "Um motivo"), .button("permission.microphone", Here.openInTheSystem)]
         #expect(await bench.settings.voicePage == [before[0]] + says + before.dropFirst())
         await bench.settings.show()
         last.keep(VoiceTrouble("Outro motivo"))
@@ -192,6 +196,7 @@ import VersaillesTestSupport
     }
 }
 
+#if os(Windows)
 /// Among the tests of the windows: the real Settings needs the window host, and two of them at once take the whole program down.
 extension WindowsPillTests {
     /// The real parts, on a computer without a microphone, where nothing is opened.
@@ -211,3 +216,4 @@ extension WindowsPillTests {
         await assembly.stop()
     }
 }
+#endif

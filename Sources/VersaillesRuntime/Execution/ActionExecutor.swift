@@ -66,6 +66,8 @@ public struct ActionExecutionResult: Hashable, Sendable {
     public var typedFrom: Int?
     /// A text was typed over, and the new one could not go on to its end: neither of them is whole.
     public var stoppedHalfway = false
+    /// The screen went out of reach, so the step did not go on: the request ends with that reason.
+    public var outOfReach: ScreenOutOfReach? = nil
 
     /// Refused before anything reached the screen: it is as it was, and nothing on it is waited for.
     public var wasRefusedUntouched: Bool {
@@ -441,7 +443,7 @@ public struct ActionExecutor: Sendable {
     ///   - pointerClock: times the short wait a real click gives the visible cursor (`pointerArrivalCap`).
     ///   - typingPacing: how text is typed: blocks with no wait by default, see `TypingPacing`.
     ///   - menuCommand: presses the menu item that stands for the keys of a window's place (`WindowHalf`). Without one the
-    ///     keys are sent.
+    ///     keys are sent, except to a terminal.
     ///   - style: the person's "Como escrever" and "Onde agir" choices; read once at the start of every step.
     ///   - logSink: where a drag given up halfway is noted ("drag cancelled"). Without one nothing is logged.
     ///   - system: the one whose names `open` understands.
@@ -660,6 +662,8 @@ public struct ActionExecutor: Sendable {
         let tracker = StepMetadataTracker()
         let pointer = StepPointer()
         let executionTask = Task<Void, Error> {
+            // A press by accessibility goes through no key or mouse, so the hands are asked before any step.
+            if let reason = self.input.outOfReach { throw reason }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 do {
@@ -727,6 +731,7 @@ public struct ActionExecutor: Sendable {
         }
 
         var outcome: ActionOutcome
+        var refused: ScreenOutOfReach?
         do {
             try await withTaskCancellationHandler {
                 await interruptSession.state.beginStep(id: stepID) {
@@ -743,6 +748,7 @@ public struct ActionExecutor: Sendable {
         } catch VersaillesError.cancelled {
             outcome = .cancelled
         } catch {
+            refused = error as? ScreenOutOfReach
             outcome = Task.isCancelled ? .cancelled : .failed(reason: Self.describe(error))
         }
 
@@ -768,7 +774,7 @@ public struct ActionExecutor: Sendable {
         }
 
         let metadata = await tracker.snapshot()
-        return await finish(
+        var result = await finish(
             step: step,
             outcome: outcome,
             start: start,
@@ -776,6 +782,8 @@ public struct ActionExecutor: Sendable {
             interruptSource: interruptSource,
             metadata: metadata
         )
+        result.outOfReach = refused
+        return result
     }
 
     private func finish(
@@ -1155,6 +1163,10 @@ public struct ActionExecutor: Sendable {
                 guard await half.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(half) }
                 await tracker.markEffectApplied()
                 return
+            }
+            // A terminal would take the arrow for itself, and nobody was asked about writing there.
+            if let half = WindowHalf(combo), SurfaceClassifier.isShellSurface(app: app, on: system) {
+                throw TargetResolutionError.noWindowCommand(half)
             }
             await focusPageBeforePageEnd(combo, in: app)
             let key = await asThisMacTakesIt(combo, in: app)

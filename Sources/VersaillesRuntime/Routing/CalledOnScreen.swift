@@ -1,6 +1,7 @@
 import VersaillesCore
 
-/// The orders of whoever called that the screen in front settles: "copia isso", "cola aqui", "click the Send button".
+/// The orders of whoever called that the screen in front settles: "copia isso", "cola aqui", "click the Send button", "abre a nota
+/// Compras".
 ///
 /// No model is asked, and the gate still judges each as what a model chose: what it asked before a cut, a paste or a click on "Delete" while a model did
 /// them, it asks now.
@@ -15,7 +16,9 @@ enum CalledOnScreen {
     static func step(for transcript: Transcript, on screen: AccessibilitySnapshot, system: HostSystem = .current) -> (action: Action, rationale: String?)? {
         let grammar = FastPathEngine(system: system)
         if let keys = grammar.clipboardOrder(transcript, on: screen) { return (keys, EndCheck.copies(keys) ? takingRationale : pastingRationale) }
-        guard let name = grammar.buttonAsked(transcript) else { return nil }
+        guard let name = grammar.buttonAsked(transcript) else {
+            return grammar.isCalledOrder(transcript) ? ItemOpening.action(for: transcript.text, on: screen).map { ($0, nil) } : nil
+        }
         // One that is greyed is still the one meant, and a link of the same name is another thing.
         let named = screen.elements.filter { element in
             element.role == .button && [element.title, element.label].contains { $0.map(TextNormalizer.normalize) == name }

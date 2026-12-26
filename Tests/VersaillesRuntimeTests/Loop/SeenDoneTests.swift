@@ -45,6 +45,16 @@ struct SeenDoneTests {
         #expect(run.errors.isEmpty)
     }
 
+    @Test("Key by key, with the signs as the model writes them", arguments: [
+        ("abre o app Calculadora e faz 12 vezes 8", "press 1\npress 2\npress *\npress 8\npress equal", "96"),
+        ("open the app Calculator and do 12 times 8", "press 1\npress 2\npress times\npress 8\npress =", "96"),
+        ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"\npress enter", "96"),
+        ("abre o app Calculadora e faz 3 vezes 3 vezes 3", "press 3\npress ×\npress 3\npress ×\npress 3\npress =", "27"),
+    ])
+    func summedKeyByKey(_ request: String, _ answer: String, _ display: String) async {
+        await summed(request, answer, display)
+    }
+
     @Test("What was named was pressed, or the page scrolled to its end", arguments: [
         ("abre o example.com e clica em Continuar", "click @e3"), ("open example.com and click Continuar", "click @e3"),
         ("abre o example.com e rola até o fim", "scroll @e1 bottom"),
@@ -247,6 +257,13 @@ struct MacInFront {
     /// What the person says next, to the question the first answer asks.
     var reply: String?
 
+    /// While each step runs, before anything of it is seen.
+    var during: @Sendable (Action, SessionCoordinator) async -> Void = { _, _ in }
+    /// Instead of `answers`.
+    var writer: (any GeneratorProvider)?
+    /// What the model was asked, in order.
+    let asked = Box<[GenerationRequest]>([])
+
     /// The applications on this Mac, for whoever reads a name and for the gate.
     static var catalog: InstalledAppsCatalog {
         let names = ["TextEdit": "TextEdit", "calculator": "Calculator", "Notes": "Notes"]
@@ -256,7 +273,7 @@ struct MacInFront {
         })
     }
 
-    static func engine(_ writer: ScriptedAnswers, namesAhead: Bool = false) -> TurnRouterEngine {
+    static func engine(_ writer: any GeneratorProvider, namesAhead: Bool = false) -> TurnRouterEngine {
         var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: writer,
                                       planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(namesAhead: namesAhead)), plannerSpeculationEnabled: false)
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60), firstTextBeforeNewTry: .seconds(60))
@@ -294,7 +311,8 @@ struct MacInFront {
         let isClosed = done.contains { action in
             switch action {
             case let .typeText(text, _): text.hasSuffix("=")
-            case .press, .click: true
+            case let .press(combo): ["return", "enter", "equal"].contains(combo.key) && combo.modifiers.isEmpty
+            case .click: true
             default: false
             }
         }
@@ -323,7 +341,8 @@ struct MacInFront {
     // MARK: The turn
 
     func run(_ request: String) async -> Run {
-        let front = Box(Self.mail), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails
+        let front = Box(Self.mail), done = Box([Action]()), show = show, readsBack = readsBack, copies = copies, fails = fails, during = during
+        let session = Box<SessionCoordinator?>(nil)
         let look: @Sendable (Int) -> ObservationUpdate = { index in
             let screen = show(front.value, done.value)
             return ObservationUpdate(snapshot: screen, elementsInvalidated: true, generation: UInt64(index + 2),
@@ -331,6 +350,7 @@ struct MacInFront {
         }
         let observer = FakeObserver(snapshot: look(0).snapshot, reobserveHandler: { _, index in look(index) })
         let executor = FakeStepExecutor(customHandler: { step in
+            if let session = session.value { await during(step.action, session) }
             if fails(step.action) { return ActionExecutionResult(step: step, outcome: .failed(reason: "gone"), duration: .zero) }
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
             switch step.action {
@@ -348,16 +368,18 @@ struct MacInFront {
             }
             return result
         })
-        let writer = ScriptedAnswers(answers), overlay = LoopFakeOverlay(), log = RetestLogLines(), time = ManualTimeSource()
+        let scripted = ScriptedAnswers(answers, asked: asked), overlay = LoopFakeOverlay(), log = RetestLogLines(), time = ManualTimeSource()
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let changes: (@Sendable () -> Int)? = copies.map { count in { @Sendable in count } }
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 // As the app of each system hands it to the loop, and not the engine by itself.
-                router: InvokedRouter(engine: Self.engine(writer, namesAhead: namesAhead), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
+                router: InvokedRouter(engine: Self.engine(writer ?? scripted, namesAhead: namesAhead), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append, clipboardChanges: changes),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
             applicationResolver: Self.catalog, system: .mac, timeSource: time.source)
+        session.value = coordinator
+        defer { session.value = nil }
         // A copy that did not come is waited for: what sleeps is woken, and never the turn's own limit.
         let clock = Task { while !Task.isCancelled { if !time.advanceToNextWake(within: .seconds(1)) { await Task.yield() } } }
         var transcript = LoopTestFixtures.asked(request)
@@ -369,7 +391,7 @@ struct MacInFront {
         let steps = await executor.executedSteps.map(\.action)
         return Run(
             verbs: steps.map { LoopDiagnostics.verb(of: $0) }, typed: steps.compactMap { if case let .typeText(text, _) = $0 { text } else { nil } },
-            calls: writer.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines)
+            calls: scripted.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines)
     }
 }
 
@@ -383,12 +405,14 @@ final class ScriptedAnswers: GeneratorProvider, @unchecked Sendable {
     private let answers: [String]
     private let count = Box(0)
 
-    init(_ answers: [String]) { self.answers = answers }
+    private let asked: Box<[GenerationRequest]>
+    init(_ answers: [String], asked: Box<[GenerationRequest]> = Box([])) { (self.answers, self.asked) = (answers, asked) }
     var calls: Int { count.value }
 
     func generate(_ request: GenerationRequest) -> AsyncThrowingStream<GenerationEvent, Error> {
         let index = count.value
         count.value += 1
+        asked.value.append(request)
         let answer = answers.isEmpty ? "done" : answers[min(index, answers.count - 1)]
         return AsyncThrowingStream { continuation in
             continuation.yield(.textDelta(answer + "\n"))
