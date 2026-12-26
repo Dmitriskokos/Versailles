@@ -33,6 +33,19 @@ struct LinuxPointerGuideTests {
         #expect(asked == [#"{"does":"travel","x":10,"y":20}"#, #"{"does":"click"}"#, #"{"does":"leave"}"#, #"{"height":4,"style":2,"width":3,"x":1,"y":2}"#])
     }
 
+    @Test("The click pulse can finish in the background")
+    func pulse() async throws {
+        let extensionOfGnome = FakeShell { $0 == "Arrow" ? "40" : "null" }
+        let host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: extensionOfGnome.way))
+        let guide = WindowsPointerGuide(host: host)
+        await guide.travel(to: Point(x: 10, y: 20))
+        await guide.click()
+        let elapsed = await ContinuousClock().measure { await guide.waitForClickPulse() }
+        #expect(elapsed >= .milliseconds(180))
+        await guide.finish()
+        host.stop()
+    }
+
     @Test("It is seen beside what is written, and no longer once the work was stopped")
     func stopped() async {
         let asked = await guided(time: "0") { guide in
