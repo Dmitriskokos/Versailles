@@ -58,10 +58,11 @@ import VersaillesProviders
         #expect(try await pressed(written, isWindows: true, on: screen) == read.map { Action(line: $0, on: .windows) })
     }
 
-    /// The keyboard of a PC there too. The names of what only Windows has are no step, but these three keys are on it.
+    /// The keyboard of a PC there too. The names of what only Windows has are no step, but these three keys are on it, and the places of a
+    /// window a Mac names too are steps.
     @Test(arguments: WindowsCommand.allCases)
     func onLinuxOnlyTheKeysThatAreThere(_ command: WindowsCommand) async throws {
-        let isThere = [.printScreen, .showDesktop, .startMenu].contains(command)
+        let isThere = [.printScreen, .showDesktop, .startMenu].contains(command) || command.isOnAMac
         #expect(try await pressed("press \(command.rawValue)", isWindows: false, isLinux: true) == (isThere ? [.press(KeyCombo(command))] : []))
     }
 
