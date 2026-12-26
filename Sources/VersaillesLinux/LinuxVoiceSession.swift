@@ -508,7 +508,13 @@ extension WindowsSessionAssembly {
                 return false
             }, close: { await coordinator.endListening() },
             hearsHere: { [weak self] in self?.hearsHere == true },
-            tellHow: { [weak self] in await self?.tellHowToSpeakAgain(coordinator) }, over: { await requests.conversationEnded() }),
+            tellHow: { [weak self] in await self?.tellHowToSpeakAgain(coordinator) }, over: { await requests.conversationEnded() }, rest: {
+                // Told late, it may find the next press: neither its microphone nor its conversation is over.
+                guard await coordinator.state != .listening else { return }
+                let listening = voice.listening
+                voice.endConversation()
+                if let listening { await voice.stopListening(listening) }
+            }),
             window: { WakeSettings.load().listeningDuration },
             volume: { [listeningVolume] in
                 // The person still talks.

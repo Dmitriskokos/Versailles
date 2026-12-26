@@ -386,6 +386,22 @@ actor CountingHands: StepExecutor {
         await app.end()
     }
 
+    /// What the session tells may come after the next press.
+    @Test func aRestToldLateLeavesTheMicrophoneOfTheNextPress() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        app.keys(.pressed, at: 0)
+        try await app.listens()
+        await app.assembly.eventBus.publish(.stateChanged(.idle))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(app.microphone.isOpen)
+        app.say([Int16](repeating: 12_000, count: 200))
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
     @Test func anotherKeyCancelsIt() async throws {
         let app = try await App(hears: "abra a calculadora")
         app.keys(.pressed, at: 0)
