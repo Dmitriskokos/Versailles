@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+import VersaillesCore
+import VersaillesPlatform
+import VersaillesProviders
+import VersaillesRuntime
+import VersaillesTestSupport
+@testable import VersaillesLinux
+
+private let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+private let voice = AudioChunk(format: format, data: Data(repeating: 0x20, count: 3_200), hostTimeNanos: 0)
+
+/// The recognizer of Settings as it is, with nobody at the other end.
+private struct Internet {
+    let transport = MockHTTPTransport()
+    let recognizer: OpenAISpeechToTextProvider
+    /// How many recordings were sent.
+    var sent: Int { transport.recordedRequests().count }
+
+    init() throws {
+        let address = try #require(URL(string: "https://voz.example.com"))
+        transport.addResponse(HTTPResponse(statusCode: 200, body: Data(#"{"text":"de longe"}"#.utf8)), for: address.appendingPathComponent("v1/audio/transcriptions"))
+        recognizer = OpenAISpeechToTextProvider(configuration: OpenAISpeechConfiguration(baseURL: address), transport: transport)
+    }
+}
+
+/// Who hears on this computer.
+enum HeardHere: CaseIterable, Sendable {
+    case works, fails, missing
+
+    fileprivate func provider(_ internet: Internet) -> OnlyTheRequestLeaves {
+        let local: WindowsParakeetProvider? = switch self {
+        case .works: WindowsParakeetProvider(hear: { _ in ParakeetReading(text: "daqui") }, reserve: internet.recognizer)
+        case .fails: WindowsParakeetProvider(hear: { _ in throw VersaillesError.providerUnavailable("broken") }, reserve: internet.recognizer)
+        case .missing: nil
+        }
+        return OnlyTheRequestLeaves(asked: local ?? internet.recognizer, waiting: local?.onlyHere)
+    }
+}
+
+@Suite("Only a request leaves this computer to be understood")
+struct OnlyTheRequestLeavesTests {
+    private func say(to session: any SpeechToTextSession) async throws {
+        try await session.append(voice)
+        try await session.finishInput()
+    }
+
+    @Test("a microphone nobody asked for sends nothing, also when the recognizer here fails", arguments: HeardHere.allCases)
+    func waitingSendsNothing(here: HeardHere) async throws {
+        let internet = try Internet(), provider = here.provider(internet)
+        if here == .missing {
+            await #expect(throws: VersaillesError.self) { try await provider.makeSession(locale: "pt-BR", format: format) }
+        } else {
+            let session = try await provider.makeSession(locale: "pt-BR", format: format)
+            if here == .works { try await say(to: session) } else { await #expect(throws: (any Error).self) { try await say(to: session) } }
+            await session.cancel()
+        }
+        #expect(internet.sent == 0)
+    }
+
+    @Test("the request may use the reserve, and what the same microphone hears after it may not", arguments: HeardHere.allCases)
+    func afterTheRequestNothingIsSent(here: HeardHere) async throws {
+        let internet = try Internet(), provider = here.provider(internet), sends = here == .works ? 0 : 1
+        let session = try await OnlyTheRequestLeaves.$isAsked.withValue(true) { try await provider.makeSession(locale: "pt-BR", format: format) }
+        var words = session.transcripts.makeAsyncIterator()
+        try await say(to: session)
+        #expect(try await words.next()?.text == (here == .works ? "daqui" : "de longe"))
+        #expect(internet.sent == sends)
+        if here == .works {
+            try await say(to: session)
+            #expect(try await words.next()?.text == "daqui")
+        } else {
+            await #expect(throws: (any Error).self) { try await say(to: session) }
+        }
+        #expect(internet.sent == sends, "talk after it stays here")
+        await session.cancel()
+    }
+
+    /// Each sentence of the recording: 0.7 s of a voice between silences.
+    private static func room(sentences: Int) -> FakeAudioInput {
+        FakeAudioInput(chunks: (0..<27 * sentences).map { tenth in
+            AudioChunk(format: format, data: (3..<10).contains(tenth % 27) ? voice.data : Data(count: 3_200), hostTimeNanos: UInt64(tenth + 1) * 100_000_000)
+        }, staysOpen: true)
+    }
+
+    @Test("with nobody here to hear it, the talk after a request closes the microphone, and the request goes on", .timeLimit(.minutes(1)))
+    func theRoomIsNotSent() async throws {
+        let internet = try Internet(), microphone = Self.room(sentences: 3)
+        let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(audioInput: microphone, speechToText: HeardHere.missing.provider(internet),
+                                                                    textToSpeech: nil, audioOutput: nil)))
+        let problems = OSAllocatedUnfairLock<[VersaillesError]>(initialState: [])
+        let failing = Task { [errors = voice.errors] in for await error in errors { problems.withLock { $0.append(error) } } }
+        defer { failing.cancel() }
+        var events = voice.events.makeAsyncIterator()
+        voice.press()
+        try await voice.startListening(locale: "pt-BR", format: format)
+        while let event = await events.next() {
+            if case let .transcript(heard) = event, heard.isFinal { #expect(heard.text == "de longe" && heard.origin == .shortcut); break }
+        }
+        while voice.isOpen { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!voice.isConversing)
+        #expect(problems.withLock { $0 }.isEmpty)
+        #expect(internet.sent == 1, "the request, and nothing after it")
+        await voice.stopListening()
+    }
+
+    @Test("only the person's own press asks: going on, the microphone of a question and the name do not")
+    func whoAsks() async throws {
+        let microphone = Microphone(), voice = CalledVoiceIO(microphone)
+        voice.press()
+        try await voice.startListening(locale: "pt-BR", format: format)
+        voice.goOn()
+        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        voice.press(by: .wakePhrase)
+        try await voice.startListening(locale: "pt-BR", format: format)
+        #expect(microphone.asked.withLock { $0 } == [true, false, false, false], "nor does the name, which a video can say")
+    }
+
+    @Test("the microphone opens by itself only with a model of this computer to hear it", arguments: [true, false])
+    func whoOpensByItself(isHere: Bool) throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        if isHere { try bench.voice.pretendToHave(.parakeet) }
+        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
+        assembly.voiceModels = bench.voice
+        #expect(assembly.sessionConfiguration().reopenListeningOnAsk == isHere, "for the answer to a question")
+        #expect((assembly.openWindow(WakeSettings(isEnabled: false, followUpEnabled: true)) != nil) == isHere, "after a request")
+        #expect(assembly.openWindow(WakeSettings(isEnabled: false, followUpEnabled: false)) == nil)
+    }
+}
+
+/// Tells who opened it.
+private final class Microphone: VoiceIO, Sendable {
+    let asked = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    let events = AsyncStream<VoiceEvent> { $0.finish() }
+    func startListening(locale: String, format: AudioFormat) async throws { asked.withLock { $0.append(OnlyTheRequestLeaves.isAsked) } }
+    func stopListening() async {}
+    func speak(_ text: String, voice: String?, locale: String) async throws {}
+    func stopSpeaking() async {}
+}

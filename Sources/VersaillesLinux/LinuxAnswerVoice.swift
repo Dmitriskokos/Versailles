@@ -109,7 +109,7 @@ final class PiperVoice {
     init?(_ language: String, in folder: URL) {
         guard let text = try? Data(contentsOf: folder.appendingPathComponent("\(language).json")),
               let description = try? JSONDecoder().decode(Description.self, from: text),
-              let model = versailles_linux_voice_load(folder.path, folder.appendingPathComponent("\(language).onnx").path) else { return nil }
+              let model = versailles_linux_voice_load(VoiceEngine.onnxruntime(in: folder), folder.appendingPathComponent("\(language).onnx").path) else { return nil }
         (self.description, self.model) = (description, model)
         pronunciation = language == "pt" ? folder.appendingPathComponent("piper_tts").path : nil
     }
@@ -119,7 +119,9 @@ final class PiperVoice {
     func say(_ sentence: String) -> AudioChunk? {
         let clauses = Self.clauses(of: sentence)
         guard let written = nativeString(versailles_linux_sounds(clauses.joined(separator: "\n"), description.espeak.voice, pronunciation)) else { return nil }
-        let sounds = Self.numbers(of: Self.phrase(written, clauses: clauses), in: description.phoneme_id_map), how = description.inference
+        let phrase = Self.phrase(written, clauses: clauses)
+        guard !phrase.isEmpty else { return nil }
+        let sounds = Self.numbers(of: phrase, in: description.phoneme_id_map), how = description.inference
         var samples: UnsafeMutablePointer<Int16>?, count = 0
         guard versailles_linux_voice_say(model, sounds, sounds.count, how.noise_scale, how.length_scale, how.noise_w, &samples, &count) == 1,
               let samples else { return nil }
@@ -136,7 +138,7 @@ final class PiperVoice {
     }
 
     /// The sounds with the marks of `clauses`, which the model learned as pauses. Where eSpeak stopped by itself, as in "Dr. Ana",
-    /// there is one line more and the voice goes on; only the end is told.
+    /// there is one line more and the voice goes on; only the end is told. Empty when it knows no sound for them, as for "①".
     static func phrase(_ written: String, clauses: [String]) -> String {
         let marks = clauses.map { clause -> String in
             guard let last = clause.last(where: { !"\"'”’)]»".contains($0) }) else { return "" }
@@ -145,6 +147,7 @@ final class PiperVoice {
         // "(en)": the word is of another language.
         var lines = written.replacingOccurrences(of: #"\([^)]+\)"#, with: "", options: .regularExpression)
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return "" }
         if lines.count == marks.count { lines = zip(lines, marks).map { $0 + $1 } } else { lines[lines.endIndex - 1] += marks.last ?? "" }
         return lines.joined(separator: " ")
     }

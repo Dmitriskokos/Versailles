@@ -19,7 +19,7 @@ void versailles_win_free(void *memory) { free(memory); }
 typedef struct {
     pthread_t thread;
     pthread_mutex_t mutex;
-    char **arguments;
+    char **arguments, **environment;
     char *folder;
     pid_t pid;
     int stopped;
@@ -40,7 +40,7 @@ static void *run_tool(void *data) {
         if (getppid() != own || nothing < 0 || chdir(tool->folder) != 0) _exit(127);
         for (int file = 0; file < 3; ++file) dup2(nothing, file);
         close_range(3, ~0U, 0);
-        execvp(tool->arguments[0], tool->arguments);
+        execve(tool->arguments[0], tool->arguments, tool->environment);
         _exit(127);
     }
     siginfo_t ended;
@@ -57,6 +57,7 @@ static void *run_tool(void *data) {
 
 static void free_tool(Tool *tool) {
     g_strfreev(tool->arguments);
+    g_strfreev(tool->environment);
     g_free(tool->folder);
     pthread_mutex_destroy(&tool->mutex);
     g_free(tool);
@@ -64,17 +65,17 @@ static void free_tool(Tool *tool) {
 
 void *versailles_win_tool_start(const char *program, const char *arguments, const char *folder) {
     if (!program || !arguments || !folder) return NULL;
-    // The names are the ones Windows gives: "curl.exe".
-    char *name = g_strndup(program, g_str_has_suffix(program, ".exe") ? strlen(program) - 4 : strlen(program));
+    // The names are the ones Windows gives: "curl.exe". The program is the one of Ubuntu, whatever PATH says, which any program of
+    // the person can change; and so is the bzip2 that tar looks for.
+    char *name = g_strdup_printf("/usr/bin/%.*s", (int)(strlen(program) - (g_str_has_suffix(program, ".exe") ? 4 : 0)), program);
     char *line = g_strconcat(name, " ", arguments, NULL);
     Tool *tool = g_new0(Tool, 1);
     tool->code = -1;
     tool->folder = g_strdup(folder);
+    tool->environment = g_environ_setenv(g_get_environ(), "PATH", "/usr/bin:/bin", TRUE);
     pthread_mutex_init(&tool->mutex, NULL);
-    char *found = g_find_program_in_path(name);
-    const int started = found && g_shell_parse_argv(line, NULL, &tool->arguments, NULL)
+    const int started = g_file_test(name, G_FILE_TEST_IS_EXECUTABLE) && g_shell_parse_argv(line, NULL, &tool->arguments, NULL)
         && pthread_create(&tool->thread, NULL, run_tool, tool) == 0;
-    g_free(found);
     g_free(name);
     g_free(line);
     if (started) return tool;
@@ -126,6 +127,8 @@ static uint32_t number_at(const uint8_t *bytes) {
     return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
 }
 
+#define ESPEAK "/usr/bin/espeak-ng"
+
 // What eSpeak NG, the voice of Ubuntu's own screen reader, writes about a text. It is a program of its own, and the text goes
 // through a pipe: every program of the computer may read the arguments of another.
 static GBytes *espeak(const char *const *arguments, const char *text) {
@@ -143,7 +146,7 @@ static GBytes *espeak(const char *const *arguments, const char *text) {
 char *versailles_linux_sounds(const char *text, const char *voice, const char *data) {
     if (!text || !voice) return NULL;
     char *path = data ? g_strconcat("--path=", data, NULL) : NULL;
-    GBytes *sounds = espeak((const char *const[]){"espeak-ng", "-q", "--ipa", "-v", voice, path, NULL}, text);
+    GBytes *sounds = espeak((const char *const[]){ESPEAK, "-q", "--ipa", "-v", voice, path, NULL}, text);
     g_free(path);
     if (!sounds) return NULL;
     gsize size = 0;
@@ -164,7 +167,7 @@ int versailles_win_sapi_synthesize(const char *text, const char *locale, int16_t
     if (g_str_equal(voice, "pt")) { g_free(voice); voice = g_strdup("pt-br"); }
     else if (!g_strv_contains(regions, voice)) voice[strcspn(voice, "-_")] = 0;
 
-    GBytes *sound = espeak((const char *const[]){"espeak-ng", "-v", voice, "-s", "165", "--stdin", "--stdout", NULL}, text);
+    GBytes *sound = espeak((const char *const[]){ESPEAK, "-v", voice, "-s", "165", "--stdin", "--stdout", NULL}, text);
     g_free(voice);
 
     int result = 3;

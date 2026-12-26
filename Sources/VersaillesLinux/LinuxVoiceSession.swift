@@ -22,16 +22,20 @@ extension WindowsSessionAssembly {
     }
 
     /// What the voice decides of a session besides its ports.
-    func connectVoice(to configuration: inout SessionCoordinatorConfiguration) {}
+    func connectVoice(to configuration: inout SessionCoordinatorConfiguration) {
+        // The microphone of a question opens by itself. With nobody on this computer to hear it, the question stays written.
+        configuration.reopenListeningOnAsk = hearsHere
+    }
 
     /// The voice of one session, and what listens beside it while a request runs.
     func makeVoice(over registry: ProviderRegistry) async -> (voice: CalledVoiceIO, stopListener: StopOnlyListener?) {
         let reserve = await registry.speechToTextProvider(), parakeet = parakeetInUse()
-        let speechToText = parakeet.map { WindowsParakeetProvider(hear: $0.read, reserve: reserve, prepare: $0.prepare) } ?? reserve ?? UnavailableSpeechToTextProvider()
+        let local = parakeet.map { WindowsParakeetProvider(hear: $0.read, reserve: reserve, prepare: $0.prepare) }
+        let speechToText = local ?? reserve ?? UnavailableSpeechToTextProvider()
         let textToSpeech = await registry.textToSpeechProvider() ?? systemVoice()
         let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
-            speechToText: speechToText,
+            speechToText: OnlyTheRequestLeaves(asked: speechToText, waiting: hearsHere ? local?.onlyHere : nil),
             textToSpeech: textToSpeech,
             audioOutput: assistantSpeakers,
             hostTime: { WindowsAudioInput.nowNanos() },
@@ -118,6 +122,9 @@ extension WindowsSessionAssembly {
     /// There is a recognizer for what the person says.
     public var hearsSpeech: Bool { stateLock.withLock { canListen } }
 
+    /// There is a model on this computer for the language of the person: only it may hear what nobody asked to be heard.
+    var hearsHere: Bool { voiceModels.inUse != nil && WindowsParakeetProvider.knows(Self.speechLocale()) }
+
     /// The bar opened to speak or type: listens at once, unless a request is under way. A reply read aloud gives way.
     public func listenForTheBar() async {
         await ensureSession()
@@ -135,14 +142,15 @@ extension WindowsSessionAssembly {
         await session.endListening()
     }
 
-    /// The screen locked. Nothing is heard behind it, where nothing shows that the microphone is open, and a question left
-    /// there is not for whoever comes next to answer.
+    /// The screen locked. Nothing is heard behind it, where nothing shows that the microphone is open, and nothing is read
+    /// aloud. The request under way ends: it does not go on when somebody comes back, nor leaves them its question.
     public func personLeft() async {
         recentRequest.conversation.forget()
         stateLock.withLock { calledVoice }?.endConversation()
         await names?.personLeft()
         await stateLock.withLock { stopListener }?.close()
-        if await currentSession()?.hasPendingConfirmation == true { await interrupt() } else { await endListening() }
+        await stateLock.withLock { calledVoice }?.stopSpeaking()
+        await currentSession()?.interrupt(source: .safety)
     }
 
     /// The person is back, and what is shown is seen.
@@ -172,12 +180,12 @@ extension WindowsSessionAssembly {
                 uiHost?.overlayShow(stateCode: WindowsOverlay.stateCode(for: .listening), detail: appText("Pode continuar a falar", "You can keep talking"))
                 return true
             }, close: { await coordinator.endListening() }),
-            window: {
-                let settings = WakeSettings.load()
-                return settings.followUpEnabled ? settings.listeningDuration : nil
-            },
+            window: { [weak self] in self?.openWindow(WakeSettings.load()) },
             volume: { [listeningVolume] in $0 ? listeningVolume.listeningBegan() : listeningVolume.listeningEnded() })
     }
+
+    /// How long the microphone stays open after a request. Nil: it closes, by choice or with nobody on this computer to hear it.
+    func openWindow(_ settings: WakeSettings) -> Duration? { settings.followUpEnabled && hearsHere ? settings.listeningDuration : nil }
 
     /// Whether words heard after the request, in the microphone still open, are for the assistant: the Mac's own rule,
     /// given what was just said, answered and asked back.

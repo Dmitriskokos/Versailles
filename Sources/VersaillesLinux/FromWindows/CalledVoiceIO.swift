@@ -160,8 +160,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let (errors, passed) = AsyncStream<VersaillesError>.makeStream()
         let forwarding = Task { [source = base.errors, weak self] in
             for await error in source {
+                // The request was heard and goes on. Nobody here can hear what comes after it, and that microphone only closes.
+                let isAfterTheRequest = error == OnlyTheRequestLeaves.nobodyHears && self?.lock.withLock { self?.next == .anybody } == true
                 self?.failed()
-                passed.yield(error)
+                if !isAfterTheRequest { passed.yield(error) }
             }
             passed.finish()
         }
@@ -173,14 +175,16 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private func failed() { lock.withLock { (open, talking, conversing) = (false, false, false) } }
 
     func startListening(locale: String, format: AudioFormat) async throws {
-        lock.withLock {
+        let isAsked = lock.withLock {
             next = opening
             // Opened by nobody else: the session itself, for the answer to what it just asked.
             opening = .answer
             open = true
+            // After the name, whose words they are is only known at the end.
+            return next == .request && called == .shortcut
         }
         do {
-            try await base.startListening(locale: locale, format: format)
+            try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }
         } catch {
             failed()
             throw error

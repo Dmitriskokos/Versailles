@@ -44,9 +44,14 @@ void versailles_win_audio_output_close(void* handle);
 int versailles_win_sapi_synthesize(const char* text_utf8, const char* locale_utf8, int16_t** out_samples, size_t* out_sample_count,
                                    int* out_sample_rate);
 
+// --- The engine of the voices -------------------------------------------------
+// The library `name` in `folder`, only when it is the file of `sha256`: nothing of another one runs, not even as it opens. NULL
+// when it is not. It is never closed.
+void* versailles_linux_library(const char* folder, const char* name, const char* sha256);
+
 // --- Parakeet: speech to text on this computer ------------------------------
-// folder_utf8 holds the model and the sherpa-onnx engine. NULL when it cannot be loaded. Takes 2-3 s.
-void* versailles_win_parakeet_load(const char* folder_utf8, int threads);
+// `engine`: sherpa-onnx, from versailles_linux_library. folder_utf8 holds the model. NULL when it cannot be loaded. Takes 2-3 s.
+void* versailles_win_parakeet_load(void* engine, const char* folder_utf8, int threads);
 // The words in mono samples from -1 to 1 and, in a second line, the second where each word starts; NULL when it failed.
 // One call at a time. Release with versailles_win_free.
 char* versailles_win_parakeet_transcribe(void* handle, const float* samples, int count, int sample_rate);
@@ -63,8 +68,8 @@ void versailles_win_name_sound_unload(void* handle);
 // How a text sounds in one of eSpeak's voices, in the letters of phonetics and one line for each pause. `data`: the folder with
 // another espeak-ng-data, or NULL for its own. Release with versailles_win_free; NULL when it failed.
 char* versailles_linux_sounds(const char* text, const char* voice, const char* data);
-// A Piper model, with the onnxruntime in `folder`. NULL when it cannot be loaded.
-void* versailles_linux_voice_load(const char* folder, const char* model);
+// A Piper model, run by `onnxruntime`, from versailles_linux_library. NULL when it cannot be loaded.
+void* versailles_linux_voice_load(void* onnxruntime, const char* model);
 // The sound of those numbers, each a sound of the model. 1 when it worked; release the samples with versailles_win_free. One
 // call at a time for each voice.
 int versailles_linux_voice_say(void* handle, const int64_t* sounds, size_t count, float noise, float length, float noise_width,
@@ -82,8 +87,8 @@ void* versailles_linux_audio_input_start(versailles_linux_audio_compared_callbac
 int versailles_linux_audio_input_is_current(void* handle);
 
 // --- Downloads --------------------------------------------------------------
-// Runs a program in folder_utf8. It ends with this process. NULL when it did not start; release with versailles_win_tool_end,
-// which stops it if it still runs.
+// Runs a program of /usr/bin in folder_utf8. It ends with this process. NULL when it did not start; release with
+// versailles_win_tool_end, which stops it if it still runs.
 void* versailles_win_tool_start(const char* program_utf8, const char* arguments_utf8, const char* folder_utf8);
 // The exit code, or -1 when it still runs after wait_ms.
 int versailles_win_tool_wait(void* handle, int wait_ms);
