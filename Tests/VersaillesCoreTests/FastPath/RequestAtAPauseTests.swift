@@ -134,6 +134,41 @@ struct RequestAtAPauseTests {
         #expect(tail.text == rest)
     }
 
+    @Test("an app that opened before its side was written is only placed", arguments: [
+        ("pt-BR", "abre o Terminal", " na direita", "põe o Terminal na direita", " e faz várias contas"),
+        ("en-US", "Open my Terminal", " to the right", "put Terminal on the right", " and do a bunch of calculations"),
+    ])
+    func theSideComesLater(locale: String, opening: String, side: String, placing: String, rest: String) throws {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: opening, isFinal: false, locale: locale, startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        func orders(_ requests: [LiveSpeechRequest]) -> [String] { requests.compactMap { if case let .immediate(t) = $0.kind { t.text } else { nil } } }
+        #expect(orders(live.atRest(speech)).map { $0.lowercased() } == [opening.lowercased()])
+        speech.text = opening + side
+        #expect(orders(live.atRest(speech)) == [placing])
+        speech.text += rest
+        #expect(live.atRest(speech).isEmpty)
+        speech.isFinal = true
+        guard case let .finalTurn(tail)? = live.ingest(speech).last?.kind else { Issue.record("missing tail"); return }
+        #expect(tail.text == rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    @Test("the final writes the window another way, and it is not placed again", arguments: [
+        ("abre Terminal do lado direito e faz várias contas", "e faz várias contas" as String?), ("abre o Terminal na esquerda e faz várias contas", nil),
+    ])
+    func aWindowRewritten(final: String, rest: String?) throws {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: "abre o Terminal na direita", isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        #expect(live.atRest(speech).count == 1)
+        (speech.text, speech.isFinal) = (final, true)
+        switch live.ingest(speech).last?.kind {
+        case let .finalTurn(tail)?: #expect(tail.text == rest)
+        case .corrected?: #expect(rest == nil)
+        default: Issue.record("neither the rest nor a correction")
+        }
+    }
+
     @Test("a side alone, a denial and words to write never place windows", arguments: [
         "abre o 1Password na direita", "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
         "escreve abre o Terminal na direita e faz", "open Unknown on the left and do", "open Terminal on the right of the text",

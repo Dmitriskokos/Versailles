@@ -502,7 +502,7 @@ public struct LiveSpeechCoordinator: Sendable {
         var lineBefore: String?
         /// Set for a stop.
         var stop: Stop?
-        var placedWindow = false
+        var window: SpokenWindow?
     }
 
     private struct Stop: Sendable {
@@ -741,14 +741,18 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !hasDeferred else { return nil }
         let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath)
         guard !windows.isEmpty else { return nil }
-        let words = LiveSpeechTokens(lastPartial).words
+        let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
-        // Never dispatch a second opening when a previous pause cut the request before the side.
-        guard segmenter.consumedWords.isEmpty || windows.contains(where: { $0.end == segmenter.consumedWords.count }) else { return [] }
+        // "Abre o Terminal" came to rest and ran before "na direita" was written.
+        let isOpen = acted.last?.clause == .open && acted.last?.window == nil
+        let begun = isOpen ? windows.first { $0.start < read && read < $0.end && $0.application == acted.last?.application } : nil
+        // Never dispatch a second opening when a previous pause cut the request anywhere else.
+        guard read == 0 || begun != nil || windows.contains(where: { $0.end == read }) else { return [] }
         var requests: [LiveSpeechRequest] = []
-        for window in windows where window.end > segmenter.consumedWords.count {
+        for window in windows where window.end > read {
             let action = Action.openApplication(name: window.application.displayName)
-            guard let request = immediate(window.segment, clause: Reading(kind: .open, action: action), placing: true) else { break }
+            let segment = window.start == begun?.start ? window.placing(from: read, in: tokens, isEnglish: source.locale.hasPrefix("en")) : window.segment
+            guard let request = immediate(segment, clause: Reading(kind: .open, action: action), placing: window) else { break }
             segmenter.consumed = Array(words.prefix(window.end))
             requests.append(request)
         }
@@ -887,7 +891,7 @@ public struct LiveSpeechCoordinator: Sendable {
         return OpeningTakenBack(text, opened: AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0), locale: source.locale, fastPath: fastPath) == .dropped
     }
 
-    private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading, placing: Bool = false) -> LiveSpeechRequest? {
+    private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading, placing: SpokenWindow? = nil) -> LiveSpeechRequest? {
         let transcript = Self.transcript(Self.canonical(segment.text), like: source)
         guard let action = clause.action else {
             // A screen command is resolved on the screen without a model; the continuous scroll never runs early.
@@ -902,10 +906,10 @@ public struct LiveSpeechCoordinator: Sendable {
         case let .openApplication(name):
             // The grammar already resolved this complete clause, by ear if need be ("not ion" for "Notion"): the
             // name in the action is the app's own, which resolves exactly.
-            guard let app = lowRiskApplication(named: name, action: action, placing: placing), app.displayName == name else { return nil }
+            guard let app = lowRiskApplication(named: name, action: action, placing: placing != nil), app.displayName == name else { return nil }
             openedApplication = app
             acted.append(Acted(segment: segment, clause: .open, transcriptID: transcript.id, action: action, application: app,
-                               lineBefore: lastLocalActionLine, placedWindow: placing))
+                               lineBefore: lastLocalActionLine, window: placing))
             return LiveSpeechRequest(kind: .immediate(transcript), detail: localizedText("Abrindo \(app.displayName)", "Opening \(app.displayName)"),
                                      clause: .open, application: app)
         // Both run in the session's turn, through its safety gate with the real target, like any early clause.
@@ -1225,7 +1229,7 @@ public struct LiveSpeechCoordinator: Sendable {
         // is a request of its own; the app is open already and is not opened again.
         let saidApart = (restStart < cursor || (restStart > 0 && tokens.tokens[restStart - 1].punctuationAfter))
             && !LiveSpeechSegmenter.nounMarkers.contains(words[cursor]) && !["ponto", "dot"].contains(words[cursor])
-        if acted.last?.clause == .open, acted.last?.placedWindow == false, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
+        if acted.last?.clause == .open, acted.last?.window == nil, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
             || SearchSites.request(words: Array(words[cursor...]), original: nil) != nil {
             // "abre as notas do trabalho": the opening ran on a stable name the person then went on qualifying.
             // Or "…, entra no <site> e coloca X": the page opens in the app just opened, which only the request
@@ -1314,6 +1318,9 @@ public struct LiveSpeechCoordinator: Sendable {
     private func rewrittenEnd(of clause: Acted, in tokens: LiveSpeechTokens, from start: Int) -> Int? {
         let words = tokens.words
         let sameLength = start + clause.segment.words.count
+        if let window = clause.window, let now = SpokenWindow.prefix(of: tokens.text(from: start), using: fastPath).first {
+            return now.application == window.application && now.isLeft == window.isLeft ? start + now.end : nil
+        }
         // The clause as the grammar cuts the final decides when the local path understands it; the span as long
         // as what ran covers a cut the rewrite moved.
         let finalEnd = LiveSpeechSegmenter.clauseEnd(in: tokens, from: start)
