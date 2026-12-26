@@ -484,6 +484,17 @@ import VersaillesTestSupport
     #expect(line.contains("secretPayload"))
 }
 
+@Test func lineBreaksAndTabsSeparateRiskTerms() {
+    #expect(!SafetyTextAnalysis.containsTerm(SafetyTextAnalysis.normalized("Recomprar\nagora"), "comprar"))
+    #expect(SafetyTextAnalysis.containsTerm(SafetyTextAnalysis.normalized("Com\u{200B}prar"), "comprar"))
+    for title in ["Comprar\nagora", "Comprar\tagora", "Comprar\r\nagora", "Comprar\nagora à vista"] {
+        #expect(SafetyTextAnalysis.containsTerm(SafetyTextAnalysis.normalized(title), "comprar"))
+        let button = probeElement(id: "buy", label: title)
+        let action = Action.click(target: .element(button.id), button: .left, count: 1)
+        #expect(probeEvaluation(action, context: probeContext(element: button)).reasons.contains(.payment))
+    }
+}
+
 @Test func pasteAndCopyVariantsWithAdditionalModifiersAreRecognized() throws {
     for modifiers in [
         Set<Modifier>([.command, .shift]),
@@ -506,6 +517,7 @@ import VersaillesTestSupport
     let field = probeElement(id: "e2", label: "Text", role: .textField, rawRole: "AXTextField")
     let context = probeContext(element: field)
     let payloads = [
+        "sk\t-test00000000000000000000000000000000",
         "sk\u{200B}-test00000000000000000000000000000000",
         "ｓｋ-test00000000000000000000000000000000",
         "Bearer\u{00A0}abcdefghijklmnop",
