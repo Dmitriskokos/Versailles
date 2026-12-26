@@ -510,6 +510,7 @@ extension WindowsSessionAssembly {
             transcript.continuesLastAction = call.continuesLastAction
             transcript.isStillBeingSaid = call.isStillBeingSaid
             uiHost?.hideInvocation()
+            if call.goesOnWith != nil { await session.goesOn(with: await session.lastTurnDid) }
             await session.runTurn(transcript: transcript)
             // "Para" ends "Which one?" too. With nothing running to stop, the window goes on.
             let stops = StopPhrases.stopsTheAssistant(request)

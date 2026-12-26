@@ -455,7 +455,7 @@ struct ItemDeletionTests {
 
     @Test("what the screen does not settle is left to the model, and nothing goes", arguments: [
         "apaga tudo", "apaga todas as notas", "apaga as notas", "apaga isso", "apaga a última linha", "apaga essa palavra", "apaga a nota do dentista", "apaga essa nota e cria outra",
-        "apaga a última nota", "apaga a outra nota", "apaga essa foto", "apaga essa pasta", "não apaga essa nota", "delete all the notes", "delete it", "delete the other note", "apaga essa mensagem", "abre a nota do mercado",
+        "apaga a última nota", "apaga a outra nota", "apaga essa foto", "apaga essa pasta", "não apaga essa nota", "delete all the notes", "delete it", "delete the other note", "apaga essa mensagem",
     ])
     func notHere(_ said: String) async {
         let session = Session(.ofNotes())
@@ -463,6 +463,14 @@ struct ItemDeletionTests {
         #expect(session.window.deleted == [], "\(said)")
         #expect(session.window.ways == [], "\(said)")
         #expect(await session.router.askedModel == 1, "\(said)")
+    }
+
+    @Test("a note opened by its name is only opened")
+    func onlyOpened() async {
+        let session = Session(.ofNotes())
+        await session.say("abre a nota do mercado")
+        #expect(session.window.deleted == [] && session.window.ways == [])
+        #expect(await session.router.askedModel == 0)
     }
 
     @Test("several chosen, none, two by the same name, or a place alone: not here")

@@ -215,7 +215,7 @@ extension FastPathEngine {
     /// Whether these are words that whoever called the assistant orders: by a key, by typing or by its name. Said in a room they are nobody's order,
     /// also when they were judged one (`Transcript.isJudgedRequest`). "Copia isso?" asks back, "pode copiar isso?" is polite, and what is between
     /// quotes is a text.
-    private func isCalledOrder(_ transcript: Transcript) -> Bool {
+    public func isCalledOrder(_ transcript: Transcript) -> Bool {
         let words = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
         return transcript.isFinal && (transcript.origin.isDeliberate || words.hasWakeWord) && !Self.isAskedBackOrQuoted(words.originalRemainder ?? transcript.text)
     }

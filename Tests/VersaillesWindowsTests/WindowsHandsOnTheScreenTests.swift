@@ -267,6 +267,26 @@ extension WindowsPillTests {
         #expect(title.map(ScreenIntentResolver.normalizedName) == ScreenIntentResolver.normalizedName(new.title))
     }
 
+    /// "Abre o Bloco de Notas, não, deixa pra lá".
+    @Test(.enabled(if: TouchedWindow.hasScreen, "there is no desktop to touch"))
+    func anAppOpenedTooSoonCloses() async throws {
+        let before = Date(), opened = try await apps.open(application: "Notepad")
+        func isThere() -> Bool { applicationWindows().contains { $0.pid == opened.pid } }
+        try #require(isThere())
+        // As one of the tray: it was there before the request.
+        try await Task.sleep(for: .milliseconds(200))
+        await #expect(throws: VersaillesError.self) { try await apps.quit(opened, launchedSince: Date()) }
+        let gone = AppRef(bundleID: opened.bundleID, name: opened.name, pid: -1)
+        await #expect(throws: VersaillesError.self) { try await apps.quit(gone, launchedSince: before) }
+        // Another program came to the front while the one asked for was opening, and was taken for it.
+        let another = AppRef(bundleID: opened.bundleID, name: "Calculator", pid: opened.pid)
+        await #expect(throws: VersaillesError.self) { try await apps.quit(another, launchedSince: before) }
+        #expect(isThere())
+        try await apps.quit(opened, launchedSince: before)
+        for _ in 0..<100 where isThere() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!isThere())
+    }
+
     /// "Delete" is grey while nothing is selected, which Notepad says only as its menu is about to open.
     @Test(.enabled(if: TouchedWindow.hasScreen, "there is no desktop to touch"))
     func theMenuOfNotepadDoesWhatItsItemsSay() async throws {

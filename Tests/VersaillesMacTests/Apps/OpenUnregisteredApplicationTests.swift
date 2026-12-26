@@ -45,6 +45,28 @@ struct OpenUnregisteredApplicationTests {
         #expect(app.ownProcesses().isEmpty, "nothing of the test's own stays running")
     }
 
+    /// "Abre o …, não, deixa pra lá". Launches a real app (`TemporaryApp`).
+    @Test(.timeLimit(.minutes(2)), .enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
+    func anAppOpenedTooSoonQuits() async throws {
+        let app = try TemporaryApp(name: "Quelvane")
+        defer { app.remove() }
+        try #require(!TemporaryApp.somethingElseRuns(named: app.name))
+        let controller = WorkspaceApplicationController(searchRoots: [app.folder]), before = Date()
+        let opened = try await controller.open(application: app.bundleID)
+        try #require(app.ownProcesses() == [opened.pid])
+        // As one of the menu bar, which is no app that is seen open: it was there before the request.
+        await #expect(throws: VersaillesError.self) { try await controller.quit(opened, launchedSince: Date()) }
+        let gone = AppRef(bundleID: opened.bundleID, name: opened.name, pid: -1)
+        await #expect(throws: VersaillesError.self) { try await controller.quit(gone, launchedSince: before) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(app.ownProcesses() == [opened.pid])
+        try await controller.quit(opened, launchedSince: before)
+        // It quits by itself only after a minute.
+        for _ in 0..<200 where !app.ownProcesses().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(app.ownProcesses().isEmpty)
+        await #expect(throws: VersaillesError.self) { try await controller.quit(opened, launchedSince: before) }
+    }
+
     /// What happened on the test Mac: by name, the controller looks among the running apps before any folder,
     /// so the old test got his own running Ardia and force-quit it by pid. A test now ends a process only when it
     /// launched it from its own throwaway bundle: here a stand-in for the person's app is left running.

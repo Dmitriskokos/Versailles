@@ -82,6 +82,7 @@ public struct SafetyGate: Sendable {
         }
         // So is what is around the target; over the sound of this Mac, only that it is a player's volume or position.
         context.target.settleSurroundings(askedBy: speaker, isSuspected: isSuspected)
+        context.target.isAtACalculator = !isSuspected && [.person, .caller, .anyone].contains(speaker) && CalculatorKeys.areInFront(context.target)
         let absoluteReasons = AbsoluteBlockDetector.evaluate(step: step, context: context)
         let stateIsContaminated: Bool
         if case .contaminated = taint {

@@ -22,9 +22,11 @@ private actor TimedVoice: VoiceIO {
     func stopSpeaking() async {}
 
     func speak(_ text: String, voice: String?, locale: String) async throws {
+        // Before the test is told that it began: the test's time goes on right after that.
+        let end = clock.now().advanced(by: length)
         begun.append(text)
         do {
-            try await clock.sleep(clock.now().advanced(by: length))
+            try await clock.sleep(end)
         } catch {
             cut.append(text)
             throw error
@@ -170,7 +172,10 @@ struct TurnTimeLimitNoticeTests {
         let turn = session.start()
         await session.passTheLimit()
         #expect(await waitUntil { await session.voice.begun == [Self.notice] })
-        session.time.advance(by: SessionCoordinator.noticeLimit)
+        // The voice begins beside the session, which may not have set its limit yet.
+        let began = session.time.elapsed
+        #expect(await session.time.advanceUntil(within: SessionCoordinator.noticeLimit) { await session.voice.cut == [Self.notice] })
+        #expect(session.time.elapsed - began >= SessionCoordinator.noticeLimit)
         await turn.value
         #expect(await session.voice.cut == [Self.notice])
         #expect(await session.coordinator.state == .idle)

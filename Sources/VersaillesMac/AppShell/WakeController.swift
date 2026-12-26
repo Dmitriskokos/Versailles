@@ -824,6 +824,9 @@ public final class WakeController {
             return
         }
         // Said in silence, or it would not be here: a request as at the end of the sentence.
+        if let last = said.ran.last, environment.requestAtAPause?()?.isSiteCorrection(words, after: last) == true {
+            order.goesOnWith = last
+        }
         order.isJudgedRequest = hasNoName
         said.running = (words, false)
         whileSaid = said
@@ -848,6 +851,8 @@ public final class WakeController {
         }
         orderOver?.resume()
         orderOver = nil
+        // Not a command in the queue: at its end the app would rest, and the sentence goes on.
+        Task { [listener] in await listener?.orderOver() }
     }
 
     /// What ran of a sentence that is over now, once it did. Nil: the person stopped it, or nobody knows any more.

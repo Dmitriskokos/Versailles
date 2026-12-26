@@ -140,6 +140,29 @@ struct MicrophoneTailTests {
         #expect(samples(heard.map(\.chunk)) == all(780, 860))
     }
 
+    /// Said right after a request, on a busy computer: the window's microphone hears the next words while the first of them are
+    /// still on their way from the request's.
+    @Test func theWindowWaitsForWhatTheRequestsMicrophoneStillBrings() {
+        func window(_ from: Int, _ to: Int) -> [Int] {
+            samples(tail.take(room(from, to), level: 0.1, from: .wake, keeps: true).map(\.chunk))
+        }
+        tail.opening(.request)
+        _ = request(0, 400)
+        tail.opening(.wake)
+        #expect(window(480, 560).isEmpty, "going on now would lose what the other one still brings")
+        _ = tail.take(room(400, 480), level: 0.1, from: .request, keeps: true, isRead: false)
+        #expect(window(560, 640) == all(400, 640))
+    }
+
+    /// A reply is nobody's words, and with the name off nothing is kept: there is nothing to wait for.
+    @Test("a microphone waits only for what it may be given", arguments: [true, false])
+    func nothingToWaitFor(speaks: Bool) {
+        wake(to: 400)
+        if speaks { tail.assistantSpeaks(true) } else { tail.keep(false) }
+        tail.opening(.request)
+        #expect(samples(request(480, 560)) == all(480, 560))
+    }
+
     @Test func theAssistantsVoiceIsNeverHandedOn() {
         _ = tail.take(room(0, 400), level: 0.1, from: .request, keeps: true)
         time.value = moment(400)
@@ -169,6 +192,25 @@ struct MicrophoneTailTests {
         tail.closed(.wake)
         tail.opening(.request)
         #expect(samples(request(20_400, 20_480)).count == 80 * 16)
+    }
+
+    /// "Abre o Notas" runs, the app takes six seconds to come, and "não, o Safari" was said right away.
+    @Test("the rest of a sentence outlives a slow opening, also with \"pare\" listened for", arguments: [true, false])
+    func theRestIsKept(isKeptLonger: Bool) {
+        wake(to: 800)
+        tail.begin(at: moment(400))
+        if isKeptLonger { tail.keepTheRest(since: moment(400)) }
+        tail.opening(.request, toStop: true)
+        for from in stride(from: 800, to: 6_400, by: 80) { _ = request(from, from + 80, keeps: true) }
+        // The request is done, and its call given away again.
+        tail.begin(at: moment(400))
+        tail.opening(.wake)
+        let heard = tail.take(room(6_400, 6_480), level: 0.1, from: .wake, keeps: true).map(\.chunk)
+        #expect(samples(heard).count == (6_480 - (isKeptLonger ? 400 : 2_320)) * 16)
+        // Only that once.
+        wake(from: 6_480, to: 13_200)
+        tail.opening(.request)
+        #expect(samples(request(13_200, 13_280)).count < 5 * 16_000)
     }
 
     @Test func withTheNameOffNothingIsKept() {
@@ -299,8 +341,9 @@ struct SharedMicrophoneTests {
     private let limits = AsyncStream<Void>.makeStream()
     private let configuration = AudioInputConfiguration(format: format, voiceProcessing: false)
 
-    private func shared(mayOpen: Bool = true) -> SharedMicrophone {
-        SharedMicrophone(device, tail: tail, mayOpen: { mayOpen }, sleep: { [stream = limits.stream] _ in
+    /// The time it waits for who listens next is over when the test says so (`limits`), never because the machine is slow.
+    private func shared(_ tail: MicrophoneTail? = nil, mayOpen: Bool = true) -> SharedMicrophone {
+        SharedMicrophone(device, tail: tail ?? self.tail, mayOpen: { mayOpen }, sleep: { [stream = limits.stream] _ in
             for await _ in stream { return }
             throw CancellationError()
         })
@@ -513,7 +556,7 @@ struct SharedMicrophoneTests {
 
     @Test("what was said while a question waited is nobody's next request, however it ended", arguments: ["confirmar", "cancelar", "sim"])
     func afterAQuestion(words: String) async throws {
-        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = SharedMicrophone(device, tail: tail)
+        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = shared(tail)
         tail.keep(true)
         let recognizer = ScriptedOnDeviceRecognizer()
         let listener = StopOnlyListener(audioInput: shared.commands, recognizer: recognizer, clock: ManualTimeSource().source,
@@ -537,7 +580,7 @@ struct SharedMicrophoneTests {
 
     @Test("a command is nobody's next request, and what follows it is", arguments: [("pt-BR", "pare"), ("en-US", "stop")])
     func afterACommand(locale: String, words: String) async throws {
-        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = SharedMicrophone(device, tail: tail)
+        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = shared(tail)
         tail.keep(true)
         let recognizer = ScriptedOnDeviceRecognizer()
         let listener = StopOnlyListener(audioInput: shared.commands, recognizer: recognizer, clock: ManualTimeSource().source,

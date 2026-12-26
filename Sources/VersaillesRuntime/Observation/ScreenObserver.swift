@@ -800,6 +800,12 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
 
     public func tree() async -> ObservationUpdate? { await withoutPicture(configuration.snapshotQuery) }
 
+    public func treeNow() async -> ObservationUpdate? {
+        guard !stopped, inflightObservation == nil else { return nil }
+        invalidateLatestGeneration()
+        return await tree()
+    }
+
     private func withoutPicture(_ query: AccessibilityQuery) async -> ObservationUpdate? {
         guard !stopped, inflightObservation == nil, reusableCachedObservation() == nil, speechReading == nil else { return nil }
         let read = try? await captureSnapshotBody(
