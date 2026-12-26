@@ -366,8 +366,7 @@ extension TurnRouterEngine: ScreenlessRouting {
     private func windowStartsByOpening(_ transcript: Transcript) -> Bool {
         guard !transcript.continuesLastAction, let front = fastPath.appResolver?.frontBundleID() else { return false }
         let steps = citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0,
-                                  on: plannerPromptBuilder.configuration.isWindows ? .windows : .mac)
+            WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0, on: fastPath.system)
         }
         guard let steps, case .openApplication? = steps.first, case let .press(keys)? = steps.last else { return false }
         return WindowHalf(keys) != nil

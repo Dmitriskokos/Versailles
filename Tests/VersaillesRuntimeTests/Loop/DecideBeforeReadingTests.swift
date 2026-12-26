@@ -104,9 +104,10 @@ struct DecideBeforeReadingTests {
         #expect(!Self.engine.needsNoScreen(said, context: RoutingContext(sessionOpen: true)))
     }
 
-    private static func windowEngine(front: String?) -> TurnRouterEngine {
+    private static func windowEngine(front: String?, on system: HostSystem) -> TurnRouterEngine {
         let resolver = DefaultBrowserApplicationResolver(base: engine.fastPath.appResolver!, defaultBrowser: { nil }, frontBundleID: { front })
-        var windows = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver))
+        var windows = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver, system: system),
+                                       plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows)))
         windows.citedApplications = CitedApplicationFinder(applications: resolver, openBundleIDs: { ["test.maps"] })
         return windows
     }
@@ -120,11 +121,15 @@ struct DecideBeforeReadingTests {
         ("abre o Mapas na direita do texto", "com.apple.Safari", false), ("esconde o Mapas", "com.apple.Safari", false),
     ] as [(String, String?, Bool)])
     func aSideWithTheOpening(text: String, front: String?, settled: Bool) {
-        #expect(Self.windowEngine(front: front).needsNoScreen(LoopTestFixtures.transcript(text), context: RoutingContext(sessionOpen: true)) == settled)
+        for system in [HostSystem.mac, .windows] {
+            let engine = Self.windowEngine(front: front, on: system)
+            #expect(engine.needsNoScreen(LoopTestFixtures.transcript(text), context: RoutingContext(sessionOpen: true)) == settled, "\(system)")
+        }
     }
 
     /// The window is moved on the screen of what was opened, never on the glance.
-    @Test func aWindowIsPlacedOnTheScreenOfWhatWasOpened() async {
+    @Test("The window is placed on the screen of what was opened", arguments: [HostSystem.mac, .windows])
+    func aWindowIsPlacedOnTheScreenOfWhatWasOpened(system: HostSystem) async {
         let maps = AppRef(bundleID: "test.maps", name: "Mapas", pid: 61)
         let observer = FakeObserver()
         await observer.answerGlance(Self.glance)
@@ -134,9 +139,9 @@ struct DecideBeforeReadingTests {
             judged.add(context.snapshot?.app.bundleID, for: step.action)
             return .allow
         }
-        let engine = Self.windowEngine(front: LoopTestFixtures.sampleApp.bundleID)
+        let engine = Self.windowEngine(front: LoopTestFixtures.sampleApp.bundleID, on: system)
         let router = FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }, screenless: true)
-        let harness = LoopTestHarness(observer: observer, router: router, gate: gate, executor: FakeStepExecutor())
+        let harness = LoopTestHarness(observer: observer, router: router, gate: gate, executor: FakeStepExecutor(), system: system)
         await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Mapas na direita"))
         #expect(await harness.executor.executedSteps.count == 2)
         #expect(await observer.currentCount == 0, "nothing read before the opening")
