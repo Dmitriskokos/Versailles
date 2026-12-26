@@ -186,7 +186,7 @@ extension WindowsSessionAssembly {
             hostTime: { WindowsAudioInput.hostTimeNanos() },
             releasedAt: { [tail] in tail.releasedAt },
             voiceHeard: { MicrophoneVoiceMemory().learn($0) }
-        )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
+        )), soundPlaying: { [soundPlaying] in soundPlaying() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
                 // As the Mac's open window: what that rule refused may be written on something to click in front.

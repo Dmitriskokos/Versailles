@@ -282,6 +282,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let microphone: WindowsAudioInput
     public let listening: SharedMicrophone
     public let tail: MicrophoneTail
+    let soundPlaying: @Sendable () -> Bool?
     public let speakers: WindowsAudioOutput
     let assistantSpeakers: AssistantSpeakers
     /// The overlay the coordinator drives (native pill or a custom one).
@@ -349,6 +350,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     ///   - secrets: defaults to Credential Manager chained over env vars.
     ///   - transport: what asks the providers.
     ///   - microphone: one that hears what a test says.
+    ///   - soundPlaying: whether something plays on the computer; nil when nobody can tell.
     public init(
         uiHost: WindowsUIHost? = nil,
         includeConsoleHostsAsOwn: Bool = true,
@@ -357,8 +359,10 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         secrets: (any SecretStore)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
         configurationStore: ConfigurationStore = ConfigurationStore(),
-        microphone: WindowsAudioInput = WindowsAudioInput()
+        microphone: WindowsAudioInput = WindowsAudioInput(),
+        soundPlaying: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.anotherProcessIsAudible() }
     ) {
+        self.soundPlaying = soundPlaying
         self.uiHost = uiHost
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
         self.configurationStore = configurationStore
@@ -377,7 +381,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         let tail = MicrophoneTail(
             now: { WindowsAudioInput.hostTimeNanos() },
             latency: { [microphone] in microphone.latency },
-            soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
+            soundPlaying: { soundPlaying() }
         )
         self.tail = tail
         listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in voiceSession.isAway }), tail: tail,
