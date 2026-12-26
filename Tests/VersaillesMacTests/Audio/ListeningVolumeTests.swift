@@ -3,6 +3,9 @@ import Foundation
 import os
 import Testing
 @testable import VersaillesMac
+import VersaillesCore
+import VersaillesProviders
+import VersaillesRuntime
 
 /// Outputs that remember every volume they were given.
 private final class FakeOutputs: SoundOutput {
