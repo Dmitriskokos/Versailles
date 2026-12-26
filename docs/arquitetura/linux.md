@@ -107,6 +107,14 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
 - **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
 
+## Versão nova
+
+A regra é a do Mac e do Windows (`UpdateModel`), com a mesma linha em Configurações › Geral. Uma vez por dia, no fim de um pedido ou quando a pessoa volta ao computador, o app pergunta ao GitHub qual é a última versão, sem mandar nada sobre ela (`UpdateTransfer`). O primeiro olhar também pode vir 3 minutos depois de o app abrir. Fora isso nada roda (`LinuxUpdates`).
+
+Aqui ele só avisa. Instalar um pacote pede a senha de administrador, que é da pessoa, então o app não baixa nem instala nada: mostra o aviso uma vez por versão, quando não há pedido em andamento com a pessoa por perto e sem digitar há 5 s. Se não couber, tenta de novo por 2 minutos e depois espera o próximo pedido ou desbloqueio. O botão em Configurações › Geral abre a página do lançamento, também depois de reabrir o app. Um lançamento sem o pacote do Linux não conta como versão nova. Sem internet, com resposta estranha ou com versão igual ou menor, não há aviso. Um pacote com `~` na versão, como o de diagnóstico, não procura.
+
+Para provar antes de publicar, uma compilação de depuração aceita `--update-feed <arquivo>`, no formato de `docs/publicar-versao.md`.
+
 ## Protocolo da extensão
 
 O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
@@ -173,5 +181,5 @@ swift build --build-tests && scripts/linux-sound-test.sh
 - O que o Mac e o Windows têm e aqui ainda não:
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível), atualizações e enviar o relato de um problema pelo próprio app. Por enquanto o relato vira um arquivo. Os dois últimos dependem de uma versão publicada.
+  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial, as palavras ouvidas no teste do microfone (ele só mostra o nível) e enviar o relato de um problema pelo próprio app, que por enquanto vira um arquivo.
 - Outras versões do GNOME, KDE e outras distribuições.
