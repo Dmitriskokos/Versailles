@@ -283,9 +283,10 @@ public enum EarlyReading: Sendable {
 
 /// An observer that can hand out the screen while it still waits for it to settle.
 public protocol EarlyReadingObserver: DetailedObserver {
-    /// `reobserveDetailed(after:)`, with at most one `.screen` and one `.changed` on the way. `early` must not block.
+    /// `reobserveDetailed(after:picture:bringing:)`, with the picture, and at most one `.screen` and one `.changed` on the way.
+    /// `early` must not block.
     func reobserveDetailed(
-        after action: Action, early: @escaping @Sendable (EarlyReading) -> Void
+        after action: Action, bringing brought: BroughtApplication?, early: @escaping @Sendable (EarlyReading) -> Void
     ) async throws -> ScreenObservation
 }
 
@@ -322,10 +323,10 @@ public protocol DetailedObserver: Observer {
     /// The same; without the picture when nothing says a model will look at this screen. The next `currentObservation`
     /// then reads the screen again, with it.
     func reobserveDetailed(after action: Action, picture: Bool) async throws -> ScreenObservation
-    /// The same, after `app`, which was already running, was brought forward: the wait also ends once it is ready, that is
-    /// in front with its window and a focus, and still so after the reading. An application with no window yet, or that
-    /// changes it, keeps the whole wait.
-    func reobserveDetailed(after action: Action, picture: Bool, bringing app: AppRef) async throws -> ScreenObservation
+    /// The same, after an application was opened or brought forward: the wait also ends once it is ready, that is in front
+    /// with its window and a focus, and still so after the reading; for a step on what the window shows, once that has
+    /// stopped changing too. An application with no window yet, or that changes it, keeps the whole wait.
+    func reobserveDetailed(after action: Action, picture: Bool, bringing brought: BroughtApplication) async throws -> ScreenObservation
     /// Emits measurements intended for the latency bench.
     func measurementEvents() async -> AsyncStream<ObservationMeasurement>
 }
@@ -335,7 +336,9 @@ extension DetailedObserver {
         try await reobserveDetailed(after: action)
     }
 
-    public func reobserveDetailed(after action: Action, picture: Bool, bringing app: AppRef) async throws -> ScreenObservation {
+    public func reobserveDetailed(
+        after action: Action, picture: Bool, bringing brought: BroughtApplication
+    ) async throws -> ScreenObservation {
         try await reobserveDetailed(after: action, picture: picture)
     }
 }

@@ -285,10 +285,31 @@ public final class LinuxUIHost: @unchecked Sendable {
     }
 
     /// Does nothing while Settings is closed.
-    func updateSettings(_ description: String) { lock.withLock { settings }?.tell(.init(update: description)) }
+    func updateSettings(_ description: String) { tellSettings(.init(update: description)) }
+
+    func closeSettings() { tellSettings(.init(close: true)) }
+
+    /// How loud it is now, from 0 to 100.
+    func showSettingsLevel(_ percent: Int) { tellSettings(.init(level: percent)) }
+
+    /// The pointer is over it, or the keyboard on one of its buttons.
+    var isSettingsHeld: Bool { lock.withLock { settings }?.isHeld == true }
+
+    /// False when there is no window: a program without one may not write there.
+    func copy(_ text: String) -> Bool { tellSettings(.init(copy: text)) }
+
+    /// Asks where to keep a file, and writes it there: the window says `saved.report` when it is over, and nothing when the
+    /// person gives up. False when there is no window.
+    func save(_ text: String, as name: String) -> Bool { tellSettings(.init(save: .init(name: name, text: text))) }
+
+    @discardableResult private func tellSettings(_ message: LinuxSettingsWindow.Message) -> Bool {
+        guard let window = lock.withLock({ settings }), window.isOpen else { return false }
+        window.tell(message)
+        return true
+    }
 
     /// A question that needs more words than the pill has room for. No when Settings is closed meanwhile.
-    func ask(_ title: String, _ body: String, yes: String) async -> Bool {
+    func ask(_ title: String, _ body: String, yes: String?) async -> Bool {
         guard let window = lock.withLock({ settings }), window.isOpen else { return false }
         return await window.ask(title, body, yes: yes)
     }
@@ -297,15 +318,16 @@ public final class LinuxUIHost: @unchecked Sendable {
 /// The program that draws Settings, and the lines the two exchange, by a socket that nothing else can open.
 final class LinuxSettingsWindow: @unchecked Sendable {
     struct Message: Encodable {
-        struct Question: Encodable { var title: String, body: String, yes: String }
-        var open: String?, section: String?, update: String?, ask: Question?
+        struct Question: Encodable { var title: String, body: String, yes: String? }
+        struct File: Encodable { var name: String, text: String }
+        var open: String?, section: String?, update: String?, ask: Question?, copy: String?, save: File?, level: Int?, close: Bool?
     }
 
     private let program = Process()
     private let way: FileHandle
     private let lock = NSLock()
     private let changed: @Sendable (String) -> Void
-    private var heard = Data()
+    private var heard = Data(), held = false, isOver = false
     private var question: CheckedContinuation<Bool, Never>?
 
     /// Beside the program, or where whoever builds it says.
@@ -315,17 +337,23 @@ final class LinuxSettingsWindow: @unchecked Sendable {
     }
 
     /// Nil when it did not start. `changed`: one thing done in the window, `"id\tvalue"`.
-    init?(changed: @escaping @Sendable (String) -> Void) {
+    init?(command: [String]? = nil, changed: @escaping @Sendable (String) -> Void) {
         var ends: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends) == 0 else { return nil }
         way = FileHandle(fileDescriptor: ends[0], closeOnDealloc: true)
         self.changed = changed
-        program.executableURL = URL(fileURLWithPath: "/usr/bin/gjs")
-        program.arguments = ["-m", Self.script]
+        let command = command ?? ["/usr/bin/gjs", "-m", Self.script]
+        program.executableURL = URL(fileURLWithPath: command[0])
+        program.arguments = Array(command.dropFirst())
         let end = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
         (program.standardInput, program.standardOutput) = (end, end)
         way.readabilityHandler = { [weak self] in self?.read(Self.data(from: $0.fileDescriptor)) }
-        program.terminationHandler = { [weak self] _ in self?.answer(false) }
+        // One that was ended by force did not say that it closed, and a test may have the microphone open.
+        program.terminationHandler = { [weak self] _ in
+            guard let self else { return }
+            answer(false)
+            if !lock.withLock({ isOver }) { changed("window.closed\t") }
+        }
         do { try program.run() } catch {
             WindowsTrace.log("settings: the window did not open")
             return nil
@@ -335,6 +363,7 @@ final class LinuxSettingsWindow: @unchecked Sendable {
     }
 
     var isOpen: Bool { program.isRunning }
+    var isHeld: Bool { isOpen && lock.withLock { held } }
 
     func tell(_ message: Message) {
         guard var line = try? JSONEncoder().encode(message) else { return }
@@ -342,7 +371,7 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         try? way.write(contentsOf: line)
     }
 
-    func ask(_ title: String, _ body: String, yes: String) async -> Bool {
+    func ask(_ title: String, _ body: String, yes: String?) async -> Bool {
         answer(false)
         return await withCheckedContinuation { continuation in
             lock.withLock { question = continuation }
@@ -374,7 +403,13 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         }
         for line in lines {
             guard let text = try? JSONDecoder().decode(String.self, from: line) else { continue }
-            if text.hasPrefix("ask\t") { answer(text == "ask\tyes") } else { changed(text) }
+            switch text.prefix(while: { $0 != "\t" }) {
+            case "ask": answer(text == "ask\tyes")
+            case "held": lock.withLock { held = text == "held\t1" }
+            default:
+                if text.hasPrefix("window.closed\t") { lock.withLock { isOver = true } }
+                changed(text)
+            }
         }
     }
 

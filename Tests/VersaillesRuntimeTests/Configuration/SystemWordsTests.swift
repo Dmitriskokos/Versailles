@@ -178,6 +178,13 @@ struct SystemWordsTests {
             == "Para usar a sua assinatura do Claude, aceite antes o aviso em Ajustes › Provedores.")
     }
 
+    @Test(arguments: [(HostSystem.mac, "abre o Notas", "open Notes"), (.windows, "abre o Bloco de Notas", "open Notepad"),
+                      (.linux, "abre o Editor de Texto", "open Text Editor")])
+    func theSimpleCommandOfTheExampleOpensAnAppThatIsThere(_ system: HostSystem, _ portuguese: String, _ english: String) {
+        #expect(DecisionKeyHelp.text(.key, preferredLanguages: ["pt-BR"], on: system).contains("“\(portuguese)”"))
+        #expect(DecisionKeyHelp.text(.key, preferredLanguages: ["en-US"], on: system).contains("“\(english)”"))
+    }
+
     @Test func windowsLocalModeOnlyDoesNotSendToTheDecisionGroup() {
         let pt = SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .windows)
         let en = SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .windows)

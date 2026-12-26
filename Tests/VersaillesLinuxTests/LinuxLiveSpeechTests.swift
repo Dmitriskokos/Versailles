@@ -156,8 +156,11 @@ private final class UnansweredOverlay: Overlay {
         func release() { assembly.heard(.shortcut(.released, at: now)) }
         func opens(_ count: Int) async throws { try await talks(until: "\(count) opened") { await opened.count >= count } }
         func shows(_ words: String) async throws { try await talks(until: "\(words) is shown") { shown.contains { $0.hasPrefix(words) } } }
+        /// At rest with nothing left to begin: between a part and the turn of the final there is a moment that looks the same.
         func rests() async throws {
-            try await eventually("nothing goes on") { await assembly.isResting() && assembly.voiceOfTheSession?.isMidRequest != true }
+            try await eventually("nothing goes on") {
+                await assembly.isResting() && assembly.voiceOfTheSession?.isMidRequest != true && assembly.voiceOfTheSession?.live?.live.queueTask == nil
+            }
         }
         var opened: [String] {
             get async { await hands.actions.compactMap { if case let .openApplication(name) = $0 { name } else { nil } } }

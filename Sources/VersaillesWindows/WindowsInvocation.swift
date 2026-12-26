@@ -54,7 +54,10 @@ public final class WindowsInvocation: @unchecked Sendable {
         }, act: { [weak self] in self?.act($0) }, defaults: hints)
         hold.withLock { $0 = followed }
         watching = [Task { [weak self, bus = assembly.eventBus] in
-            for await event in await bus.subscribe() {
+            let events = await bus.subscribe()
+            // The shortcut is followed already, and what it began before this was told to nobody.
+            if let state = await self?.assembly.currentSession()?.state, state != .idle { self?.changed(to: state) }
+            for await event in events {
                 if case let .stateChanged(state) = event { self?.changed(to: state) }
             }
         }, Task { @MainActor [weak self] in
@@ -109,6 +112,7 @@ public final class WindowsInvocation: @unchecked Sendable {
     private func act(_ action: ShortcutHold.Action) {
         switch action {
         case .open:
+            limits?.pressed()
             host.showInvocation(focusVoice: true)
             onShortcut { [self] in
                 if await assembly.listenForTheBar(held: true) { keys?.opened() } else { keys?.closed() }

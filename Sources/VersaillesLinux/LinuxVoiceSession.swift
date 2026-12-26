@@ -25,7 +25,7 @@ final class LinuxVoiceSession: Sendable {
         var isFollowed = false
         var lastOpening: Task<Bool, Never>?
         var limit = Duration.seconds(10)
-        var test: (any AudioInput)?
+        var test: (any AudioInput & AnyObject)?
         var requests: RequestUnderWay?
         var conversation: OpenConversation?
     }
@@ -155,7 +155,7 @@ final class LinuxVoiceSession: Sendable {
     func nameGoesFirst(since presses: Int) -> Bool { state.withLock { $0.opening == 0 && $0.presses == presses } && !hold.isPressed }
 
     /// False: nobody is there to see that the microphone is open.
-    func testBegins(with microphone: any AudioInput) -> Bool {
+    func testBegins(with microphone: any AudioInput & AnyObject) -> Bool {
         state.withLock {
             guard !$0.isAway else { return false }
             $0.test = microphone
@@ -163,11 +163,14 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    /// False: the screen locked meanwhile, and what it heard is nobody's.
-    func testEnded() -> Bool {
+    /// Nobody closed it since: not the lock, nor the person, nor another test in its place.
+    func isTest(_ microphone: any AudioInput & AnyObject) -> Bool { state.withLock { $0.test === microphone } }
+    func testEnded(_ microphone: any AudioInput & AnyObject) { state.withLock { if $0.test === microphone { $0.test = nil } } }
+    /// For the person to close it.
+    func takeTest() -> (any AudioInput)? {
         state.withLock {
             defer { $0.test = nil }
-            return $0.test != nil
+            return $0.test
         }
     }
 }
@@ -367,11 +370,13 @@ extension WindowsSessionAssembly {
     /// False: nothing is listening. `held`: the shortcut is down, and the keys opened the microphone (`WindowsHoldToTalk`).
     @discardableResult
     public func listenForTheBar(held: Bool = false) async -> Bool {
-        await listen(held ? Press(closings: voiceSession.pressBegins(nil), opening: nil) : openAtThePress(), held: held)
+        await listen(held ? Press(locks: voiceSession.locks, closings: voiceSession.pressBegins(nil), opening: nil) : openAtThePress(), held: held)
     }
 
     /// The person asked to be heard.
     private struct Press: Sendable {
+        /// How many times the screen had locked: what opens for this press after one more is nobody's.
+        let locks: Int
         /// ``LinuxVoiceSession/closes()``, until then.
         let closings: Int
         /// Of the microphone. Nil: the keys opened it.
@@ -417,7 +422,7 @@ extension WindowsSessionAssembly {
         if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
             let state = await session.state, isReadingAloud = await session.isReadingAloud
             if [.idle, .interrupted, .error].contains(state) || isReadingAloud {
-                await startListening(held: held, conversation: conversation)
+                await LinuxVoiceSession.$asked.withValue(press.locks) { await startListening(held: held, conversation: conversation) }
                 if voiceSession.isStillAsked(press.closings) { return await session.state == .listening }
                 // Whoever closed it meanwhile may have found nothing open to close.
                 await endWhatListens()
@@ -431,7 +436,7 @@ extension WindowsSessionAssembly {
     /// Now, and not when the bar and the session are ready: the person speaks with the key. ``listen(_:held:conversation:)`` ends what
     /// begins here.
     private func openAtThePress() -> Press {
-        Press(closings: voiceSession.pressBegins(tail), opening: Task {
+        Press(locks: voiceSession.locks, closings: voiceSession.pressBegins(tail), opening: Task {
             guard hearsSpeech, !voiceSession.isAway else { return }
             parakeetInUse()?.prepare()
             // As `VoicePipeline` opens it: with something else, it would close and open again.
@@ -602,9 +607,12 @@ extension WindowsSessionAssembly {
 
     /// The model chosen for this computer. With none in use, it leaves the memory.
     func parakeetInUse() -> WindowsParakeet? {
-        let folder = voiceModels.inUse.flatMap(voiceModels.folder(of:))
+        let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
         return stateLock.withLock {
-            if parakeet?.folder != folder { parakeet = folder.map { WindowsParakeet(folder: $0) } }
+            if parakeet?.folder != folder {
+                // Settings then offers to download it again.
+                parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
+            }
             return parakeet
         }
     }
