@@ -443,7 +443,7 @@ public struct ActionExecutor: Sendable {
     ///   - pointerClock: times the short wait a real click gives the visible cursor (`pointerArrivalCap`).
     ///   - typingPacing: how text is typed: blocks with no wait by default, see `TypingPacing`.
     ///   - menuCommand: presses the menu item that stands for the keys of a window's place (`WindowHalf`). Without one the
-    ///     keys are sent.
+    ///     keys are sent, except to a terminal.
     ///   - style: the person's "Como escrever" and "Onde agir" choices; read once at the start of every step.
     ///   - logSink: where a drag given up halfway is noted ("drag cancelled"). Without one nothing is logged.
     ///   - system: the one whose names `open` understands.
@@ -1163,6 +1163,10 @@ public struct ActionExecutor: Sendable {
                 guard await half.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(half) }
                 await tracker.markEffectApplied()
                 return
+            }
+            // A terminal would take the arrow for itself, and nobody was asked about writing there.
+            if let half = WindowHalf(combo), SurfaceClassifier.isShellSurface(app: app, on: system) {
+                throw TargetResolutionError.noWindowCommand(half)
             }
             await focusPageBeforePageEnd(combo, in: app)
             let key = await asThisMacTakesIt(combo, in: app)

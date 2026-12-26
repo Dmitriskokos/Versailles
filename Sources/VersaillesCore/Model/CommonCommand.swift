@@ -95,6 +95,15 @@ public enum CommonCommand: String, CaseIterable, Sendable {
         }
     }
 
+    /// The commands that hide, minimize, fill or place the window in front. None of them writes in it.
+    private static let ofTheWindow: [Self] = [.hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight]
+
+    /// Whether `keys` are one of those commands on `system`, and not only keys that look alike: ⌃→ without fn is typed in a terminal, and on
+    /// Windows, where Ctrl+M is a Return there, only the commands done without a key are (`WindowsCommand.isDoneWithoutKeys`).
+    package static func onlyMovesTheWindow(_ keys: KeyCombo, on system: HostSystem) -> Bool {
+        ofTheWindow.contains { $0.keys(on: system) == [keys] }
+    }
+
     /// A key of a PC, by the name a step gives it.
     private func typed(_ key: KeyName, _ modifiers: Set<Modifier> = []) -> [KeyCombo] { [KeyCombo(key, modifiers).fromWindows] }
 
