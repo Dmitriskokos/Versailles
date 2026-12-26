@@ -333,6 +333,59 @@ struct AfterOpeningAskingAheadTests {
         #expect(stage.reader.treeCount == 2)
     }
 
+    @Test("the reading made to think ahead takes no try from those that count: one voided is still made again", arguments: [
+        (false, [210]), (true, [-5, 200]),
+    ] as [(Bool, [Int])])
+    func countedReadingVoided(wasRunning: Bool, delays: [Int]) async throws {
+        let stage = Stage()
+        if delays[0] < 0 {
+            // It says something as it comes forward: it is not quiet at first.
+            await stage.observer.beginActiveObservation(readingAhead: false)
+            #expect(await SignalWait.poll(every: .milliseconds(1)) { stage.reader.listenerCount == 1 })
+            let heard = await stage.observer.testingSignalsHeard()
+            stage.reader.announce(.focusChanged)
+            #expect(await SignalWait.poll(every: .milliseconds(1)) { await stage.observer.testingSignalsHeard() > heard })
+        }
+        stage.after(delays.last!) { $0.value = "whole" }
+        let (observation, spent, handed) = try await open(stage, wasRunning: wasRunning)
+        #expect(shown(observation) == "whole")
+        #expect(observation.measurement.settleEvidence == .ready)
+        #expect(spent < .milliseconds(450), "\(spent)")
+        #expect(handed.screens.count == 1)
+        #expect(stage.reader.treeCount <= 3)
+    }
+
+    @Test("in a window slow to read, it takes no time from the one that counts")
+    func slowToRead() async throws {
+        let stage = Stage { $0.pageCost = .milliseconds(145) }
+        _ = try await stage.time.run { try await stage.observer.currentDetailedObservation() }
+        let read = stage.reader.treeCount
+        stage.after(20)
+        let (observation, spent, handed) = try await open(stage, wasRunning: false)
+        #expect(observation.measurement.settleEvidence == .ready)
+        #expect(spent < .milliseconds(450), "\(spent)")
+        #expect(handed.screens.count == 1)
+        #expect(stage.reader.treeCount == read + 1)
+    }
+
+    @Test("a window so slow to read that no reading can count before the ceiling is still thought of meanwhile")
+    func tooSlowToCount() async throws {
+        let stage = Stage { $0.pageCost = .milliseconds(245) }
+        _ = try await stage.time.run { try await stage.observer.currentDetailedObservation() }
+        let (observation, _, handed) = try await open(stage, wasRunning: false)
+        #expect(observation.measurement.settleEvidence == .timeout)
+        #expect(handed.screens.count == 1 && handed.changes == 0)
+    }
+
+    @Test("a window of texts alone, of an application that announces nothing, is thought of during the whole wait", arguments: [true, false])
+    func onlyTexts(wasRunning: Bool) async throws {
+        let stage = Stage { ($0.isFilled, $0.announces, $0.others) = (false, false, [element(.staticText, "AXStaticText", value: "Olá")]) }
+        let (observation, _, handed) = try await open(stage, wasRunning: wasRunning)
+        #expect(observation.measurement.settleEvidence == .timeout)
+        let first = try #require(handed.screens.first)
+        #expect(stage.opened.duration(to: first.at) < .milliseconds(150))
+    }
+
     @Test("the application from before, still in front, is neither read nor handed out")
     func comesForwardLate() async throws {
         let stage = Stage { $0.front = desk }
