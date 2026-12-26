@@ -120,9 +120,9 @@ export class Pill {
     }
 
     /**
-     * `kind`: of what the person can do, a group of buttons. `isMessage`: `title` is all there is to read, as long as it is. `isWide`: as
-     * wide as its detail.
-     * @param {{state: string, title: string, detail: ?string, isMessage: boolean, isWide: ?boolean, kind: ?string}} face
+     * `kind`: of what the person can do, a group of buttons. `isMessage`: `title` is all there is to read, in two lines at most.
+     * `isNotice`: a word of the program. `isWide`: as wide as its detail.
+     * @param {{state: string, title: string, detail: ?string, isMessage: boolean, isNotice: ?boolean, isWide: ?boolean, kind: ?string}} face
      * @param {{inPlace: boolean, from: ?number}} options `from`: the width of what was there until now, in the same place
      */
     show(face, {inPlace = false, from = null} = {}) {
@@ -142,20 +142,20 @@ export class Pill {
         this._go();
     }
 
-    /** The answer, as much of it as came, in the pill that was thinking of it. `kind`: of its button. */
-    write(text, {isComplete, kind}) {
+    /** The answer, as much of it as came, in the pill that was thinking of it. It has no button, as on the Mac. */
+    write(text, {isComplete}) {
         const time = now(), reduced = !St.Settings.get().enable_animations, {answer} = this, isNew = !this.hasAnswer;
         if (isNew) {
             const frame = this.isOpen && !answer.isOn ? this._motion.at(time) : null, isAppearing = this._motion?.opening && time - this._motion.start < 0.16;
             answer.begin(time, {width: frame?.width ?? CAPSULE, height: CAPSULE, mark: this._mark, fadesIn: !frame || isAppearing, reduced, available: this._available});
         }
         answer.write(time, text, isComplete);
-        const {width, height} = answer.size, keepsButtons = this.isOpen && this._face?.kind === kind && this._areButtonsIn;
-        this._face = {state: this._face?.state ?? 'ready', title: '', detail: null, isMessage: false, kind};
+        const {width, height} = answer.size;
+        this._face = {state: this._face?.state ?? 'ready', title: '', detail: null, isMessage: false, kind: null};
         this._motion = new Motion({start: time - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height, reduced});
         this.actor.show();
         this.actor.reactive = true;
-        if (!keepsButtons) this._bringButtons(isNew ? 0.3 : 0);
+        this._cancelButtons();
         this._go();
     }
 
@@ -163,13 +163,6 @@ export class Pill {
     sign(kind) {
         this.answer.sign(kind, now());
         this._go();
-    }
-
-    /** Another button in the same place. */
-    setKind(kind) {
-        if (!this._face || this._face.kind === kind) return;
-        this._face.kind = kind;
-        this._bringButtons(0);
     }
 
     /** What comes now goes on from the size the answer has. */
@@ -260,9 +253,9 @@ export class Pill {
         return all.reduce((sum, width) => sum + width, 0) + 10 * Math.max(0, all.length - 1);
     }
 
-    /** Whether, under the name of the state, it is seen whole. `isWide`: in a pill as wide as they get, with no button. */
-    fitsInLine(text, isWide = false) {
-        const room = isWide ? Math.min(MOST_WIDE, this._available) - 58 - 10 : 350 - 58 - 36 - 18;
+    /** Whether, under the name of the state, it is seen whole in a pill as wide as they get, with its button. */
+    fitsInLine(text) {
+        const room = Math.min(MOST_WIDE, this._available) - 112;
         return this._size(text, WORDS.detail, -1, false)[0] <= room && !text.includes('\n');
     }
 
@@ -278,26 +271,24 @@ export class Pill {
 
     /** How wide and how high this face is, with its words where they go. */
     _measure() {
-        const {state, title, detail, isMessage, kind} = this._face, buttons = this._widthOfButtons();
-        const [wide] = detail ? this._size(detail, WORDS.detail, -1, false) : [0], extra = wide + 68 + buttons;
+        const {state, title, detail, isMessage, isNotice, kind} = this._face, buttons = this._widthOfButtons();
+        // A pill made wider not to cut its detail leaves it a little away from what comes after.
+        const [wide] = detail ? this._size(detail, WORDS.detail, -1, false) : [0], extra = wide + 76 + buttons;
         const least = {ready: 162, listening: 230, thinking: 190, speaking: 190, acting: 168, asking: 360, interrupted: 220, failed: 232}[state];
         const most = Math.min(MOST_WIDE, this._available);
-        let width = detail ? Math.max(least, 350, this._face.isWide ? extra : 0) : least;
+        let width = detail ? Math.max(least, 350) : least;
         this._size15 = WORDS.size;
         if (kind === 'question') width = Math.max(least, Math.ceil(this._size(title, WORDS.size)[0]) + 68 + buttons + 20);
-        else if (isMessage) for (width = 396 + buttons; width < MOST_WIDE && this._size(title, WORDS.small, width - 88 - buttons)[2] > 2;) width += 10;
+        else if (isMessage || isNotice) for (width = 396 + buttons; width < MOST_WIDE && this._size(isNotice ? detail : title, WORDS.small, width - 88 - buttons)[2] > 2;) width += 10;
+        if (this._face.isWide) width = Math.max(width, extra);
         // In the middle of the screen, an odd one would put everything between two pixels.
         width = 2 * Math.ceil(Math.min(most, width) / 2);
         const left = kind === 'question' ? 58 : 14 + (state === 'listening' ? METER : MARK) + 12;
         const right = buttons + (kind === 'question' ? 20 : state === 'failed' && buttons ? 18 : 10), room = width - left - right;
-        let height = CAPSULE;
-        if (isMessage) {
-            // A little smaller when that is all it takes to fit in two lines.
-            if (this._size(title, WORDS.size, room)[2] > 2 && this._size(title, WORDS.small, room)[2] <= 2) this._size15 = WORDS.small;
-            height = Math.min(MOST_HIGH, Math.max(CAPSULE, this._size(title, this._size15, room)[1] + 20));
-        }
-        this._place = {width, height, left, room};
-        return {width, height};
+        // A little smaller when it does not fit in two lines.
+        if (isMessage && this._size(title, WORDS.size, room)[2] > 2) this._size15 = WORDS.small;
+        this._place = {width, height: CAPSULE, left, room};
+        return {width, height: CAPSULE};
     }
 
     /** Puts everything of the face in its place. Only its reach and its buttons move with the pill. */
@@ -318,8 +309,9 @@ export class Pill {
         this._detail.style = `font-size: ${size}px; color: ${css(this._colours.detail)};`;
         const under = line ? this._size('Ag', size, -1, false)[1] + 1 : 0, words = this._size(title, this._size15, this._title.clutter_text.line_wrap ? room : -1)[1];
         // Two whole lines in the capsule, and one when there is a line under them. The rest of a question is scrolled to.
-        const most = isQuestion ? (under ? 1 : 2) * this._size('Ag', this._size15)[1] : height - (this._face.isMessage ? 20 : 0) - under;
-        const shown = Math.min(words, most), top = Math.round((height - shown - under) / 2);
+        const most = (under ? 1 : 2) * this._size('Ag', this._size15)[1], shown = Math.min(words, most), top = Math.round((height - shown - under) / 2);
+        // Of what is only read, the rest is cut with an ellipsis.
+        this._title.set_height(this._face.isMessage ? shown : -1);
         this._scroll.set({x: left, y: top, width: room, height: shown});
         this._detail.set({x: left, y: top + shown + 1, width: room});
         this._words.set_size(width, height);
@@ -337,7 +329,7 @@ export class Pill {
         if (!this._colours || !this._face) return;
         const {state, kind, isMessage} = this._face, isLong = isMessage || kind === 'question';
         this._title.style = `font-weight: 600; font-size: ${this._size15 ?? WORDS.size}px; color: ${css(this._colours.text)};`;
-        this._title.clutter_text.set({line_wrap: isLong, ellipsize: isLong ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END});
+        this._title.clutter_text.set({line_wrap: isLong, ellipsize: kind === 'question' ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END});
         this._detail.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._scroll.vadjustment.value = 0;
         this._lay();

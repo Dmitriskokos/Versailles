@@ -12,8 +12,7 @@ import {CAPSULE, Spring, ease} from './motion.js';
 
 const SIZE = 17, LINE = 23, MOST_LINES = 5, WIDEST = 400, NARROWEST = 150;
 const LEFT = 58, TOP = 16;
-/** After the words: the room of the button, which the Mac does not have. */
-const RIGHT = 14 + 36 + 10;
+const RIGHT = 24;
 const MARK = 32, GLOW = 18;
 /** In seconds. */
 const TITLE = 0.09, WORD = 0.2, SIGN = 0.18, ASIDE = 0.12;
@@ -90,7 +89,7 @@ export class Answer {
             const context = area.get_context(), {kind} = area;
             if (this._colours && kind) {
                 shaded(context, GLOW, area.width, area.height, this._colours.markShadow,
-                    target => kind === 'ribbon' ? ribbon(target, MARK) : symbol(target, kind, MARK, this._colours.shield));
+                    target => kind === 'ribbon' ? ribbon(target, MARK) : symbol(target, kind, MARK, this._colours.accent));
             }
             context.$dispose();
         });
@@ -160,7 +159,7 @@ export class Answer {
         this._moves(Spring.LASTS, now);
         this.button.set({visible: isComplete, reactive: isComplete, accessible_name: text});
         this.button.set_position(0, 0);
-        this.button.set_size(width - RIGHT + 4, height);
+        this.button.set_size(width, height);
     }
 
     /** The mark at the left: the ribbon, `copy` under the pointer and `copied` once it was. */
@@ -298,7 +297,7 @@ export class Answer {
         const seen = Math.round(255 * content), target = this.size.width, change = ease((now - this._signedAt) / SIGN);
         this._sheet.set({visible: true, opacity: seen});
         this._sheet.set_size(target, this.size.height);
-        reach(this._sheet, target, width, height, RIGHT - 20);
+        reach(this._sheet, target, width, height);
         for (const area of this._signs) area.visible = area === this._newSign || (area === this._oldSign && change < 1);
         const size = 1 - 0.25 * change;
         this._oldSign?.set({opacity: seen * (1 - change), scale_x: size, scale_y: size});

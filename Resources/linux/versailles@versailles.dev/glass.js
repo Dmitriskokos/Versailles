@@ -16,15 +16,15 @@ const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffe
             'cogl_color_out *= 1.0 - missing * clamp((cogl_tex_coord_in[0].x * whole - edge + 44.0) / 34.0, 0.0, 1.0);', false);
     }
 
-    set(whole, edge, kept) {
+    set(whole, edge) {
         this._names ??= ['whole', 'edge', 'missing'].map(name => this.get_uniform_location(name));
-        [whole, edge - kept, Math.min(1, Math.max(0, (whole - edge) / 24))].forEach((value, i) => this.set_uniform_float(this._names[i], 1, [value]));
+        [whole, edge, Math.min(1, Math.max(0, (whole - edge) / 24))].forEach((value, i) => this.set_uniform_float(this._names[i], 1, [value]));
         this.queue_repaint();
     }
 });
 
-/** Shows as much of `actor` as fits in `edge`, when it was laid out for `whole`. `kept`: at the end of it, of what is over the words. */
-export function reach(actor, whole, edge, height, kept = 0) {
+/** Shows as much of `actor` as fits in `edge`, when it was laid out for `whole`. */
+export function reach(actor, whole, edge, height) {
     const isCut = edge < whole - 0.5;
     let effect = actor.get_effect('reach');
     if (!effect) {
@@ -34,7 +34,7 @@ export function reach(actor, whole, edge, height, kept = 0) {
     }
     actor.set_clip(0, 0, edge, height);
     effect.enabled = isCut;
-    if (isCut) effect.set(whole, edge, kept);
+    if (isCut) effect.set(whole, edge);
 }
 
 // The reference range for the material under the veil is measured in DobraTheme.swift.
