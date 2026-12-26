@@ -182,7 +182,7 @@ extension WindowsSessionAssembly {
         let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
             speechToText: recognizer,
-            textToSpeech: textToSpeech,
+            textToSpeech: test.reading ?? textToSpeech,
             audioOutput: assistantSpeakers,
             hostTime: { WindowsAudioInput.hostTimeNanos() },
             releasedAt: { [tail] in tail.releasedAt },
@@ -247,7 +247,7 @@ extension WindowsSessionAssembly {
         case .invocationListeningStopped, .invocationCancelled:
             // Before the task has its turn: the person may press again.
             voiceSession.closes()
-            Task { await endWhatListens() }
+            voiceSession.hold.enqueue { [self] in await endWhatListens() }
         case .invocationTextSubmitted(let text):
             voiceSession.closes()
             Task { await submitText(text) }
@@ -437,7 +437,11 @@ extension WindowsSessionAssembly {
                 if await coordinator.listenAgain() { return true }
                 uiOverlay?.hideOpenMicrophone()
                 return false
-            }, close: { await coordinator.endListening() }),
+            }, close: { await coordinator.endListening() }, rest: {
+                // Told late, it may find the microphone of the next press: that one is not its to close.
+                guard let listening = voice.listening, await coordinator.state != .listening else { return }
+                await voice.stopListening(listening)
+            }),
             window: { [weak self] in
                 let settings = WakeSettings.load()
                 return voice.isUntilTold && self?.hearsHere == true ? settings.listeningDuration : self?.openWindow(settings)
