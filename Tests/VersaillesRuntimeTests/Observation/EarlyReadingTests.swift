@@ -75,7 +75,7 @@ private struct Stage {
     }
 
     func wait(after action: Action = press) -> Task<ScreenObservation, Error> {
-        Task { [observer, handedOut] in try await observer.reobserveDetailed(after: action) { handedOut.note($0) } }
+        Task { [observer, handedOut] in try await observer.reobserveDetailed(after: action, bringing: nil) { handedOut.note($0) } }
     }
 
     /// Time runs until something is handed out, and stops there.
