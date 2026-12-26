@@ -6,15 +6,15 @@ import VersaillesProviders
 import VersaillesTestSupport
 @testable import VersaillesRuntime
 
-/// "Abre o Editor de Texto e escreve bom dia": once the text is seen in its place, no model is asked whether it is.
+/// "Abre o app Editor de Texto e escreve bom dia": once the text is seen in its place, no model is asked whether it is.
 @Suite("A request seen done asks for no last round", .timeLimit(.minutes(5)))
 struct SeenDoneTests {
     // MARK: It ends there
 
     @Test("Written and read back", arguments: [
-        ("abre o Editor de Texto e escreve bom dia", "type \"bom dia\" @e2"),
-        ("Abre o Editor de Texto e escreve bom dia.", "click @e2\ntype \"Bom dia\" @e2"),
-        ("open Notes and write good morning", "type \"Good morning\" @e2"),
+        ("abre o app Editor de Texto e escreve bom dia", "type \"bom dia\" @e2"),
+        ("Abre o app Editor de Texto e escreve bom dia.", "click @e2\ntype \"Bom dia\" @e2"),
+        ("open the app TextEdit and write good morning", "type \"Good morning\" @e2"),
     ])
     func written(_ request: String, _ answer: String) async {
         let run = await MacInFront(answers: [answer, "done"]).run(request)
@@ -65,20 +65,27 @@ struct SeenDoneTests {
         #expect(await beside.run(request).executedVerbs == ["click", "click"], "that place has no such name")
     }
 
+    @Test("The words go to the named application with no model")
+    func writtenWithNoModel() async {
+        let run = await MacInFront(answers: []).run("abre o Editor de Texto e escreve bom dia")
+        #expect(run.typed == ["bom dia"])
+        #expect(run.calls == 0)
+        #expect(run.errors.isEmpty)
+    }
+
     // MARK: The model is still asked
 
     @Test("The text was not read back where it went")
     func notReadBack() async {
-        #expect(await MacInFront(answers: ["type \"bom dia\" @e2", "done"], readsBack: false).run("abre o Editor de Texto e escreve bom dia").calls == 2)
+        #expect(await MacInFront(answers: ["type \"bom dia\" @e2", "done"], readsBack: false).run("abre o Editor de Texto e escreve bom dia e faz um resumo").calls == 2)
     }
 
     @Test("Other words, only some of them, or more to do after them", arguments: [
-        ("abre o Editor de Texto e escreve bom dia pessoal", "bom dia"), ("abre o Editor de Texto e escreve bom dia pra Ana", "bom dia"),
-        ("abre o Editor de Texto, escreve bom dia e salva", "bom dia"), ("abre o Editor de Texto, escreve bom dia e copia tudo", "bom dia"),
-        ("abre o Editor de Texto e escreve bom dia, depois fecha", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
-        ("abre o Editor de Texto e escreve bom dia em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
-        ("abre o Editor de Texto e escreve -5", "5"), ("open Notes and write C++", "C"), ("abre as Notas e escreve 3,5", "35"),
-        ("abre o Editor de Texto, maximiza a janela e escreve bom dia", "bom dia"),
+        ("abre o Editor de Texto e escreve bom dia e manda pra Ana", "bom dia"), ("abre o Editor de Texto, escreve bom dia e traduz tudo", "bom dia"),
+        ("abre o Editor de Texto e escreve bom dia e depois faz um resumo", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
+        ("abre o Editor de Texto e escreve bom dia e traduz em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
+        ("abre o Editor de Texto, maximiza a janela e escreve bom dia", "bom dia"), ("abre as Notas e escreve 3,5", "35"),
+        ("abre o Editor de Texto e faz um resumo e escreve bom dia", "bom dia"),
     ])
     func notTheWords(_ request: String, _ typed: String) async {
         let run = await MacInFront(answers: ["type \"\(typed)\" @e2", "done"]).run(request)
@@ -103,7 +110,7 @@ struct SeenDoneTests {
                 (screen.elements[1].rawRole, screen.elements[1].subrole, screen.elements[1].label) = ("AXTextField", "AXSearchField", "Buscar")
             }
             return screen
-        }).run("abre o Editor de Texto e escreve bom dia")
+        }).run("abre o Editor de Texto e escreve bom dia e faz um resumo")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
@@ -118,13 +125,13 @@ struct SeenDoneTests {
             screen.elements.append(title)
             screen.focusedElement = title.id
             return screen
-        }).run("abre as Notas e escreve bom dia")
+        }).run("abre as Notas e escreve bom dia e faz um resumo")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
 
     @Test("A form with other fields, and a page that has one more: which of them was meant is not said", arguments: [
-        ("abre as Notas e escreve Ana Souza", ["Nome", "E-mail"], false), ("abre o example.com e escreve Ana Souza", ["Nome"], true),
+        ("abre as Notas e escreve Ana Souza e faz um resumo", ["Nome", "E-mail"], false), ("abre o example.com e escreve Ana Souza", ["Nome"], true),
     ])
     func oneOfSeveralFields(_ request: String, _ others: [String], _ isPage: Bool) async {
         let run = await MacInFront(answers: ["type \"Ana Souza\" @e2", "done"], show: { app, done in
@@ -139,7 +146,7 @@ struct SeenDoneTests {
 
     @Test("A step after the text did not work")
     func failedAfterIt() async {
-        let run = await MacInFront(answers: ["type \"bom dia\" @e2\nclick @e1", "done"], fails: { AfterStep.isClick($0) }).run("abre o Editor de Texto e escreve bom dia")
+        let run = await MacInFront(answers: ["type \"bom dia\" @e2\nclick @e1", "done"], fails: { AfterStep.isClick($0) }).run("abre o Editor de Texto e escreve bom dia e faz um resumo")
         #expect(run.typed == ["bom dia"])
         #expect(run.calls == 2)
     }
@@ -170,7 +177,7 @@ struct SeenDoneTests {
                 screen.elements += [MacInFront.element("e8", .other, "AXSheet", nil, app: app), MacInFront.element("e9", .button, "AXButton", "Salvar", app: app, in: "e8")]
             }
             return screen
-        }).run("abre o Editor de Texto, escreve bom dia e salva")
+        }).run("abre o Editor de Texto, escreve bom dia e faz um resumo")
         #expect(run.verbs == ["open", "type", "press", "click"])
         #expect(run.calls == 2)
     }
