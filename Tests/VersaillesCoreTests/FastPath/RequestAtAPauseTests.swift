@@ -398,8 +398,8 @@ struct RequestAtAPauseTests {
     }
 
     @Test("a stop at the end is the last word: no window is placed after it", arguments: [
-        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, para"), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita. Para."),
-        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, não, para"), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, stop"),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, para"), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita para."), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita. Para."),
+        ("pt-BR", "abre o Terminal", "abre o Terminal na direita, não, para"), ("pt-BR", "abre o Terminal", "Abre o Terminal na direita, não para."), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, stop"),
         ("pt-BR", "abre o Terminal", "abre o Terminal na direita, deixa"), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, pare"),
         ("pt-BR", "abre o Terminal", "abre o Terminal na direita, chega"), ("pt-BR", "abre o Terminal", "abre o Terminal na direita, espera"),
         ("pt-BR", "abre o Terminal", "abre o Terminal na direita e a Calculadora na esquerda, para"),
@@ -411,7 +411,7 @@ struct RequestAtAPauseTests {
         switch pause.rest(of: done, in: sentence) {
         case .nothing: break
         // The opening is what is taken back, by who reads it.
-        case let .request(rest, _): #expect(["não, para", "deixa"].contains { sentence.hasSuffix($0) } && rest == sentence, "\(rest)")
+        case let .request(rest, _): #expect(["não, para", "não para.", "deixa"].contains { sentence.hasSuffix($0) } && rest == sentence, "\(rest)")
         }
         #expect(pause.mayRunAlready(in: sentence, after: done.components(separatedBy: ", ")) == nil)
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
