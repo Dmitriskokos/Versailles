@@ -72,13 +72,13 @@ import VersaillesRuntime
         defer { bench.end() }
         func canRestore() async -> Bool { await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .link) }
         #expect(await !canRestore())
-        for change in ["confirm.payOrBuy\t1", "confirm.deletePermanently\t0", "confirm.sendOrPublish\t0"] {
+        for change in ["confirm.payOrBuy\t0", "confirm.deletePermanently\t0", "confirm.sendOrPublish\t0"] {
             await bench.take(change)
             #expect(await canRestore(), "\(change)")
             await bench.take("confirm.restore")
             #expect(await !canRestore(), "\(change)")
         }
-        await bench.take("confirm.payOrBuy\t1", "confirm.payOrBuy\t0")
+        await bench.take("confirm.payOrBuy\t0", "confirm.payOrBuy\t1")
         #expect(await !canRestore(), "put back by hand")
     }
 }
