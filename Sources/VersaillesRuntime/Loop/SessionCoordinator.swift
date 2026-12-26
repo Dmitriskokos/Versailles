@@ -637,6 +637,8 @@ public actor SessionCoordinator {
     private var turnJournalBaseline: UUID?
     /// What the clause this request goes on with already did (`Transcript.continuesLastAction`).
     private var turnStepsDoneWhileSpeaking: [Action] = []
+    /// What the beginning of this same speech opened last (`SpokenPart`).
+    private var turnOpenedWhileSpeaking: AppRef?
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
 
@@ -2912,6 +2914,7 @@ public actor SessionCoordinator {
         let spoken = takeSpokenPart(for: transcript)
         turnItem = spoken?.item
         turnEmptyField = spoken?.filled
+        turnOpenedWhileSpeaking = spoken?.opened
         defer { keepSpokenPart(of: transcript, generation: generation) }
         forgetTheLastTurn(for: transcript, continuedQuestion: continuedQuestion, pausesPlayer: pausesPlayer)
         turnCreatedItemApplication = createdItemApplication ?? turnItem.flatMap { $0.isLost ? nil : $0.application }
@@ -3718,6 +3721,7 @@ public actor SessionCoordinator {
         if observationLacksPicture {
             var words = RoutingContext(history: history, sessionOpen: true)
             (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
+            words.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
             if PlayerControls.playsOrPauses(transcript) {
                 words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
             }
@@ -3781,6 +3785,7 @@ public actor SessionCoordinator {
         routingContext.chosenItem = turnChosenItem
         routingContext.chosenName = turnChosenName
         routingContext.writesInAnItem = turnItem != nil
+        routingContext.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
         // "mais" right after a scroll of an earlier turn scrolls again, for `RecentRequest.window` only.
         routingContext.recentRequestLine = dependencies.recentRequest.line(now: timeSource.now())
         turnMediaPosition = await mediaPosition(on: observation.snapshot)
@@ -4031,10 +4036,7 @@ public actor SessionCoordinator {
         let results = steps.last?.rationale == CalculatorRequest.rationale
             ? CalculatorRequest.read(transcript.text, locale: transcript.locale)?.results : nil
         var displaysBefore = 0
-        // The model is asked for the sums while the calculator opens. Over a sound that may have said it, nothing is paid for before
-        // the safety gate has seen the first step.
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
-        var sums = several.flatMap { transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker ? askForSums($0, locale: transcript.locale) : nil }
         for (index, step) in steps.enumerated() {
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
             if wasDoneWhileSpeaking(step) { continue }
@@ -4145,8 +4147,7 @@ public actor SessionCoordinator {
             }
         }
         if let several {
-            sums = sums ?? askForSums(several, locale: transcript.locale)
-            guard await type(sums, of: several, transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps,
+            guard await type(several, transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps,
                              generation: generation) else { return nil }
         }
         if let playerToStop, await !stops(
@@ -4174,58 +4175,52 @@ public actor SessionCoordinator {
         return nil
     }
 
-    /// Nil without a text model.
-    private func askForSums(_ request: SeveralSums, locale: String) -> SeveralSums.Asked? {
-        (dependencies.router as? any DirectTextWriting)?
-            .directTextStream(instruction: request.instruction(locale: locale), locale: locale).map { SeveralSums.Asked($0) }
-    }
-
-    /// Types the sums as they come, each once the display shows the result of the one before, and nothing else of the screen is waited
-    /// for. With fewer than were asked for, the ones that came are what is done. With none, or a result that does not come up, the
-    /// planner goes on from there. False when the turn ended here.
+    /// Draws the sums and types them, each once the display shows the result of the one before, and nothing else of the screen is waited
+    /// for. With a result that does not come up, the planner goes on from there. False when the turn ended here.
     private func type(
-        _ asked: SeveralSums.Asked?, of request: SeveralSums, transcript: Transcript,
+        _ request: SeveralSums, transcript: Transcript,
         turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
     ) async -> Bool {
         var typed = 0, isShown = true
         // All of them are one step of the turn, as the pieces of one text are.
         let stepsBefore = executedSteps
-        defer { asked?.giveUp() }
-        if let asked {
-            for await sum in asked.sums {
-                guard canContinueGeneration(generation) else { return false }
+        var random = SystemRandomNumberGenerator()
+        // Two to spare, for a result that comes to be on the display meanwhile.
+        let sums = SeveralSums.draw(request.count + 2, using: &random) { results in
+            currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) > 0 } == true
+        }
+        for sum in sums {
+            guard canContinueGeneration(generation) else { return false }
+            await lookAtTheDisplay()
+            guard canContinueGeneration(generation) else { return false }
+            // The keys go to whatever is in front, and the person may have gone elsewhere.
+            guard isTheCalculatorInFront() else {
+                diagnose("sums stopped reason=\(FocusRefusal.appNotInFront.rawValue) typed=\(typed)")
+                await stopSinceTheyLeft(telling: SeveralSums.stopped(), generation: generation)
+                return false
+            }
+            // The same number again would not say that this sum was worked out.
+            guard let screen = currentObservation?.snapshot, SeenDone.displays(of: sum.results, on: screen) == 0 else { continue }
+            var ofThisStep = stepsBefore
+            let result = await runSingleStep(
+                step(on: .typeText(text: sum.keys, into: .focused), origin: .planner), turnDeadline: turnDeadline,
+                executedSteps: &ofThisStep, generation: generation, reobserveAfter: false)
+            executedSteps = max(executedSteps, ofThisStep)
+            guard await goesOn(after: result, generation: generation) else { return false }
+            typed += 1
+            let limit = timeSource.now().advanced(by: SeveralSums.displayWait)
+            while true {
                 await lookAtTheDisplay()
                 guard canContinueGeneration(generation) else { return false }
-                // The keys go to whatever is in front, and thinking of the sums takes long enough for the person to go elsewhere.
-                guard isTheCalculatorInFront() else {
-                    diagnose("sums stopped reason=\(FocusRefusal.appNotInFront.rawValue) typed=\(typed)")
-                    await stopSinceTheyLeft(telling: SeveralSums.stopped(), generation: generation)
-                    return false
-                }
-                // The same number again would not say that this sum was worked out.
-                guard let screen = currentObservation?.snapshot, SeenDone.displays(of: sum.results, on: screen) == 0 else { continue }
-                var ofThisStep = stepsBefore
-                let result = await runSingleStep(
-                    step(on: .typeText(text: sum.keys, into: .focused), origin: .planner), turnDeadline: turnDeadline,
-                    executedSteps: &ofThisStep, generation: generation, reobserveAfter: false)
-                executedSteps = max(executedSteps, ofThisStep)
-                guard await goesOn(after: result, generation: generation) else { return false }
-                typed += 1
-                let limit = timeSource.now().advanced(by: SeveralSums.displayWait)
-                while true {
-                    await lookAtTheDisplay()
-                    guard canContinueGeneration(generation) else { return false }
-                    isShown = currentObservation.map { SeenDone.displays(of: sum.results, on: $0.snapshot) > 0 } == true
-                    guard !isShown, timeSource.now() < limit,
-                          (try? await timeSource.sleep(timeSource.now().advanced(by: SeveralSums.pollInterval))) != nil else { break }
-                }
-                guard isShown, typed < request.count else { break }
+                isShown = currentObservation.map { SeenDone.displays(of: sum.results, on: $0.snapshot) > 0 } == true
+                guard !isShown, timeSource.now() < limit,
+                      (try? await timeSource.sleep(timeSource.now().advanced(by: SeveralSums.pollInterval))) != nil else { break }
             }
+            guard isShown, typed < request.count else { break }
         }
         guard !Task.isCancelled, canContinueGeneration(generation) else { return false }
         diagnose("sums typed on the calculator=\(typed) of \(request.count); last result on the display=\(typed > 0 && isShown ? "yes" : "no")")
         if typed > 0, isShown { return true }
-        asked?.giveUp()
         // The planner sees the calculator as it is now, whole.
         _ = await readScreenAnew(generation: generation)
         guard canContinueGeneration(generation) else { return false }

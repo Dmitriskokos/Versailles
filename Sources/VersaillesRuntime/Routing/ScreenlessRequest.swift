@@ -243,6 +243,7 @@ extension TurnRouterEngine: ScreenlessRouting {
         guard decision.clarification == nil, !decision.stop else { return false }
         if decision.route != .ignore, let video = VideosOnScreen.request(in: transcript), VideosOnScreen(snapshot).find(video, pointer: context.pointer) != nil { return true }
         if decision.route != .ignore, windowSteps(transcript, on: snapshot) != nil { return true }
+        if decision.route != .ignore, SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) != nil { return true }
         if decision.route != .ignore, decision.intent == nil, decision.actions.isEmpty, numberedStep(transcript, on: snapshot, generation: nil) != nil { return true }
         // Pressed where the page lists it, asked about when it lists two, or searched for: no model in any of them.
         if decision.route != .ignore, decision.intent == nil,
