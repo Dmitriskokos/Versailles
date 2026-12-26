@@ -299,8 +299,9 @@ struct SharedMicrophoneTests {
     private let limits = AsyncStream<Void>.makeStream()
     private let configuration = AudioInputConfiguration(format: format, voiceProcessing: false)
 
-    private func shared(mayOpen: Bool = true) -> SharedMicrophone {
-        SharedMicrophone(device, tail: tail, mayOpen: { mayOpen }, sleep: { [stream = limits.stream] _ in
+    /// The time it waits for who listens next is over when the test says so (`limits`), never because the machine is slow.
+    private func shared(_ tail: MicrophoneTail? = nil, mayOpen: Bool = true) -> SharedMicrophone {
+        SharedMicrophone(device, tail: tail ?? self.tail, mayOpen: { mayOpen }, sleep: { [stream = limits.stream] _ in
             for await _ in stream { return }
             throw CancellationError()
         })
@@ -513,7 +514,7 @@ struct SharedMicrophoneTests {
 
     @Test("what was said while a question waited is nobody's next request, however it ended", arguments: ["confirmar", "cancelar", "sim"])
     func afterAQuestion(words: String) async throws {
-        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = SharedMicrophone(device, tail: tail)
+        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = shared(tail)
         tail.keep(true)
         let recognizer = ScriptedOnDeviceRecognizer()
         let listener = StopOnlyListener(audioInput: shared.commands, recognizer: recognizer, clock: ManualTimeSource().source,
@@ -537,7 +538,7 @@ struct SharedMicrophoneTests {
 
     @Test("a command is nobody's next request, and what follows it is", arguments: [("pt-BR", "pare"), ("en-US", "stop")])
     func afterACommand(locale: String, words: String) async throws {
-        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = SharedMicrophone(device, tail: tail)
+        let now = Box(moment(0)), tail = MicrophoneTail(now: { now.value }), shared = shared(tail)
         tail.keep(true)
         let recognizer = ScriptedOnDeviceRecognizer()
         let listener = StopOnlyListener(audioInput: shared.commands, recognizer: recognizer, clock: ManualTimeSource().source,
