@@ -224,7 +224,11 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
 
         let text = "A short invented reply for the cancellation lifetime test."
         // Armed first: a synthesis that started before went through the gate, and nobody was held.
-        try #require(versailles_win_tts_test_arm(phase) == 1)
+        try #require(versailles_win_tts_test_arm(phase, cancel.raw) == 1)
+        // The other tests cancel speeches of their own meanwhile, and that lets nobody else go.
+        let other = CancelBox(raw: try #require(versailles_win_tts_cancel_create()))
+        versailles_win_tts_cancel_signal(other.raw)
+        versailles_win_tts_cancel_destroy(other.raw)
         let task = Task.detached { Self.synthesize(text, voice: voice.displayName, cancel: cancel.raw) }
         // Waited for on a thread of its own: here it would keep one of the few that also have to run the synthesis.
         let held = await withCheckedContinuation { reached in
