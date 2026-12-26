@@ -168,6 +168,8 @@ open Spotify             → open "Spotify"
 ```
 
 - O objeto é resolvido pela tabela de apelidos (§4); sem apelido conhecido, o FastPath usa o nome falado como está (`open "nome falado"`) **somente** se houver um app instalado correspondente — a conferência com os apps instalados é do `ApplicationController.open` (`contratos.md` §6); se não existir, o FastPath **não** adivinha: `decision`.
+- "Abre o app X", "abra o aplicativo X", "abre o programa X" e "open the X app" abrem, ou perguntam qual, o mesmo que "abre X"; um nome que já vem com a palavra ("App Azul") fica como é. Com a palavra junto, o que foi dito é nome de programa, nunca endereço.
+- O nome que um modelo manda abrir passa pela mesma regra antes da conferência de segurança (`NameToOpen`): o passo, a pergunta e o registro levam o nome completo, e o executor segue exato. Nome completado pergunta ("Abrir o app X?"), como o ouvido errado; empate pergunta qual; sem nenhum, o modelo recebe os parecidos e nada é perguntado.
 - Sem wake word e sem sessão, "abre o Safari" dito a outra pessoa é conversa paralela — §1.3 decide antes da gramática.
 - "Abre o maior", "open the red one" apontam algo da tela → `decision`. Um app ou um site conhecido que se chama assim inteiro ("abre o Melhor Frete") abre na hora.
 - "Open up Notes" é "open Notes" quando o resto é o nome inteiro de um app ou de um site; "open up about it" não abre nada.

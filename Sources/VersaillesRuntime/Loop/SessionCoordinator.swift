@@ -5824,6 +5824,9 @@ public actor SessionCoordinator {
                             }
                             failureReplanUsed = true
                             if refused { untoldRefusal = userMessage }
+                            if let note = NameToOpen.note(after: reason, in: applicationResolver) {
+                                pendingPlannerNote = PlannerRoundPolicy.joinedNotes(pendingPlannerNote, note)
+                            }
                             if ExistingTextProtection.isToldToThePlanner(reason) { pendingPlannerNote = PlannerRoundPolicy.joinedNotes(pendingPlannerNote, reason) }
                             lastFailureMessage = userMessage
                             unrecoveredFailure = userMessage
@@ -6820,7 +6823,32 @@ public actor SessionCoordinator {
         guard !Task.isCancelled, activeTurnGeneration == generation else {
             return .stopTurnInterrupted
         }
-        let step = apart(step, isFirst: executedSteps == 0)
+        var step = apart(step, isFirst: executedSteps == 0)
+
+        // The name a model gives is settled first (`NameToOpen`): all that follows is about one application.
+        if step.origin == .planner, case let .openApplication(name) = step.action {
+            switch NameToOpen(name, in: applicationResolver, system: system) {
+            case .asWritten: break
+            case let .completed(whole):
+                // Not the name the model gave: the person is asked, as for a name heard wrong.
+                step.action = .openApplication(name: whole)
+                step.rationale = ApplicationClarification.rationale
+            case let .several(apps):
+                diagnose("step refused action=open reason=severalApps")
+                let skipped: ActionOutcome = .skipped(reason: "several applications answer to the name")
+                await dependencies.journal.record(step: step, outcome: skipped, duration: .zero, effectApplied: false)
+                await dependencies.eventBus.publish(.stepFinished(step, skipped))
+                await presentNotice(SpokenMessages.clarification(.chooseApplication(heard: name, apps)), generation: generation)
+                return .stopTurnCleanly
+            case .unknown:
+                diagnose("step refused action=open reason=unknownApp")
+                let reason = ApplicationOpenFailure.notFoundReason(name)
+                let outcome: ActionOutcome = .failed(reason: reason)
+                await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
+                await dependencies.eventBus.publish(.stepFinished(step, outcome))
+                return .failure(reason: reason, userMessage: SpokenMessages.applicationNotFound(name: name), refused: true)
+            }
+        }
 
         // 0. The turn's own shortcut right after the turn's own opening goes only to the app it opened, once
         // that app is in front (waited for by event, never a fixed sleep).
@@ -8385,6 +8413,8 @@ public actor SessionCoordinator {
                 resolvedDisplayName = mentioned.displayName
                 nameFromRequest = true
             }
+            // "Did you mean this app?" is not answered by the words of the request.
+            if ApplicationClarification.isClarification(step) { nameFromRequest = false }
         }
         let enrichment = await dependencies.gateContextEnrichmentProvider?.enrichment(
             for: step,
