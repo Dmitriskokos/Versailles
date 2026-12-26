@@ -601,6 +601,14 @@ public struct CommandGrammar: Sendable {
         let openVerbs: Set<String> = ["abre", "abra", "abrir", "open"]
         let goVerbs: Set<String> = ["vai", "go"]
 
+        // A recognizer writes "WhatsApp" as "whats app": one name, installed or not, and never the address whats.app.
+        if let start = words.indices.dropLast().first(where: { words[$0] == "whats" && words[$0 + 1] == "app" }) {
+            var one = words
+            one.replaceSubrange(start...(start + 1), with: ["whatsapp"])
+            let written = originalRemainder?.replacingOccurrences(of: "whats app", with: "WhatsApp", options: .caseInsensitive)
+            return openAction(words: one, joined: one.joined(separator: " "), originalRemainder: written, snapshot: snapshot)
+        }
+
         // Polite wrappers handled by caller stripping; here require verb-first.
         guard let first = words.first else { return nil }
         let isOpen = openVerbs.contains(first)
@@ -634,6 +642,9 @@ public struct CommandGrammar: Sendable {
         // An address: "abre o site example.com", "abre example.com". Only the web opens; a scheme that is
         // not http or https is refused with a sentence.
         if isOpen, let address = addressMatch(rest: rest, original: originalObject) { return address }
+
+        // "abre o app X", "open the X app": whatever "abre X" opens or asks about.
+        if isOpen, let match = openSaidToBeAnApplication(rest, after: words.prefix(objectStart), snapshot: snapshot) { return match }
 
         // "abre as configurações do wi-fi": that page of the Settings of Windows, by the name it was asked for.
         if system == .windows, FastPathConfig.windowsSettingsPage(named: object) != nil,
@@ -673,9 +684,10 @@ public struct CommandGrammar: Sendable {
         // Detect the host from the normalized object before any app alias:
         // a trailing known TLD token joined to the previous token is a host,
         // and "https/http" prefix means a full URL whose path follows.
-        if let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
-            // ... except that a recognizer writes "WhatsApp" as "whats app", and ".app" is a domain: an
-            // installed app of that name wins, and one that only sounds like it opens too.
+        // Said to be an application ("the Zimbro app", "o app Net"), it is a name, never an address.
+        let bare = isOpen ? Self.withoutApplicationNoun(rest) : nil
+        if bare == nil, let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
+            // ... except that an installed app of that name wins, and one that only sounds like it opens too.
             if let appResolver, rest.first != "https", rest.first != "http" {
                 if let app = appResolver.resolveApplication(named: object) ?? similarApplication(to: object) {
                     return .local([.openApplication(name: app.displayName)])
@@ -746,7 +758,10 @@ public struct CommandGrammar: Sendable {
             if isOpen, let site = historySite(named: rest) { return .local([.openURL(site)]) }
             // The name matches no installed app, not even by ear (issue #90): say so, with the name as it was
             // given, and neither click the screen nor ask a model about it.
-            if isOpen, let name = missingApplicationName(rest: rest, original: originalObject) {
+            let saysAppLast = bare != nil && Self.trailingApplicationNouns.contains(rest[rest.count - 1])
+            if isOpen, let name = missingApplicationName(
+                rest: saysAppLast ? Array(rest.dropLast()) : rest,
+                original: saysAppLast ? originalObject.map { $0.split(separator: " ").dropLast().joined(separator: " ") } : originalObject) {
                 return .clarify(.applicationNotFound(name: name))
             }
             return .decision(.unresolvedTarget)
@@ -772,6 +787,25 @@ public struct CommandGrammar: Sendable {
         // Multi-word unknown object ("o aplicativo que eu uso para editar video",
         // "o bloco de notas"): decision.
         return .decision(.unresolvedTarget)
+    }
+
+    /// What "abre o app X" opens, or asks which: what "abre X" would. Nil when X is no application, and when the word is part
+    /// of the name (an "App Azul").
+    private func openSaidToBeAnApplication(
+        _ rest: [String], after verb: ArraySlice<String>, snapshot: AccessibilitySnapshot?
+    ) -> CommandMatch? {
+        guard let appResolver, let bare = Self.withoutApplicationNoun(rest) else { return nil }
+        let object = rest.joined(separator: " ")
+        guard appResolver.resolveApplication(named: object) == nil, appResolver.tiedApplications(for: object).count < 2 else { return nil }
+        let words = Array(verb) + bare
+        let match = openAction(words: words, joined: words.joined(separator: " "), originalRemainder: nil, snapshot: snapshot)
+        switch match {
+        case let .local(actions):
+            guard actions.count == 1, case .openApplication = actions[0] else { return nil }
+            return match
+        case .clarify(.chooseApplication): return match
+        default: return nil
+        }
     }
 
     /// The site asked for as a site ("o site da X", "a página de X", "X website", "X's site", "X no navegador"): the table's or the
@@ -824,6 +858,10 @@ public struct CommandGrammar: Sendable {
         }
         // "Chrome", "calendario".
         if let app = appResolver?.application(wholeNamed: name.joined(separator: " ")) { return .openApplication(name: app.displayName) }
+        // "o aplicativo X", "the X app".
+        if let bare = Self.withoutApplicationNoun(name), let app = appResolver?.application(wholeNamed: bare.joined(separator: " ")) {
+            return .openApplication(name: app.displayName)
+        }
         return tabSite(name).map(Action.openURL)
     }
 

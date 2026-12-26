@@ -1044,7 +1044,7 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     private static func object(of words: [String]) -> ArraySlice<String> {
-        words.dropFirst().drop(while: { ["o", "a", "os", "as", "um", "uma", "the", "an", "app", "aplicativo"].contains($0) })
+        words.dropFirst().drop(while: { ["o", "a", "os", "as", "um", "uma", "the", "an", "app", "aplicativo", "programa"].contains($0) })
     }
 
     static func canonical(_ text: String) -> String {
