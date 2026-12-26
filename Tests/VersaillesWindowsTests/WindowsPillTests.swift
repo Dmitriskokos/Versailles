@@ -92,11 +92,27 @@ private func stillColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -
 
 private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) -> [UInt32] {
     var r = RECT()
-    GetWindowRect(window, &r)
+    guard GetWindowRect(window, &r), r.right > r.left, r.bottom > r.top else { return [] }
     let screen = GetDC(nil), dc = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, r.right - r.left, r.bottom - r.top)
     defer { DeleteDC(dc); DeleteObject(bitmap); ReleaseDC(nil, screen) }
-    SelectObject(dc, bitmap)
-    guard PrintWindow(window, dc, UINT(PW_RENDERFULLCONTENT)) else { return [] }
+    let old = SelectObject(dc, bitmap)
+    defer { SelectObject(dc, old) }
+
+    // The pill is deliberately absent from desktop captures. A PrintWindow call can therefore report success
+    // while returning an all-black bitmap if it races the overlay thread changing that protection. Freeze that
+    // thread for one compositor frame, temporarily allow capture, and read the actual screen image.
+    guard let drawing = OpenThread(DWORD(THREAD_SUSPEND_RESUME), false, GetWindowThreadProcessId(window, nil)) else { return [] }
+    defer { CloseHandle(drawing) }
+    _ = SuspendThread(drawing)
+    defer { _ = ResumeThread(drawing) }
+    var previousAffinity = DWORD(WDA_EXCLUDEFROMCAPTURE)
+    let hadAffinity = GetWindowDisplayAffinity(window, &previousAffinity)
+    guard SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
+    defer { _ = SetWindowDisplayAffinity(window, hadAffinity ? previousAffinity : DWORD(WDA_EXCLUDEFROMCAPTURE)) }
+    _ = DwmFlush()
+    _ = DwmFlush()
+    guard BitBlt(dc, 0, 0, r.right - r.left, r.bottom - r.top, screen, r.left, r.top,
+                 DWORD(SRCCOPY) | DWORD(CAPTUREBLT)) else { return [] }
     return points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
 }
 
@@ -467,13 +483,6 @@ extension WindowsPillTests {
         try #require(visible, "the pill never became visible")
         try #require(ready, "the visible pill never said Pensando")
         let window = try #require(ownWindow("VersaillesPill"))
-        // PrintWindow can succeed with every pixel black while the pill is excluded from capture.
-        try #require(SetWindowDisplayAffinity(window, DWORD(WDA_NONE)), "could not allow capture of the pill")
-        defer { SetWindowDisplayAffinity(window, DWORD(WDA_EXCLUDEFROMCAPTURE)) }
-        _ = DwmFlush()
-        var affinity = DWORD.max
-        let read = GetWindowDisplayAffinity(window, &affinity)
-        try #require(read && affinity == DWORD(WDA_NONE), "pill capture is still blocked")
         // Sample along the straight top border of the pill card (`y = 18 pt`, skipping the rounded corners).
         let border = await stillColours(window) { width, dpi in
             (width / 2 - 40 * dpi / 96...width / 2 + 40 * dpi / 96).map { ($0, 18 * dpi / 96 + 1) }
