@@ -475,6 +475,17 @@ actor CountingHands: StepExecutor {
         #expect(!session.isOpening)
     }
 
+    /// The app has just started, and the shortcut is followed before what the session does.
+    @Test func whatBeganBeforeTheBarFollowsTheSessionIsKnownToIt() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        app.keys(.pressed, at: 0)
+        try await app.listens()
+        let late = WindowsInvocation(LinuxUIHost(), app.assembly)
+        try await eventually("it knows that the session listens") { !late.situation().canHold }
+        app.keys(.released, at: 2_000)
+        await app.end()
+    }
+
     @Test func anotherKeyCancelsIt() async throws {
         let app = try await App(hears: "abra a calculadora")
         app.keys(.pressed, at: 0)
@@ -495,7 +506,8 @@ actor CountingHands: StepExecutor {
         try await app.listens()
         app.say()
         await app.assembly.personLeft()
-        #expect(!app.microphone.isOpen)
+        // One on its way closes as it arrives.
+        try await app.isClosed()
         app.keys(.released, at: 2_000)
         app.keys(.pressed, at: 2_500)
         await app.assembly.personReturned()

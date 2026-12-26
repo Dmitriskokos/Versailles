@@ -602,16 +602,22 @@ extension WindowsSettings {
             .row(text("Abaixar o som enquanto você fala", "Lower the sound while you speak"),
                  text("Ajuda o Versailles a ouvir você com música.", "Helps Versailles hear you over music.")),
             .toggle("sound.lowers", ListeningVolume.rule(defaults: defaults)()),
-            .row(text("Reduzir ruído", "Reduce noise"),
-                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
-                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
-            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise),
-        ] + personalWordsLines
+        ] + noiseLines + personalWordsLines
         return lines + [
             .group(text("Respostas", "Replies")),
             .row(text("Modo silencioso", "Silent mode"), text("Desativa as respostas faladas.", "Turns off spoken replies.")),
             .toggle("replies.silent", SilentReplies.isOn(in: defaults)),
         ] + speechReplyLines
+    }
+
+    private var noiseLines: [SettingsLine] {
+        guard !outside.missing.contains(.noiseReduction) else { return [] }
+        return [
+            .row(text("Reduzir ruído", "Reduce noise"),
+                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
+                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
+            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise),
+        ]
     }
 
     private var personalWordsLines: [SettingsLine] {
@@ -835,6 +841,7 @@ extension WindowsSettings {
     }
 
     private func wakeTestLines(_ settings: WakeSettings) -> [SettingsLine] {
+        guard !outside.missing.contains(.nameTest) else { return [] }
         let snapshot = hearing.wakeTest, test = snapshot.test
         let name = settings.phrases.first ?? "Versailles"
         let toggle = WakeSettingsText.toggle(preferredLanguages: languages)

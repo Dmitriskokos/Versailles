@@ -165,17 +165,16 @@ struct WindowRequestTests {
     }
 
     private func press(
-        _ line: String, menu: Menu?, applications: FakeApplicationController = FakeApplicationController(runningApplications: [front]),
-        on system: HostSystem = .mac
+        _ line: String, menu: Menu?, in app: AppRef = front, applications: FakeApplicationController? = nil, on system: HostSystem = .mac
     ) async throws -> (outcome: ActionOutcome, keys: [InputPrimitive]) {
-        let input = FakeInputDriver()
+        let input = FakeInputDriver(), applications = applications ?? FakeApplicationController(runningApplications: [app])
         let executor = ActionExecutor(input: input, applications: applications,
-                                      accessibility: FakeAccessibilityReader(snapshots: [Self.screen()], frontmost: Self.front),
+                                      accessibility: FakeAccessibilityReader(snapshots: [Self.screen()], frontmost: app),
                                       clock: RecordingClock(), menuCommand: menu, style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) },
                                       system: system)
         let step = ActionStep(id: UUID(), action: try #require(Action(line: line, on: system)), origin: .fastPath,
                               provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
-        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: Self.front)
+        let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app)
         return (result.outcome, input.recordedPrimitives())
     }
 
@@ -204,6 +203,16 @@ struct WindowRequestTests {
     @Test("With nobody to press a menu the keys are sent")
     func keysWithoutAMenu() async throws {
         #expect(try await press(Self.left, menu: nil).keys == [.press(KeyCombo(key: "left", modifiers: [.control, .function]))])
+    }
+
+    /// Its question is gone because nothing is written there: so nothing is, whatever happens to the menu.
+    @Test("In a terminal the keys never go, with no menu to press and with the item greyed", arguments: [left, right], [false, true])
+    func neverTypedInATerminal(_ line: String, _ hasMenu: Bool) async throws {
+        let terminal = AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 8)
+        let pressed = try await press(line, menu: hasMenu ? Menu(.notPressed) : nil, in: terminal)
+        #expect(pressed.keys.isEmpty)
+        guard case let .failed(reason) = pressed.outcome else { Issue.record("not a failure"); return }
+        #expect(ActionExecutor.windowNotPlaced(reason) == (line == Self.left ? .left : .right))
     }
 
     @Test("What no key of Windows does is done to the window, and nothing is typed", arguments: WindowsCommand.allCases.filter(\.isDoneWithoutKeys))

@@ -18,6 +18,9 @@ public actor WindowsSettings {
         var beginSpokenTestListening: @Sendable (@Sendable @escaping (String) -> Void, @Sendable @escaping () -> Void) async -> String? = { _, _ in nil }
         var finishSpokenTestListening: @Sendable () async -> SpokenTestCaptureResult = { .heardNothing(microphone: nil) }
         var cancelSpokenTestListening: @Sendable () async -> Void = {}
+        /// What this system cannot do: the pages do not offer it.
+        var missing: Set<Missing> = WindowsSettings.missing
+        enum Missing { case spokenTest, nameTest, noiseReduction }
         var beginMicrophoneTest: @Sendable (@Sendable @escaping (Int) -> Void, @Sendable @escaping (Bool) -> Void) async -> MicrophoneTestStartResult = { _, _ in .failed }
         var stopMicrophoneTest: @Sendable () async -> Void = {}
         var autoCloseDelay: Duration = .seconds(8)
