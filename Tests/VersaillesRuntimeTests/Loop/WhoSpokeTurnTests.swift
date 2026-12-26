@@ -141,8 +141,9 @@ struct WhoSpokeTurnTests {
         await bench.coordinator.stop()
     }
 
-    @Test("in a conversation, 'sim' answers only with the name and in silence", arguments: [
-        (true, ConversationSound.silence, true), (true, .playing, false), (false, .silence, false), (false, .playing, false),
+    /// The request was made in silence, so over sound the name is enough.
+    @Test("in a conversation, 'sim' answers only with the name", arguments: [
+        (true, ConversationSound.silence, true), (true, .playing, true), (false, .silence, false), (false, .playing, false),
     ])
     func whoAnswersInAConversation(named: Bool, sound: ConversationSound, confirms: Bool) async {
         let bench = Bench(playing: sound == .playing, voiceMayAnswer: true)
@@ -186,8 +187,8 @@ struct WhoSpokeTurnTests {
                                     voiceConfirmationAllowed: true, sessionRememberAllowed: false)
         let answer = ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: true, expectedTerms: ["enviar"])
         #expect((answer == .approve) == approves)
-        // What was made of text on the screen still needs the button.
-        #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: false, expectedTerms: ["enviar"]) != .approve)
+        // What was made of text on the screen is approved by the same words: from whom is `SpokenApproval`'s to say.
+        #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: false, expectedTerms: ["enviar"]) == answer)
     }
 
     @Test("a conversation hears its own 'pare': its microphone is never closed for another")

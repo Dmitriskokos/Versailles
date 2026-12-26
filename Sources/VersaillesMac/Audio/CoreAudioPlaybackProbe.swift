@@ -128,6 +128,18 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         return processObjects()?.contains { counts(output(of: $0), as: .anySound) { isMedia($0) } }
     }
 
+    /// Whether what plays is somebody on a call. Nil when the system cannot say.
+    public static func isInACall() -> Bool? {
+        guard #available(macOS 14.2, *) else { return nil }
+        return playingProcesses()?.contains {
+            isACall(bundleID: bundleID(of: $0), capturing: value(of: $0, kAudioProcessPropertyIsRunningInput) == UInt32(1))
+        }
+    }
+
+    static func isACall(bundleID: String?, capturing: Bool) -> Bool {
+        capturing || bundleID.map { bundle in callApps.contains { bundle.hasPrefix($0) } } == true
+    }
+
     @available(macOS 14.2, *)
     private static func playingProcesses() -> [AudioObjectID]? {
         processObjects()?.filter { counts(output(of: $0), as: .anySound) { isMedia($0) } }
@@ -178,8 +190,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     /// Whether the sound of a process is something to play or pause.
     static func countsAsMedia(bundleID: String?, category: String?, path: String?, capturing: Bool) -> Bool {
-        if capturing { return false }
-        if let bundleID, callApps.contains(where: { bundleID.hasPrefix($0) }) { return false }
+        if isACall(bundleID: bundleID, capturing: capturing) { return false }
         if category?.hasSuffix("games") == true { return false }
         return path?.contains("/steamapps/") != true
     }

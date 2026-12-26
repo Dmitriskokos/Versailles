@@ -147,6 +147,8 @@ public actor SessionCoordinator {
         public var stopListener: (any StopOnlyListening)?
         /// Whether something is playing, for the system's play/pause key. Nil: that is never known.
         public var mediaPlayback: (any MediaPlaybackProbing)?
+        /// Silences the computer under a question that only somebody in the room may answer; nil: nothing does.
+        public var soundSilencer: (any SoundSilencing)?
         /// What the request before left to go on with. The app gives every session the same one.
         public var recentRequest: RecentRequest
         /// What the microphone says of words heard while this Mac had an output open, by when each one was said
@@ -184,6 +186,7 @@ public actor SessionCoordinator {
             newItemMenuProbe: (any NewItemMenuProbing)? = nil,
             stopListener: (any StopOnlyListening)? = nil,
             mediaPlayback: (any MediaPlaybackProbing)? = nil,
+            soundSilencer: (any SoundSilencing)? = nil,
             recentRequest: RecentRequest = RecentRequest(),
             measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
@@ -205,6 +208,7 @@ public actor SessionCoordinator {
             self.confirmPresent = confirmPresent
             self.keepsMicrophoneOnVoiceStop = keepsMicrophoneOnVoiceStop
             self.mediaPlayback = mediaPlayback
+            self.soundSilencer = soundSilencer
             self.gate = gate
             self.executor = executor
             self.observer = observer
@@ -239,8 +243,9 @@ public actor SessionCoordinator {
         var quiet: QuietWatch?
         /// When it was asked.
         var since: ContinuousClock.Instant
-        /// The pill already said how to answer.
-        var gaveHint = false
+        /// When its time is over. An answer that does not count gives it the whole time again, once.
+        var deadline: ContinuousClock.Instant?
+        var hadMoreTime = false
         /// The question, when the assistant reads it out, and when it was over: the microphone hears it back.
         var aloud: String?
         var aloudUntil: ContinuousClock.Instant?
@@ -1109,8 +1114,9 @@ public actor SessionCoordinator {
     /// - Finals during an active turn (without yes/no confirmation) barge in by cancelling the previous turn.
     public func handleTranscript(_ transcript: Transcript) async {
         if !transcript.isFinal, transcript.text.contains(where: \.isLetter) { speechStart.heardWords(at: timeSource.now()) }
+        let heardTheVoice = speechStart.heardTheVoice
         let saidSince = transcript.isFinal ? speechStart.end() : nil
-        await processIncomingTranscript(transcript, awaitCompletion: false, saidSince: saidSince)
+        await processIncomingTranscript(transcript, awaitCompletion: false, saidSince: saidSince, heardTheVoice: heardTheVoice)
     }
 
     /// The words heard so far ended in a request that came here by another way (`runTurn`).
@@ -1561,7 +1567,7 @@ public actor SessionCoordinator {
 
     private func processIncomingTranscript(
         _ transcript: Transcript, awaitCompletion: Bool, createdItemApplication: AppRef? = nil,
-        saidSince: ContinuousClock.Instant? = nil
+        saidSince: ContinuousClock.Instant? = nil, heardTheVoice: Bool = false
     ) async {
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
@@ -1695,7 +1701,7 @@ public actor SessionCoordinator {
             }
             // What this Mac said answers nothing, not even no.
             if transcript.measured == .loudspeaker {
-                diagnose("confirmation answer ignored reason=loudspeaker")
+                if classification == .approve { await setAside(.loudspeaker, pending.id) } else { diagnose("confirmation answer ignored reason=loudspeaker") }
                 return .turnOver
             }
             // A request that a video may have made does not take the place of the question.
@@ -1706,11 +1712,11 @@ public actor SessionCoordinator {
             // With the shortcut held, the question is the one there was when it went down (`answer(_:to:)`).
             if classification == .approve, transcript.origin != .shortcut, transcript.origin != .typed,
                let saidSince, saidSince < pending.since {
-                await sayHowToAnswer(pending.id, reason: "saidBeforeTheQuestion")
+                await setAside(.saidBeforeTheQuestion, pending.id)
                 return .turnOver
             }
-            if classification == .approve, let missing = await missing(transcript, pending) {
-                await sayHowToAnswer(pending.id, reason: missing.rawValue)
+            if classification == .approve, let missing = await missing(transcript, began: heardTheVoice ? saidSince : nil, pending) {
+                await setAside(missing, pending.id)
                 return .turnOver
             }
             guard pendingConfirmation?.id == pending.id else { return .turnOver }
@@ -1724,9 +1730,9 @@ public actor SessionCoordinator {
                 resolvePendingConfirmation(.declined)
                 return .turnOver
             case .nonAuthorizingAffirmative:
-                // Never barge in on an affirmative that policy refuses to accept via voice.
+                // Never barge in on an affirmative that does not say what it has to.
                 await dependencies.eventBus.publish(.transcript(transcript))
-                await sayHowToAnswer(pending.id, reason: "notByVoice")
+                await setAside(.notTheWords, pending.id)
                 return .turnOver
             case .bargeIn:
                 // Words that may be for somebody else choose nothing.
@@ -1902,37 +1908,36 @@ public actor SessionCoordinator {
         return transcript
     }
 
-    /// What a yes that does not count is short of.
-    private enum MissingProof: String {
-        case notKnownToBeThePerson
-        /// Said with the name before it, it would count.
-        case theName
-    }
-
     /// What a yes in `transcript` lacks to answer `pending` (`SpokenApproval`), if anything. The transcript knows what was
-    /// heard while its words were said; when nobody watched, the question did.
-    private func missing(_ transcript: Transcript, _ pending: PendingConfirmation) async -> MissingProof? {
-        if transcript.origin == .shortcut || transcript.origin == .typed { return nil }
+    /// heard while its words were said; when nobody watched, the question did. `began`: when they began, if known.
+    private func missing(_ transcript: Transcript, began: ContinuousClock.Instant?, _ pending: PendingConfirmation) async -> AnswerSetAside? {
+        // Known by the hand on the keys, whatever plays. Any other voice is measured first.
+        if transcript.origin == .typed || transcript.origin == .shortcut,
+           SpokenApproval.counts(transcript.origin, measured: nil, requestedBy: currentSpeaker, evaluation: pending.evaluation) { return nil }
         // Who measured the words when they were heard knows best; only words nobody measured are measured here.
         var measured = transcript.measured
+        if measured?.isSomebodyNear != true, await pending.quiet?.wasSilenced(before: began) == true { measured = .silence }
         if measured == nil {
             let quiet: Bool = switch (transcript.conversation, transcript.soundWhileSaid) {
             case (.silence, _), (nil, false): true
             case (.playing, _), (nil, true): false
-            case (nil, nil): await pending.quiet?.wasQuiet() ?? false
+            case (nil, nil): await pending.quiet?.wasQuiet(since: began) ?? false
             }
             measured = quiet ? .silence : await measure(transcript.text, transcript.wordTimes)
         }
-        return missing(transcript.origin, transcript.text, measured: measured, pending)
+        return await missing(transcript.origin, transcript.text, measured: measured, pending)
     }
 
-    private func missing(_ origin: RequestOrigin, _ words: String, measured: MeasuredVoice?, _ pending: PendingConfirmation) -> MissingProof? {
-        func counts(_ origin: RequestOrigin) -> Bool {
-            SpokenApproval.counts(origin, inSilence: measured == .silence, inTheRoom: measured == .room, requestedBy: currentSpeaker,
-                                  evaluation: pending.evaluation, words: words, act: pending.act)
+    private func missing(_ origin: RequestOrigin, _ words: String, measured: MeasuredVoice?, _ pending: PendingConfirmation) async -> AnswerSetAside? {
+        if SpokenApproval.counts(origin, measured: measured, requestedBy: currentSpeaker, evaluation: pending.evaluation, words: words, act: pending.act) {
+            return nil
         }
-        if counts(origin) { return nil }
-        return pending.evaluation?.voiceApproval == .byName && counts(.wakePhrase) ? .theName : .notKnownToBeThePerson
+        if measured?.isSomebodyNear == true { return .notTheWords }
+        if measured == .loudspeaker { return .loudspeaker }
+        if origin != .wakePhrase, SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker) { return .needsTheName }
+        guard let quiet = pending.quiet else { return .mayBeTheComputer }
+        if await quiet.isAboutToSilence { return .saidOverSound }
+        return await quiet.isPlaying() ? quiet.soundLeft : .saidOverSound
     }
 
     /// An output left open that plays nothing, as a paused video's, is silence.
@@ -1941,47 +1946,49 @@ public actor SessionCoordinator {
         return await dependencies.measureVoice?(words, times)
     }
 
-    /// The loudspeaker's last word is still in the room this long after it.
-    private static let echoTail: Duration = .milliseconds(500)
-
     /// Whether an answer may be the assistant's own voice: the question it reads out has these very words, and it was
     /// not over when they began.
     private func isOwnVoice(_ words: String, began: ContinuousClock.Instant?, over pending: PendingConfirmation) -> Bool {
         guard let aloud = pending.aloud else { return false }
-        if let end = pending.aloudUntil, let began, began >= end + Self.echoTail { return false }
+        if let end = pending.aloudUntil, let began, began >= end + QuietWatch.echoTail { return false }
         func spaced(_ text: String) -> String { " " + WakeText.tokens(in: text).map(\.normalized).joined(separator: " ") + " " }
         return spaced(aloud).contains(spaced(words))
     }
 
-    private func questionWasRead(_ id: UUID) {
+    private func questionWasRead(_ id: UUID) async {
         guard pendingConfirmation?.id == id else { return }
         pendingConfirmation?.aloudUntil = timeSource.now()
+        guard let quiet = pendingConfirmation?.quiet, await quiet.isAboutToSilence else { return }
+        await quiet.wasRead()
+        await inviteSpokenAnswer(to: id)
     }
 
-    /// The question says what answers it by voice: the word, alone or after the name, once a microphone hears it and only if a
-    /// yes could count; or the shortcut.
+    /// The question says what answers it by voice, once a microphone hears it: the words alone, or after the name while sound plays.
     private func inviteSpokenAnswer(to id: UUID) async {
         guard let pending = pendingConfirmation, pending.id == id, turnRequest?.transcript.origin != .typed else { return }
-        let needed = SpokenApproval.needed(pending.evaluation, voiceAllowed: pending.voiceAllowed)
-        guard needed >= .byName else { return await inviteTheShortcut(to: id) }
-        let hears: Bool
-        if turnRequest?.transcript.conversation != nil || voiceMonitorTask != nil {
-            hears = true
-        } else if requestStop != nil {
-            hears = await dependencies.stopListener?.isListening == true
-        } else {
-            hears = false
+        if turnRequest?.transcript.conversation == nil, voiceMonitorTask == nil {
+            guard requestStop != nil else { return await inviteTheShortcut(to: id) }
+            // Opening: it says so itself.
+            guard await dependencies.stopListener?.isListening == true else { return }
         }
-        guard hears else { return }
-        // A request made over sound is not approved in silence (`SpokenApproval.counts`).
-        if currentSpeaker == .loudspeaker, await dependencies.mediaPlayback?.isAnySoundPlaying() == false {
-            return await inviteTheShortcut(to: id)
-        }
+        // It is asked again when the question was read and the sound is gone.
+        if await pending.quiet?.isAboutToSilence == true { return }
+        let isPlaying = await pending.quiet?.isPlaying() ?? true
         guard pendingConfirmation?.id == id else { return }
-        await dependencies.overlay.inviteSpokenAnswer(SpokenMessages.answerByVoice(after: needed == .alone ? nil : calledName), to: id)
+        let words = wordsOfAYes(to: pending)
+        let takesTheName = SpokenApproval.takesTheName(pending.evaluation, requestedBy: currentSpeaker)
+        let soundLeft = await pending.quiet?.soundLeft ?? .mayBeTheComputer
+        guard pendingConfirmation?.id == id else { return }
+        await dependencies.overlay.inviteSpokenAnswer(
+            isPlaying && !takesTheName ? soundLeft.line(saying: words, name: calledName)
+                : SpokenMessages.answerByVoice(saying: words, after: isPlaying ? calledName : nil), to: id)
     }
 
-    /// Nothing is said when no shortcut can be held, or when only the button answers.
+    private func wordsOfAYes(to pending: PendingConfirmation) -> String {
+        SpokenApproval.words(evaluation: pending.evaluation, terms: pending.expectedTerms, portuguese: SpokenMessages.isPortuguese(Locale.preferredLanguages))
+    }
+
+    /// No microphone hears the answer. Nothing is said when no shortcut can be held.
     private func inviteTheShortcut(to id: UUID) async {
         guard pendingConfirmation?.id == id else { return }
         let text = configuration.answerShortcut.flatMap { shortcut in
@@ -1993,14 +2000,17 @@ public actor SessionCoordinator {
     /// The name the person chose to call by.
     private var calledName: String { WakeSettings.load().phrases.first ?? "Versailles" }
 
-    /// A yes that does not count leaves the question where it is; the pill says, once, what answers it.
-    private func sayHowToAnswer(_ id: UUID, reason: String) async {
-        diagnose("confirmation answer ignored reason=\(reason)")
-        guard pendingConfirmation?.id == id, pendingConfirmation?.gaveHint == false else { return }
-        pendingConfirmation?.gaveHint = true
-        await dependencies.overlay.showConfirmationHint(
-            reason == MissingProof.theName.rawValue ? SpokenMessages.howToConfirm(calling: calledName)
-                : SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsWithTheShortcut()))
+    /// A yes that does not count leaves the question where it is. The pill says why, each time, and the first one of somebody
+    /// gives the question its whole time again.
+    private func setAside(_ reason: AnswerSetAside, _ id: UUID) async {
+        diagnose("confirmation answer ignored reason=\(reason.rawValue)")
+        guard let pending = pendingConfirmation, pending.id == id else { return }
+        if reason.isSomebodyTrying, !pending.hadMoreTime, pending.deadline != nil {
+            pendingConfirmation?.hadMoreTime = true
+            pendingConfirmation?.deadline = timeSource.now().advanced(by: configuration.confirmationTimeout)
+            await dependencies.overlay.giveMoreTime(to: id, until: Date().addingTimeInterval(configuration.confirmationTimeout / .seconds(1)))
+        }
+        await dependencies.overlay.showConfirmationHint(reason.line(saying: wordsOfAYes(to: pending), name: calledName))
     }
 
     private func wordsWithTheShortcut() -> String? {
@@ -2017,7 +2027,6 @@ public actor SessionCoordinator {
     /// it is not `expected`.
     public func beginHeldAnswer(for expected: UUID? = nil) async -> UUID? {
         guard let id = pendingConfirmation?.id, endedQuestion?.id != id, expected == nil || expected == id else { return nil }
-        pendingConfirmation?.gaveHint = false
         isAnsweringHeld = true
         if let requestStop, requestStop.activity == .request { stopListeningPaused = (requestStop.transcript, requestStop.generation) }
         await dependencies.voice.stopSpeaking()
@@ -2037,7 +2046,9 @@ public actor SessionCoordinator {
                 || StopPhrases.isRequestAtRest(normalized: normalized, config: .default))
         if let pending = pendingConfirmation, isAsked {
             guard said else {
-                await sayHowToAnswer(id, reason: "noWords")
+                diagnose("confirmation answer ignored reason=noWords")
+                await dependencies.overlay.showConfirmationHint(
+                    SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsWithTheShortcut()))
                 return .taken
             }
             let reading = ConfirmationMatcher.classify(transcript.text, to: pending.act, evaluation: pending.evaluation,
@@ -8079,16 +8090,17 @@ public actor SessionCoordinator {
                                             expectedTerms: pending.expectedTerms) {
         case .approve:
             guard answer.began >= pending.since else {
-                return await sayHowToAnswer(pending.id, reason: "saidBeforeTheQuestion")
+                return await setAside(.saidBeforeTheQuestion, pending.id)
             }
             let quiet = await pending.quiet?.wasQuiet(since: answer.began) ?? false
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             let measured = quiet ? .silence : await measure(answer.words, answer.wordTimes)
             // Answered, or gone, while the words were being compared.
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
-            if let missing = missing(answer.isByName ? .wakePhrase : .openMicrophone, answer.words, measured: measured, pending) {
-                return await sayHowToAnswer(pending.id, reason: missing.rawValue)
+            if let missing = await missing(answer.isByName ? .wakePhrase : .openMicrophone, answer.words, measured: measured, pending) {
+                return await setAside(missing, pending.id)
             }
+            guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             resolvePendingConfirmation(.approved)
         case .reject:
             // A "não" with no name, said before there was a question, was to somebody else.
@@ -8100,7 +8112,7 @@ public actor SessionCoordinator {
             }
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             resolvePendingConfirmation(.declined)
-        case .nonAuthorizingAffirmative: await sayHowToAnswer(pending.id, reason: "notByVoice")
+        case .nonAuthorizingAffirmative: await setAside(.notTheWords, pending.id)
         case .bargeIn:
             guard answer.isByName, pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
             let measured = await measure(answer.words, answer.wordTimes)
@@ -8868,6 +8880,7 @@ public actor SessionCoordinator {
             expectedTerms: SpokenApproval.terms(for: request, evaluation: evaluation, given: expectedTerms),
             continuation: voiceContinuation
         )
+        let quiet = pendingConfirmation?.quiet
         let shouldSpeak = configuration.speakReplies && !configuration.silentMode
         pendingConfirmation?.aloud = shouldSpeak ? request.summary : nil
         let act = itemStep.flatMap { $0.id == asked.step.id ? $0.flow.act(askedAs: asked.summary) : nil }
@@ -8893,7 +8906,7 @@ public actor SessionCoordinator {
         speakingNow = shouldSpeak ? request.summary : nil
         let speechTask: Task<Void, Never>? = shouldSpeak ? Task {
             try? await voice.speak(request.summary, voice: nil, locale: locale)
-            questionWasRead(request.id)
+            await questionWasRead(request.id)
         } : nil
 
         // The coordinator owns the expiration timer. Overlay, voice and timeout feed an
@@ -8915,9 +8928,14 @@ public actor SessionCoordinator {
         }
         let confirmationClock = timeSource
         let confirmationDeadline = confirmationClock.now().advanced(by: timeoutDuration)
+        if pendingConfirmation?.id == request.id { pendingConfirmation?.deadline = confirmationDeadline }
         let timeoutTask = Task {
             do {
                 try await confirmationClock.sleep(confirmationDeadline)
+                // Once more, when somebody tried to answer.
+                if let later = pendingConfirmation, later.id == request.id, later.hadMoreTime, let deadline = later.deadline {
+                    try await confirmationClock.sleep(deadline)
+                }
                 outcomeContinuation.yield(.expired)
             } catch {
                 // Cancellation of the loser needs no outcome.
@@ -8937,6 +8955,7 @@ public actor SessionCoordinator {
         }
 
         endedQuestion = (request.id, outcome, act)
+        Task { await quiet?.end() }
         overlayTask.cancel()
         invitation.cancel()
         endListeningForAnswer()
@@ -8978,7 +8997,11 @@ public actor SessionCoordinator {
             voiceAllowed: voiceAllowed,
             expectedTerms: expectedTerms,
             continuation: continuation,
-            quiet: dependencies.mediaPlayback.map { [timeSource] in QuietWatch($0, now: timeSource.now) },
+            quiet: dependencies.mediaPlayback.map { [timeSource, dependencies] in
+                let onlyTheRoom = turnRequest?.transcript.origin != .typed && !SpokenApproval.takesTheName(evaluation, requestedBy: currentSpeaker)
+                return QuietWatch($0, silencer: onlyTheRoom ? dependencies.soundSilencer : nil, for: request.id,
+                                  isReading: configuration.speakReplies && !configuration.silentMode, now: timeSource.now)
+            },
             since: timeSource.now()
         )
         if let quiet = pendingConfirmation?.quiet { Task { await quiet.start() } }

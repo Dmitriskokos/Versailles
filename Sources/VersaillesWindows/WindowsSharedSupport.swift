@@ -184,6 +184,16 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         return true
     }
 
+    /// Whether what plays is somebody on a call. Nil when the system cannot say.
+    public static func isInACall() -> Bool? {
+        guard let open = processes(capturing: false), let playing = processes(capturing: false, audibleOnly: true),
+              let capturing = processes(capturing: true) else { return nil }
+        // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
+        return !open.isDisjoint(with: capturing) || playing.contains { isACallApp(path: processExecutablePath(pid: $0)) }
+    }
+
+    private static func isACallApp(path: String?) -> Bool { path.map { callApps.contains(executableStem(ofPath: $0.lowercased())) } ?? false }
+
     /// Whether another process currently has an active audio capture stream.
     public static func anotherProcessUsesInput() -> Bool? { processes(capturing: true).map { !$0.isEmpty } }
 
@@ -194,7 +204,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// Whether the sound of a process is something to play or pause: not a call and not a game.
     static func countsAsMedia(path: String?) -> Bool {
         guard let path = path?.lowercased() else { return true }
-        return !callApps.contains(executableStem(ofPath: path)) && !path.contains("\\steamapps\\")
+        return !isACallApp(path: path) && !path.contains("\\steamapps\\")
     }
 
     private static func processes(capturing: Bool, audibleOnly: Bool = false) -> Set<Int32>? {
