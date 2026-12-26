@@ -374,7 +374,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
         )
         self.tail = tail
-        listening = SharedMicrophone(microphone, tail: tail, mayOpen: { versailles_win_has_microphone() != 0 })
+        listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in voiceSession.isAway }), tail: tail,
+                                     mayOpen: { versailles_win_has_microphone() != 0 })
         speakers = WindowsAudioOutput()
         assistantSpeakers = AssistantSpeakers(speakers, tail: tail)
         if let overlay {

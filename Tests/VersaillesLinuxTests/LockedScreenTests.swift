@@ -65,6 +65,27 @@ private struct Echo: SpeechToTextProvider {
         #expect(calls.withLock { $0 } == ["open", "close"])
     }
 
+    /// The recognizer took its time, and the screen locked meanwhile.
+    @Test func aMicrophoneAskedForBehindTheLockDoesNotOpen() async throws {
+        struct Counted: AudioInput {
+            let opens: @Sendable () -> Void
+            var level: AsyncStream<Float> { AsyncStream { $0.finish() } }
+            func start(_ config: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+                opens()
+                return AsyncThrowingStream { $0.finish() }
+            }
+            func stop() async {}
+        }
+        let session = LinuxVoiceSession(), opens = OSAllocatedUnfairLock(initialState: 0)
+        let microphone = MicrophoneWhileHere(base: Counted { opens.withLock { $0 += 1 } }, isAway: { session.isAway })
+        _ = session.leave()
+        await #expect(throws: CancellationError.self) { _ = try await microphone.start(AudioInputConfiguration(voiceProcessing: false)) }
+        #expect(opens.withLock { $0 } == 0)
+        session.comeBack()
+        _ = try await microphone.start(AudioInputConfiguration(voiceProcessing: false))
+        #expect(opens.withLock { $0 } == 1)
+    }
+
     /// The words were read, and waited for their turn while the screen locked, somebody came back and asked for something else.
     @Test(.timeLimit(.minutes(1))) func wordsHeardBeforeTheLockAreNotDoneAfterIt() async throws {
         let presence = OSAllocatedUnfairLock<Int?>(initialState: 0), (events, input) = AsyncStream<VoiceEvent>.makeStream()

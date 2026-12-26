@@ -85,6 +85,21 @@ final class LinuxVoiceSession: Sendable {
     }
 }
 
+/// The microphone of the session. Behind a locked screen it does not open, whoever asks and however late: a recognizer may take a
+/// while to get ready, and the screen lock meanwhile.
+struct MicrophoneWhileHere: AudioInput {
+    let base: any AudioInput
+    let isAway: @Sendable () -> Bool
+
+    var level: AsyncStream<Float> { base.level }
+    var latency: Duration { base.latency }
+    func start(_ configuration: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> {
+        guard !isAway() else { throw CancellationError() }
+        return try await base.start(configuration)
+    }
+    func stop() async { await base.stop() }
+}
+
 // The voice of the session: what hears and says the answers, and what the person does with them.
 extension WindowsSessionAssembly {
     // MARK: - In a session
