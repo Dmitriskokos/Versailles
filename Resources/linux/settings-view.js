@@ -39,7 +39,7 @@ const say = (id, value = '') => output.write_all(new TextEncoder().encode(`${JSO
 /** The pages of a description: each with groups, each group with rows, each row with its controls. In the setup there is one page, the
  *  step, with its story over it and a footer. */
 function read(description) {
-    const window = {title: '', at: '', pages: [], setup: null, footer: []};
+    const window = {title: '', at: '', pages: [], setup: null, footer: [], typed: new Set()};
     let page, group, row, last, side;
     const newGroup = (title = '', detail = '', drawing = '') => side.push(group = {title, detail, mark: drawing, rows: [], extra: []});
     for (const line of description.split('\n')) {
@@ -89,6 +89,7 @@ function read(description) {
         default: {
             if (!group) newGroup();
             const control = last = {kind, fields, items: []};
+            if (kind === 'secret' && fields[1] === '1') window.typed.add(fields[0]);
             if (WIDE.has(kind)) group.rows.push(control);
             else if (row) row.controls.push(control);
             // Without a row of its own it goes beside the title of the group, or alone, where it comes.
@@ -103,7 +104,7 @@ function read(description) {
 const CONTROLS = {
     switch([id, on, off]) {
         const control = new Gtk.Switch({active: on === '1', valign: Gtk.Align.CENTER, sensitive: off !== 'off'});
-        control.connect('notify::active', () => say(id, control.active ? '1' : '0'));
+        control.connect('notify::active', ({active}) => say(id, active ? '1' : '0'));
         return control;
     },
 
@@ -112,7 +113,7 @@ const CONTROLS = {
         control.set({valign: Gtk.Align.CENTER, width_request: Math.min(220, Number(width)), enable_search: false});
         control.selected = Math.max(0, items.findIndex(i => i.value === value));
         control.get_first_child().focus_on_click = false;
-        control.connect('notify::selected', () => say(id, items[control.selected]?.value ?? ''));
+        control.connect('notify::selected', ({selected}) => say(id, items[selected]?.value ?? ''));
         return control;
     },
 
@@ -126,7 +127,7 @@ const CONTROLS = {
         const control = new Gtk.PasswordEntry({placeholder_text: hint, show_peek_icon: true, valign: Gtk.Align.CENTER, width_request: 220});
         // What was typed is not said back to this window: it stays in the field, and nowhere else.
         if (typed === '1') control.text = secrets.get(id) ?? '';
-        control.connect('changed', () => secrets.set(id, control.text));
+        control.connect('changed', ({text}) => secrets.set(id, text));
         sendWhenDone(control, id, control.text);
         return control;
     },
@@ -163,12 +164,12 @@ const CONTROLS = {
         for (let i = 0; i + 1 < choices.length; i += 2) {
             const [own, title] = [choices[i], choices[i + 1]];
             const button = new Gtk.ToggleButton({label: title, group: all.get_first_child(), active: own === value, focus_on_click: false, accessible_role: Gtk.AccessibleRole.RADIO});
-            const tell = () => button.update_state([Gtk.AccessibleState.CHECKED], [Number(button.active)]);
-            tell();
-            button.connect('toggled', () => {
-                tell();
-                if (button.active) {
-                    all.versaillesKeyboard = button;
+            const tell = one => one.update_state([Gtk.AccessibleState.CHECKED], [Number(one.active)]);
+            tell(button);
+            button.connect('toggled', one => {
+                tell(one);
+                if (one.active) {
+                    one.get_parent().versaillesKeyboard = one;
                     say(id, own);
                 }
             });
@@ -184,9 +185,9 @@ const CONTROLS = {
         control.set_cursor_from_name('grab');
         control.versaillesMove = places => say(id, String(places));
         const keys = new Gtk.EventControllerKey();
-        keys.connect('key-pressed', (_keys, key) => {
+        keys.connect('key-pressed', ({widget}, key) => {
             const places = {[Gdk.KEY_Up]: -1, [Gdk.KEY_KP_Up]: -1, [Gdk.KEY_Down]: 1, [Gdk.KEY_KP_Down]: 1}[key];
-            if (places) control.versaillesMove(places);
+            if (places) widget.versaillesMove(places);
             return !!places;
         });
         control.add_controller(keys);
@@ -209,22 +210,22 @@ const CONTROLS = {
         const control = new Gtk.ToggleButton({child: inside, css_classes: ['recorder']});
         control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
         const keys = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
-        control.connect('toggled', () => {
-            words.label = control.active ? recording : title;
-            control.update_property([Gtk.AccessibleProperty.LABEL], [words.label]);
+        control.connect('toggled', button => {
+            words.label = button.active ? recording : title;
+            button.update_property([Gtk.AccessibleProperty.LABEL], [words.label]);
             // The keys the system already uses do what they do and do not come here: holding them back takes a question of GNOME.
-            if (control.active) control.grab_focus();
+            if (button.active) button.grab_focus();
         });
-        keys.connect('key-pressed', (_c, key, code, state) => {
-            if (!control.active) return false;
+        keys.connect('key-pressed', ({widget: button}, key, code, state) => {
+            if (!button.active) return false;
             const held = [[Gdk.ModifierType.ALT_MASK, 1], [Gdk.ModifierType.CONTROL_MASK, 2], [Gdk.ModifierType.SHIFT_MASK, 4], [Gdk.ModifierType.SUPER_MASK, 8]]
                 .reduce((sum, [mask, value]) => state & mask ? sum + value : sum, 0);
             if (key === Gdk.KEY_Escape && !held) {
-                control.active = false;
+                button.active = false;
                 return true;
             }
             if (/^(Shift|Control|Alt|Super|Meta|Hyper|ISO_|Caps|Num)/.test(Gdk.keyval_name(key) ?? '')) return true;
-            control.active = false;
+            button.active = false;
             // The key without Shift: Shift+1 is not "!".
             const [, plain] = Gdk.Display.get_default().translate_key(code, 0, 0);
             say(id, `${held},${Gdk.keyval_to_lower(plain || key)}`);
@@ -258,9 +259,9 @@ const CONTROLS = {
         const text = new Gtk.TextView({wrap_mode: Gtk.WrapMode.WORD_CHAR, accepts_tab: false, left_margin: 10, right_margin: 10, top_margin: 8, bottom_margin: 8});
         text.buffer.text = inLines(value);
         const words = new Gtk.Label({label: hint, xalign: 0, yalign: 0, wrap: true, can_target: false, margin_start: 11, margin_top: 9, css_classes: ['dim-label']});
-        const showHint = () => { words.visible = !!hint && !text.buffer.text; };
+        const showHint = buffer => { words.visible = !!hint && !buffer.text; };
         text.buffer.connect('changed', showHint);
-        showHint();
+        showHint(text.buffer);
         sendWhenDone(text, id, text.buffer.text, text.buffer);
         const all = new Gtk.Overlay({child: new Gtk.ScrolledWindow({child: text, min_content_height: Number(lines) * 22 + 16, css_classes: ['card']})});
         all.add_overlay(words);
@@ -288,13 +289,13 @@ const CONTROLS = {
             if (item.value === value) row.add_suffix(new Gtk.Image({icon_name: 'object-select-symbolic'}));
             list.append(row);
         }
-        let wanted = [], first = null;
-        list.set_filter_func(row => wanted.every(word => row.versaillesItem.plain.includes(word)));
-        const find = () => {
-            wanted = plain(field.text).split(/\s+/).filter(Boolean);
-            searches.set(id, field.text);
+        let first = null;
+        const wanted = filterOf(list);
+        const find = ({text}) => {
+            wanted.words = plain(text).split(/\s+/).filter(Boolean);
+            searches.set(id, text);
             list.invalidate_filter();
-            const found = items.map((_i, place) => list.get_row_at_index(place)).filter(row => wanted.every(word => row.versaillesItem.plain.includes(word)));
+            const found = items.map((_i, place) => list.get_row_at_index(place)).filter(row => wanted.has(row));
             first = found[0] ?? null;
             count.label = found.length ? `${found.length} ${of} ${items.length}` : none;
         };
@@ -310,7 +311,7 @@ const CONTROLS = {
             say(`${id}.close`);
         });
         list.connect('row-activated', (_l, row) => choose(row));
-        find();
+        find(field);
         const all = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
         all.append(field);
         all.append(count);
@@ -336,31 +337,37 @@ const inLines = text => text.replaceAll('\u001F', '\n');
 /** As people search: without accents, and without minding the capitals. */
 const plain = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
+/** What a list shows. By itself, because the list keeps the function: written among the others, it would keep the list. */
+function filterOf(list) {
+    const wanted = {words: [], has: row => wanted.words.every(word => row.versaillesItem.plain.includes(word))};
+    list.set_filter_func(row => wanted.has(row));
+    return wanted;
+}
+
 const secrets = new Map(), searches = new Map();
 let typing = null;
 
 function finishTyping() {
     const done = typing;
     typing = null;
-    done?.();
+    done?.send();
 }
 
 /** A field is said once, when the person leaves it. `words`: where its text is. */
 function sendWhenDone(control, id, first, words = control) {
-    let said = first;
-    const send = () => {
-        if (words.text === said) return;
-        said = words.text;
-        say(id, said);
-    };
-    words.connect('changed', () => {
-        if (typing !== send) finishTyping();
-        typing = send;
+    const field = {said: first};
+    words.connect('changed', one => {
+        if (typing?.field !== field) finishTyping();
+        typing = {field, send() {
+            if (one.text === field.said) return;
+            field.said = one.text;
+            say(id, field.said);
+        }};
     });
     // Enter begins another line in a text of many.
     if (words === control) control.connect('activate', finishTyping);
     const focus = new Gtk.EventControllerFocus();
-    focus.connect('leave', () => { if (typing === send) finishTyping(); });
+    focus.connect('leave', () => { if (typing?.field === field) finishTyping(); });
     control.add_controller(focus);
 }
 
@@ -481,6 +488,8 @@ export class Settings {
 
     show(description, section) {
         const told = read(description);
+        // A key stays here only while the program says that there is one typed and not saved. One being typed now it does not know yet.
+        if (!typing) for (const id of [...secrets.keys()]) if (!told.typed.has(id)) secrets.delete(id);
         this.window.title = told.title;
         if (told.setup) {
             this.showStep(told);
@@ -596,9 +605,11 @@ export class Settings {
         if (last?.text === text) return;
         const lastControls = new Map(this.controls);
         // What is being typed stays, and so does an open list: the program hears of it when the person is done.
-        const isBusy = typing || this.window.focus_widget?.get_ancestor(Gtk.Popover);
+        const isBusy = typing || Rows.held || this.window.focus_widget?.get_ancestor(Gtk.Popover);
         if (last && isBusy && stack.visible_child_name === page.id) {
             last.text = '';
+            // A row that goes back to its place says nothing, and what came meanwhile is drawn then.
+            last.late = Rows.held && {page, stack};
             return;
         }
         const place = last?.widget.vadjustment.value ?? 0, held = this.held;
@@ -650,6 +661,12 @@ export class Settings {
             widget.vadjustment.value = place;
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    /** Nobody holds a row of the page any more. */
+    drawLate(id) {
+        const late = this.drawn.get(id)?.late;
+        if (late) this.draw(late.page, late.stack);
     }
 
     control({kind, fields, items}) {
@@ -795,10 +812,16 @@ export class Settings {
                 group.append(widget);
                 continue;
             }
-            if (!run) group.append(run = new Rows({orientation: Gtk.Orientation.VERTICAL}).start());
+            if (!run) group.append(run = this.places(page.id));
             run.append(widget);
         }
         return group;
+    }
+
+    places(id) {
+        const rows = new Rows({orientation: Gtk.Orientation.VERTICAL}).start();
+        rows.whenFree = () => this.drawLate(id);
+        return rows;
     }
 
     /** The name of a row and what it says of it. */
@@ -824,35 +847,37 @@ export class Settings {
             list.connect('row-activated', () => { if (toggle.sensitive) toggle.activate(); });
         }
         list.append(line);
-        return {widget: list, line};
+        return {widget: list};
     }
 
-    static marksWhenOn(toggle, line) {
-        const show = () => toggle.active ? line.add_css_class('chosen') : line.remove_css_class('chosen');
+    /** `toggle`, inside its card. */
+    static marksWhenOn(toggle) {
+        const show = one => one.get_ancestor(Gtk.ListBoxRow)[one.active ? 'add_css_class' : 'remove_css_class']('chosen');
         toggle.connect('notify::active', show);
-        show();
+        show(toggle);
     }
 
     option(row, page, choices) {
         const isTheme = !!row.sample, side = isTheme ? 18 : 17;
         const check = new Gtk.CheckButton({active: row.on, valign: Gtk.Align.CENTER, group: choices.get(row.id) ?? null});
         if (!choices.has(row.id)) choices.set(row.id, check);
-        check.connect('toggled', () => { if (check.active) say(row.id, row.value); });
+        check.connect('toggled', ({active}) => { if (active) say(row.id, row.value); });
         const isDrawn = !!row.mark || row.surface === 'bare';
         const chosen = isDrawn ? null : tick(side), choice = new Gtk.Overlay({child: check, valign: Gtk.Align.CENTER, css_classes: [isDrawn ? 'choice-drawing' : 'choice-mark']});
         if (chosen) choice.add_overlay(chosen);
         let drawn = null;
-        const show = () => {
-            if (chosen) chosen.visible = check.active;
+        const show = one => {
+            if (chosen) chosen.visible = one.active;
             if (!isDrawn) return;
-            if (drawn) choice.remove_overlay(drawn);
+            const over = one.get_parent();
+            if (drawn) over.remove_overlay(drawn);
             // Without a drawing of its own the circle says if it is chosen, as on the Mac.
-            choice.add_overlay(drawn = sign(row.mark || (check.active ? 'check' : 'ring'), 29));
-            if (check.active && row.mark && row.mark !== 'check') choice.add_css_class('chosen');
-            else choice.remove_css_class('chosen');
+            over.add_overlay(drawn = sign(row.mark || (one.active ? 'check' : 'ring'), 29));
+            if (one.active && row.mark && row.mark !== 'check') over.add_css_class('chosen');
+            else over.remove_css_class('chosen');
         };
         check.connect('notify::active', show);
-        show();
+        show(check);
         this.known(check, row.id + row.value);
         const content = new Gtk.Box({spacing: isTheme ? 14 : 12});
         content.append(choice);
@@ -860,8 +885,8 @@ export class Settings {
         if (isTheme) content.append(themePreview(THEMES[row.sample] ?? row.sample, row.word));
         else if (CHOICE_SIGNS[row.value]) content.append(mark(CHOICE_SIGNS[row.value], 28));
         if (row.aside) content.append(new Gtk.Label({label: row.aside, valign: Gtk.Align.CENTER, css_classes: ['accent']}));
-        const {widget, line} = this.card(content, [row.surface === 'bare' ? 'bare' : row.surface === 'line' ? 'permission' : isTheme ? 'theme' : 'choice'], row, check);
-        if (!row.surface) Settings.marksWhenOn(check, line);
+        const {widget} = this.card(content, [row.surface === 'bare' ? 'bare' : row.surface === 'line' ? 'permission' : isTheme ? 'theme' : 'choice'], row, check);
+        if (!row.surface) Settings.marksWhenOn(check);
         return {widget, isDivided: row.surface === 'line'};
     }
 
@@ -886,7 +911,7 @@ export class Settings {
             if (kind !== 'button' && kind !== 'recorder' && control.tooltip_text === null) control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
             if (kind === 'recorder' && this.keycaps) {
                 const {keycaps: keys} = this;
-                control.connect('notify::active', () => keys.press(control.active));
+                control.connect('notify::active', ({active}) => keys.press(active));
             }
             if (kind === 'handle') {
                 control.update_property([Gtk.AccessibleProperty.DESCRIPTION], [control.versaillesSays]);
@@ -950,8 +975,8 @@ export class Settings {
         const styles = isWarning ? ['attention'] : isBare ? toggle && !detail ? ['bare', 'plain'] : ['bare'] : row.surface === 'line' ? [isProvider ? 'provider' : 'permission'] : isPermission ? ['permission'] : isProvider ? ['provider'] : isHeard ? ['surface', 'heard-card'] : word ? ['choice'] : ['surface'];
         if (row.mark) styles.push('drawn');
         if (!detail) styles.push('short');
-        const {widget, line} = this.card(content, styles, row, toggle);
-        if (word) Settings.marksWhenOn(toggle, line);
+        const {widget} = this.card(content, styles, row, toggle);
+        if (word) Settings.marksWhenOn(toggle);
         return {widget, isDivided};
     }
 

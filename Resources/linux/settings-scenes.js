@@ -7,7 +7,7 @@ import Graphene from 'gi://Graphene';
 import Gsk from 'gi://Gsk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
 import {ribbon} from './look.js';
-import {box, dot, fade, paint, tile, write} from './settings-art.js';
+import {box, dot, fade, paint, playWhenSeen, tile, write} from './settings-art.js';
 
 const TURN = 2 * Math.PI, DEGREE = TURN / 360;
 const GRAPHITE = 0x142449, INK = 0x141b23, HANDS = 0x151d26, WHITE = 0xffffff, PAPER = 0xf7fafc;
@@ -176,15 +176,14 @@ const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
         [this.day, this.words] = extra.split('\x1f');
         this.now = kind === 'calendar' || this.isDone ? LONG[kind] : 0;
         if (!this.now) return;
-        const animation = new Adw.TimedAnimation({
-            widget: this, value_from: 0, value_to: this.now, duration: this.now, easing: Adw.Easing.LINEAR,
+        const long = this.now;
+        playWhenSeen(this, widget => new Adw.TimedAnimation({
+            widget, value_from: 0, value_to: long, duration: long, easing: Adw.Easing.LINEAR,
             target: Adw.CallbackAnimationTarget.new(value => {
-                this.now = value;
-                this.queue_draw();
+                widget.now = value;
+                widget.queue_draw();
             }),
-        });
-        this.connect('map', () => animation.play());
-        this.connect('unmap', () => animation.skip());
+        }));
     }
 
     vfunc_measure(orientation) {

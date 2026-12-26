@@ -20,12 +20,13 @@ export function fade(gradient, colours, alpha = 1) {
     return gradient;
 }
 
-/** A picture with nothing to press. `draw`: with the size it has. */
+/** A picture with nothing to press. `draw`: with the size it has, and the picture itself as the last one: GTK keeps the function as long
+ *  as the picture, and one that held the picture would keep both for good. The same goes for every signal here: it uses what comes in it. */
 export function picture(width, height, draw) {
     const art = new Gtk.DrawingArea({content_width: width, content_height: height, valign: Gtk.Align.CENTER, halign: Gtk.Align.CENTER,
         can_target: false, accessible_role: Gtk.AccessibleRole.PRESENTATION});
-    art.set_draw_func((_area, cr, across, down) => {
-        draw(cr, across, down, art);
+    art.set_draw_func((area, cr, across, down) => {
+        draw(cr, across, down, area);
         cr.$dispose();
     });
     return art;
@@ -242,15 +243,24 @@ export function ribbonArt(side) { return picture(side, side, cr => ribbon(cr, si
 
 const across = (from, part) => from + (1 - from) * part;
 
+/** Moves once each time it is seen. `make`: the movement, for the widget it gets. It is let go when it ends, or it would keep the widget. */
+export function playWhenSeen(widget, make) {
+    let playing = null;
+    widget.connect('map', seen => {
+        playing = make(seen);
+        playing.connect('done', () => { playing = null; });
+        playing.play();
+    });
+    widget.connect('unmap', () => playing?.skip());
+}
+
 /** Comes to its place once, when it is first seen. */
 function springIn(art, damping, stiffness, move) {
-    const spring = new Adw.SpringAnimation({widget: art, value_from: 0, value_to: 1, spring_params: Adw.SpringParams.new(damping, 1, stiffness),
+    playWhenSeen(art, widget => new Adw.SpringAnimation({widget, value_from: 0, value_to: 1, spring_params: Adw.SpringParams.new(damping, 1, stiffness),
         target: Adw.CallbackAnimationTarget.new(value => {
             move(value);
-            art.queue_draw();
-        })});
-    art.connect('map', () => spring.play());
-    art.connect('unmap', () => spring.skip());
+            widget.queue_draw();
+        })}));
 }
 
 /** The mark on its dark tile, for the end of the guide. */
@@ -367,6 +377,8 @@ export function keycaps(names) {
         art.queue_draw();
     };
     springIn(art, .74, 170, value => { landed = value; });
+    // It has a name: the keys, which are only drawn.
+    art.accessible_role = Gtk.AccessibleRole.IMG;
     return art;
 }
 

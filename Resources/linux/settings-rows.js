@@ -62,33 +62,39 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
         this.layout_manager = new Places();
         // On what does not move, or the row would run away from the hand that takes it.
         const drag = new Gtk.GestureDrag();
-        drag.connect('drag-begin', (_drag, x, y) => {
-            const row = this.all.find(one => handleOf(one)?.compute_bounds(this)[1].contains_point(new Graphene.Point({x, y})));
-            if (!row) {
-                drag.set_state(Gtk.EventSequenceState.DENIED);
-                return;
-            }
-            drag.set_state(Gtk.EventSequenceState.CLAIMED);
-            this.motion?.skip();
-            this.forget();
-            this.lifted = row;
-            const handle = this.handle = handleOf(row);
-            this.moved = 0;
-            row.add_css_class('lifted');
-            handle.set_cursor_from_name('grabbing');
+        // Each one asks the gesture for its rows. With a `this` in any function of this scope, they would stay after they leave the window.
+        drag.connect('drag-begin', (gesture, x, y) => {
+            gesture.set_state(gesture.widget.lift(x, y) ? Gtk.EventSequenceState.CLAIMED : Gtk.EventSequenceState.DENIED);
         });
-        drag.connect('drag-update', (_drag, _x, y) => { if (this.lifted) this.follow(y); });
-        drag.connect('drag-end', () => { if (this.lifted) this.drop(); });
-        drag.connect('cancel', () => {
-            this.moved = 0;
-            if (this.lifted) this.drop();
+        drag.connect('drag-update', (gesture, _x, y) => { if (gesture.widget === Rows.held) gesture.widget.follow(y); });
+        drag.connect('drag-end', gesture => { if (gesture.widget === Rows.held) gesture.widget.drop(); });
+        drag.connect('cancel', gesture => {
+            const rows = gesture.widget;
+            if (rows !== Rows.held) return;
+            rows.moved = 0;
+            rows.drop();
         });
         this.add_controller(drag);
-        this.connect('unmap', () => {
-            this.motion?.skip();
-            this.forget();
+        this.connect('unmap', rows => {
+            rows.motion?.skip();
+            rows.forget();
         });
         return this;
+    }
+
+    /** Takes the row whose handle is there. */
+    lift(x, y) {
+        const row = this.all.find(one => handleOf(one)?.compute_bounds(this)[1].contains_point(new Graphene.Point({x, y})));
+        if (!row) return false;
+        this.motion?.skip();
+        this.forget();
+        this.lifted = row;
+        Rows.held = this;
+        this.handle = handleOf(row);
+        this.moved = 0;
+        row.add_css_class('lifted');
+        this.handle.set_cursor_from_name('grabbing');
+        return true;
     }
 
     get all() {
@@ -129,28 +135,37 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
     settle(wanted, except = null, done = () => {}) {
         this.motion?.pause();
         const from = new Map(this.away);
-        this.motion = new Adw.TimedAnimation({widget: this, value_from: 0, value_to: 1, duration: 220, easing: Adw.Easing.EASE_OUT_CUBIC,
+        const motion = this.motion = new Adw.TimedAnimation({widget: this, value_from: 0, value_to: 1, duration: 220, easing: Adw.Easing.EASE_OUT_CUBIC,
             target: Adw.CallbackAnimationTarget.new(part => {
                 for (const [row, to] of wanted) if (row !== except) this.away.set(row, (from.get(row) ?? 0) + (to - (from.get(row) ?? 0)) * part);
                 this.queue_allocate();
             })});
-        this.motion.connect('done', done);
-        this.motion.play();
+        motion.connect('done', () => {
+            // It holds the rows, and would keep them.
+            if (this.motion === motion) this.motion = null;
+            done();
+        });
+        motion.play();
     }
 
     drop() {
         const {all, lifted, handle, moved} = this, at = all.indexOf(lifted), heights = all.map(row => row.get_height());
+        Rows.held = null;
         handle.set_cursor_from_name('grab');
         this.settle(this.wanted(all, at, heights, moved), null, () => {
             lifted.remove_css_class('lifted');
             if (this.lifted === lifted) this.lifted = null;
         });
-        if (!moved) return;
+        if (!moved) {
+            this.whenFree?.();
+            return;
+        }
         handle.versaillesMove(moved);
         // The program says the page again in the new order. When it does not, the row was not moved.
         this.waiting = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
             this.waiting = 0;
             if (this.get_mapped()) this.settle(new Map(all.map(row => [row, 0])));
+            this.whenFree?.();
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -159,7 +174,10 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
         if (this.waiting) GLib.source_remove(this.waiting);
         this.waiting = 0;
         this.lifted?.remove_css_class('lifted');
-        this.lifted = null;
+        this.lifted = this.handle = null;
+        if (Rows.held === this) Rows.held = null;
         this.away.clear();
     }
 });
+/** The ones with a row in the hand of the person. After it is let go it is still `lifted`, until it is in its place. */
+Rows.held = null;

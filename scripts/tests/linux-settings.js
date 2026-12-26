@@ -1,6 +1,8 @@
 // Measure the real controls without presenting a window or starting the assistant.
 import Adw from 'gi://Adw?version=1';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
+import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
@@ -84,9 +86,66 @@ hand.emit('drag-update', 0, 1000);
 check(list.moved === 2 && list.away.get(alpha) === beta.get_height() + gamma.get_height(), 'It stays inside its list');
 hand.emit('drag-end', 0, 1000);
 check(moves.join() === '2', 'It says how many places it moved');
-list.motion.skip();
+list.motion?.skip();
 list.forget();
 
 // The column at the left of a step, with its ring.
 draw('window\tSetup\nsetup\t2\t7\tStep\t226\tAllow\tWhat it needs.\ncolumn\tleft\nring\t1\t2\tOne of two\nbutton\tagain\tCheck again\ncolumn\tright\nrow\tMicrophone\tTo hear\tcheck\tline\nstatus\tok\tAllowed', null);
 check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 + 226, 'Each side has what is its own');
+
+// The shortcut is drawn, and a screen reader says it.
+draw(`window\tExample\npage\tshortcut\tShortcut\ngroup\tShortcut\nkeys\tCtrl\tAlt\tSpace\n${close}`, 'shortcut');
+const drawnKeys = settings.keycaps;
+check(Gtk.test_accessible_has_role(drawnKeys, Gtk.AccessibleRole.IMG) && Gtk.test_accessible_has_property(drawnKeys, Gtk.AccessibleProperty.LABEL), 'The keys have a name');
+
+// What the program says while a row is in the hand waits for it to be let go.
+const rowsOf = detail => `window\tExample\npage\torder\tOrder\nrow\tAlpha\t${detail}\t\tline\nhandle\torder:a\tUp\tDown\nrow\tBeta\tTwo\t\tline\nhandle\torder:b\tUp\tDown\n${close}`;
+draw(rowsOf('One'), 'order');
+const held = named('order:a').get_ancestor(Rows), taken = named('order:a').compute_bounds(held)[1], said = [];
+named('order:a').versaillesMove = places => said.push(places);
+check(held.lift(taken.get_x() + 5, middle(taken)), 'The row is in the hand');
+draw(rowsOf('Another'), 'order');
+check(named('order:a').get_ancestor(Rows) === held && Rows.held === held, 'The page stays while a row is in the hand');
+held.follow(1000);
+held.drop();
+check(said.join() === '1' && !Rows.held, 'The move is not lost');
+held.forget();
+check(held.lift(taken.get_x() + 5, middle(taken)), 'It is taken again');
+draw(rowsOf('The last'), 'order');
+held.drop();
+window.content.allocate(864, 554, -1, null);
+words.splice(0, words.length, ...labels(window.content));
+check(bounds('The last').get_y() > 0 && named('order:a').get_ancestor(Rows) !== held, 'What came meanwhile is drawn when it goes back to its place');
+
+// A key is here only while the program says that it was typed and not saved.
+const secretPage = (typed, detail) => `window\tExample\npage\tkeys\tKeys\t${detail}\nrow\tKey\nsecret\tkey\t${typed}\tPaste it\n${close}`;
+draw(secretPage(0, 'a'), 'keys');
+named('key').text = 'invented-key';
+named('key').emit('activate');
+draw(secretPage(1, 'b'), 'keys');
+check(named('key').text === 'invented-key', 'A key that was typed stays in its field');
+draw(secretPage(0, 'c'), 'keys');
+draw(secretPage(1, 'd'), 'keys');
+check(named('key').text === '', 'A key does not come back after the program let it go');
+
+// Nothing of a page stays after it is drawn again.
+const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\nstatus\tkey\tSaved\nring\t1\t2\tOne of two\n`
+    + 'group\tTyped\nrow\tKey\nsecret\tkey\t0\tPaste it\nrow\tName\ntext\tname\tAna\t200\tName\nrow\tLong\nparagraph\tlong\tWords\t3\tWrite\n'
+    + 'row\tModel\nsearch\tmodel\ta\tSearch\tof\tNone\t3\nitem\ta\tOne\nitem\tb\tTwo\nrow\tList\nlist\tlist\ta\t100\nitem\ta\tOne\n'
+    + 'group\tChosen\noption\ttheme\tdark\t1\tDark\tAlways\t\tdark\tHearing\noption\tvoice\tcloud\t1\tCloud\tFar\t\t\t\tcloud\tbare\nrow\tAsk\tBefore\nswitch\task\t1\t\tAsk before\n'
+    + `group\tShortcut\nkeys\tCtrl\tAlt\tSpace\nrow\tNew\tHold it\nrecorder\tshortcut\tClick\tPress\twide\tAny\nscene\tcalendar\tCalendar\tFRI\x1fMove it\nscene\tcalculator\tCalculator\t1\nscene\tcompletion\n${close}`;
+const passed = [], TIMES = 5;
+for (let i = 0; i <= TIMES; i++) {
+    if (i) for (const piece of all(settings.drawn.get('all').widget, Gtk.Widget)) passed.push(new WeakRef(piece));
+    draw(everything(i), 'all');
+}
+words.length = 0;
+for (let i = 0; i < 5; i++) {
+    await new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 20, () => {
+        done();
+        return GLib.SOURCE_REMOVE;
+    }));
+    System.gc();
+}
+const now = new Set(all(settings.drawn.get('all').widget, Gtk.Widget)), left = passed.map(ref => ref.deref()).filter(piece => piece && !now.has(piece));
+check(passed.length > 100 * TIMES && !left.length, `Pieces of the old pages are still here: ${left.map(piece => piece.constructor.name).join()}`);
