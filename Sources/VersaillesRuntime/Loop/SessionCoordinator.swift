@@ -575,6 +575,8 @@ public actor SessionCoordinator {
     private var turnOpenedApplication: AppRef?
     /// Where this turn's last Cmd+C was: what a Cmd+V would paste came from there.
     private var turnCopiedIn: AppRef?
+    /// How many times the clipboard had changed when the last step went out, after every question about it.
+    private var clipboardBeforeStep: Int?
     /// The screen the turn's last local step acted on: nobody waits for the one after it, and the place is still that one. Nil after a
     /// step that goes somewhere else.
     private var turnActedOn: ObservationUpdate?
@@ -3930,6 +3932,12 @@ public actor SessionCoordinator {
             return await actOnItem(request, opening: step, turnDeadline: turnDeadline, executedSteps: &executedSteps,
                                    mayRedecide: mayRedecide, generation: generation)
         }
+        // "Copia isso", "cola aqui" right after an answer or a text of the assistant's: that may be what is meant.
+        let isOfTheClipboard = steps.count == 1 && CalledOnScreen.isOfTheClipboard(steps[0]), takesTheSelection = isOfTheClipboard && EndCheck.copies(steps[0].action)
+        if isOfTheClipboard, turnEarlier.last.map({ $0.isAboutAnAnswer || $0.text != nil }) == true {
+            await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+            return nil
+        }
         // A player that was stopped when the request came, and is to play from the point it is taken to.
         let playsFromThere = steps.count == 1 && steps[0].origin == .fastPath && FastPathEngine().whenStopped(transcript) == .playsFromThere
             && ScreenIntentResolver.playButton(on: currentObservation?.snapshot) != nil
@@ -4037,6 +4045,13 @@ public actor SessionCoordinator {
         if let playerToStop, await !stops(
             playerToStop, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
+        if takesTheSelection, let clipboardBeforeStep, await !wasCopied(since: clipboardBeforeStep) {
+            guard canContinueGeneration(generation) else { return nil }
+            turnCopiedIn = nil
+            await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
+                                   note: CalledOnScreen.nothingTaken(by: steps[0].action, on: system))
+            return nil
+        }
         if playsFromThere, await !playFromThere(turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
         if let spokenReply, !spokenReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -7381,6 +7396,7 @@ public actor SessionCoordinator {
         marked.deletedItem = deleted?.proof
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
+        clipboardBeforeStep = dependencies.clipboardChanges?()
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
