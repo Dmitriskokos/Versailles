@@ -153,24 +153,23 @@ enum ParakeetOpening {
     static func read(_ samples: [Float], after opening: [Float], by hear: ([Float]) -> LinuxParakeet.Heard?) -> LinuxParakeet.Heard? {
         let before = beforeTheVoice(in: samples)
         var heard = readAll(Array(samples[before...]), after: opening, by: hear)
-        heard?.wordMarks = heard?.wordMarks.map { $0 + before } ?? []
+        let marks = heard?.wordMarks.map { $0 + before } ?? []
+        heard?.wordMarks = marks
         return heard
     }
 
     private static func readAll(_ samples: [Float], after opening: [Float], by hear: ([Float]) -> LinuxParakeet.Heard?) -> LinuxParakeet.Heard? {
         guard !opening.isEmpty, !samples.isEmpty, samples.count < longest else { return hear(samples) }
         let start = opening.count + silence
-        guard var heard = hear(opening + [Float](repeating: 0, count: silence) + samples) else { return nil }
+        guard let heard = hear(opening + [Float](repeating: 0, count: silence) + samples) else { return nil }
         let words = heard.text.split(whereSeparator: \.isWhitespace)
         // It does not say when each was said: they cannot be told apart.
         guard words.isEmpty || heard.wordMarks.count == words.count + 1 else { return hear(samples) }
         let first = zip(words, heard.wordMarks).prefix { $0.1 < start - silence / 2 }.count, isThere = first < words.count
-        heard.text = words[first...].joined(separator: " ")
-        heard.wordMarks = isThere ? heard.wordMarks[first...].map { max(0, $0 - start) } : []
-        heard.wordMinLogProbs = isThere ? heard.wordMinLogProbs.map { Array($0.dropFirst(first)) } : nil
-        // Of the words before it too.
-        heard.confidence = nil
-        return heard
+        // The confidence is of the words before it too.
+        return LinuxParakeet.Heard(text: words[first...].joined(separator: " "), confidence: nil,
+                                   wordMarks: isThere ? heard.wordMarks[first...].map { max(0, $0 - start) } : [],
+                                   wordMinLogProbs: isThere ? heard.wordMinLogProbs.map { Array($0.dropFirst(first)) } : nil)
     }
 }
 
