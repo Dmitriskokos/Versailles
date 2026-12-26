@@ -178,50 +178,55 @@ export function meter(context, height, heights) {
     });
 }
 
-/** `shield`, `pause`, `failed`, `stop` and `close`, with lines as thick as those of the words beside them, in a square of `side`. */
+/** `shield`, `pause`, `failed`, `stop` and `close`, as wide, as high, as thick and where the Mac has them, in a square of `side`. */
 export function symbol(context, name, side, colour) {
     context.save();
     context.translate(side / 2, side / 2);
     context.setSourceRGBA(...colour);
     context.setLineCap(Cairo.LineCap.ROUND);
     context.setLineJoin(Cairo.LineJoin.ROUND);
+    // The line of the two signs drawn over (`copy`, `copied`).
     context.setLineWidth(2);
     if (name === 'shield') {
-        context.moveTo(0, -12);
-        context.curveTo(3, -9.5, 6, -8.6, 9.5, -8.4);
-        context.lineTo(9.5, -1);
-        context.curveTo(9.5, 5.5, 5.5, 9.6, 0, 12);
-        context.curveTo(-5.5, 9.6, -9.5, 5.5, -9.5, -1);
-        context.lineTo(-9.5, -8.4);
-        context.curveTo(-6, -8.6, -3, -9.5, 0, -12);
+        context.setLineWidth(2.25);
+        context.moveTo(0, -10.85);
+        context.curveTo(3, -9.6, 6, -8.7, 8.85, -8.3);
+        context.lineTo(8.85, -1);
+        context.curveTo(8.85, 4.9, 5.1, 8.7, 0, 10.85);
+        context.curveTo(-5.1, 8.7, -8.85, 4.9, -8.85, -1);
+        context.lineTo(-8.85, -8.3);
+        context.curveTo(-6, -8.7, -3, -9.6, 0, -10.85);
         context.closePath();
         context.stroke();
-        context.moveTo(-4, 0.4);
-        context.lineTo(-1.2, 3.4);
-        context.lineTo(4.2, -3.6);
+        context.moveTo(-4.2, 0.4);
+        context.lineTo(-1.3, 3.6);
+        context.lineTo(4.2, -3.9);
         context.stroke();
     } else if (name === 'pause') {
-        for (const x of [-7.5, 2]) {
-            capsule(context, x, -9, 5.5, 18, 1.8);
+        // This and the next sit a point below the middle, as there.
+        for (const x of [-7.55, 1.45]) {
+            capsule(context, x, -9, 6.1, 20, 1.3);
             context.fill();
         }
     } else if (name === 'failed') {
-        context.arc(0, 0, 11, 0, 2 * Math.PI);
+        context.setLineWidth(2.55);
+        context.arc(0, 1, 10.85, 0, 2 * Math.PI);
         context.stroke();
-        context.moveTo(0, -5.5);
-        context.lineTo(0, 1.2);
+        context.setLineWidth(2.35);
+        context.moveTo(0, -3.9);
+        context.lineTo(0, 1.7);
         context.stroke();
-        context.arc(0, 5.2, 1.4, 0, 2 * Math.PI);
+        context.arc(0, 5.5, 1.5, 0, 2 * Math.PI);
         context.fill();
     } else if (name === 'stop') {
         capsule(context, -6, -6, 12, 12, 3);
         context.fill();
     } else if (name === 'close') {
         for (const way of [1, -1]) {
-            context.moveTo(-4.5, -4.5 * way);
-            context.lineTo(4.5, 4.5 * way);
+            context.moveTo(-4.8, -4.8 * way);
+            context.lineTo(4.8, 4.8 * way);
         }
-        context.setLineWidth(1.8);
+        context.setLineWidth(1.5);
         context.stroke();
     } else if (name === 'copy') {
         context.setLineWidth(1.8);
