@@ -147,7 +147,10 @@ export default class Versailles extends Extension {
         this._ui = this._shower = null;
         if (program) {
             this._shower = program;
-            this._ui = new Interface((kind, details, life) => program.tell(kind, details, life), event => this._isOwnInput(event), () => this._updateWatch(), this.path, options);
+            this._ui = new Interface((kind, details, life) => {
+                if (kind === 'stop') this._letGo(program);
+                return program.tell(kind, details, life);
+            }, event => this._isOwnInput(event), () => this._updateWatch(), this.path, options);
         }
     }
 
@@ -382,6 +385,7 @@ const METHODS = {
     Hint({text}, program) { this._shown(program)?.setHint(text); },
     Invite({text}, program) { this._shown(program)?.setInvitation(text); },
     Answer({text, complete, brief}, program) { this._shown(program)?.showAnswer(text, complete, brief); },
+    Say({where, text}, program) { this._shown(program)?.say(where, text); },
     Hide(_none, program) { this._shown(program)?.hide(); },
     Highlight(place, program) { this._shown(program)?.highlight(place); },
     Point(place, program) { this._shown(program)?.point(place); },

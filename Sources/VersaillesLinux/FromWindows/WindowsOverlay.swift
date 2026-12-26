@@ -54,10 +54,15 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     /// Called when the pill's stop button (or tray "Parar agente") arrives
     /// through `handleAction`.
     public let onStop: (@Sendable () -> Void)?
-    private var confirmations: [String: CheckedContinuation<Bool, Never>] = [:]
+    /// The Mac's gate, as it is: one question at a time, none expired, blocked or with nothing to ask, and only a yes in time.
+    @MainActor private lazy var gate = ConfirmationGate()
     private var presentedQuestion: Foundation.UUID?
+    /// Which showing of that question is on the screen.
+    private var presentedToken: Foundation.UUID?
     private var invitation: (question: Foundation.UUID, text: String)?
     private var currentHint: String?
+    /// What the held shortcut hears, in the place of the hint.
+    private var answerWords: String?
 
     public init(host: WindowsUIHost? = nil, headless: Bool = false, onStop: (@Sendable () -> Void)? = nil) {
         self.host = host
@@ -68,7 +73,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     // MARK: - Overlay protocol
 
     public func show(state: AgentState, detail: String?) async {
-        host?.overlayShow(stateCode: Self.stateCode(for: state), detail: detail.map(Self.asCalledHere))
+        host?.overlayShow(stateCode: Self.stateCode(for: state), detail: detail.map { Self.drawn(Self.asCalledHere($0)) })
     }
 
     /// The shared texts call it as the Mac's menu does. The window here is "Configurações", and Ubuntu has another program called "Ajustes".
@@ -93,46 +98,43 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
-        let requestID = request.id.uuidString
-        let remaining = request.expiresAt.timeIntervalSinceNow
-        let bufferedInvitation = lock.withLock { () -> String? in
-            presentedQuestion = request.id
-            currentHint = nil
+        await ask(request)
+    }
+
+    @MainActor
+    private func ask(_ request: ConfirmationRequest) async -> Bool {
+        var presentation: Foundation.UUID?
+        let approved = await gate.ask(request) { token in
+            presentation = token
+            present(request, token)
+        }
+        // A newer question may have taken this one's place: its card stays.
+        let wasOnScreen = lock.withLock { () -> Bool in
+            guard let presentation, presentedToken == presentation else { return false }
+            (presentedQuestion, presentedToken, invitation) = (nil, nil, nil)
+            (currentHint, answerWords) = (nil, nil)
+            return true
+        }
+        if wasOnScreen { host?.overlayHide() }
+        return approved
+    }
+
+    private func present(_ request: ConfirmationRequest, _ token: Foundation.UUID) {
+        let invited = lock.withLock { () -> String? in
+            (presentedQuestion, presentedToken) = (request.id, token)
+            (currentHint, answerWords) = (nil, nil)
             return invitation?.question == request.id ? invitation?.text : nil
         }
-        if !headless {
-            host?.overlayConfirm(
-                requestID: requestID,
-                summary: request.summary,
-                risk: Self.riskLabel(request.risk),
-                timeoutSeconds: max(1, Int(remaining.rounded(.up)))
-            )
-            if let bufferedInvitation {
-                host?.overlayConfirmInvitation(bufferedInvitation)
-            }
-        }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                lock.lock()
-                confirmations[requestID] = continuation
-                lock.unlock()
-                let nanos = UInt64(max(0, remaining) * 1_000_000_000)
-                Task { [weak self] in
-                    if nanos > 0 {
-                        try? await Task.sleep(nanoseconds: nanos)
-                    }
-                    self?.resolveConfirmation(id: requestID, approved: false)
-                }
-            }
-        } onCancel: {
-            resolveConfirmation(id: requestID, approved: false)
-        }
+        guard !headless else { return }
+        host?.overlayConfirm(requestID: request.id.uuidString, summary: Self.drawn(request.onScreen), risk: Self.riskLabel(request.risk),
+                             timeoutSeconds: max(1, Int(request.expiresAt.timeIntervalSinceNow.rounded(.up))))
+        if let invited { host?.overlayConfirmInvitation(invited) }
     }
 
     public func showConfirmationHint(_ text: String) async {
         let active = lock.withLock { () -> Bool in
-            guard !confirmations.isEmpty else { return false }
-            currentHint = text
+            guard presentedToken != nil else { return false }
+            (currentHint, answerWords) = (text, nil)
             return true
         }
         guard active else { return }
@@ -148,10 +150,24 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         host?.overlayConfirmInvitation(text)
     }
 
-    /// The line currently under the question (hint takes precedence over invitation).
+    /// A question waits for its answer on the pill.
+    var isAsking: Bool { lock.withLock { presentedQuestion != nil } }
+
+    /// What the held shortcut hears, under the question; nil gives the line back. The question itself does not move.
+    func showAnswerWords(_ words: String?) {
+        let line = lock.withLock { () -> String? in
+            guard presentedQuestion != nil, answerWords != words else { return nil }
+            answerWords = words
+            return words.map(Self.drawn) ?? currentHint ?? ""
+        }
+        if let line, !headless { host?.overlayConfirmHint(line) }
+    }
+
+    /// The line currently under the question (what is heard, then the hint, take precedence over the invitation).
     var presentedHint: String? {
         lock.withLock {
             guard let question = presentedQuestion else { return nil }
+            if let answerWords { return answerWords }
             if let currentHint, !currentHint.isEmpty { return currentHint }
             return invitation?.question == question ? invitation?.text : nil
         }
@@ -186,17 +202,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     /// Resolves a pending `requestConfirmation`, exactly once. Called by the
     /// host action routing (`handleAction`) and directly by tests.
     public func resolveConfirmation(id: String, approved: Bool) {
-        lock.lock()
-        let continuation = confirmations.removeValue(forKey: id)
-        if presentedQuestion?.uuidString == id {
-            presentedQuestion = nil
-            currentHint = nil
-            invitation = nil
-        }
-        lock.unlock()
-        guard let continuation else { return }
-        host?.overlayHide()
-        continuation.resume(returning: approved)
+        guard let token = lock.withLock({ presentedQuestion?.uuidString == id ? presentedToken : nil }) else { return }
+        Task { @MainActor [weak self] in self?.gate.answer(approved, token: token) }
     }
 
     /// Routes one `WindowsUIAction` arriving from `WindowsUIHost.onAction`.
@@ -207,6 +214,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         case let .confirmationResolved(requestID, approved):
             resolveConfirmation(id: requestID, approved: approved)
         case .stopRequested:
+            // At once, whatever the session is waiting for.
+            declinePresentedConfirmation()
             onStop?()
         default:
             break
@@ -215,10 +224,22 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
     /// Number of confirmations still waiting for a resolution (tests/diagnostics).
     public var pendingConfirmationCount: Int {
-        lock.withLock { confirmations.count }
+        lock.withLock { presentedToken == nil ? 0 : 1 }
+    }
+
+    /// Say no to the question on the screen, never yes. Nothing when there is none.
+    public func declinePresentedConfirmation() {
+        guard let id = lock.withLock({ presentedQuestion?.uuidString }) else { return }
+        resolveConfirmation(id: id, approved: false)
     }
 
     // MARK: - Mapping helpers
+
+    /// Words as they may be on the screen: with no key, password, card or identity number.
+    static func drawn(_ text: String) -> String {
+        PlainPassword.hidden(in: PrivacyRedactor().redactText(Redactor.redact(text)).text)
+            .replacingOccurrences(of: "<redacted[a-z:-]*>", with: PlainPassword.mask, options: .regularExpression)
+    }
 
     static func stateCode(for state: AgentState) -> Int {
         switch state {

@@ -23,6 +23,11 @@ public final class LinuxUIHost: @unchecked Sendable {
     private var here: Bool?
     /// When the last question was asked, in the time of `ShellMessage.at`.
     private var asked: UInt64 = 0
+    /// Nobody reads a question sooner, and a click already on its way when it came is no answer: the Mac's own wait
+    /// (`NotchOverlay.render`). The extension only offers the buttons after it.
+    private static let toBeRead: UInt64 = 850_000_000
+    /// What a screen reader is told of what is drawn.
+    private let narration: WindowsNarration
     /// Called for everything the person does, out of any actor.
     public var onAction: (@Sendable (WindowsUIAction) -> Void)? {
         get { lock.withLock { action } }
@@ -51,6 +56,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     private struct Words: Encodable, Sendable { var text: String?, complete = false, brief = false }
     private struct Bar: Encodable, Sendable { var voice: Bool }
     private struct Theme: Encodable, Sendable { var theme: String }
+    private struct Said: Encodable, Sendable { var `where`: String, text: String }
 
     /// - Parameter enableShell: with the icon by the clock. Everything else exists either way.
     public convenience init(enableShell: Bool = false, languages: [String] = Locale.preferredLanguages) {
@@ -59,6 +65,7 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     init(enableShell: Bool = false, languages: [String] = Locale.preferredLanguages, shell: GnomeShell) {
         self.shell = shell
+        narration = WindowsNarration { shell.send("Say", Said(where: $0.rawValue, text: $1)) }
         // Settings may close while it is being told something: that must not end the app.
         signal(SIGPIPE, SIG_IGN)
         shown = Attached(portuguese: appText("pt", "en", preferredLanguages: languages) == "pt", icon: enableShell)
@@ -93,6 +100,7 @@ public final class LinuxUIHost: @unchecked Sendable {
         switch message.event {
         // Written before the question was there to be read, it is no answer to it.
         case .action(.invocationTextSubmitted) where message.at < lock.withLock({ asked }): break
+        case .action(.confirmationResolved(_, approved: true)) where message.at < lock.withLock({ asked }) + Self.toBeRead: break
         case let .action(action): act(action)
         case let .gesture(gesture):
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
@@ -124,6 +132,16 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     public func overlayShow(stateCode: Int, title: String? = nil, detail: String? = nil) {
         shell.send("Pill", Pill(state: stateCode, title: title, detail: detail))
+        let name: String? = switch stateCode {
+        case 1: AgentState.listening.dobraTitle
+        case 2: AgentState.thinking.dobraTitle
+        case 3: AgentState.acting.dobraTitle
+        case 5: appText("Falando", "Speaking")
+        case 6: AgentState.interrupted.dobraTitle
+        case 7: AgentState.error.dobraTitle
+        default: nil
+        }
+        narration.show([detail, title, name].compactMap(\.self).first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, on: .pill)
     }
 
     public func setAudioLevel(_ level: Float) { if level.isFinite { shell.send("Level", Level(level: level)) } }
@@ -138,27 +156,52 @@ public final class LinuxUIHost: @unchecked Sendable {
     public func overlayConfirm(requestID: String, summary: String, risk: String, timeoutSeconds: Int) {
         lock.withLock { asked = DispatchTime.now().uptimeNanoseconds }
         shell.send("Ask", Question(id: requestID, summary: summary, seconds: timeoutSeconds))
+        narration.show(summary, on: .pill)
     }
 
-    public func overlayConfirmHint(_ text: String) { shell.send("Hint", Words(text: text)) }
-    public func overlayConfirmInvitation(_ text: String?) { shell.send("Invite", Words(text: text)) }
+    public func overlayConfirmHint(_ text: String) {
+        shell.send("Hint", Words(text: text))
+        narration.show(text, on: .pill)
+    }
+
+    public func overlayConfirmInvitation(_ text: String?) {
+        shell.send("Invite", Words(text: text))
+        narration.show(text, on: .pill)
+    }
+
     public func overlayAnswer(_ text: String, isComplete: Bool, isBrief: Bool = false) {
         shell.send("Answer", Words(text: text, complete: isComplete, brief: isBrief))
+        // Never while it is being written.
+        if isComplete { narration.show(text, on: .pill) }
     }
-    public func overlayHide() { shell.send("Hide") }
+
+    public func overlayHide() {
+        shell.send("Hide")
+        narration.hide(.pill)
+    }
 
     /// The extension says nothing of the clicks on what it draws.
     public func isOwnPoint(x: Double, y: Double) -> Bool { false }
 
     // MARK: - Bar
 
-    public func showInvocation(focusVoice: Bool) { shell.send("Bar", Bar(voice: focusVoice)) }
+    public func showInvocation(focusVoice: Bool) {
+        shell.send("Bar", Bar(voice: focusVoice))
+        narration.hide(.invocationBar)
+    }
 
     /// Words were heard: the bar leaves, so the request finds the person's app in front. False when the person is typing.
     func invocationGivesWay() -> Bool { shell.callNow("GiveWay", as: Bool.self) ?? true }
 
-    public func hideInvocation() { shell.send("CloseBar") }
-    public func invocationSetStatus(_ status: String) { shell.send("BarStatus", Words(text: status)) }
+    public func hideInvocation() {
+        shell.send("CloseBar")
+        narration.hide(.invocationBar)
+    }
+
+    public func invocationSetStatus(_ status: String) {
+        shell.send("BarStatus", Words(text: status))
+        narration.show(status, on: .invocationBar)
+    }
 
     /// The theme of the bar, the pill and the answer.
     public func setTheme(_ theme: PillTheme) {

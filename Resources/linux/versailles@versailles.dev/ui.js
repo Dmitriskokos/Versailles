@@ -1,5 +1,6 @@
 // What Versailles shows on the screen: the pill, the questions, the answer, the bar to speak or type, and the icon beside the
 // clock. It only shows and tells what the person did: what each thing means is decided by the program.
+import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -7,6 +8,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {SortGroup} from 'resource:///org/gnome/shell/ui/ctrlAltTab.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Shortcut} from './shortcut.js';
@@ -21,9 +23,18 @@ const STATES = [
 ];
 const BARS = 5;
 const ANSWER_WIDTH = 400, ANSWER_HEIGHT = 300;
+// As on the Mac (`NotchOverlay.render`): a question can be read before it can be answered, and a click already on its way is no answer.
+const TO_BE_READ_MS = 850, BUTTONS_COME_MS = 160;
+// The keys that press a button.
+const PRESSES = [Clutter.KEY_space, Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_ISO_Enter];
 
 /** Whether it came from a mouse or a keyboard that does not exist: the ones the compositor makes for who asks, this program's too. */
 export const isVirtual = event => /^Virtual \w+ device for /.test((event.get_source_device() ?? event.get_device())?.get_device_name() ?? '');
+
+const isOn = (actor, x, y) => {
+    const [left, top] = actor.get_transformed_position(), [width, height] = actor.get_transformed_size();
+    return actor.visible && x >= left && x < left + width && y >= top && y < top + height;
+};
 
 const {KEY_PRESS, KEY_RELEASE, BUTTON_PRESS, BUTTON_RELEASE, TOUCH_BEGIN, TOUCH_END, TOUCH_CANCEL, IM_COMMIT} = Clutter.EventType;
 
@@ -98,12 +109,47 @@ export class Interface {
 
     /** A button the person clicks. The program's own mouse never presses one. */
     _button(style, label, icon, name, work) {
-        const button = new St.Button({style_class: `versailles-button ${style}`, label, reactive: true, can_focus: false, accessible_name: name});
+        const button = new St.Button({style_class: `versailles-button ${style}`, label, reactive: true, can_focus: true, accessible_name: name});
         if (icon) button.set_child(new St.Icon({icon_name: icon, icon_size: 16}));
         button.connect('captured-event', (_b, event) =>
             this._isOwnInput(event) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE);
         button.connect('clicked', work);
         return button;
+    }
+
+    /** Reached as the panel is, with Ctrl+Alt+Tab: Tab goes from button to button, and Esc gives the keyboard back. */
+    _reach(actor, name, escape) {
+        actor.accessible_name = name;
+        Main.ctrlAltTabManager.addGroup(actor, name, 'dev.versailles.Versailles', {sortGroup: SortGroup.TOP});
+        actor.connect('key-press-event', (_a, event) => {
+            if (event.get_key_symbol() !== Clutter.KEY_Escape) return Clutter.EVENT_PROPAGATE;
+            escape?.();
+            this._giveKeyboardBack(actor);
+            return Clutter.EVENT_STOP;
+        });
+    }
+
+    /** To the window the person was in, when what had the keyboard here goes away. */
+    _giveKeyboardBack(actor) {
+        const focus = global.stage.get_key_focus();
+        if (focus && actor.contains(focus) && Main.modalCount === 0) global.display.focus_default_window(global.get_current_time());
+    }
+
+    /** For who does not see the screen: a screen reader says it. A question and a failure do not wait for what it is saying. */
+    say(where, text) {
+        const isUrgent = where === 'pill' && [ASKING, FAILED].includes(this._state);
+        (where === 'pill' ? this._pill : this._bar).get_accessible().emit('notification', text, isUrgent ? Atk.Live.ASSERTIVE : Atk.Live.POLITE);
+    }
+
+    /** What waits, listens or points goes at once. The rest is with the program. */
+    _stopAll() {
+        this._shortcut.giveUp();
+        this._stopListening();
+        this.closeBar();
+        if (this._question) this._leave(this._pill);
+        this._endQuestion();
+        this._clearMarks();
+        this._tell('stop');
     }
 
     /** Without what this draws: the picture for the model shows only the person's screen. */
@@ -121,10 +167,7 @@ export class Interface {
     }
 
     holds(x, y) {
-        return [this._pill, this._answer, this._bar].some(actor => {
-            const [left, top] = actor.get_transformed_position(), [width, height] = actor.get_transformed_size();
-            return actor.visible && x >= left && x < left + width && y >= top && y < top + height;
-        });
+        return [this._pill, this._answer, this._bar].some(actor => isOn(actor, x, y));
     }
 
     // MARK: Look
@@ -166,6 +209,7 @@ export class Interface {
 
     _leave(actor) {
         if (!actor.visible) return;
+        this._giveKeyboardBack(actor);
         actor.ease({
             opacity: 0, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onComplete: () => {
@@ -197,10 +241,10 @@ export class Interface {
                 this._holding = false;
                 this.hide();
             } else {
-                this._tell('stop');
+                this._stopAll();
             }
         });
-        this._deny = this._button('versailles-plain', '', null, null, () => this._answerQuestion('denied'));
+        this._deny = this._button('versailles-plain', '', null, this._say('Cancelar', 'Cancel'), () => this._answerQuestion('denied'));
         this._approve = this._button('versailles-main', this._say('Confirmar', 'Confirm'), null, null, () => {
             const isYes = this._hand?.up && this._hand.question === this._question;
             this._hand = null;
@@ -210,13 +254,19 @@ export class Interface {
         // program and no virtual device gives one.
         this._approve.connect('captured-event', (_b, event) => {
             const kind = event.type();
-            if (kind === KEY_PRESS || kind === KEY_RELEASE) return Clutter.EVENT_STOP;
+            if (kind === KEY_PRESS || kind === KEY_RELEASE) {
+                if (!PRESSES.includes(event.get_key_symbol())) return Clutter.EVENT_PROPAGATE;
+                if (kind === KEY_PRESS) this.setHint(this._say('Para confirmar, clique, toque ou responda “sim” na barra.', 'To confirm, click, touch, or answer “yes” in the bar.'));
+                return Clutter.EVENT_STOP;
+            }
             if (kind === TOUCH_CANCEL) this._hand = null;
             const isDown = kind === BUTTON_PRESS || kind === TOUCH_BEGIN;
             if (!isDown && kind !== BUTTON_RELEASE && kind !== TOUCH_END) return Clutter.EVENT_PROPAGATE;
             if (!event.get_source_device() || isVirtual(event)) return Clutter.EVENT_STOP;
             if (kind !== TOUCH_BEGIN && kind !== TOUCH_END && event.get_button() !== Clutter.BUTTON_PRIMARY) return Clutter.EVENT_STOP;
             if (isDown) this._hand = {question: this._question, up: false};
+            // Let go of elsewhere, it is a change of mind.
+            else if (!isOn(this._approve, ...event.get_coords())) this._hand = null;
             else if (this._hand) this._hand.up = true;
             // What this release does not press, nothing later does.
             if (!isDown) this._after('hand', 0, () => { this._hand = null; });
@@ -227,6 +277,7 @@ export class Interface {
             this._pill.add_child(actor);
         }
         this._layer.add_child(this._pill);
+        this._reach(this._pill, 'Versailles');
     }
 
     _newMeter() {
@@ -288,6 +339,8 @@ export class Interface {
         this._deny.visible = this._approve.visible = asking;
         for (const [name, on] of [['versailles-failed', this._state === FAILED], ['versailles-asking', asking]])
             this._pill[on ? 'add_style_class_name' : 'remove_style_class_name'](name);
+        this._pill.accessible_role = asking ? Atk.Role.ALERT : Atk.Role.NOTIFICATION;
+        this._pill.accessible_role = asking ? Atk.Role.ALERT : Atk.Role.NOTIFICATION;
         this._appear(this._pill);
     }
 
@@ -316,8 +369,21 @@ export class Interface {
             return left > 0 ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
         };
         count();
+        this._offerAnswers(false);
         this._draw(summary, '');
         this._after('question', 1000, count);
+        this._after('answers', TO_BE_READ_MS, () => this._offerAnswers(true));
+    }
+
+    /** The buttons keep their place while they cannot be used. */
+    _offerAnswers(on) {
+        this._hand = null;
+        for (const button of [this._deny, this._approve]) {
+            button.reactive = button.can_focus = on;
+            button.remove_transition('opacity');
+            if (on) button.ease({opacity: 255, duration: BUTTONS_COME_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            else button.opacity = 0;
+        }
     }
 
     /** Under the question: how to answer by voice, or what was wrong with the answer, which comes first. */
@@ -339,8 +405,10 @@ export class Interface {
     }
 
     _endQuestion() {
-        this._question = null;
+        this._question = this._hand = null;
+        this._deny.reactive = this._approve.reactive = false;
         this._cancel('question');
+        this._cancel('answers');
     }
 
     // MARK: Answer
@@ -360,6 +428,7 @@ export class Interface {
         close.y_align = Clutter.ActorAlign.START;
         this._answer.add_child(close);
         this._layer.add_child(this._answer);
+        this._reach(this._answer, this._say('Resposta do Versailles', 'Answer from Versailles'), () => this._closeAnswer());
     }
 
     /** `brief`: a word back to a "thank you", gone in a moment. */
@@ -430,7 +499,8 @@ export class Interface {
         const voice = this._button('versailles-plain', this._say('Falar', 'Speak'), null, null, () => this._tell('voice'));
         const close = this._button('versailles-round', null, 'window-close-symbolic', this._say('Fechar', 'Close'), () => this._cancelBar());
         for (const actor of [this._barMeter, this._status, voice, close]) top.add_child(actor);
-        this._entry = new St.Entry({style_class: 'versailles-entry', hint_text: this._say('Digite aqui…', 'Type here…'), can_focus: true, x_expand: true});
+        this._entry = new St.Entry({style_class: 'versailles-entry', hint_text: this._say('Digite aqui…', 'Type here…'), can_focus: true, x_expand: true,
+            accessible_name: this._say('Pedido', 'Request')});
         this._entry.clutter_text.connect('activate', () => {
             // Enter is a key: another program may run this without one.
             if (Clutter.get_current_event()?.type() !== KEY_PRESS) return;
@@ -451,6 +521,9 @@ export class Interface {
         this._bar.add_child(top);
         this._bar.add_child(this._entry);
         this._layer.add_child(this._bar);
+        this._bar.accessible_role = Atk.Role.DIALOG;
+        this._bar.accessible_name = 'Versailles';
+        global.focus_manager.add_group(this._bar);
     }
 
     openBar({voice}) {
@@ -459,11 +532,12 @@ export class Interface {
         this._entry.text = '';
         this._isWrittenByProgram = false;
         this._setBarListening(false);
-        this._leave(this._pill);
+        // What is being asked stays in sight, and its buttons too.
+        if (!this._question) this._leave(this._pill);
         this._appear(this._bar);
-        this._grab = Main.pushModal(this._bar, {actionMode: Shell.ActionMode.POPUP});
+        this._grab = Main.pushModal(this._layer, {actionMode: Shell.ActionMode.POPUP});
         this._entry.grab_key_focus();
-        this._bar.connectObject('captured-event', (_b, event) => {
+        this._layer.connectObject('captured-event', (_l, event) => {
             if ([KEY_PRESS, KEY_RELEASE].includes(event.type()) && this._shortcut.isLeftOver(event)) return Clutter.EVENT_STOP;
             if (event.type() === KEY_PRESS && isVirtual(event)) this._isWrittenByProgram = true;
             const outside = event.type() === Clutter.EventType.BUTTON_PRESS && !this.holds(...event.get_coords());
@@ -488,7 +562,7 @@ export class Interface {
 
     closeBar() {
         if (!this._bar.visible) return;
-        this._bar.disconnectObject(this);
+        this._layer.disconnectObject(this);
         if (this._grab) Main.popModal(this._grab);
         this._grab = null;
         // At once: a bar on its way out would still be there for the program's first look at the screen.
@@ -542,7 +616,7 @@ export class Interface {
         this._icon.add_child(new St.Icon({gicon: Gio.icon_new_for_string(`${this._folder}/versailles-symbolic.svg`), style_class: 'system-status-icon'}));
         const add = (words, kind) => {
             const item = new PopupMenu.PopupMenuItem(words);
-            item.connect('activate', () => this._tell(kind));
+            item.connect('activate', () => kind === 'stop' ? this._stopAll() : this._tell(kind));
             this._icon.menu.addMenuItem(item);
             return item;
         };

@@ -49,6 +49,9 @@ export class Shortcut {
 
     get isDown() { return this._isDown; }
 
+    /** Whatever they were held for was stopped. */
+    giveUp() { this._end('cancelled'); }
+
     /** A key or a button that was pressed: any but the last one of the shortcut makes it something else. */
     joined(event) {
         // The input method gives back late, in the bar, the Ctrl and the Alt that came before it.
