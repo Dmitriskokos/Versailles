@@ -284,8 +284,7 @@ struct DobraPill: View {
                 DobraRibbon().scaleEffect(x: 1 - 0.09 * pulse, y: 1 + 0.14 * pulse, anchor: .bottom)
                 HStack(spacing: 3) {
                     ForEach(0..<7, id: \.self) { i in
-                        Capsule().fill(LinearGradient(colors: [.white, .reflection, Color(dobra: 0x7096ff)],
-                                                      startPoint: .top, endPoint: .bottom))
+                        Capsule().fill(palette.meterGradient)
                             .frame(width: 3, height: VoiceMeter.height(bar: i, level: signals.level,
                                                                       time: time, reduced: motion.reduced))
                     }

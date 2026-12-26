@@ -65,7 +65,7 @@ extension WindowsSessionAssembly {
     // MARK: - On and off
 
     /// "Acionar pela voz", its words or the model changed, or the app opened. It shows itself, so it needs somewhere to.
-    @MainActor func applyWake(_ settings: WakeSettings = .load()) {
+    @MainActor func applyWake(_ settings: WakeSettings = SavedSettings.conversation()) {
         guard uiHost != nil else { return }
         let wake = wakeOnMain
         if wake.controller == nil { connect(wake) }
@@ -298,6 +298,8 @@ extension WindowsSessionAssembly {
             uiHost?.overlayHide()
             return
         }
+        // Heard just before the setup's test began: the call has the microphone.
+        await cancelSpokenTestListening(forRequest: true)
         guard let request = Self.request(of: call) else {
             await requests.begins(opensMicrophone: true)
             if voiceSession.nameGoesFirst(since: presses) { await listen(to: call, in: session, over: voice, locks: locks) }

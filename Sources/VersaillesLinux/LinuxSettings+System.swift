@@ -9,6 +9,8 @@ struct OwnPageState {
     /// The voices that say the answers, where they are not the system's.
     var answers: WindowsVoiceModels?
     var answersPhase = WindowsVoiceModels.Phase.idle
+    /// What the test of the microphone hears, shown while it runs.
+    var heard = ""
 }
 
 /// What Settings asks of the desktop, and how it is joined to the app: what `WindowsSettings+System.swift` is on Windows.
@@ -20,7 +22,10 @@ extension WindowsSettings {
             do { try await assembly.applications.open(url: page) } catch { WindowsTrace.log("settings: the page did not open: \(error)") }
         }
         let version = Self.installedVersion() ?? "dev", language = Locale.preferredLanguages.first
-        self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: Outside(
+        // By the file that runs and not by `Bundle`, which believes a variable of the environment: a report goes only where the package says.
+        let program = processExecutablePath(pid: getpid()).map { URL(fileURLWithPath: $0) }
+        let sender: (any FailureReportSending)? = Self.configuredReportEndpoint(beside: program).flatMap { try? HTTPFailureReportSender(endpoint: $0) }
+        var outside = Outside(
             open: { host.openSettings($0, section: $1) },
             update: { host.updateSettings($0) },
             close: { host.closeSettings() },
@@ -60,12 +65,16 @@ extension WindowsSettings {
                 return FailureReportEnvironment(appVersion: version, systemName: "Linux", systemVersion: Self.systemName(of: computer),
                                                 localeIdentifier: language ?? Locale.current.identifier, macModel: nil)
             },
+            reportSender: sender,
             copyToClipboard: { host.copy($0) },
             // Not known yet when it is asked: the window says it later (`takeOwn`).
             saveReportFile: { host.save(String(decoding: $0, as: UTF8.self), as: "Versailles.json") ? nil : false },
             test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
-            testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) }),
+            testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) })
+        outside.testBySpeaking(on: assembly)
+        self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: outside,
                   transport: transport)
+        assembly.join(self)
         let answers = assembly.answerVoices
         turns.yield { await $0.hear(answers) }
     }
@@ -79,9 +88,8 @@ extension WindowsSettings {
         return true
     }
 
-    // PORT: the test by speaking needs the keys of the welcome, the one of the name what `WakeController` tells of it, and GNOME has no
-    // voice processing to be asked for.
-    static let missing: Set<Outside.Missing> = [.spokenTest, .nameTest, .noiseReduction]
+    // PORT: the test of the name needs what `WakeController` tells of it, and GNOME has no voice processing to be asked for.
+    static let missing: Set<Outside.Missing> = [.nameTest, .noiseReduction]
     static func copyText(_ text: String) -> Bool { false }
     static func saveJSON(_ data: Data) -> Bool? { false }
     /// What GNOME tells every program (`org.a11y.Status`), on from the moment the person turns the reader on.
@@ -98,16 +106,6 @@ extension WindowsSettings {
 
     static func systemName(of computer: HardwareInfo) -> String {
         "\(computer.osName) \(computer.osVersion.major).\(String(computer.osVersion.minor + 100).dropFirst())"
-    }
-}
-
-extension WindowsSessionAssembly {
-    /// The request that opens Calculator, the whole way: the router, the gate and what opened.
-    func openCalculator() async -> CalculatorDemoResult {
-        await ensureSession()
-        // A request under way is the person's: this one does not stop it.
-        guard let session = currentSession(), [.idle, .interrupted, .error].contains(await session.state) else { return .actionDidNotRun }
-        return await CalculatorDemoResult.running(OnboardingStrings.demoCommand(locale: .system()), using: session, journal: journal)
     }
 }
 
@@ -141,6 +139,20 @@ extension WindowsSettings {
         return .shown
     }
 
+    /// From whoever listens, at any moment.
+    nonisolated func heardInTheMicrophoneTest(_ words: String) {
+        turns.yield { await $0.showHeard(words) }
+    }
+
+    private func showHeard(_ words: String) {
+        own.heard = words
+        showChanges()
+    }
+
+    var ownMicrophoneLines: [SettingsLine] {
+        own.heard.isEmpty ? [] : [.row(text("Ouvi", "Heard"), "“\(own.heard)”")]
+    }
+
     func ownLines(of section: SettingsSection) -> [SettingsLine] {
         guard section == .voice, let answers = own.answers, let model = answers.models.first else { return [] }
         let size = "\(model.downloadBytes / 1_000_000) MB", phase = own.answersPhase, id = "answers."
@@ -158,5 +170,14 @@ extension WindowsSettings {
             return lines + [.status(.ok, text("Em uso", "In use")), .button(id + "off", text("Não usar", "Do not use"))]
         }
         return lines + [.button(id + "use:\(model.id)", text("Usar", "Use")), .button(id + "remove:\(model.id)", text("Remover", "Remove"))]
+    }
+}
+
+extension WindowsSettings.Outside {
+    mutating func testBySpeaking(on assembly: WindowsSessionAssembly) {
+        prepareSpokenTest = { await assembly.prepareSpokenTest() }
+        beginSpokenTestListening = { await assembly.beginSpokenTestListening(onWords: $0, onCancelled: $1) }
+        finishSpokenTestListening = { await assembly.finishSpokenTestListening() }
+        cancelSpokenTestListening = { await assembly.cancelSpokenTestListening() }
     }
 }

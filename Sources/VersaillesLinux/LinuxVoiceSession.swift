@@ -28,6 +28,7 @@ final class LinuxVoiceSession: Sendable {
         var test: (any AudioInput & AnyObject)?
         var requests: RequestUnderWay?
         var conversation: OpenConversation?
+        weak var settings: WindowsSettings?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     /// The listening for the name. Nil until something asks for it.
@@ -36,6 +37,10 @@ final class LinuxVoiceSession: Sendable {
     @MainActor var tellsOfTheLock: ((SessionPresence.Signal) -> Void)?
 
     nonisolated init() {}
+
+    /// Takes the shortcut for the setup's test, and shows what the test in Settings hears.
+    var settings: WindowsSettings? { state.withLock { $0.settings } }
+    func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
     /// The screen is locked: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
@@ -210,8 +215,9 @@ extension WindowsSessionAssembly {
     /// The voice of one session, and what listens beside it while a request runs.
     struct Voice {
         let io: CalledVoiceIO, stopListener: StopOnlyListener?
-        /// There is a recognizer for what the person says.
-        let hears: Bool
+        /// What hears the person. Nil with nobody to.
+        let speechToText: (any SpeechToTextProvider)?
+        var hears: Bool { speechToText != nil }
     }
 
     func makeVoice(over registry: ProviderRegistry) async -> Voice {
@@ -251,7 +257,7 @@ extension WindowsSessionAssembly {
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
                 hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
         }
-        return Voice(io: voice, stopListener: stopListener, hears: !(speechToText is UnavailableSpeechToTextProvider))
+        return Voice(io: voice, stopListener: stopListener, speechToText: speechToText is UnavailableSpeechToTextProvider ? nil : speechToText)
     }
 
     /// What the voice does as the session goes from one state to another, until it ends. `told`: what the session did before it was the
@@ -334,6 +340,8 @@ extension WindowsSessionAssembly {
     private func startListening(held: Bool = false, conversation: Bool = false) async {
         await ensureSession()
         if hearsSpeech {
+            // The microphone is one: the setup's test gives it up, before this opens it.
+            await cancelSpokenTestListening(forRequest: true)
             await voiceOfTheSession?.press(held: held, conversation: conversation) { await currentSession()?.beginListening(locale: nil) }
         } else {
             // Nobody waits for the person to read it.
@@ -342,7 +350,7 @@ extension WindowsSessionAssembly {
         await requests.cameBack(goesOn: false)
     }
 
-    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { calledVoice } }
+    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { voiceState.called } }
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func listenOn() async {
@@ -478,6 +486,7 @@ extension WindowsSessionAssembly {
 
     private func close(_ test: (any AudioInput)?) async {
         await test?.stop()
+        await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.forget()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
@@ -554,7 +563,7 @@ extension WindowsSessionAssembly {
                 voice.endConversation()
                 if let listening { await voice.stopListening(listening) }
             }),
-            window: { WakeSettings.load().listeningDuration },
+            window: { SavedSettings.conversation().listeningDuration },
             volume: { [listeningVolume] in
                 // The person still talks.
                 guard !voice.isMidRequest else { return }
@@ -609,11 +618,11 @@ extension WindowsSessionAssembly {
     func parakeetInUse() -> WindowsParakeet? {
         let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
         return stateLock.withLock {
-            if parakeet?.folder != folder {
+            if voiceState.parakeet?.folder != folder {
                 // Settings then offers to download it again.
-                parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
+                voiceState.parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
             }
-            return parakeet
+            return voiceState.parakeet
         }
     }
 

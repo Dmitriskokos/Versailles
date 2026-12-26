@@ -58,6 +58,8 @@ extension WindowsSessionAssembly {
     /// The keys of the shortcut moved.
     func keys(_ phase: ShortcutPhase, at time: UInt64) {
         guard let uiHost, let presence = voiceSession.presence else { return }
+        // The setup's test by speaking has the shortcut: no request begins by it.
+        if voiceSession.settings?.takeShortcutIfSpokenTest(phase, at: time) == true { return }
         followTheHands()
         voiceSession.hold.keys(phase, at: time, for: uiHost) { [voiceSession] in
             voiceSession.isPresent(since: presence) && voiceSession.follows(phase)

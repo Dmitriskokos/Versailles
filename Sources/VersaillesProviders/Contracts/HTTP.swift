@@ -215,6 +215,32 @@ public extension HTTPTransport {
     func warmUp(host: String, port: Int) async {}
 }
 
+#if !os(Windows)
+public extension URLSession {
+    /// For who made a session and is done with it, in place of `finishTasksAndInvalidate()`.
+    ///
+    /// Foundation on Linux ends the whole program when a session goes away with a secure connection still open: libcurl tells it of
+    /// each connection it closes (seen with 8.18, of Ubuntu 26.04), and by then the object that listens is half gone. There, the
+    /// session stays until the program ends.
+    func letGo() {
+        finishTasksAndInvalidate()
+        #if os(Linux)
+        KeptSessions.shared.keep(self)
+        #endif
+    }
+}
+#endif
+
+#if os(Linux)
+final class KeptSessions: @unchecked Sendable {
+    static let shared = KeptSessions()
+    private let lock = NSLock()
+    private var sessions: [URLSession] = []
+    func keep(_ session: URLSession) { lock.withLock { sessions.append(session) } }
+    func holds(_ session: URLSession) -> Bool { lock.withLock { sessions.contains { $0 === session } } }
+}
+#endif
+
 /// Reuses one session so HTTP/2 connections can stay warm. Windows uses WinHTTP for safe cancellation.
 ///
 /// With a `KeepAlivePolicy` (the default), every https host it talks to keeps its connection open while the app
@@ -222,12 +248,12 @@ public extension HTTPTransport {
 /// nothing more is sent. `nil` turns that off.
 public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     #if os(Windows)
-    private typealias Session = WindowsHTTPSession
+    typealias Session = WindowsHTTPSession
     #else
-    private typealias Session = URLSession
+    typealias Session = URLSession
     private let streamDelegate: HTTPStreamDelegate
     #endif
-    private let session: Session
+    let session: Session
     let keepAlive: ConnectionKeepAlive?
 
     public init(configuration: URLSessionConfiguration = .default, keepAlive policy: KeepAlivePolicy? = .standard) {
@@ -248,6 +274,10 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
 
     deinit {
         if let keepAlive { Task { await keepAlive.stop() } }
+        #if os(Linux)
+        session.letGo()
+        atRest.forEach { $0.session.letGo() }
+        #endif
     }
 
     /// Tells the keep-alive that `url`'s host was just used. Only https: a local server needs no warm connection.
@@ -309,16 +339,23 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     private let freshSessionsLock = NSLock()
     private var freshSessions = 0
 
+    #if os(Linux)
+    /// The sessions of `freshStream` between two uses, as none can go away. One is taken again only after two minutes at rest: by
+    /// then libcurl no longer uses the connection left in it (`CURLOPT_MAXAGE_CONN`, 118 seconds) and opens another.
+    var resting: [RestingSession] { freshSessionsLock.withLock { atRest } }
+    struct RestingSession { let session: URLSession, delegate: HTTPStreamDelegate, since: SuspendingClock.Instant }
+    private var atRest: [RestingSession] = []
+    /// Injected by the tests. The clock stops while the computer sleeps, as the one of libcurl does.
+    var now: @Sendable () -> SuspendingClock.Instant = { SuspendingClock().now }
+    #endif
+
     #if !os(Windows)
     /// One request on a session made for it: a session keeps its own connections, so this one cannot land on
     /// the warm connection of `session`. Same configuration (proxy, timeouts) and the same redirect rules
     /// through a delegate of its own (task identifiers are per session). The session is let go once its one
     /// task ends.
     private func freshStream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> {
-        let configuration: URLSessionConfiguration = session.configuration.copy() as? URLSessionConfiguration
-            ?? .default
-        let delegate = HTTPStreamDelegate()
-        let freshSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let (freshSession, delegate) = makeFreshSession()
         let urlRequest = makeURLRequest(request)
         return AsyncThrowingStream<Data, Error> { continuation in
             let task = freshSession.dataTask(with: urlRequest)
@@ -326,10 +363,30 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
             continuation.onTermination = { _ in
                 task.cancel()
                 delegate.unregister(task.taskIdentifier)
+                #if os(Linux)
+                self.freshSessionsLock.withLock {
+                    self.atRest.append(RestingSession(session: freshSession, delegate: delegate, since: self.now()))
+                }
+                #endif
             }
             task.resume()
+            #if !os(Linux)
             freshSession.finishTasksAndInvalidate()
+            #endif
         }
+    }
+
+    private func makeFreshSession() -> (URLSession, HTTPStreamDelegate) {
+        #if os(Linux)
+        let rested: RestingSession? = freshSessionsLock.withLock {
+            atRest.firstIndex { $0.since.duration(to: now()) > .seconds(120) }.map { atRest.remove(at: $0) }
+        }
+        if let rested { return (rested.session, rested.delegate) }
+        #endif
+        let configuration: URLSessionConfiguration = session.configuration.copy() as? URLSessionConfiguration
+            ?? .default
+        let delegate = HTTPStreamDelegate()
+        return (URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil), delegate)
     }
     #endif
 
