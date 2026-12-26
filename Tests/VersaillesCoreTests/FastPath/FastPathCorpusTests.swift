@@ -98,7 +98,7 @@ private func canonicalizeExpected(_ line: String) -> String {
 
 @Test func fastPathCorpusMatchesAll265Cases() throws {
     let cases = try loadCorpus()
-    #expect(cases.count == 265, "corpus mudou: \(cases.count) casos (esperado 265)")
+    #expect(cases.count == 268, "corpus mudou: \(cases.count) casos (esperado 265)")
 
     let engine = FastPathEngine(config: .default, system: .mac)
     var failures: [String] = []
