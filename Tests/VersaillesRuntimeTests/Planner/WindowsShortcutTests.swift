@@ -98,7 +98,8 @@ import VersaillesProviders
     @Test func theModelIsToldWhichComputerItIs() {
         #expect(prompt(isWindows: true).contains("runs Windows"))
         // Every name that only Windows has is told, and no other: one that does not exist would be no step.
-        for command in WindowsCommand.allCases { #expect(prompt(isWindows: true).contains(command.rawValue), "\(command)") }
+        for command in WindowsCommand.allCases where WindowPlace(command) == nil { #expect(prompt(isWindows: true).contains(command.rawValue), "\(command)") }
+        #expect(prompt(isWindows: true).contains("window-PLACE (left, right, top, bottom or a corner, as top-left)"))
         #expect(!prompt(isWindows: true).contains("cmd+"))
         #expect(!prompt(isWindows: false).contains("Windows"))
         #expect(prompt(isWindows: false).contains("press cmd+l"))
