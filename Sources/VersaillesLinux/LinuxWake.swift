@@ -227,7 +227,7 @@ extension WindowsSessionAssembly {
     @MainActor private func connect(_ wake: WindowsWakeState) {
         let hooks = test, clock = hooks.clock ?? ContinuousWakeClock()
         let hears: @Sendable () -> Bool = { [weak self] in hooks.recognizer != nil || self?.hearsHere == true }
-        let controller = WakeController(status: wake.status, environment: .init(
+        var environment = WakeController.Environment(
             makeAudio: { [tail, voiceSession] in
                 let microphone = MicrophoneWhileHere(base: hooks.nameMicrophone ?? WindowsAudioInput.ofTheName, isAway: { voiceSession.isAway })
                 return hooks.nameMicrophone == nil ? NameMicrophone(microphone, tail: tail) : NameMicrophone(microphone, tail: tail, mayOpen: { true })
@@ -256,8 +256,10 @@ extension WindowsSessionAssembly {
             clock: clock,
             tail: tail,
             download: { [voiceModels] _, progress in try await LinuxWakeRecognizer.download(models: voiceModels, progress: progress) },
-            knownVoiceLevel: { MicrophoneVoiceMemory().level }),
-            presence: SessionPresence(observe: { [voiceSession] tell in
+            knownVoiceLevel: { MicrophoneVoiceMemory().level })
+        environment.pressIsTold = { [voiceSession] in voiceSession.isOpening }
+        environment.nextPressIsTold = { [voiceSession] in voiceSession.pressWaits }
+        let controller = WakeController(status: wake.status, environment: environment, presence: SessionPresence(observe: { [voiceSession] tell in
                 voiceSession.tellsOfTheLock = tell
                 return { voiceSession.tellsOfTheLock = nil }
             }, read: { [voiceSession] in .init(locked: !voiceSession.isMet, onScreen: true) }))

@@ -155,6 +155,12 @@ private final class UnansweredOverlay: Overlay {
             isNow()
             try await talks(until: "it hears the person") { assembly.voiceOfTheSession?.isHearing == true }
         }
+        /// "Ativar escuta": the microphone goes on for what comes next, until told otherwise.
+        func converse() async throws {
+            await assembly.listenOn()
+            isNow()
+            try await talks(until: "it hears the person") { assembly.voiceOfTheSession?.isHearing == true }
+        }
         /// The person stops talking, and the room is quiet until something happens.
         func pauses(until what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
             do {
@@ -407,7 +413,7 @@ private final class UnansweredOverlay: Overlay {
         await LinuxVoiceSession.$asked.withValue(app.assembly.voiceSession.locks) { await app.assembly.reloadConfiguration() }
         await app.assembly.personLeft()
         await app.assembly.personReturned()
-        try await app.call()
+        try await app.converse()
         app.writer.ends(with: "Abre a calculadora.")
         try await app.pauses(until: "it is done") { await !app.opened.isEmpty }
         try await app.pauses(until: "it listens for the next one") {

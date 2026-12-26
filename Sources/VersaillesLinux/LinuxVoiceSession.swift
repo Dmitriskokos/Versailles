@@ -17,6 +17,8 @@ final class LinuxVoiceSession: Sendable {
         var locks = 0, lockedAt: ContinuousClock.Instant?
         /// So far, and the ones whose microphone is on its way.
         var presses = 0, opening = 0
+        /// The ones of `opening` whose request did not begin yet, and whether the one that has its turn is out of it.
+        var waiting = 0, isTaken = true
         /// How many times the person closed what listens, or was about to.
         var closings = 0
         /// ``closings`` as the shortcut went down, until its request begins.
@@ -24,6 +26,8 @@ final class LinuxVoiceSession: Sendable {
         /// The shortcut went down with somebody here, and did not come up yet.
         var isFollowed = false
         var lastOpening: Task<Bool, Never>?
+        /// Closes what was open as the screen locked.
+        var leaving: Task<Void, Never>?
         var limit = Duration.seconds(10)
         var test: (any AudioInput & AnyObject)?
         var testsTheName = false
@@ -82,6 +86,16 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
+    /// `close` ends what the lock found open. The next press waits for it: late, it would close the microphone of that press.
+    func leaves(_ close: @escaping @Sendable () async -> Void) {
+        state.withLock { state in
+            state.leaving = Task { [before = state.leaving] in
+                await before?.value
+                await close()
+            }
+        }
+    }
+
     func comeBack() { state.withLock { ($0.isAway, $0.isMet) = (false, true) } }
 
     /// The request of the person, told to the only one who waits for the next sentence.
@@ -105,14 +119,21 @@ final class LinuxVoiceSession: Sendable {
     func pressBegins(_ tail: MicrophoneTail?) -> Int {
         defer { hold.isHeard() }
         return state.withLock {
-            ($0.presses, $0.opening) = ($0.presses + 1, $0.opening + 1)
+            ($0.presses, $0.opening, $0.waiting) = ($0.presses + 1, $0.opening + 1, $0.waiting + 1)
             tail?.beginAtThePress()
             guard tail == nil, let keysDown = $0.keysDown else { return $0.closings }
             $0.keysDown = nil
             return keysDown
         }
     }
-    func pressIsOver() { state.withLock { $0.opening -= 1 } }
+    func pressIsOver() {
+        pressIsTaken()
+        state.withLock { $0.opening -= 1 }
+    }
+    /// The request of the press that has its turn began, or will not.
+    func pressIsTaken() { state.withLock { if !$0.isTaken { ($0.isTaken, $0.waiting) = (true, $0.waiting - 1) } } }
+    /// Somebody already speaks to a press whose request is still to begin: the end of the one before it leaves that sound alone.
+    var pressWaits: Bool { hold.isPressed || state.withLock { $0.waiting > 0 } }
     /// How long a microphone may be on its way: the key of a service or the speakers may never answer.
     func opensWithin(_ limit: Duration) { state.withLock { $0.limit = limit } }
     var isOpening: Bool { state.withLock { $0.opening > 0 } }
@@ -142,7 +163,11 @@ final class LinuxVoiceSession: Sendable {
         var last = state.withLock { state in
             let opening = Task { [before = state.lastOpening, limit = state.limit, self] in
                 _ = await before?.value
+                self.state.withLock { $0.isTaken = false }
                 defer { pressIsOver() }
+                if let leaving = self.state.withLock({ $0.leaving }) {
+                    _ = await isDone(within: limit) { await leaving.value; return true }
+                }
                 if let listens = await isDone(within: limit, open) { return listens }
                 await gaveUp()
                 return false
@@ -338,7 +363,7 @@ extension WindowsSessionAssembly {
         case .personLeft:
             // Before the task has its turn: nothing opens meanwhile.
             let test = leave()
-            Task { await close(test) }
+            voiceSession.leaves { [self] in await close(test) }
         case .personReturned:
             voiceSession.comeBack()
             Task { await tellTheNameOfTheLock() }
@@ -407,6 +432,7 @@ extension WindowsSessionAssembly {
             // Before anything of it is waited for: the microphone of the name gives way. In its turn: a press that waited for this
             // outside of it could be overtaken by the next one, and then close the microphone of that.
             await requests.begins(opensMicrophone: true)
+            if !Task.isCancelled { voiceSession.pressIsTaken() }
             let listens = await open(press, held: held, conversation: conversation)
             guard !Task.isCancelled else { return false }
             if !listens || held && isCalledOff { await requests.cameBack(goesOn: false) }
@@ -541,6 +567,7 @@ extension WindowsSessionAssembly {
                 return false
             }
             await requests.begins(opensMicrophone: true)
+            if !Task.isCancelled { voiceSession.pressIsTaken() }
             await ensureSession()
             if !voiceSession.isAway, voiceSession.isStillAsked(closings) {
                 await startListening()
