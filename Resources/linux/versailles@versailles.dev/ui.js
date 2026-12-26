@@ -265,7 +265,7 @@ export class Interface {
             button.set_size(width, 36);
             return button;
         };
-        this._deny = wide('versailles-plain', '', this._say('Cancelar', 'Cancel'), 110, () => this._answerQuestion('denied'));
+        this._deny = wide('versailles-plain', this._say('Cancelar', 'Cancel'), null, 90, () => this._answerQuestion('denied'));
         this._approve = wide('versailles-main', this._say('Confirmar', 'Confirm'), null, 100, () => {
             const isYes = this._hand?.up && this._hand.question === this._question;
             this._hand = null;
@@ -278,7 +278,7 @@ export class Interface {
                 // As on the Mac: it listens again.
                 this._tell('shortcut');
             }),
-            close: round('close', this._say('Fechar', 'Close'), () => this._pill.hasAnswer ? this._closeAnswer() : this._endReading()),
+            close: round('close', this._say('Fechar', 'Close'), () => this._endReading()),
             deny: this._deny, approve: this._approve,
         }, () => this._place(), () => this._copyAnswer());
         this._pill.actor.track_hover = true;
@@ -377,7 +377,11 @@ export class Interface {
         const isQuestion = state === INTERRUPTED && !!detail?.trim().endsWith('?');
         // What takes its place ends it, as on the Mac.
         if (this._question) this._endQuestion();
-        this._draw(state, title, detail, {isMessage: this._holding && (state === FAILED || isQuestion || !this._pill.fitsInLine(detail)), from});
+        // How wide the screen in use is, which tells what fits.
+        this._place();
+        // An explanation stays under the name of its state, as on the Mac, in a pill as wide as it takes not to cut it.
+        const isMessage = this._holding && (state === FAILED || isQuestion || !this._pill.fitsInLine(detail));
+        this._draw(state, title, detail, {isMessage, isWide: this._holding && !isMessage, from});
         this._actionUntil = state === ACTING && detail ? this._pill.readableAt * 1000 + ACTION_MS : 0;
         if (this._holding) this._after('pill', state === FAILED || isQuestion ? READ_MS : EXPLAINED_MS, () => this._endReading());
         else if (state === IDLE) this._after('pill', 1500, () => this.hide());
@@ -389,13 +393,12 @@ export class Interface {
         if (this._pill.isOpen || this._microphone.isOpen || this._bar.visible || this._question) return false;
         this._holding = true;
         this._place();
-        const isWide = this._pill.fitsInLine(text, true);
-        this._draw(IDLE, title, isWide ? text : `${title}. ${text}`, {isMessage: !isWide, isWide});
+        this._draw(IDLE, title, text, {isNotice: true, isWide: true});
         this._after('pill', READ_MS, () => this._endReading());
         return true;
     }
 
-    _draw(state, title, detail, {isMessage = false, isWide = false, from = null} = {}) {
+    _draw(state, title, detail, {isMessage = false, isNotice = false, isWide = false, from = null} = {}) {
         this._state = state;
         this._drawn = `${title ?? ''}\n${detail ?? ''}`;
         const [name, ...words] = STATES[state], isAsking = state === ASKING;
@@ -404,7 +407,7 @@ export class Interface {
         this._place();
         this._pill.actor.accessible_role = isAsking ? Atk.Role.ALERT : Atk.Role.NOTIFICATION;
         // What went wrong says it all by itself.
-        this._pill.show({state: name, title: isMessage ? detail : title || this._say(...words), detail: isMessage ? null : detail, isMessage, isWide, kind},
+        this._pill.show({state: name, title: isMessage ? detail : title || this._say(...words), detail: isMessage ? null : detail, isMessage, isNotice, isWide, kind},
             {inPlace: this._bar.visible || state === THINKING || state === INTERRUPTED, from});
         this._keysMoved();
     }
@@ -453,14 +456,7 @@ export class Interface {
         this._hint = '';
         this._deadline = GLib.get_monotonic_time() / 1e6 + seconds;
         this._actionUntil = 0;
-        const count = () => {
-            const left = Math.max(0, Math.ceil(this._deadline - GLib.get_monotonic_time() / 1e6));
-            this._deny.label = `${this._say('Cancelar', 'Cancel')} ${left}`;
-            return left > 0 ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
-        };
-        count();
         this._draw(ASKING, summary, null);
-        this._after('question', 1000, count);
         this._offerSoon();
     }
 
@@ -498,7 +494,6 @@ export class Interface {
         // Over a question, speaking would be another request in its place.
         this._voice.visible = true;
         this._deny.reactive = this._approve.reactive = false;
-        this._cancel('question');
         this._cancel('answers');
     }
 
@@ -519,7 +514,7 @@ export class Interface {
         // All that goes on beside a whole answer is its reading aloud, which can be stopped.
         this._isSaying = !complete || [THINKING, ACTING].includes(this._state);
         this._pill.actor.accessible_role = Atk.Role.NOTIFICATION;
-        this._pill.write(text, {isComplete: complete, kind: this._isSaying ? 'stop' : 'close'});
+        this._pill.write(text, {isComplete: complete});
         this._keysMoved();
         if (!complete) return;
         this._reading = new ReadingTime(brief ? ReadingTime.COURTESY : ReadingTime.of(text), this._now());
@@ -539,8 +534,7 @@ export class Interface {
     /** Nothing goes on any more beside the answer. */
     _isAnswerSaid() {
         this._isSaying = false;
-        if (!this._reading || this._reading.remaining(this._now()) === 0) return this._closeAnswer();
-        this._pill.setKind('close');
+        if (!this._reading || this._reading.remaining(this._now()) === 0) this._closeAnswer();
     }
 
     _pointsAtAnswer(isThere) {

@@ -34,6 +34,8 @@ export function palette({theme, isDesktopDark, hasContrast}) {
         failed: ink(pick(0xb51532, 0xff9caf, 0x9e0f29)),
         paused: ink(isLight ? 0x33486e : 0xb9cbff),
         shield: ink(isLight ? 0x114ea8 : ACTION),
+        accent: ink(isLight ? 0x1152b5 : ACTION),
+        meterAccent: ink(isLight ? 0x1254bf : ACTION),
         meter: (isLight ? [0x0e47b0, 0x176ae0, 0x2382eb] : [0xffffff, REFLECTION, 0x7096ff]).map(rgb => ink(rgb)),
         ring: isLight ? [ink(0x0f4ec4), ink(0x2478f0), null, ink(0x5d62e6), ink(0x3540b8), null, ink(0x0f4ec4)]
             : [ink(ACTION), ink(0x228bff), null, ink(0xb7b6ff), ink(0x6760ff), null, ink(ACTION)],
@@ -96,7 +98,8 @@ export function surface(context, width, height, colours, radius = CAPSULE / 2) {
 export function ribbon(context, side, hasTip = true) {
     context.save();
     context.scale(side / 400, side / 400);
-    const across = (x, y, width, height, colours) => blend(new Cairo.LinearGradient(x, y, x + width, y + height), colours.map(rgb => ink(rgb)));
+    // Every gradient goes over the whole square, not over the piece it fills: so SwiftUI lays them on the Mac.
+    const across = colours => blend(new Cairo.LinearGradient(0, 0, 400, 400), colours.map(rgb => ink(rgb)));
     const RIM = [0xffffff, REFLECTION, 0x669cff, 0xffffff];
     context.moveTo(144, 305);
     context.curveTo(179, 246, 237, 121, 266, 70);
@@ -104,9 +107,9 @@ export function ribbon(context, side, hasTip = true) {
     context.curveTo(378, 60, 382, 91, 367, 124);
     context.lineTo(265, 324);
     context.curveTo(238, 378, 164, 373, 144, 305);
-    context.setSource(across(144, 36, 232, 332, [0xffffff, 0x9eeaff, 0x3abfff, 0x1162ff, 0x1925c4, 0xa185ff, 0xffffff]));
+    context.setSource(across([0xffffff, 0x9eeaff, 0x3abfff, 0x1162ff, 0x1925c4, 0xa185ff, 0xffffff]));
     context.fillPreserve();
-    context.setSource(across(144, 36, 232, 332, RIM));
+    context.setSource(across(RIM));
     context.setLineWidth(10);
     context.stroke();
     context.moveTo(240, 237);
@@ -136,12 +139,11 @@ export function ribbon(context, side, hasTip = true) {
         quad(102, 249, 90, 259);
         quad(73, 274, 66, 247);
         context.closePath();
-        const [left, top, width, height] = [24, 46, 241, 317];
-        context.setSource(blend(new Cairo.LinearGradient(0, top, 0, top + height), [0xffffff, REFLECTION, 0x309fff, 0x305bff, ACTION].map(rgb => ink(rgb))));
+        context.setSource(down(400, [0xffffff, REFLECTION, 0x309fff, 0x305bff, ACTION].map(rgb => ink(rgb))));
         context.fillPreserve();
-        context.setSource(around(left + 0.2 * width, top + 0.1 * height, 158, [white(1), white(0.55), white(0)], undefined, 5));
+        context.setSource(around(80, 40, 158, [white(1), white(0.55), white(0)], undefined, 5));
         context.fillPreserve();
-        context.setSource(across(left, top, width, height, RIM));
+        context.setSource(across(RIM));
         context.setLineWidth(10);
         context.stroke();
     }
@@ -167,59 +169,64 @@ export function ring(context, side, colours) {
 /** The colours of the voice, from `top` to `bottom`. */
 export const voice = (top, bottom, colours) => blend(new Cairo.LinearGradient(0, top, 0, bottom), colours.meter);
 
-/** The voice, seven bars in the middle of `height`. */
-export function meter(context, height, heights, colours) {
+/** The voice, seven bars in the middle of `height`. In every theme the same colours, as in the Mac's pill. */
+export function meter(context, height, heights) {
     heights.forEach((tall, i) => {
         capsule(context, i * 6, (height - tall) / 2, 3, tall, 1.5);
-        context.setSource(voice((height - tall) / 2, (height + tall) / 2, colours));
+        context.setSource(blend(new Cairo.LinearGradient(0, (height - tall) / 2, 0, (height + tall) / 2), [0xffffff, REFLECTION, 0x7096ff].map(rgb => ink(rgb))));
         context.fill();
     });
 }
 
-/** `shield`, `pause`, `failed`, `stop` and `close`, with lines as thick as those of the words beside them, in a square of `side`. */
+/** `shield`, `pause`, `failed`, `stop` and `close`, as wide, as high, as thick and where the Mac has them, in a square of `side`. */
 export function symbol(context, name, side, colour) {
     context.save();
     context.translate(side / 2, side / 2);
     context.setSourceRGBA(...colour);
     context.setLineCap(Cairo.LineCap.ROUND);
     context.setLineJoin(Cairo.LineJoin.ROUND);
+    // The line of the two signs drawn over (`copy`, `copied`).
     context.setLineWidth(2);
     if (name === 'shield') {
-        context.moveTo(0, -12);
-        context.curveTo(3, -9.5, 6, -8.6, 9.5, -8.4);
-        context.lineTo(9.5, -1);
-        context.curveTo(9.5, 5.5, 5.5, 9.6, 0, 12);
-        context.curveTo(-5.5, 9.6, -9.5, 5.5, -9.5, -1);
-        context.lineTo(-9.5, -8.4);
-        context.curveTo(-6, -8.6, -3, -9.5, 0, -12);
+        context.setLineWidth(2.25);
+        context.moveTo(0, -10.85);
+        context.curveTo(3, -9.6, 6, -8.7, 8.85, -8.3);
+        context.lineTo(8.85, -1);
+        context.curveTo(8.85, 4.9, 5.1, 8.7, 0, 10.85);
+        context.curveTo(-5.1, 8.7, -8.85, 4.9, -8.85, -1);
+        context.lineTo(-8.85, -8.3);
+        context.curveTo(-6, -8.7, -3, -9.6, 0, -10.85);
         context.closePath();
         context.stroke();
-        context.moveTo(-4, 0.4);
-        context.lineTo(-1.2, 3.4);
-        context.lineTo(4.2, -3.6);
+        context.moveTo(-4.2, 0.4);
+        context.lineTo(-1.3, 3.6);
+        context.lineTo(4.2, -3.9);
         context.stroke();
     } else if (name === 'pause') {
-        for (const x of [-7.5, 2]) {
-            capsule(context, x, -9, 5.5, 18, 1.8);
+        // This and the next sit a point below the middle, as there.
+        for (const x of [-7.55, 1.45]) {
+            capsule(context, x, -9, 6.1, 20, 1.3);
             context.fill();
         }
     } else if (name === 'failed') {
-        context.arc(0, 0, 11, 0, 2 * Math.PI);
+        context.setLineWidth(2.55);
+        context.arc(0, 1, 10.85, 0, 2 * Math.PI);
         context.stroke();
-        context.moveTo(0, -5.5);
-        context.lineTo(0, 1.2);
+        context.setLineWidth(2.35);
+        context.moveTo(0, -3.9);
+        context.lineTo(0, 1.7);
         context.stroke();
-        context.arc(0, 5.2, 1.4, 0, 2 * Math.PI);
+        context.arc(0, 5.5, 1.5, 0, 2 * Math.PI);
         context.fill();
     } else if (name === 'stop') {
         capsule(context, -6, -6, 12, 12, 3);
         context.fill();
     } else if (name === 'close') {
         for (const way of [1, -1]) {
-            context.moveTo(-4.5, -4.5 * way);
-            context.lineTo(4.5, 4.5 * way);
+            context.moveTo(-4.8, -4.8 * way);
+            context.lineTo(4.8, 4.8 * way);
         }
-        context.setLineWidth(1.8);
+        context.setLineWidth(1.5);
         context.stroke();
     } else if (name === 'copy') {
         context.setLineWidth(1.8);
@@ -267,25 +274,25 @@ export function shaded(context, room, width, height, [colour, spread], draw) {
 export function microphone(context, side) {
     context.save();
     context.scale(side / 400, side / 400);
-    const across = (x, y, width, height, colours) => blend(new Cairo.LinearGradient(x, y, x + width, y + height), colours.map(rgb => ink(rgb)));
+    const across = colours => blend(new Cairo.LinearGradient(0, 0, 400, 400), colours.map(rgb => ink(rgb)));
     const PRISM = [0xffffff, 0x9eeaff, 0x3abfff, 0x1162ff, 0x1925c4, 0xa185ff, 0xffffff];
     context.setLineCap(Cairo.LineCap.ROUND);
     context.setLineWidth(38);
     context.moveTo(88, 178);
     context.curveTo(88, 254, 134, 300, 200, 300);
     context.curveTo(266, 300, 312, 254, 312, 178);
-    context.setSource(across(69, 159, 262, 160, PRISM));
+    context.setSource(across(PRISM));
     context.stroke();
     context.moveTo(200, 300);
     context.curveTo(200, 340, 214, 364, 246, 368);
-    context.setSource(across(181, 281, 84, 106, PRISM));
+    context.setSource(across(PRISM));
     context.stroke();
     context.arc(200, 86, 62, Math.PI, 0);
     context.arc(200, 180, 62, 0, Math.PI);
     context.closePath();
-    context.setSource(across(138, 24, 124, 218, [0xffffff, REFLECTION, 0x309fff, 0x305bff, ACTION]));
+    context.setSource(across([0xffffff, REFLECTION, 0x309fff, 0x305bff, ACTION]));
     context.fillPreserve();
-    context.setSource(across(138, 24, 124, 218, [0xffffff, REFLECTION, 0x669cff, 0xffffff]));
+    context.setSource(across([0xffffff, REFLECTION, 0x669cff, 0xffffff]));
     context.setLineWidth(12);
     context.stroke();
     context.moveTo(172, 190);
