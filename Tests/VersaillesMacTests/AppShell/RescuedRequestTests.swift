@@ -59,7 +59,7 @@ struct RescuedRequestTests {
     }
 
     @Test("a piece of what was said", arguments: [
-        ("Abre o Safari e me explica esse gráfico.", "Abre o Safari."), ("Open Safari and look for flights to Lisbon.", "Open Safari."),
+        ("Abre o Safari e me explica esse gráfico.", "Abre o Safari."), ("Open Safari and explain this chart.", "Open Safari."),
         ("Ontem foi dia de cinema.", "Nova aba."),
     ])
     func aPiece(first: String, second: String) {
