@@ -397,6 +397,8 @@ O lugar dito vale: "escreve um poema nas notas", "faz uma lista no bloco de nota
 
 Com as palavras no pedido ("cria uma nota escrito X", "que diga X", "com o texto X", "com X escrito", "cria uma nota: X", "a note that says X"), o item novo recebe X como foi dito, sem modelo (`DictatedItem`). Vão ao modelo um texto a compor, um que já existe ("o texto dessa página"), um assunto ("falando os ingredientes do bolo", "que diga a capital da França": um nome sem verbo), uma pergunta e um pedido com outra ordem depois. O que ele digita no texto ou no título do item é conferido com o que foi dito (`DictatedItem.whole`): se faltou palavra, vale o que foi dito. Se a pessoa se corrigiu no caminho ("com a Ana, não, com a Bia"), vale o que ele escreveu.
 
+O mesmo vale depois de abrir um app de notas ou de documentos: "abre o Notas e escreve comprar pão", "open TextEdit and type draft" (`FastPathEngine.openedToWrite`). O texto vai para um item novo daquele app, e nunca para o que estava aberto. Vai ao modelo tudo o que pode pedir um texto a compor ("dicas de viagem", "três motivos pra viajar", "poema"), dizer como ele fica ("em inglês", "em negrito", "três vezes") ou em que lugar do app entra ("na lista de compras", "no topo").
+
 O título é o que vem depois de "chamada", "com o título", "com título", "intitulada", "de nome", "titled", "called" ou "named". Ele pode ter um "e" ("Pão e leite") e acaba onde começa outro passo ou o nome do lugar.
 
 O que garante que a nota de antes não muda está em [`ciclo.md`](ciclo.md) §2.
@@ -492,6 +494,7 @@ O FastPath decide localmente só o que é **certo**. Todo o resto escala exatame
 | `clica em "…"` sem correspondência exata/normalizada | `decision` | Mira semântica é trabalho do provedor (choice/box), não da string. |
 | Rótulo parcial/fuzzy ("clica no enviar" para "Send") | `decision` | Idem. |
 | Comando composto ("abre o Safari e digita…", "abre 3 abas e fecha a primeira") | `decision` se falta só o alvo/início; `planner` se são passos dependentes | O FastPath emite **uma** linha; composto tem várias. |
+| Composto que acaba numa coisa óbvia ("abre o Finder e abre a pasta Downloads", "abre o Safari e entra no gmail", "abre o Chrome e pesquisa gatos") | `local` | `OpenThenOrder.swift`: uma pasta do sistema no gerenciador de arquivos, ou uma página ou busca na web num navegador. No Windows abre só a pasta, que já tem janela própria. Com mais uma ordem depois, ou outro app, continua `planner`. |
 | App não resolvível localmente (app não instalado) | `decision` | O provedor/planejador resolve o nome; o FastPath não inventa. |
 | Site pedido como site, sem endereço conhecido ("abre o site do banco") | `planner` | O planejador resolve o endereço a partir da tela; o FastPath não inventa. |
 | Objetivo aberto ("organiza minha caixa de entrada", "resume esta matéria") | `planner` | É geração/plano, não comando. |
@@ -599,7 +602,7 @@ Arquivos principais (todos portáteis, só `Foundation`):
 | `FastPathEngine.swift` | Orquestração das regras §1–§2, §5–§6; sessão aberta |
 | `Normalizer.swift` | §4 (acentos, números por extenso) |
 | `CommandGrammar.swift`, `AppCommands.swift`, `TabCommands.swift`, `MediaCommands.swift`, `SearchSites.swift`, `WebAddress.swift` | §3 (apps, abas, mídia e volume, sites e buscas, teclas, digitar, clicar, desfazer/repetir) |
-| `CompoundRequest.swift`, `NewItemRequest.swift`, `WriteIntoNewItem.swift` | pedidos com mais de um passo |
+| `CompoundRequest.swift`, `NewItemRequest.swift`, `OpenThenOrder.swift`, `WriteIntoNewItem.swift` | pedidos com mais de um passo |
 | `ItemApplications.swift`, `TextPlace.swift` | §3.9 (qual app faz um item novo; o texto que tem o lugar dito) |
 | `WritingRequest.swift` | §3.4 (pedidos sobre um texto: escrever, pôr num lugar, refazer, arrumar, continuar, pôr numa lista) |
 | `GoingBack.swift` | §3.4 (um texto como ele era antes de uma troca) |

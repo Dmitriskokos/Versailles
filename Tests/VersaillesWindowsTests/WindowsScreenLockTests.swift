@@ -20,6 +20,15 @@ struct WindowsScreenLockTests {
         #expect(WindowsScreenLock.decide(session: { session }, desktop: { desktop }).decision == expected)
     }
 
+    /// Report the cost on the Windows runner without making machine speed a pass condition.
+    @Test func costOfCheckingBeforeInput() {
+        let samples = 100
+        let elapsed = ContinuousClock().measure {
+            for _ in 0..<samples { try? WindowsInputDriver.refuseIfOutOfReach() }
+        }
+        print("Windows input check (ms, mean of \(samples)): \(elapsed / .milliseconds(1) / Double(samples))")
+    }
+
     /// Other tests count in the same process, so only the growth is asked about.
     @Test func eachSourceThatCannotAnswerIsCounted() {
         let before = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })

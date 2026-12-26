@@ -73,6 +73,35 @@ struct WindowsInstalledApplicationsMonitorTests {
         #expect(catalog.snapshot() == [notepad])
     }
 
+    /// Whoever waited for a reading finds it over. Cleared by something that ran later, a request made at once was lost.
+    @Test(.timeLimit(.minutes(1))) func aRequestRightAfterAReadingIsNotLost() async {
+        // The bad order is a race: over and over, it shows.
+        for _ in 1...50 {
+            let clock = Clock(), reading = Reading([notepad]), release = DispatchSemaphore(value: 0)
+            let monitor = WindowsInstalledApplicationsMonitor(catalog: InstalledAppsCatalog(), read: {
+                // The first one is held, and never for ever.
+                if reading.reads == 0 { _ = release.wait(timeout: .now() + 10) }
+                return reading.read()
+            }, now: { clock.now })
+            // Asked from a task of low priority: what the monitor leaves to run after the reading gets the same, and
+            // whoever waits here for the reading goes first. Not awaited by its handle, which would raise its priority.
+            await withCheckedContinuation { (asked: CheckedContinuation<Void, Never>) in
+                _ = Task.detached(priority: .utility) {
+                    monitor.refresh()
+                    asked.resume()
+                }
+            }
+            let first = monitor.currentReading
+            release.signal()
+            await first?.value
+            clock.advance(.seconds(5))
+            monitor.refresh()
+            await monitor.currentReading?.value
+            #expect(reading.reads == 2)
+            if reading.reads != 2 { break }
+        }
+    }
+
     /// Whoever calls waits for the first reading, which cannot stand behind everything else the computer does.
     @Test(.timeLimit(.minutes(1))) func theFirstReadingIsNotOfALowPriority() async {
         let priority = OSAllocatedUnfairLock<TaskPriority?>(initialState: nil)

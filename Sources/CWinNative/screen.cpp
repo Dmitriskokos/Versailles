@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <wtsapi32.h>
+#include <wchar.h>
 
 #include "versailles_win_screen.h"
 
