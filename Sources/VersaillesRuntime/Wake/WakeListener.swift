@@ -347,6 +347,7 @@ public actor WakeListener {
                 }
                 isUnfinished = tail?.begin(at: recognition.heardUntil, offering: unwrittenCall(activation, recognition)) == true
                 callEnd = recognition.heardUntil
+                if gate.goesOnUntil != nil { tail?.keepTheRest(since: recognition.heardUntil) }
             }
             handover = handingOver?(activation)
         }

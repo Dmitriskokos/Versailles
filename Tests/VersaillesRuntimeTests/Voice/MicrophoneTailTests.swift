@@ -171,6 +171,25 @@ struct MicrophoneTailTests {
         #expect(samples(request(20_400, 20_480)).count == 80 * 16)
     }
 
+    /// "Abre o Notas" runs, the app takes six seconds to come, and "não, o Safari" was said right away.
+    @Test("the rest of a sentence outlives a slow opening, also with \"pare\" listened for", arguments: [true, false])
+    func theRestIsKept(isKeptLonger: Bool) {
+        wake(to: 800)
+        tail.begin(at: moment(400))
+        if isKeptLonger { tail.keepTheRest(since: moment(400)) }
+        tail.opening(.request, toStop: true)
+        for from in stride(from: 800, to: 6_400, by: 80) { _ = request(from, from + 80, keeps: true) }
+        // The request is done, and its call given away again.
+        tail.begin(at: moment(400))
+        tail.opening(.wake)
+        let heard = tail.take(room(6_400, 6_480), level: 0.1, from: .wake, keeps: true).map(\.chunk)
+        #expect(samples(heard).count == (6_480 - (isKeptLonger ? 400 : 2_320)) * 16)
+        // Only that once.
+        wake(from: 6_480, to: 13_200)
+        tail.opening(.request)
+        #expect(samples(request(13_200, 13_280)).count < 5 * 16_000)
+    }
+
     @Test func withTheNameOffNothingIsKept() {
         wake(to: 400)
         tail.keep(false)

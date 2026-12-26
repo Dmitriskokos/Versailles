@@ -27,7 +27,7 @@ struct RequestAtAPauseTests {
 
     @Test("what is whole and leaves nothing behind runs", arguments: [
         "abre o Notas", "Abre o Notas.", "abra o Mail", "open Mail", "pausa", "pausa o vídeo", "pause the video",
-        "rola pra baixo", "scroll down", "vai pro topo", "tela cheia",
+        "rola pra baixo", "scroll down", "vai pro topo", "tela cheia", "abre a Calculadora",
     ])
     func runs(request: String) { #expect(pause.mayRun(request)) }
 
@@ -45,7 +45,7 @@ struct RequestAtAPauseTests {
     ])
     func waitsForTheEnd(request: String) { #expect(!pause.mayRun(request)) }
 
-    @Test("what would stay open if the person changed their mind waits", arguments: ["abre a Calculadora", "abre o youtube.com"])
+    @Test("what would stay open if the person changed their mind waits", arguments: ["abre o youtube.com", "nova janela"])
     func leavesNothingOpen(request: String) { #expect(!pause.mayRun(request)) }
 
     @Test("what is left of the sentence, once its start ran", arguments: [
@@ -59,6 +59,15 @@ struct RequestAtAPauseTests {
     ])
     func rest(done: String, sentence: String, expected: RequestAtAPause.Rest) {
         #expect(pause.rest(of: done, in: sentence) == expected)
+    }
+
+    /// Whoever takes it back needs to know which opening, even when nothing else is asked.
+    @Test("an opening taken back is told from the opening on", arguments: [
+        ("abre o Notas", "Abre o Notas, não, o Mail.", "Abre o Notas, não, o Mail."), ("abre o Notas", "abre o Notas e deixa pra lá", "abre o Notas e deixa pra lá"),
+        ("abre o Mail, abre o Notas", "abre o Mail e abre o Notas, não, a Calculadora", "abre o Notas, não, a Calculadora"),
+    ])
+    func takenBack(done: String, sentence: String, request: String) {
+        #expect(pause.rest(of: done, in: sentence) == .request(request, continues: false))
     }
 
     /// Said without the pause it would have been read whole, and so it is.
@@ -135,7 +144,7 @@ struct RequestAtAPauseTests {
 
     @Test("what writes, sends, closes, sounds, changes the sound or the video, is not whole alone or would stay open waits, and what comes after it too", arguments: [
         "fecha o Notas e abre o Mail", "escreve bom dia e abre o Mail", "manda um oi pra Ana e abre o Mail", "curte esse vídeo e abre o Mail",
-        "toca a música e abre o Mail", "próxima música e abre o Mail", "aumenta o volume e abre o Mail", "muta e abre o Mail", "abre a Calculadora e abre o Mail",
+        "toca a música e abre o Mail", "próxima música e abre o Mail", "aumenta o volume e abre o Mail", "muta e abre o Mail",
         "desce a página e abre o Mail", "page down and open Mail", "coloca legenda e abre o Mail", "pula dez segundos e abre o Mail", "sai do vídeo e abre o Mail",
         "vai pra aba 4 e abre o Mail", "continua rolando pra baixo e abre o Mail", "cria uma nova nota e abre o Mail", "apaga essa linha e rola pra baixo",
     ])

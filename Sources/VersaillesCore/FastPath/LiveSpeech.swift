@@ -849,12 +849,20 @@ public struct LiveSpeechCoordinator: Sendable {
     /// A stop clause as a request of its own. It counts as done for the final's cut, except after a clause held for
     /// the release: the final then starts at that clause and carries the stop in its own words.
     private mutating func stopRequest(_ segment: LiveSpeechSegment) -> LiveSpeechRequest {
-        let transcript = Self.transcript(Self.canonical(segment.text), like: source)
+        let transcript = Self.transcript(Self.canonical(segment.text), like: source), takesBack = takesTheOpeningBack(segment.text)
         if !hasDeferred {
             acted.append(Acted(segment: segment, clause: .other, transcriptID: transcript.id, action: nil, intent: nil,
                                lineBefore: lastLocalActionLine, stop: Stop(words: segment.words, hadWork: hasWork)))
+            // Said to stop, it would leave the app there.
+            if takesBack { return LiveSpeechRequest(kind: .clauseTurn(transcript), detail: localizedText("Voltando atrás", "Going back"), clause: .other) }
         }
         return LiveSpeechRequest(kind: .stop(transcript), detail: localizedText("Parando", "Stopping"), clause: .other)
+    }
+
+    /// "Abre o Notas… deixa pra lá": the turn after the opening closes what it opened (``OpeningTakenBack``).
+    private func takesTheOpeningBack(_ text: String) -> Bool {
+        guard let last = acted.last, last.clause == .open, let app = last.application else { return false }
+        return OpeningTakenBack(text, opened: AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0), locale: source.locale, fastPath: fastPath) == .dropped
     }
 
     private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading) -> LiveSpeechRequest? {
@@ -1220,7 +1228,7 @@ public struct LiveSpeechCoordinator: Sendable {
     /// What is left opens with a stop, and there is something to stop: it goes ahead of the queue, as at a pause, and only what
     /// was said after it is a turn. "Pausa" names a player, which only the session can tell.
     private func stopAtTheRelease(of transcript: Transcript, in tokens: LiveSpeechTokens, from start: Int) -> [LiveSpeechRequest]? {
-        guard hasWork, var first = tokens.words[start...].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }) else { return nil }
+        guard hasWork, !takesTheOpeningBack(tokens.text(from: start)), var first = tokens.words[start...].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }) else { return nil }
         // "Versailles, cancela": the name only calls.
         let afterTheName = first + Addressing.lengthOfTheName(Array(tokens.words[first...]))
         if afterTheName < tokens.words.count { first = afterTheName }

@@ -7,8 +7,8 @@ import VersaillesPlatform
 /// Opening a microphone takes a moment, and people do not wait for it. When one of ours is already open, it goes on until
 /// the next gives its first sound, and whoever listens to the next one gets first what was heard before it, once.
 ///
-/// - **Only in memory**, at most ``seconds`` (twice that while a call waits for who writes its request), and forgotten when the
-///   last microphone closes with no other on the way.
+/// - **Only in memory**, at most ``seconds`` (twice that while a call waits for who writes its request, or its beginning runs), and
+///   forgotten when the last microphone closes with no other on the way.
 /// - **Nothing opens here.** It keeps what an open microphone brings; it never asks for one.
 /// - **One line of time.** The seam is found by the moment of the audio (`AudioChunk.hostTimeNanos`): what both
 ///   microphones heard goes on once, and the moments of the words stay right. With a hole in between there is no seam:
@@ -65,7 +65,7 @@ public final class MicrophoneTail: @unchecked Sendable {
     /// The same while a call waits for who writes its request (``hold(since:)``).
     static let secondsOfACall = 8.0
     /// Pieces that whoever listens may have waiting: all that is kept comes in one go, 10 ms each from some microphones.
-    public static let piecesWaiting = 512
+    public static let piecesWaiting = 1024
     /// Who lets go of the shortcut with the last syllable still says it: in a real recording it faded within this.
     public static let afterTheRelease: Duration = .milliseconds(250)
     /// After the last word of the assistant the loudspeaker (or a Bluetooth headset) still plays for a moment.
@@ -95,6 +95,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         var begins: UInt64 = 0
         /// What came after this waits longer.
         var held: UInt64?
+        /// The same, until the listening for the name opens again.
+        var rest: UInt64?
         /// The start of a call of which only the name was written, for whoever opens for it to hear again.
         var offered: UInt64?
         /// Where the call to be heard again ends, until the request's microphone gives its first sound; and whether that sound
@@ -158,6 +160,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         withState {
             $0.begins = max($0.begins, moment)
             ($0.held, $0.offered) = (nil, nil)
+            // A call that ended is given away again once its request is done: what follows it is still to be heard.
+            if let rest = $0.rest, moment > rest { $0.rest = nil }
         }
     }
 
@@ -165,12 +169,16 @@ public final class MicrophoneTail: @unchecked Sendable {
     func hold(since moment: UInt64) { withState { $0.held = moment } }
     func letGo() { withState { ($0.held, $0.offered) = (nil, nil) } }
 
+    /// What was heard until `moment` runs already, and the person may go on: the rest is kept as long for the window that opens next,
+    /// also while "pare" is listened for. An app that was closed takes a while to open.
+    func keepTheRest(since moment: UInt64) { withState { $0.rest = moment } }
+
     /// ``begin(at:)`` for a call. `call`: its start, when nobody wrote all of it; true when it is all here still. Only who
     /// opens for this call hears it again (``hearTheCallAgain()``), and not a shortcut pressed meanwhile.
     func begin(at moment: UInt64, offering call: UInt64?) -> Bool {
         withState { state in
             state.begins = max(state.begins, moment)
-            (state.held, state.offered) = (nil, nil)
+            (state.held, state.offered, state.rest) = (nil, nil, nil)
             guard let call, state.isKept, call >= state.quietAt, let first = state.line.first,
                   first.start <= call + Self.seam else { return false }
             (state.held, state.offered) = (call, call)
@@ -343,7 +351,7 @@ public final class MicrophoneTail: @unchecked Sendable {
     private static func forget(_ state: inout State) {
         state.line = []
         state.aside = []
-        (state.held, state.offered) = (nil, nil)
+        (state.held, state.offered, state.rest) = (nil, nil, nil)
     }
 
     private static func joined(_ state: inout State) -> [AsyncStream<Void>.Continuation] {
@@ -377,6 +385,7 @@ public final class MicrophoneTail: @unchecked Sendable {
         state.owner = microphone
         state.line = []
         if keeps { (before + own).forEach { Self.append($0, to: &state) } }
+        if microphone == .wake { state.rest = nil }
         // Opened ahead, with nobody listening yet, the release is still to come.
         guard isRead else { return before + own }
         (state.held, state.offered) = (nil, nil)
@@ -398,7 +407,7 @@ public final class MicrophoneTail: @unchecked Sendable {
         if let last = state.line.last, heard.start > last.end + lost || heard.chunk.format != last.chunk.format { state.line = [] }
         state.line.append(heard)
         while let first = state.line.first, heard.end > first.end + UInt64(seconds * 1e9) {
-            if let held = state.held, first.end > held, heard.end <= first.end + UInt64(secondsOfACall * 1e9) { break }
+            if let held = state.held ?? state.rest, first.end > held, heard.end <= first.end + UInt64(secondsOfACall * 1e9) { break }
             state.line.removeFirst()
         }
     }

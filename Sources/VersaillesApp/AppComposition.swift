@@ -664,7 +664,7 @@ final class AppComposition {
                     synthesis: synthesis ?? AppleTextToSpeechProvider(), silent: model.silent || voiceTest != nil,
                     events: events, answerShortcut: answerShortcut)
                 currentToStop = current
-                if activation?.continuesLastAction == true, let lastTurnDid { await current.goesOn(with: lastTurnDid) }
+                if activation?.goesOnWith != nil, let lastTurnDid { await current.goesOn(with: lastTurnDid) }
                 if let voiceTest { await observe(current, events: events, for: voiceTest) }
                 guard let pipeline = await current.invocationVoicePipeline else {
                     ShortcutTrace.log("invocation stopped: session has no voice pipeline", level: .error)

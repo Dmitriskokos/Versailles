@@ -154,6 +154,8 @@ public actor SessionCoordinator {
         public var mayTakeWordsInDoubt: (@Sendable () async -> Bool)?
         /// The applications that are open, for a new item that the one in front does not make. Nil: only those installed are known.
         public var openApplications: (any OpenApplicationsListing)?
+        /// Takes back an application opened too soon. Nil: it stays open.
+        public var applications: (any ApplicationController)?
         /// How many times something was put in the clipboard, never what is in it. Nil: nobody can tell whether a copy worked.
         public var clipboardChanges: (@Sendable () -> Int)?
         /// Optional platform-specific plain-language failure description for microphone/voice errors. Nil keeps the default detail.
@@ -183,6 +185,7 @@ public actor SessionCoordinator {
             measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
             openApplications: (any OpenApplicationsListing)? = nil,
+            applications: (any ApplicationController)? = nil,
             clipboardChanges: (@Sendable () -> Int)? = nil,
             voiceFailureMessage: (@Sendable (any Error) -> String?)? = nil,
             confirmPresent: (@Sendable () async -> Bool)? = nil,
@@ -190,6 +193,7 @@ public actor SessionCoordinator {
         ) {
             self.router = router
             self.openApplications = openApplications
+            self.applications = applications
             self.recentRequest = recentRequest
             self.measureVoice = measureVoice
             self.mayTakeWordsInDoubt = mayTakeWordsInDoubt
@@ -635,11 +639,27 @@ public actor SessionCoordinator {
 
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
-        fileprivate var steps: [Action], baseline: UUID?
+        fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
         public var hasOpened: Bool { steps.contains { if case .openApplication = $0 { true } else { false } } }
     }
-    public var lastTurnDid: TurnDone { TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline) }
-    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline) = (turn.steps, turn.baseline) }
+    public var lastTurnDid: TurnDone { TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening) }
+    /// The next request is the rest of the sentence whose beginning `turn` did.
+    public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore) = (turn.steps, turn.baseline, turn.opening) }
+
+    /// An application that a request brought, and what was there before it.
+    fileprivate struct Opening {
+        var app: AppRef
+        /// When the request that launched it began; nil when it was open already.
+        var launchedSince: Date?
+        var frontBefore: AppRef?
+    }
+    private var turnOpening: Opening? {
+        turnOpenedApplication.map { Opening(app: $0, launchedSince: turnLaunchedIt ? turnBegan : nil, frontBefore: turnFrontBefore) }
+    }
+    private var turnBegan = Date()
+    private var openingBefore: Opening?
+    /// The same, for the one request it was told for.
+    private var openingToTakeBack: (request: UUID, opening: Opening)?
 
     /// M8: the kind of new item the turn's request asks for, when it asks for one (`NewItemRequest.requestedKind`).
     private var turnRequestedNewItem: NewItemKind?
@@ -716,6 +736,7 @@ public actor SessionCoordinator {
         var item: NewItemMade?
         var opened: AppRef?
         var launched = false
+        var began: Date
         var frontBefore: AppRef?
         var filled: ScreenElement?
         /// The longest silence before the next clause of the same speech.
@@ -1522,6 +1543,7 @@ public actor SessionCoordinator {
         _ transcript: Transcript, awaitCompletion: Bool, createdItemApplication: AppRef? = nil,
         saidSince: ContinuousClock.Instant? = nil
     ) async {
+        if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("turn dropped: session is not present")
             return
@@ -1575,7 +1597,9 @@ public actor SessionCoordinator {
         // "Pode cancelar esse", right after something done, may be of that: the model reads it. A stop said alone never comes marked
         // (`mayGoOn`).
         var stops = false
-        if !unfollows, !isUnaddressed {
+        // "Abre o Notas… não, pode parar": what is over has nothing to stop, and is taken back.
+        let takesBack = openingOfThisSentence(transcript).map { takenBack($0, by: transcript) != nil } ?? false
+        if !unfollows, !isUnaddressed, !takesBack {
             stops = StopPhrases.isStop(normalized: normalized, config: .default, isAtWork: hasWorkToStop,
                                        isQuestion: StopPhrases.endsAsAQuestion(transcript.text))
             if !stops { stops = await isAStopNow(transcript) }
@@ -1614,7 +1638,7 @@ public actor SessionCoordinator {
         // 1. Unambiguous stop commands ("para", "pare", "interrompe", "stop", "halt", "abort")
         // always interrupt immediately, even while confirmation is pending: there, a longer one that a video may have said
         // does not.
-        var stopsNow = !pausesPlayer && whichOne == nil && !unfollows && Self.isImmediateStopCommand(normalized: normalized)
+        var stopsNow = !pausesPlayer && whichOne == nil && !unfollows && !takesBack && Self.isImmediateStopCommand(normalized: normalized)
         if stopsNow, !isBareStop, pendingConfirmation != nil { stopsNow = await !mayBeThisMacsOwnSound(transcript) }
         if stopsNow {
             openQuestion = nil
@@ -2827,9 +2851,26 @@ public actor SessionCoordinator {
         pausesPlayer: Bool = false
     ) async {
         defer { returnedTurnGeneration = generation }
+        var transcript = transcript, preparedRoute = preparedRoute
+        if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
+            guard case let .replaced(request) = taken else {
+                launchDetachedTeardownIfActive(generation: generation)
+                await presentNotice(stillOpen.map { appText("Voltei atrás, mas o app \($0) continua aberto.", "I went back, but \($0) is still open.") }
+                    ?? appText("Ok, voltei atrás.", "OK, I took that back."), generation: generation)
+                guard canContinueGeneration(generation) else { return }
+                await emitTiming(stage: .turnFinished, turnID: turnID, detail: "takenBack")
+                await transition(to: .idle, detail: nil, expectedGeneration: generation)
+                return
+            }
+            guard canContinueGeneration(generation) else { return }
+            (transcript.text, transcript.continuesLastAction, preparedRoute) = (request, false, nil)
+            readRequest(as: transcript, generation: generation)
+            await dependencies.router.cancelSpeculation()
+        }
         let turnDeadline = timeSource.now().advanced(by: configuration.turnTimeLimit)
         endPhrase()
         var executedSteps = 0
+        turnBegan = Date()
         turnOpenedApplication = nil
         turnCopiedIn = nil
         turnActedOn = nil
@@ -2917,7 +2958,6 @@ public actor SessionCoordinator {
         if createdItemApplication == nil, continuedQuestion == nil, !transcript.continuesLastAction, !isUnaddressed,
            await answerSmallTalk(transcript, turnID: turnID, generation: generation) { return }
 
-        var transcript = transcript, preparedRoute = preparedRoute
         let isANewRequest = createdItemApplication == nil && turnConversation == nil && whichOne == nil && !transcript.continuesLastAction && !isUnaddressed
         if isANewRequest, let meant = heardAsRedo(transcript) ?? heardAsOneMoreItem(transcript) {
             transcript.text = meant
@@ -10052,9 +10092,42 @@ public actor SessionCoordinator {
 
     // MARK: - The rest of a speech whose beginning ran
 
+    /// The person changed their mind about what the beginning of this sentence opened: it goes, and what they were in comes back.
+    /// `stillOpen`: the name of an app that could not be closed.
+    private func openingTakenBack(by transcript: Transcript) async -> (taken: OpeningTakenBack, stillOpen: String?)? {
+        let before = openingOfThisSentence(transcript)
+        openingToTakeBack = nil
+        guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
+        spokenPart = nil
+        // First, or closing the one in front would bring any other.
+        if taken == .dropped, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
+        var stillOpen: String?
+        if let start = opening.launchedSince {
+            do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
+        }
+        diagnoseMark("takenBack")
+        return (taken, stillOpen)
+    }
+
+    /// What the beginning of the same sentence opened, told by the call before or left by the clause cut from it.
+    private func openingOfThisSentence(_ transcript: Transcript) -> Opening? {
+        if let told = openingToTakeBack, told.request == transcript.id { return told.opening }
+        return partOfTheSameSpeech(as: transcript).flatMap { part in
+            part.opened.map { Opening(app: $0, launchedSince: part.launched ? part.began : nil, frontBefore: part.frontBefore) }
+        }
+    }
+
+    private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {
+        OpeningTakenBack(transcript.text, opened: opening.app, locale: transcript.locale, fastPath: FastPathEngine(appResolver: applicationResolver))
+    }
+
     /// What the beginning of the same speech left, for the clause cut right after it, or for the final it was cut from.
     private func takeSpokenPart(for transcript: Transcript) -> SpokenPart? {
         defer { spokenPart = nil }
+        return partOfTheSameSpeech(as: transcript)
+    }
+
+    private func partOfTheSameSpeech(as transcript: Transcript) -> SpokenPart? {
         guard let spokenPart else { return nil }
         guard transcript.providerID == LiveSpeechCoordinator.clauseProviderID else { return transcript.startedAt < spokenPart.cutAt ? spokenPart : nil }
         // Both are cut as they are said, so the end of the speech between them makes the second one of another.
@@ -10072,7 +10145,7 @@ public actor SessionCoordinator {
         turnItemText = nil
         let opened = refusedShortcut == nil ? turnOpenedApplication : nil
         guard transcript.providerID == LiveSpeechCoordinator.clauseProviderID, turnItem != nil || opened != nil else { return }
-        spokenPart = SpokenPart(cutAt: transcript.updatedAt, doneAt: Date(), item: turnItem, opened: opened, launched: turnLaunchedIt,
+        spokenPart = SpokenPart(cutAt: transcript.updatedAt, doneAt: Date(), item: turnItem, opened: opened, launched: turnLaunchedIt, began: turnBegan,
                                 frontBefore: turnFrontBefore, filled: turnEmptyField)
     }
 

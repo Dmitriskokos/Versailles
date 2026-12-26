@@ -23,7 +23,7 @@ public struct RequestAtAPause: Sendable {
     }
 
     /// Whether `request` may run at the pause: one clause that no other name or number goes on from, which only moves the screen, pauses
-    /// what plays, or brings an app that is open already. An app opened for somebody who then says "não, o Safari" would stay there.
+    /// what plays, or opens an app, which goes again if they then say "não, o Safari" (``OpeningTakenBack``).
     public func mayRun(_ request: String) -> Bool {
         var live = coordinator()
         let requests = live.atThePause(transcript(request))
@@ -31,9 +31,7 @@ public struct RequestAtAPause: Sendable {
               !SpokenSentence.stopsInTheMiddle(request) else { return false }
         switch requests[0].clause {
         case .scroll, .screen, .navigation: return true
-        case .open:
-            guard let app = requests[0].application else { return false }
-            return fastPath.appResolver?.isApplicationRunning(bundleID: app.bundleID) == true
+        case .open: return requests[0].application != nil
         case .newNote, .newWindow, .newTab, .newItem, .search, .other: return false
         }
     }
@@ -41,14 +39,13 @@ public struct RequestAtAPause: Sendable {
     /// What denies, corrects or takes back.
     private static let holding = WithheldRequestData.negations.union(LiveSpeechCoordinator.correctionWords)
         .union(RequestRefusal.holding).union(["sem", "without"])
-    private static let holdingPairs = [["quer", "dizer"], ["ou", "melhor"], ["na", "verdade"], ["i", "mean"], ["or", "rather"]]
 
     /// The next order of `sentence`, still being said, that is over and may run now: the person went on to another one. The same
     /// orders as at a pause, and none once anything is denied or taken back. `done`: those that ran already, as they were told.
     public func mayRunAlready(in sentence: String, after done: [String]) -> String? {
         // "Entra no site" denies nothing.
         let words = LiveSpeechTokens(sentence).words.filter { $0 != "no" || locale.hasPrefix("en") }
-        guard Self.holding.isDisjoint(with: words), !zip(words, words.dropFirst()).contains(where: { Self.holdingPairs.contains([$0, $1]) })
+        guard Self.holding.isDisjoint(with: words), !zip(words, words.dropFirst()).contains(where: { OpeningTakenBack.corrections.contains([$0, $1]) })
         else { return nil }
         var live = coordinator()
         let requests = live.atRest(transcript(sentence))
@@ -84,6 +81,8 @@ public struct RequestAtAPause: Sendable {
         let ran = live.atThePause(transcript(done))
         // What was to be written in that app must not land in another.
         if !opened, ran.first?.clause == .open { return .request(sentence, continues: false) }
+        // From the opening on: who takes it back also says what for.
+        if let taken = openingTakenBack(from: sentence, ran: ran) { return .request(taken, continues: false) }
         return switch live.ingest(transcript(sentence, isFinal: true)).last?.kind {
         case let .finalTurn(rest)?: .request(rest.text, continues: rest.continuesLastAction)
         // Read as something else now: it is asked whole, as if nothing had run.
@@ -91,6 +90,15 @@ public struct RequestAtAPause: Sendable {
         // A stop comes with the turn of what was said after it, and has nothing left to stop.
         case .immediate?, .clauseTurn?, .deferred?, .finalHandled?, .stop?, nil: .nothing
         }
+    }
+
+    private func openingTakenBack(from sentence: String, ran: [LiveSpeechRequest]) -> String? {
+        guard let last = ran.last, last.clause == .open, let app = last.application, case let .immediate(order) = last.kind else { return nil }
+        let said = LiveSpeechTokens(SpokenImperatives.canonical(sentence)), opening = LiveSpeechTokens(order.text).words
+        guard let start = said.words.indices.last(where: { said.words[$0...].starts(with: opening) }) else { return nil }
+        let request = said.text(from: start)
+        let opened = AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0)
+        return OpeningTakenBack(request, opened: opened, locale: locale, fastPath: fastPath) == nil ? nil : request
     }
 
     private func coordinator() -> LiveSpeechCoordinator {
