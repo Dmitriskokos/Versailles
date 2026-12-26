@@ -317,6 +317,7 @@ Configuração e registro:
     - `changes(for: próprio)` termina na hora, e o stream de todos os apps nunca observa o próprio pid.
 - `InputDriver`:
   - `execute(_ primitive: InputPrimitive) async throws`, onde `InputPrimitive` é um de: `moveMouse(to)`, `mouseDown(button, at)`, `mouseUp(button, at)`, `click(button, at, count)`, `scroll(at, dx, dy)`, `press(KeyCombo)`, `typeText(String)`.
+  - No Windows, se a tela ficar indisponível após parte da ação, `PartialInput` informa o motivo, quantos cliques, giros da roda ou blocos de texto já foram enviados e o total previsto. O executor marca o efeito parcial e encerra o pedido pelo mesmo motivo.
   - `var userActivity: AsyncStream<UserInputEvent> { get }`, só com o input real da pessoa; os eventos injetados pelo agente são marcados e filtrados. `UserInputEvent`: `escapePressed(Date)`, `mouseMoved`, `mouseClicked`, `keyPressed`.
   - Requisito: Esc duas vezes em 1 s é visto por quem consome o stream, e o executor para tudo.
 - `ApplicationController`:

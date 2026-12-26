@@ -19,6 +19,8 @@ final class WindowsParakeet: @unchecked Sendable {
         var lastFault: @Sendable () -> UInt32
         var unload: @Sendable (UnsafeMutableRawPointer?) -> Void
         var read: @Sendable (_ handle: UnsafeMutableRawPointer, _ samples: [Float], _ sampleRate: Int32) -> NativeResult?
+        /// The wait before the idle unload.
+        var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
         static let live = Hooks(
             load: { versailles_win_parakeet_load($0, $1) },
@@ -220,8 +222,8 @@ final class WindowsParakeet: @unchecked Sendable {
             idleTask = nil
             guard handle != nil, !keepLoaded() else { return }
             let timeout = idleTimeout
-            idleTask = Task { [weak self] in
-                do { try await Task.sleep(for: timeout) } catch { return }
+            idleTask = Task { [weak self, sleep = hooks.sleep] in
+                do { try await sleep(timeout) } catch { return }
                 self?.unloadIfIdle()
             }
         }
