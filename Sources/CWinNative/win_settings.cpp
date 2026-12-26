@@ -724,6 +724,9 @@ void drawPage(HDC dc, int left, int top) {
     }
     const HWND focus = GetFocus();
     for (const Item& item : g->items()) {
+        RECT around = item.at, both;
+        InflateRect(&around, 0, s(6));
+        if (!IntersectRect(&both, &around, &seen)) continue;
         if (isField(item) || item.kind == Kind::Found) {
             const bool typing = focus && item.window == focus;
             box(canvas, item.at, 12, item.kind == Kind::Preview ? t.key : t.field,
@@ -1235,8 +1238,10 @@ template <class Draw> void paint(HWND window, HDC given, Draw draw) {
         HDC copy = CreateCompatibleDC(dc);
         HBITMAP bitmap = CreateCompatibleBitmap(dc, r.right, r.bottom);
         HGDIOBJ old = SelectObject(copy, bitmap);
+        const RECT& part = given ? r : ps.rcPaint; // the level changes many times a second, and is a small part of the page
+        IntersectClipRect(copy, part.left, part.top, part.right, part.bottom);
         draw(copy, r);
-        BitBlt(dc, 0, 0, r.right, r.bottom, copy, 0, 0, SRCCOPY);
+        BitBlt(dc, part.left, part.top, part.right - part.left, part.bottom - part.top, copy, part.left, part.top, SRCCOPY);
         SelectObject(copy, old);
         DeleteObject(bitmap);
         DeleteDC(copy);
@@ -1559,11 +1564,16 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             break;
         case Kind::Scene: {
             endPanel();
-            const int h = item.look == L"completion"
+            int h = item.look == L"completion"
                 ? (twoColumn ? s(220) : s(180))
                 : item.look == L"calculator"
                     ? (twoColumn ? s(348) : s(188))
                     : (twoColumn ? s(348) : s(224));
+            if (item.look == L"calendar") { // the first step has nothing to scroll to
+                RECT page;
+                GetClientRect(g->page, &page);
+                h = (std::max)(s(160), (std::min)(h, static_cast<int>(page.bottom) - y - s(20)));
+            }
             item.at = {left, y, right, y + h};
             y += h;
             break;
@@ -1864,7 +1874,7 @@ void place() {
             const int ctrlRight = pageW - side;
             const int ctrlEnd = placeFlow(items, ctrlLeft, ctrlRight, s(8), true);
             const int storyH = storyEnd - s(8), ctrlH = ctrlEnd - s(8);
-            const int visibleH = (std::max)(s(settings_setup::kSetupMinStageHeight), pageH - s(24));
+            const int visibleH = pageH - s(24);
             // Center the story inside the visible viewport so long scrollable stages (like Providers) never push the story off screen.
             const int storyShift = (std::max)(0, (visibleH - storyH) / 2);
             const int ctrlShift = ctrlH < visibleH ? (visibleH - ctrlH) / 2 : 0;
@@ -1928,8 +1938,8 @@ void place() {
     EndDeferWindowPos(pageMoves);
     EndDeferWindowPos(mainMoves);
     scrollTo(g->scroll);
-    InvalidateRect(g->page, nullptr, FALSE);
-    if (g->setupMode) InvalidateRect(g->main, nullptr, FALSE);
+    if (g->setupMode) RedrawWindow(g->main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN); // each control has a part of the light of the window
+    else InvalidateRect(g->page, nullptr, FALSE);
 }
 
 void placeTabs() {
@@ -1959,6 +1969,7 @@ void placeTabs() {
 void bringIntoView(HWND window) {
     const Item* item = itemOf(window);
     if (!item || item->footer) return;
+    if (g->setupMode && !g->userKeyFocus && !g->ours) return; // a step that opens gives the keyboard to its first control, and shows its title
     RECT c;
     GetClientRect(g->page, &c);
     const int margin = s(kPad);
@@ -2758,6 +2769,7 @@ void receive(const std::string& description, const std::wstring& section) {
             updateSetupProgress(true);
             if (!sameStep) {
                 if (HWND first = fallbackFocus()) SetFocus(first);
+                scrollTo(0);
             }
         }
     } else if (pages.size() != g->pages.size()) {
@@ -3100,6 +3112,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             item.width = static_cast<int>(w);
             RECT bar = item.at;
             OffsetRect(&bar, 0, -g->scroll);
+            InflateRect(&bar, 0, s(6)); // a loud voice goes a little out of it
             InvalidateRect(g->page, &bar, FALSE);
         }
         return 0;
