@@ -63,10 +63,16 @@ public enum OnboardingStrings: Sendable {
             if system == .windows {
                 return "O Versailles já pode ler a tela, clicar e digitar. Só o microfone depende de você, e só para usar a voz."
             }
+            if system == .linux {
+                return "O Versailles lê a tela, clica e digita pela extensão do GNOME que vem com ele. O microfone é só para usar a voz."
+            }
             return "Ative as permissões \(names.inSystemSettings). O Versailles nunca aprova nada sozinho e revalida quando você volta ao app."
         case (.permissions, .en):
             if system == .windows {
                 return "Versailles can already read the screen, click and type. Only the microphone depends on you, and only to use your voice."
+            }
+            if system == .linux {
+                return "Versailles reads the screen, clicks and types through the GNOME extension that comes with it. The microphone is only to use your voice."
             }
             return "Enable permissions in \(names.englishSystemSettings). Versailles never approves anything on its own and rechecks when you return to the app."
         case (.voice, .ptBR):
@@ -82,8 +88,11 @@ public enum OnboardingStrings: Sendable {
         case (.shortcutAndDemo, .en):
             return "Set your global shortcut and run a safe test, like \"open Calculator\". Hold the shortcut to speak; a quick tap opens the field to type."
         case (.completed, .ptBR):
+            // PORT: these two go away once the extension of Linux tells when the shortcut goes down and up.
+            if system == .linux { return "Configuração concluída. Use o atalho e fale, ou digite o pedido." }
             return "Configuração concluída. Segure o atalho e fale, ou toque nele para digitar."
         case (.completed, .en):
+            if system == .linux { return "Setup complete. Press your shortcut and speak, or type the request." }
             return "Setup complete. Hold your shortcut and speak, or tap it to type."
         }
     }
@@ -262,8 +271,8 @@ public enum OnboardingStrings: Sendable {
         locale: OnboardingLocale,
         on system: HostSystem = .current
     ) -> String {
-        if system == .windows {
-            return windowsSpeechReason(recommended: recommended, roundedGB: roundedGB, formattedInstalledSize: formattedInstalledSize, locale: locale)
+        if system != .mac {
+            return reasonOnPC(recommended: recommended, roundedGB: roundedGB, formattedInstalledSize: formattedInstalledSize, locale: locale)
         }
         switch recommended {
         case .parakeetLocal:
@@ -311,8 +320,8 @@ public enum OnboardingStrings: Sendable {
         }
     }
 
-    /// A PC has no Apple voice and no Neural Engine: only the memory counts.
-    private static func windowsSpeechReason(
+    /// A PC has no Apple voice and no Neural Engine: only the memory counts, and as much of it on Windows as on Linux.
+    private static func reasonOnPC(
         recommended: SpeechEngineOption, roundedGB: Int, formattedInstalledSize: String?, locale: OnboardingLocale
     ) -> String {
         let portuguese = locale == .ptBR
@@ -347,7 +356,7 @@ public enum OnboardingStrings: Sendable {
         on system: HostSystem = .current
     ) -> String {
         let computer = SystemNames.on(system).computer
-        guard isAppleSiliconWithANE || system == .windows else {
+        guard isAppleSiliconWithANE || system != .mac else {
             return locale == .ptBR
                 ? "Exige Apple Silicon com Neural Engine e pelo menos 8 GB de memória."
                 : "Requires Apple Silicon with Neural Engine and at least 8 GB of memory."

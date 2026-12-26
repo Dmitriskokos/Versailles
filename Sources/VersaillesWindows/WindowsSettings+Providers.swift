@@ -1064,7 +1064,11 @@ extension WindowsSettings {
     }
 
     private var unreadableMessage: String {
+        #if os(Windows)
         let file = store.fileURL.path.replacingOccurrences(of: "/", with: "\\")
+        #else
+        let file = store.fileURL.path
+        #endif
         return text("Não deu para ler os provedores salvos, então nada muda. O arquivo é \(file)",
                     "The saved providers could not be read, so nothing changes. The file is \(file)")
     }

@@ -23,11 +23,12 @@ Task {
     for await level in assembly.microphone.level { host.setAudioLevel(level) }
 }
 
-// The keys and the clicks of the person are listened to only while there is something to stop.
+// The keys and the clicks of the person are listened to only while there is something to stop. The log keeps how a request goes.
 LinuxInputDriver.setWorking(false)
 Task {
     for await event in await assembly.eventBus.subscribe() {
         if case let .stateChanged(state) = event { LinuxInputDriver.setWorking(state != .idle) }
+        assembly.note(event)
     }
 }
 
