@@ -155,6 +155,14 @@ Cada mensagem é um objeto JSON:
 
 `ShellMessage.swift` lê as mensagens e `ShellInbox` aplica as regras de validade e de ordem: uma soltura só chega se o aperto dela chegou. O que acontece antes de o app fazer o primeiro pedido espera por ele, e chega com a hora em que aconteceu. Quem depende das mensagens não precisa do GNOME para testar: `FakeShell`, em `Tests/VersaillesLinuxTests`, é a outra ponta de um canal de verdade, responde o que o teste disser e manda qualquer mensagem da tabela, inclusive as que a extensão ainda não manda.
 
+## O pacote
+
+Quem monta usa `scripts/package-linux.sh`; os passos de uma versão estão em `docs/publicar-versao.md`. Sai um `.deb` só, que põe tudo em `/usr`: o programa em `/usr/lib/versailles`, a extensão em `/usr/share/gnome-shell/extensions`, o ícone e o atalho do menu.
+
+- **Instalar e atualizar:** `sudo apt install ./versailles_<versão>_amd64.deb`, sair da sessão e entrar de novo. O GNOME só lê uma extensão ao entrar, então até lá vale a antiga.
+- **Remover:** `sudo apt remove versailles`. O pacote não mexe na pasta de ninguém: configurações, memória e vozes baixadas ficam, e as chaves ficam no chaveiro do sistema.
+- **Onde foi testado:** Ubuntu 26.04, GNOME 50, Wayland, 64 bits (Intel ou AMD), em máquinas virtuais.
+
 ## Testar sem uma tela
 
 ```sh
