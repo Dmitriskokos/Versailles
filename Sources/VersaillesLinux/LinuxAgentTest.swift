@@ -103,13 +103,10 @@ extension WindowsSessionAssembly {
     // MARK: - What the setup's test by speaking asks (`WindowsSessionAssembly+SpokenTest.swift`)
 
     func isBusyForVoiceTest() async -> Bool {
-        if isConversing || isWaitingForWords { return true }
+        if await requests.isRunning || isConversing || isWaitingForWords { return true }
         guard let session = currentSession() else { return false }
         return !(await session.state.isResting)
     }
-
-    /// Nobody waits for the name while the test has the microphone.
-    func voiceTestListens(_ listens: Bool) async { await names?.changed(to: listens ? .listening : .idle) }
 
     /// Before the microphone: with nothing to understand it, or no microphone, it would only end in "couldn't start listening".
     func whyItCannotHear() async -> VoiceTrouble? {
