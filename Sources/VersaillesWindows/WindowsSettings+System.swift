@@ -112,6 +112,8 @@ extension WindowsSettings {
                         UINT(MB_OK) | UINT(MB_ICONWARNING) | UINT(MB_SETFOREGROUND) | UINT(MB_TOPMOST))
     }
 
+    static let missing: Set<Outside.Missing> = []
+
     static func copyText(_ text: String) -> Bool {
         let units = Array(text.utf16) + [0]
         let byteCount = units.count * MemoryLayout<WCHAR>.stride
