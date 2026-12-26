@@ -378,7 +378,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
         )
         self.tail = tail
-        listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in voiceSession.isAway }), tail: tail,
+        listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in !voiceSession.isPresent() }), tail: tail,
                                      mayOpen: { microphone.isThere })
         speakers = WindowsAudioOutput()
         assistantSpeakers = AssistantSpeakers(speakers, tail: tail)

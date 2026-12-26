@@ -288,6 +288,7 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Audio/VoiceEvidenceTests.swift",
     "VersaillesMacTests/Support/SignalPolling.swift",
     "VersaillesMacTests/Support/TestEnvironment.swift",
+    "VersaillesWindowsTests/UnusedInvocationTests.swift",
 ]
 if hasDesktopLibraries {
     targets += [
