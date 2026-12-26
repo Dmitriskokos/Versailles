@@ -61,12 +61,27 @@ struct OrdersWhileSaidTests {
         #expect(write(name + "abre o Notas", to: &machine).isEmpty)
         #expect(write(name + "abre o Notas e abre", to: &machine) == ["abre o Notas"])
         #expect(ran(machine.handle(.tick)).isEmpty)
+        #expect(ran(machine.handle(.orderOver)).isEmpty)
         #expect(write(name + "abre o Notas e abre o Mail e escreve", to: &machine) == ["abre o Mail"])
         #expect(machine.state == .recognizing)
         let call = end(name + "abre o Notas e abre o Mail e escreve bom dia", in: &machine)
         #expect(call?.request == "abre o Notas e abre o Mail e escreve bom dia")
         #expect(call?.goesOnWith == "abre o Notas, abre o Mail" && call?.hadOrdersWhileSaid == true)
         #expect(call?.origin == (inTheWindow ? .openMicrophone : .wakePhrase))
+    }
+
+    /// Kept for later, it would run after a "não" said meanwhile.
+    @Test("the next one is looked for once the one before is over, in what was said by then", arguments: [
+        ("", ["abre o Mail"]), (" não", []),
+    ])
+    func oneAtATime(meanwhile: String, runs: [String]) {
+        var machine = machine()
+        #expect(write("Versailles, abre o Notas e abre", to: &machine) == ["abre o Notas"])
+        #expect(write("Versailles, abre o Notas e abre o Mail e escreve", to: &machine).isEmpty)
+        #expect(write("Versailles, abre o Notas e abre o Mail e escreve" + meanwhile, to: &machine).isEmpty)
+        #expect(ran(machine.handle(.orderOver)) == runs)
+        #expect(ran(machine.handle(.orderOver)).isEmpty)
+        #expect(end("Versailles, abre o Notas e abre o Mail e escreve oi", in: &machine)?.goesOnWith == (["abre o Notas"] + runs).joined(separator: ", "))
     }
 
     @Test func wordsThatStillChangeRunNothing() {

@@ -159,6 +159,12 @@ struct RestOfTheSentenceTests {
         #expect(stillSaid == [true, true, false])
     }
 
+    /// The session closes the app: it has to know which.
+    @Test func anOpeningTakenBackIsToldFromItOn() async {
+        let (calls, _, _) = await said("rola pra baixo e abre o Notas, não, o Mail", orders: ["rola pra baixo", "abre o Notas"], runs: [true, true])
+        #expect(calls == ["rola pra baixo", "abre o Notas", "abre o Notas, não, o Mail"])
+    }
+
     @Test func aSentenceWithNothingLeftOpensNothingMore() async {
         let (calls, _, isFree) = await said("abre o Notas e abre o Mail", orders: ["abre o Notas", "abre o Mail"], runs: [true, true])
         #expect(calls == ["abre o Notas", "abre o Mail"] && isFree)
