@@ -2,14 +2,15 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
+import VersaillesTestSupport
 @testable import VersaillesLinux
 
 @Suite("The arrow that shows where it acts", .timeLimit(.minutes(1)))
 struct LinuxPointerGuideTests {
-    private func guided(time: String, _ work: (WindowsPointerGuide) async -> Void) async -> [String] {
+    private func guided(time: String, clock: RecordingClock = RecordingClock(), _ work: (WindowsPointerGuide) async -> Void) async -> [String] {
         let extensionOfGnome = FakeShell { $0 == "Arrow" ? time : "null" }
         let host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: extensionOfGnome.way))
-        await work(WindowsPointerGuide(host: host))
+        await work(WindowsPointerGuide(host: host, clock: clock))
         // The last thing asked, and so all before it.
         host.overlayHighlight(x: 1, y: 2, width: 3, height: 4, style: 2)
         await extensionOfGnome.wasAsked("Highlight")
@@ -22,28 +23,47 @@ struct LinuxPointerGuideTests {
 
     @Test("It is there, and drawn there, before the click; and nothing waits for the ring")
     func click() async throws {
-        let clock = ContinuousClock()
-        var way = Duration.zero
-        let asked = await guided(time: "40") { guide in
-            way = await clock.measure { await guide.travel(to: Point(x: 10, y: 20)) }
+        let clock = RecordingClock()
+        let asked = await guided(time: "40", clock: clock) { guide in
+            await guide.travel(to: Point(x: 10, y: 20))
             await guide.click()
             await guide.finish()
+            await guide.waitForClickPulse()
         }
-        #expect(way >= .milliseconds(56))
+        #expect(clock.sleeps == [.milliseconds(56)])
         #expect(asked == [#"{"does":"travel","x":10,"y":20}"#, #"{"does":"click"}"#, #"{"does":"leave"}"#, #"{"height":4,"style":2,"width":3,"x":1,"y":2}"#])
     }
 
-    @Test("The click pulse can finish in the background")
-    func pulse() async throws {
-        let extensionOfGnome = FakeShell { $0 == "Arrow" ? "40" : "null" }
-        let host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: extensionOfGnome.way))
-        let guide = WindowsPointerGuide(host: host)
-        await guide.travel(to: Point(x: 10, y: 20))
-        await guide.click()
-        let elapsed = await ContinuousClock().measure { await guide.waitForClickPulse() }
-        #expect(elapsed >= .milliseconds(180))
-        await guide.finish()
-        host.stop()
+    @Test("Only the part of the last ring still to be drawn is waited for")
+    func pulse() async {
+        let clock = RecordingClock()
+        _ = await guided(time: "0", clock: clock) { guide in
+            await guide.travel(to: Point(x: 10, y: 20))
+            await guide.click()
+            #expect(clock.sleeps.isEmpty)
+            try? await clock.sleep(for: .milliseconds(65))
+            await guide.waitForClickPulse()
+            await guide.waitForClickPulse()
+            #expect(clock.sleeps == [.milliseconds(65), .milliseconds(135)])
+            await guide.click()
+            await guide.waitForClickPulse()
+            #expect(clock.totalSlept == .milliseconds(400))
+        }
+    }
+
+    @Test("A new destination or typing takes the place of the previous ring")
+    func interruptedPulse() async {
+        let clock = RecordingClock()
+        _ = await guided(time: "0", clock: clock) { guide in
+            await guide.travel(to: Point(x: 1, y: 2))
+            await guide.click()
+            await guide.travel(to: Point(x: 3, y: 4))
+            await guide.waitForClickPulse()
+            await guide.click()
+            await guide.beginTyping(near: nil)
+            await guide.waitForClickPulse()
+            #expect(clock.sleeps.isEmpty)
+        }
     }
 
     @Test("It is seen beside what is written, and no longer once the work was stopped")
