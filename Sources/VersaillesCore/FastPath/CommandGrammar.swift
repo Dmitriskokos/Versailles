@@ -138,7 +138,7 @@ public struct CommandGrammar: Sendable {
         }
 
         // --- open / go to
-        if let result = openAction(words: words, joined: joined, originalRemainder: originalRemainder) { return result }
+        if let result = openAction(words: words, joined: joined, originalRemainder: originalRemainder, snapshot: snapshot) { return result }
 
         // --- close everything / close all windows (`planner`: multi-step, §5)
         if joined == "fecha tudo" || joined == "close everything" || joined == "close all" {
@@ -175,10 +175,8 @@ public struct CommandGrammar: Sendable {
 
     private func isComposite(_ words: [String]) -> Bool {
         guard words.count >= 5 else { return false }
-        // "abre as configurações de data e hora": one page of the Settings of Windows, not two requests.
-        if system == .windows, (1...2).contains(where: {
-            FastPathConfig.windowsSettingsPage(named: words[$0...].joined(separator: " ")) != nil
-        }) { return false }
+        // "abre as configurações de data e hora": one page of the Settings, not two requests.
+        if (1...2).contains(where: { settingsPage(Array(words[$0...])) != nil }) { return false }
         // "abre o Safari e digita ..." / "open Safari and type ..."
         for index in words.indices where words[index] == "e" || words[index] == "and" {
             let before = words[..<index]
@@ -597,7 +595,7 @@ public struct CommandGrammar: Sendable {
         return rest
     }
 
-    private func openAction(words: [String], joined: String, originalRemainder: String?) -> CommandMatch? {
+    private func openAction(words: [String], joined: String, originalRemainder: String?, snapshot: AccessibilitySnapshot?) -> CommandMatch? {
         let openVerbs: Set<String> = ["abre", "abra", "abrir", "open"]
         let goVerbs: Set<String> = ["vai", "go"]
 
@@ -641,6 +639,9 @@ public struct CommandGrammar: Sendable {
             let written = originalObject.flatMap { FastPathConfig.windowsSettingsPage(named: $0) == nil ? nil : $0 }
             return .local([.openApplication(name: written ?? object)])
         }
+
+        // "abre as configurações de som", "open Safari settings": that page of the Mac's, or the window of that application.
+        if system == .mac, isOpen, let opened = macSettings(rest, on: snapshot) { return opened }
 
         // "abre o site da X", "a página do X", "the X website": a site by its name, never an app of that name.
         if let site = siteNamed(rest: rest, object: object) { return site }
