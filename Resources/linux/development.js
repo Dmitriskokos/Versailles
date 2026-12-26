@@ -77,6 +77,8 @@ export class Development {
             extension.call(nobody, 'Attach', {portuguese: true, icon: false});
             const ui = extension._ui;
             Main.layoutManager.uiGroup.insert_child_below(behind, ui._layer);
+            // The glass, too, must see only the wall, never a window on the developer's desktop.
+            for (const piece of [ui._pill, ui._microphone]) piece._glass.wall = behind;
             for (const step of JSON.parse(scene)) {
                 if (typeof step === 'number') await later(step);
                 else if (DRAWS.has(step[0])) extension.call(nobody, ...step);

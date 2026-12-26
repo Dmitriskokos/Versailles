@@ -299,6 +299,8 @@ struct MicrophoneTailTests {
 private final class CountedMicrophone: AudioInput, @unchecked Sendable {
     let log = Box<[String]>([])
     let fails = Box(false)
+    /// While it closes.
+    let closes = Box<(@Sendable () async -> Void)?>(nil)
     private let output = Box<AsyncThrowingStream<AudioChunk, Error>.Continuation?>(nil)
 
     var level: AsyncStream<Float> { AsyncStream { $0.finish() } }
@@ -313,6 +315,7 @@ private final class CountedMicrophone: AudioInput, @unchecked Sendable {
         let open = output.value
         output.value = nil
         guard let open else { return }
+        await closes.value?()
         open.finish()
         log.update { $0.append("close") }
     }
@@ -445,6 +448,29 @@ struct SharedMicrophoneTests {
         await shared.closeIfUnused()
         await shared.closeOrphan()
         #expect(device.opens == ["open", "close"], "an orphan closes, whoever listens; one in use is not unused")
+    }
+
+    /// The shortcut pressed again at once: the bar and the keys both open it, with the one before still closing.
+    @Test func openedByTwoWhileTheOneBeforeClosesItOpensOnce() async throws {
+        let shared = shared(), (closed, close) = AsyncStream<Void>.makeStream(), isClosing = Box(false)
+        device.closes.value = {
+            isClosing.value = true
+            for await _ in closed { return }
+        }
+        await shared.openAhead(configuration)
+        let closing = Task { await shared.closeIfUnused() }
+        #expect(await eventually { isClosing.value })
+        let request = Task { Ear(try await shared.requests.start(configuration)) }
+        try await Task.sleep(for: .milliseconds(20))
+        let ahead = Task { await shared.openAhead(configuration) }
+        try await Task.sleep(for: .milliseconds(20))
+        close.finish()
+        await closing.value
+        await ahead.value
+        let ear = try await request.value
+        device.hear(0, 80)
+        #expect(await eventually { ear.heard == all(0, 80) })
+        #expect(device.opens == ["open", "close", "open"])
     }
 
     /// Nearly 3 s while the pill and the recognizer get ready, from a microphone that brings 10 ms at a time.
