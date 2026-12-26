@@ -83,6 +83,7 @@ struct Item {
     bool story = false, footer = false, leftSide = false;
     std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, or bare
     bool lead = false;  // a switch before the words of its row
+    bool inRow = false; // the state of a provider, as heavy as its name
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
 
@@ -485,10 +486,11 @@ bool isBack(const Item& item) { return g->setupMode && item.footer && item.id ==
 bool onPage(const wchar_t* id) { return g->shown < g->pages.size() && g->pages[g->shown].id == id; }
 // The two pages of small cards, close to each other.
 bool isDense() { return onPage(L"actions") || onPage(L"confirmations"); }
+bool isProviders() { return onPage(L"providers") || (g->setupMode && g->setup().step == 4); }
 bool isPermissions() { return onPage(L"permissions") || (g->setupMode && g->setup().step == 2); }
 // A state with a mark before it. In Permissions the mark is at the start of the row.
 bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"accent" && !isPermissions(); }
-Face faceOf(const Item& status) { return status.look == L"key" ? Strong : status.look == L"accent" ? Badge : Body; }
+Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : Body; }
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -1034,8 +1036,9 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         return;
     }
     case Kind::Title: write(dc, item.text, r, item.wide ? Notice : Strong, t.text, kWrapped); return;
-    case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small, item.wide || isOpen(item) ? t.soft : t.text2, kWrapped); return;
-    case Kind::Note: write(dc, item.text, r, Small, t.text2, kWrapped); return;
+    case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small,
+                             item.wide && isOpen(item) ? t.text : item.wide || isOpen(item) || !(&item)[-1].mark.empty() ? t.soft : t.text2, kWrapped); return;
+    case Kind::Note: write(dc, item.text, r, Small, isProviders() || g->setupMode ? t.soft : t.text2, kWrapped); return;
     case Kind::Tab: drawChoice(item.window, dc, r, item.on); return;
     case Kind::Handle: { // each half draws its part of the six dots
         const HWND other = item.look == L"up" ? (&item)[1].window : (&item)[-1].window;
@@ -1064,10 +1067,10 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             }
         }
         const std::wstring done = std::to_wstring(item.width), of = L"/ " + item.value;
-        const SIZE big = measure(done, Count), small = measure(of, Strong);
-        const int x = (r.right - big.cx - s(4) - small.cx) / 2, y = (r.bottom - big.cy) / 2, line = y + MulDiv(big.cy - small.cy, 81, 100); // the same baseline
+        const SIZE big = measure(done, Count), total = measure(of, Strong);
+        const int x = (r.right - big.cx - s(4) - total.cx) / 2, y = (r.bottom - big.cy) / 2, line = y + MulDiv(big.cy - total.cy, 81, 100); // the same baseline
         write(dc, done, {x, y, x + big.cx + 1, y + big.cy}, Count, t.text);
-        write(dc, of, {x + big.cx + s(4), line, r.right, line + small.cy}, Strong, t.soft);
+        write(dc, of, {x + big.cx + s(4), line, r.right, line + total.cy}, Strong, t.soft);
         return;
     }
     case Kind::Status: {
@@ -1084,12 +1087,12 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
         const bool marked = hasMark(item);
-        const Color& color = item.look == L"bad" ? t.bad : !marked ? (isOpen(item) ? t.soft : t.text2) : t.ok;
+        const Color& color = item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
         if (marked) {
             write(dc, item.look == L"ok" ? L"\uE930" : L"\uE7BA", {r.left, r.top, r.left + s(14), r.top + s(19)}, Icon, color);
             words.left += s(22);
         }
-        write(dc, item.text, words, Body, color, kWrapped);
+        write(dc, item.text, words, faceOf(item), color, kWrapped);
         return;
     }
     case Kind::Switch: {
@@ -1436,14 +1439,14 @@ void letGo(bool there) {
 
 void drawDrag(HDC dc, int left, int top) {
     const Drag& drag = g->drag;
-    const auto picture = [&](size_t i, double shift, int less) {
+    const auto picture = [&](size_t i, double shift, int edge) { // without the first and the last `edge` lines: there the card has its border
         const RECT& row = drag.rows[i];
         HDC from = CreateCompatibleDC(dc);
         HGDIOBJ old = SelectObject(from, drag.looks[i]);
         BITMAP look;
         GetObjectW(drag.looks[i], sizeof(look), &look);
-        BitBlt(dc, (row.left + row.right - look.bmWidth) / 2 - left, (row.top + row.bottom - look.bmHeight) / 2 - top + static_cast<int>(std::lround(shift)),
-               look.bmWidth, look.bmHeight - less, from, 0, 0, SRCCOPY);
+        BitBlt(dc, (row.left + row.right - look.bmWidth) / 2 - left, (row.top + row.bottom - look.bmHeight) / 2 - top + static_cast<int>(std::lround(shift)) + edge,
+               look.bmWidth, look.bmHeight - 2 * edge, from, 0, edge, SRCCOPY);
         SelectObject(from, old);
         DeleteDC(from);
     };
@@ -1584,7 +1587,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             const bool underGroupButton = i > 1 && items[i - 1].kind == Kind::Button && items[i - 2].kind == Kind::Group;
             y += underGroupOnly ? -s(4) : underGroupButton ? -s(4) : s(hasAny ? 8 : 12);
             words(item, Small, left, wide);
-            if (isHere(i + 1) && (items[i + 1].kind == Kind::Title || items[i + 1].kind == Kind::Option || items[i + 1].kind == Kind::Keys)) y += s(10);
+            if (isHere(i + 1) && (items[i + 1].kind == Kind::Title || items[i + 1].kind == Kind::Option || items[i + 1].kind == Kind::Keys)) y += s(aside ? 15 : 10);
             break;
         }
         case Kind::Tab: { // the page has a part for each, and at the other end what is of all of them
@@ -1612,7 +1615,8 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             endPanel();
             y += s(hasAny ? 10 : 0);
             item.at = {left, y, left + s(122), y + s(122)};
-            y += s(122);
+            y += s(122 + 7);
+            follows = true;
             break;
         case Kind::Scene: {
             endPanel();
@@ -1685,6 +1689,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 if (items[end].kind == Kind::Handle && !grip) grip = &items[end];
             }
             beginRow(item.surface, item.mark);
+            for (size_t k = first; k < end; ++k) items[k].inRow = items[k].kind == Kind::Status && item.surface == L"line" && isProviders();
             detail.wide = bare && before && item.text.empty(); // the words of the switch
             if (bare && item.text.empty() && !progress && !before && !grip) { // everything from the left, one after the other
                 int x = left, high = 0;
@@ -1752,6 +1757,14 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 edge -= width + s(k > first && isIcon(control) && isIcon(items[k - 1]) ? 2 * kRing : 12); // of the same family
                 tallest = (std::max)(tallest, height);
             }
+            // A state and the buttons that leave the words no room go below them.
+            const int asked = (std::max)(measure(item.text, Strong).cx, measure(detail.text, Small).cx);
+            const auto isBeside = [&](const Item& control) { return control.kind != Kind::Tab && control.kind != Kind::Handle && &control != before; };
+            const bool lower = !item.text.empty() && edge - x < (std::min)(s(170), asked) && std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1;
+            if (lower) {
+                edge = right - inner;
+                tallest = before ? s(kSwitchHigh) : grip ? s(44) : 0;
+            }
             const int room = (std::max)(1, edge - x); // the words keep the same margin on the right as on the left
             const SIZE title = measure(item.text, notice ? Notice : Strong, room), below = measure(detail.text, detail.wide ? Body : Small, room);
             Item* field = isHere(end) && items[end].wide && items[end].kind == Kind::Recorder ? &items[end] : nullptr;
@@ -1767,6 +1780,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             if (progress) progress->at = {x, detail.at.bottom + s(wave ? 4 : 7), x + room, detail.at.bottom + s(wave ? 66 : 11)};
             for (size_t k = first; k < end; ++k) {
                 Item& control = items[k];
+                if (lower && isBeside(control)) continue;
                 if (control.kind == Kind::Tab) { if (!under) OffsetRect(&control.at, 0, y + (height - s(kTabsHeight)) / 2); continue; }
                 if (control.kind == Kind::Handle) {
                     const int middle = y + height / 2, half = s(22);
@@ -1780,6 +1794,26 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             }
             for (Panel& each : capsules) OffsetRect(&each, 0, y + (height - s(kTabsHeight)) / 2);
             y += height;
+            if (lower) {
+                const bool hasButton = std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return isButton(control); });
+                int at = x, high = 0, all = -s(12);
+                for (size_t k = first; k < end; ++k) if (isBeside(items[k])) all += widthOf(items[k], wide - s(2 * kPad)) + s(12);
+                y -= s(bare ? 0 : 4);
+                for (size_t k = first; k < end; ++k) {
+                    Item& control = items[k];
+                    if (!isBeside(control)) continue;
+                    const int width = (std::min)(widthOf(control, wide - s(2 * kPad)), right - inner - x);
+                    if (at > x && at + width > right - inner) { y += high + s(6); at = x; high = 0; }
+                    const int tall = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind != Kind::Status ? s(32)
+                        : (std::max)(s(19), static_cast<int>(measure(control.text, faceOf(control), width - (control.look == L"key" ? s(24) : hasMark(control) ? s(22) : 0)).cy));
+                    const bool alone = control.look == L"accent" && all > right - inner - x; // the recommendation: the state stays by its buttons
+                    high = (std::max)({high, tall, s(hasButton && !alone ? 32 : 0)});
+                    control.at = {at, y + (high - tall) / 2, at + width, y + (high - tall) / 2 + tall};
+                    if (control.kind == Kind::Switch || isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
+                    at += alone ? right : width + s(12);
+                }
+                y += high + s(bare ? 0 : kPad);
+            }
             if (under) {
                 size_t begins = static_cast<size_t>(under - items.data()), last = begins;
                 while (last + 1 < end && sameTabs(items[last + 1], *under)) ++last;
@@ -1920,7 +1954,7 @@ void place() {
         if (wide) {
             const int storyW = s(g->setup().storyWidth);
             int storyEnd = layoutStory(side, storyW, s(8));
-            if (hasAside) storyEnd = placeFlow(items, side, side + storyW, storyEnd + s(7), true, true);
+            if (hasAside) storyEnd = placeFlow(items, side, side + storyW, storyEnd + s(17), true, true);
             const size_t asidePanels = g->panels.size();
             const int ctrlLeft = side + storyW + s(settings_setup::kSetupColumnGap);
             const int ctrlRight = pageW - side;
@@ -1941,7 +1975,7 @@ void place() {
             g->height = (std::max)(storyEnd + storyShift, ctrlEnd + ctrlShift) + s(16);
         } else {
             int storyEnd = layoutStory(side, pageW - 2 * side, s(8));
-            if (hasAside) storyEnd = placeFlow(items, side, pageW - side, storyEnd + s(7), false, true);
+            if (hasAside) storyEnd = placeFlow(items, side, pageW - side, storyEnd + s(17), false, true);
             const int ctrlEnd = placeFlow(items, side, pageW - side, storyEnd + s(18), false);
             g->height = ctrlEnd + s(20);
         }

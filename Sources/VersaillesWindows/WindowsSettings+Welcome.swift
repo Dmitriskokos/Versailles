@@ -689,7 +689,7 @@ extension WindowsSettings {
         var lines: [SettingsLine] = [
             .window(title: text("Bem-vindo ao Versailles", "Welcome to Versailles"), at: next),
             .setup(step: stepNum, of: 7, label: progressLabel, storyWidth: storyWidth,
-                   title: story.title, body: story.body, detail: story.detail),
+                   title: story.title.replacingOccurrences(of: " e ", with: " e\u{00A0}"), body: story.body, detail: story.detail),
         ]
         lines += welcomeStepContent(for: step, locale: locale)
         lines += welcomeFooter(for: step, locale: locale)

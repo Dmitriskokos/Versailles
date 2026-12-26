@@ -457,8 +457,9 @@ extension WindowsPillTests {
         }
         let window = try #require(ownWindow("VersaillesInvocationBar"))
         func place(_ name: String) throws -> RECT {
+            let button: HWND? = bar.controls("BUTTON").first { bar.text($0) == name }
             var r = RECT()
-            GetWindowRect(try #require(bar.controls("BUTTON").first { bar.text($0) == name }), &r)
+            GetWindowRect(try #require(button), &r)
             return r
         }
         bar.host.showInvocation(focusVoice: false)
@@ -479,7 +480,7 @@ extension WindowsPillTests {
         #expect(voice.right - voice.left == LONG(39 * scale / 96) && voice.right == circle.right)
         #expect(try place(shut).left == close.left)
 
-        SendMessageW(window, UINT(WM_COMMAND), WPARAM(GetDlgCtrlID(try #require(bar.controls("BUTTON").first { bar.text($0) == stop }))), 0)
+        SendMessageW(window, UINT(WM_COMMAND), WPARAM(GetDlgCtrlID(bar.controls("BUTTON").first { bar.text($0) == stop })), 0)
         let again = try await named(idle)
         #expect(again.left == circle.left && again.right == circle.right, "the circle comes back")
     }

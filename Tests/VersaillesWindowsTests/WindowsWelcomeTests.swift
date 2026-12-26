@@ -779,6 +779,18 @@ extension WindowsPillTests {
         }
     }
 
+    /// The model in use has a recommendation, a state and two buttons: beside them, the column of the guide left its words no room.
+    @Test(arguments: [96, 144, 240]) func theWordsOfAModelKeepTheirRoomBesideItsControls(_ scale: Int) async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR")
+        let settings = HiddenSettings(try #require(snapshots.first { $0.name == "3-voice" }).lines)
+        defer { settings.host.stop() }
+        settings.size(864, 554, scale: scale)
+        let words = settings.controls("STATIC").filter { !settings.text($0).isEmpty }.map { (text: settings.text($0), at: settings.place(of: $0)) }
+        let name = try #require(words.first { $0.text == "Parakeet v3" })
+        #expect(Int(name.at.right - name.at.left) >= 170 * scale / 96)
+        for one in words { #expect(Int(one.at.bottom - one.at.top) < 150 * scale / 96, "\(one.text)") }
+    }
+
     @Test func stepSevenReportsPointerAndKeyboardHoldOnRealWindow() async throws {
         let snapshots = try await welcomeSnapshots("pt-BR")
         let step7 = try #require(snapshots.first { $0.name == "7-completed" }?.lines)
