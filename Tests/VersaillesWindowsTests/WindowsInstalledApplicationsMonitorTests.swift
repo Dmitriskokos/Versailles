@@ -72,4 +72,38 @@ struct WindowsInstalledApplicationsMonitorTests {
         #expect(reading.reads == 2)
         #expect(catalog.snapshot() == [notepad])
     }
+
+    /// Whoever calls waits for the first reading, which cannot stand behind everything else the computer does.
+    @Test(.timeLimit(.minutes(1))) func theFirstReadingIsNotOfALowPriority() async {
+        let priority = OSAllocatedUnfairLock<TaskPriority?>(initialState: nil)
+        let monitor = WindowsInstalledApplicationsMonitor(catalog: InstalledAppsCatalog(), read: {
+            priority.withLock { $0 = Task.currentPriority }
+            return []
+        })
+        monitor.refresh()
+        await monitor.firstReading?.value
+        #expect(priority.withLock { $0 } == .userInitiated)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSessionDoesNotWaitForALaterReading() async {
+        let clock = Clock(), reads = OSAllocatedUnfairLock(initialState: 0), later = DispatchSemaphore(value: 0)
+        let isOver = OSAllocatedUnfairLock(initialState: false)
+        let monitor = WindowsInstalledApplicationsMonitor(catalog: InstalledAppsCatalog(), read: {
+            if reads.withLock({ $0 += 1; return $0 }) == 2 {
+                // Held on purpose, and never for ever.
+                _ = later.wait(timeout: .now() + 10)
+                isOver.withLock { $0 = true }
+            }
+            return []
+        }, now: { clock.now })
+        monitor.refresh()
+        await monitor.firstReading?.value
+        while monitor.currentReading != nil { try? await Task.sleep(for: .milliseconds(2)) }
+        clock.advance(.seconds(5))
+        monitor.refresh()
+        #expect(monitor.currentReading != nil)
+        await monitor.firstReading?.value
+        #expect(!isOver.withLock { $0 }, "it waited for a reading nobody needs")
+        later.signal()
+    }
 }
