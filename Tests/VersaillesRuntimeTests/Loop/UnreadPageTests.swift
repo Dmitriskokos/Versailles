@@ -145,11 +145,11 @@ struct UnreadPageTests {
 
     /// A model that opened the page is asked again on what the page shows, or not at all.
     @Test func noModelIsAskedOnAPageThatWasNotRead() async throws {
-        let answers: [[PlannedStep]] = [[.action(LoopTestFixtures.step(.press(try KeyCombo(key: "f5"))))], [.control(.done)]]
+        let answers: [[PlannedStep]] = [[.action(LoopTestFixtures.step(.press(try KeyCombo(key: "r", modifiers: [.command]))))], [.control(.done)]]
         let did = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(generation: 2), answers: answers, unreadOnceItActed: true)
-        #expect(did.shown.count >= 2 && did.shown.allSatisfy { $0 == false }, "\(did)")
+        #expect(did.pressed.count == 1 && did.shown.count >= 2 && did.shown.allSatisfy { $0 == false }, "\(did)")
         let never = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(), after: nil, answers: answers, unreadOnceItActed: true)
-        #expect(never.shown == [false] && never.told.contains(SpokenMessages.pageNotRead(acted: true)), "\(never)")
+        #expect(never.pressed.count == 1 && never.shown == [false] && never.told.contains(SpokenMessages.pageNotRead(acted: true)), "\(never)")
     }
 
     // MARK: - A page that never shows anything
