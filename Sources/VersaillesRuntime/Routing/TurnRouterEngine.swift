@@ -618,8 +618,15 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// On Windows no menu does it: the step is done to the window itself.
     private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
                                 started: ContinuousClock.Instant) async -> RouteDecision? {
-        guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         var metrics = metrics, missing: WindowHalf?
+        // The item is not there for a window that already fills the screen, and what the model sees tells.
+        if let menuCommand, let app = snapshot?.app, !plannerPromptBuilder.configuration.isWindows, fastPath.fillsTheScreen(transcript, front: app),
+           await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
+            metrics.pressedMenuItem = true
+            metrics.totalDuration = started.duration(to: ContinuousClock.now)
+            return .steps([], metrics: metrics, route: .local)
+        }
+        guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, keys.windowsCommand == nil, let half = WindowHalf(keys) {
             metrics.pressedMenuItem = await half.place(app, by: menuCommand)
             if metrics.pressedMenuItem { steps.removeFirst() } else { missing = half }

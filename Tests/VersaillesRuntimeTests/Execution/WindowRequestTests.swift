@@ -60,7 +60,6 @@ struct WindowRequestTests {
     @Test("An application or a window out of the way", arguments: [
         ("Esconde o Lumora.", [hide]), ("oculta essa janela", [hide]), ("esconde o cartas", ["open \"Cartas\"", hide]),
         ("Hide Lumora", [hide]), ("please hide this window", [hide]), ("hide Letters now", ["open \"Cartas\"", hide]),
-        ("esconde o Lumora pra mim", [hide]), ("hide Letters for me", ["open \"Cartas\"", hide]),
     ])
     func hides(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
 
@@ -75,6 +74,9 @@ struct WindowRequestTests {
         "põe o Lumora de um lado", "põe o Lumora do outro lado", "o Lumora de um lado e o texto do outro", "put Lumora on the other side",
         "put Lumora and Letters on the other side", "põe o Lumora e o Cartas do outro lado", "Lumora à esquerda, texto à direita", "esconde isso pra mim", "pra mim", "for me",
         "por que a tela se divide entre o Lumora e o Cartas?", "como divide a tela entre o Lumora e o Cartas?",
+        "Lumora à esquerda, Cartas à direita?", "Lumora on the left, Letters on the right?", "“Lumora on the left, Letters on the right”", "Lumora and Letters side by side for me?",
+        // The grammar has these, and looks for a panel of that name first.
+        "esconde o Lumora pra mim", "hide Letters for me",
     ])
     func nearMisses(_ request: String) { #expect(lines(request) == nil) }
 
@@ -131,6 +133,30 @@ struct WindowRequestTests {
         #expect(await menu.asked.isEmpty)
     }
 
+    @Test("The window in front fills the screen by the item that only goes in", arguments: ["põe a janela em tela cheia", "maximiza a janela", "make this window full screen"])
+    func fillsTheScreenByItsMenu(_ request: String) async throws {
+        let menu = Menu(.pressed)
+        let routed = try await route(request, menu: menu)
+        guard case let .steps(steps, metrics, _) = routed.decision else { Issue.record("not local"); return }
+        #expect(steps.isEmpty && metrics.pressedMenuItem && routed.modelCalls == 0)
+        let asked = await menu.asked
+        #expect(asked.count == 1 && asked[0].app == Self.front && asked[0].titles == ScreenIntentResolver.fullScreenMenuTitles(enter: true))
+    }
+
+    /// The key would take it out.
+    @Test("A window that already fills the screen has no such item, and no key is sent", arguments: ["põe a janela em tela cheia", "make this window full screen"])
+    func alreadyFillsTheScreen(_ request: String) async throws {
+        let routed = try await route(request, menu: Menu(.notPressed))
+        if case let .steps(steps, _, .local) = routed.decision { Issue.record("done with \(steps)") }
+    }
+
+    @Test("Neither a question nor Windows asks for that item", arguments: [("põe a janela em tela cheia?", HostSystem.mac), ("põe a janela em tela cheia", .windows)])
+    func noItemForTheFullScreen(_ request: String, _ system: HostSystem) async throws {
+        let menu = Menu(.pressed)
+        _ = try await route(request, menu: menu, on: system)
+        #expect(await menu.asked.isEmpty)
+    }
+
     @Test("Where macOS has no such command the person is told so, and nothing else is tried")
     func tellsItCannot() async throws {
         let routed = try await route("põe o Lumora na esquerda e o Cartas na direita", menu: Menu(.notPressed))
@@ -163,7 +189,10 @@ struct WindowRequestTests {
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         init(_ outcome: MenuCommandOutcome) { self.outcome = outcome }
 
-        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome { .notPressed }
+        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+            asked.append((titles, [], app))
+            return outcome
+        }
         func pressMenuItem(titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
             asked.append((titles, submenus, app))
             return outcome

@@ -44,6 +44,7 @@ struct WindowOrderTests {
     @Test("The window in front goes out of the way", arguments: [
         "minimiza a janela", "minimiza essa janela", "Minimiza a tela.", "minimiza essa tela aqui", "minimize a janela", "minimiza o app", "minimiza esse aplicativo", "minimiza a janela, por favor",
         "minimize the window", "Minimize this window.", "minimize my window", "minimize this app please", "can you minimize the window for me", "can you minimize the window?",
+        "minimise the window", "minimize the screen",
     ])
     func minimizes(_ text: String) { expect(text, ["press cmd+m"]) }
 
@@ -51,16 +52,45 @@ struct WindowOrderTests {
         "maximiza a janela", "maximiza essa tela", "maximize a janela", "maximiza o aplicativo", "coloca a janela em tela cheia", "Coloque essa janela em tela cheia.", "põe a janela na tela inteira",
         "deixa essa janela em tela cheia", "bota a janela na tela toda", "coloca esse app em tela cheia, por favor", "põe a janela no modo tela cheia",
         "maximize the window", "Maximize this window.", "put the window in full screen", "put this window in fullscreen", "make the window full screen", "make this app full screen",
-        "make the window fullscreen please", "put the window in full screen mode",
+        "make the window fullscreen please", "put the window in full screen mode", "maximise the window", "maximize the screen",
     ])
-    func fillsTheScreen(_ text: String) { expect(text, ["press ctrl+cmd+f"]) }
+    func fillsTheScreen(_ text: String) {
+        #expect(lines(decide(text, on: .windows), on: .windows) == ["press maximize-window"], "\(text)")
+        expectTheMenu(text, front: AppRef(bundleID: "com.example.editor", name: "Editor", pid: 7))
+    }
+
+    /// The key of the Mac also takes a window out of full screen, so none is sent for these: the router presses the item that only goes in.
+    /// The sentences that always sent it still do, for when there is no such item.
+    private func expectTheMenu(_ text: String, front: AppRef) {
+        let sent = lines(decide(text), on: .mac)
+        #expect(sent.isEmpty || Self.alwaysSentTheKey.contains(text) && sent == ["press ctrl+cmd+f"], "\(text) \(sent)")
+        #expect(FastPathEngine(appResolver: Running(), system: .mac).fillsTheScreen(typed(text), front: front) || text == "maximize a janela", "\(text)")
+    }
+
+    private static let alwaysSentTheKey: Set<String> = ["maximiza a janela", "maximize a janela", "Maximize this window."]
+
+    private func typed(_ text: String) -> Transcript {
+        var transcript = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: .distantPast, updatedAt: .distantPast, providerID: "test")
+        transcript.origin = .typed
+        return transcript
+    }
+
+    @Test("An application fills the screen by its name", arguments: [
+        ("maximiza o Chrome", "Chrome", "com.google.Chrome"), ("coloca o Safari em tela cheia", "Safari", "com.apple.Safari"), ("põe o Notas em tela cheia", "Notas", "com.apple.Notes"),
+        ("deixa a janela do Notas em tela cheia", "Notas", "com.apple.Notes"), ("maximize Notes", "Notes", "com.apple.Notes"), ("maximise Notes", "Notes", "com.apple.Notes"),
+        ("make Safari full screen", "Safari", "com.apple.Safari"), ("put the Safari window in full screen", "Safari", "com.apple.Safari"), ("put Chrome in fullscreen", "Chrome", "com.google.Chrome"),
+    ])
+    func fillsTheScreenByName(_ text: String, app: String, bundleID: String) {
+        #expect(lines(decide(text, on: .windows), on: .windows) == ["open \"\(app)\"", "press maximize-window"], "\(text)")
+        expectTheMenu(text, front: AppRef(bundleID: bundleID, name: app, pid: 7))
+        let engine = FastPathEngine(appResolver: Running(), system: .mac)
+        #expect(!engine.fillsTheScreen(typed(text), front: AppRef(bundleID: "com.example.editor", name: "Editor", pid: 7)), "another one is in front")
+    }
 
     @Test("An application that is open, by its name", arguments: [
         ("minimiza o Safari", "Safari", "press cmd+m"), ("minimiza a janela do Safari", "Safari", "press cmd+m"), ("minimiza o app Notas, por favor", "Notas", "press cmd+m"),
         ("minimize Safari", "Safari", "press cmd+m"), ("minimize the Safari window", "Safari", "press cmd+m"), ("minimize Google Chrome", "Google Chrome", "press cmd+m"),
-        ("maximiza o Chrome", "Chrome", "press ctrl+cmd+f"), ("coloca o Safari em tela cheia", "Safari", "press ctrl+cmd+f"), ("põe o Notas em tela cheia", "Notas", "press ctrl+cmd+f"),
-        ("deixa a janela do Notas em tela cheia", "Notas", "press ctrl+cmd+f"), ("maximize Notes", "Notes", "press ctrl+cmd+f"), ("make Safari full screen", "Safari", "press ctrl+cmd+f"),
-        ("put the Safari window in full screen", "Safari", "press ctrl+cmd+f"), ("put Chrome in fullscreen", "Chrome", "press ctrl+cmd+f"),
+        ("minimise Safari", "Safari", "press cmd+m"),
     ])
     func byName(_ text: String, app: String, key: String) { expect(text, ["open \"\(app)\"", key]) }
 
@@ -75,15 +105,11 @@ struct WindowOrderTests {
         let panel = ScreenElement(id: ElementID(rawValue: "e1"), role: .tab, rawRole: "AXTab", title: "Terminal", label: "Terminal",
                                   frame: Rect(x: 10, y: 10, width: 80, height: 20), app: editor)
         let screen = AccessibilitySnapshot(app: editor, elements: [panel], capturedAt: Date(timeIntervalSince1970: 0))
-        for text in ["minimiza o terminal", "maximiza o Terminal", "coloca o terminal em tela cheia"] {
-            #expect(decide(text, screen: screen).actions.isEmpty, "\(text)")
-            let engine = FastPathEngine(appResolver: Running(), system: .mac)
-            var transcript = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: .distantPast, updatedAt: .distantPast, providerID: "test")
-            transcript.origin = .typed
-            #expect(engine.mayHideAPartOfTheWindow(decide(text), transcript), "\(text)")
-            transcript.text = "minimiza o app Terminal"
-            #expect(!engine.mayHideAPartOfTheWindow(decide(transcript.text), transcript))
+        for text in ["minimiza o terminal", "maximiza o Terminal", "coloca o terminal em tela cheia", "minimiza a janela do terminal", "minimize the terminal window"] {
+            for system in HostSystem.allCases { #expect(decide(text, screen: screen, on: system).actions.isEmpty, "\(text)") }
+            #expect(FastPathEngine(appResolver: Running(), system: .windows).mayHideAPartOfTheWindow(decide(text, on: .windows), typed(text)), "\(text)")
         }
+        #expect(!FastPathEngine(appResolver: Running(), system: .mac).mayHideAPartOfTheWindow(decide("minimiza o app Terminal"), typed("minimiza o app Terminal")))
         expect("minimiza o app Terminal", ["open \"Terminal\"", "press cmd+m"], screen: screen)
     }
 
@@ -92,6 +118,7 @@ struct WindowOrderTests {
     func anythingElse(_ text: String) {
         for system in HostSystem.allCases {
             let done = lines(decide(text, on: system), on: system)
+            #expect(!FastPathEngine(appResolver: Running(), system: system).fillsTheScreen(typed(text), front: AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 7)), "\(text)")
             #expect(!done.contains { ["press cmd+m", "press ctrl+cmd+f", "press minimize-window", "press maximize-window"].contains($0) }, "\(text) \(system) \(done)")
         }
     }

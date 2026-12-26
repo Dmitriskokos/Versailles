@@ -39,6 +39,8 @@ enum WindowRequest {
         private let plain: [String]
         /// Whether a comma or another mark comes after each word.
         private let isMarked: [Bool]
+        private let isAskedBack: Bool
+        private var isForThePerson = false
         private var start = 0
         private let system: HostSystem
         private let request: String
@@ -48,7 +50,8 @@ enum WindowRequest {
             self.request = request
             var words = request.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.contains { !$0.isPunctuation } }
             let compared = words.map { TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters)) }
-            if let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count) }
+            isAskedBack = FastPathEngine.isAskedBackOrQuoted(request)
+            if !isAskedBack, let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count); isForThePerson = true }
             written = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
             plain = written.map(TextNormalizer.normalize)
             isMarked = words.map { $0.last?.isPunctuation == true }
@@ -93,7 +96,8 @@ enum WindowRequest {
             rest.skip(courtesy)
             var end = plain.count
             while end > 0, courtesy.contains(plain[end - 1]) { end -= 1 }
-            guard rest.skip(hiding), rest.start < end, let subject = rest.subject(upTo: end, applications), let keys = CommonCommand.hideApp.keys(on: system).first
+            // With "pra mim" the grammar reads it, and looks for a panel of that name first.
+            guard !isForThePerson, rest.skip(hiding), rest.start < end, let subject = rest.subject(upTo: end, applications), let keys = CommonCommand.hideApp.keys(on: system).first
             else { return nil }
             // One that is not open has nothing to hide.
             if case let .application(application) = subject, !application.isOpen { return nil }
@@ -105,7 +109,7 @@ enum WindowRequest {
             var asked = self
             asked.skip(courtesy)
             // "Safari de um lado e Notas do outro?" tells what somebody sees.
-            let isAsked = !FastPathEngine.isAskedBackOrQuoted(request), opening = isAsked ? asked.splitting : nil, other = isAsked ? theOtherSide : nil
+            let opening = isAskedBack ? nil : asked.splitting, other = isAskedBack ? nil : theOtherSide
             guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowHalf.left.keys(on: system), let toRight = WindowHalf.right.keys(on: system) else { return nil }
             var rest = self
             rest.skip(courtesy)
@@ -139,7 +143,7 @@ enum WindowRequest {
                 orders.append(Order(application: subject.application, keys: keys))
                 rest.start = side + 1
                 rest.skip(ofTheScreen)
-                guard rest.skip(courtesy) || rest.start == plain.count || isMarked[rest.start - 1] else { return nil }
+                guard rest.skip(courtesy) || rest.start == plain.count || !isAskedBack && isMarked[rest.start - 1] else { return nil }
             }
             return orders.isEmpty ? nil : orders
         }
