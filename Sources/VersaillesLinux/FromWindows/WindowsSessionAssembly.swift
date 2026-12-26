@@ -453,7 +453,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     func ensureSession() async {
         let building = sessionLock.withLock { () -> Task<Void, Never>? in
-            if building == nil, session == nil { building = Task { await buildSession() } }
+            // It outlives the request it is made in: with the mark of that one, nothing asked by voice would be done after the next lock.
+            if building == nil, session == nil { building = LinuxVoiceSession.$asked.withValue(nil) { Task { await buildSession() } } }
             return building
         }
         await building?.value

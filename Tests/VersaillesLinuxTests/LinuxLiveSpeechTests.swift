@@ -156,12 +156,21 @@ private final class UnansweredOverlay: Overlay {
         func release() { assembly.heard(.shortcut(.released, at: now)) }
         func opens(_ count: Int) async throws { try await talks(until: "\(count) opened") { await opened.count >= count } }
         func shows(_ words: String) async throws { try await talks(until: "\(words) is shown") { shown.contains { $0.hasPrefix(words) } } }
-        /// At rest with nothing left to begin: between a part and the turn of the final there is a moment that looks the same.
+        /// Nothing of the request is left to run or to begin: between a part and the turn of the final there is a moment that looks the
+        /// same. The microphone of the conversation may be open again, for what comes next.
         func rests() async throws {
-            try await eventually("nothing goes on") {
-                let voice = assembly.voiceOfTheSession
-                guard await assembly.isResting(), voice?.isMidRequest != true else { return false }
-                return await MainActor.run { voice?.live?.live.queueTask == nil }
+            let session = assembly.currentSession(), voice = assembly.voiceOfTheSession, live = voice?.live
+            func isOver() async -> Bool {
+                guard voice?.isMidRequest != true, voice?.isHearing != true, await live?.live.queueTask == nil else { return false }
+                if await assembly.isResting() { return true }
+                return await session?.state == .listening && voice?.listensFor == .conversation
+            }
+            do { try await eventually("nothing goes on", isOver) } catch {
+                Issue.record("""
+                    \(String(describing: await session?.state)) for \(String(describing: voice?.listensFor)), open: \(voice?.isOpen == true), \
+                    hearing: \(voice?.isHearing == true), mid: \(voice?.isMidRequest == true), queue: \(await live?.live.queueTask != nil)
+                    """)
+                throw error
             }
         }
         var opened: [String] {
@@ -343,6 +352,24 @@ private final class UnansweredOverlay: Overlay {
         try await Task.sleep(for: .milliseconds(400))
         #expect(await app.opened == ["Calculadora"])
         #expect(!app.microphone.isOpen)
+        await app.end()
+    }
+
+    /// The settings may change while a request begins, and the session is then made in the middle of it. Words bring the mark of their own
+    /// moment; the microphone that opens by itself after a request has only the one of the session.
+    @Test func aSessionMadeInsideARequestGoesOnAfterTheNextLock() async throws {
+        let app = try await App()
+        await LinuxVoiceSession.$asked.withValue(app.assembly.voiceSession.locks) { await app.assembly.reloadConfiguration() }
+        await app.assembly.personLeft()
+        await app.assembly.personReturned()
+        try await app.call()
+        app.writer.ends(with: "Abre a calculadora.")
+        try await app.pauses(until: "it is done") { await !app.opened.isEmpty }
+        try await app.pauses(until: "it listens for the next one") {
+            let state = await app.assembly.currentSession()?.state, voice = app.assembly.voiceOfTheSession
+            return state == .listening && voice?.isOpen == true && voice?.listensFor == .conversation
+        }
+        #expect(await app.opened == ["Calculadora"])
         await app.end()
     }
 
