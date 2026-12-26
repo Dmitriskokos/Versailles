@@ -32,7 +32,7 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxLiveSpeech` | As palavras enquanto a pessoa fala. Ainda vazio |
 | `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
 | `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
-| `LinuxAgentTest` | O teste do microfone |
+| `LinuxAgentTest` | O teste do microfone, com as palavras que o modelo deste computador ouve, e o que o teste falado do Assistente inicial pede daqui. O resto desse teste é o arquivo do Windows (`WindowsSessionAssembly+SpokenTest`) |
 | `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
 | `LinuxMenuCommand`, `LinuxItems`, `LinuxMedia` | Menus e tela cheia, item novo, e o que está tocando |
@@ -195,5 +195,5 @@ swift build --build-tests && scripts/linux-sound-test.sh
 - O que o Mac e o Windows têm e aqui ainda não:
   - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
-  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, o teste falado do Assistente inicial e as palavras ouvidas no teste do microfone (ele só mostra o nível).
+  - nos Ajustes: o teste de chamar pelo nome e “Reduzir ruído”.
 - Outras versões do GNOME, KDE e outras distribuições.
