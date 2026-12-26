@@ -139,7 +139,8 @@ extension WindowsSettings {
 
     /// True when step 6 can run the spoken Calculator test (a voice was chosen, microphone is allowed, shortcut is registered).
     var canTestBySpeaking: Bool {
-        guard welcomeState.state.selectedSpeechEngine != nil,
+        guard !outside.missing.contains(.spokenTest),
+              welcomeState.state.selectedSpeechEngine != nil,
               !welcomeState.state.skippedSteps.contains(.voice),
               permissions.microphone == .granted,
               shortcut.inForce != nil else { return false }
