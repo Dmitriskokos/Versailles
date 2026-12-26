@@ -151,6 +151,8 @@ private final class UnansweredOverlay: Overlay {
         /// Pressed once, and not held: a pause ends the sentence, and the microphone goes on for what comes next.
         func call() async throws {
             assembly.heard(.hotkeyPressed)
+            // What was heard before it is not of this request, and hearing up to it would take as long as the computer is slow.
+            isNow()
             try await talks(until: "it hears the person") { assembly.voiceOfTheSession?.isHearing == true }
         }
         /// The person stops talking, and the room is quiet until something happens.
