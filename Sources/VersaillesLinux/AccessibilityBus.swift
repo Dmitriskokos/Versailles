@@ -691,7 +691,12 @@ final class AccessibilityBus: Sendable {
         guard isEnlarged || isUntold, let place = part.place else { return part }
         let up = await wayUp(from: told)
         if isEnlarged { part.place = up.isWhole ? Self.inPoints(place, page: up.page) : nil }
-        if isUntold { part.place = Self.placeOfUntold(holder: part.place, isInAPage: up.page != nil) }
+        if isUntold {
+            let isInAPage = up.page != nil
+            part.place = Self.placeOfUntold(holder: part.place, isInAPage: isInAPage)
+            // The page in a frame that is not drawn may still say that it shows. What a window holds its page in is not asked.
+            if isInAPage { part.shows = await states(of: told)?.contains(.showing) != false }
+        }
         return part
     }
 
