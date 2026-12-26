@@ -189,7 +189,7 @@ struct EarlyRoundTests {
             return steps.count == 2 && steps.last?.action == .click(target: .element(ElementID(rawValue: "b")), button: .left, count: 1)
         }, "the step planned on the extra element ran")
         #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["click", "click"])
-        #expect(session.writer.requests.count == 2, "one call for the round, on the last screen")
+        #expect(session.writer.requests.count == 3, "the early call was dropped and the round asked again on the last screen")
     }
 
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
