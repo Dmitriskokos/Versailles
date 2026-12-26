@@ -267,6 +267,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     struct TestHooks: Sendable {
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
+        var gate: (any StepGate)?
+        /// In the place of the models and the services that write what is said.
+        var recognizer: (any OnDeviceSpeechRecognizing)?
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -457,8 +460,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         listeningVolume.recover()
         let events = await eventBus.subscribe()
         listeningTask?.cancel()
-        listeningTask = follow(coordinator, events)
-        await coordinator.start(monitorVoice: true)
+        listeningTask = await follow(coordinator, events)
+        await coordinator.start(monitorVoice: false)
         sessionLock.withLock { (session, building) = (coordinator, nil) }
         await names?.apply()
     }
@@ -482,11 +485,11 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         var dependencies = SessionCoordinator.Dependencies(
             router: router,
-            gate: gate,
+            gate: hooks.gate ?? gate,
             executor: hooks.executor ?? makeExecutor(),
             observer: hooks.observer ?? screenObserver,
             voice: voice,
-            overlay: HumanOverlay(base: overlay),
+            overlay: HumanOverlay(base: overlayWhileSpeaking()),
             journal: journal,
             eventBus: eventBus,
             userActivity: filteredActivity(),

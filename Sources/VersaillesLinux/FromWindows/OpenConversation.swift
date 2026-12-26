@@ -59,8 +59,9 @@ actor OpenConversation {
         goesOn = false
         switch state {
         case .interrupted:
-            // The person stopped it, and with it the conversation. A step refused on the way only explains itself.
-            if stopped { voice.endConversation() }
+            // The person stopped it, and with it the conversation. A step refused on the way only explains itself, and after "para" in the
+            // middle of a sentence comes the rest of it.
+            if stopped, !voice.isMidRequest { voice.endConversation() }
             toRead = true
         case .error:
             toRead = true

@@ -237,6 +237,12 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
     // MARK: - Mapping helpers
 
+    /// Words as they may be on the screen: with no key, password, card or identity number.
+    static func drawn(_ text: String) -> String {
+        PlainPassword.hidden(in: PrivacyRedactor().redactText(Redactor.redact(text)).text)
+            .replacingOccurrences(of: "<redacted[a-z:-]*>", with: PlainPassword.mask, options: .regularExpression)
+    }
+
     static func stateCode(for state: AgentState) -> Int {
         switch state {
         case .idle: return 0
