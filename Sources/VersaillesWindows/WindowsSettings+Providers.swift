@@ -326,7 +326,8 @@ extension WindowsSettings {
             provider.localOnly = try LocalOnlyChoice.isOn(in: onboardingStore)
             provider.localOnlyUnreadable = false
         } catch {
-            provider.localOnly = false
+            // It may have been a yes, so the session does only what is local (`isLocalMode`), and the switch says so.
+            provider.localOnly = true
             provider.localOnlyUnreadable = true
         }
     }
@@ -1109,7 +1110,7 @@ extension WindowsSettings {
                      problem.message(preferredLanguages: languages, on: .windows)),
                 .status(.bad, problem.shortLabel(preferredLanguages: languages, on: .windows)),
             ]
-        } else if !provider.hasDecisionKey, !provider.localOnly {
+        } else if !provider.hasDecisionKey, !provider.localOnly || provider.localOnlyUnreadable {
             lines += decisionMissingLines
         }
 
@@ -1173,7 +1174,10 @@ extension WindowsSettings {
                        "Simple commands, like opening an app or scrolling the page, work. Requests that need a model don't. Transcription and voice are chosen separately.")),
         ]
         if provider.localOnlyUnreadable {
-            lines.append(.status(.bad, text("Não deu para ler a sua escolha de modo local.", "Your local-mode choice could not be read.")))
+            lines.append(.status(.bad, text(
+                "Não deu para ler a sua escolha de modo local, então o Versailles só faz comandos simples. Para escolher de novo, abra o Assistente inicial na página Geral e vá até o fim.",
+                "Your local-mode choice could not be read, so Versailles only does simple commands. To choose again, open the Welcome guide on the General page and go through to the end."
+            )))
         }
         return lines
     }
