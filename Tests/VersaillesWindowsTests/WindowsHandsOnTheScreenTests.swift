@@ -358,14 +358,14 @@ extension WindowsPillTests {
             return abs(frame.minX - place.minX) <= 2 && abs(frame.maxX - place.maxX) <= 2 && abs(frame.minY - place.minY) <= 2 && abs(frame.maxY - place.maxY) <= 2
         }
         for place in WindowPlace.allCases {
-            #expect(await Apps.place(handle, at: place))
+            #expect(try await Apps.place(handle, at: place))
             #expect(await window.settles { covers(place.frame(in: free), handle) }, "\(place): \(seen(handle)) in \(free)")
         }
         #expect(await Apps.maximize(handle) && IsZoomed(handle))
-        #expect(await Apps.place(handle, at: .right) && !IsZoomed(handle))
+        #expect(try await Apps.place(handle, at: .right) && !IsZoomed(handle))
         #expect(await window.settles { covers(WindowPlace.right.frame(in: free), handle) }, "\(seen(handle)) in \(free)")
         #expect(await Apps.minimize([handle]) && IsIconic(handle))
-        #expect(await Apps.place(handle, at: .topLeft) && !IsIconic(handle))
+        #expect(try await Apps.place(handle, at: .topLeft) && !IsIconic(handle))
         #expect(await window.settles { covers(WindowPlace.topLeft.frame(in: free), handle) }, "\(seen(handle)) in \(free)")
 
         // One of a single size leans on the same edges, and stays as it is.
@@ -374,12 +374,12 @@ extension WindowsPillTests {
         #expect(await !Apps.maximize(own) && !IsZoomed(own))
         let size = seen(own).size
         for place in WindowPlace.allCases {
-            #expect(await Apps.place(own, at: place))
+            #expect(try await Apps.place(own, at: place))
             #expect(await fixed.settles { covers(place.frame(in: free, keeping: size), own) }, "\(place): \(seen(own)) in \(free)")
         }
         // As large as the screen, it is in none of them.
         #expect(SetWindowPos(own, nil, area.left, area.top, area.right - area.left + 40, area.bottom - area.top + 40, UINT(SWP_NOZORDER | SWP_NOACTIVATE)))
-        for place in WindowPlace.allCases { #expect(await !Apps.place(own, at: place), "\(place): \(seen(own)) in \(free)") }
+        for place in WindowPlace.allCases { #expect(try await !Apps.place(own, at: place), "\(place): \(seen(own)) in \(free)") }
     }
 
     @Test func theWindowOfThisDesktopIsTheOneInUse() {
