@@ -43,7 +43,7 @@ struct WindowOrderTests {
 
     @Test("The window in front goes out of the way", arguments: [
         "minimiza a janela", "minimiza essa janela", "Minimiza a tela.", "minimiza essa tela aqui", "minimize a janela", "minimiza o app", "minimiza esse aplicativo", "minimiza a janela, por favor",
-        "minimize the window", "Minimize this window.", "minimize my window", "minimize this app please", "can you minimize the window for me",
+        "minimize the window", "Minimize this window.", "minimize my window", "minimize this app please", "can you minimize the window for me", "can you minimize the window?",
     ])
     func minimizes(_ text: String) { expect(text, ["press cmd+m"]) }
 

@@ -147,7 +147,7 @@ public struct CommandGrammar: Sendable {
             return .noMatch(.openEndedTask)
         }
         // --- hide, minimize or fill the screen: a named app, or the window in front
-        if let result = windowCommand(words: words, original: originalRemainder, snapshot: snapshot) { return result }
+        if let result = windowCommand(words: words, snapshot: snapshot) { return result }
         // --- close or quit a named app, a window or a tab
         if let result = closeCommand(words: words, original: originalRemainder, snapshot: snapshot) { return result }
         // --- close something else (a thing on the screen) -> decision
