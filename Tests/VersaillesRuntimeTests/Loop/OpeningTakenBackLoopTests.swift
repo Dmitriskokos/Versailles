@@ -122,6 +122,21 @@ struct OpeningTakenBackLoopTests {
         #expect(outcome.shown.contains(appText("Voltei atrás, mas o app Contas continua aberto.", "I went back, but Contas is still open.")))
     }
 
+    @Test("an app that could not be closed is told also when another one opens")
+    func couldNotCloseButGoesOn() async {
+        let outcome = await said("não, o Mapas", wasRunning: false, inPieces: false, staysOpen: true)
+        #expect(outcome.asked == ["abre o Contas", "abre o Mapas"] && outcome.quit.isEmpty)
+        #expect(outcome.shown.contains(appText("O app Contas continua aberto.", "Contas is still open.")))
+    }
+
+    /// The other order waited for the end of the sentence with the "não".
+    @Test("what was asked after it was left is done where the person was", arguments: [true, false])
+    func goesOn(inPieces: Bool) async {
+        let outcome = await said("não, deixa pra lá e escreve bom dia", wasRunning: true, inPieces: inPieces)
+        #expect(outcome.asked == ["abre o Contas", "escreve bom dia"])
+        #expect(outcome.activated == [LoopTestFixtures.sampleApp])
+    }
+
     @Test("what goes on with it, or is another request, takes nothing back", arguments: [true, false])
     func stays(inPieces: Bool) async {
         let more = await said("e escreve bom dia", wasRunning: false, inPieces: inPieces)

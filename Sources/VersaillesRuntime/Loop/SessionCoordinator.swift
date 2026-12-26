@@ -1796,7 +1796,9 @@ public actor SessionCoordinator {
             ? FastPathEngine().restored(said, inABrowser: applicationResolver?.isBrowserInFront()) : said
         // "mais 10" right after a skip: from here on, the request is the whole one it stands for. "Por gentileza" is no part of an order that
         // this Mac does by itself; anything else goes on as it was said.
-        let transcript = whichOne?.transcript ?? (continuedQuestion != nil || pausesPlayer || goesOn ? heard : FastPathEngine(appResolver: applicationResolver).asAnOrder(
+        // What takes back an app that is open already has to say so to the turn, which closes it.
+        let takesBack = openingOfThisSentence(heard).flatMap { takenBack($0, by: heard) } != nil
+        let transcript = whichOne?.transcript ?? (continuedQuestion != nil || pausesPlayer || goesOn || takesBack ? heard : FastPathEngine(appResolver: applicationResolver).asAnOrder(
             FastPathEngine().wholeRequest(heard, after: dependencies.recentRequest.line(now: timeSource.now())) ?? heard))
 
         // Only a new turn replaces the person's request: a "sim"/"não" to a confirmation, or a stop, is not a
@@ -2853,7 +2855,7 @@ public actor SessionCoordinator {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
         if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
-            guard case let .replaced(request) = taken else {
+            guard let request = taken.request else {
                 launchDetachedTeardownIfActive(generation: generation)
                 await presentNotice(stillOpen.map { appText("Voltei atrás, mas o app \($0) continua aberto.", "I went back, but \($0) is still open.") }
                     ?? appText("Ok, voltei atrás.", "OK, I took that back."), generation: generation)
@@ -2862,6 +2864,7 @@ public actor SessionCoordinator {
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return
             }
+            if let stillOpen { await presentNotice(appText("O app \(stillOpen) continua aberto.", "\(stillOpen) is still open."), generation: generation) }
             guard canContinueGeneration(generation) else { return }
             (transcript.text, transcript.continuesLastAction, preparedRoute) = (request, false, nil)
             readRequest(as: transcript, generation: generation)
@@ -10100,7 +10103,7 @@ public actor SessionCoordinator {
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
         // First, or closing the one in front would bring any other.
-        if taken == .dropped, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
+        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
         var stillOpen: String?
         if let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }

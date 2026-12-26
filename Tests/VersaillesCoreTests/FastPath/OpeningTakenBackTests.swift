@@ -61,7 +61,7 @@ struct OpeningTakenBackTests {
     func siteAsHeard(locale: String, sentence: String, asks: Bool) {
         let engine = FastPathEngine(appResolver: Installed()), site = locale == "pt-BR" ? "abre o site do GitHub" : "open the website of GitHub"
         let app = AppRef(bundleID: "com.example.GitHub", name: "GitHub", pid: 1)
-        #expect(OpeningTakenBack.site(inWhole: sentence, locale: locale, fastPath: engine) == (asks ? site : nil))
+        #expect((OpeningTakenBack.request(inWhole: sentence, locale: locale, fastPath: engine) == site) == asks)
         #expect((OpeningTakenBack(sentence, opened: app, locale: locale, fastPath: engine) == .replaced(by: site)) == asks)
     }
 
@@ -91,8 +91,13 @@ struct OpeningTakenBackTests {
     ])
     func replacedInEnglish(said: String, request: String) { #expect(taken(said, locale: "en-US") == .replaced(by: request)) }
 
+    @Test("nothing in its place, and another request after it", arguments: [
+        ("não, deixa pra lá e escreve bom dia", "escreve bom dia"), ("deixa pra lá, abre o Safari", "abre o Safari"), ("abre o Notas, não, cancela e abre o Mail", "abre o Mail"),
+    ])
+    func goneOn(said: String, request: String) { #expect(taken(said) == .goneOn(to: request)) }
+
     @Test("nothing in its place", arguments: ["não", "não, deixa pra lá", "deixa pra lá", "e cancela", "abre o Notas, não", "abre o Notas e esquece", "não, não", "não, deixa pra lá, obrigado", "não precisa",
-                                                  "melhor não", "abre o Notas, na verdade não", "não, pode parar", "abre o Notas e... não"])
+                                                  "melhor não", "abre o Notas, na verdade não", "não, pode parar", "abre o Notas e... não", "não, não abre", "não abre, por favor"])
     func dropped(said: String) { #expect(taken(said) == .dropped) }
 
     @Test("the same in English", arguments: ["actually, don't", "never mind", "open Notas, no", "no, forget it"])
