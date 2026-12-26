@@ -191,6 +191,21 @@ final class ClaudeCodeSubscriptionConfigurationTests {
         #expect(generator.displayName == appText("Claude (sua assinatura)", "Claude (your subscription)"))
     }
 
+    @Test func nothingRunsWhileTheScreenIsOutOfReach() async throws {
+        let claude = ScriptedClaude(lines: Self.answer)
+        let factory = ProviderFactory(
+            secretStore: InMemorySecretStore(), transport: MockHTTPTransport(),
+            claudeCodeConsent: consent(accepted: true),
+            claudeCodePool: ClaudeCodeProcessPool(launcher: claude, keepsWarm: false),
+            screenOutOfReach: { .locked }
+        )
+        let built = await factory.build(configuration: ProvidersConfiguration(providers: [.claudeCodeSubscription()]))
+        let generator = try #require(await built.registry.generatorProvider())
+
+        await #expect(throws: ScreenOutOfReach.locked) { try await text(generator.generate(Self.request)) }
+        #expect(claude.launches == 0)
+    }
+
     // MARK: - Retry on the next text model
 
     @Test func withoutConsentTheNextTextModelAnswers() async throws {

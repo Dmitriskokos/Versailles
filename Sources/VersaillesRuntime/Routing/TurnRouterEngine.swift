@@ -1,5 +1,6 @@
 import Foundation
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// The turn router (ciclo.md §2 steps 2–3): FastPath → decision batch →
@@ -778,6 +779,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         var outcome = DecisionCallReport.Outcome.ok, response: DecisionResponse?
         do {
             response = try await withDecisionTimeout(provider: provider, request: request)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             metrics.decisionTimedOut = error is RoutingTimeout
             outcome = Task.isCancelled ? .cancelled : error is RoutingTimeout ? .timedOut : .failed(TextModelCallReport.kind(of: error))
@@ -999,6 +1002,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         } catch is CancellationError {
             report(.cancelled, duration: decisionClock.now() - decisionStarted)
             throw CancellationError()
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             let elapsed = decisionClock.now() - decisionStarted
             metrics.decisionDuration = elapsed
@@ -1149,7 +1154,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         }
         if generator == nil, let jevOnly {
             // No text model: the Jev steps the request over options built from this screen.
-            let steps = await jevOnly.nextSteps(
+            let steps = try await jevOnly.stepsUnlessHeld(
                 transcript: transcript, snapshot: snapshot, metadata: context.observationMetadata,
                 generation: context.snapshotGeneration, replanReason: nil, startsTurn: true,
                 done: context.actionHistory.compactMap(\.redactedLine)
@@ -1615,7 +1620,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
     ) async throws -> AsyncThrowingStream<PlannedStep, Error>? {
         if generator == nil, let jevOnly {
             guard let snapshot = context.snapshot else { return nil }
-            let steps = await jevOnly.nextSteps(
+            let steps = try await jevOnly.stepsUnlessHeld(
                 transcript: transcript, snapshot: snapshot, metadata: context.observationMetadata,
                 generation: context.snapshotGeneration, replanReason: context.replanReason, startsTurn: false,
                 done: context.history.compactMap(\.redactedLine)

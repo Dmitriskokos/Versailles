@@ -64,6 +64,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
     private let environment: [String: String]
     private let workingDirectory: URL
     private let isRiskAccepted: @Sendable () -> Bool
+    /// Throws when nothing may be sent now. It is not sent by HTTP, so no transport can hold it back.
+    private let beforeRequest: @Sendable () throws -> Void
 
     /// `isRiskAccepted` is asked before every request and warm-up: without the person's acceptance nothing runs.
     public init(
@@ -72,7 +74,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         pool: ClaudeCodeProcessPool = .shared,
         discovery: ClaudeCodeDiscovery = ClaudeCodeDiscovery(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        workingDirectory: URL = ClaudeCodeGenerator.defaultWorkingDirectory
+        workingDirectory: URL = ClaudeCodeGenerator.defaultWorkingDirectory,
+        beforeRequest: @escaping @Sendable () throws -> Void = {}
     ) {
         self.configuration = configuration
         self.isRiskAccepted = isRiskAccepted
@@ -80,6 +83,7 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         self.discovery = discovery
         self.environment = environment
         self.workingDirectory = workingDirectory
+        self.beforeRequest = beforeRequest
     }
 
     /// An empty folder of the app's own, so no project file around the app is ever in reach of the child.
@@ -107,6 +111,7 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         let environment = environment
         let workingDirectory = workingDirectory
         let isRiskAccepted = isRiskAccepted
+        let beforeRequest = beforeRequest
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -124,6 +129,7 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
                         workingDirectory: workingDirectory
                     )
                     try Task.checkCancellation()
+                    try beforeRequest()
                     let (handle, _) = try await pool.checkout(launch)
                     var reopen = true
                     do {

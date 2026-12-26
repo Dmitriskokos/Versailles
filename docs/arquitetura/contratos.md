@@ -266,6 +266,7 @@ Configuração e registro:
   - `HTTPRequest` é `Codable` para fixtures e diagnóstico estruturado, mas a codificação é intencionalmente com perda de sigilo: cabeçalhos sensíveis (`Authorization`, `x-api-key`, `x-goog-api-key`, `Cookie`, `Proxy-Authorization` e nomes que contenham os mesmos fragmentos de credencial já usados pela redação) são escritos como `<redacted>`; valores de outros cabeçalhos ainda passam pelo `Redactor`. O corpo é preservado para permitir fixtures, então a forma codificada não é automaticamente segura para log quando o corpo contém dados da pessoa. O transporte real usa o valor em memória, não uma cópia decodificada; portanto uma requisição decodificada com `<redacted>` não deve ser reenviada.
   - `URLSessionTransport` reaproveita a sessão e oferece HTTP/2. Usa [WinHTTP no Windows](notas/cancelamento-http-windows.md) e `URLSession` nos demais sistemas.
   - Um método de streaming, `func stream(_:) -> AsyncThrowingStream<Data, Error>`, para SSE.
+  - `RefusalToSend`: erro de um transporte que se recusa a enviar. Não é falha de rede nem de modelo: os provedores o repassam como veio. No Windows, a fábrica recebe `screenOutOfReach` e o transporte confere a tela antes de cada pedido a um modelo, nas novas tentativas também; a recusa é `ScreenOutOfReach` e encerra o pedido pelo mesmo motivo. Voz e login não passam por essa conferência. O Claude Code, que não usa HTTP, confere antes de enviar a mensagem ao processo.
 
 ## 6. VersaillesPlatform, protocolos
 

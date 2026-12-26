@@ -123,6 +123,12 @@ public struct ProviderFactory: Sendable {
     private let platformFactories: PlatformProviderFactories
     private let claudeCodeConsent: ClaudeCodeRiskConsent
     private let claudeCodePool: ClaudeCodeProcessPool
+    private let screenOutOfReach: (@Sendable () -> ScreenOutOfReach?)?
+
+    /// What models are asked through. Voice and sign-in go around it: the refusal itself has to be said.
+    private var modelTransport: any HTTPTransport {
+        screenOutOfReach.map { ScreenGuardedTransport(base: transport, outOfReach: $0) } ?? transport
+    }
 
     public init(
         secretStore: any SecretStore,
@@ -130,7 +136,8 @@ public struct ProviderFactory: Sendable {
         platformFactories: PlatformProviderFactories = PlatformProviderFactories(),
         chatGPTGate: ChatGPTSessionGate = .shared,
         claudeCodeConsent: ClaudeCodeRiskConsent = ClaudeCodeRiskConsent(),
-        claudeCodePool: ClaudeCodeProcessPool = .shared
+        claudeCodePool: ClaudeCodeProcessPool = .shared,
+        screenOutOfReach: (@Sendable () -> ScreenOutOfReach?)? = nil
     ) {
         self.secretStore = secretStore
         self.transport = transport
@@ -138,6 +145,7 @@ public struct ProviderFactory: Sendable {
         self.platformFactories = platformFactories
         self.claudeCodeConsent = claudeCodeConsent
         self.claudeCodePool = claudeCodePool
+        self.screenOutOfReach = screenOutOfReach
     }
 
     /// Validates configuration version upfront, then iterates entries resolving secrets.
@@ -311,7 +319,7 @@ public struct ProviderFactory: Sendable {
             guard let secret else {
                 throw missingSecretIssue(type: entry.type, path: path, reportID: reportID, reportRef: reportRef)
             }
-            return try await factory(entry, secret, transport)
+            return try await factory(entry, secret, modelTransport)
 
         case .geminiDecision:
             guard let factory = platformFactories.makeGeminiDecision else {
@@ -326,7 +334,7 @@ public struct ProviderFactory: Sendable {
             guard let secret else {
                 throw missingSecretIssue(type: entry.type, path: path, reportID: reportID, reportRef: reportRef)
             }
-            return try await factory(entry, secret, transport)
+            return try await factory(entry, secret, modelTransport)
 
         case .openAICompatible:
             guard let baseURL = entry.baseURL else {
@@ -358,7 +366,7 @@ public struct ProviderFactory: Sendable {
                 capabilities: entry.capabilities,
                 reasoningEffort: entry.defaultReasoningEffort
             )
-            return OpenAICompatibleGenerator(configuration: config, transport: transport)
+            return OpenAICompatibleGenerator(configuration: config, transport: modelTransport)
 
         case .gemini:
             let baseURL = entry.baseURL ?? GeminiGenerator.Configuration.defaultBaseURL
@@ -371,7 +379,7 @@ public struct ProviderFactory: Sendable {
                 timeout: timeout,
                 capabilities: entry.capabilities
             )
-            return GeminiGenerator(configuration: config, transport: transport)
+            return GeminiGenerator(configuration: config, transport: modelTransport)
 
         case .anthropic:
             let baseURL = entry.baseURL ?? AnthropicGenerator.Configuration.defaultBaseURL
@@ -388,7 +396,7 @@ public struct ProviderFactory: Sendable {
                 timeout: timeout,
                 capabilities: entry.capabilities
             )
-            return AnthropicGenerator(configuration: config, transport: transport)
+            return AnthropicGenerator(configuration: config, transport: modelTransport)
 
         case .chatGPTSubscription:
             // `secret` only proves that a session exists. The session hands out the access token on
@@ -403,7 +411,7 @@ public struct ProviderFactory: Sendable {
             return ChatGPTSubscriptionGenerator(
                 configuration: config,
                 tokens: ChatGPTSession(secretStore: secretStore, transport: transport, gate: chatGPTGate),
-                transport: transport
+                transport: modelTransport
             )
 
         case .claudeCodeSubscription:
@@ -419,7 +427,8 @@ public struct ProviderFactory: Sendable {
                     capabilities: entry.capabilities
                 ),
                 isRiskAccepted: { consent.isAccepted },
-                pool: claudeCodePool
+                pool: claudeCodePool,
+                beforeRequest: { [screenOutOfReach] in if let reason = screenOutOfReach?() { throw reason } }
             )
 
         case .openAISpeech:
