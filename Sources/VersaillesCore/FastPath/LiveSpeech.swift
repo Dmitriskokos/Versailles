@@ -502,6 +502,7 @@ public struct LiveSpeechCoordinator: Sendable {
         var lineBefore: String?
         /// Set for a stop.
         var stop: Stop?
+        var placedWindow = false
     }
 
     private struct Stop: Sendable {
@@ -742,6 +743,8 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !windows.isEmpty else { return nil }
         let words = LiveSpeechTokens(lastPartial).words
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
+        // Never dispatch a second opening when a previous pause cut the request before the side.
+        guard segmenter.consumedWords.isEmpty || windows.contains(where: { $0.end == segmenter.consumedWords.count }) else { return [] }
         var requests: [LiveSpeechRequest] = []
         for window in windows where window.end > segmenter.consumedWords.count {
             let action = Action.openApplication(name: window.application.displayName)
@@ -902,7 +905,7 @@ public struct LiveSpeechCoordinator: Sendable {
             guard let app = lowRiskApplication(named: name, action: action, placing: placing), app.displayName == name else { return nil }
             openedApplication = app
             acted.append(Acted(segment: segment, clause: .open, transcriptID: transcript.id, action: action, application: app,
-                               lineBefore: lastLocalActionLine))
+                               lineBefore: lastLocalActionLine, placedWindow: placing))
             return LiveSpeechRequest(kind: .immediate(transcript), detail: localizedText("Abrindo \(app.displayName)", "Opening \(app.displayName)"),
                                      clause: .open, application: app)
         // Both run in the session's turn, through its safety gate with the real target, like any early clause.
@@ -1222,7 +1225,7 @@ public struct LiveSpeechCoordinator: Sendable {
         // is a request of its own; the app is open already and is not opened again.
         let saidApart = (restStart < cursor || (restStart > 0 && tokens.tokens[restStart - 1].punctuationAfter))
             && !LiveSpeechSegmenter.nounMarkers.contains(words[cursor]) && !["ponto", "dot"].contains(words[cursor])
-        if acted.last?.clause == .open, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
+        if acted.last?.clause == .open, acted.last?.placedWindow == false, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
             || SearchSites.request(words: Array(words[cursor...]), original: nil) != nil {
             // "abre as notas do trabalho": the opening ran on a stable name the person then went on qualifying.
             // Or "…, entra no <site> e coloca X": the page opens in the app just opened, which only the request
