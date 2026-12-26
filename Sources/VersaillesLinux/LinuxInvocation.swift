@@ -131,7 +131,7 @@ extension WindowsSessionAssembly {
         invocation.withLock { $0.answerLocks = present }
         return await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
-            speechToText: HeardSinceTheLock(base: ParakeetOnlyHere(hear: engine.read), presence: { [voiceSession] in voiceSession.presence }),
+            speechToText: HeardSinceTheLock(base: WindowsOnDeviceParakeetProvider.onlyHere(engine), presence: { [voiceSession] in voiceSession.presence }),
             hostTime: { WindowsAudioInput.hostTimeNanos() }, releasedAt: { [tail] in tail.releasedAt })))
     }
 

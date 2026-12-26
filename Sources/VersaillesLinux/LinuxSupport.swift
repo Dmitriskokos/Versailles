@@ -22,7 +22,7 @@ public func listen(for seconds: Double) async throws {
     guard let model = models.inUse, let folder = models.folder(of: model) else {
         throw VersaillesError.unsupported("No voice model on this computer: download one in Settings")
     }
-    let engine = WindowsParakeet(folder: folder), microphone = WindowsAudioInput()
+    let engine = LinuxParakeet.engine(in: folder, verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) }), microphone = WindowsAudioInput()
     var heard: [AudioChunk] = []
     let end = Date().addingTimeInterval(seconds)
     for try await chunk in try await microphone.start(AudioInputConfiguration(voiceProcessing: false)) {

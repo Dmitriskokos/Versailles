@@ -1,0 +1,1 @@
+../../VersaillesMac/Speech/Parakeet/ParakeetPersonalWords.swift

@@ -266,6 +266,44 @@ actor WindowsVoiceModels {
         return isInstalled(model) ? .removal : nil
     }
 
+    // MARK: - Damage
+
+    /// The engine ends the whole app when it does not understand one of these files, so they are read before it is. Once for each time
+    /// they change: it takes longer than loading them.
+    static func hasValidFiles(of model: WindowsVoiceModel, in folder: URL) -> Bool {
+        let stamps = model.files.map { stamp(of: folder.appendingPathComponent($0.name)) }
+        if !stamps.contains(nil), valid.withLock({ $0[folder] == stamps }) { return true }
+        guard damaged(of: model, in: folder).isEmpty else { return false }
+        valid.withLock { $0[folder] = stamps }
+        return true
+    }
+
+    private static let valid = OSAllocatedUnfairLock<[URL: [String?]]>(initialState: [:])
+
+    /// Another one after every write, which no program can take back.
+    private static func stamp(of file: URL) -> String? {
+        var status = stat()
+        guard stat(file.path, &status) == 0 else { return nil }
+        return "\(status.st_dev) \(status.st_ino) \(status.st_size) \(status.st_ctim.tv_sec) \(status.st_ctim.tv_nsec)"
+    }
+
+    private static func damaged(of model: WindowsVoiceModel, in folder: URL) -> [URL] {
+        model.files.filter { file in
+            let url = folder.appendingPathComponent(file.name)
+            return bytes(at: url) != file.bytes || sha256(url) != file.sha256
+        }.map { folder.appendingPathComponent($0.name) }
+    }
+
+    /// It did not load: the files that are not what was downloaded go, and Settings offers the download again. With all of them right,
+    /// something else went wrong, as no memory, and they stay.
+    func dropDamaged(_ model: WindowsVoiceModel) {
+        guard job == nil, let folder = folder(of: model), isInstalled(model) else { return }
+        // Its two libraries are read at each load (`VoiceEngine`).
+        let libraries = WindowsVoiceModel.engineParts.map { (folder.appendingPathComponent($0), $1) }.filter { Self.sha256($0.0) != $0.1 }.map(\.0)
+        for file in Self.damaged(of: model, in: folder) + libraries { try? FileManager.default.removeItem(at: file) }
+        moved?()
+    }
+
     // MARK: - Download
 
     private func fetch(_ model: WindowsVoiceModel) async throws {

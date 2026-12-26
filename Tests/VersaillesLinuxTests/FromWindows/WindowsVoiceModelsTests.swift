@@ -115,6 +115,21 @@ extension WindowsVoiceModels {
         #expect(models.inUse == nil)
     }
 
+    /// The engine would end the app over a file it does not understand.
+    @Test func aModelWithAFileThatIsNotTheOneDownloadedIsNotLoadedAndCanBeDownloadedAgain() async throws {
+        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let model = WindowsVoiceModel(id: "a", name: "A", folderName: "a", files: [.init(name: "tokens.txt", url: "", bytes: 3, sha256: hash)])
+        let models = try models(of: [model]), folder = try #require(models.folder(of: model)), file = folder.appendingPathComponent("tokens.txt")
+        try models.pretendToHave(model)
+        try Data("abc".utf8).write(to: file)
+        #expect(WindowsVoiceModels.hasValidFiles(of: model, in: folder) && WindowsVoiceModels.hasValidFiles(of: model, in: folder))
+        try Data("abd".utf8).write(to: file)
+        #expect(!WindowsVoiceModels.hasValidFiles(of: model, in: folder), "one that was right is read again when it changes")
+        #expect(models.isInstalled(model))
+        await models.dropDamaged(model)
+        #expect(!models.isInstalled(model) && models.inUse == nil)
+    }
+
     @Test(arguments: ["use:a", "get:a", "remove:a", "cancel", "off"])
     func everyCommandOfThePageIsKnown(_ text: String) { #expect(WindowsVoiceModels.Command(text) != nil) }
 
@@ -154,7 +169,7 @@ extension WindowsVoiceModels {
         #expect(await models.phase == .idle)
         for await _ in changes { break }
         #expect(models.inUse == model)
-        let engine = WindowsParakeet(folder: try #require(models.folder(of: model)))
-        #expect(try await engine.words(in: [WindowsParakeetTests.chunk([Int16](repeating: 0, count: 16_000))]).isEmpty)
+        let engine = LinuxParakeet.engine(in: try #require(models.folder(of: model)))
+        #expect(try await engine.words(in: [LinuxParakeetTests.chunk([Int16](repeating: 0, count: 16_000))]).isEmpty)
     }
 }

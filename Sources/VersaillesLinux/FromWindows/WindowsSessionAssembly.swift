@@ -336,7 +336,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     var silentMode: Bool
     var calledVoice: CalledVoiceIO?
     var canListen = false
-    var parakeet: WindowsParakeet?
+    var parakeet: WindowsParakeet?, secondParakeet: WindowsParakeet?
     var stopListener: StopOnlyListener?
     /// Another folder in the tests that start it: the person's model would take seconds to load, and be cut in the middle.
     var voiceModels = WindowsVoiceModels()

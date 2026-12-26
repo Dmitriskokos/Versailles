@@ -5,10 +5,13 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -32,15 +35,16 @@ struct RecognizerConfig {
     void* rest[128]; // other models and decoding options, larger than the real one: zero is the engine's default
 };
 
-char* versailles_strdup(const char* text) { return strdup(text); }
-
 // The start of SherpaOnnxOfflineRecognizerResult, in the same versions.
 struct Result {
     const char* text;
     const float* timestamps; // one for each token, in seconds
     int32_t count;
     const char* tokens;
-    const char* const* tokenList; // the fields after it are not read
+    const char* const* tokenList;
+    const char *json, *language, *emotion, *event;
+    const float* durations;
+    const float* logProbabilities; // the natural logarithm of how likely each token is; the fields after it are not read
 };
 
 struct Engine {
@@ -54,6 +58,25 @@ struct Engine {
     void (*destroyResult)(const Result*) = nullptr;
 };
 
+// How many bytes of `piece` are the space before a word. 0: it goes on with the word before.
+size_t spaceBefore(const char* piece) {
+    return piece[0] == ' ' ? 1 : std::strncmp(piece, "\xE2\x96\x81", 3) == 0 ? 3 : 0;
+}
+
+bool isWritten(const char* piece) {
+    for (; *piece; ++piece) {
+        const auto byte = static_cast<unsigned char>(*piece);
+        if (byte >= 0x80 || std::isalnum(byte)) return true;
+    }
+    return false;
+}
+
+float* copied(const std::vector<float>& numbers) {
+    auto* copy = static_cast<float*>(std::malloc(numbers.size() * sizeof(float)));
+    if (copy) std::memcpy(copy, numbers.data(), numbers.size() * sizeof(float));
+    return copy;
+}
+
 template <typename F>
 bool find(void* library, const char* name, F& function) {
     function = reinterpret_cast<F>(dlsym(library, name));
@@ -62,7 +85,7 @@ bool find(void* library, const char* name, F& function) {
 
 } // namespace
 
-void* versailles_win_parakeet_load(void* library, const char* folder_utf8, int threads) {
+void* versailles_linux_parakeet_load(void* library, const char* folder_utf8, int threads) {
     if (!library || !folder_utf8) return nullptr;
     const std::string folder(folder_utf8);
     Engine engine;
@@ -95,30 +118,60 @@ void* versailles_win_parakeet_load(void* library, const char* folder_utf8, int t
     return engine.recognizer ? new Engine(engine) : nullptr;
 }
 
-char* versailles_win_parakeet_transcribe(void* handle, const float* samples, int count, int sample_rate) {
+int versailles_win_parakeet_read(void* handle, const float* samples, int count, int sample_rate, char** out_text, double* out_confidence,
+                                 float** out_word_marks, int* out_mark_count, float** out_word_min_log_probs) {
+    if (!out_text || !out_confidence || !out_word_marks || !out_mark_count || !out_word_min_log_probs) return 0;
+    *out_text = nullptr;
+    *out_confidence = -1;
+    *out_word_marks = *out_word_min_log_probs = nullptr;
+    *out_mark_count = 0;
     auto* engine = static_cast<Engine*>(handle);
-    if (!engine || !samples || count <= 0) return nullptr;
+    if (!engine || !samples || count <= 0 || sample_rate <= 0) return 0;
     const void* stream = engine->createStream(engine->recognizer);
-    if (!stream) return nullptr;
+    if (!stream) return 0;
     engine->accept(stream, sample_rate, samples, count);
     engine->decode(engine->recognizer, stream);
     const Result* result = engine->result(stream);
-    char* text = nullptr;
-    if (result && result->text) {
-        std::ostringstream heard;
-        heard.imbue(std::locale::classic());
-        heard << result->text << '\n';
-        // A word starts at the piece that brings the space before it.
-        for (int32_t at = 0; result->timestamps && result->tokenList && at < result->count; ++at) {
+    if (result && result->text) *out_text = strdup(result->text);
+    if (*out_text && result->tokenList && result->timestamps && result->count > 0) {
+        const float length = static_cast<float>(count) / static_cast<float>(sample_rate);
+        std::vector<float> marks, doubts;
+        double sure = 0;
+        int told = 0;
+        for (int32_t at = 0; at < result->count; ++at) {
+            const float chance = result->logProbabilities ? result->logProbabilities[at] : NAN;
+            if (std::isfinite(chance)) {
+                sure += std::clamp(std::exp(static_cast<double>(chance)), 0.0, 1.0);
+                ++told;
+            }
             const char* piece = result->tokenList[at];
-            if (piece && (piece[0] == ' ' || std::strncmp(piece, "\xE2\x96\x81", 3) == 0)) heard << result->timestamps[at] << ' ';
+            if (!piece) continue;
+            const size_t space = spaceBefore(piece);
+            // A word starts at the piece that brings the space before it, which is placed about a frame (80 ms) before its sound.
+            if (space || marks.empty()) {
+                const float start = result->timestamps[at] + 0.08f;
+                marks.push_back(std::isfinite(start) ? std::clamp(start, 0.0f, length) : marks.empty() ? 0 : marks.back());
+                doubts.push_back(0);
+            }
+            // How sure it is of a comma says nothing of the word.
+            if (std::isfinite(chance) && isWritten(piece + space)) doubts.back() = std::min(doubts.back(), chance);
         }
-        text = versailles_strdup(heard.str().c_str());
+        if (told) *out_confidence = sure / told;
+        if (!marks.empty()) {
+            // Nothing says where the last word ends: as on the Mac.
+            marks.push_back(std::min(length, marks.back() + 0.45f));
+            *out_word_marks = copied(marks);
+            if (*out_word_marks) *out_mark_count = static_cast<int>(marks.size());
+            if (*out_word_marks && told) *out_word_min_log_probs = copied(doubts);
+        }
     }
     if (result) engine->destroyResult(result);
     engine->destroyStream(stream);
-    return text;
+    return *out_text != nullptr;
 }
+
+// What goes wrong inside the engine ends the program here: its files are read before it is (`WindowsVoiceModels.hasValidFiles`).
+uint32_t versailles_win_parakeet_last_fault(void) { return 0; }
 
 void versailles_win_parakeet_unload(void* handle) {
     auto* engine = static_cast<Engine*>(handle);
