@@ -38,6 +38,7 @@ export function reach(actor, whole, edge, height, kept = 0) {
 }
 
 // The reference range for the material under the veil is measured in DobraTheme.swift.
+// The dark one stops short of the Mac's 189: over white, the small words of a question would fall under 4.5:1 here.
 // The fragment program samples only the part of the window group clipped to the capsule.
 const Refraction = GObject.registerClass(class VersaillesRefraction extends Shell.GLSLEffect {
     vfunc_build_pipeline() {
@@ -54,11 +55,14 @@ const Refraction = GObject.registerClass(class VersaillesRefraction extends Shel
                 for (int j = -2; j <= 2; j++) {
                     // A slanted grid gives 25 distinct samples across a horizontal or vertical window edge.
                     vec2 tap = vec2(float(i), float(j));
-                    vec2 offset = (tap * 4.0 + vec2(tap.y, -tap.x) * 0.8) / size;
+                    vec2 offset = (tap * 6.0 + vec2(tap.y, -tap.x) * 1.2) / size;
                     colour += texture2D(cogl_sampler0, clamp(center + offset, 0.0, 1.0)).rgb;
                 }
             }
-            vec3 material = mix(vec3(range.x), vec3(range.y), colour / 25.0);
+            colour /= 25.0;
+            // Only the brightness goes into the range: the colour of what is behind stays alive, as through the Mac's glass.
+            float light = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+            vec3 material = clamp(vec3(mix(range.x, range.y, light * light)) + 0.87 * (colour - vec3(light)), 0.0, 1.0);
             cogl_color_out = vec4(material, 1.0) * cover * cogl_color_in.a;
         `, false);
     }
@@ -67,7 +71,7 @@ const Refraction = GObject.registerClass(class VersaillesRefraction extends Shel
         this._names ??= ['size', 'radius', 'range'].map(name => this.get_uniform_location(name));
         this.set_uniform_float(this._names[0], 2, [width, height]);
         this.set_uniform_float(this._names[1], 1, [Math.min(radius, width / 2, height / 2)]);
-        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, 222 / 255] : [60 / 255, 189 / 255]);
+        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, 222 / 255] : [60 / 255, 182 / 255]);
         this.queue_repaint();
     }
 });
