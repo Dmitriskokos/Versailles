@@ -25,10 +25,19 @@ struct LinuxWindowCommand: MenuCommandPressing {
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
     ) async -> MenuCommandOutcome {
-        guard let side = ["Left", "Right"].first(where: titles.contains)?.lowercased(),
-              let window = try? await shell.state().front, window.pid == app.pid,
-              let symbols = try? LinuxInputDriver.symbols(for: KeyCombo(key: side, modifiers: [.control, .function])),
-              (try? await shell.call("Keys", LinuxInputDriver.Keys(symbols: symbols))) != nil else { return .notPressed }
+        guard let side = ["Left", "Right"].first(where: titles.contains)?.lowercased() else { return .notPressed }
+        do {
+            let front = try await shell.state().front
+            guard front?.pid == app.pid else {
+                WindowsTrace.log("window: not put on the \(side), another one is in front (\(front?.pid ?? 0), and not \(app.pid))")
+                return .notPressed
+            }
+            let keys = KeyCombo(key: side, modifiers: [.control, .function])
+            try await shell.call("Keys", LinuxInputDriver.Keys(symbols: try LinuxInputDriver.symbols(for: keys)))
+        } catch {
+            WindowsTrace.log("window: not put on the \(side): \(error)")
+            return .notPressed
+        }
         return .pressed
     }
 }

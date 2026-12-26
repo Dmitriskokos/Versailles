@@ -197,6 +197,8 @@ export default class Versailles extends Extension {
         this._ui?.joinShortcut(event);
         // Ctrl alone says nothing yet.
         if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
+        // What the person says with it held may be running already.
+        if (kind === 'key' && this._ui?.isOfTheShortcut(event)) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
         if (kind === 'escape') this._ui?.escaped();
         const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
