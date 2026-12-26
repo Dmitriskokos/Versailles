@@ -17,7 +17,7 @@ import VersaillesCore
             let voice = samples.map { index < start ? 0 : 0.3 * FakeMusicMac.music($0 + 9_000_000) * abs(sin(Float($0) / 2_000)) }
             let microphone = zip(samples, voice).map { Int16((0.3 * FakeMusicMac.music($0 - 640) + $1) * 32_767) }
             out += microphone.withUnsafeBufferPointer {
-                sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, now: moment(index))
+                sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, endedAt: moment(index)).samples
             }
         }
         let first = min(start, blocks - 62) + 4
@@ -50,13 +50,26 @@ import VersaillesCore
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {
         let sound = PlayedSound()
         let samples = (0..<block).map { Int16($0) }
-        func out(_ loudspeaker: Int, _ index: Int) -> [Float] {
-            samples.withUnsafeBufferPointer { sound.take($0, reference: nil, volume: 1, loudspeaker: loudspeaker, now: moment(index)) }
+        func out(_ loudspeaker: Int, _ index: Int) -> (samples: [Float], endedAt: UInt64) {
+            samples.withUnsafeBufferPointer { sound.take($0, reference: nil, volume: 1, loudspeaker: loudspeaker, endedAt: moment(index)) }
         }
         let same = samples.map { Float($0) / 32_768 }
-        #expect(out(0, 0) == same)
+        #expect(out(0, 0) == (same, moment(0)))
         // What waited while something played comes first, and nothing is lost.
-        #expect((1...3).flatMap { out(1, $0) }.isEmpty)
-        #expect(out(0, 4) == same + same + same + same)
+        #expect((1...3).flatMap { out(1, $0).samples }.isEmpty)
+        #expect(out(0, 4) == (same + same + same + same, moment(4)))
+    }
+
+    /// While something plays it comes out some blocks later, with the moment it was heard and not the one it came out.
+    @Test func whatWaitsKeepsTheMomentItWasHeard() {
+        let sound = PlayedSound(), silence = [Int16](repeating: 0, count: block)
+        let out = (0..<20).map { index in
+            silence.withUnsafeBufferPointer { sound.take($0, reference: nil, volume: 1, loudspeaker: 1, endedAt: moment(index)) }
+        }.filter { !$0.samples.isEmpty }
+        #expect(out.allSatisfy { $0.samples.count == block })
+        #expect(out.map(\.endedAt) == (0..<20 - CleanSpeech.ahead).map(moment))
+        let last = sound.finish()
+        #expect(last.samples.count == CleanSpeech.ahead * block && last.endedAt == moment(19))
+        #expect(sound.finish().samples.isEmpty)
     }
 }

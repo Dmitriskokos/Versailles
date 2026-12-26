@@ -15,6 +15,14 @@ enum ShortcutTrace {
         isEnabled: { UserDefaults.standard.bool(forKey: TranscriptDebugLog.defaultsKey) },
         write: { WindowsTrace.log($0) }
     )
+
+    static func describe(_ error: any Error) -> String {
+        if let error = error as? VersaillesError {
+            let mirror = Mirror(reflecting: error)
+            return "VersaillesError.\(mirror.children.first?.label ?? String(describing: error))"
+        }
+        return String(describing: type(of: error))
+    }
 }
 
 /// The part of Apple's lock that the shared files use.

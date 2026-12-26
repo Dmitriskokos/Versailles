@@ -38,7 +38,7 @@ install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
 install -m 644 Resources/linux/settings.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
-install -m 644 "Resources/linux/$EXTENSION"/* Resources/Cursor/{moving,click,typing}.svg "$SHELL_FOLDER/"
+install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"
 # Of whoever builds it, who may have left a copy there.
 rm -f "$SHELL_FOLDER/development.js"
 install -m 644 Resources/AppIcon/AppIcon.svg "$SHELL_FOLDER/versailles.svg"

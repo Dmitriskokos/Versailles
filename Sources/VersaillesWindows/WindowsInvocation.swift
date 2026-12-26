@@ -66,6 +66,8 @@ public final class WindowsInvocation: @unchecked Sendable {
 
     private var keys: WindowsHoldToTalk? { hold.withLock { $0 } }
     private var limits: UnusedInvocation? { unused.withLock { $0 } }
+    /// Another key joined while the bar was opening: it is to close, and not to listen.
+    var isCalledOff: Bool { keys?.isCalledOff ?? false }
 
     // MARK: - The shortcut
 
