@@ -93,6 +93,9 @@ public protocol Observer: Sendable {
     func frontNow() async -> ObservationUpdate?
     /// The whole screen with no picture (`ScreenNeed.tree`). Nil when the observer has none, or has the screen at hand.
     func tree() async -> ObservationUpdate?
+    /// `tree`, read now whatever is at hand and with no wait for the screen to settle: for one text that is about to change. Nil when the
+    /// observer has none.
+    func treeNow() async -> ObservationUpdate?
     /// Reads the screen again while the person is still saying a request, so that the request finds it read. False when it
     /// had just been read, or is being read. An observer that keeps no reading does nothing.
     func readWhileSpeaking() async -> Bool
@@ -120,6 +123,7 @@ public extension Observer {
     func frontNow() async -> ObservationUpdate? { nil }
     func reobserve(after action: Action, picture: Bool) async throws -> ObservationUpdate { try await reobserve(after: action) }
     func tree() async -> ObservationUpdate? { nil }
+    func treeNow() async -> ObservationUpdate? { nil }
     func beginActiveObservation(readingAhead: Bool) async { await beginActiveObservation() }
     func readWhileSpeaking() async -> Bool { false }
     func readNow() async throws -> ObservationUpdate { try await reobserve(after: .wait(milliseconds: 0)) }
