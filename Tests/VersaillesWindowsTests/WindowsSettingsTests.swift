@@ -143,10 +143,15 @@ extension SettingsLine {
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
         ]
         for category in ConfirmationCategory.visible {
-            let readLine: @Sendable (Bench) -> Bool = category == .sendOrPublish
-                ? { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWhenSaidWithoutShortcut }
-                : { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) }
-            read["confirm.\(category.rawValue)"] = { readLine($0) ? "1" : "0" }
+            if category == .sendOrPublish {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWhenSaidWithoutShortcut ? "1" : "0"
+                }
+            } else {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0"
+                }
+            }
         }
         return read
     }()
