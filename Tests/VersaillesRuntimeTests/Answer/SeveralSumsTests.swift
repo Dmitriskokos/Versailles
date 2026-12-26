@@ -121,7 +121,7 @@ struct SeveralSumsTests {
 
     /// The real one, which sees every step.
     private static func gate() -> FakeStepGate {
-        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(), system: .mac)
         return FakeStepGate { await gate.evaluate(step: $0, context: $1) }
     }
 
