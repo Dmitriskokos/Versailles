@@ -53,11 +53,16 @@ enum WindowRequest {
         }
 
         var mayBeAboutWindows: Bool {
-            plain.contains { sides[$0] != nil || hiding.contains($0) } || sideBySideEnding != nil || theOtherSide != nil || splitting != nil
+            plain.contains { sides[$0] != nil || hiding.contains($0) } || sideBySideEnding != nil || theOtherSide != nil || asksToSplit
         }
         private var theOtherSide: [String]? { WindowRequest.theOtherSide.first { plain.suffix($0.count).elementsEqual($0) } }
         /// "Divide a tela entre", wherever the courtesies before it end.
         private var splitting: [String]? { WindowRequest.splitting.first { plain[start...].starts(with: $0) } }
+        private var asksToSplit: Bool {
+            var asked = self
+            asked.skip(courtesy)
+            return asked.splitting != nil
+        }
         private var sideBySideEnding: [String]? { sideBySide.first { plain.suffix($0.count).elementsEqual($0) } }
 
         /// Whether any was there.
@@ -143,7 +148,7 @@ enum WindowRequest {
     private static let sideBySide = [["lado", "a", "lado"], ["side", "by", "side"], ["um", "do", "lado", "do", "outro"], ["um", "ao", "lado", "do", "outro"],
                                      ["next", "to", "each", "other"]]
     private static let splitting = ["divide", "divida", "dividir"].map { [$0, "a", "tela", "entre"] } + ["split", "divide"].map { [$0, "the", "screen", "between"] }
-    private static let oneSide = [["de", "um", "lado"], ["num", "lado"], ["em", "um", "lado"], ["on", "one", "side"]]
+    private static let oneSide = [["de", "um", "lado"], ["num", "lado"], ["em", "um", "lado"], ["on", "one", "side"], ["on", "1", "side"]]
     private static let theOtherSide = [["do", "outro"], ["no", "outro"], ["do", "outro", "lado"], ["no", "outro", "lado"], ["on", "the", "other"], ["on", "the", "other", "side"]]
     /// Said at the end, it asks for nothing more.
     private static let forThePerson = [["pra", "mim"], ["para", "mim"], ["for", "me"]]
