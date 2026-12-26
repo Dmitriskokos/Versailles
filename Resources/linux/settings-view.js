@@ -7,91 +7,25 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
-import Cairo from 'cairo';
-import PangoCairo from 'gi://PangoCairo';
 import {scene} from './settings-scenes.js';
-import {palette, ribbon, surface, symbol as pillSymbol} from './look.js';
+import {keycaps, mark, picture, ribbonArt, themePreview, tick, wave} from './settings-art.js';
 
-const SHELL = {width: 864, height: 554, wide: 805, side: 24, inset: 8, groupGap: 18, rowGap: 8, pageTurn: 450};
-// Let the controls move to another line before the words become a column of letters.
-function wrapping() {
-    return new Adw.WrapBox({child_spacing: SHELL.rowGap, line_spacing: SHELL.rowGap, wrap_policy: Adw.WrapPolicy.NATURAL});
-}
+// `height` is what is under the title bar, the whole window on the Mac. The guide has no title bar and uses all of it.
+const SHELL = {width: 864, height: 554, titleBar: 46, wide: 805, side: 24, inset: 8, groupGap: 18, pageTurn: 450};
+/** How far apart the cards of a page are. The others: 10. */
+const ROW_GAPS = {actions: 8, confirmations: 8, privacy: 8};
+/** The sign of each choice of the page Ações. */
+const CHOICE_SIGNS = {fastTyping: 'keyboard', paste: 'paste', foreground: 'foreground', background: 'background'};
+const THEMES = {both: 'system'};
 
 const APP_ICON = 'dev.versailles.Versailles';
-const MARK = 32;
-
-/** Our own drawings for the three action choices: two sheets, one window with a title bar, stacked windows. */
-function actionDrawing(kind, chosen) {
-    const art = new Gtk.DrawingArea({width_request: 28, height_request: 28, valign: Gtk.Align.CENTER,
-        css_classes: ['symbol'], accessible_role: Gtk.AccessibleRole.IMG});
-    art.set_draw_func((_w, cr, width, height) => {
-        cr.save();
-        cr.translate(width / 2, height / 2);
-        cr.setSourceRGBA(...(chosen ? [0.663, 0.929, 1, 1] : [0.663, 0.929, 1, .55]));
-        cr.setLineWidth(1.3);
-        cr.setLineJoin(Cairo.LineJoin.ROUND);
-        if (kind === 'paste') {
-            for (const [dx, dy] of [[-1.5, -1.5], [1.5, 1.5]]) {
-                capsulePath(cr, dx - 4.5, dy - 5.5, 9, 11, 1.5);
-                cr.stroke();
-            }
-            cr.moveTo(3.3, -3.5);
-            cr.lineTo(5.7, -3.5);
-            cr.stroke();
-        } else if (kind === 'foreground') {
-            capsulePath(cr, -7, -6, 14, 12, 1.8);
-            cr.stroke();
-            cr.moveTo(-7, -3);
-            cr.lineTo(7, -3);
-            cr.stroke();
-        } else {
-            capsulePath(cr, -6.5, -5.5, 10, 9, 1.5);
-            cr.stroke();
-            cr.moveTo(-6.5, -2.8);
-            cr.lineTo(3.5, -2.8);
-            cr.stroke();
-            capsulePath(cr, -3.5, -2.5, 10, 9, 1.5);
-            cr.fillPreserve();
-            cr.setSourceRGBA(0.024, 0.043, 0.11, 1);
-            cr.fillPreserve();
-            cr.setSourceRGBA(...(chosen ? [0.663, 0.929, 1, 1] : [0.663, 0.929, 1, .55]));
-            cr.stroke();
-            cr.moveTo(-3.5, 0.2);
-            cr.lineTo(6.5, 0.2);
-            cr.stroke();
-        }
-        cr.restore();
-    });
-    return art;
-}
-
-/** The mark of the Dobra, drawn with the shell's ribbon on a transparent GTK picture. */
-function ribbonArt(size) {
-    const art = new Gtk.DrawingArea({width_request: size, height_request: size, valign: Gtk.Align.CENTER});
-    art.set_draw_func((_w, cr, width, height) => {
-        cr.save();
-        cr.translate((width - height) / 2, 0);
-        ribbon(cr, height, true);
-        cr.restore();
-    });
-    return art;
-}
-
-function capsulePath(cr, x, y, width, height, radius) {
-    const r = Math.max(0, Math.min(radius, width / 2, height / 2));
-    cr.newPath();
-    for (const [cx, cy, turn] of [[x + width - r, y + r, -1], [x + width - r, y + height - r, 0], [x + r, y + height - r, 1], [x + r, y + r, 2]])
-        cr.arc(cx, cy, r, turn * Math.PI / 2, (turn + 1) * Math.PI / 2);
-    cr.closePath();
-}
-const TONES = {ok: 'success', bad: 'error', plain: 'dim-label'};
+const TONES = {ok: 'dim-label', bad: 'error', key: 'key', plain: 'dim-label'};
 /** What a button without words draws: `SettingsLine.Icon` has the characters of the icon font of Windows. */
 const DRAWINGS = {
-    '\uE74A': 'go-up-symbolic', '\uE74B': 'go-down-symbolic', '\uE70F': 'document-edit-symbolic', '\uE74D': 'user-trash-symbolic', '\uE710': 'list-add-symbolic',
+    '\uE74A': 'go-up-symbolic', '\uE74B': 'go-down-symbolic', '\uE70F': 'document-edit-symbolic', '\uE74D': 'user-trash-symbolic', 
 };
 /** These take the whole width, under the words of their row. */
-const WIDE = new Set(['paragraph', 'preview', 'search', 'scene', 'themePreview']);
+const WIDE = new Set(['paragraph', 'preview', 'search', 'scene']);
 const pt = (GLib.get_language_names()[0] ?? '').startsWith('pt');
 
 const output = new GioUnix.OutputStream({fd: 1, close_fd: false});
@@ -103,7 +37,7 @@ const say = (id, value = '') => output.write_all(new TextEncoder().encode(`${JSO
 function read(description) {
     const window = {title: '', at: '', pages: [], setup: null, footer: []};
     let page, group, row, last;
-    const newGroup = (title = '') => page.groups.push(group = {title, rows: [], notes: [], extra: []});
+    const newGroup = (title = '') => page.groups.push(group = {title, rows: [], after: [], extra: []});
     for (const line of description.split('\n')) {
         const [kind, ...fields] = line.split('\t');
         switch (kind) {
@@ -115,7 +49,10 @@ function read(description) {
             group = row = null;
             break;
         }
-        case 'footer_button': case 'footer_status': case 'footer_hint': window.footer.push({kind, fields}); break;
+        case 'footer_button': case 'footer_status': case 'footer_hint':
+            // Settings says it after each page, and it is the same in all of them.
+            if (window.setup || page === window.pages[0]) window.footer.push({kind, fields});
+            break;
         case 'page':
             window.pages.push(page = {id: fields[0], title: fields[1], detail: fields[2] ?? '', groups: []});
             group = row = null;
@@ -132,19 +69,18 @@ function read(description) {
             break;
         case 'note':
             if (!group) newGroup();
-            group.notes.push(fields[0]);
+            group.after.push({kind, fields});
             row = null;
             break;
         case 'item': last.items.push({value: fields[0], title: fields[1]}); break;
         case '': break;
         default: {
             if (!group) newGroup();
-            const extraFields = kind === 'option' && fields[6] ? [...fields.slice(0, 7), ...fields[7].split('\u001F'), 'themePreview'] : null;
-            const control = last = {kind, fields: extraFields ?? fields, items: []};
-            // Without a row of its own it goes beside the title of the group.
+            const control = last = {kind, fields, items: []};
             if (WIDE.has(kind)) group.rows.push(control);
             else if (row) row.controls.push(control);
-            else group.extra.push(control);
+            // Without a row of its own it goes beside the title of the group, or where the group ends.
+            else (group.rows.length ? group.after : group.extra).push(control);
         }
         }
     }
@@ -183,38 +119,23 @@ const CONTROLS = {
     },
 
     button([id, title, look, off, drawing]) {
-        const control = new Gtk.Button({valign: Gtk.Align.CENTER, sensitive: off !== 'off'});
+        const control = new Gtk.Button({valign: Gtk.Align.CENTER, sensitive: off !== 'off', css_classes: ['command']});
         if (look === 'icon') {
-            control.set({icon_name: DRAWINGS[drawing], tooltip_text: title, css_classes: ['flat']});
+            if (DRAWINGS[drawing]) {
+                control.icon_name = DRAWINGS[drawing];
+                control.add_css_class('small');
+            } else {
+                control.child = mark('plus', 22);
+                control.add_css_class('add');
+            }
+            control.tooltip_text = title;
             control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
         } else {
             control.label = title;
         }
         if (look === 'main') control.add_css_class('suggested-action');
-        if (look === 'link' && !['provider.keyPage:jev', 'provider.keyPage:gemini-decision', 'provider.keyPage:opencode-decision', 'provider.keyPage:quebragalho-decision'].includes(id)) control.add_css_class('link');
-        control.connect('realize', () => { if (look === 'link') control.set_state_flags(0, false); });
-        if (['provider.keyPage:jev', 'provider.keyPage:gemini-decision', 'provider.keyPage:opencode-decision', 'provider.keyPage:quebragalho-decision'].includes(id))
-            control.add_css_class('inline-link');
-        if (id === 'provider.add' || id === 'general.welcome') {
-            control.add_css_class('add');
-            control.tooltip_text = title;
-            control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
-            const mark = new Gtk.Box({css_classes: ['symbol'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER});
-            mark.append(new Gtk.Image({icon_name: 'list-add-symbolic'}));
-            control.child = mark;
-        }
+        if (look === 'link') control.add_css_class('link');
         if (id === 'voice.credit') control.add_css_class('underlined');
-        if (id === 'confirm.restore' || id === 'permission.check') control.add_css_class('pill-button');
-        if (look === 'pill') {
-            control.add_css_class('add');
-            control.tooltip_text = title;
-            control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
-            const mark = new Gtk.Box({css_classes: ['symbol'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER});
-            mark.append(new Gtk.Image({icon_name: 'list-add-symbolic', css_classes: ['add-mark']}));
-            control.child = mark;
-        }
-        control.add_css_class('command');
-        if (control.child instanceof Gtk.Label) control.child.wrap = true;
         control.connect('clicked', () => {
             // The field being typed in is said before the button that saves it.
             finishTyping();
@@ -224,10 +145,15 @@ const CONTROLS = {
     },
 
     recorder([id, title, recording]) {
-        const control = new Gtk.ToggleButton({label: title, valign: Gtk.Align.CENTER, css_classes: ['command']});
+        const words = new Gtk.Label({label: title}), inside = new Gtk.Box({spacing: 16, margin_start: 4});
+        inside.append(mark('keyboard', 23, 1.1));
+        inside.append(words);
+        const control = new Gtk.ToggleButton({child: inside, css_classes: ['recorder']});
+        control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
         const keys = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
         control.connect('toggled', () => {
-            control.label = control.active ? recording : title;
+            words.label = control.active ? recording : title;
+            control.update_property([Gtk.AccessibleProperty.LABEL], [words.label]);
             // The keys the system already uses do what they do and do not come here: holding them back takes a question of GNOME.
             if (control.active) control.grab_focus();
         });
@@ -252,8 +178,12 @@ const CONTROLS = {
 
     status([tone, text]) {
         // Two words by themselves are never cut in two lines.
-        const control = new Gtk.Label({label: text, wrap: text.length > 20, valign: Gtk.Align.CENTER, xalign: 1, max_width_chars: 36});
-        control.add_css_class(TONES[tone] ?? 'dim-label');
+        const words = new Gtk.Label({label: text, wrap: text.length > 24, valign: Gtk.Align.CENTER, xalign: 1, max_width_chars: 36,
+            css_classes: [TONES[tone] ?? 'dim-label', 'status']});
+        if (tone !== 'key') return words;
+        const control = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER});
+        control.append(mark('key', 21));
+        control.append(words);
         return control;
     },
 
@@ -278,62 +208,6 @@ const CONTROLS = {
         all.add_overlay(words);
         all.versaillesKeyboard = text;
         return all;
-    },
-
-    /** The pill of the theme, with the ribbon and the stop button of the real Dobra. */
-    themePreview([theme, word, sample]) {
-        const art = new Gtk.DrawingArea({width_request: 178, height_request: 80, halign: Gtk.Align.END, valign: Gtk.Align.CENTER,
-            css_classes: ['pill-preview'], accessible_role: Gtk.AccessibleRole.IMG});
-        art.update_property([Gtk.AccessibleProperty.LABEL], [word]);
-        const dark = Adw.StyleManager.get_default().dark, high = Adw.StyleManager.get_default().high_contrast;
-        const chosen = palette({theme, isDesktopDark: dark, hasContrast: high});
-        const colours = palette({theme: sample ?? theme, isDesktopDark: dark, hasContrast: high});
-        const backdropPalette = palette({theme: dark ? 'dark' : 'light', isDesktopDark: dark, hasContrast: high});
-        art.set_draw_func((_w, cr, width, height) => {
-            cr.setSourceRGBA(0, 0, 0, 0);
-            cr.paintWithAlpha(0);
-            const scale = Math.min(1, width / 178);
-            cr.save();
-            cr.translate((width - 178 * scale) / 2, (height - 80 * scale) / 2);
-            cr.scale(scale, scale);
-            surface(cr, 178, 80, backdropPalette, 24);
-            cr.save();
-            capsulePath(cr, 16, 16, 146, 48, 24);
-            cr.clip();
-            const grad = new Cairo.LinearGradient(16, 16, 162, 64);
-            grad.addColorStopRGBA(0, 0.51, 0.77, 1, .55);
-            grad.addColorStopRGBA(.55, 0.72, 0.65, 1, .55);
-            grad.addColorStopRGBA(1, 0.63, 0.56, 1, .65);
-            cr.setSource(grad);
-            cr.paint();
-            cr.restore();
-            cr.translate(16, 16);
-            surface(cr, 146, 48, colours, 24);
-            cr.save();
-            cr.rectangle(0, 0, 146, 24);
-            cr.clip();
-            ribbon(cr, MARK, true);
-            cr.restore();
-            cr.save();
-            cr.rectangle(0, 0, 72, 24);
-            cr.clip();
-            ribbon(cr, MARK, true);
-            cr.restore();
-            const layout = PangoCairo.create_layout(cr);
-            const face = Pango.FontDescription.from_string('Sans Medium');
-            face.set_absolute_size(15 * Pango.SCALE);
-            layout.set_font_description(face);
-            layout.set_text(word, -1);
-            const [labelWidth, labelHeight] = layout.get_pixel_size();
-            cr.setSourceRGBA(...chosen.text);
-            cr.moveTo(42, 24 - labelHeight / 2 + 10);
-            PangoCairo.show_layout(cr, layout);
-            cr.translate(114, 0);
-            pillSymbol(cr, 'stop', 22, chosen.text);
-            cr.restore();
-
-        });
-        return art;
     },
 
     preview([value, lines]) {
@@ -387,7 +261,7 @@ const CONTROLS = {
         return all;
     },
 
-    scene(fields) { return scene(fields, ribbonArt); },
+    scene,
 
     keys(names) {
         const control = new Gtk.Box({spacing: 4, valign: Gtk.Align.CENTER});
@@ -399,11 +273,6 @@ const CONTROLS = {
         return control;
     },
 };
-
-/** The bar as a theme draws it, with a word in it. */
-function pill(theme, word) {
-    return new Gtk.Label({label: word, valign: Gtk.Align.CENTER, css_classes: ['versailles-pill', theme]});
-}
 
 const inLines = text => text.replaceAll('\u001F', '\n');
 /** As people search: without accents, and without minding the capitals. */
@@ -450,21 +319,20 @@ export class Settings {
             const current = this.buttons.get(this.stack.visible_child_name);
             if (current) this.strip.get_child().scroll_to(current, null);
         });
+        this.bar = new Gtk.Box({css_classes: ['footer', 'closing']});
         this.main = new Adw.ToolbarView({content: this.stack});
-        this.main.add_top_bar(new Adw.HeaderBar());
+        this.titleBar = new Adw.HeaderBar();
+        this.main.add_top_bar(this.titleBar);
         this.main.add_top_bar(this.strip);
+        this.main.add_bottom_bar(this.bar);
         this.steps = new Gtk.Stack({transition_duration: SHELL.pageTurn, hhomogeneous: false, vhomogeneous: false});
         this.footer = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 9, css_classes: ['footer']});
-        this.setup = new Adw.ToolbarView({content: this.steps, css_classes: ['welcome']});
-        const header = new Adw.HeaderBar({title_widget: new Gtk.Box(), css_classes: ['welcome-header']});
-        header.pack_start(ribbonArt(32));
-        header.pack_start(new Gtk.Label({label: 'Versailles', css_classes: ['brand']}));
-        this.progress = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.GROUP});
-        header.pack_end(this.progress);
-        this.setup.add_top_bar(header);
+        this.setup = new Adw.ToolbarView({content: this.steps});
+        this.setup.add_top_bar(this.guideHeader());
         this.setup.add_bottom_bar(this.footer);
+        this.heights = {main: SHELL.height + SHELL.titleBar, setup: SHELL.height};
         this.window = new Adw.ApplicationWindow({
-            application: app, default_width: SHELL.width, default_height: SHELL.height, content: this.main,
+            application: app, default_width: SHELL.width, default_height: this.heights.main, content: this.main,
             icon_name: APP_ICON,
         });
         this.window.add_css_class('versailles');
@@ -500,6 +368,7 @@ export class Settings {
         this.drawn = new Map();
         this.controls = new Map();
         this.buttons = new Map();
+        this.keycaps = null;
         const narrow = new Adw.Breakpoint({condition: Adw.BreakpointCondition.parse(`max-width: ${SHELL.wide - 1}sp`)});
         const resize = compact => {
             this.compact = compact;
@@ -511,6 +380,36 @@ export class Settings {
         narrow.connect('unapply', () => resize(false));
         this.window.set_size_request(320, 300);
         this.window.add_breakpoint(narrow);
+    }
+
+    /** The guide has no title bar: its own header moves the window, and closes it. */
+    guideHeader() {
+        const header = new Gtk.CenterBox({css_classes: ['guide-header']});
+        const close = new Gtk.Button({child: mark('close', 18), valign: Gtk.Align.CENTER, tooltip_text: pt ? 'Fechar' : 'Close', css_classes: ['leave']});
+        close.update_property([Gtk.AccessibleProperty.LABEL], [pt ? 'Fechar' : 'Close']);
+        close.connect('clicked', () => this.window.close());
+        const start = new Gtk.Box({spacing: 7});
+        start.append(close);
+        const ribbon = ribbonArt(32);
+        ribbon.margin_start = 5;
+        start.append(ribbon);
+        start.append(new Gtk.Label({label: 'Versailles', css_classes: ['brand']}));
+        this.progress = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.GROUP});
+        header.start_widget = start;
+        header.end_widget = this.progress;
+        return new Gtk.WindowHandle({child: header});
+    }
+
+    /** Settings and the guide are the same window with other clothes. */
+    wear(content) {
+        if (this.window.content === content) return false;
+        const isGuide = content === this.setup, {main, setup} = this.heights;
+        this.window.content = content;
+        if (isGuide) this.window.add_css_class('guide');
+        else this.window.remove_css_class('guide');
+        // One that the person made another size stays so.
+        if (this.window.default_height === (isGuide ? main : setup)) this.window.default_height = isGuide ? setup : main;
+        return true;
     }
 
     choose(id) {
@@ -529,7 +428,7 @@ export class Settings {
             this.showStep(told);
             return;
         }
-        if (this.window.content !== this.main) this.window.content = this.main;
+        this.wear(this.main);
         const names = told.pages.map(p => p.id + p.title).join();
         if (names !== this.names) {
             this.names = names;
@@ -545,6 +444,7 @@ export class Settings {
                 this.tabs.append(tab);
             }
         }
+        this.drawFooter(this.bar, told.footer);
         for (const page of told.pages) this.draw(page, this.stack);
         const now = section || this.stack.visible_child_name || told.pages[0]?.id;
         const tab = this.buttons.get(now);
@@ -554,8 +454,7 @@ export class Settings {
 
     /** One step of the setup takes the whole window. */
     showStep({setup, pages: [page], footer, at}) {
-        const isNew = this.window.content !== this.setup;
-        if (isNew) this.window.content = this.setup;
+        const isNew = this.wear(this.setup);
         if (this.progressLabel !== setup.label) {
             this.progressLabel = setup.label;
             this.progress.update_property([Gtk.AccessibleProperty.LABEL], [setup.label]);
@@ -570,53 +469,48 @@ export class Settings {
         this.draw(page, this.steps);
         const before = this.steps.visible_child_name;
         this.steps.set_visible_child_full(page.id, isNew || before === page.id ? Gtk.StackTransitionType.NONE : Gtk.StackTransitionType.ROTATE_LEFT_RIGHT);
-        const text = JSON.stringify(footer);
-        if (text !== this.footerText) {
-            this.footerText = text;
-            this.drawFooter(footer);
-        }
+        this.drawFooter(this.footer, footer);
         this.goTo(at);
     }
 
-    drawFooter(lines) {
+    drawFooter(place, lines) {
+        const text = JSON.stringify(lines);
+        if (place.versaillesText === text) return;
+        place.versaillesText = text;
         const held = this.held;
-        while (this.footer.get_first_child()) this.footer.remove(this.footer.get_first_child());
-        const bar = wrapping(), start = new Gtk.Box({spacing: 5, hexpand: true, valign: Gtk.Align.CENTER});
-        bar.child_spacing = 14;
+        while (place.get_first_child()) place.remove(place.get_first_child());
+        // The buttons go to another line before they are cut.
+        const bar = new Adw.WrapBox({child_spacing: 14, line_spacing: 8, wrap_policy: Adw.WrapPolicy.NATURAL, hexpand: true}), start = new Gtk.Box({spacing: 5, hexpand: true, valign: Gtk.Align.CENTER});
         bar.append(start);
         for (const {kind, fields} of lines) {
             if (kind === 'footer_button') {
                 const [id, title, look, off, side] = fields;
                 const button = this.control({kind: 'button', fields: [id, title, look, off]});
                 if (id === 'welcome.back') {
-                    button.label = '';
+                    button.set({child: mark('left', 21), tooltip_text: title});
                     button.add_css_class('back');
-                    button.tooltip_text = title;
                     button.update_property([Gtk.AccessibleProperty.LABEL], [title]);
-                    button.child = new Gtk.Image({icon_name: 'go-previous-symbolic', valign: Gtk.Align.CENTER});
-                } else if (look === 'main' && id !== 'welcome.close') {
-                    const label = new Gtk.Box({spacing: 13, halign: Gtk.Align.CENTER});
-                    label.append(new Gtk.Label({label: title, wrap: title.length > 20}));
-                    label.append(new Gtk.Image({icon_name: 'go-next-symbolic', valign: Gtk.Align.CENTER, css_classes: ['symbol']}));
-                    button.child = label;
+                } else if (look === 'main' && !id.endsWith('.close')) {
+                    const inside = new Gtk.Box({spacing: 13, halign: Gtk.Align.CENTER});
+                    inside.append(new Gtk.Label({label: title}));
+                    inside.append(mark('right', 20));
+                    button.child = inside;
                     button.add_css_class('next');
                     button.update_property([Gtk.AccessibleProperty.LABEL], [title]);
-                } else if (id === 'welcome.close') {
-                    button.add_css_class('close');
                 }
                 (side === 'left' ? start : bar).append(button);
             } else if (kind === 'footer_status') {
                 const status = this.control({kind: 'status', fields});
                 status.set({wrap: true, xalign: 0, max_width_chars: -1});
-                this.footer.append(status);
+                place.append(status);
             } else {
-                const [text, ...keys] = fields;
+                const [words, ...keys] = fields;
                 start.append(CONTROLS.keys(keys));
-                start.append(new Gtk.Label({label: text, wrap: true, css_classes: ['dim-label']}));
+                start.append(new Gtk.Label({label: words, wrap: true, css_classes: ['detail']}));
             }
         }
-        this.footer.append(bar);
-        if (held && this.controls.get(held.name)?.is_ancestor(this.footer)) this.controls.get(held.name).grab_focus();
+        place.append(bar);
+        if (held && this.controls.get(held.name)?.is_ancestor(place)) this.controls.get(held.name).grab_focus();
     }
 
     /** What the person just did put this control here, or is about it. */
@@ -627,7 +521,8 @@ export class Settings {
 
     showLevel(percent) {
         const bar = this.controls.get('level');
-        if (bar) bar.value = percent;
+        if (bar?.hear) bar.hear(percent);
+        else if (bar) bar.value = percent;
     }
 
     /** The control that has the keyboard, and what is selected in it. Null for none of a page. */
@@ -648,53 +543,42 @@ export class Settings {
             last.text = '';
             return;
         }
-        const place = last ? (last.widget.get_child()?.vadjustment.value ?? last.widget.vadjustment.value) : 0, held = this.held;
-        const inside = new Gtk.Box({spacing: SHELL.groupGap, orientation: Gtk.Orientation.VERTICAL,
+        const place = last?.widget.vadjustment.value ?? 0, held = this.held;
+        const inside = new Gtk.Box({spacing: SHELL.groupGap, orientation: Gtk.Orientation.VERTICAL, css_classes: ['page', `page-${page.id}`],
             margin_top: SHELL.inset, margin_bottom: SHELL.inset, margin_start: SHELL.side, margin_end: SHELL.side});
-        const cards = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.groupGap, hexpand: true});
-        let layout;
+        const cards = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.groupGap, hexpand: true, valign: page.story ? Gtk.Align.CENTER : Gtk.Align.START});
+        // What changes place when the window is narrow.
+        const folds = [];
         if (page.story) {
-            const story = this.story(page.story);
+            const story = this.story(page), isTest = page.story.step === 6;
+            // The last test keeps on the right only what is tried. The rest goes under the words, as on the Mac.
+            if (isTest) for (const row of page.groups.flatMap((group, i) => i ? group.rows : group.rows.splice(1))) story.append(this.aside(row));
             // A long list of providers must not push its heading below the first screen.
-            const column = new Gtk.Box({valign: Gtk.Align.START});
-            column.append(story);
+            const column = new Adw.Clamp({child: story, valign: Gtk.Align.START});
             inside.append(column);
-            cards.valign = Gtk.Align.CENTER;
-            layout = compact => {
+            folds.push(compact => {
                 inside.set({orientation: compact ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL,
                     spacing: compact ? 20 : 28, margin_start: compact ? SHELL.side : 48, margin_end: compact ? SHELL.side : 48,
                     height_request: compact ? -1 : 368});
-                column.height_request = compact ? -1 : 368;
-                story.set({width_request: compact ? -1 : page.story.width, hexpand: !!compact});
-            };
-            layout(this.compact);
+                const {width} = page.story, most = compact ? SHELL.wide : width;
+                column.set({height_request: compact ? -1 : 368, width_request: compact ? -1 : width, hexpand: !!compact, maximum_size: most, tightening_threshold: most});
+            });
+            if (isTest) page = {...page, groups: page.groups.slice(0, 1)};
         }
-        if (page.detail) cards.append(new Gtk.Label({label: page.detail, wrap: true, xalign: 0, css_classes: ['dim-label']}));
-        for (const group of page.groups) cards.append(this.group(group));
+        if (page.detail) cards.append(new Gtk.Label({label: page.detail, wrap: true, xalign: 0, css_classes: ['detail']}));
+        for (const group of page.groups) cards.append(this.group(group, page, folds));
         inside.append(cards);
+        const layout = compact => folds.forEach(fold => fold(compact));
+        layout(!!this.compact);
         const widget = new Gtk.ScrolledWindow({child: inside, hscrollbar_policy: Gtk.PolicyType.NEVER});
         const visible = stack.visible_child_name;
-        let layer = widget;
-        if (!page.story) {
-            const close = this.known(CONTROLS.button(['settings.close', pt ? 'Fechar' : 'Close', 'main', '']), 'settings.close');
-            close.add_css_class('close');
-            layer = new Gtk.Overlay({child: widget});
-            layer.add_overlay(close);
-            close.set({halign: Gtk.Align.END, valign: Gtk.Align.END, margin_end: SHELL.side, margin_bottom: 16});
-            const follow = () => {
-                const v = widget.vadjustment;
-                close.visible = v.value + v.page_size >= v.upper - 2;
-            };
-            widget.connect('notify::vadjustment', () => { widget.vadjustment.connect('changed', follow); follow(); });
-            widget.vadjustment.connect('value-changed', follow);
-        }
         if (last) {
             stack.remove(last.widget);
-            for (const [name, control] of lastControls) if (this.controls.get(name) === control && !control.is_ancestor(widget) && !control.is_ancestor(stack)) this.controls.delete(name);
+            for (const [name, control] of lastControls) if (this.controls.get(name) === control && !control.get_root()) this.controls.delete(name);
         }
-        stack.add_named(layer, page.id);
+        stack.add_named(widget, page.id);
         if (visible && stack.get_child_by_name(visible)) stack.visible_child_name = visible;
-        this.drawn.set(page.id, {text, widget: layer, layout});
+        this.drawn.set(page.id, {text, widget, layout});
         const again = held && visible === page.id && this.controls.get(held.name);
         if (again) {
             (again.versaillesKeyboard ?? again).grab_focus();
@@ -711,16 +595,53 @@ export class Settings {
         return control && this.known(control, kind === 'level' ? kind : fields[0]);
     }
 
-    story({step, width, title, body, detail}) {
+    story({story: {step, width, title, body, detail}, groups}) {
         const story = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 17, valign: Gtk.Align.CENTER, css_classes: ['story']});
         const line = (label, style) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR,
             xalign: 0, max_width_chars: 1, css_classes: [style]});
         const heading = line(title, step === 1 ? 'hero' : width < 260 ? 'short-title' : 'step-title');
         heading.accessible_role = Gtk.AccessibleRole.HEADING;
         story.append(heading);
-        story.append(line(body, step === 1 ? 'intro' : 'body-copy'));
-        if (detail) story.append(line(detail, 'detail'));
+        const [, hold, request] = step === 6 && /^(.*:) (“.*”)$/.exec(body) || [];
+        const isDone = step === 6 && groups[0]?.rows[0]?.fields?.[2] === '1';
+        if (request) {
+            // What to say, large.
+            const say = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2});
+            say.append(line(hold, 'hold'));
+            say.append(line(request, 'to-say'));
+            story.append(say);
+        } else {
+            story.append(line(body, isDone ? 'it-was-you' : step === 1 ? 'intro' : 'body-copy'));
+        }
+        // On the Mac it is said once, on the card.
+        if (detail && detail !== groups[0]?.rows[0]?.detail) story.append(line(detail, isDone ? 'it-opened' : 'detail'));
         return story;
+    }
+
+    /** One row of the last test under its story, with no card. */
+    aside({title, detail, controls}) {
+        const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6, css_classes: ['aside']});
+        for (const {kind, fields, items} of controls) {
+            const control = this.control({kind, fields, items});
+            if (!control) continue;
+            control.halign = Gtk.Align.START;
+            if (kind === 'switch') {
+                const line = new Gtk.Box({spacing: 9}), words = new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true, max_width_chars: 1, css_classes: ['row-title']});
+                line.append(control);
+                line.append(words);
+                const press = new Gtk.GestureClick();
+                press.connect('released', () => { if (control.sensitive) control.activate(); });
+                words.add_controller(press);
+                box.append(line);
+                control.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [title, detail]);
+            } else {
+                box.append(control);
+                control.update_property([Gtk.AccessibleProperty.DESCRIPTION], [[title, detail].join(' ')]);
+            }
+        }
+        const isLink = controls.some(({fields}) => fields[2] === 'link');
+        if (detail && !isLink) box.append(new Gtk.Label({label: detail, wrap: true, xalign: 0, max_width_chars: 1, css_classes: ['caption']}));
+        return box;
     }
 
     /** A click leaves the keyboard where it is: what was typed is said by the click itself, and not between the press and the
@@ -732,113 +653,192 @@ export class Settings {
         return control;
     }
 
-    group({title, rows, notes, extra}) {
-        const group = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.rowGap});
-        if (title || extra.length) {
-            const header = wrapping();
+    group({title, rows, after, extra}, page, folds) {
+        const gap = ROW_GAPS[page.id] ?? 10;
+        const group = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: gap});
+        const beside = [];
+        for (let control of extra) {
+            // A button by a title is a button there, never a link. The one that looks again at what is allowed comes last.
+            if (control.kind === 'button' && control.fields[2] === 'link') control = {...control, fields: control.fields.with(2, 'plain')};
+            if (control.kind === 'button' && page.id === 'permissions') {
+                after = [control, ...after];
+                continue;
+            }
+            // The keys stand alone, large, and the title is what they are called.
+            if (control.kind === 'keys') {
+                const keys = this.keycaps = keycaps(control.fields);
+                keys.update_property([Gtk.AccessibleProperty.LABEL], [[title, control.fields.join(' + ')].filter(Boolean).join(': ')]);
+                group.append(keys);
+                title = '';
+            } else {
+                beside.push(this.control(control));
+            }
+        }
+        // On the Mac the wave of the voice has no title over it.
+        const isVoiceTest = page.story && rows.some(row => row.controls?.some(c => c.kind === 'level'));
+        if (title && !isVoiceTest || beside.length) {
+            const header = new Gtk.Box({spacing: 8});
             header.append(new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true,
                 accessible_role: Gtk.AccessibleRole.HEADING, css_classes: ['heading']}));
-            for (const control of extra.map(c => this.control(c)).filter(Boolean)) header.append(control);
+            for (const control of beside.filter(Boolean)) header.append(control);
             group.append(header);
         }
         const choices = new Map();
-        const fromPermissions = rows.some(r => (r.controls ?? []).some(c => c.kind === 'status' && c.fields[1] === (pt ? 'Liberado' : 'Allowed')));
+        // Rows with a line under them touch each other.
+        let run = null;
         for (const row of rows) {
             if (WIDE.has(row.kind)) {
-                const control = this.control(row);
-                group.append(control);
+                run = null;
+                group.append(this.control(row));
                 continue;
             }
-            const content = wrapping();
-            const line = new Gtk.ListBoxRow({child: content, activatable: false, focusable: false});
-            const words = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true, valign: Gtk.Align.CENTER});
-            const heading = new Gtk.Box({spacing: 6});
-            if (row.title) {
-                heading.append(new Gtk.Label({label: row.title, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, max_width_chars: row.title.length > 36 ? 90 : 28, css_classes: ['row-title']}));
-                words.append(heading);
+            const {widget, isDivided} = row.kind === 'option' ? this.option(row, page, choices) : this.row(row, page, folds, isVoiceTest);
+            if (!isDivided) {
+                run = null;
+                group.append(widget);
+                continue;
             }
-            if (row.detail) words.append(new Gtk.Label({label: row.detail, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, max_width_chars: 28, xalign: 0, css_classes: ['detail']}));
-            let toggle;
-            const suffix = [];
-            if (row.kind === 'option') {
-                const check = new Gtk.CheckButton({active: row.on, valign: Gtk.Align.CENTER, group: choices.get(row.id) ?? null});
-                const checkWrap = new Gtk.Box({valign: Gtk.Align.CENTER, halign: Gtk.Align.CENTER, css_classes: ['choice-dot']});
-                checkWrap.append(check);
-                const mark = new Gtk.Image({icon_name: 'object-select-symbolic', valign: Gtk.Align.CENTER, halign: Gtk.Align.CENTER, css_classes: ['choice-mark']});
-                const overlay = new Gtk.Overlay({child: checkWrap});
-                overlay.add_overlay(mark);
-                const show = () => { mark.visible = check.active; checkWrap.set({css_classes: check.active ? ['choice-dot', 'chosen'] : ['choice-dot']}); };
-                check.connect('notify::active', show);
-                show();
-                content.append(this.known(overlay, row.id + row.value));
-                if (!choices.has(row.id)) choices.set(row.id, check);
-                check.connect('toggled', () => { if (check.active) say(row.id, row.value); });
-                toggle = check;
-                if (row.badge) heading.append(new Gtk.Label({label: row.badge, valign: Gtk.Align.CENTER, css_classes: ['badge']}));
-                const actionIcon = {fastTyping: 'input-keyboard', paste: '', foreground: '', background: ''}[row.value];
-                if (actionIcon) suffix.push(new Gtk.Image({icon_name: actionIcon + '-symbolic', valign: Gtk.Align.CENTER, css_classes: ['symbol']}));
-                else if (row.sample) suffix.push(CONTROLS.themePreview([row.sample, row.word, row.sample]));
-                else if (['paste', 'foreground', 'background'].includes(row.value)) suffix.push(actionDrawing(row.value, row.on));
-            }
-            if (fromPermissions && row.kind === 'row') {
-                const ok = (row.controls ?? []).some(c => c.kind === 'status' && c.fields[0] === 'ok');
-                if (ok) {
-                    const mark = new Gtk.Box({css_classes: ['symbol', 'permission-check'], valign: Gtk.Align.CENTER});
-                    mark.append(new Gtk.Image({icon_name: 'object-select-symbolic'}));
-                    content.append(mark);
-                }
-            }
-            const trailing = [], prefix = [], right = [];
-            for (const control of row.controls.map(c => this.control(c)).filter(Boolean)) {
-                if (row.title && !(control instanceof Gtk.Button) && control.tooltip_text == null) control.update_property?.([Gtk.AccessibleProperty.LABEL], [row.title]);
-                if (control instanceof Gtk.Switch) trailing.push(control);
-                else if (control.get_css_classes().includes('inline-link')) prefix.push(control);
-                else if (fromPermissions && control instanceof Gtk.Label) { control.wrap = false; control.max_width_chars = -1; right.push(control); }
-                else trailing.push(control);
-            }
-            const leadingSwitch = trailing[0];
-            if (leadingSwitch && (group.id === 'general' || group.id === 'voice' || group.id === 'privacy')) {
-                content.append(leadingSwitch);
-                trailing.shift();
-            }
-            for (const control of prefix) content.append(control);
-            if (row.kind === 'option' && (group.id === 'permissions' || group.id === 'voice')) content.append(words);
-            else if (row.title || row.detail) content.append(words);
-            if (row.kind === 'option' && (group.id === 'permissions' || group.id === 'voice')) {
-                for (const sample of suffix) content.append(sample);
-            }
-            if (trailing.some(c => c instanceof Gtk.Switch) && (group.id === 'confirmations' || rows.some(r => (r.controls ?? []).some(c => c.kind === 'switch' && c.fields[0].startsWith('confirm.'))))) {
-                content.append(new Gtk.Label({label: '', hexpand: true}));
-                const ask = new Gtk.Label({label: pt ? 'Perguntar antes' : 'Ask before', valign: Gtk.Align.CENTER, xalign: 1, css_classes: ['row-title']});
-                content.append(ask);
-            }
-            for (const sample of row.kind === 'option' && (group.id === 'permissions' || group.id === 'voice') ? [] : suffix) content.append(sample);
-            const after = new Gtk.Box({spacing: 8, halign: Gtk.Align.END, hexpand: true, valign: Gtk.Align.CENTER});
-            for (const control of [...right, ...trailing]) after.append(control);
-            if (right.length || trailing.length) content.append(after);
-            if (leadingSwitch) toggle = leadingSwitch;
-            const picked = row.kind === 'option' || row.controls.some(c => c.kind === 'switch' && c.fields[0].startsWith('confirm.'));
-            const plain = group.id === 'permissions' || /permission\./.test(row.controls.map(c => c.fields[0]).join()) || fromPermissions;
-            line.add_css_class(plain ? 'permission' : picked ? 'choice' : 'surface');
-            if (toggle) {
-                toggle.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [row.title, row.detail]);
-                line.activatable = true;
-            }
-            if (picked && toggle) {
-                const mark = () => toggle.active ? line.add_css_class('chosen') : line.remove_css_class('chosen');
-                toggle.connect('notify::active', mark);
-                mark();
-            }
-            const list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.NONE, css_classes: ['panel']});
-            if (toggle) list.connect('row-activated', () => { if (toggle.sensitive) toggle.activate(); });
-            list.append(line);
-            group.append(list);
+            if (!run) group.append(run = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL}));
+            run.append(widget);
         }
-        if (!notes.length) return group;
-        const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
-        box.append(group);
-        for (const note of notes) box.append(new Gtk.Label({label: note, wrap: true, xalign: 0, css_classes: ['dim-label', 'caption']}));
-        return box;
+        for (const line of after) {
+            if (line.kind === 'note') {
+                group.append(new Gtk.Label({label: line.fields[0], wrap: true, xalign: 0, css_classes: ['caption']}));
+            } else {
+                const control = this.control(line);
+                if (!control) continue;
+                control.halign = Gtk.Align.START;
+                group.append(control);
+            }
+        }
+        return group;
+    }
+
+    /** The name of a row and what it says of it. */
+    words({title, detail, badge}, style = 'detail', spacing = 3) {
+        const words = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing, hexpand: true, valign: Gtk.Align.CENTER});
+        const line = (label, name) => new Gtk.Label({label, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, css_classes: [name]});
+        if (title) {
+            const heading = new Gtk.Box({spacing: 6});
+            heading.append(line(title, 'row-title'));
+            if (badge) heading.append(new Gtk.Label({label: badge, valign: Gtk.Align.CENTER, css_classes: ['badge']}));
+            words.append(heading);
+        }
+        if (detail) words.append(line(detail, style));
+        return words;
+    }
+
+    /** One card. `toggle`: what a click anywhere in it changes. */
+    card(content, styles, {title, detail}, toggle = null) {
+        const line = new Gtk.ListBoxRow({child: content, activatable: !!toggle, focusable: false, css_classes: styles});
+        const list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.NONE, css_classes: ['panel']});
+        if (toggle) {
+            toggle.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [title, detail]);
+            list.connect('row-activated', () => { if (toggle.sensitive) toggle.activate(); });
+        }
+        list.append(line);
+        return {widget: list, line};
+    }
+
+    static marksWhenOn(toggle, line) {
+        const show = () => toggle.active ? line.add_css_class('chosen') : line.remove_css_class('chosen');
+        toggle.connect('notify::active', show);
+        show();
+    }
+
+    option(row, page, choices) {
+        const isTheme = !!row.sample, side = isTheme ? 18 : 17;
+        const check = new Gtk.CheckButton({active: row.on, valign: Gtk.Align.CENTER, group: choices.get(row.id) ?? null});
+        if (!choices.has(row.id)) choices.set(row.id, check);
+        check.connect('toggled', () => { if (check.active) say(row.id, row.value); });
+        const sign = tick(side), choice = new Gtk.Overlay({child: check, valign: Gtk.Align.CENTER, css_classes: ['choice-mark']});
+        choice.add_overlay(sign);
+        const show = () => { sign.visible = check.active; };
+        check.connect('notify::active', show);
+        show();
+        this.known(check, row.id + row.value);
+        const content = new Gtk.Box({spacing: isTheme ? 14 : 12});
+        content.append(choice);
+        content.append(this.words(row, 'detail', isTheme ? 3 : 1));
+        if (isTheme) content.append(themePreview(THEMES[row.sample] ?? row.sample, row.word));
+        else if (CHOICE_SIGNS[row.value]) content.append(mark(CHOICE_SIGNS[row.value], 28));
+        const {widget, line} = this.card(content, [isTheme ? 'theme' : 'choice'], row, check);
+        Settings.marksWhenOn(check, line);
+        return {widget};
+    }
+
+    row(row, page, folds, isVoiceTest) {
+        const {title, detail} = row;
+        const isOf = (kind, start) => row.controls.some(c => c.kind === kind && c.fields[0]?.startsWith(start));
+        const isPermission = (page.id === 'permissions' || page.id === 'setup2') && isOf('status', '');
+        const isProvider = isOf('button', 'provider.edit:'), isDivided = isPermission || isProvider;
+        const isHeard = page.id === 'setup6' && isOf('status', '');
+        const recorder = row.controls.find(c => c.kind === 'recorder');
+        const lead = [], trail = [];
+        let toggle = null, word = '';
+        if (isPermission) lead.push(mark(isOf('status', 'ok') ? 'check' : 'ring', 29));
+        if (isHeard) lead.push(mark('voice', 26));
+        for (const {kind, fields, items} of row.controls) {
+            // The guide says it with the drawing and the words.
+            if (isHeard && kind === 'status') continue;
+            const control = kind === 'level' && isVoiceTest ? this.known(wave(title), 'level') : this.control({kind, fields, items});
+            if (!control) continue;
+            if (kind !== 'button' && kind !== 'recorder' && control.tooltip_text === null) control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
+            if (kind === 'recorder' && this.keycaps) {
+                const {keycaps: keys} = this;
+                control.connect('notify::active', () => keys.press(control.active));
+            }
+            if (kind !== 'switch') {
+                trail.push(control);
+                continue;
+            }
+            word = fields[3] ?? '';
+            // What is asked before, and each provider, is turned on at the end of its row. All the others, at its start.
+            if (word || isProvider) trail.push(control);
+            else lead.push(control);
+            if (!isProvider) toggle = control;
+        }
+        if (isVoiceTest) {
+            const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2}), line = new Gtk.Box({spacing: 8});
+            for (const control of trail) line.append(control);
+            box.append(line);
+            box.append(new Gtk.Label({label: detail, wrap: true, xalign: 0, css_classes: ['detail']}));
+            return {widget: box};
+        }
+        if (!title && !detail) {
+            const line = new Gtk.Box({spacing: 14});
+            for (const control of trail) line.append(control);
+            return {widget: line};
+        }
+        if (recorder) {
+            const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 10});
+            box.append(new Gtk.Label({label: title, wrap: true, xalign: 0, css_classes: ['heading']}));
+            for (const control of trail) box.append(control);
+            if (detail) box.append(new Gtk.Label({label: detail, wrap: true, xalign: 0, css_classes: ['detail', 'strong']}));
+            return this.card(box, ['surface'], row);
+        }
+        const content = new Gtk.Box({spacing: 12}), front = new Gtk.Box({spacing: toggle ? 9 : isPermission ? 10 : 12, hexpand: true});
+        for (const control of lead) {
+            control.valign = Gtk.Align.CENTER;
+            front.append(control);
+        }
+        front.append(this.words(row, isHeard ? 'heard' : 'detail', isHeard ? 4 : word ? 1 : 3));
+        content.append(front);
+        if (trail.length) {
+            const end = new Gtk.Box({spacing: word ? 9 : isProvider ? 12 : 8, valign: Gtk.Align.CENTER});
+            for (const control of trail) end.append(control);
+            if (word) end.append(new Gtk.Label({label: word, css_classes: ['ask-before']}));
+            content.append(end);
+            // No button is ever cut: where there is no room for both, it goes under the words.
+            if (!(trail.length === 1 && trail[0] instanceof Gtk.Switch && !word)) folds.push(compact => {
+                content.set({orientation: compact ? Gtk.Orientation.VERTICAL : Gtk.Orientation.HORIZONTAL, spacing: compact ? 8 : 12});
+                end.halign = compact ? Gtk.Align.START : Gtk.Align.END;
+            });
+        }
+        const styles = isPermission ? ['permission'] : isProvider ? ['provider'] : isHeard ? ['surface', 'heard-card'] : word ? ['choice'] : ['surface'];
+        const {widget, line} = this.card(content, styles, row, toggle);
+        if (word) Settings.marksWhenOn(toggle, line);
+        return {widget, isDivided};
     }
 
     ask({title, body, yes}) {
