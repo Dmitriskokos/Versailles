@@ -848,6 +848,8 @@ public final class WakeController {
         }
         orderOver?.resume()
         orderOver = nil
+        // Not a command in the queue: at its end the app would rest, and the sentence goes on.
+        Task { [listener] in await listener?.orderOver() }
     }
 
     /// What ran of a sentence that is over now, once it did. Nil: the person stopped it, or nobody knows any more.
