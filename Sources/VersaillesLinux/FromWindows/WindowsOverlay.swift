@@ -54,13 +54,17 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     /// Called when the pill's stop button (or tray "Parar agente") arrives
     /// through `handleAction`.
     public let onStop: (@Sendable () -> Void)?
-    private var confirmations: [String: CheckedContinuation<Bool, Never>] = [:]
+    /// The Mac's gate, as it is: one question at a time, none expired, blocked or with nothing to ask, and only a yes in time.
+    @MainActor private lazy var gate = ConfirmationGate()
     private var presentedQuestion: Foundation.UUID?
+    /// Which showing of that question is on the screen.
+    private var presentedToken: Foundation.UUID?
+    /// Nothing else was drawn in its place since.
+    private var isQuestionDrawn = false
     private var invitation: (question: Foundation.UUID, text: String)?
     private var currentHint: String?
+    /// What the held shortcut hears, in the place of the hint.
     private var answerWords: String?
-    /// The pill says that the microphone is open for the next request, with nothing running.
-    private var showsWindow = false
     /// When the answer on the screen will have been read, as the extension counts it.
     private var answerIsRead: ContinuousClock.Instant?
 
@@ -73,8 +77,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     // MARK: - Overlay protocol
 
     public func show(state: AgentState, detail: String?) async {
-        lock.withLock { showsWindow = false }
-        host?.overlayShow(stateCode: Self.stateCode(for: state), detail: detail.map(Self.asCalledHere))
+        if state != .awaitingConfirmation { lock.withLock { isQuestionDrawn = false } }
+        host?.overlayShow(stateCode: Self.stateCode(for: state), detail: detail.map { Self.drawn(Self.asCalledHere($0)) })
     }
 
     /// The shared texts call it as the Mac's menu does. The window here is "Configurações", and Ubuntu has another program called "Ajustes".
@@ -99,46 +103,43 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
-        let requestID = request.id.uuidString
-        let remaining = request.expiresAt.timeIntervalSinceNow
-        let bufferedInvitation = lock.withLock { () -> String? in
-            presentedQuestion = request.id
+        await ask(request)
+    }
+
+    @MainActor
+    private func ask(_ request: ConfirmationRequest) async -> Bool {
+        var presentation: Foundation.UUID?
+        let approved = await gate.ask(request) { token in
+            presentation = token
+            present(request, token)
+        }
+        // A newer question may have taken this one's place: its card stays.
+        let wasOnScreen = lock.withLock { () -> Bool in
+            guard let presentation, presentedToken == presentation else { return false }
+            (presentedQuestion, presentedToken, invitation) = (nil, nil, nil)
+            (currentHint, answerWords) = (nil, nil)
+            return isQuestionDrawn
+        }
+        if wasOnScreen { host?.overlayHide() }
+        return approved
+    }
+
+    private func present(_ request: ConfirmationRequest, _ token: Foundation.UUID) {
+        let invited = lock.withLock { () -> String? in
+            (presentedQuestion, presentedToken, isQuestionDrawn) = (request.id, token, true)
             (currentHint, answerWords) = (nil, nil)
             return invitation?.question == request.id ? invitation?.text : nil
         }
-        if !headless {
-            host?.overlayConfirm(
-                requestID: requestID,
-                summary: request.summary,
-                risk: Self.riskLabel(request.risk),
-                timeoutSeconds: max(1, Int(remaining.rounded(.up)))
-            )
-            if let bufferedInvitation {
-                host?.overlayConfirmInvitation(bufferedInvitation)
-            }
-        }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                lock.lock()
-                confirmations[requestID] = continuation
-                lock.unlock()
-                let nanos = UInt64(max(0, remaining) * 1_000_000_000)
-                Task { [weak self] in
-                    if nanos > 0 {
-                        try? await Task.sleep(nanoseconds: nanos)
-                    }
-                    self?.resolveConfirmation(id: requestID, approved: false)
-                }
-            }
-        } onCancel: {
-            resolveConfirmation(id: requestID, approved: false)
-        }
+        guard !headless else { return }
+        host?.overlayConfirm(requestID: request.id.uuidString, summary: Self.drawn(request.onScreen), risk: Self.riskLabel(request.risk),
+                             timeoutSeconds: max(1, Int(request.expiresAt.timeIntervalSinceNow.rounded(.up))))
+        if let invited { host?.overlayConfirmInvitation(invited) }
     }
 
     public func showConfirmationHint(_ text: String) async {
         let active = lock.withLock { () -> Bool in
-            guard !confirmations.isEmpty else { return false }
-            currentHint = text
+            guard presentedToken != nil else { return false }
+            (currentHint, answerWords) = (text, nil)
             return true
         }
         guard active else { return }
@@ -154,6 +155,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         host?.overlayConfirmInvitation(text)
     }
 
+    /// A question waits for its answer on the pill.
     var isAsking: Bool { lock.withLock { presentedQuestion != nil } }
 
     /// What the held shortcut hears, under the question; nil gives the line back. The question itself does not move.
@@ -161,9 +163,9 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         let line = lock.withLock { () -> String? in
             guard presentedQuestion != nil, answerWords != words else { return nil }
             answerWords = words
-            return words ?? currentHint ?? ""
+            return words.map(Self.drawn) ?? currentHint ?? ""
         }
-        if let line, !headless { host?.overlayConfirmHint(line) }
+        if let line, !headless { host?.overlayConfirmHint(line, isHeard: words != nil) }
     }
 
     /// What was said before is still becoming words.
@@ -190,40 +192,29 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func hide() async {
-        // A request that ended says so late: what is open now has an end of its own.
-        guard lock.withLock({ !showsWindow }) else { return }
         host?.overlayHide()
     }
 
     var hasAnAnswer: Bool { lock.withLock { answerIsRead.map { .now < $0 } == true } }
 
-    // PORT: the extension has no pill with the time that is left, and no place for a notice.
-
-    /// The microphone is open for what the person says next. `ofTheSession`: "Ativar escuta", whose session closes the pill itself.
-    func showOpenMicrophone(remaining _: Int, total _: Int, face: OpenWindowHearing.Face = .ready, ofTheSession: Bool = false) {
-        let isAsking = lock.withLock { () -> Bool in
-            if presentedQuestion == nil { showsWindow = !ofTheSession }
-            return presentedQuestion != nil
+    /// The microphone still open after a request, under what the pill shows (`LinuxUIHost.overlayOpenMicrophone`).
+    public func showOpenMicrophone(remaining: Int, total: Int, face: OpenWindowHearing.Face = .ready, ofTheSession: Bool = false) {
+        guard !headless else { return }
+        let face: OpenWindowHearing.Face = switch face {
+        case .ready: .ready
+        case let .words(words): .words(Self.drawn(words))
+        case let .explanation(line): .explanation(Self.drawn(line))
         }
-        guard !isAsking else { return }
-        let line = switch face {
-        case .ready: appText("Pode continuar a falar", "You can keep talking")
-        case let .words(words): Self.drawn(words)
-        case let .explanation(why): Self.drawn(why)
-        }
-        host?.overlayShow(stateCode: Self.stateCode(for: .listening), detail: line)
+        host?.overlayOpenMicrophone(remaining: remaining, total: total, face: face, ofTheSession: ofTheSession)
     }
 
-    func hideOpenMicrophone() {
-        guard lock.withLock({ defer { showsWindow = false }; return showsWindow }) else { return }
-        host?.overlayHide()
-    }
+    public func hideOpenMicrophone() { host?.hideOpenMicrophone() }
 
-    /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is taken.
-    func showNotice(_ title: String, _ text: String) -> Bool {
-        guard let host, lock.withLock({ presentedQuestion == nil && !showsWindow }), !hasAnAnswer else { return false }
-        host.overlayShow(stateCode: Self.stateCode(for: .interrupted), title: Self.asCalledHere(title), detail: Self.asCalledHere(text))
-        return true
+    /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is
+    /// taken.
+    public func showNotice(_ title: String, _ text: String) -> Bool {
+        guard !isAsking, !headless else { return false }
+        return host?.overlayNotice(title: Self.drawn(title), text: Self.drawn(text)) ?? false
     }
 
     // MARK: - Extras
@@ -242,17 +233,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     /// Resolves a pending `requestConfirmation`, exactly once. Called by the
     /// host action routing (`handleAction`) and directly by tests.
     public func resolveConfirmation(id: String, approved: Bool) {
-        lock.lock()
-        let continuation = confirmations.removeValue(forKey: id)
-        if presentedQuestion?.uuidString == id {
-            presentedQuestion = nil
-            (currentHint, answerWords) = (nil, nil)
-            invitation = nil
-        }
-        lock.unlock()
-        guard let continuation else { return }
-        host?.overlayHide()
-        continuation.resume(returning: approved)
+        guard let token = lock.withLock({ presentedQuestion?.uuidString == id ? presentedToken : nil }) else { return }
+        Task { @MainActor [weak self] in self?.gate.answer(approved, token: token) }
     }
 
     /// Routes one `WindowsUIAction` arriving from `WindowsUIHost.onAction`.
@@ -263,6 +245,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         case let .confirmationResolved(requestID, approved):
             resolveConfirmation(id: requestID, approved: approved)
         case .stopRequested:
+            // At once, whatever the session is waiting for.
+            declinePresentedConfirmation()
             onStop?()
         default:
             break
@@ -271,7 +255,13 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
     /// Number of confirmations still waiting for a resolution (tests/diagnostics).
     public var pendingConfirmationCount: Int {
-        lock.withLock { confirmations.count }
+        lock.withLock { presentedToken == nil ? 0 : 1 }
+    }
+
+    /// Say no to the question on the screen, never yes. Nothing when there is none.
+    public func declinePresentedConfirmation() {
+        guard let id = lock.withLock({ presentedQuestion?.uuidString }) else { return }
+        resolveConfirmation(id: id, approved: false)
     }
 
     // MARK: - Mapping helpers
@@ -305,56 +295,29 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 }
 
-/// The visible cursor that travels to each point before the real mouse acts,
-/// drawn by the native pointer-guide window (`mode` 1=moving, 2=clicking,
-/// 3=typing). Never receives input itself.
-public final class WindowsPointerGuide: PointerGuide, @unchecked Sendable {
-    private let lock = NSLock()
+/// The visible cursor that travels to each point before the real mouse acts. The extension moves it with the frames of the screen
+/// (`cursor.js`), and says how long it takes.
+public final class WindowsPointerGuide: PointerGuide {
     private let host: WindowsUIHost?
-    private var current: Point?
 
-    public init(host: WindowsUIHost? = nil) {
-        self.host = host
-    }
+    public init(host: WindowsUIHost? = nil) { self.host = host }
 
     public func travel(to point: Point) async {
-        let origin = lock.withLock { current } ?? point
-        let distance = hypot(point.x - origin.x, point.y - origin.y)
-        let totalMilliseconds = Self.milliseconds(PointerTravel.duration(distance: distance))
-        let steps = max(1, totalMilliseconds / 16)
-        for step in 1...steps {
-            let t = Double(step) / Double(steps)
-            host?.pointerUpdate(
-                x: origin.x + (point.x - origin.x) * t,
-                y: origin.y + (point.y - origin.y) * t,
-                mode: 1
-            )
-            try? await Task.sleep(nanoseconds: 16_000_000)
-        }
-        host?.pointerUpdate(x: point.x, y: point.y, mode: 1)
-        lock.withLock { current = point }
+        guard !Task.isCancelled, let time = await host?.arrowTravels(to: point), time > .zero else { return }
+        // One frame more, so it was drawn there when the click goes out.
+        try? await Task.sleep(for: time + .milliseconds(16))
     }
 
     public func click() async {
-        guard let point = lock.withLock({ current }) else { return }
-        host?.pointerUpdate(x: point.x, y: point.y, mode: 2)
+        guard !Task.isCancelled else { return }
+        host?.arrow(.click)
     }
 
     public func beginTyping(near point: Point?) async {
-        if let point {
-            await travel(to: point)
-        }
-        guard let current = lock.withLock({ current }) else { return }
-        host?.pointerUpdate(x: current.x, y: current.y, mode: 3)
+        guard !Task.isCancelled else { return }
+        host?.arrow(.type, point)
     }
 
-    public func finish() async {
-        host?.pointerUpdate(x: 0, y: 0, mode: 0)
-        lock.withLock { current = nil }
-    }
-
-    private static func milliseconds(_ duration: Duration) -> Int {
-        let components = duration.components
-        return Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
-    }
+    /// The last ring is seen to its end by the extension alone, whatever comes next: nothing waits for it.
+    public func finish() async { host?.arrow(.leave) }
 }

@@ -57,9 +57,11 @@ extension WindowsSessionAssembly {
 
     /// The keys of the shortcut moved.
     func keys(_ phase: ShortcutPhase, at time: UInt64) {
-        guard let uiHost, voiceSession.follows(phase) else { return }
+        guard let uiHost, let presence = voiceSession.presence else { return }
         followTheHands()
-        voiceSession.hold.keys(phase, at: time, for: uiHost)
+        voiceSession.hold.keys(phase, at: time, for: uiHost) { [voiceSession] in
+            voiceSession.isPresent(since: presence) && voiceSession.follows(phase)
+        }
     }
 
     /// Another key joined while the bar was opening.

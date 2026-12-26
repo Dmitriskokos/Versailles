@@ -69,7 +69,7 @@ Task {
     let isReady = turnOnExtension()
     // Nothing listens before there is where to show it.
     if isReady { host.tellPresence() }
-    if await !assembly.hasEnabledProviders() { settings.open(welcome: true) } else if !isReady { settings.open() }
+    if assembly.needsWelcome { settings.open(welcome: true) } else if !isReady { settings.open() }
 }
 
 dispatchMain()

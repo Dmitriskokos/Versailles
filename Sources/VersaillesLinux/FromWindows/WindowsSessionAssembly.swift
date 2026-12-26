@@ -265,6 +265,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
 public final class WindowsSessionAssembly: @unchecked Sendable {
     /// In the place of the screen of this computer and of the hands on it. What asks is always the real gate.
     struct TestHooks: Sendable {
+        var reading: (any TextToSpeechProvider)?
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
         var gate: (any StepGate)?
@@ -512,8 +513,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     func makeSession(events: EventBus, mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil) async -> Parts {
         // The first request may be for an app of the Store.
         await stateLock.withLock { readingApplications }?.value
-        let registry = await buildRegistry()
-        let hooks = test, (engine, fastPath) = await makeRouter(registry: registry)
+        let (registry, keyProblem) = await buildRegistry()
+        let hooks = test, (engine, fastPath) = await makeRouter(models: models(in: registry, keyProblem: keyProblem))
         let router: any TurnRouter = hooks.router ?? WindowsInvokedRouter(engine: engine, agent: agentIdentity())
         let voice = await makeVoice(over: registry)
         let gate = SafetyStepGate(
@@ -544,7 +545,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
                      voice: voice, fastPath: fastPath, hasTextModel: hooks.router != nil || engine.generator != nil)
     }
 
-    private func makeRouter(registry: ProviderRegistry) async -> (TurnRouterEngine, FastPathEngine) {
+    private func makeRouter(models: Models) async -> (TurnRouterEngine, FastPathEngine) {
         var fastPathConfig = FastPathConfig.default
         fastPathConfig.systemFolders = WindowsApplicationController.systemFolders
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it.
@@ -552,8 +553,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         let resolver = resolver
         let fastPath = FastPathEngine(config: fastPathConfig, appResolver: resolver)
 
-        let decision = await registry.decisionProvider(requiring: [.decisionChoice, .decisionNoul])
-        let generators = await registry.generatorProviders(requiring: [.textGeneration, .streamingOutput])
+        let decision = models.decision, generators = models.generators
         let generator = GeneratorFallback.make(generators)
         // Internal switch, off by default: with no text model the Jev steps
         // the request over options built from the screen.
@@ -581,7 +581,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         engine.onPlannerCall = { report in WindowsTrace.log(report.logLine) }
         engine.onDecisionCall = { report in WindowsTrace.log(report.logLine) }
         engine.onSpeculation = { event in WindowsTrace.log(event.logLine) }
-        if isLocalMode { engine.missingDecision = .localMode }
+        engine.missingDecision = models.missingDecision
         connectScreen(to: &engine, over: resolver)
         engine.onScreenIntent = { report in WindowsTrace.log(report.logLine) }
         engine.onOrdinalGiveUp = { report in WindowsTrace.log(report.logLine) }
