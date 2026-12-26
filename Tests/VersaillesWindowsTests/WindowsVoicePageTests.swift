@@ -46,7 +46,7 @@ import VersaillesTestSupport
         await bench.voice.markDamaged("parakeet-v3")
         await bench.settings.show()
         #expect(await bench.settings.modelLines(bench.voice.phase, damaged: bench.voice.damaged).prefix(5) == [
-            .row("Parakeet v3", "Rápido. \(Here.megabytes(.parakeet)) MB. O áudio não sai deste computador."),
+            .row("Parakeet v3", "Rápido. \(Here.megabytes(.parakeet)) MB. O áudio não sai deste computador.", mark: .voice),
             .button("voice.ask:parakeet-v3", "Remover"), .button("voice.get:parakeet-v3", "Baixar de novo"),
             .row(""), .status(.bad, "Não deu para carregar esta voz. Os arquivos podem estar estragados."),
         ])
@@ -117,7 +117,7 @@ import VersaillesTestSupport
         let before = SilentReplies.isOn(in: bench.defaults)
         await bench.settings.start()
         #expect(SilentReplies.isOn(in: bench.defaults) == isSilent)
-        #expect(await bench.settings.voicePage.contains(.toggle("replies.silent", isSilent)))
+        #expect(await bench.settings.voicePage.contains(.toggle("replies.silent", isSilent, side: .left)))
         #expect(bench.asked.take().filter { $0.hasPrefix("silent") } == (before == isSilent ? [] : ["silent \(isSilent)"]), "the session was already put together")
     }
 
@@ -174,7 +174,7 @@ import VersaillesTestSupport
         let before = await bench.settings.voicePage
         last.keep(VoiceTrouble("Um motivo", isTheMicrophone: true))
         await bench.settings.show()
-        let says: [SettingsLine] = [.group("Da última vez, a voz não funcionou"), .row(""), .status(.bad, "Um motivo"), .button("permission.microphone", Here.openInTheSystem)]
+        let says: [SettingsLine] = [.row("Da última vez, a voz não funcionou", "Um motivo", mark: .attention), .button("permission.microphone", Here.openInTheSystem)]
         #expect(await bench.settings.voicePage == [before[0]] + says + before.dropFirst())
         await bench.settings.show()
         last.keep(VoiceTrouble("Outro motivo"))
@@ -210,7 +210,7 @@ extension WindowsPillTests {
         let settings = WindowsSettings(assembly: assembly, host: host), before = await settings.voicePage
         await assembly.startListening()
         let trouble = try #require(assembly.lastVoiceTrouble.trouble)
-        #expect(await settings.voicePage.contains(.status(.bad, trouble.why)))
+        #expect(await settings.voicePage.contains(.row("Da última vez, a voz não funcionou", trouble.why, mark: .attention)))
         await assembly.sessionPartsChanged().value
         #expect(await settings.voicePage == before)
         await assembly.stop()

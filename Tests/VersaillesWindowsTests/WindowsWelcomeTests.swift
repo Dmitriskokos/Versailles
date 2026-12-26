@@ -335,8 +335,8 @@ import WinSDK
         let lines = await bench.settings.lines
         #expect(setupHeader(in: lines)?.step == 6)
         // Browser history on by default; failure log off by default (Decision 5)
-        #expect(lines.contains(.toggle("welcome.history", true)))
-        #expect(lines.contains(.toggle("welcome.failureLog", false)))
+        #expect(lines.contains(.toggle("welcome.history", true, side: .left)))
+        #expect(lines.contains(.toggle("welcome.failureLog", false, side: .left)))
         #expect(await logStore.isEnabled == false)
 
         await bench.take("welcome.history\t0", "welcome.failureLog\t1")
