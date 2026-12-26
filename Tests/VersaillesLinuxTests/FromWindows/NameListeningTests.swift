@@ -250,8 +250,10 @@ private final class Room: @unchecked Sendable {
     }
 }
 
-private final class OneSentence: VoiceIO {
+private final class OneSentence: WindowsRequestVoice {
     let (events, input) = AsyncStream<VoiceEvent>.makeStream()
+    func setManualEndpointing(_ manual: Bool) async {}
+    func finishUtterance() async {}
     func startListening(locale _: String, format _: AudioFormat) async throws {
         input.yield(.userSpeechStarted)
         input.yield(.transcript(Transcript(id: UUID(), text: "abre o navegador", isFinal: true, locale: "pt-BR",

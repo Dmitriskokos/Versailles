@@ -23,9 +23,11 @@ private actor SlowHands: StepExecutor {
     nonisolated func letGo() { end.finish() }
 }
 
-private struct SilentVoice: VoiceIO {
+private struct SilentVoice: WindowsRequestVoice {
     var opening: @Sendable () async -> Void = {}, closing: @Sendable () -> Void = {}
     var events = AsyncStream<VoiceEvent> { $0.finish() }
+    func setManualEndpointing(_ manual: Bool) async {}
+    func finishUtterance() async {}
     func startListening(locale: String, format: AudioFormat) async throws { await opening() }
     func stopListening() async { closing() }
     func speak(_ text: String, voice: String?, locale: String) async throws {}

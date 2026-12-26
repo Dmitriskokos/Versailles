@@ -4,9 +4,6 @@ import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
 
-/// What the Mac's `HeardVoice` is to its panel. Here that file is compiled only for its rule of the open conversation.
-public protocol InvocationVoiceControlling: Sendable {}
-
 /// The session's voice, as the Mac's `CalledVoice` and its open conversation do it. The sentence said after pressing
 /// Falar is marked as a request (`RequestOrigin.shortcut`). What the same microphone hears next goes on to the session
 /// only when it is for the assistant (`isRequest`), answers its question or stops it: talk with somebody else in the
@@ -14,8 +11,16 @@ public protocol InvocationVoiceControlling: Sendable {}
 final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Who the next sentence is for.
     private enum Next { case request, answer, anybody }
+    /// What the microphone was last opened for.
+    enum Reason: Equatable, Sendable {
+        /// `held`: the shortcut ends it, and not a pause.
+        case request(held: Bool)
+        /// To a question that ended the turn before.
+        case answer
+        case conversation
+    }
 
-    private let base: any VoiceIO
+    private let base: any WindowsRequestVoice
     private let soundPlaying: @Sendable () async -> Bool
     private let isRequest: @Sendable (_ words: String, _ soundPlaying: Bool) async -> Bool
     /// Who said words heard over that sound.
@@ -41,13 +46,23 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var heardSound = false
     private var conversing = false
     private var asking = false
+    /// The person asked to be listened to until told otherwise.
+    private var untilTold = false
+    private var reason = Reason.answer
+    /// The presses whose microphone is on its way, by how it is held.
+    private var pressing: [Bool] = []
+    /// Replies being read aloud.
+    private var readings = 0
+    /// Told of everything that went on to the session.
+    private let heard: (@Sendable (VoiceEvent) -> Void)?
 
-    init(_ base: any VoiceIO, soundPlaying: @escaping @Sendable () async -> Bool = { false },
+    init(_ base: any WindowsRequestVoice, soundPlaying: @escaping @Sendable () async -> Bool = { false },
          isRequest: @escaping @Sendable (_ words: String, _ soundPlaying: Bool) async -> Bool = { _, _ in true },
          measure: @escaping @Sendable (Transcript) async -> MeasuredVoice? = { _ in nil },
          isItsTargetHere: @escaping @Sendable (_ words: String, MeasuredVoice) async -> Bool = { _, _ in false },
          wordsCount: @escaping @Sendable () -> Bool = { true },
          names: @escaping @Sendable () -> [String] = { WakeSettings.load().phrases },
+         heard: (@Sendable (VoiceEvent) -> Void)? = nil,
          recognizer: HeardSinceTheLock? = nil) {
         self.base = base
         self.soundPlaying = soundPlaying
@@ -57,12 +72,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         self.wordsCount = wordsCount
         self.names = names
         self.recognizer = recognizer
+        self.heard = heard
     }
 
     /// Of one microphone: the first that opens because of it.
     private final class Press: Sendable {
         private let origin: OSAllocatedUnfairLock<RequestOrigin?>
-        init(_ origin: RequestOrigin) { self.origin = .init(initialState: origin) }
+        let held: Bool
+        init(_ origin: RequestOrigin, held: Bool) { (self.origin, self.held) = (.init(initialState: origin), held) }
         func take() -> RequestOrigin? {
             origin.withLock {
                 defer { $0 = nil }
@@ -73,10 +90,16 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     @TaskLocal private static var press: Press?
 
     /// The person pressed the button, or said the name: a conversation starts, and the microphone that `open` opens is for their
-    /// request. No other is, that opens meanwhile or after it.
-    func press<Failure>(by origin: RequestOrigin = .shortcut, _ open: () async throws(Failure) -> Void) async throws(Failure) {
-        lock.withLock { conversing = true }
-        let press = Press(origin)
+    /// request. No other is, that opens meanwhile or after it. `held`: until `finishUtterance`, whatever the pauses. `untilTold`: "Ativar
+    /// escuta".
+    func press<Failure>(by origin: RequestOrigin = .shortcut, held: Bool = false, untilTold: Bool = false,
+                        _ open: () async throws(Failure) -> Void) async throws(Failure) {
+        lock.withLock {
+            (conversing, self.untilTold) = (true, untilTold)
+            pressing.append(held)
+        }
+        defer { lock.withLock { _ = pressing.firstIndex(of: held).map { pressing.remove(at: $0) } } }
+        let press = Press(origin, held: held)
         let result = await Self.$press.withValue(press) { () async -> Result<Void, Failure> in
             do throws(Failure) { return .success(try await open()) } catch { return .failure(error) }
         }
@@ -87,11 +110,23 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     func converse() { lock.withLock { conversing = true } }
     /// The next microphone to open goes on with the conversation.
     func goOn() { lock.withLock { opening = .anybody } }
-    func endConversation() { lock.withLock { conversing = false } }
+    func endConversation() { lock.withLock { (conversing, untilTold) = (false, false) } }
+    /// The shortcut came up: what was said until then is the request.
+    func finishUtterance() async { await base.finishUtterance() }
     /// A confirmation waits for its yes or no.
     func setAsking(_ value: Bool) { lock.withLock { asking = value } }
 
     var isConversing: Bool { lock.withLock { conversing } }
+    var isUntilTold: Bool { lock.withLock { conversing && untilTold } }
+    /// The assistant reads something aloud, a question too.
+    var isSpeaking: Bool { lock.withLock { readings > 0 } }
+    /// The session says it listens before it opens the microphone: until then it is what the next one is for.
+    var listensFor: Reason {
+        lock.withLock {
+            if let held = pressing.last { return .request(held: held) }
+            return open && opening == .answer ? reason : opening == .anybody ? .conversation : .answer
+        }
+    }
     var isOpen: Bool { lock.withLock { open } }
     var isListening: Bool { isOpen }
     /// Somebody is in the middle of a sentence.
@@ -102,7 +137,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let forwarding = Task { [source = base.events, weak self] in
             for await event in source {
                 guard let self else { break }
-                if let event = await pass(event) { passed.yield(event) }
+                guard let event = await pass(event) else { continue }
+                passed.yield(event)
+                heard?(event)
             }
             passed.finish()
         }
@@ -204,12 +241,13 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
 
     /// The microphone or the recognizer died: it does not open again by itself.
-    private func failed() { lock.withLock { (open, talking, conversing) = (false, false, false) } }
+    private func failed() { lock.withLock { (open, talking, conversing, untilTold) = (false, false, false, false) } }
 
     func startListening(locale: String, format: AudioFormat) async throws {
-        let origin = Self.press?.take()
+        let press = Self.press, origin = press?.take(), held = origin != nil && press?.held == true
         let isAsked = lock.withLock {
             next = origin == nil ? opening : .request
+            reason = origin != nil ? .request(held: held) : opening == .anybody ? .conversation : .answer
             // Opened by nobody else: the session itself, for the answer to what it just asked.
             opening = .answer
             called = origin ?? called
@@ -228,6 +266,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             return openings
         }
         do {
+            await base.setManualEndpointing(held)
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }
             // The screen locked while it opened, and whoever locks had nothing open to close.
             if presence() != present {
@@ -246,6 +285,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
 
     func speak(_ text: String, voice: String?, locale: String) async throws {
+        lock.withLock { readings += 1 }
+        defer { lock.withLock { readings -= 1 } }
         try await base.speak(WindowsOverlay.asCalledHere(text), voice: voice, locale: locale)
     }
 

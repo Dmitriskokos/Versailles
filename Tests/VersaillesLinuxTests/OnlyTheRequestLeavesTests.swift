@@ -208,13 +208,15 @@ struct OnlyTheRequestLeavesTests {
 }
 
 /// Tells who opened it.
-private final class Microphone: VoiceIO, Sendable {
+private final class Microphone: WindowsRequestVoice, Sendable {
     let asked = OSAllocatedUnfairLock<[Bool]>(initialState: [])
     let events = AsyncStream<VoiceEvent> { $0.finish() }
     private let failures = AsyncStream<VersaillesError>.makeStream()
     var errors: AsyncStream<VersaillesError> { failures.stream }
     /// Nil: there will be no other.
     func fail(_ error: VersaillesError?) { if let error { failures.continuation.yield(error) } else { failures.continuation.finish() } }
+    func setManualEndpointing(_ manual: Bool) async {}
+    func finishUtterance() async {}
     func startListening(locale: String, format: AudioFormat) async throws { asked.withLock { $0.append(OnlyTheRequestLeaves.isAsked) } }
     func stopListening() async {}
     func speak(_ text: String, voice: String?, locale: String) async throws {}

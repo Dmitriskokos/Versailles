@@ -18,6 +18,10 @@ public final class LinuxUIHost: @unchecked Sendable {
     private var settings: LinuxSettingsWindow?
     /// Called for everything the person does, out of any actor.
     public var onAction: (@Sendable (WindowsUIAction) -> Void)?
+    /// The keys of the shortcut as they move, for who holds them to talk (`WindowsHoldToTalk`).
+    var onShortcut: (@Sendable (ShortcutPhase, UInt64) -> Void)?
+    /// How the field of the bar is, never what is written in it. The extension does not say yet.
+    var onInvocationField: (@Sendable (InvocationField) -> Void)?
 
     private struct Attached: Encodable, Sendable { var portuguese: Bool, icon: Bool }
     private struct Keys: Encodable, Sendable { var accelerator: String, name: String }
@@ -132,6 +136,9 @@ public final class LinuxUIHost: @unchecked Sendable {
     func invocationGivesWay() -> Bool { shell.callNow("GiveWay", as: Bool.self) ?? true }
 
     public func hideInvocation() { shell.send("CloseBar") }
+
+    /// "Segure Ctrl+Alt+Espaço para falar", under the field. The extension does not draw it yet.
+    func invocationSetTalkHint(_ hint: String?) {}
     public func invocationSetStatus(_ status: String) { shell.send("BarStatus", Words(text: status)) }
 
     /// The theme of the bar, the pill and the answer.

@@ -6,12 +6,16 @@ import VersaillesRuntime
 @testable import VersaillesLinux
 
 /// A microphone that hears what the test says.
-private final class Source: VoiceIO, @unchecked Sendable {
+private final class Source: WindowsRequestVoice, @unchecked Sendable {
     let (events, input) = AsyncStream<VoiceEvent>.makeStream()
     private let lock = NSLock()
     private var isOpen = false
     var open: Bool { lock.withLock { isOpen } }
-    func startListening(locale: String, format: AudioFormat) async throws { lock.withLock { isOpen = true } }
+    /// What was asked of it.
+    private(set) var asked: [String] = []
+    func setManualEndpointing(_ manual: Bool) async { lock.withLock { asked.append("manual \(manual)") } }
+    func finishUtterance() async { lock.withLock { asked.append("finish") } }
+    func startListening(locale: String, format: AudioFormat) async throws { lock.withLock { isOpen = true; asked.append("open") } }
     func stopListening() async { lock.withLock { isOpen = false } }
     func speak(_ text: String, voice: String?, locale: String) async throws {}
     func stopSpeaking() async {}

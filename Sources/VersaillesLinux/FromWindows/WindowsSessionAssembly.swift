@@ -345,6 +345,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     ///     `uiHost`.
     ///   - secrets: defaults to Credential Manager chained over env vars.
     ///   - transport: what asks the providers.
+    ///   - microphone: one that hears what a test says.
     public init(
         uiHost: WindowsUIHost? = nil,
         includeConsoleHostsAsOwn: Bool = true,
@@ -352,7 +353,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         pointerGuide: WindowsPointerGuide? = nil,
         secrets: (any SecretStore)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
-        configurationStore: ConfigurationStore = ConfigurationStore()
+        configurationStore: ConfigurationStore = ConfigurationStore(),
+        microphone: WindowsAudioInput = WindowsAudioInput()
     ) {
         self.uiHost = uiHost
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
@@ -368,7 +370,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         input = WindowsInputDriver(beforeVolumeKey: { [listeningVolume] in await listeningVolume.giveBackNow() })
         applications = WindowsApplicationController()
         textInserter = WindowsTextInserter(reader: accessibility)
-        microphone = WindowsAudioInput()
+        self.microphone = microphone
         let tail = MicrophoneTail(
             now: { WindowsAudioInput.hostTimeNanos() },
             latency: { [microphone] in microphone.latency },
@@ -376,7 +378,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         self.tail = tail
         listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in voiceSession.isAway }), tail: tail,
-                                     mayOpen: { versailles_win_has_microphone() != 0 })
+                                     mayOpen: { microphone.isThere })
         speakers = WindowsAudioOutput()
         assistantSpeakers = AssistantSpeakers(speakers, tail: tail)
         if let overlay {
