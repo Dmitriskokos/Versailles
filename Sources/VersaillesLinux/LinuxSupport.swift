@@ -52,7 +52,7 @@ public func say(_ text: String) async throws {
 
 /// One Versailles for each session: the name on the bus belongs to the first, and leaves with it.
 public final class SingleInstance: @unchecked Sendable {
-    private static let name = "dev.versailles.Versailles"
+    fileprivate static let name = "dev.versailles.Versailles"
     private let lock = NSLock()
     private var subscription: SessionBus.Subscription?
 
@@ -103,17 +103,32 @@ public final class SingleInstance: @unchecked Sendable {
 
     /// There is no window yet, and there will be none: the system says it, and keeps it until it is read.
     private static func tellThePerson(about owner: String?) {
-        let notice = notice(about: owner)
-        _ = SessionBus.session.callNow("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", [
-            .text("Versailles"), .unsigned(0), .text(name), .text(notice.title), .text(notice.body), .texts([]),
-            .written(type: "a{sv}", "{'urgency': <byte 2>}"), .int(0),
-        ])
-        FileHandle.standardError.write(Data("\(notice.title). \(notice.body)\n".utf8))
+        SystemNotice.show(notice(about: owner))
     }
 
     public func onSecondLaunch(_ work: @escaping @Sendable () -> Void) {
         let subscription = SessionBus.session.listen(interface: Self.name, member: "Launched") { _ in work() }
         lock.withLock { self.subscription = subscription }
+    }
+}
+
+/// What the system says for this program when it has no window to say it in, and keeps until it is read.
+public enum SystemNotice {
+    static func show(_ notice: (title: String, body: String)) {
+        _ = SessionBus.session.callNow("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", [
+            .text("Versailles"), .unsigned(0), .text(SingleInstance.name), .text(notice.title), .text(notice.body), .texts([]),
+            .written(type: "a{sv}", "{'urgency': <byte 2>}"), .int(0),
+        ])
+        FileHandle.standardError.write(Data("\(notice.title). \(notice.body)\n".utf8))
+    }
+
+    /// After another package took the place of the one of this login.
+    public static func askForLogin() { show(login()) }
+
+    static func login(languages: [String] = Locale.preferredLanguages) -> (title: String, body: String) {
+        (appText("O Versailles foi atualizado", "Versailles was updated", preferredLanguages: languages),
+         appText("Saia da sua conta e entre de novo para usar a versão nova.",
+                 "Log out and in again to use the new version.", preferredLanguages: languages))
     }
 }
 
