@@ -210,6 +210,62 @@ struct RequestAtAPauseTests {
                    ("open my terminal to the right and then the calculator on the left", ["put Calculator on the left"])], "and do some math"),
     ]
 
+    /// Corners go as soon as they are said; "em cima" and "embaixo" wait for the next order or the end, and the application opens meanwhile.
+    private static let places: [(locale: String, said: [(text: String, runs: [String])], rest: String?)] = [
+        ("pt-BR", [("abre o Terminal no canto", ["abre o Terminal"]), ("abre o Terminal no canto superior", []),
+                   ("abre o Terminal no canto superior direito", ["põe Terminal no canto superior direito"])], nil),
+        ("en-US", [("open Terminal in the top", ["open Terminal"]), ("open Terminal in the top right", ["put Terminal in the top right corner"])], nil),
+        ("pt-BR", [("abre o Terminal em cima", ["abre o Terminal"]), ("abre o Terminal em cima e depois a calculadora embaixo", ["põe Terminal em cima", "abre Calculadora"]),
+                   ("abre o Terminal em cima e depois a calculadora embaixo e faz", ["põe Calculadora embaixo"])], "e faz várias contas"),
+        ("pt-BR", [("abre o Terminal embaixo", ["abre o Terminal"]), ("abre o Terminal embaixo à", []), ("abre o Terminal embaixo à esquerda", ["põe Terminal no canto inferior esquerdo"])], nil),
+        ("en-US", [("open Terminal at the bottom", ["open Terminal"]), ("open Terminal at the bottom and", ["put Terminal at the bottom"])], "and do some math"),
+        ("pt-BR", [("abre o Terminal na metade", ["abre o Terminal"]), ("abre o Terminal na metade de baixo", [])], nil),
+    ]
+
+    @Test("the eight places are read while they are said", arguments: places.indices)
+    func placesWhileSpeaking(index: Int) throws {
+        let (locale, said, rest) = Self.places[index]
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        for (text, runs) in said {
+            #expect(Self.orders(live.atRest(Self.speech(text, locale))) == runs, "\(text)")
+            #expect(live.atRest(Self.speech(text, locale)).isEmpty, "twice: \(text)")
+        }
+        let last = try #require(said.last).text, end = rest.map { String($0.split(separator: " ", maxSplits: 1)[1]) }
+        let requests = live.ingest(Self.speech([last, end].compactMap { $0 }.joined(separator: " ").replacingOccurrences(of: "faz faz", with: "faz"), locale, isFinal: true))
+        #expect(Self.orders(requests) == (last.hasSuffix("metade de baixo") ? ["põe Terminal embaixo"] : []))
+        switch requests.last?.kind {
+        case let .finalTurn(tail)?: #expect(tail.text == rest)
+        case .finalHandled?: #expect(rest == nil)
+        default: Issue.record("no end")
+        }
+    }
+
+    @Test("above or below something else is no place on the screen: the sentence goes whole to who sees it", arguments: [
+        ("pt-BR", "abre o Terminal em cima", " do Notas"), ("pt-BR", "abre o Terminal embaixo", " do Mail e escreve bom dia"), ("pt-BR", "abre o Terminal no topo", " da lista"),
+        ("en-US", "open Terminal at the top", " of the list"), ("en-US", "open Terminal at the bottom", " of Notas"),
+    ])
+    func aboveSomething(locale: String, start: String, end: String) {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        // Opening it is right either way.
+        #expect(Self.orders(live.atRest(Self.speech(start, locale))).count == 1)
+        #expect(Self.orders(live.atRest(Self.speech(start + end, locale))).isEmpty)
+        guard case let .finalTurn(tail)? = live.ingest(Self.speech(start + end, locale, isFinal: true)).last?.kind else { Issue.record("no rest"); return }
+        #expect(tail.text == start + end)
+    }
+
+    /// "The browser" of the system, with something else in front, and with another browser in front.
+    @Test("the browser", arguments: [("com.apple.finder", ["abre o navegador", "põe Google Chrome na direita"]), ("com.apple.Safari", [])])
+    func theBrowser(front: String, runs: [String]) {
+        let resolver = DefaultBrowserApplicationResolver(
+            base: Catalog(), defaultBrowser: { FastPathApplication(displayName: "Google Chrome", bundleID: "com.example.Google Chrome") }, frontBundleID: { front })
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: resolver), applicationNames: { Catalog.apps.map(\.name) })
+        #expect(Self.orders(live.atRest(Self.speech("abre o navegador na", "pt-BR"))) == Array(runs.prefix(1)))
+        #expect(Self.orders(live.atRest(Self.speech("abre o navegador na direita", "pt-BR"))) == Array(runs.dropFirst()))
+        let last = live.ingest(Self.speech("abre o navegador na direita", "pt-BR", isFinal: true)).last
+        if runs.isEmpty { #expect(last.map { if case let .finalTurn(all) = $0.kind { all.text == "abre o navegador na direita" } else { false } } == true) }
+        else { #expect(last?.kind == .finalHandled) }
+    }
+
     private static func rules(_ locale: String) -> RequestAtAPause {
         RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: locale)
     }

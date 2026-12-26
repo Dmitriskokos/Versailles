@@ -175,7 +175,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
     }
 
     static func application(in clause: String, _ locale: String, _ fastPath: FastPathEngine) -> FastPathApplication? {
-        if let window = SpokenWindow.prefix(of: clause, using: fastPath).first,
+        if let window = SpokenWindow.prefix(of: clause, using: fastPath, isOver: true).first,
            window.end == LiveSpeechTokens(clause).words.count { return window.application }
         let decision = fastPath.evaluate(transcript: heard(clause, locale), sessionOpen: true, snapshot: nil, lastActionLine: nil)
         guard decision.route == .local, decision.intent == nil, decision.actions.count == 1,

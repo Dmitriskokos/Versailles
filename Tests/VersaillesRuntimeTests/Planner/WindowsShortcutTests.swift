@@ -26,14 +26,14 @@ import VersaillesProviders
         #expect(try await pressed(written, isWindows: true) == [Action(line: read)])
     }
 
-    /// Names only there: on another system the line is no action at all.
+    /// Names only there, but for the places of a window: on a Mac the line of any other is no action at all.
     @Test(arguments: WindowsCommand.allCases)
     func whatTheWindowsKeyDoesIsReadAsWritten(_ command: WindowsCommand) async throws {
         for name in [command.rawValue, command.rawValue.replacingOccurrences(of: "-", with: "_"), command.rawValue.replacingOccurrences(of: "-", with: " ")] {
             #expect(try await pressed("press \(name)", isWindows: true) == [.press(KeyCombo(command))], "\(name)")
         }
-        #expect(try await pressed("press \(command.rawValue)", isWindows: false).isEmpty)
-        #expect(Action(line: "press \(command.rawValue)", on: .mac) == nil)
+        #expect(try await pressed("press \(command.rawValue)", isWindows: false).isEmpty != command.isOnAMac)
+        #expect((Action(line: "press \(command.rawValue)", on: .mac) == nil) != command.isOnAMac)
     }
 
     /// ⌘ and fn are on no keyboard of a PC: a model that writes them still thinks of a Mac, and means what they do there.

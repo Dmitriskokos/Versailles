@@ -1005,7 +1005,7 @@ public struct CommandGrammar: Sendable {
     private static let itemNouns: Set<String> = ["note", "file", "folder", "document", "spreadsheet", "presentation", "pdf"]
 
     /// What "the browser" is called after "abre", normalized and without the article.
-    static let browserObjects: Set<String> = [
+    package static let browserObjects: Set<String> = [
         "navegador", "navegador padrao", "navegador de internet", "navegador da internet", "navegador web",
         "meu navegador", "browser", "web browser", "default browser", "internet browser", "my browser",
         "the browser",

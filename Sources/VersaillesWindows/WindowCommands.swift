@@ -22,8 +22,8 @@ extension WindowsApplicationController {
         case .hideApp: await WindowsWindowPlacement.minimize(own.map(\.handle))
         case .minimizeWindow: await WindowsWindowPlacement.minimize([window])
         case .maximizeWindow: await WindowsWindowPlacement.maximize(window)
-        case .windowLeft: await WindowsWindowPlacement.place(window, onTheRight: false)
-        case .windowRight: await WindowsWindowPlacement.place(window, onTheRight: true)
+        case .windowLeft, .windowRight, .windowTop, .windowBottom, .windowTopLeft, .windowTopRight, .windowBottomLeft, .windowBottomRight:
+            if let place = WindowPlace(command) { await WindowsWindowPlacement.place(window, at: place) } else { false }
         case .lockScreen, .printScreen, .showDesktop, .startMenu, .allWindows, .desktopLeft, .desktopRight, .searchWindows, .captureArea, .emojiPanel:
             false
         }

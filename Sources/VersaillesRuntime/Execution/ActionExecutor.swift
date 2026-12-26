@@ -159,7 +159,7 @@ private enum TargetResolutionError: Error {
     /// The text was written, and right after it the field did not hold it (N3).
     case textNotKept(ElementID)
     /// The application, or this macOS, has no such item in the Window menu.
-    case noWindowCommand(WindowHalf)
+    case noWindowCommand(WindowPlace)
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -442,7 +442,7 @@ public struct ActionExecutor: Sendable {
     ///   - clock: paces the typing, the drag and the waits for the target app to come to the front.
     ///   - pointerClock: times the short wait a real click gives the visible cursor (`pointerArrivalCap`).
     ///   - typingPacing: how text is typed: blocks with no wait by default, see `TypingPacing`.
-    ///   - menuCommand: presses the menu item that stands for the keys of a window's place (`WindowHalf`). Without one the
+    ///   - menuCommand: presses the menu item that stands for the keys of a window's place (`WindowPlace`). Without one the
     ///     keys are sent, except to a terminal.
     ///   - style: the person's "Como escrever" and "Onde agir" choices; read once at the start of every step.
     ///   - logSink: where a drag given up halfway is noted ("drag cancelled"). Without one nothing is logged.
@@ -1136,6 +1136,17 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(asked, into: written, before: field.value, typed: true))
             }
 
+        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`).
+        case let .press(combo) where system == .mac && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
+            guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
+                throw TargetResolutionError.noApprovedApplication
+            }
+            try await bringToFront(app)
+            try Task.checkCancellation()
+            await tracker.use(.accessibility)
+            guard await place.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(place) }
+            await tracker.markEffectApplied()
+
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
         case let .press(combo) where combo.windowsCommand?.isDoneWithoutKeys == true:
             guard let command = combo.windowsCommand, let app = approvedApplication ?? approvedTarget?.app else {
@@ -1146,8 +1157,8 @@ public struct ActionExecutor: Sendable {
             do {
                 try await applications.perform(command, in: app)
             } catch let error where !(error is CancellationError) {
-                guard let half = WindowHalf(combo) else { throw error }
-                throw TargetResolutionError.noWindowCommand(half)
+                guard let place = WindowPlace(combo) else { throw error }
+                throw TargetResolutionError.noWindowCommand(place)
             }
             await tracker.markEffectApplied()
 
@@ -1158,15 +1169,9 @@ public struct ActionExecutor: Sendable {
             }
             try await bringToFront(app)
             try Task.checkCancellation()
-            if let menuCommand, let half = WindowHalf(combo) {
-                await tracker.use(.accessibility)
-                guard await half.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(half) }
-                await tracker.markEffectApplied()
-                return
-            }
             // A terminal would take the arrow for itself, and nobody was asked about writing there.
-            if let half = WindowHalf(combo), SurfaceClassifier.isShellSurface(app: app, on: system) {
-                throw TargetResolutionError.noWindowCommand(half)
+            if let place = WindowPlace(combo), SurfaceClassifier.isShellSurface(app: app, on: system) {
+                throw TargetResolutionError.noWindowCommand(place)
             }
             await focusPageBeforePageEnd(combo, in: app)
             let key = await asThisMacTakesIt(combo, in: app)
@@ -2635,8 +2640,8 @@ public struct ActionExecutor: Sendable {
     }
 
     /// The place a window could not be put in, when `reason` says that there is no command for it.
-    static func windowNotPlaced(_ reason: String) -> WindowHalf? { WindowHalf.allCases.first { noWindowCommandReason($0) == reason } }
-    private static func noWindowCommandReason(_ half: WindowHalf) -> String { "The Window menu has no command for the \(half) half of the screen" }
+    static func windowNotPlaced(_ reason: String) -> WindowPlace? { WindowPlace.allCases.first { noWindowCommandReason($0) == reason } }
+    private static func noWindowCommandReason(_ place: WindowPlace) -> String { "The window did not go to the place asked for on the screen: \(place.rawValue)" }
 
     /// Reads the field once more right after writing into it (N3): the step fails when the text is not
     /// there. From a retest: a field that loses the focus and clears itself got "Pronto" with nothing in it.
@@ -3008,8 +3013,8 @@ public struct ActionExecutor: Sendable {
                 return "The application did not answer whether \(id.rawValue) still has the focus, so nothing more was typed"
             case let .textNotKept(id):
                 return "\(textNotKeptReason): \(id.rawValue)"
-            case let .noWindowCommand(half):
-                return noWindowCommandReason(half)
+            case let .noWindowCommand(place):
+                return noWindowCommandReason(place)
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:

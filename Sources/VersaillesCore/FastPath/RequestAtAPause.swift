@@ -76,7 +76,7 @@ public struct RequestAtAPause: Sendable {
     /// Whether `text` goes on with what `order` opened: its site instead, or only the place of its window.
     public func goesOn(_ text: String, with order: String) -> Bool {
         isSiteCorrection(text, after: order) || OpeningTakenBack.application(in: order, locale, fastPath).map { app in
-            [true, false].contains { text == SpokenWindow.order(placing: app, onTheLeft: $0, isEnglish: locale.hasPrefix("en")) }
+            WindowPlace.allCases.contains { text == SpokenWindow.order(placing: app, at: $0, isEnglish: locale.hasPrefix("en")) }
         } == true
     }
 

@@ -9,7 +9,7 @@ import VersaillesCore
 enum WindowRequest {
     /// Each application comes to the front, and there the system does the rest (`CommonCommand`). Nil for any other request.
     static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current) -> [Action]? {
-        let words = Reader(request, system)
+        let words = Reader(request, system, front)
         guard words.mayBeAboutWindows,
               let orders = words.hides(applications) ?? words.standsSideBySide(applications) ?? words.places(applications) else { return nil }
         var front = front?.bundleID
@@ -26,7 +26,7 @@ enum WindowRequest {
         let finder = CitedApplicationFinder(applications: applications) { Set([app.bundleID].compactMap { $0 }) }
         guard let actions = actions(for: request, front: app, applications: finder, on: system), actions.count == 1,
               case let .press(keys) = actions[0] else { return false }
-        return WindowHalf(keys) != nil
+        return WindowPlace(keys) != nil
     }
 
     private struct Order {
@@ -52,12 +52,17 @@ enum WindowRequest {
         private var isForThePerson = false
         private var start = 0
         private let system: HostSystem
-        private let request: String
+        private let front: AppRef?
 
-        init(_ request: String, _ system: HostSystem) {
-            self.system = system
-            self.request = request
+        init(_ request: String, _ system: HostSystem, _ front: AppRef?) {
+            (self.system, self.front) = (system, front)
             var words = request.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.contains { !$0.isPunctuation } }
+                // "The top-right corner", and no name with a hyphen.
+                .flatMap { word -> [String] in
+                    let parts = word.split(separator: "-").map(String.init)
+                    let isPlace = parts.count == 2 && parts.allSatisfy { WindowPlace.mayBeSaid(in: [TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters))]) }
+                    return isPlace ? parts : [word]
+                }
             let compared = words.map { TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters)) }
             isAskedBack = FastPathEngine.isAskedBackOrQuoted(request)
             if !isAskedBack, let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count); isForThePerson = true }
@@ -67,7 +72,7 @@ enum WindowRequest {
         }
 
         var mayBeAboutWindows: Bool {
-            plain.contains { sides[$0] != nil || hiding.contains($0) } || sideBySideEnding != nil || theOtherSide != nil || asksToSplit
+            WindowPlace.mayBeSaid(in: plain) || plain.contains(where: hiding.contains) || sideBySideEnding != nil || theOtherSide != nil || asksToSplit
         }
         private var theOtherSide: [String]? { WindowRequest.theOtherSide.first { plain.suffix($0.count).elementsEqual($0) } }
         /// "Divide a tela entre", wherever the courtesies before it end.
@@ -100,6 +105,9 @@ enum WindowRequest {
             // "Abre um Safari" is how "abre o Safari" is heard; "abre uma janela" asks for a new one.
             if ["um", "uma"].contains(plain[start]), start + 1 < end, !windows.contains(plain[start + 1]) { start += 1 }
             let nameEnd = end > start + 1 && plain[end - 1] == "app" ? end - 1 : end
+            // An application of that name first.
+            if CommandGrammar.browserObjects.contains(plain[start..<nameEnd].joined(separator: " ")),
+               let browser = applications.browser(front: front) { return .application(browser) }
             return applications.application(named: written[start..<nameEnd].joined(separator: " "), isAskedToOpen: isAskedToOpen).map(Subject.application)
         }
 
@@ -122,7 +130,7 @@ enum WindowRequest {
             asked.skip(courtesy)
             // "Safari de um lado e Notas do outro?" tells what somebody sees.
             let opening = isAskedBack ? nil : asked.splitting, other = isAskedBack ? nil : theOtherSide
-            guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowHalf.left.keys(on: system), let toRight = WindowHalf.right.keys(on: system) else { return nil }
+            guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowPlace.left.keys(on: system), let toRight = WindowPlace.right.keys(on: system) else { return nil }
             var rest = self
             rest.skip(courtesy)
             if let opening { rest.start += opening.count } else { rest.skip(placing) }
@@ -143,28 +151,38 @@ enum WindowRequest {
 
         /// "Safari na esquerda e Notas na direita": every part of the request has to be one of these.
         func places(_ applications: CitedApplicationFinder) -> [Order]? {
-            var rest = self, orders: [Order] = [], opens = false
+            var rest = self, orders: [Order] = [], opens = false, keeps = false
             rest.skip(courtesy)
             while rest.start < plain.count {
                 let hasVerb = rest.skip(placing)
-                if hasVerb { opens = opening.contains(plain[rest.start - 1]) }
-                guard let side = plain[rest.start...].firstIndex(where: { sides[$0] != nil }), let keys = sides[plain[side]]?.keys(on: system) else { return nil }
-                var end = side
-                while end > rest.start, towards.contains(plain[end - 1]) { end -= 1 }
-                // "Snap Safari left", but not "Safari left", which may be news.
-                guard end < side || hasVerb, end > rest.start, let subject = rest.subject(upTo: end, applications, isAskedToOpen: opens) else { return nil }
+                if hasVerb {
+                    opens = opening.contains(plain[rest.start - 1])
+                    keeps = keeping.contains(plain[rest.start - 1])
+                }
+                guard let said = WindowPlace.said(in: plain, from: rest.start), let keys = said.place.keys(on: system) else { return nil }
+                let end = said.words.lowerBound
+                // "Snap Safari left", but not "Safari left", which may be news. "Keep the window on the top" is over all others.
+                guard said.isLed || hasVerb, end > rest.start, !(keeps && said.mayBeOverTheRest),
+                      opens || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
+                      let subject = rest.subject(upTo: end, applications, isAskedToOpen: opens) else { return nil }
                 orders.append(Order(application: subject.application, keys: keys))
-                rest.start = side + 1
+                rest.start = said.words.upperBound
                 rest.skip(ofTheScreen)
+                // "Em cima do…": the rest was not heard.
+                if said.mayBeOfSomething, ["do", "da", "of", "the", "my"].contains(plain[rest.start - 1]) { return nil }
                 guard rest.skip(courtesy) || rest.start == plain.count || !isAskedBack && isMarked[rest.start - 1] else { return nil }
             }
             return orders.isEmpty ? nil : orders
         }
+
+        /// "Põe as notas embaixo", "put the photos at the top": what is on a page, though applications are called so.
+        private func namesThings(_ range: Range<Int>) -> Bool {
+            guard windows.isDisjoint(with: plain[range]) else { return false }
+            return ["os", "as"].contains(plain[range.lowerBound])
+                || plain[range].contains("the") && plain[range.upperBound - 1].hasSuffix("s") && written[range.upperBound - 1].first?.isLowercase == true
+        }
     }
 
-    private static let sides: [String: WindowHalf] = [
-        "esquerda": .left, "esquerdo": .left, "left": .left, "direita": .right, "direito": .right, "right": .right,
-    ]
     private static let sideBySide = [["lado", "a", "lado"], ["side", "by", "side"], ["um", "do", "lado", "do", "outro"], ["um", "ao", "lado", "do", "outro"],
                                      ["next", "to", "each", "other"]]
     private static let splitting = ["divide", "divida", "dividir"].map { [$0, "a", "tela", "entre"] } + ["split", "divide"].map { [$0, "the", "screen", "between"] }
@@ -179,42 +197,40 @@ enum WindowRequest {
         "arraste", "arrastar", "abre", "abra", "abrir", "put", "place", "snap", "send", "tile", "drag", "open", "keep", "set",
     ]
     private static let opening: Set<String> = ["abre", "abra", "abrir", "open"]
+    private static let keeping: Set<String> = ["deixa", "deixe", "deixar", "keep"]
     private static let articles: Set<String> = ["o", "a", "os", "as", "do", "da", "essa", "esta", "esse", "este", "minha", "meu", "the", "this", "my", "of"]
     private static let windows: Set<String> = ["janela", "window", "app", "aplicativo"]
-    private static let towards: Set<String> = [
-        "na", "no", "a", "ao", "pra", "pro", "para", "da", "do", "de", "em", "o", "lado", "metade", "parte", "on", "to", "onto", "at", "in", "the", "side", "half",
-    ]
     private static let ofTheScreen: Set<String> = ["side", "half", "da", "do", "of", "the", "my", "tela", "monitor", "screen"]
     private static let courtesy: Set<String> = [
         "e", "and", "agora", "now", "then", "depois", "ai", "entao", "por", "favor", "please", "can", "could", "you", "pode", "voce",
     ]
 }
 
-/// A half of the screen: the keys macOS gives to put the window in front there, and the item of the Window menu they stand for.
-///
-/// The keys are only the name of the step. Sent by an application they arrive without the mark of the keyboard's own arrows, and
-/// macOS may take them for Control and an arrow, which leave for another desktop: the executor presses the menu item. On Windows the
-/// step has the name of what is done to the window (`WindowsCommand`).
-enum WindowHalf: Sendable, CaseIterable {
-    case left, right
-
-    func keys(on system: HostSystem = .current) -> KeyCombo? {
-        (self == .left ? CommonCommand.windowLeft : .windowRight).keys(on: system).first
-    }
-
-    init?(_ keys: KeyCombo) {
-        guard let half = Self.allCases.first(where: { half in HostSystem.allCases.contains { half.keys(on: $0) == keys } }) else { return nil }
-        self = half
-    }
-
+extension WindowPlace {
     /// As macOS writes them in English and in the Portuguese of Brazil and of Portugal.
     static let menuTitles = ["Move & Resize", "Mover e Redimensionar"]
-    var itemTitles: [String] { self == .left ? ["Left", "Esquerda", "À esquerda"] : ["Right", "Direita", "À direita"] }
+    var itemTitles: [String] {
+        switch self {
+        case .left: ["Left", "Esquerda", "À esquerda"]
+        case .right: ["Right", "Direita", "À direita"]
+        case .top: ["Top", "Superior", "Em cima"]
+        case .bottom: ["Bottom", "Inferior", "Em baixo"]
+        case .topLeft: ["Top Left", "Superior Esquerda", "Em cima, à esquerda"]
+        case .topRight: ["Top Right", "Superior Direita", "Em cima, à direita"]
+        case .bottomLeft: ["Bottom Left", "Inferior Esquerda", "Em baixo, à esquerda"]
+        case .bottomRight: ["Bottom Right", "Inferior Direita", "Em baixo, à direita"]
+        }
+    }
 
-    /// Puts the window in front of `app` there. False when neither the application nor this macOS has the command, or it is
-    /// greyed. A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
+    /// Puts the window in front of `app` there. The keys are only the name of the step: sent by an application they arrive without the mark of the
+    /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the item of the Window menu is
+    /// pressed, and where the application or this macOS has none, or it is greyed, the window itself is moved. False when that failed too.
+    /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
     func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
-        await menu.pressMenuItem(
-            titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed
+        if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+            return true
+        }
+        guard !Task.isCancelled else { return false }
+        return await menu.moveWindow(of: app, to: self)
     }
 }

@@ -717,10 +717,10 @@ public struct LiveSpeechCoordinator: Sendable {
                 return [LiveSpeechRequest(kind: .immediate(order), detail: localizedText("Abrindo o site", "Opening the site"), clause: .search)]
             }
         }
-        if let windows = placeWindows() { return windows }
-        let ingested = segmenter.ingestTokens(lastPartial)
         let paused = createsAfterPause && !speaksAgain
             && lastChange.duration(to: now()) >= LiveSpeechSegmenter.pauseDelay
+        if let windows = placeWindows(isOver: paused) { return windows }
+        let ingested = segmenter.ingestTokens(lastPartial)
         if !paused, let tail = ingested.tail, classify(tail.text, lastActionLine: lastLocalActionLine).isStop,
            ingested.ready.contains(where: { classify($0.text, lastActionLine: lastLocalActionLine).isForTheSession }) {
             // "organiza os compromissos, cancela": the stop is only certain after a longer pause ("para… o vídeo"),
@@ -768,9 +768,9 @@ public struct LiveSpeechCoordinator: Sendable {
     /// The name of the application and the beginning of a place open it; the side, said later, only moves its window
     /// (Apple's words come in blocks 0.9 s apart, and "na" often ends one). Once windows have run, leave everything else for the final,
     /// including an order with no verb the segmenter knows ("e faz várias contas").
-    private mutating func placeWindows() -> [LiveSpeechRequest]? {
+    private mutating func placeWindows(isOver: Bool) -> [LiveSpeechRequest]? {
         guard !hasDeferred else { return nil }
-        let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath)
+        let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
         guard !windows.isEmpty else { return nil }
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
@@ -782,8 +782,8 @@ public struct LiveSpeechCoordinator: Sendable {
         var requests: [LiveSpeechRequest] = []
         for window in windows where window.actedEnd > read {
             let action = Action.openApplication(name: window.application.displayName)
-            let segment = window.start == begun?.start ? window.placing(from: read, in: tokens, isEnglish: source.locale.hasPrefix("en")) : window.segment
-            guard let request = immediate(segment, clause: Reading(kind: .open, action: action), placing: window) else { break }
+            let placing = window.start == begun?.start ? window.placing(from: read, in: tokens, isEnglish: source.locale.hasPrefix("en")) : window.segment
+            guard let segment = placing, let request = immediate(segment, clause: Reading(kind: .open, action: action), placing: window) else { break }
             segmenter.consumed = Array(words.prefix(window.actedEnd))
             if window.start == begun?.start, let placed = acted.popLast(), let opened = acted.indices.last {
                 // Both are what the person said as one: the final finds it whole.
@@ -1229,7 +1229,7 @@ public struct LiveSpeechCoordinator: Sendable {
             // Its side came with the end of the sentence.
             lastPartial = transcript.text
             source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now()))
-            placed = placeWindows() ?? []
+            placed = placeWindows(isOver: true) ?? []
         }
         return placed + finalRequests(for: transcript)
     }
@@ -1321,8 +1321,8 @@ public struct LiveSpeechCoordinator: Sendable {
                   !LiveSpeechSegmenter.actionVerbs.contains(words[words[cursor...].firstIndex { !Self.correctionWords.contains($0) } ?? cursor]) {
             // "Na direita… do Notas", "na direita… não, na esquerda", "não o Safari e…": it says nothing without the opening.
             let first = starts.lastIndex { LiveSpeechSegmenter.actionVerbs.contains(words[$0]) } ?? 0
-            if restStart == cursor || isCorrection || words[cursor...].contains(where: SpokenWindow.sides.contains)
-                && SpokenWindow.prefix(of: tokens.text(from: starts[first]), using: fastPath).last?.end != words.count - starts[first] {
+            if restStart == cursor || isCorrection || WindowPlace.mayBeSaid(in: Array(words[cursor...]))
+                && SpokenWindow.prefix(of: tokens.text(from: starts[first]), using: fastPath, isOver: true).last?.end != words.count - starts[first] {
                 start = starts[first]
                 skipped = first
             }
@@ -1415,10 +1415,10 @@ public struct LiveSpeechCoordinator: Sendable {
     private func rewrittenEnd(of clause: Acted, in tokens: LiveSpeechTokens, from start: Int) -> Int? {
         let words = tokens.words
         let sameLength = start + clause.segment.words.count
-        if let window = clause.window, let now = SpokenWindow.prefix(of: tokens.text(from: start), using: fastPath).first,
+        if let window = clause.window, let now = SpokenWindow.prefix(of: tokens.text(from: start), using: fastPath, isOver: true).first,
            window.isBegun || !now.isBegun {
             guard now.application == window.application else { return nil }
-            return window.isBegun ? start + now.nameEnd : now.isLeft == window.isLeft ? start + now.end : nil
+            return window.isBegun ? start + now.nameEnd : now.place == window.place ? start + now.end : nil
         }
         // The clause as the grammar cuts the final decides when the local path understands it; the span as long
         // as what ran covers a cut the rewrite moved.

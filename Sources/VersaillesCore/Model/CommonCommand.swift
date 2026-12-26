@@ -10,7 +10,9 @@ public enum CommonCommand: String, CaseIterable, Sendable {
     // The file chosen in the file manager.
     case renameFile, openItem, folderAround, duplicateFile, properties, previewFile, deleteItem, eraseItem
     // Windows and applications.
-    case hideApp, minimizeWindow, maximizeWindow, windowLeft, windowRight, allWindows, desktopLeft, desktopRight, switchApp, forceQuit, lockScreen
+    case hideApp, minimizeWindow, maximizeWindow, allWindows, desktopLeft, desktopRight, switchApp, forceQuit, lockScreen
+    // The window in front on one half of its screen, or on a quarter (`WindowPlace`).
+    case windowLeft, windowRight, windowTop, windowBottom, windowTopLeft, windowTopRight, windowBottomLeft, windowBottomRight
     // The system.
     case search, captureArea, captureScreen, emoji
     case sendMail
@@ -45,6 +47,13 @@ public enum CommonCommand: String, CaseIterable, Sendable {
         case .maximizeWindow: KeyCombo(.f, [.command, .control])
         case .windowLeft: KeyCombo(.left, [.control, .function])
         case .windowRight: KeyCombo(.right, [.control, .function])
+        // The corners have no key there, and these go by their names too.
+        case .windowTop: KeyCombo(.windowTop)
+        case .windowBottom: KeyCombo(.windowBottom)
+        case .windowTopLeft: KeyCombo(.windowTopLeft)
+        case .windowTopRight: KeyCombo(.windowTopRight)
+        case .windowBottomLeft: KeyCombo(.windowBottomLeft)
+        case .windowBottomRight: KeyCombo(.windowBottomRight)
         case .allWindows: KeyCombo(.up, [.control])
         case .desktopLeft: KeyCombo(.left, [.control])
         case .desktopRight: KeyCombo(.right, [.control])
@@ -81,6 +90,12 @@ public enum CommonCommand: String, CaseIterable, Sendable {
         case .maximizeWindow: [KeyCombo(.maximizeWindow)]
         case .windowLeft: [KeyCombo(.windowLeft)]
         case .windowRight: [KeyCombo(.windowRight)]
+        case .windowTop: [KeyCombo(.windowTop)]
+        case .windowBottom: [KeyCombo(.windowBottom)]
+        case .windowTopLeft: [KeyCombo(.windowTopLeft)]
+        case .windowTopRight: [KeyCombo(.windowTopRight)]
+        case .windowBottomLeft: [KeyCombo(.windowBottomLeft)]
+        case .windowBottomRight: [KeyCombo(.windowBottomRight)]
         case .allWindows: [KeyCombo(.allWindows)]
         case .desktopLeft: [KeyCombo(.desktopLeft)]
         case .desktopRight: [KeyCombo(.desktopRight)]
@@ -96,7 +111,7 @@ public enum CommonCommand: String, CaseIterable, Sendable {
     }
 
     /// The commands that hide, minimize, fill or place the window in front. None of them writes in it.
-    private static let ofTheWindow: [Self] = [.hideApp, .minimizeWindow, .maximizeWindow, .windowLeft, .windowRight]
+    private static let ofTheWindow: [Self] = [.hideApp, .minimizeWindow, .maximizeWindow] + WindowPlace.allCases.map(\.command)
 
     /// Whether `keys` are one of those commands on `system`, and not only keys that look alike: ⌃→ without fn is typed in a terminal, and on
     /// Windows, where Ctrl+M is a Return there, only the commands done without a key are (`WindowsCommand.isDoneWithoutKeys`).

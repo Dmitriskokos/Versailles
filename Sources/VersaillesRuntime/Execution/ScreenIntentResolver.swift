@@ -47,6 +47,9 @@ public protocol MenuCommandPressing: Sendable {
     /// Whether an enabled direct item of the app's top menus has a title that begins with one of `beginnings` ("Desfazer Apagar Lembrete").
     /// Presses nothing.
     func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool
+
+    /// Moves the window in front of `app` to `place`, where no item of a menu does. Whether it is there at the end.
+    func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool
 }
 
 extension MenuCommandPressing {
@@ -55,6 +58,8 @@ extension MenuCommandPressing {
     ) async -> MenuCommandOutcome { .notPressed }
 
     public func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool { false }
+
+    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool { false }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.
