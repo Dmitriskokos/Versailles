@@ -1795,8 +1795,9 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
             accessibilityReader: accessibilityReader, timeout: configuration.frontmostLookupTimeout, clock: clock
         ).value()
         guard agrees(front) else { return false }
-        guard !treeIsOwn, !secureFocusKnown,
-              let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
+        guard !treeIsOwn else { return true }
+        if secureFocusKnown { return false }
+        guard let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
         return !ObservationValuePolicy.isSecureSingleElement(focus)
     }
 
