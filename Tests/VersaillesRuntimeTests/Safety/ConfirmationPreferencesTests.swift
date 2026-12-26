@@ -15,7 +15,7 @@ struct ConfirmationPreferencesTests {
 
     // MARK: Model and store
 
-    @Test func defaultAsksOnlyBeforePermanentDeletionAndPasswordsOrInstallers() {
+    @Test func defaultAsksBeforePayingDeletingForGoodAndPasswordsOrInstallers() {
         #expect(ConfirmationPreferences.default.asksBefore == [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers])
     }
 

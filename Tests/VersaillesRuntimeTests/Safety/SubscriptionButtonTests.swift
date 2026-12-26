@@ -54,9 +54,7 @@ struct SubscriptionButtonTests {
             screen.elements[index].help = page.help
             screen.elements[index].value = page.value
         }
-        // Without .payOrBuy a plan button that only opens its page runs, as before the new default.
-        let preferences = InMemoryConfirmationPreferencesStore(page.asksBefore.map { ConfirmationPreferences(asksBefore: $0) }
-            ?? ConfirmationPreferences(asksBefore: [.deletePermanently, .passwordManagersAndInstallers]))
+        let preferences = InMemoryConfirmationPreferencesStore(page.asksBefore.map { ConfirmationPreferences(asksBefore: $0) } ?? .default)
         let decision = await SafetyStepGate(preferencesStore: preferences).evaluate(
             step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin),
             context: StepGateContext(
@@ -182,7 +180,11 @@ struct SubscriptionButtonTests {
         #expect(await runs("Assinar o plano pessoal", "Clica em assinar o plano pessoal", on: Page(bookmark: name)))
     }
 
-    @Test func whoChoseToBeAskedBeforePayingStillIs() async {
-        #expect(await !runs("Assinar o plano pessoal", "Clica em assinar o plano pessoal", on: Page(asksBefore: [.payOrBuy])))
+    /// The page of the plan charges nothing: the question of "Comprar ou pagar" is for the button that does.
+    @Test func whoAsksBeforePayingIsAskedWhereItCharges() async {
+        for speaker in Self.silent { #expect(await runs("Assinar o plano pessoal", "Clica em assinar o plano pessoal", speaker, on: Page(asksBefore: [.payOrBuy])), "\(speaker)") }
+        for page in [Page(flows: [.checkout], asksBefore: [.payOrBuy]), Page(field: "Número do cartão", asksBefore: [.payOrBuy])] {
+            #expect(await !runs("Assinar o plano pessoal", "Clica em assinar o plano pessoal", .person, on: page), "\(page)")
+        }
     }
 }

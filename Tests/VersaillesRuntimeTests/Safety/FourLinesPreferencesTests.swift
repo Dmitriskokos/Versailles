@@ -23,7 +23,9 @@ struct FourLinesPreferencesTests {
     /// A file saved by an older version keeps every choice, including "Comprar ou pagar" off.
     @Test(arguments: [
         #"{"asksBefore":[]}"#,
-        #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers"]}"#,
+        #"{"asksBefore":["deletePermanently"]}"#,
+        #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers"],"asksWithoutShortcut":false}"#,
+        #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers","closeOrQuit"]}"#,
         #"{"asksBefore":["sendOrPublish"],"asksWithoutShortcut":false}"#,
         #"{"asksBefore":["payOrBuy","sendOrPublish","deletePermanently","passwordManagersAndInstallers","deleteRecoverably","closeOrQuit","copyAndPaste","terminalAndSystemSettings"]}"#,
         #"{"asksBefore":["deleteRecoverably","closeOrQuit","copyAndPaste","terminalAndSystemSettings"],"asksWithoutShortcut":false}"#,
@@ -33,8 +35,34 @@ struct FourLinesPreferencesTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(json, forKey: UserDefaultsConfirmationPreferencesStore.key)
         let read = UserDefaultsConfirmationPreferencesStore(defaults: defaults).load()
-        let expected = try JSONDecoder().decode(ConfirmationPreferences.self, from: Data(json.utf8))
-        #expect(read == expected)
+        let saved = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(Set(read.asksBefore.map(\.rawValue)) == Set(try #require(saved["asksBefore"] as? [String])))
+        #expect(read.asksWithoutShortcut == (saved["asksWithoutShortcut"] as? Bool ?? true))
+    }
+
+    /// Whoever only pressed "Restaurar padrão" before had the old default saved, and counts as who never touched the page.
+    @Test(arguments: [
+        #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers"]}"#, #"{"asksBefore":["passwordManagersAndInstallers","deletePermanently"],"asksWithoutShortcut":true}"#,
+    ])
+    func theOldDefaultSavedReadsAsTheNewOne(json: String) {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(json, forKey: UserDefaultsConfirmationPreferencesStore.key)
+        #expect(UserDefaultsConfirmationPreferencesStore(defaults: defaults).load() == .default)
+    }
+
+    /// The same three lines, left by turning "Comprar ou pagar" off now, are a choice.
+    @Test func turningPayOrBuyOffNowIsKept() {
+        let (defaults, suite) = freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsConfirmationPreferencesStore(defaults: defaults)
+        var chosen = store.load()
+        chosen.asksBefore.remove(.payOrBuy)
+        store.save(chosen)
+        #expect(store.load() == chosen && !store.load().asks(before: .payOrBuy))
+        chosen.asksBefore.insert(.payOrBuy)
+        store.save(chosen)
+        #expect(store.load() == .default)
     }
 
     @Test func payingAsksByDefaultAndStaysOffForThoseWhoTurnedItOff() async {

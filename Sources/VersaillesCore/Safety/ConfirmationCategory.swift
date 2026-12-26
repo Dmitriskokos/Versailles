@@ -151,6 +151,8 @@ public enum ConfirmationCategoryPolicy {
             // On: whatever sends asks, also by a key and also when the step does something more.
             return (.confirm, verdict != .confirm)
         }
+        if verdict != .block, asksBefore.contains(.payOrBuy),
+           PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }
         guard verdict != .block,
               let category = category(of: step, risk: risk, reasons: reasons, context: context,
                                       bundleIdentifier: bundleIdentifier) else {
@@ -161,11 +163,9 @@ public enum ConfirmationCategoryPolicy {
             // On: always asks, also when the person named the app.
             return (.confirm, verdict != .confirm)
         }
-        // "Comprar ou pagar" on does not turn the name of an item into an order to pay or buy.
-        let cited = category == .payOrBuy && isCitedItem(step, context: context, requestText: requestText)
-        let asksWithoutPreference = asksBefore.contains(category) && !cited
 
-        guard verdict == .confirm, !asksWithoutPreference,
+        // "Comprar ou pagar" was asked above. What does not buy goes on as with that line off.
+        guard verdict == .confirm, category == .payOrBuy || !asksBefore.contains(category),
               step.origin != .untrusted,
               !strongContamination,
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
@@ -441,7 +441,9 @@ public enum ConfirmationCategoryPolicy {
            intent.asksToPress(committingNames(of: step, category: category, context: context)) { return true }
         if category == .payOrBuy, isClickLike(step.action), intent.asksForTheSame(as: context.target.element) { return true }
         if isClickLike(step.action), category != .deletePermanently {
-            if isCitedItem(step, context: context, requestText: requestText) { return true }
+            // The words are the name of the thing to open, not a command.
+            if context.target.sensitiveFlows.isDisjoint(with: [.checkout, .banking]) || !intent.asksToOpenAResult,
+               ItemName.isCited(context.target.element, in: intent) { return true }
             if category == .terminalAndSystemSettings, context.target.isSystemSettingsSurface {
                 return intent.asksAbout(SafetyTextAnalysis.visibleLabel(context.target.element))
             }
@@ -468,15 +470,6 @@ public enum ConfirmationCategoryPolicy {
              .passwordManagersAndInstallers:
             return intent.categories.contains(category)
         }
-    }
-
-    /// The words are the name of the thing to open, not a command. A payment or banking page can still hold
-    /// an item cited by name, but never one that the words only ask to open by its place in a result list.
-    static func isCitedItem(_ step: ActionStep, context: SafetyContext, requestText: String?) -> Bool {
-        guard isClickLike(step.action) else { return false }
-        let intent = RequestIntent(requestText)
-        return (context.target.sensitiveFlows.isDisjoint(with: [.checkout, .banking]) || !intent.asksToOpenAResult)
-            && ItemName.isCited(context.target.element, in: intent)
     }
 
     /// Whether what goes is a thing kept on its own, and not some text: by the key, or by a way of its own. A button is pressed by its name.

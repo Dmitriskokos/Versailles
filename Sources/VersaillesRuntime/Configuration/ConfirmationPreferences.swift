@@ -34,8 +34,11 @@ public struct ConfirmationPreferences: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case asksBefore, asksWithoutShortcut
+        case asksBefore, asksWithoutShortcut, asksBeforePaying
     }
+
+    /// The default until 26/12/2026. "Restaurar padrão" saved it too, so by itself it is no choice of the person's.
+    private static let formerDefault = ConfirmationPreferences(asksBefore: [.deletePermanently, .passwordManagersAndInstallers])
 
     /// A name this version does not know (written by a newer one) is skipped, not a reason to lose the rest.
     public init(from decoder: any Decoder) throws {
@@ -47,13 +50,16 @@ public struct ConfirmationPreferences: Codable, Equatable, Sendable {
         self.asksBefore = !names.isEmpty && known.isEmpty ? ConfirmationPreferences.default.asksBefore : known
         // What was saved before this choice existed, or is not understood, asks.
         self.asksWithoutShortcut = (try? container.decodeIfPresent(Bool.self, forKey: .asksWithoutShortcut)) ?? true
+        // Since then, whoever turns "Comprar ou pagar" off leaves it said.
+        if self == Self.formerDefault, names.count == known.count, !container.contains(.asksBeforePaying) { self = .default }
     }
 
-    /// Encodes the names sorted, so the stored JSON is stable, and the other choice only when it was made.
+    /// Encodes the names sorted, so the stored JSON is stable, and the other choices only when they were made.
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(asksBefore.map(\.rawValue).sorted(), forKey: .asksBefore)
         if !asksWithoutShortcut { try container.encode(false, forKey: .asksWithoutShortcut) }
+        if self == Self.formerDefault { try container.encode(false, forKey: .asksBeforePaying) }
     }
 }
 

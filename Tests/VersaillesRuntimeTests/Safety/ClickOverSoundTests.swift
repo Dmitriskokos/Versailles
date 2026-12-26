@@ -23,8 +23,7 @@ struct ClickOverSoundTests {
         let holder = kind == .browserTab ? element("h", .group, "AXTabGroup", nil, parent: nil, depth: 0)
             : element("h", .group, "AXWebArea", nil, parent: nil, depth: 0)
         let target = element("b", role, rawRole, label, parent: "h", depth: 1)
-        // Without .payOrBuy these cases keep the previous rules.
-        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: [.deletePermanently, .passwordManagersAndInstallers]))).evaluate(
+        let decision = await SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()).evaluate(
             step: LoopTestFixtures.step(.click(target: .element(target.id), button: .left, count: 1), origin: .planner),
             context: StepGateContext(snapshot: AccessibilitySnapshot(app: app, windowTitle: "Janela", elements: [holder, target], capturedAt: Date()),
                                      focusedApp: app, screenTextInPrompt: true, url: URL(string: "https://site.example/"),
@@ -151,8 +150,8 @@ struct ClickOverSoundTests {
         for name in Self.realControls { #expect(await Self.runs(name, .button, speaker), "\(name)") }
     }
 
-    @Test("the person asked: none of it asks", arguments: commits + harmless)
-    func thePersonIsNeverAsked(label: String, kind: Kind) async {
-        #expect(await Self.runs(label, kind, .person), "\(label)")
+    @Test("the person asked: only what buys asks", arguments: commits + harmless)
+    func thePersonIsAskedOnlyWhereItBuys(label: String, kind: Kind) async {
+        #expect(await Self.runs(label, kind, .person) == !["Fechar pedido", "Quero assinar"].contains(label), "\(label)")
     }
 }
