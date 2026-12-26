@@ -2266,9 +2266,11 @@ public actor SessionCoordinator {
         }
         var screen: ObservationUpdate?
         // Typing and opening an address are judged on the screen as it is (page instructions, payment fields): it is
-        // read, without the wait. A shortcut is judged on the application, window and focus alone.
+        // read, without the wait. A shortcut is judged on the application, window and focus alone, and so is one that
+        // only moves the window.
         var shortCheck = false
-        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) {
+        if case let .press(combo) = next,
+           SuspiciousPagePolicy.leavesThePage(combo) || CommonCommand.onlyMovesTheWindow(combo, on: .current) {
             screen = update
             shortCheck = true
         } else {

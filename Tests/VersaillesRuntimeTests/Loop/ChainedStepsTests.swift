@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VersaillesCore
+@testable import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesRuntime
 
@@ -51,6 +51,18 @@ struct ChainedStepsTests {
         // One reading behind the last step, none between the two.
         #expect(await waitUntil { await observer.reobserveActions.count == 1 })
         #expect(await observer.reobserveActions == [Self.press("n").action])
+        await harness.coordinator.stop()
+    }
+
+    @Test("An app opened on a side of the screen goes there without any reading in between", arguments: [CommonCommand.windowLeft, .windowRight])
+    func theWindowMovesWithoutAReading(_ command: CommonCommand) async throws {
+        let observer = FakeObserver(), side = Action.press(try #require(command.keys().first))
+        await Self.ready(observer)
+        let harness = Self.harness([Self.open, LoopTestFixtures.step(side, origin: .fastPath)], observer: observer)
+        await run(harness)
+        #expect(await harness.executor.executedSteps.map(\.action) == [Self.open.action, side])
+        #expect(await observer.readinessAsked.map(\.app) == [Self.notes])
+        #expect(await waitUntil { await observer.reobserveActions == [side] }, "only the one behind the last step")
         await harness.coordinator.stop()
     }
 

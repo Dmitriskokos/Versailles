@@ -8,7 +8,7 @@ import VersaillesTestSupport
 @testable import VersaillesLinux
 
 /// In the place of the model on this computer.
-extension FakeSpeechToText: @retroactive OnDeviceSpeechRecognizing {}
+extension FakeSpeechToText: OnDeviceSpeechRecognizing {}
 
 /// Opens nothing, counts what it was asked, and says that the Calculator opened.
 private actor CalculatorHands: StepExecutor {
