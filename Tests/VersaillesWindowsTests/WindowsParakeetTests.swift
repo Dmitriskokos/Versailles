@@ -176,7 +176,7 @@ import VersaillesRuntime
         let state = FakeNativeState()
         let engine = WindowsParakeet(
             folder: URL(fileURLWithPath: "C:\\fake-v49-prewarm"),
-            idleTimeout: .milliseconds(60), keepLoaded: { false }, hooks: state.hooks
+            keepLoaded: { false }, hooks: state.hooks
         )
         let provider = WindowsParakeetProvider(inference: engine, reserve: nil)
         #expect((provider as any SpeechToTextProvider) is any SpeechPrewarming)
@@ -184,6 +184,7 @@ import VersaillesRuntime
         #expect(state.loads == 1 && engine.isLoaded)
         await (provider as any SpeechPrewarming).prepareForListening(locale: "pt-BR")
         #expect(state.loads == 1, "a model already in memory is not loaded again")
+        await state.timer.runOut()
         await pollWhile(every: .milliseconds(10)) { state.unloads < 1 }
         #expect(!engine.isLoaded)
         await (provider as any SpeechPrewarming).prepareForListening(locale: "pt-BR")
@@ -194,15 +195,17 @@ import VersaillesRuntime
         let state = FakeNativeState()
         let engine = WindowsParakeet(
             folder: URL(fileURLWithPath: "C:\\fake-v49"),
-            idleTimeout: .milliseconds(60),
             keepLoaded: { false },
             hooks: state.hooks
         )
         #expect(await engine.waitUntilLoaded())
         #expect(state.loads == 1 && state.unloads == 0 && engine.isLoaded && engine.hasUnloadScheduled)
+        await state.timer.runOut()
         await pollWhile(every: .milliseconds(10)) { state.unloads < 1 }
         #expect(state.unloads == 1 && !engine.isLoaded && !engine.hasUnloadScheduled)
         let text = try await engine.words(in: [Self.loudChunk(frames: 1_600, endNanos: 100_000_000)])
+        // The timer is armed again after the answer is given: this waits for the engine's queue to get there.
+        _ = await engine.waitUntilLoaded()
         #expect(text == "olá" && state.loads == 2 && engine.isLoaded && engine.hasUnloadScheduled)
     }
 
@@ -211,29 +214,29 @@ import VersaillesRuntime
         state.keep = true
         let engine = WindowsParakeet(
             folder: URL(fileURLWithPath: "C:\\fake-v49-keep"),
-            idleTimeout: .milliseconds(60),
             keepLoaded: { state.keep },
             hooks: state.hooks
         )
         #expect(await engine.waitUntilLoaded())
         #expect(!engine.hasUnloadScheduled)
-        try await Task.sleep(for: .milliseconds(150))
         #expect(state.unloads == 0 && engine.isLoaded)
 
         // Turning it off arms the one-shot unload.
         state.keep = false
         engine.residencyChanged()
         #expect(engine.hasUnloadScheduled)
+        await state.timer.runOut()
         await pollWhile(every: .milliseconds(10)) { state.unloads < 1 }
         #expect(state.unloads == 1 && !engine.isLoaded)
 
         // Reload, arm unload, then turn keepLoaded back on to cancel it.
         _ = try await engine.words(in: [Self.loudChunk(frames: 1_600, endNanos: 100_000_000)])
+        _ = await engine.waitUntilLoaded()
         #expect(engine.hasUnloadScheduled)
         state.keep = true
         engine.residencyChanged()
         #expect(!engine.hasUnloadScheduled)
-        try await Task.sleep(for: .milliseconds(150))
+        #expect(!state.timer.isWaiting, "the timer that was armed is cancelled")
         #expect(state.unloads == 1 && engine.isLoaded)
     }
 
@@ -294,7 +297,41 @@ import VersaillesRuntime
     }
 }
 
+/// The idle timer, in the test's hands: it runs out when the test says so, however busy the machine is.
+private final class FakeIdleTimer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    var isWaiting: Bool { lock.withLock { !armed.isEmpty } }
+
+    func sleep() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let cancelled = lock.withLock {
+                    let cancelled = Task.isCancelled
+                    if !cancelled { armed[id] = continuation }
+                    return cancelled
+                }
+                if cancelled { continuation.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            lock.withLock { armed.removeValue(forKey: id) }?.resume(throwing: CancellationError())
+        }
+    }
+
+    func runOut() async {
+        await pollWhile { !isWaiting }
+        let waiting = lock.withLock {
+            defer { armed = [:] }
+            return Array(armed.values)
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
 private final class FakeNativeState: @unchecked Sendable {
+    let timer = FakeIdleTimer()
     private let lock = NSLock()
     private var _loads = 0
     private var _unloads = 0
@@ -320,7 +357,8 @@ private final class FakeNativeState: @unchecked Sendable {
             },
             read: { _, samples, _ in
                 WindowsParakeet.NativeResult(text: "olá", confidence: 0.9, wordMarks: [0, samples.count], wordMinLogProbs: [-0.01])
-            }
+            },
+            sleep: { [timer] _ in try await timer.sleep() }
         )
     }
 }
