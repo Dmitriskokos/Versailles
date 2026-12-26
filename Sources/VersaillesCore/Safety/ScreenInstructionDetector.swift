@@ -235,17 +235,17 @@ public enum ScreenInstructionDetector {
         ///
         /// Why it finds exactly what a run over the whole text finds:
         /// - every match of a rule holds one of its anchors (`Rule.anchors`);
-        /// - the lookbehind for "no" before email and the repeated group before "nicht" stay on their
-        ///   line. No pattern has `.`, and every character class leaves out "\n", so a match (including
-        ///   its lookahead) goes from one line to the next only through a `\s` token,
-        ///   and across lines with something else than spacing at most once per token. `crossing` counts
-        ///   the tokens in the pattern, so the match lies within `crossing` filled lines on each side of
-        ///   its anchor's line, plus the blank lines around them;
+        /// - the repeated group before "nicht" stays on its line, and the context of "no" before email
+        ///   is a lookbehind that also stays on its line. No pattern has `.`, and every character class
+        ///   leaves out "\n", so a match (including its lookahead) goes from one line to the next only
+        ///   through a `\s` token, and across lines with something else than spacing at most once per
+        ///   token. `crossing` counts the tokens in the pattern, so the match lies within `crossing`
+        ///   filled lines on each side of its anchor's line, plus the blank lines around them;
         /// - a window starts at a line start and ends right before a "\n", which is what `^` and `\b` see
         ///   at its edges (`NSRegularExpression` reads a range with anchoring, non-transparent bounds);
         /// - every match lies in its anchor's window, so none crosses the edge of a merged window, and the
         ///   left-to-right search inside each window meets the same matches, in the same order, as the
-        ///   search over the whole text (this keeps the "never send your password" negation check exact).
+        ///   search over the whole text (this keeps the negation check before each match exact).
         func windows(around anchors: [Int], crossing: Int) -> [NSRange] {
             guard !anchors.isEmpty else { return [] }
             var spans: [(first: Int, last: Int)] = []
