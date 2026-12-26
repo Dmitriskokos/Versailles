@@ -115,10 +115,14 @@ private final class UnansweredOverlay: Overlay {
                                           InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
         }
 
-        /// The person goes on talking until something happens.
+        /// The person goes on talking until something happens. Half a second of it at most once they are heard: a test hears faster than the
+        /// clock, and words that stand still for long enough end the sentence, however slow the computer is.
         func talks(until what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
+            var heard = 0
             try await eventually(what, sourceLocation: sourceLocation) {
                 if await isDone() { return true }
+                guard heard < 50 else { return false }
+                if assembly.voiceOfTheSession?.isHearing == true { heard += 1 }
                 microphone.hear([12_000], from: now)
                 now += 10_000_000
                 return false
@@ -151,12 +155,26 @@ private final class UnansweredOverlay: Overlay {
         }
         /// The person stops talking, and the room is quiet until something happens.
         func pauses(until what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
-            try await eventually(what, sourceLocation: sourceLocation) {
-                if await isDone() { return true }
-                microphone.hear([0], from: now)
-                now += 10_000_000
-                return false
+            do {
+                try await eventually(what, sourceLocation: sourceLocation) {
+                    if await isDone() { return true }
+                    microphone.hear([0], from: now)
+                    now += 10_000_000
+                    return false
+                }
+            } catch {
+                await tellWhereItStopped()
+                throw error
             }
+        }
+        private func tellWhereItStopped() async {
+            let session = assembly.currentSession(), voice = assembly.voiceOfTheSession, live = voice?.live
+            Issue.record("""
+                \(String(describing: await session?.state)) for \(String(describing: voice?.listensFor)), open: \(voice?.isOpen == true), \
+                microphone: \(microphone.isOpen) \(microphone.opens), hearing: \(voice?.isHearing == true), mid: \(voice?.isMidRequest == true), \
+                queue: \(await live?.live.queueTask != nil), sentences: \(writer.sentences), question: \(await session?.pendingQuestion != nil), \
+                opened: \(await opened), shown: \(overlay.recordedStates().suffix(8).map { "\($0.state) \($0.detail ?? "-")" })
+                """)
         }
         func release() { assembly.heard(.shortcut(.released, at: now)) }
         func opens(_ count: Int) async throws { try await talks(until: "\(count) opened") { await opened.count >= count } }
@@ -173,10 +191,7 @@ private final class UnansweredOverlay: Overlay {
                 return await session?.state == .listening && voice?.listensFor == .conversation
             }
             do { try await eventually("nothing goes on", isOver) } catch {
-                Issue.record("""
-                    \(String(describing: await session?.state)) for \(String(describing: voice?.listensFor)), open: \(voice?.isOpen == true), \
-                    hearing: \(voice?.isHearing == true), mid: \(voice?.isMidRequest == true), queue: \(await live?.live.queueTask != nil)
-                    """)
+                await tellWhereItStopped()
                 throw error
             }
         }
@@ -212,7 +227,6 @@ private final class UnansweredOverlay: Overlay {
     func whatIsTakenBackIsNotDone(said: String) async throws {
         let app = try await App()
         try await app.press()
-        app.writer.hears("abre a calculadora", pause: false)
         app.writer.hears("abre a calculadora não", pause: false)
         app.writer.ends(with: said)
         try await app.shows("abre a calculadora não")
