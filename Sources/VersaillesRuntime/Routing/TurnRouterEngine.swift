@@ -620,7 +620,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                                 started: ContinuousClock.Instant) async -> RouteDecision? {
         var metrics = metrics, missing: WindowHalf?
         // The item is not there for a window that already fills the screen, and what the model sees tells.
-        if let menuCommand, let app = snapshot?.app, !plannerPromptBuilder.configuration.isWindows, fastPath.fillsTheScreen(transcript, front: app),
+        if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
             metrics.pressedMenuItem = true
             metrics.totalDuration = started.duration(to: ContinuousClock.now)

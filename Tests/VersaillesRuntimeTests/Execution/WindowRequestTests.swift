@@ -143,11 +143,16 @@ struct WindowRequestTests {
         #expect(asked.count == 1 && asked[0].app == Self.front && asked[0].titles == ScreenIntentResolver.fullScreenMenuTitles(enter: true))
     }
 
-    /// The key would take it out.
-    @Test("A window that already fills the screen has no such item, and no key is sent", arguments: ["põe a janela em tela cheia", "make this window full screen"])
-    func alreadyFillsTheScreen(_ request: String) async throws {
-        let routed = try await route(request, menu: Menu(.notPressed))
-        if case let .steps(steps, _, .local) = routed.decision { Issue.record("done with \(steps)") }
+    /// The key would take it out on the Mac; on Windows the window is maximized by its own command.
+    @Test("A window that already fills the screen has no such item, and no key is sent", arguments: [
+        ("põe a janela em tela cheia", HostSystem.mac), ("make this window full screen", .mac),
+        ("põe a janela em tela cheia", .windows), ("make this window full screen", .windows),
+    ])
+    func alreadyFillsTheScreen(_ request: String, _ system: HostSystem) async throws {
+        let menu = Menu(.notPressed)
+        let routed = try await route(request, menu: menu, on: system)
+        #expect(await menu.asked.isEmpty)
+        if system == .mac, case let .steps(steps, _, .local) = routed.decision { Issue.record("done with \(steps)") }
     }
 
     @Test("Neither a question nor Windows asks for that item", arguments: [("põe a janela em tela cheia?", HostSystem.mac), ("põe a janela em tela cheia", .windows)])
