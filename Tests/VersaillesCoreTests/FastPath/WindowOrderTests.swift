@@ -106,6 +106,7 @@ struct WindowOrderTests {
         "como eu minimizo a janela?", "como minimizar a janela?", "como eu coloco a janela em tela cheia?", "dá pra minimizar a janela?", "por que a janela minimiza sozinha?",
         "qual é o atalho pra maximizar a janela?", "o que acontece se eu minimizar a janela?", "minimizar a janela fecha o app?", "a janela está em tela cheia?", "você minimizou a janela?",
         "how do I minimize the window?", "how do I put the window in full screen?", "why did the window minimize?", "what is the shortcut to maximize the window?",
+        "minimize the window?", "put the window in full screen?", "coloca a janela em tela cheia?", "minimiza o Safari?", "“minimize the window”", "\"maximize the window\"",
         "does it minimize the window?", "did you minimize the window?", "is the window full screen?", "where did the minimized window go?", "what happens if I maximize the window?",
         // Said or quoted, or not wanted.
         "ele disse minimiza a janela", "escreve minimiza a janela", "digita coloca a janela em tela cheia", "o texto diz maximiza a janela", "pesquisa minimiza a janela", "não minimiza a janela",

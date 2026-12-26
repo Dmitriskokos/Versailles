@@ -159,8 +159,9 @@ extension CommandGrammar {
     /// the screen. So is a name that the window of another app shows too: in an editor "esconde o terminal" is its panel. Nil then.
     ///
     /// "Minimiza a tela", "põe a janela em tela cheia": the window in front.
-    func windowCommand(words: [String], snapshot: AccessibilitySnapshot? = nil) -> CommandMatch? {
-        guard let asked = Self.askedOfAWindow(words), let combo = asked.command.keys(on: system).first else { return nil }
+    func windowCommand(words: [String], original: String?, snapshot: AccessibilitySnapshot? = nil) -> CommandMatch? {
+        guard let asked = Self.askedOfAWindow(words), let combo = asked.command.keys(on: system).first,
+              asked.command == .hideApp || original.map(FastPathEngine.isAskedBackOrQuoted) != true else { return nil }
         if asked.isTheOneInFront { return .local([.press(combo)]) }
         guard let app = appResolver?.application(wholeNamed: asked.name.joined(separator: " ")),
               appResolver?.isApplicationRunning(bundleID: app.bundleID) == true else { return nil }

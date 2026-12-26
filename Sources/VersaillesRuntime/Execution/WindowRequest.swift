@@ -41,9 +41,11 @@ enum WindowRequest {
         private let isMarked: [Bool]
         private var start = 0
         private let system: HostSystem
+        private let request: String
 
         init(_ request: String, _ system: HostSystem) {
             self.system = system
+            self.request = request
             var words = request.split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.contains { !$0.isPunctuation } }
             let compared = words.map { TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters)) }
             if let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count) }
@@ -102,7 +104,8 @@ enum WindowRequest {
         func standsSideBySide(_ applications: CitedApplicationFinder) -> [Order]? {
             var asked = self
             asked.skip(courtesy)
-            let opening = asked.splitting, other = theOtherSide
+            // "Safari de um lado e Notas do outro?" tells what somebody sees.
+            let isAsked = !FastPathEngine.isAskedBackOrQuoted(request), opening = isAsked ? asked.splitting : nil, other = isAsked ? theOtherSide : nil
             guard let ending = sideBySideEnding ?? other ?? (opening == nil ? nil : []), let toLeft = WindowHalf.left.keys(on: system), let toRight = WindowHalf.right.keys(on: system) else { return nil }
             var rest = self
             rest.skip(courtesy)

@@ -71,6 +71,7 @@ struct WindowRequestTests {
         "put France on the map", "put the text on the left", "scroll right", "move the picture to the right", "hide the comments", "hide this", "turn left",
         "Lumora left", "", "abre o Lumora", "divide a tela", "divide a tela entre o Lumora e o texto", "divide a conta entre o Lumora e o Cartas",
         "divide a tela entre o Lumora, o Cartas e o Safari", "split the screen", "split the bill between Lumora and Letters", "split the screen between Lumora and the text",
+        "divide a tela entre o Lumora e o Cartas?", "Lumora de um lado e Cartas do outro?", "split the screen between Lumora and Letters?", "“split the screen between Lumora and Letters”",
         "põe o Lumora de um lado", "põe o Lumora do outro lado", "o Lumora de um lado e o texto do outro", "put Lumora on the other side",
         "put Lumora and Letters on the other side", "põe o Lumora e o Cartas do outro lado", "Lumora à esquerda, texto à direita", "esconde isso pra mim", "pra mim", "for me",
         "por que a tela se divide entre o Lumora e o Cartas?", "como divide a tela entre o Lumora e o Cartas?",
