@@ -92,6 +92,8 @@ public final class WakeController {
         public var closesMicrophoneFirst: Bool
         /// What the microphones heard last; nil leaves each on its own.
         public var tail: MicrophoneTail?
+        /// Whoever follows the keys told ``tail`` already when the person pressed them: by now they may be talking for a while.
+        public var pressIsTold: @Sendable () -> Bool = { false }
         /// A call that already said its request opens the microphone of "pare" 0.25 s later, or is over before: the wake one
         /// waits at most this for either.
         public var bridgeLimit: Duration
@@ -647,7 +649,7 @@ public final class WakeController {
         // A call by voice: the listener said where its words end, and its microphone waits already.
         let call = handovers.takeCall()
         // Sent from the typing field there is no press to speak with, and what the room said before it is nobody's.
-        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil { environment.tail?.beginAtThePress() }
+        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil, !(opensMicrophone && environment.pressIsTold()) { environment.tail?.beginAtThePress() }
         // Only the name, and the person types: no microphone comes.
         if let call, call.request == nil, !opensMicrophone { handovers.release() }
         guard let listener else { return }
