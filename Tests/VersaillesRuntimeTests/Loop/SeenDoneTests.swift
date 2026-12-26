@@ -233,14 +233,24 @@ struct MacInFront {
     /// How many times something was copied, which no step changes; nil when nobody can tell.
     var copies: Int?
     var fails: @Sendable (Action) -> Bool = { _ in false }
+    var gate: any StepGate = FakeStepGate()
+    /// Steps told by name on a screen the model has not seen (`StepByName`).
+    var namesAhead = false
+    /// What the person says next, to the question the first answer asks.
+    var reply: String?
 
-    static func engine(_ writer: ScriptedAnswers) -> TurnRouterEngine {
+    /// The applications on this Mac, for whoever reads a name and for the gate.
+    static var catalog: InstalledAppsCatalog {
         let names = ["TextEdit": "TextEdit", "calculator": "Calculator", "Notes": "Notes"]
-        let catalog = InstalledAppsCatalog(initialApps: apps.map { app in
+        return InstalledAppsCatalog(initialApps: apps.map { app in
             InstalledApp(displayName: app.name, bundleID: app.bundleID ?? "", path: "/System/Applications/\(app.name).app",
                          alternateNames: names.filter { app.bundleID?.hasSuffix($0.key) == true }.map(\.value))
         })
-        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: writer, plannerSpeculationEnabled: false)
+    }
+
+    static func engine(_ writer: ScriptedAnswers, namesAhead: Bool = false) -> TurnRouterEngine {
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: writer,
+                                      planParser: StreamingPlanParser(configuration: StreamingPlanParserConfiguration(namesAhead: namesAhead)), plannerSpeculationEnabled: false)
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60), firstTextBeforeNewTry: .seconds(60))
         return engine
     }
@@ -336,15 +346,16 @@ struct MacInFront {
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 // As the app of each system hands it to the loop, and not the engine by itself.
-                router: InvokedRouter(engine: Self.engine(writer), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
+                router: InvokedRouter(engine: Self.engine(writer, namesAhead: namesAhead), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }), gate: gate, executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay,
                 journal: ActionJournal(), eventBus: EventBus(), userActivity: activity, diagnostics: log.append, clipboardChanges: changes),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
-            system: .mac, timeSource: time.source)
+            applicationResolver: Self.catalog, system: .mac, timeSource: time.source)
         // A copy that did not come is waited for: what sleeps is woken, and never the turn's own limit.
         let clock = Task { while !Task.isCancelled { if !time.advanceToNextWake(within: .seconds(1)) { await Task.yield() } } }
         var transcript = LoopTestFixtures.asked(request)
         if ["open ", "click ", "do "].contains(where: request.hasPrefix) { transcript.locale = "en-US" }
         await coordinator.runTurn(transcript: transcript)
+        if let reply { await coordinator.runTurn(transcript: LoopTestFixtures.asked(reply)) }
         await coordinator.stop()
         clock.cancel()
         let steps = await executor.executedSteps.map(\.action)
