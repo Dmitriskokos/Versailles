@@ -123,6 +123,23 @@ func processName(_ pid: Int32) -> String? {
     (try? String(contentsOfFile: "/proc/\(pid)/comm", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// The box of Flatpak that the control groups of a process put it in. The program in it, and the helper that talks on the bus for it, are in the same one.
+func flatpakScope(in cgroup: String) -> String? {
+    guard let scope = cgroup.split(whereSeparator: \.isNewline).first?.split(separator: "/").last,
+          scope.hasPrefix("app-flatpak-"), scope.hasSuffix(".scope") else { return nil }
+    return String(scope)
+}
+
+func flatpakScope(of pid: Int32) -> String? { (try? String(contentsOfFile: "/proc/\(pid)/cgroup", encoding: .utf8)).flatMap(flatpakScope(in:)) }
+
+/// Whether a program keeps the outer end of a terminal open, as every terminal does whatever it is called.
+private func holdsATerminal(_ pid: Int32) -> Bool {
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/\(pid)/fd")) ?? []
+    return files.contains { file in
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/fd/\(file)"))?.hasSuffix("/ptmx") == true
+    }
+}
+
 func parentProcess(of pid: Int32) -> Int32? {
     // "12 (a name) S 7 …": the name may hold anything, so what counts comes after its last bracket.
     guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8), let end = stat.lastIndex(of: ")") else { return nil }
@@ -136,7 +153,8 @@ func applicationReference(pid: Int32, desktopFile: String?, wmClass: String? = n
     guard let entry = entries.entry(desktopFile) ?? entries.entry(wmClass) else {
         let path = processExecutablePath(pid: pid)
         let name = path?.split(separator: "/").last.map(String.init) ?? processName(pid) ?? (title.isEmpty ? "pid-\(pid)" : title)
-        return AppRef(bundleID: path ?? wmClass, name: name, pid: pid)
+        let isUnknownTerminal = !KnownApplications.isTerminal(path ?? wmClass) && (KnownApplications.isTerminal(wmClass) || holdsATerminal(pid))
+        return AppRef(bundleID: path ?? wmClass, name: isUnknownTerminal ? "Terminal" : name, pid: pid)
     }
     var name = entry.name(in: Locale.preferredLanguages)
     // The gate knows the usual terminals by their identifier. One it never heard of says what it is in its own file, and the

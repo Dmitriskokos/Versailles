@@ -178,16 +178,16 @@ extension AccessibilityBus {
     /// What is selected in a field, or where its cursor is; nil when nobody says.
     func selection(in field: FieldText) async -> Range<Int>? {
         let ranges = await together(field.objects) { object -> (Accessible, Range<Int>)? in
-            guard let count = try? await self.ask(object, Interface.text, "GetNSelections")[0]?.number, count > 0,
+            guard let count = try? await self.ask(object, Interface.text, "GetNSelections")[0]?.whole, count > 0,
                   let answer = try? await self.ask(object, Interface.text, "GetSelection", [.int(0)]),
-                  let one = answer[0]?.number, let other = answer[1]?.number, one >= 0, other >= 0, one != other else { return nil }
-            let told = Int(min(one, other))..<Int(max(one, other))
+                  let one = answer[0]?.whole, let other = answer[1]?.whole, one >= 0, other >= 0, one != other else { return nil }
+            let told = min(one, other)..<max(one, other)
             guard field.isWide(object) else { return (object, told) }
-            return (object, field.selected(told, cursor: await self.property(object, Interface.text, "CaretOffset")?.number.map { Int($0) }, of: object))
+            return (object, field.selected(told, cursor: await self.property(object, Interface.text, "CaretOffset")?.whole, of: object))
         }.compactMap { $0 }
         if let selected = field.selection(Dictionary(ranges, uniquingKeysWith: { first, _ in first })) { return selected }
-        let cursors = await together(field.objects) { ($0, await self.property($0, Interface.text, "CaretOffset")?.number) }
-        return cursors.lazy.compactMap { object, offset in offset.flatMap { $0 >= 0 ? field.cursor(at: Int($0), of: object) : nil } }.first.map { $0..<$0 }
+        let cursors = await together(field.objects) { ($0, await self.property($0, Interface.text, "CaretOffset")?.whole) }
+        return cursors.lazy.compactMap { object, offset in offset.flatMap { $0 >= 0 ? field.cursor(at: $0, of: object) : nil } }.first.map { $0..<$0 }
     }
 
     /// Selects a part of a field, or puts the cursor there, and waits until the program says that it is so.
