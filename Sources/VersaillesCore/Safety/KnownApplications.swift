@@ -177,15 +177,20 @@ public enum KnownApplications {
     /// Pieces of a bundle identifier that name a password manager, in any vendor's prefix.
     public static let passwordManagerBundleNeedles: [String] = [
         "1password", "onepassword", "bitwarden", "lastpass", "dashlane", "keepass", "keychain",
+        "in.sinew.enpass-desktop", "com.nordsec.nordpass", "me.proton.pass.electron",
     ]
 
-    public static let passwordManagerNames: Set<String> = [
+    // Match the program itself, not a folder in its path or the end of another name like OpenPass.
+    private static let passwordManagerPrograms: Set<String> = ["enpass", "nordpass", "protonpass", "proton pass"]
+
+    public static let passwordManagerNames: Set<String> = passwordManagerPrograms.union([
         "1password", "bitwarden", "lastpass", "dashlane", "keychain access", "passwords", "senhas",
-    ]
+    ])
 
     public static func isPasswordManager(_ bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
         return passwordManagerBundleIdentifiers.contains(id) || passwordManagerBundleNeedles.contains { id.contains($0) }
+            || passwordManagerPrograms.contains(id) || isExecutable(id, in: passwordManagerPrograms)
     }
 
     /// The same, also by the displayed name, for an app whose identifier says nothing.

@@ -206,6 +206,24 @@ struct ReviewFindingsTests {
         #expect(KnownApplications.isPasswordManager("com.apple.Passwords"))
     }
 
+    @Test(arguments: [
+        ("in.sinew.Enpass-Desktop.App", "Enpass"),
+        ("com.nordsec.nordpass", "NordPass"),
+        ("me.proton.pass.electron", "ProtonPass"),
+    ])
+    func passwordManagersAreRecognizedByBundleAndWindowsProgram(bundle: String, program: String) {
+        #expect(KnownApplications.isPasswordManager(bundle))
+        #expect(KnownApplications.isPasswordManager("C:\\Apps\\\(program).exe"))
+        #expect(KnownApplications.isPasswordManager(nil, name: program))
+    }
+
+    @Test func onlyThePasswordManagerIsRecognizedByItsProgramName() {
+        #expect(KnownApplications.isPasswordManager(nil, name: "Proton Pass"))
+        #expect(!KnownApplications.isPasswordManager("C:\\Apps\\OpenPass.exe", name: "OpenPass"))
+        #expect(!KnownApplications.isPasswordManager("C:\\NordPass\\Editor.exe", name: "Editor"))
+        #expect(!KnownApplications.isPasswordManager("ch.protonmail.desktop", name: "Proton Mail"))
+    }
+
     // MARK: E9: setValue with a line break on the web
 
     @Test func setValueWithALineBreakOnTheWebIsLikeReturn() {
