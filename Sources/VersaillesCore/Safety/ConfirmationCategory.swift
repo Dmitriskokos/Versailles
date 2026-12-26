@@ -23,6 +23,12 @@ public enum ConfirmationCategory: String, CaseIterable, Codable, Sendable {
     case terminalAndSystemSettings
     /// Opening a password manager or an installer, and installing software.
     case passwordManagersAndInstallers
+
+    /// The four lines of the confirmation tab (product decision, 26/12/2026).
+    public static let visible = [Self.payOrBuy, .sendOrPublish, .deletePermanently, .passwordManagersAndInstallers]
+
+    /// Lines that had their own row before the four, and now appear only for those who had turned them on.
+    public static let legacy = [Self.deleteRecoverably, .closeOrQuit, .copyAndPaste, .terminalAndSystemSettings]
 }
 
 /// Applies the person's confirmation preferences to one evaluation.
