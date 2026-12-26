@@ -55,7 +55,8 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
 
     private func take(_ config: CaptureConfiguration) async throws -> (frame: ScreenFrame, pixels: Pixels) {
         let state = try await shell.state()
-        async let hidden = reader.hiddenRects(in: state)
+        // One reading ends before the picture and the other starts after it: a field that moved in between is in different places in them.
+        let before = await reader.hidden(in: state)
         guard var whole = Self.decode(try await shell.picture(cursor: config.showsCursor)) else {
             throw VersaillesError.system(operation: "capture.decode", code: 0)
         }
@@ -69,7 +70,7 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         let origin = Point(x: screens.map(\.minX).min()!, y: screens.map(\.minY).min()!)
         let scale = Double(whole.width) / max(1, screens.map(\.maxX).max()! - origin.x)
         // What moved while the picture was taken, with its window or inside it, is covered where it was and where it is.
-        let secrets = await hidden + reader.hiddenRects(in: try await shell.state())
+        let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: try await shell.state()))
         func inPixels(_ rect: Rect) -> Rect {
             Rect(x: (rect.minX - origin.x) * scale, y: (rect.minY - origin.y) * scale, width: rect.size.width * scale, height: rect.size.height * scale)
         }
@@ -125,9 +126,11 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
 
     /// Paints over each place, whole pixels outwards.
     static func cover(_ rects: [Rect], in pixels: inout Pixels) {
+        /// What is no number at all may be anywhere: it is then as far as the picture goes.
+        func pixel(_ place: Double, upTo end: Int, else unknown: Int) -> Int { place.isNaN ? unknown : Int(min(max(place, 0), Double(end))) }
         for rect in rects {
-            let left = max(0, Int(rect.minX.rounded(.down))), right = min(pixels.width, Int(rect.maxX.rounded(.up)))
-            let top = max(0, Int(rect.minY.rounded(.down))), bottom = min(pixels.height, Int(rect.maxY.rounded(.up)))
+            let left = pixel(rect.minX.rounded(.down), upTo: pixels.width, else: 0), right = pixel(rect.maxX.rounded(.up), upTo: pixels.width, else: pixels.width)
+            let top = pixel(rect.minY.rounded(.down), upTo: pixels.height, else: 0), bottom = pixel(rect.maxY.rounded(.up), upTo: pixels.height, else: pixels.height)
             guard left < right, top < bottom else { continue }
             for y in top..<bottom {
                 for x in left..<right {

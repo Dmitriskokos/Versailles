@@ -1,3 +1,4 @@
+import CLinux
 import Foundation
 import Glibc
 import VersaillesCore
@@ -40,6 +41,10 @@ public final class LinuxUIHost: @unchecked Sendable {
             for message in early where message.isCurrent() { answer(message) }
         }
     }
+    /// The keys of the shortcut as they move, for who holds them to talk (`WindowsHoldToTalk`).
+    var onShortcut: (@Sendable (ShortcutPhase, UInt64) -> Void)?
+    /// How the field of the bar is, never what is written in it. The extension does not say yet.
+    var onInvocationField: (@Sendable (InvocationField) -> Void)?
     /// Nobody is while the screen is locked or the extension is off.
     private var isPersonHere: Bool { lock.withLock { here } ?? shell.answersNow() }
     private let telling = NSLock()
@@ -108,8 +113,6 @@ public final class LinuxUIHost: @unchecked Sendable {
         case let .action(action): act(action)
         case let .gesture(gesture):
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
-            // Until `LinuxHoldToTalk` follows the keys, the press alone opens the bar.
-            if gesture == .pressed { act(.hotkeyPressed) }
         case let .presence(absence):
             // The extension took everything away meanwhile.
             if absence == nil { attach() }
@@ -247,6 +250,9 @@ public final class LinuxUIHost: @unchecked Sendable {
         narration.show(status, on: .invocationBar)
     }
 
+    /// "Segure Ctrl+Alt+Espaço para falar", under the field. The extension does not draw it yet.
+    func invocationSetTalkHint(_ hint: String?) {}
+
     /// The theme of the bar, the pill and the answer.
     public func setTheme(_ theme: PillTheme) {
         lock.withLock { self.theme = theme }
@@ -301,7 +307,7 @@ final class LinuxSettingsWindow: @unchecked Sendable {
 
     /// Beside the program, or where whoever builds it says.
     private static var script: String {
-        if let folder = ProcessInfo.processInfo.environment["VERSAILLES_RESOURCES"] { return folder + "/settings.js" }
+        if let folder = developmentResources { return folder + "/settings.js" }
         return (processExecutablePath(pid: getpid()) ?? "").split(separator: "/").dropLast().reduce("") { $0 + "/" + $1 } + "/settings.js"
     }
 

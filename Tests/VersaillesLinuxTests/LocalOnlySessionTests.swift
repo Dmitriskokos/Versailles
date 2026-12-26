@@ -8,7 +8,7 @@ import VersaillesTestSupport
 @testable import VersaillesLinux
 
 /// The same screen on every computer.
-private struct EditorInFront: Observer {
+struct EditorInFront: Observer {
     func currentObservation() async throws -> ObservationUpdate {
         ObservationUpdate(snapshot: AccessibilitySnapshot(app: AppRef(bundleID: "org.example.Editor", name: "Editor", pid: 7), elements: [], capturedAt: Date()))
     }

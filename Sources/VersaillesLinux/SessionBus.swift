@@ -39,6 +39,9 @@ enum BusValue: Sendable, Equatable {
 
     var text: String? { if case let .text(text) = self { text } else { nil } }
     var number: Double? { if case let .number(number) = self { number } else { nil } }
+    /// The number without its fraction. Nil for one that fits in no `Int32`, the largest that the programs mean: turned into an `Int` as it
+    /// came, what a program answers would end this one.
+    var whole: Int? { number.flatMap { Int32(exactly: $0.rounded(.towardZero)) }.map(Int.init) }
     var flag: Bool? { if case let .flag(flag) = self { flag } else { nil } }
     var list: [BusValue] { if case let .list(list) = self { list } else { [] } }
 
@@ -120,6 +123,10 @@ final class SessionBus: @unchecked Sendable {
     func call(_ destination: String, _ path: String, _ interface: String, _ method: String, _ arguments: [BusArgument] = [],
               files: [Int32] = [], timeout: Duration = .seconds(1)) async throws -> BusValue {
         guard let connection else { throw VersaillesError.unsupported("There is no desktop session here") }
+        // Programs tell each other's names and paths. With one that is none GLib asks nothing, and the answer would never come.
+        guard g_dbus_is_name(destination) != 0, g_variant_is_object_path(path) != 0 else {
+            throw VersaillesError.system(operation: "\(interface).\(method)", code: 0)
+        }
         return try await withCheckedThrowingContinuation { answer in
             let waiting = Unmanaged.passRetained(Waiting(answer, "\(interface).\(method)")).toOpaque()
             let list = files.isEmpty ? nil : g_unix_fd_list_new()
@@ -233,6 +240,6 @@ final class SessionBus: @unchecked Sendable {
     func process(of name: String) async throws -> Int32 {
         let answer = try await call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                                     "GetConnectionUnixProcessID", [.text(name)])
-        return Int32(answer[0]?.number ?? 0)
+        return Int32(answer[0]?.whole ?? 0)
     }
 }

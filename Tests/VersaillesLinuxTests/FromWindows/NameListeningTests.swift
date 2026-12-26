@@ -76,6 +76,25 @@ struct NameListeningTests {
         #expect(room.state.opened == 1)
     }
 
+    /// The screen locks while it is told who called, and somebody comes back before that is known, or before anybody was told.
+    @Test func whatWasHeardBeforeTheLockIsNoCallAfterIt() async {
+        let room = Room(hears: "Versailles, abre a calculadora", isPlaying: true, who: .room)
+        room.whileItIsMeasured = { [unowned room] in
+            room.change { $0.locks += 1 }
+            await room.names.personReturned()
+        }
+        await room.names.personReturned()
+        await room.until { $0.isOpen }
+        await room.readWhatPlays()
+        room.speak()
+        await room.until { $0.opened >= 2 }
+        // The call it refused is over, and nothing goes on that would keep it closed.
+        await room.names.settle()
+        await room.until { $0.isOpen }
+        #expect(room.state.calls.isEmpty)
+        await room.names.stop()
+    }
+
     @Test func aRequestByTheShortcutTakesTheMicrophone() async {
         let room = Room(hears: "")
         await room.names.personReturned()
@@ -99,8 +118,7 @@ struct NameListeningTests {
     @Test func aSentenceAfterTheNameIsACallAndNotTheShortcut() async throws {
         let voice = CalledVoiceIO(OneSentence(), soundPlaying: { true })
         var events = voice.events.makeAsyncIterator()
-        voice.press(by: .wakePhrase)
-        try await voice.startListening(locale: "pt-BR", format: Room.format)
+        try await voice.press(by: .wakePhrase) { try await voice.startListening(locale: "pt-BR", format: Room.format) }
         _ = await events.next()
         guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
         #expect(heard.origin == .wakePhrase && heard.soundWhileSaid == true)
@@ -109,8 +127,7 @@ struct NameListeningTests {
     @Test(arguments: [false, true]) func aSentenceAfterANameInTheSoundIsWorthLess(isPlaying: Bool) async throws {
         let voice = CalledVoiceIO(OneSentence(), soundPlaying: { isPlaying })
         var events = voice.events.makeAsyncIterator()
-        voice.press(by: .openMicrophone)
-        try await voice.startListening(locale: "pt-BR", format: Room.format)
+        try await voice.press(by: .openMicrophone) { try await voice.startListening(locale: "pt-BR", format: Room.format) }
         _ = await events.next()
         guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
         #expect(heard.origin == .openMicrophone && heard.soundWhileSaid == isPlaying && heard.isJudgedRequest == !isPlaying)
@@ -121,7 +138,7 @@ struct NameListeningTests {
 private final class Room: @unchecked Sendable {
     struct State {
         var isOn = true, hasModel = true, hasMicrophone = true, isBusy = false
-        var isOpen = false, opened = 0, sessionsOver = 0
+        var isOpen = false, opened = 0, sessionsOver = 0, locks = 0
         var calls: [WakeActivation] = [], waits: [Int] = []
     }
     static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
@@ -130,6 +147,7 @@ private final class Room: @unchecked Sendable {
     private var frames: AsyncStream<WakeAudioFrame>.Continuation?
     private(set) var names: NameListening!
     private let tail: MicrophoneTail, isPlaying: Bool
+    var whileItIsMeasured: @Sendable () async -> Void = {}
     var state: State { lock.withLock { current } }
     func change(_ change: (inout State) -> Void) { lock.withLock { change(&current) } }
 
@@ -140,14 +158,18 @@ private final class Room: @unchecked Sendable {
         var app = NameListening.App(
             recognizer: { [self] in state.hasModel ? Recognizer(room: self, words: words) : nil },
             microphone: { [self] in Microphone(room: self) }, soundPlaying: { isPlaying },
-            open: { [self] call in
+            open: { [self] call, locks in
+                guard locks == state.locks else { return false }
                 change { $0.calls.append(call); $0.isBusy = true }
                 return true
             },
-            isResting: { [self] in !state.isBusy })
+            isResting: { [self] in !state.isBusy }, locks: { [self] in state.locks })
         app.settings = { [self] in WakeSettings(isEnabled: state.isOn, phrases: ["Versailles"]) }
         app.locale = { "pt-BR" }
-        app.whoSaid = { _ in who }
+        app.whoSaid = { [self] _ in
+            await whileItIsMeasured()
+            return who
+        }
         app.nameSound = nameScore.map(SameScore.init)
         app.actsAtOnce = { $0.hasPrefix("abre ") }
         app.clock = StoppedClock()
@@ -228,8 +250,10 @@ private final class Room: @unchecked Sendable {
     }
 }
 
-private final class OneSentence: VoiceIO {
+private final class OneSentence: WindowsRequestVoice {
     let (events, input) = AsyncStream<VoiceEvent>.makeStream()
+    func setManualEndpointing(_ manual: Bool) async {}
+    func finishUtterance() async {}
     func startListening(locale _: String, format _: AudioFormat) async throws {
         input.yield(.userSpeechStarted)
         input.yield(.transcript(Transcript(id: UUID(), text: "abre o navegador", isFinal: true, locale: "pt-BR",

@@ -28,8 +28,10 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 |---|---|
 | `LinuxVoiceSession` | Quem ouve e quem fala, a conversa aberta e o que a pessoa faz com a voz, a barra e o atalho (`heard`) |
 | `LinuxWake` | A chamada pelo nome |
-| `LinuxHoldToTalk`, `LinuxInvocation`, `LinuxLiveSpeech` | Segurar o atalho para falar, para que serve a barra aberta e as palavras enquanto a pessoa fala. Ainda vazios |
-| `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa. Nada ainda: a sessão usa as dela |
+| `LinuxHoldToTalk`, `LinuxInvocation` | Segurar o atalho para falar e tocar para digitar, e para que serve a barra aberta. As regras são `ShortcutHold`, `WindowsHoldToTalk`, `WindowsInvocation` e `HeldAnswer`, os mesmos arquivos do Mac e do Windows |
+| `LinuxLiveSpeech` | As palavras enquanto a pessoa fala. Ainda vazio |
+| `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
+| `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
 | `LinuxAgentTest` | O teste do microfone |
 | `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
@@ -50,15 +52,26 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **Um canal só dos dois.** A extensão abre o app e lhe entrega um soquete particular (`channel.js`, `ShellChannel.swift`). Ele não tem nome nem passa pelo barramento: nenhum outro programa da pessoa consegue abri-lo, escutá-lo ou ficar no lugar de um dos lados. A extensão só atende quem ela mesma abriu, e o app só aceita um soquete cuja outra ponta é o processo do GNOME desta sessão.
 - No barramento fica só um pedido sem resposta, `Open`: abre o app ou, se ele já está aberto, os Ajustes. É o que o ícone faz. O app aberto de outro jeito não vê a tela nem age: pede `Open` e sai. Sem extensão para atender, ele fica aberto só para dizer nos Ajustes o que falta.
 - O app não deixa os outros programas da pessoa lerem a memória nem os arquivos abertos dele (`versailles_keep_to_itself`). A foto da tela e a conversa com a janela de Ajustes também passam por soquetes só deles.
+- `VERSAILLES_RESOURCES` só vale numa compilação de depuração. O que o pacote instala não olha essa variável.
+- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `~diagnostics`.
+- Sem extensão para atender, o app guarda o nome `dev.versailles.Versailles` para não abrir duas vezes. Se outro programa o tem, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
 - Nada é clicado, digitado ou fotografado enquanto o sistema pede uma senha. Isso vale também para o que passa por fora da extensão, pelo AT-SPI: `ShellState.whenFree` recusa antes.
 - O teclado e o mouse da pessoa só são escutados enquanto há um pedido em andamento (`LinuxInputDriver.setWorking`), e só chegam ao app como "tecla", "clique" ou "Esc", nunca qual tecla.
 - A foto é tirada fora da visão geral, onde as janelas aparecem pequenas e a tarja das senhas cairia no lugar errado.
 - O Chrome só monta a árvore da página quando alguém pede os atributos de uma janela (`GetAttributes`). Sem isso, um campo de senha não seria conhecido nem coberto. `AccessibilityBus.wake` faz esse pedido em todo caminho que olha uma janela.
 - O Chrome conta as posições a partir da sombra da janela; a maioria, da borda. `ShellWindow.place` descobre pelo tamanho que o programa informa. Sem isso, a tarja das senhas e os cliques saem deslocados quando a janela não está maximizada.
+- **Não ver é diferente de não haver.** `AccessibilityBus.secrets(of:)` devolve `[]` quando leu a janela e não achou campo de senha, e `nil` quando não conseguiu saber: o programa não respondeu, a leitura parou no limite ou ele não conta nada à acessibilidade. Com `nil`, a janela sai coberta por inteiro. A primeira leitura termina antes da foto e a segunda começa depois dela (`Hidden.paint(before:after:)`), e um campo que mudou de lugar entre as duas cobre a janela. O que outra janela tapa não é coberto, a não ser que ela seja um terminal, que pode ser transparente. Preço conhecido: programas que não falam com a acessibilidade (xterm, kitty, alacritty, muitos jogos) aparecem cobertos.
+- **Navegadores** dizem de uma vez os campos de senha, as páginas e os quadros (`GetMatches`). Uma página que aparece sem nada dentro ainda não foi contada, e é coberta no lugar dela. Com uma caixa que prende a janela aberta (`alert`, a de entrar num site), o Chrome para de contar a página: a janela sai coberta por inteiro até a caixa fechar. O que eles abrem por cima (lista, calendário, menu) é outra janela, muitas vezes muda: quem conta o que há nela é a página, e `AccessibilityBus.holder(of:among:)` só aceita isso quando a página diz ter algo aberto naquele mesmo lugar. O GTK conta o conteúdo dos menus junto com a janela, mas em lugares que não são os do menu: por isso um menu dele só aparece quando a janela foi lida e não tem senha.
+- **Janelas de permissão do Linux** (os portais, o pedido do snap, as de senha do gpg e do ssh) nunca são clicadas nem recebem texto: `KnownApplications.isSecurityDialogOfLinux`. A escolha de arquivo do GNOME é do Arquivos e continua funcionando.
+- **Programa sem arquivo `.desktop`** chega com o caminho do executável. `KnownApplications` olha o último pedaço dele, e um programa que tem um terminal aberto (`/dev/ptmx`) conta como terminal, com qualquer nome.
+- **Janela de outro processo** nunca responde pelo programa: `AccessibilityBus.siblings(of:)` só aceita o mesmo processo, ou o mesmo Flatpak.
+- **Números que vêm de outros programas** passam por `BusValue.whole` e `AccessibilityBus.place`, que recusam o que não cabe ou não é número, em vez de derrubar o app.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
 - Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre o botão da mesma pergunta. Os botões só aparecem 850 ms depois da pergunta, como no Mac, e o app não aceita um “sim” dado antes disso. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. A pergunta sai do mesmo `ConfirmationGate` do Mac: uma por vez, sem senha nem chave no texto, e “Parar” a recusa na hora. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
-- Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, desiste da pergunta que esperava resposta e esquece a conversa. O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
+- Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, para de falar, interrompe o pedido em andamento com a pergunta dele e esquece a conversa. Nenhum microfone abre enquanto isso, nem o que já estava abrindo: a própria voz recusa, e descarta o que ouviu antes do bloqueio (`HeardSinceTheLock`). O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
+- O motor das vozes fica na pasta da pessoa e roda dentro do app. `library.c` copia cada biblioteca para a memória, sela a cópia, confere o SHA-256 dela e só então a carrega. Custa cerca de 0,1 s, uma vez por execução do app.
+- Os programas chamados (`curl`, `tar`, `unzip`, `espeak-ng`) são os de `/usr/bin`, sem olhar o `PATH`.
 
 ## Sem mouse e sem ver a tela
 
@@ -78,6 +91,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 ## Voz
 
 - **O modelo** (Parakeet, pelo sherpa-onnx) é um só para o app inteiro e sai da memória 5 min depois do último uso. Fica enquanto “Manter a voz sempre pronta” ou “Acionar pela voz” está ligado (cerca de 1 GB). A sessão que o usa é a do Mac, `ParakeetSpeechSession`.
+- **Só o pedido sai.** Quem usa um serviço de voz da internet manda para ele só a frase dita depois do atalho. O que o microfone ouve por conta própria (a conversa aberta, a resposta a uma pergunta, o que vem depois do nome) é lido aqui ou por ninguém: é o `OnlyTheRequestLeaves` do Windows. Sem um modelo neste computador para o idioma da pessoa, o microfone não abre sozinho.
 - **Uma thread.** Com mais, o motor gira meio segundo depois de cada leitura: quatro gastavam 4,9 s de processador para ler 3 s de som, e uma gasta 0,18 s.
 - **O idioma.** O modelo descobre o idioma pelo som, e uma frase curta não basta: “para” saía “But”, e o nome, “Версай”. `ParakeetOpening` põe antes do som algumas palavras do eSpeak no idioma da pessoa e tira do texto o que veio delas.
 - **Voz das respostas.** Sem nada baixado, fala o eSpeak NG do Ubuntu. Com a “Voz natural” dos Ajustes, falam duas vozes do Piper (Cadu em português, Norman em inglês), uma frase por vez, em uns 0,25 s cada (`LinuxAnswerVoice`). O eSpeak só escreve como as palavras soam, como programa à parte, porque a licença dele é GPL. Quem faz o som é o ONNX Runtime que já vem com o motor da escuta, chamado direto (`piper.c`).
@@ -87,6 +101,8 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **O som do próprio computador.** Enquanto algo toca numa caixa de som, `audio.c` ouve também a saída padrão, e `PlayedSound` tira esse som do microfone. Um aviso do servidor de som diz quando começa e quando para; com fone ou em silêncio, nada é aberto. As contas são as do Mac: `EchoCanceller`, `CleanSpeech`, `VoiceEvidence`, `PlayedSilence` e `NearbyVoice` compilam aqui sem mudança, sobre o `PortableAccelerate`, o mesmo do Windows.
 - **Quem falou.** Primeiro pelo som, como no Mac. Sem certeza, o mesmo modelo lê o que tocou, e `PlayedWords` compara as palavras e o ritmo. Mais rígido que no Mac: o ritmo conta também quando não se leu nada do que tocou. O que veio da caixa de som é ignorado; o que ficou em dúvida segue a regra de quando há som tocando.
 - **Um microfone só.** `RoomMicrophone` abre o microfone uma vez para todos que escutam. Cada abertura alinha de um jeito o microfone com o que toca, e o filme vazava 1 a 2 s depois de cada chamada.
+- **O relógio é o da captura.** Cada pedaço de som leva a hora em que saiu do microfone (`AudioChunk.hostTimeNanos`), calculada com o atraso que o servidor de som informa, e não a hora em que o app o leu. `AudioInput.latency` diz só o atraso do aparelho. O que o filtro de eco segura fica com a hora dele e sai quando o microfone fecha.
+- **Trocar ou tirar o microfone** no meio de uma frase não a encerra: `audio.c` abre o novo e ouve o antigo até ele entregar tudo. Se o que estava em uso some, segue com o que houver. Desligado no sistema (mudo), o pedido diz isso logo; a escuta do nome espera ele voltar.
 - **O que vem antes da voz** não é lido (`ParakeetOpening.beforeTheVoice`): numa conversa aberta eram até 13 s de resto de filme junto com o pedido.
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
 - **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
@@ -134,7 +150,7 @@ Cada mensagem é um objeto JSON:
 gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
-Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz ao app onde está o `settings.js`.
+Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
 
 O mesmo arquivo desenha a pílula para uma foto, sem o app e sem mostrar a área de trabalho: `Draw` recebe a cena, a cor da parede e onde gravar o PNG, e responde onde ficou cada peça. A foto que vai para o modelo continua sem a pílula.
 
@@ -145,11 +161,17 @@ gdbus call --session -d org.gnome.Shell -o /dev/versailles/Development -m dev.ve
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 
+O microfone tem um teste próprio, num servidor de som à parte, sem aparelho nenhum: não toca nada e não abre o microfone do computador. Precisa de `pipewire`, `wireplumber`, `pipewire-pulse` e `pactl`.
+
+```sh
+swift build --build-tests && scripts/linux-sound-test.sh
+```
+
 ## O que ainda falta
 
 - Provar quem falou em toda frase curta dita por cima de um filme com falas: algumas ficam em dúvida e são ignoradas na conversa aberta. Chamar pelo nome resolve. Tudo isso foi medido numa sala simulada, não com caixa de som e microfone de verdade.
 - O que o Mac e o Windows têm e aqui ainda não:
-  - segurar o atalho para falar, com os pedidos feitos enquanto a pessoa ainda fala, e segurá-lo para responder a uma pergunta;
+  - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
   - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
   - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.

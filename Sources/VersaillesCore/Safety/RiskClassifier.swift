@@ -211,7 +211,7 @@ public enum RiskClassifier {
         guard let app else { return false }
         if let bundle = normalizedBundleIdentifier(app.bundleID), isInstallerOfWindows(bundle, window: window) { return true }
         if let bundle = normalizedBundleIdentifier(app.bundleID),
-           installerBundleIdentifiers.contains(bundle) || KnownApplications.installerDesktopNames.contains(bundle)
+           installerBundleIdentifiers.contains(bundle) || KnownApplications.isInstaller(bundle)
                || bundle.hasPrefix("com.apple.installassistant") || bundle.split(separator: ".").contains(where: {
                $0.hasPrefix("installer") || $0.hasSuffix("installer") && !$0.hasSuffix("uninstaller")
            }) { return true }
@@ -296,7 +296,7 @@ public enum RiskClassifier {
     /// Whether `application` is an installer or one of those tools: what is pressed in it is no ordinary button.
     static func changesTheSystem(_ application: String?) -> Bool {
         normalizedBundleIdentifier(application).map {
-            installerBundleIdentifiers.contains($0) || KnownApplications.installerDesktopNames.contains($0) || isInstallerOfWindows($0) || isSystemTool($0)
+            installerBundleIdentifiers.contains($0) || KnownApplications.isInstaller($0) || isInstallerOfWindows($0) || isSystemTool($0)
         } ?? false
     }
 

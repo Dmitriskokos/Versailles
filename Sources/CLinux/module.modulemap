@@ -4,6 +4,7 @@ module CLinux [system] {
     link "gobject-2.0"
     link "glib-2.0"
     link "secret-1"
+    link "gcrypt"
     link "png16"
     link "turbojpeg"
     export *
