@@ -7,11 +7,7 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
-const ICONS = {
-    providers: 'network-server-symbolic', voice: 'audio-input-microphone-symbolic', shortcut: 'input-keyboard-symbolic',
-    actions: 'input-mouse-symbolic', confirmations: 'security-high-symbolic', appearance: 'applications-graphics-symbolic',
-    permissions: 'channel-secure-symbolic', privacy: 'preferences-system-privacy-symbolic', general: 'emblem-system-symbolic',
-};
+const SHELL = {width: 864, height: 554, wide: 805, side: 24, inset: 8, groupGap: 18, rowGap: 8, pageTurn: 450};
 const TONES = {ok: 'success', bad: 'error', plain: 'dim-label'};
 /** What a button without words draws: `SettingsLine.Icon` has the characters of the icon font of Windows. */
 const DRAWINGS = {
@@ -295,28 +291,39 @@ function sendWhenDone(control, id, first, words = control) {
 
 export class Settings {
     constructor(app) {
-        this.stack = new Adw.ViewStack();
-        const header = new Adw.HeaderBar();
-        this.list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.SINGLE});
-        this.list.add_css_class('navigation-sidebar');
-        this.list.connect('row-selected', (_l, row) => { if (row) this.choose(row.versaillesPage); });
-        const side = new Adw.ToolbarView({content: new Gtk.ScrolledWindow({child: this.list, hscrollbar_policy: Gtk.PolicyType.NEVER})});
-        this.sideHeader = new Adw.HeaderBar();
-        side.add_top_bar(this.sideHeader);
-        const main = new Adw.ToolbarView({content: this.stack});
-        main.add_top_bar(header);
-        this.content = new Adw.NavigationPage({child: main, title: 'Versailles'});
-        this.sidebar = new Adw.NavigationPage({child: side, title: 'Versailles'});
-        this.split = new Adw.NavigationSplitView({content: this.content, sidebar: this.sidebar, min_sidebar_width: 200, max_sidebar_width: 240});
+        this.stack = new Gtk.Stack({transition_duration: SHELL.pageTurn});
+        this.tabs = new Gtk.Box({spacing: 1, halign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.TAB_LIST, css_classes: ['tabs']});
+        this.strip = new Gtk.ScrolledWindow({
+            child: this.tabs, vscrollbar_policy: Gtk.PolicyType.NEVER, hscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+            css_classes: ['strip'],
+        });
+        this.strip.get_child().scroll_to_focus = true;
+        this.main = new Adw.ToolbarView({content: this.stack});
+        this.main.add_top_bar(new Adw.HeaderBar());
+        this.main.add_top_bar(this.strip);
         this.steps = new Gtk.Stack({transition_duration: 180});
         this.footer = new Gtk.CenterBox({margin_top: 12, margin_bottom: 12, margin_start: 16, margin_end: 16});
         this.setup = new Adw.ToolbarView({content: this.steps, bottom_bar_style: Adw.ToolbarStyle.RAISED});
         this.setup.add_top_bar(new Adw.HeaderBar());
         this.setup.add_bottom_bar(this.footer);
-        this.window = new Adw.ApplicationWindow({application: app, default_width: 860, default_height: 640, content: this.split, icon_name: 'dev.versailles.Versailles'});
-        const narrow = new Adw.Breakpoint({condition: Adw.BreakpointCondition.parse('max-width: 620sp')});
-        narrow.add_setter(this.split, 'collapsed', true);
-        this.window.add_breakpoint(narrow);
+        this.window = new Adw.ApplicationWindow({
+            application: app, default_width: SHELL.width, default_height: SHELL.height, content: this.main,
+            icon_name: 'dev.versailles.Versailles',
+        });
+        this.window.add_css_class('versailles');
+        const theme = Adw.StyleManager.get_default(), system = Gtk.Settings.get_default();
+        const follow = (source, key, name, enabled) => {
+            const update = () => {
+                if (enabled()) this.window.add_css_class(name);
+                else this.window.remove_css_class(name);
+            };
+            const signal = source.connect('notify::' + key, update);
+            this.window.connect('close-request', () => { source.disconnect(signal); return false; });
+            update();
+        };
+        follow(theme, 'dark', 'night', () => theme.dark);
+        follow(theme, 'high-contrast', 'contrast', () => theme.high_contrast);
+        follow(system, 'gtk-enable-animations', 'motion', () => system.gtk_enable_animations);
         this.window.connect('notify::is-active', () => { if (this.window.is_active) say('window.activated'); });
         // While the pointer is over it, or the keyboard on one of its buttons, the last step of the setup does not leave by itself.
         const pointer = new Gtk.EventControllerMotion();
@@ -335,14 +342,16 @@ export class Settings {
         });
         this.drawn = new Map();
         this.controls = new Map();
-        this.pages = [];
+        this.buttons = new Map();
     }
 
     choose(id) {
-        if (this.stack.visible_child_name && this.stack.visible_child_name !== id) say('window.section', id);
-        this.stack.visible_child_name = id;
-        this.content.title = this.pages.find(p => p.id === id)?.title ?? '';
-        this.split.show_content = true;
+        const tab = this.buttons.get(id);
+        if (!tab) return;
+        const before = this.stack.visible_child_name;
+        if (before && before !== id) say('window.section', id);
+        this.stack.set_visible_child_full(id, this.stack.get_mapped() ? Gtk.StackTransitionType.ROTATE_LEFT_RIGHT : Gtk.StackTransitionType.NONE);
+        if (this.tabs.get_mapped()) this.strip.get_child().scroll_to(tab, Gtk.ListScrollFlags.NONE, null);
     }
 
     show(description, section) {
@@ -352,24 +361,26 @@ export class Settings {
             this.showStep(told);
             return;
         }
-        if (this.window.content !== this.split) this.window.content = this.split;
-        this.pages = told.pages;
+        if (this.window.content !== this.main) this.window.content = this.main;
         const names = told.pages.map(p => p.id + p.title).join();
         if (names !== this.names) {
             this.names = names;
-            this.list.remove_all();
-            for (const page of told.pages) {
-                const box = new Gtk.Box({spacing: 12, margin_top: 8, margin_bottom: 8, margin_start: 4, margin_end: 4});
-                box.append(new Gtk.Image({icon_name: ICONS[page.id]}));
-                box.append(new Gtk.Label({label: page.title, xalign: 0}));
-                const row = new Gtk.ListBoxRow({child: box});
-                row.versaillesPage = page.id;
-                this.list.append(row);
+            for (const button of this.buttons.values()) this.tabs.remove(button);
+            this.buttons.clear();
+            for (const {id, title} of told.pages) {
+                const tab = new Gtk.ToggleButton({label: title, group: this.tabs.get_first_child(), accessible_role: Gtk.AccessibleRole.TAB});
+                tab.connect('toggled', () => {
+                    tab.update_state([Gtk.AccessibleState.SELECTED], [Number(tab.active)]);
+                    if (tab.active) this.choose(id);
+                });
+                this.buttons.set(id, tab);
+                this.tabs.append(tab);
             }
         }
         for (const page of told.pages) this.draw(page, this.stack);
         const now = section || this.stack.visible_child_name || told.pages[0]?.id;
-        for (let row, i = 0; (row = this.list.get_row_at_index(i)); i++) if (row.versaillesPage === now) this.list.select_row(row);
+        const tab = this.buttons.get(now);
+        if (tab) tab.active = true;
         this.goTo(told.at);
     }
 
@@ -438,11 +449,11 @@ export class Settings {
             return;
         }
         const place = last?.widget.vadjustment.value ?? 0, held = this.held;
-        const inside = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 24, margin_top: 12, margin_bottom: 24, margin_start: 16, margin_end: 16});
+        const inside = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.groupGap, margin_top: SHELL.inset, margin_bottom: SHELL.side, margin_start: SHELL.side, margin_end: SHELL.side});
         if (page.story) inside.append(this.story(page.story));
         if (page.detail) inside.append(new Gtk.Label({label: page.detail, wrap: true, xalign: 0, css_classes: ['dim-label']}));
         for (const group of page.groups) inside.append(this.group(group));
-        const widget = new Gtk.ScrolledWindow({child: new Adw.Clamp({child: inside, maximum_size: 640}), hscrollbar_policy: Gtk.PolicyType.NEVER});
+        const widget = new Gtk.ScrolledWindow({child: inside, hscrollbar_policy: Gtk.PolicyType.NEVER});
         const visible = stack.visible_child_name;
         if (last) stack.remove(last.widget);
         stack.add_named(widget, page.id);
@@ -484,20 +495,19 @@ export class Settings {
     }
 
     group({title, rows, notes, extra}) {
-        const group = new Adw.PreferencesGroup({title: GLib.markup_escape_text(title, -1)});
-        if (extra.length) {
-            const box = new Gtk.Box({spacing: 8});
-            for (const control of extra.map(c => this.control(c)).filter(Boolean)) box.append(control);
-            group.header_suffix = box;
+        const group = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.rowGap});
+        if (title || extra.length) {
+            const header = new Gtk.Box({spacing: 8});
+            header.append(new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true,
+                accessible_role: Gtk.AccessibleRole.HEADING, css_classes: ['heading']}));
+            for (const control of extra.map(c => this.control(c)).filter(Boolean)) header.append(control);
+            group.append(header);
         }
         const choices = new Map();
         for (const row of rows) {
             if (WIDE.has(row.kind)) {
                 const control = this.control(row);
-                group.add(new Adw.PreferencesRow({
-                    activatable: false, focusable: false,
-                    child: new Adw.Bin({child: control, margin_top: 12, margin_bottom: 12, margin_start: 12, margin_end: 12}),
-                }));
+                group.append(control);
                 continue;
             }
             const line = new Adw.ActionRow({title: row.title, subtitle: row.detail, use_markup: false, title_lines: 0, subtitle_lines: 0});
@@ -516,7 +526,17 @@ export class Settings {
                 line.add_suffix(control);
                 if (control instanceof Gtk.Switch) line.activatable_widget = control;
             }
-            group.add(line);
+            const picked = row.kind === 'option' || row.controls.some(c => c.kind === 'switch' && c.fields[0].startsWith('confirm.'));
+            line.add_css_class(picked ? 'choice' : 'surface');
+            const toggle = line.activatable_widget;
+            if (picked && toggle) {
+                const mark = () => toggle.active ? line.add_css_class('chosen') : line.remove_css_class('chosen');
+                toggle.connect('notify::active', mark);
+                mark();
+            }
+            const list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.NONE, css_classes: ['panel']});
+            list.append(line);
+            group.append(list);
         }
         if (!notes.length) return group;
         const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
@@ -554,10 +574,6 @@ export class Settings {
 
 export function installStyle() {
     const style = new Gtk.CssProvider();
-    style.load_from_string('.versailles-key { border: 1px solid alpha(currentColor, 0.25); border-bottom-width: 2px; border-radius: 6px; padding: 3px 8px; font-weight: 600; }'
-        + ' .versailles-pill { border-radius: 999px; padding: 5px 14px; border: 1px solid alpha(currentColor, 0.2); }'
-        + ' .versailles-pill.dark { background: #1c1c1e; color: white; } .versailles-pill.light { background: #f6f6f7; color: #1c1c1e; }'
-        // Its last color, which it takes when full, is the one of a warning.
-        + ' .versailles-level trough, .versailles-level block { min-height: 8px; } .versailles-level block.filled { background-color: @accent_bg_color; }');
+    style.load_from_file(Gio.File.new_for_uri(import.meta.url).get_parent().get_child('settings.css'));
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
 }

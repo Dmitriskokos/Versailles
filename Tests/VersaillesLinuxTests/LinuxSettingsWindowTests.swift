@@ -1,8 +1,19 @@
+import Foundation
 import Testing
 @testable import VersaillesLinux
 
 @Suite("The settings window tells the app what is done in it")
 struct LinuxSettingsWindowTests {
+    @Test("Settings tabs sit above the selected page", .enabled(if: ProcessInfo.processInfo.environment["WAYLAND_DISPLAY"] != nil))
+    func tabs() throws {
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/usr/bin/gjs")
+        check.arguments = ["-m", "scripts/tests/linux-settings.js"]
+        try check.run()
+        check.waitUntilExit()
+        #expect(check.terminationStatus == 0)
+    }
+
     /// A shell that says the lines, then stays open as the window does.
     private func window(saying lines: [String], heard: AsyncStream<String>.Continuation) throws -> LinuxSettingsWindow {
         try #require(LinuxSettingsWindow(command: ["/bin/sh", "-c", #"printf '%s\n' "$@"; exec cat"#, "sh"] + lines) { heard.yield($0) })
