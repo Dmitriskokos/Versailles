@@ -99,21 +99,43 @@ enum DialogText {
         return before.indices.allSatisfy { index in
             if before[index] == now[index] { return true }
             let next = index + 1 < now.count ? now[index + 1] : ""
-            if let one = seconds(before[index], before: next), let other = seconds(now[index], before: next) { return abs(one - other) <= most }
+            if let one = time(before[index], before: next), let other = time(now[index], before: next) {
+                switch (one, other) {
+                case let (.seconds(a), .seconds(b)):
+                    return abs(a - b) <= most
+                case let (.pair(a), .pair(b)):
+                    // A scheduled time belongs to the question. Only a countdown or a clock ticks.
+                    let previous = index > 0 ? before[index - 1].lowercased().trimmingCharacters(in: .punctuationCharacters) : ""
+                    let remaining = ["restam", "resta", "faltam", "falta", "restante", "remaining", "em", "in"].contains(previous)
+                        || ["left", "remaining"].contains(next.lowercased().trimmingCharacters(in: .punctuationCharacters))
+                    let timer = a < 60 && b < a && (before.count == 1 || before[index].hasPrefix("("))
+                    if before[index].contains(":"), remaining || timer { return b <= a && a - b <= most }
+                    guard before.count == 1 || ["são", "agora", "hora", "now", "time", "it's", "it’s"].contains(previous) else { return false }
+                    // A minute boundary can fall between readings even a second apart.
+                    return b >= a && b - a <= (most + 59) / 60
+                default:
+                    return false
+                }
+            }
             // "2 segundos", "1 segundo".
-            guard index > 0, seconds(before[index - 1], before: before[index]) != nil else { return false }
+            guard index > 0, time(before[index - 1], before: before[index]) != nil else { return false }
             return unit(before[index]) != nil && unit(before[index]) == unit(now[index])
         }
     }
 
-    /// How many seconds a word of a countdown or of a clock is: "0:12", "14h32", "12s", or "12" before "segundos".
-    private static func seconds(_ word: String, before next: String) -> Int? {
+    private enum Time {
+        case seconds(Int)
+        case pair(Int) // "14:10" can be hours and minutes or minutes and seconds.
+    }
+
+    private static func time(_ word: String, before next: String) -> Time? {
         let word = word.trimmingCharacters(in: .alphanumerics.inverted).lowercased()
-        if let count = Int(word), count >= 0 { return unit(next).map { count * $0 } }
-        if word.hasSuffix("s"), let count = Int(word.dropLast()), count >= 0 { return count }
+        if let count = Int(word), count >= 0 { return unit(next).map { .seconds(count * $0) } }
+        if word.hasSuffix("s"), let count = Int(word.dropLast()), count >= 0 { return .seconds(count) }
         let parts = word.split(omittingEmptySubsequences: false, whereSeparator: ":h".contains).map { Int($0) }
         guard (2...3).contains(parts.count), parts.dropFirst().allSatisfy({ $0.map((0..<60).contains) == true }), let first = parts[0], first >= 0 else { return nil }
-        return parts.dropFirst().reduce(first) { $0 * 60 + ($1 ?? 0) }
+        let value = parts.dropFirst().reduce(first) { $0 * 60 + ($1 ?? 0) }
+        return parts.count == 2 ? .pair(value) : .seconds(value)
     }
 
     /// The seconds in a unit of time.

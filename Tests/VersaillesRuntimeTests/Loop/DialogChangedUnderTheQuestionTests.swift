@@ -98,6 +98,13 @@ struct DialogChangedUnderTheQuestionTests {
         }
     }
 
+    @Test func anAppointmentMovedByTenMinutesNeedsItsOwnAnswer() async {
+        let dialogs = ["14:00", "14:10"].map { Self.dialog("Pagar pela consulta das \($0)?") }
+        let result = await answering(.on("ok"), on: dialogs, wait: .seconds(10))
+        #expect(result.steps == 0)
+        #expect(result.questions.count == 2)
+    }
+
     @Test("it asks once more, and then stops and says so")
     func changesAgain() async {
         let prices = ["R$ 9,90", "R$ 990,00", "R$ 1.990,00"].map { Self.dialog("A renovação custa \($0). Pagar agora?") }
@@ -123,7 +130,18 @@ struct DialogChangedUnderTheQuestionTests {
     func asksTheSame() {
         func same(_ one: String, _ other: String, after seconds: Int = 10) -> Bool { DialogText.asksTheSame(one, other, after: .seconds(seconds)) }
         #expect(same("Expira em 2 segundos.", "Expira em 1 segundo.") && same("Expira em 2 minutos", "Expira em 1 minuto", after: 60) && same("14h32", "14h33"))
+        #expect(same("14h32", "14h33", after: 60))
+        #expect(same("São 14:59. Pagar agora?", "São 15:00. Pagar agora?"))
+        #expect(same("Restam 14:10 para pagar.", "Restam 14:00 para pagar."))
+        #expect(same("Expires in 01:03", "Expires in 00:53"))
+        #expect(same("Tempo restante: 0:19", "Tempo restante: 0:09"))
+        #expect(same("Pagar agora? (0:19)", "Pagar agora? (0:09)"))
+        #expect(same("0:19", "0:09"))
         for (one, other) in [
+            ("Pagar a consulta das 14:00?", "Pagar a consulta das 14:01?"),
+            ("Cancel the 14h10 appointment?", "Cancel the 14h00 appointment?"),
+            ("Cancelar a consulta das 14:00?", "Cancelar a consulta das 14:10?"),
+            ("Cancel the 14h00 appointment?", "Cancel the 14h10 appointment?"),
             ("Cancelar a consulta das 14:00?", "Cancelar a consulta das 16:00?"), ("Reservar por 30 minutos?", "Reservar por 60 minutos?"),
             ("Excluir 1 item?", "Excluir 2 itens?"), ("Pagar R$ 12?", "Pagar R$ 13?"), ("Enviar para Ana?", "Enviar para Bia?"), ("Acaba em 5 segundos.", "Acaba em 50 segundos."),
             ("Pagar 12 agora?", "Pagar 13 agora?"),
