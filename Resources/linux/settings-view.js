@@ -191,7 +191,20 @@ const CONTROLS = {
             control.label = title;
         }
         if (look === 'main') control.add_css_class('suggested-action');
-        if (look === 'link') control.add_css_class('link');
+        if (look === 'link' && !['provider.keyPage:jev', 'provider.keyPage:gemini-decision', 'provider.keyPage:opencode-decision', 'provider.keyPage:quebragalho-decision'].includes(id)) control.add_css_class('link');
+        control.connect('realize', () => { if (look === 'link') control.set_state_flags(0, false); });
+        if (['provider.keyPage:jev', 'provider.keyPage:gemini-decision', 'provider.keyPage:opencode-decision', 'provider.keyPage:quebragalho-decision'].includes(id))
+            control.add_css_class('inline-link');
+        if (id === 'provider.add' || id === 'general.welcome') {
+            control.add_css_class('add');
+            control.tooltip_text = title;
+            control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
+            const mark = new Gtk.Box({css_classes: ['symbol'], halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER});
+            mark.append(new Gtk.Image({icon_name: 'list-add-symbolic'}));
+            control.child = mark;
+        }
+        if (id === 'voice.credit') control.add_css_class('underlined');
+        if (id === 'confirm.restore' || id === 'permission.check') control.add_css_class('pill-button');
         if (look === 'pill') {
             control.add_css_class('add');
             control.tooltip_text = title;
@@ -775,29 +788,34 @@ export class Settings {
                     content.append(mark);
                 }
             }
-            const trailing = [];
+            const trailing = [], prefix = [], right = [];
             for (const control of row.controls.map(c => this.control(c)).filter(Boolean)) {
                 if (row.title && !(control instanceof Gtk.Button) && control.tooltip_text == null) control.update_property?.([Gtk.AccessibleProperty.LABEL], [row.title]);
-                if (control instanceof Gtk.Switch && !trailing.includes(control)) {
-                    trailing.push(control);
-                }
+                if (control instanceof Gtk.Switch) trailing.push(control);
+                else if (control.get_css_classes().includes('inline-link')) prefix.push(control);
+                else if (fromPermissions && control instanceof Gtk.Label) right.push(control);
+                else trailing.push(control);
             }
             const leadingSwitch = trailing[0];
             if (leadingSwitch && (group.id === 'general' || group.id === 'voice' || group.id === 'privacy')) {
                 content.append(leadingSwitch);
                 trailing.shift();
             }
+            for (const control of prefix) content.append(control);
             if (row.kind === 'option' && (group.id === 'permissions' || group.id === 'voice')) content.append(words);
             else if (row.title || row.detail) content.append(words);
             if (row.kind === 'option' && (group.id === 'permissions' || group.id === 'voice')) {
                 for (const sample of suffix) content.append(sample);
             }
             if (trailing.some(c => c instanceof Gtk.Switch) && (group.id === 'confirmations' || rows.some(r => (r.controls ?? []).some(c => c.kind === 'switch' && c.fields[0].startsWith('confirm.'))))) {
-                const ask = new Gtk.Label({label: pt ? 'Perguntar antes' : 'Ask before', valign: Gtk.Align.CENTER, xalign: 1, hexpand: true, css_classes: ['row-title']});
+                content.append(new Gtk.Label({label: '', hexpand: true}));
+                const ask = new Gtk.Label({label: pt ? 'Perguntar antes' : 'Ask before', valign: Gtk.Align.CENTER, xalign: 1, css_classes: ['row-title']});
                 content.append(ask);
             }
             for (const sample of row.kind === 'option' && (group.id === 'permissions' || group.id === 'voice') ? [] : suffix) content.append(sample);
-            for (const control of trailing) content.append(control);
+            const after = new Gtk.Box({spacing: 8, halign: Gtk.Align.END, hexpand: true, valign: Gtk.Align.CENTER});
+            for (const control of [...right, ...trailing]) after.append(control);
+            if (right.length || trailing.length) content.append(after);
             if (leadingSwitch) toggle = leadingSwitch;
             const picked = row.kind === 'option' || row.controls.some(c => c.kind === 'switch' && c.fields[0].startsWith('confirm.'));
             const plain = group.id === 'permissions' || /permission\./.test(row.controls.map(c => c.fields[0]).join()) || fromPermissions;
