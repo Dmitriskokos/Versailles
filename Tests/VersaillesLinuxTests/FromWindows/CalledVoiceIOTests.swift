@@ -13,9 +13,14 @@ private final class Source: WindowsRequestVoice, @unchecked Sendable {
     var open: Bool { lock.withLock { isOpen } }
     /// What was asked of it.
     private(set) var asked: [String] = []
+    /// What the person does just before it opens.
+    var beforeItOpens: (@Sendable () async -> Void)?
     func setManualEndpointing(_ manual: Bool) async { lock.withLock { asked.append("manual \(manual)") } }
     func finishUtterance() async { lock.withLock { asked.append("finish") } }
-    func startListening(locale: String, format: AudioFormat) async throws { lock.withLock { isOpen = true; asked.append("open") } }
+    func startListening(locale: String, format: AudioFormat) async throws {
+        await beforeItOpens?()
+        lock.withLock { isOpen = true; asked.append("open") }
+    }
     func stopListening() async { lock.withLock { isOpen = false } }
     func speak(_ text: String, voice: String?, locale: String) async throws {}
     func stopSpeaking() async {}
@@ -107,6 +112,15 @@ struct CalledVoiceIOTests {
         guard who?.isInDoubt == true else { return #expect(heard == nil) }
         guard case let .transcript(order)? = heard else { Issue.record("no transcript"); return }
         #expect(order.text == "abre o navegador" && order.isJudgedRequest && order.conversation == .playing && order.measured == who)
+    }
+
+    @Test func aStopOnTheWayOfTheMicrophoneClosesItAsItOpens() async {
+        let source = Source(), voice = CalledVoiceIO(source)
+        source.beforeItOpens = { [unowned voice] in await voice.stopListening() }
+        await #expect(throws: CancellationError.self) {
+            try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
+        }
+        #expect(!source.open && !voice.isOpen)
     }
 
     @Test("words heard while the person types do not reach the session")

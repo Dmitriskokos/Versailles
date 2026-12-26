@@ -268,8 +268,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         do {
             await base.setManualEndpointing(held)
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }
-            // The screen locked while it opened, and whoever locks had nothing open to close.
-            if presence() != present {
+            // The person stopped it or the screen locked while it opened, with nothing open yet to close.
+            if presence() != present || lock.withLock({ openings == mine && !open }) {
                 if lock.withLock({ openings == mine }) { await base.stopListening() }
                 throw CancellationError()
             }
