@@ -316,11 +316,13 @@ extension WindowsSessionAssembly {
     /// False: nothing is listening. `held`: the shortcut is down, and the keys opened the microphone (`WindowsHoldToTalk`).
     @discardableResult
     public func listenForTheBar(held: Bool = false) async -> Bool {
-        await listen(held ? Press(closings: voiceSession.pressBegins(nil), opening: nil) : openAtThePress(), held: held)
+        await listen(held ? Press(locks: voiceSession.locks, closings: voiceSession.pressBegins(nil), opening: nil) : openAtThePress(), held: held)
     }
 
     /// The person asked to be heard.
     private struct Press: Sendable {
+        /// How many times the screen had locked: what opens for this press after one more is nobody's.
+        let locks: Int
         /// ``LinuxVoiceSession/closes()``, until then.
         let closings: Int
         /// Of the microphone. Nil: the keys opened it.
@@ -339,7 +341,7 @@ extension WindowsSessionAssembly {
             if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
                 let state = await session.state, isReadingAloud = await session.isReadingAloud
                 if [.idle, .interrupted, .error].contains(state) || isReadingAloud {
-                    await startListening(held: held, untilTold: untilTold)
+                    await LinuxVoiceSession.$asked.withValue(press.locks) { await startListening(held: held, untilTold: untilTold) }
                     if voiceSession.isStillAsked(press.closings) { return await session.state == .listening }
                     // Whoever closed it meanwhile may have found nothing open to close.
                     await endWhatListens()
@@ -367,7 +369,7 @@ extension WindowsSessionAssembly {
     /// Now, and not when the bar and the session are ready: the person speaks with the key. ``listen(_:held:untilTold:)`` ends what
     /// begins here.
     private func openAtThePress() -> Press {
-        Press(closings: voiceSession.pressBegins(tail), opening: Task {
+        Press(locks: voiceSession.locks, closings: voiceSession.pressBegins(tail), opening: Task {
             guard hearsSpeech, !voiceSession.isAway else { return }
             parakeetInUse()?.prepare()
             // As `VoicePipeline` opens it: with something else, it would close and open again.
