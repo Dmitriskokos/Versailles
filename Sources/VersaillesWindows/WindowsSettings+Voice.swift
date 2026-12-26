@@ -581,7 +581,7 @@ extension WindowsSettings {
         lines += [
             .group(WakeSettingsText.title(preferredLanguages: languages)),
             .row(WakeSettingsText.toggle(preferredLanguages: languages),
-                 WakeSettingsText.explanation(preferredLanguages: languages, on: .windows)),
+                 WakeSettingsText.explanation(preferredLanguages: languages, on: .current)),
             .toggle("wake.enabled", wake.isEnabled),
         ] + (wake.isEnabled ? wakeTroubleLines : []) + wakePhraseLines(wakePhrases) + [
             .row(WakeSettingsText.sensitivityTitle(preferredLanguages: languages)),
@@ -819,14 +819,14 @@ extension WindowsSettings {
     private var wakeTroubleLines: [SettingsLine] {
         let wake = hearing.wakeTest
         if let progress = wake.downloadProgress {
-            return [.row(WakeSettingsText.downloading(progress, preferredLanguages: languages, on: .windows)), .progress(Int(progress * 100))]
+            return [.row(WakeSettingsText.downloading(progress, preferredLanguages: languages, on: .current)), .progress(Int(progress * 100))]
         }
         if let problem = wake.downloadProblem {
-            return [.row(""), .status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: languages, on: .windows)),
+            return [.row(""), .status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: languages, on: .current)),
                     .button("wake.retry", WakeSettingsText.tryAgain(preferredLanguages: languages))]
         }
         guard let reason = wake.unavailability else { return [] }
-        return [.row(""), .status(.bad, WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .windows))]
+        return [.row(""), .status(.bad, WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .current))]
     }
 
     var voiceMemoryNote: String {
@@ -852,7 +852,7 @@ extension WindowsSettings {
         lines.append(.level)
         if test.isTooLow {
             lines.append(.row(""))
-            lines.append(.status(.bad, WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .windows)))
+            lines.append(.status(.bad, WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .current)))
             lines.append(.button("wake.test.sound", WakeSettingsText.openSound(preferredLanguages: languages), .link))
         } else if test.isStillWaiting {
             lines.append(.note(WakeSettingsText.noVoiceYet(preferredLanguages: languages)))

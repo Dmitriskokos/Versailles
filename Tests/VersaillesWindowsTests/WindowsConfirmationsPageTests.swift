@@ -2,7 +2,11 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesRuntime
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 /// The rule of each line is the Mac's, and its tests run here too (`ConfirmationSettingsTests`): these are of what the page makes of it.
 @Suite struct WindowsConfirmationsPageTests {
