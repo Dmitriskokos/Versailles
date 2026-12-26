@@ -157,7 +157,7 @@ public struct LiveSpeechSegmenter: Sendable {
         "que", "that", "which", "press", "aperta", "aperte", "tecla", "key",
     ]
 
-    private var consumed: [String] = []
+    fileprivate var consumed: [String] = []
     private var lastTokens: LiveSpeechTokens?
 
     public init() {}
@@ -690,6 +690,7 @@ public struct LiveSpeechCoordinator: Sendable {
               segmentEnded || lastChange.duration(to: now()) >= stabilityDelay else { return [] }
         let unread = segmenter
         source.said = (date(of: wordsSince ?? lastChange), date(of: now()))
+        if let windows = placeWindows() { return windows }
         let ingested = segmenter.ingestTokens(lastPartial)
         let paused = createsAfterPause && !speaksAgain
             && lastChange.duration(to: now()) >= LiveSpeechSegmenter.pauseDelay
@@ -730,6 +731,24 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         let read = segmenter.consumedWords.count
         if read != unread.consumedWords.count { wordsSince = LiveSpeechTokens(lastPartial).words.count > read ? lastChange : nil }
+        return requests
+    }
+
+    /// A side completes the opening. Once windows have run, leave everything else for the final,
+    /// including an order with no verb the segmenter knows ("e faz várias contas").
+    private mutating func placeWindows() -> [LiveSpeechRequest]? {
+        guard !hasDeferred else { return nil }
+        let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath)
+        guard !windows.isEmpty else { return nil }
+        let words = LiveSpeechTokens(lastPartial).words
+        guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
+        var requests: [LiveSpeechRequest] = []
+        for window in windows where window.end > segmenter.consumedWords.count {
+            let action = Action.openApplication(name: window.application.displayName)
+            guard let request = immediate(window.segment, clause: Reading(kind: .open, action: action)) else { break }
+            segmenter.consumed = Array(words.prefix(window.end))
+            requests.append(request)
+        }
         return requests
     }
 

@@ -67,7 +67,8 @@ enum WindowRequest {
                 start += 1
             }
             guard start < end else { return isWindow ? .front : nil }
-            return applications.application(named: written[start..<end].joined(separator: " ")).map(Subject.application)
+            let nameEnd = end > start + 1 && plain[end - 1] == "app" ? end - 1 : end
+            return applications.application(named: written[start..<nameEnd].joined(separator: " ")).map(Subject.application)
         }
 
         func hides(_ applications: CitedApplicationFinder) -> [Order]? {

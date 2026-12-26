@@ -14,6 +14,8 @@ public enum OpeningTakenBack: Hashable, Sendable {
         let isEnglish = locale.hasPrefix("en")
 
         func application(in clause: String) -> FastPathApplication? {
+            if let window = SpokenWindow.prefix(of: clause, using: fastPath).first,
+               window.end == LiveSpeechTokens(clause).words.count { return window.application }
             let now = Date()
             let heard = Transcript(id: UUID(), text: clause, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
                                    providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
