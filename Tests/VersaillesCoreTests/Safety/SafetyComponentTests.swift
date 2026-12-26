@@ -761,6 +761,46 @@ private func probeEvaluation(
     #expect(reasons.contains(.externalInstructions))
 }
 
+@Test func cuttingInAPasswordManagerIsProtectedLikeCopying() throws {
+    let field = probeElement(id: "entry", label: "Item", role: .textField, rawRole: "AXTextField")
+    for (system, combo) in [
+        (HostSystem.mac, try KeyCombo(key: "x", modifiers: [.command])),
+        (.windows, try KeyCombo(key: "x", modifiers: [.control])),
+        (.windows, try KeyCombo(key: "forward-delete", modifiers: [.shift])),
+    ] {
+        var context = probeContext(element: field)
+        context.target.system = system
+        #expect(probeEvaluation(.press(combo), context: context).risk == .low)
+        context.target.isPasswordManagerSurface = true
+        #expect(probeEvaluation(.press(combo), context: context).verdict == .block)
+    }
+}
+
+@Test func passwordManagerCutControlsKeepEntriesOffTheClipboard() throws {
+    for item in [
+        probeElement(id: "menu", label: "Recortar", role: .menuItem, rawRole: "AXMenuItem"),
+        probeElement(id: "button", label: "Cut"),
+        probeElement(id: "password", label: "Recortar senha"),
+    ] {
+        var context = probeContext(element: item)
+        let click = Action.click(target: .element(item.id), button: .left, count: 1)
+        #expect(probeEvaluation(click, context: context).verdict != .block)
+        context.target.isPasswordManagerSurface = true
+        #expect(RiskClassifier.classifyClickLike(context: context).0 == .blocked)
+        for action in [click, .performElementAction(item.id, name: "AXPress"),
+                       .press(try KeyCombo(key: "return")), .press(try KeyCombo(key: "space"))] {
+            #expect(probeEvaluation(action, context: context).verdict == .block)
+        }
+    }
+    let field = probeElement(id: "entry", label: "Item", role: .textField, rawRole: "AXTextField")
+    var context = probeContext(element: field)
+    context.target.isPasswordManagerSurface = true
+    #expect(probeEvaluation(.performElementAction(field.id, name: "AXCut"), context: context).verdict == .block)
+    let ordinary = probeElement(id: "entry", label: "Final Cut Pro")
+    context.target.element = ordinary
+    #expect(probeEvaluation(.click(target: .element(ordinary.id), button: .left, count: 1), context: context).verdict != .block)
+}
+
 @Test func secureFieldBlocksAllEditingShortcutsAndAllowsOnlyTabAndEscape() throws {
     let secureField = probeElement(id: "ePass", label: "Password", role: .textField, rawRole: "AXSecureTextField")
     let context = probeContext(element: secureField, isSecureTextField: true)

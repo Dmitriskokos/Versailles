@@ -207,6 +207,18 @@ enum SafetyTextAnalysis {
         combo.key == "c" && combo.modifiers.contains(.command)
     }
 
+    static func isCut(_ combo: KeyCombo) -> Bool {
+        combo.key == "x" && combo.modifiers.contains(.command)
+    }
+
+    static func isCutControl(_ element: ScreenElement?) -> Bool {
+        guard let element, element.role.isPressed || isMenuItem(element) else { return false }
+        return [element.title, element.label, element.help].contains { label in
+            guard let label, let first = label.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first else { return false }
+            return ["cut", "recortar", "cortar", "couper", "ausschneiden", "taglia"].contains(normalized(String(first)))
+        }
+    }
+
     /// Whether the target is a secure text field by resolver flag or by direct element evidence.
     static func isSecureTextField(_ target: TargetContext) -> Bool {
         target.isSecureTextField || isSecureElementEvidence(target.element)

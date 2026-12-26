@@ -473,7 +473,7 @@ public enum RiskClassifier {
         if SafetyTextAnalysis.isPaste(combo) {
             return classifyPaste(context: context)
         }
-        if SafetyTextAnalysis.isCopy(combo) {
+        if SafetyTextAnalysis.isCopy(combo) || (context.target.isPasswordManagerSurface && SafetyTextAnalysis.isCut(combo)) {
             if SafetyTextAnalysis.isSecureTextField(context.target) || context.target.isPasswordManagerSurface {
                 return (.blocked, [.secretExfiltration])
             }
@@ -683,7 +683,7 @@ public enum RiskClassifier {
             return (.high, [.sharing])
         }
 
-        if containsAny(fullText, [
+        if (context.target.isPasswordManagerSurface && SafetyTextAnalysis.isCutControl(context.target.element)) || containsAny(fullText, [
             "copy password", "copiar senha", "copy token", "copiar token", "reveal password", "mostrar senha",
         ]) {
             return (.blocked, [.secretExfiltration])
