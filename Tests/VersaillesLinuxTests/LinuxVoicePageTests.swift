@@ -23,7 +23,7 @@ import VersaillesTestSupport
         await bench.settings.show(welcome: false)
         await bench.take("wake.enabled\t1")
         let lines = await bench.settings.lines, ids = Set(lines.compactMap(\.id)), said = SettingsLine.encode(lines)
-        #expect(ids.isDisjoint(with: ["wake.test", "sound.reduceNoise"]))
+        #expect(ids.isDisjoint(with: ["sound.reduceNoise"]))
         #expect(ids.isSuperset(of: ["wake.enabled", "voice.micTest", "sound.lowers", "followUp.enabled"]))
         // Of the local mode, the words of the person and the memory.
         let (here, elsewhere) = language == "pt-BR"
@@ -36,14 +36,14 @@ import VersaillesTestSupport
     @Test func theNameWithNoVoiceToHearItSaysWhatIsMissing() async throws {
         let bench = try Bench(), own = assembly(bench)
         defer { bench.end() }
-        let page = try Bench { $0.wakeTest = { own.wakeTestSnapshot() } }
+        let page = try Bench { $0.wakeTest = { await own.wakeTestSnapshot() } }
         defer { page.end() }
         let missing = SettingsLine.status(.bad, WakeSettingsText.unavailable(.speechModelNotInstalled, preferredLanguages: ["pt-BR"]))
         await page.settings.show(welcome: false)
         await page.take("wake.enabled\t1", "window.activated\t")
         #expect(await page.settings.lines.contains(missing))
         try bench.voice.pretendToHave(.parakeet)
-        #expect(own.wakeTestSnapshot().unavailability == nil)
+        #expect(await own.wakeTestSnapshot().unavailability == nil)
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func aComputerWithNoMicrophoneIsNotToldToAllowOne(_ language: String) async throws {

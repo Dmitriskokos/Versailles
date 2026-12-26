@@ -26,6 +26,7 @@ final class LinuxVoiceSession: Sendable {
         var lastOpening: Task<Bool, Never>?
         var limit = Duration.seconds(10)
         var test: (any AudioInput & AnyObject)?
+        var testsTheName = false
         var requests: RequestUnderWay?
         var conversation: OpenConversation?
     }
@@ -153,6 +154,12 @@ final class LinuxVoiceSession: Sendable {
 
     /// For the microphone a call by the name opens. False: the person pressed the key since `presses`, and has theirs on its way.
     func nameGoesFirst(since presses: Int) -> Bool { state.withLock { $0.opening == 0 && $0.presses == presses } && !hold.isPressed }
+
+    /// The test of the name in Settings: what is pressed or said then is no request.
+    var testsTheName: Bool {
+        get { state.withLock { $0.testsTheName } }
+        set { state.withLock { $0.testsTheName = newValue } }
+    }
 
     /// False: nobody is there to see that the microphone is open.
     func testBegins(with microphone: any AudioInput & AnyObject) -> Bool {

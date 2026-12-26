@@ -99,9 +99,8 @@ extension WindowsSessionAssembly {
     var isConversing: Bool { voiceOfTheSession?.isConversing ?? false }
     /// A part of a sentence ran, and the person may still be saying the rest.
     var isMidRequest: Bool { voiceOfTheSession?.isMidRequest ?? false }
-    /// PORT: "Testar se ele me ouve", in Settings.
-    var testsTheName: Bool { false }
-    func shortcutInTheNameTest() {}
+    /// "Testar se ele me ouve", in Settings.
+    var testsTheName: Bool { voiceSession.testsTheName }
     /// The bar is there to type in: nothing runs meanwhile, and the name calls.
     @MainActor func wakeRequestIsTyped() { voiceSession.wake?.controller?.requestIsTyped() }
     @MainActor func wakeRequestMicrophoneNotNeeded() { voiceSession.wake?.controller?.requestMicrophoneNotNeeded() }

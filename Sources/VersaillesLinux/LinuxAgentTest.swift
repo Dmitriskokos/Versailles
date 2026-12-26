@@ -31,8 +31,5 @@ extension WindowsSessionAssembly {
         return .started
     }
 
-    /// Without a voice on this computer nobody waits for the name.
-    func wakeTestSnapshot() -> WindowsWakeTestSnapshot { .init(unavailability: voiceModels.inUse == nil ? .speechModelNotInstalled : nil) }
-
     func stopMicrophoneTest() async { await voiceSession.takeTest()?.stop() }
 }

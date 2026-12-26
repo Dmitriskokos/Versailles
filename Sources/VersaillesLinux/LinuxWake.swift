@@ -84,10 +84,51 @@ extension WindowsSessionAssembly {
     /// The screen locked, or somebody is here again: behind the lock nothing is heard.
     @MainActor func tellTheNameOfTheLock() async {
         guard let wake = voiceSession.wake else { return }
-        if voiceSession.isAway { wake.inDoubt.leave() }
+        if voiceSession.isAway {
+            wake.inDoubt.leave()
+            wake.setTesting(false)
+        }
         // As it is now: the screen may have been unlocked before this had its turn.
         voiceSession.tellsOfTheLock?(voiceSession.isAway ? .screenLocked : .screenUnlocked)
         await wake.controller?.settled()
+    }
+
+    // MARK: - "Testar se ele me ouve", in Settings
+
+    /// What the page shows of the test, and of what keeps the listening from running. Asked again and again while the test goes on, which
+    /// ends by itself at the limit of the Mac.
+    @MainActor func wakeTestSnapshot() -> WindowsWakeTestSnapshot {
+        let wake = wakeOnMain, settings = WakeSettings.load()
+        wake.tellTheTest(settings, isCommonWord: WindowsWakeTestSnapshot.isCommonWord)
+        if let elapsed = wake.testStarted?.duration(to: .now) {
+            if elapsed >= WakeVoiceTest.patience { wake.voiceTest.patienceEnded() }
+            if elapsed >= WakeVoiceTest.limit { wake.setTesting(false) }
+        }
+        let status = wake.status
+        return .init(isTesting: status.isTesting, canTest: wake.chosen.isActive && status.unavailability == nil && status.downloadProgress == nil,
+                     test: wake.voiceTest, unavailability: status.unavailability, downloadProgress: status.downloadProgress,
+                     downloadProblem: status.downloadProblem)
+    }
+
+    /// Nothing that is said in the test is done. Not behind the locked screen.
+    @MainActor func setWakeTesting(_ testing: Bool) {
+        guard !testing || !voiceSession.isAway else { return }
+        wakeOnMain.setTesting(testing)
+    }
+
+    /// The shortcut opens nothing in the test, and the page says it is not needed.
+    func shortcutInTheNameTest() { Task { @MainActor in _ = wakeOnMain.status.takesTheShortcut() } }
+
+    /// "Tentar de novo".
+    @MainActor func retryWake() { wakeOnMain.status.tryAgain() }
+
+    /// What it understood in the place of the name counts as the name from now on.
+    @MainActor func acceptWakeTestForm(_ form: String) {
+        var settings = WakeSettings.load()
+        settings.setPhrases(settings.phrases + [form])
+        settings.save()
+        applyWake(settings)
+        wakeOnMain.voiceTest.settingsChanged(settings, isCommonWord: WindowsWakeTestSnapshot.isCommonWord)
     }
 
     /// "Manter a voz sempre pronta" or "Acionar pela voz" changed.
@@ -248,6 +289,7 @@ extension WindowsSessionAssembly {
 
         wake.hearsHere = hears
         wake.lastRequestOpened = { [weak self] in await self?.currentSession()?.lastTurnDid.hasOpened ?? false }
+        wake.testChanged = { [voiceSession] in voiceSession.testsTheName = $0 }
         wake.tellHow = { [weak self] in
             if let self, let session = currentSession() { await tellHowToSpeakAgain(session) }
         }

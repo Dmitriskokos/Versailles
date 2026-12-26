@@ -167,6 +167,37 @@ private actor Planned: TurnRouter {
         await app.end()
     }
 
+    /// Settings: it says what it hears, and nothing said or pressed meanwhile is a request.
+    @Test func theTestOfTheNameHearsItAndDoesNothing() async throws {
+        let app = try await App()
+        app.assembly.setWakeTesting(true)
+        #expect(app.assembly.wakeTestSnapshot().isTesting && app.assembly.wakeTestSnapshot().canTest)
+        await app.says("Versailles, abre a calculadora")
+        await app.goesOn { app.assembly.wakeTestSnapshot().test.name == .recognized }
+        app.assembly.heard(.shortcut(.pressed, at: WindowsAudioInput.hostTimeNanos()))
+        await app.goesOn { app.assembly.wakeTestSnapshot().test.saysNoShortcut }
+        app.assembly.heard(.shortcut(.released, at: WindowsAudioInput.hostTimeNanos()))
+        #expect(app.request.opens == 0)
+        #expect(await app.opened.isEmpty)
+        app.assembly.setWakeTesting(false)
+        #expect(!app.assembly.testsTheName)
+        // The listening for the name is as it was.
+        await app.says("Versailles, abre a calculadora")
+        await app.goesOn { await !app.opened.isEmpty }
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    @Test func theLockEndsTheTestOfTheName() async throws {
+        let app = try await App()
+        app.assembly.setWakeTesting(true)
+        await app.assembly.personLeft()
+        #expect(!app.room.isOpen && !app.assembly.wakeTestSnapshot().isTesting && !app.assembly.testsTheName)
+        app.assembly.setWakeTesting(true)
+        #expect(!app.assembly.testsTheName, "nobody is there to see it")
+        await app.end()
+    }
+
     @Test func theKeyGoesBeforeTheName() async throws {
         let app = try await App(), keys = LinuxUIHost()
         app.assembly.voiceSession.hold.keys(.pressed, at: 0, for: keys)
