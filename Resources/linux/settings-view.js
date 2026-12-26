@@ -156,8 +156,7 @@ const CONTROLS = {
         if (look === 'link') control.add_css_class('link');
         if (id === 'voice.credit') control.add_css_class('underlined');
         if (id === 'wake.phrase.add') {
-            control.child = new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: title});
-            control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
+            draws(control, title, new Adw.ButtonContent({icon_name: 'list-add-symbolic', label: title}));
         }
         control.connect('clicked', () => {
             // The field being typed in is said before the button that saves it.
@@ -364,6 +363,13 @@ const secrets = new Map(), searches = new Map();
 /** The keys just said. A page made before the program heard one still says that nothing was typed. */
 const unheard = new Set();
 let typing = null;
+
+/** Puts a drawing where the words of `button` were. The toolkit goes on taking its name from the words that left, and a screen reader would say none. */
+function draws(button, title, child) {
+    button.child = child;
+    button.reset_relation(Gtk.AccessibleRelation.LABELLED_BY);
+    button.update_property([Gtk.AccessibleProperty.LABEL], [title]);
+}
 
 function finishTyping() {
     const done = typing;
@@ -577,16 +583,15 @@ export class Settings {
                 const [id, title, look, off, side] = fields;
                 const button = this.control({kind: 'button', fields: [id, title, look, off]});
                 if (id === 'welcome.back') {
-                    button.set({child: mark('left', 21), tooltip_text: title});
+                    draws(button, title, mark('left', 21));
+                    button.tooltip_text = title;
                     button.add_css_class('back');
-                    button.update_property([Gtk.AccessibleProperty.LABEL], [title]);
                 } else if (look === 'main' && !id.endsWith('.close')) {
                     const inside = new Gtk.Box({spacing: 13, halign: Gtk.Align.CENTER});
                     inside.append(new Gtk.Label({label: title}));
                     inside.append(mark('right', 20));
-                    button.child = inside;
+                    draws(button, title, inside);
                     button.add_css_class('next');
-                    button.update_property([Gtk.AccessibleProperty.LABEL], [title]);
                 }
                 (side === 'left' ? start : bar).append(button);
             } else if (kind === 'footer_status') {

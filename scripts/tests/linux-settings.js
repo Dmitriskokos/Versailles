@@ -58,6 +58,10 @@ const story = bounds('Last'), key = [...all(window.content, Gtk.Switch)][0], swi
 check(place(key).get_x() === story.get_x() && switchName.get_x() + switchName.get_width() <= 48 + 316, 'The rows of the last test stay under the story');
 const back = place([...all(window.content, Gtk.Button)].find(b => b.name === 'welcome.back'));
 check(back.get_width() === 46 && back.get_height() === 46, 'The way back is round');
+for (const id of ['welcome.back', 'welcome.next']) {
+    const drawn = [...all(window.content, Gtk.Button)].find(b => b.name === id);
+    check(Gtk.test_accessible_has_property(drawn, Gtk.AccessibleProperty.LABEL) && !Gtk.test_accessible_has_relation(drawn, Gtk.AccessibleRelation.LABELLED_BY), `The drawn button ${id} has a name of its own`);
+}
 check(Math.abs(middle(place(key)) - middle(switchName)) <= 1, 'A switch is level with its name');
 
 // The capsule that divides a page is at the left, and the button after it at the right. A note stays under what it explains.

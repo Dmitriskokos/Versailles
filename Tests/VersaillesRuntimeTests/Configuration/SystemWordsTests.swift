@@ -157,6 +157,11 @@ struct SystemWordsTests {
         expectNoMacWords(shown)
     }
 
+    @Test(arguments: OnboardingLocale.allCases) func theLastStepSaysTheSameWhereTheShortcutIsHeld(locale: OnboardingLocale) {
+        let mac = OnboardingStrings.stepBody(.completed, locale: locale, on: .mac)
+        #expect(OnboardingStrings.stepBody(.completed, locale: locale, on: .linux) == mac)
+        #expect(OnboardingStrings.stepBody(.completed, locale: locale, on: .windows) == mac)
+    }
 
     @Test func windowsWelcomePermissionsStepAsksOnlyForTheMicrophone() {
         let pt = OnboardingStrings.stepBody(.permissions, locale: .ptBR, on: .windows)
