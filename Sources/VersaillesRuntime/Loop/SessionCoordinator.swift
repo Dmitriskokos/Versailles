@@ -305,6 +305,8 @@ public actor SessionCoordinator {
         var sawSpeculation = false
         var sawFirstPlannerLine = false
         var sawSpeechEnded = false
+        /// Its turn is being stopped: a request that comes meanwhile never takes it.
+        var isStopped = false
 
         init(turnID: UUID, startedAt: ContinuousClock.Instant) {
             self.turnID = turnID
@@ -329,6 +331,8 @@ public actor SessionCoordinator {
     /// The system the notes told to the model after a step are written for: its keys and apps.
     private let system: HostSystem
     private let timingBus = LoopTimingBus()
+    /// The turn that this task, and every `Task` it starts, works for; nil outside of one.
+    @TaskLocal private static var turnAtWork: UUID?
     private var interruptDetector: ExecutionInterruptDetector
     private let applicationResolver: (any FastPathApplicationResolving)?
 
@@ -637,6 +641,8 @@ public actor SessionCoordinator {
     private var turnJournalBaseline: UUID?
     /// What the clause this request goes on with already did (`Transcript.continuesLastAction`).
     private var turnStepsDoneWhileSpeaking: [Action] = []
+    /// What the beginning of this same speech opened last (`SpokenPart`).
+    private var turnOpenedWhileSpeaking: AppRef?
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
 
@@ -657,8 +663,11 @@ public actor SessionCoordinator {
         var frontBefore: AppRef?
     }
     private var turnOpening: Opening? {
-        turnOpenedApplication.map { Opening(app: $0, launchedSince: turnLaunchedIt ? turnBegan : nil, frontBefore: turnFrontBefore) }
+        if let turnPlaces, turnOpenedApplication.map({ Self.sameApplication($0, turnPlaces.app) }) != false { return turnPlaces }
+        return turnOpenedApplication.map { Opening(app: $0, launchedSince: turnLaunchedIt ? turnBegan : nil, frontBefore: turnFrontBefore) }
     }
+    /// What the beginning of this sentence opened, when this turn only puts its window in its place: "não, o Safari" still closes it.
+    private var turnPlaces: Opening?
     private var turnBegan = Date()
     private var openingBefore: Opening?
     /// The same, for the one request it was told for.
@@ -1180,6 +1189,7 @@ public actor SessionCoordinator {
         turnItemText = nil
         Task { [router = dependencies.router] in await router.cancelSpeculation() }
         let capturedTurnID = activeTurnID
+        activeTurnClock?.isStopped = true
         let taskToCancel = activeTurnTask
         activeTurnTask = nil
         if let taskToCancel { stoppedTurnTask = taskToCancel }
@@ -1849,7 +1859,7 @@ public actor SessionCoordinator {
         let previousTurnTask = activeTurnTask
         // Reuse the speculative clock only when there is no prior root turn. During barge-in
         // the existing clock belongs to the turn being cancelled and must never be recycled.
-        let reusesSpeculativeClock = previousTurnTask == nil
+        let reusesSpeculativeClock = previousTurnTask == nil && activeTurnClock?.isStopped != true
         let turnID = reusesSpeculativeClock ? (activeTurnID ?? UUID()) : UUID()
         let clock = reusesSpeculativeClock
             ? (activeTurnClock ?? TurnClock(turnID: turnID, startedAt: ContinuousClock().now))
@@ -1871,19 +1881,21 @@ public actor SessionCoordinator {
         let publishesBargeInInterruption = previousTurnTask != nil
         let turnTask = Task { [weak self, whichOne] in
             guard let self else { return }
-            await self.executeTurn(
-                transcript: transcript,
-                heard: heard,
-                turnID: turnID,
-                generation: generation,
-                previousTurnTask: previousTurnTask,
-                publishesBargeInInterruption: publishesBargeInInterruption,
-                preparedRoute: preparedRoute,
-                createdItemApplication: createdItemApplication,
-                continuedQuestion: continuedQuestion,
-                whichOne: whichOne,
-                pausesPlayer: pausesPlayer
-            )
+            await Self.$turnAtWork.withValue(turnID) {
+                await self.executeTurn(
+                    transcript: transcript,
+                    heard: heard,
+                    turnID: turnID,
+                    generation: generation,
+                    previousTurnTask: previousTurnTask,
+                    publishesBargeInInterruption: publishesBargeInInterruption,
+                    preparedRoute: preparedRoute,
+                    createdItemApplication: createdItemApplication,
+                    continuedQuestion: continuedQuestion,
+                    whichOne: whichOne,
+                    pausesPlayer: pausesPlayer
+                )
+            }
         }
         activeTurnTask = turnTask
 
@@ -2248,7 +2260,7 @@ public actor SessionCoordinator {
     private func awaitReady(
         for next: Action, after action: Action, result: ActionExecutionResult, generation: UInt64
     ) async -> StepFlowResult? {
-        let brought: AppRef? = if case let .activate(app) = action { app } else { result.openedApplication }
+        let brought: AppRef? = if let opened = result.openedApplication { opened } else if case let .activate(app) = action { app } else { nil }
         guard let app = brought else { return nil }
         let typing = if case .typeText = next { true } else { false }
         let started = ContinuousClock().now
@@ -2874,6 +2886,9 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
+        turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
+            WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
+        }
         if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
             guard let request = taken.request else {
                 launchDetachedTeardownIfActive(generation: generation)
@@ -2906,6 +2921,7 @@ public actor SessionCoordinator {
         let spoken = takeSpokenPart(for: transcript)
         turnItem = spoken?.item
         turnEmptyField = spoken?.filled
+        turnOpenedWhileSpeaking = spoken?.opened
         defer { keepSpokenPart(of: transcript, generation: generation) }
         forgetTheLastTurn(for: transcript, continuedQuestion: continuedQuestion, pausesPlayer: pausesPlayer)
         turnCreatedItemApplication = createdItemApplication ?? turnItem.flatMap { $0.isLost ? nil : $0.application }
@@ -2995,7 +3011,7 @@ public actor SessionCoordinator {
         let goingBack = isANewRequest && mayBeAboutAText(transcript) ? dependencies.recentRequest.conversation.goingBack(
             transcript, now: timeSource.now(), with: FastPathEngine(appResolver: applicationResolver)) : nil
 
-        let place = isANewRequest && turnItem == nil && goingBack == nil ? namedPlace(in: transcript) : nil
+        let place = isANewRequest && turnItem == nil && goingBack == nil ? namedPlace(in: transcript, after: spoken) : nil
         let isOfAText = writing != nil || place != nil || goingBack != nil
 
         // "Vai pro meio", "pula 10": about the media only if a player is there, which the screen says.
@@ -3082,7 +3098,7 @@ public actor SessionCoordinator {
                 }
             }
 
-            if turnItem == nil, createdItemApplication == nil, turnRequestedNewItem == nil, let opened = spoken?.opened,
+            if turnItem == nil, createdItemApplication == nil, turnRequestedNewItem == nil, place == nil, let opened = spoken?.opened,
                let instruction = DirectWriteRequest.instruction(fromRemainder: Self.droppingLeadingConnector(transcript.text)) {
                 // Live speech opened the application, and the rest only writes: it is for a new item there.
                 (turnOpenedApplication, turnLaunchedIt) = (opened, spoken?.launched == true)
@@ -3707,16 +3723,10 @@ public actor SessionCoordinator {
     ) async throws -> String? {
         try Task.checkCancellation()
         let history = await currentTurnHistory()
-        var observation = observation
+        var observation = observation, preparedRoute = preparedRoute
         turnChosenName = await nameOfTheChosen(for: transcript, on: observation.snapshot)
         if observationLacksPicture {
-            var words = RoutingContext(history: history, sessionOpen: true)
-            (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
-            if PlayerControls.playsOrPauses(transcript) {
-                words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
-            }
-            words.pointer = await pointerForItem()
-            words.chosenItem = turnChosenItem
+            let words = await screenlessContext(for: transcript, history: history)
             // Its controls did not show up: whoever looks for them needs the picture.
             let isLeftToTheModel = await videoWithoutControls(transcript, on: observation.snapshot).video != nil && VideosOnScreen.request(in: transcript)?.act != .play
             let needsNoModel = !isLeftToTheModel && (dependencies.router as? any ScreenlessRouting)?
@@ -3725,6 +3735,17 @@ public actor SessionCoordinator {
                 await takePictureIfMissing(generation: generation)
                 try Task.checkCancellation()
                 observation = currentObservation ?? observation
+            }
+        }
+        // Half a screen does not say that an item is not on it: before a model is asked, it is read once more.
+        if observation.snapshot.truncated, !turnReadItsPageAgain, transcript.goesOn != .perhaps, let router = dependencies.router as? any ScreenlessRouting {
+            let words = await screenlessContext(for: transcript, history: history)
+            if !router.needsNoModel(transcript, on: observation.snapshot, context: words),
+               let again = try? await dependencies.observer.readNow() {
+                try Task.checkCancellation()
+                (observation, currentObservation, preparedRoute) = (again, again, nil)
+                diagnose("half a screen read again before a model cut=\(again.snapshot.truncated)")
+                await dependencies.router.cancelSpeculation()
             }
         }
         await keepWhatIsAlreadySo(transcript, on: observation.snapshot)
@@ -3775,6 +3796,7 @@ public actor SessionCoordinator {
         routingContext.chosenItem = turnChosenItem
         routingContext.chosenName = turnChosenName
         routingContext.writesInAnItem = turnItem != nil
+        routingContext.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
         // "mais" right after a scroll of an earlier turn scrolls again, for `RecentRequest.window` only.
         routingContext.recentRequestLine = dependencies.recentRequest.line(now: timeSource.now())
         turnMediaPosition = await mediaPosition(on: observation.snapshot)
@@ -3947,6 +3969,19 @@ public actor SessionCoordinator {
     /// A player is drawn, and starts, within a second or two of the click on its picture.
     private static let looksForAStartedPlayer = 3
 
+    /// What `needsNoModel` is told about the request, beside the screen.
+    private func screenlessContext(for transcript: Transcript, history: [JournalEntry]) async -> RoutingContext {
+        var words = RoutingContext(history: history, sessionOpen: true)
+        (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
+        words.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
+        if PlayerControls.playsOrPauses(transcript) {
+            words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+        }
+        words.pointer = await pointerForItem()
+        words.chosenItem = turnChosenItem
+        return words
+    }
+
     /// Returns a reason when the request should be decided again (see `routeAndExecute`). `handsOff`: it already was, and
     /// what is refused once more goes to the text model instead of ending here.
     private func executeBatchRoute(
@@ -4025,10 +4060,7 @@ public actor SessionCoordinator {
         let results = steps.last?.rationale == CalculatorRequest.rationale
             ? CalculatorRequest.read(transcript.text, locale: transcript.locale)?.results : nil
         var displaysBefore = 0
-        // The model is asked for the sums while the calculator opens. Over a sound that may have said it, nothing is paid for before
-        // the safety gate has seen the first step.
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
-        var sums = several.flatMap { transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker ? askForSums($0, locale: transcript.locale) : nil }
         for (index, step) in steps.enumerated() {
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
             if wasDoneWhileSpeaking(step) { continue }
@@ -4086,16 +4118,26 @@ public actor SessionCoordinator {
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return nil
             }
-            let afterwards = playsFromThere || isTheSum ? .reobserve : playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
+            // The Esc before a sum mostly empties a display that already shows "0": a wait for a change goes to its ceiling. Keys
+            // arrive in order, so the sum goes right after. With the result already there, the emptied display is read first.
+            let goesRightToTheSum = results.map { results in
+                index == steps.count - 2 && currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) == 0 } == true
+            } == true
+            let afterwards = playsFromThere || isTheSum ? .reobserve
+                : goesRightToTheSum || playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
                 : AfterStep(after: step, next: index + 1 < steps.count ? steps[index + 1] : nil)
+            if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
             var result = await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                 screenTextInPrompt: screenTextInPrompt, picture: false, afterwards: afterwards
             )
             // The application changed its window or focus after it looked ready: the executor saw it and sent nothing, and
             // the screen was read again after the whole wait. The step is judged and tried on that one, once.
-            if case .failure(_, _, true, _) = result, index > 0, case .readOnceReady = AfterStep(after: steps[index - 1], next: step) {
+            // So is a sum typed with nothing read after its Esc.
+            let followsAReady = if index > 0, case .readOnceReady = AfterStep(after: steps[index - 1], next: step) { true } else { false }
+            if case .failure(_, _, true, _) = result, isTheSum || followsAReady {
                 diagnose("step again action=\(LoopDiagnostics.verb(of: step.action)) reason=changedAfterReady")
+                if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
                 result = await runSingleStep(
                     step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                     screenTextInPrompt: screenTextInPrompt, picture: false, afterwards: afterwards
@@ -4139,8 +4181,7 @@ public actor SessionCoordinator {
             }
         }
         if let several {
-            sums = sums ?? askForSums(several, locale: transcript.locale)
-            guard await type(sums, of: several, transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps,
+            guard await type(several, transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps,
                              generation: generation) else { return nil }
         }
         if let playerToStop, await !stops(
@@ -4168,58 +4209,52 @@ public actor SessionCoordinator {
         return nil
     }
 
-    /// Nil without a text model.
-    private func askForSums(_ request: SeveralSums, locale: String) -> SeveralSums.Asked? {
-        (dependencies.router as? any DirectTextWriting)?
-            .directTextStream(instruction: request.instruction(locale: locale), locale: locale).map { SeveralSums.Asked($0) }
-    }
-
-    /// Types the sums as they come, each once the display shows the result of the one before, and nothing else of the screen is waited
-    /// for. With fewer than were asked for, the ones that came are what is done. With none, or a result that does not come up, the
-    /// planner goes on from there. False when the turn ended here.
+    /// Draws the sums and types them, each once the display shows the result of the one before, and nothing else of the screen is waited
+    /// for. With a result that does not come up, the planner goes on from there. False when the turn ended here.
     private func type(
-        _ asked: SeveralSums.Asked?, of request: SeveralSums, transcript: Transcript,
+        _ request: SeveralSums, transcript: Transcript,
         turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
     ) async -> Bool {
         var typed = 0, isShown = true
         // All of them are one step of the turn, as the pieces of one text are.
         let stepsBefore = executedSteps
-        defer { asked?.giveUp() }
-        if let asked {
-            for await sum in asked.sums {
-                guard canContinueGeneration(generation) else { return false }
+        var random = SystemRandomNumberGenerator()
+        // Two to spare, for a result that comes to be on the display meanwhile.
+        let sums = SeveralSums.draw(request.count + 2, using: &random) { results in
+            currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) > 0 } == true
+        }
+        for sum in sums {
+            guard canContinueGeneration(generation) else { return false }
+            await lookAtTheDisplay()
+            guard canContinueGeneration(generation) else { return false }
+            // The keys go to whatever is in front, and the person may have gone elsewhere.
+            guard isTheCalculator(currentObservation?.snapshot.app) else {
+                diagnose("sums stopped reason=\(FocusRefusal.appNotInFront.rawValue) typed=\(typed)")
+                await stopSinceTheyLeft(telling: SeveralSums.stopped(), generation: generation)
+                return false
+            }
+            // The same number again would not say that this sum was worked out.
+            guard let screen = currentObservation?.snapshot, SeenDone.displays(of: sum.results, on: screen) == 0 else { continue }
+            var ofThisStep = stepsBefore
+            let result = await runSingleStep(
+                step(on: .typeText(text: sum.keys, into: .focused), origin: .planner), turnDeadline: turnDeadline,
+                executedSteps: &ofThisStep, generation: generation, reobserveAfter: false)
+            executedSteps = max(executedSteps, ofThisStep)
+            guard await goesOn(after: result, generation: generation) else { return false }
+            typed += 1
+            let limit = timeSource.now().advanced(by: SeveralSums.displayWait)
+            while true {
                 await lookAtTheDisplay()
                 guard canContinueGeneration(generation) else { return false }
-                // The keys go to whatever is in front, and thinking of the sums takes long enough for the person to go elsewhere.
-                guard isTheCalculatorInFront() else {
-                    diagnose("sums stopped reason=\(FocusRefusal.appNotInFront.rawValue) typed=\(typed)")
-                    await stopSinceTheyLeft(telling: SeveralSums.stopped(), generation: generation)
-                    return false
-                }
-                // The same number again would not say that this sum was worked out.
-                guard let screen = currentObservation?.snapshot, SeenDone.displays(of: sum.results, on: screen) == 0 else { continue }
-                var ofThisStep = stepsBefore
-                let result = await runSingleStep(
-                    step(on: .typeText(text: sum.keys, into: .focused), origin: .planner), turnDeadline: turnDeadline,
-                    executedSteps: &ofThisStep, generation: generation, reobserveAfter: false)
-                executedSteps = max(executedSteps, ofThisStep)
-                guard await goesOn(after: result, generation: generation) else { return false }
-                typed += 1
-                let limit = timeSource.now().advanced(by: SeveralSums.displayWait)
-                while true {
-                    await lookAtTheDisplay()
-                    guard canContinueGeneration(generation) else { return false }
-                    isShown = currentObservation.map { SeenDone.displays(of: sum.results, on: $0.snapshot) > 0 } == true
-                    guard !isShown, timeSource.now() < limit,
-                          (try? await timeSource.sleep(timeSource.now().advanced(by: SeveralSums.pollInterval))) != nil else { break }
-                }
-                guard isShown, typed < request.count else { break }
+                isShown = currentObservation.map { SeenDone.displays(of: sum.results, on: $0.snapshot) > 0 } == true
+                guard !isShown, timeSource.now() < limit,
+                      (try? await timeSource.sleep(timeSource.now().advanced(by: SeveralSums.pollInterval))) != nil else { break }
             }
+            guard isShown, typed < request.count else { break }
         }
         guard !Task.isCancelled, canContinueGeneration(generation) else { return false }
         diagnose("sums typed on the calculator=\(typed) of \(request.count); last result on the display=\(typed > 0 && isShown ? "yes" : "no")")
         if typed > 0, isShown { return true }
-        asked?.giveUp()
         // The planner sees the calculator as it is now, whole.
         _ = await readScreenAnew(generation: generation)
         guard canContinueGeneration(generation) else { return false }
@@ -4228,9 +4263,19 @@ public actor SessionCoordinator {
         return false
     }
 
-    private func isTheCalculatorInFront() -> Bool {
-        guard let app = currentObservation?.snapshot.app else { return false }
+    private func isTheCalculator(_ app: AppRef?) -> Bool {
+        guard let app else { return false }
         return TurnRouterEngine.isCalculator(app) || app.pid == turnOpenedApplication?.pid
+    }
+
+    /// Keys go to whatever is in front, which the system says with nothing asked of the application. False: the turn ended here.
+    private func staysOnTheCalculator(generation: UInt64) async -> Bool {
+        let front = await dependencies.observer.frontNow()?.snapshot.app ?? currentObservation?.snapshot.app
+        guard canContinueGeneration(generation) else { return false }
+        if isTheCalculator(front) { return true }
+        diagnose("sum not typed reason=\(FocusRefusal.appNotInFront.rawValue)")
+        await stopSinceTheyLeft(generation: generation)
+        return false
     }
 
     private func lookAtTheDisplay() async {
@@ -6987,13 +7032,13 @@ public actor SessionCoordinator {
                 await dependencies.eventBus.publish(.stepFinished(step, skipped))
                 await presentNotice(SpokenMessages.clarification(.chooseApplication(heard: name, apps)), generation: generation)
                 return .stopTurnCleanly
-            case .unknown:
+            case let .unknown(said):
                 diagnose("step refused action=open reason=unknownApp")
-                let reason = ApplicationOpenFailure.notFoundReason(name)
+                let reason = ApplicationOpenFailure.notFoundReason(said)
                 let outcome: ActionOutcome = .failed(reason: reason)
                 await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
                 await dependencies.eventBus.publish(.stepFinished(step, outcome))
-                return .failure(reason: reason, userMessage: SpokenMessages.applicationNotFound(name: name), refused: true)
+                return .failure(reason: reason, userMessage: SpokenMessages.applicationNotFound(name: said), refused: true)
             }
         }
 
@@ -10102,9 +10147,12 @@ public actor SessionCoordinator {
 
     /// The new item in a place that `transcript` names and wants a text in (`TextPlace`). Nil over sound that may have said it, and when it
     /// names what is never written.
-    private func namedPlace(in transcript: Transcript) -> TextPlace? {
+    private func namedPlace(in transcript: Transcript, after spoken: SpokenPart?) -> TextPlace? {
         guard transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker, turnWithheldKinds.isEmpty else { return nil }
-        return FastPathEngine(appResolver: applicationResolver, system: system).textPlace(in: transcript.text)
+        let engine = FastPathEngine(appResolver: applicationResolver, system: system)
+        return engine.textPlace(in: transcript.text) ?? spoken?.opened.flatMap {
+            engine.textPlace(in: $0, after: Self.droppingLeadingConnector(transcript.text), wasInFront: Self.sameApplication(spoken?.frontBefore, $0))
+        }
     }
 
     /// "Escreve um poema nas notas", "anota nas notas: comprar pão": in a new note, with no model to plan it. With the cursor in one already
@@ -10114,7 +10162,8 @@ public actor SessionCoordinator {
         turnDeadline: ContinuousClock.Instant, executedSteps: inout Int, generation: UInt64
     ) async -> Bool {
         guard let writer = dependencies.router as? any DirectTextWriting else { return false }
-        let isThere = !place.name.isEmpty && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
+        let isInApplication = !place.isOnlyInApplication || place.application.map { Self.sameApplication(currentObservation?.snapshot.app, Self.reference(to: $0)) } == true
+        let isThere = !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
         var text = ItemText(title: place.title)
         switch place.content {
         case let .words(words):
@@ -10298,10 +10347,10 @@ public actor SessionCoordinator {
     private func keepSpokenPart(of transcript: Transcript, generation: UInt64) {
         guard activeTurnGeneration == generation else { return }
         turnItemText = nil
-        let opened = refusedShortcut == nil ? turnOpenedApplication : nil
+        let opened = refusedShortcut == nil ? turnOpening : nil
         guard transcript.providerID == LiveSpeechCoordinator.clauseProviderID, turnItem != nil || opened != nil else { return }
-        spokenPart = SpokenPart(cutAt: transcript.updatedAt, doneAt: Date(), item: turnItem, opened: opened, launched: turnLaunchedIt, began: turnBegan,
-                                frontBefore: turnFrontBefore, filled: turnEmptyField)
+        spokenPart = SpokenPart(cutAt: transcript.updatedAt, doneAt: Date(), item: turnItem, opened: opened?.app, launched: opened?.launchedSince != nil,
+                                began: opened?.launchedSince ?? turnBegan, frontBefore: opened?.frontBefore ?? turnFrontBefore, filled: turnEmptyField)
     }
 
     // MARK: - Text asked for by voice
@@ -11018,6 +11067,7 @@ public actor SessionCoordinator {
         endVerification()
         let task = activeTurnTask
         activeTurnTask = nil
+        activeTurnClock?.isStopped = true
         resolvePendingConfirmation(.cancelled)
         task?.cancel()
         drawing?.cancel()
@@ -11170,8 +11220,7 @@ public actor SessionCoordinator {
     }
 
     private func emitSpeechEndedOnce(detail: String) async {
-        guard activeTurnClock != nil else { return }
-        if activeTurnClock?.sawSpeechEnded == true { return }
+        guard let clock = ownClock(), !clock.sawSpeechEnded else { return }
         activeTurnClock?.sawSpeechEnded = true
         if activeTurnClock?.speechEndedAt == nil {
             activeTurnClock?.speechEndedAt = ContinuousClock().now
@@ -11211,10 +11260,17 @@ public actor SessionCoordinator {
         await transition(to: .error, detail: message, expectedGeneration: expectedGeneration)
     }
 
+    /// The clock of now, when it is the one of `turnID` (nil: of the turn this task works for, if any). A turn left behind may still
+    /// tell how it ended, and that is no end of the one that came after it.
+    private func ownClock(_ turnID: UUID? = nil) -> TurnClock? {
+        guard let clock = activeTurnClock, (turnID ?? Self.turnAtWork ?? clock.turnID) == clock.turnID else { return nil }
+        return clock
+    }
+
     private func emitTiming(stage: LoopTimingStage, turnID: UUID? = nil, detail: String? = nil) async {
         // Timing markers are emitted only while their real turn clock exists. Dropping late or
         // orphaned markers is better than fabricating a zero elapsed measurement.
-        guard let clock = activeTurnClock, turnID == nil || turnID == clock.turnID else { return }
+        guard let clock = ownClock(turnID) else { return }
         if stage == .turnFinished {
             guard !finishedTurnIDs.contains(clock.turnID) else { return }
             finishedTurnIDs.insert(clock.turnID)

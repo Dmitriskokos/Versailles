@@ -125,6 +125,22 @@ struct OpenedByNameLoopTests {
         #expect(context?.replanReason == ApplicationOpenFailure.notFoundReason("Lowza"))
     }
 
+    @Test func theNameAfterAppOfIsTheOneThatOpens() async {
+        let turn = Turn("app da Lousa")
+        await turn.run("abre o app da Lousa e cria uma nota")
+        #expect(await turn.asked.isEmpty)
+        #expect(turn.opened.first == "dev.test.lousa")
+    }
+
+    @Test func anUnknownAppOfIsSaidByItsNameAlone() async {
+        let turn = Turn("aplicativo do Itaú")
+        await turn.run()
+        #expect(await turn.asked.isEmpty)
+        #expect(await turn.router.continuationContexts.first?.replanReason == ApplicationOpenFailure.notFoundReason("Itaú"))
+        let said = await turn.said
+        #expect(said.contains { $0.contains("“Itaú”") }, "\(said)")
+    }
+
     /// What the executor opens with no installed application of that name stays as the model wrote it.
     @Test(arguments: ["shell:Downloads", "configurações do wi-fi", "com.example.helper"])
     func whatTheExecutorOpensByItselfIsNotRenamed(_ name: String) {

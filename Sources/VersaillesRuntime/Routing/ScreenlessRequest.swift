@@ -243,6 +243,7 @@ extension TurnRouterEngine: ScreenlessRouting {
         guard decision.clarification == nil, !decision.stop else { return false }
         if decision.route != .ignore, let video = VideosOnScreen.request(in: transcript), VideosOnScreen(snapshot).find(video, pointer: context.pointer) != nil { return true }
         if decision.route != .ignore, windowSteps(transcript, on: snapshot) != nil { return true }
+        if decision.route != .ignore, SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) != nil { return true }
         if decision.route != .ignore, decision.intent == nil, decision.actions.isEmpty, numberedStep(transcript, on: snapshot, generation: nil) != nil { return true }
         // Pressed where the page lists it, asked about when it lists two, or searched for: no model in any of them.
         if decision.route != .ignore, decision.intent == nil,
@@ -291,6 +292,8 @@ extension TurnRouterEngine: ScreenlessRouting {
         let decision = fastPath.evaluate(
             transcript: transcript, sessionOpen: context.sessionOpen, snapshot: nil,
             lastActionLine: RouterSessionContext(context).lastActionLine)
+        // As it is decided (`windowDecision`), whatever else the grammar would make of the words.
+        if decision.route != .ignore, !decision.stop, windowStartsByOpening(transcript) { return .nothing }
         if fieldTyping(transcript, decision, on: nil) != nil { return .controls }
         let namesAControl = decision.route == .local && decision.clarification == nil && !decision.stop
             && decision.actions.isEmpty && decision.intent.map(ScreenlessRequest.namesAControl) == true
@@ -357,6 +360,17 @@ extension TurnRouterEngine: ScreenlessRouting {
         case .noCaptions: return true
         default: return false
         }
+    }
+
+    /// "Abre o Notas na esquerda", from another application: the opening is judged as "abre o Notas" is, and its window is placed on the
+    /// screen read after it. With nobody to tell what is in front, or that application there already, the screen is read as usual.
+    private func windowStartsByOpening(_ transcript: Transcript) -> Bool {
+        guard !transcript.continuesLastAction, let front = fastPath.appResolver?.frontBundleID() else { return false }
+        let steps = citedApplications.flatMap {
+            WindowRequest.actions(for: transcript.text, front: AppRef(bundleID: front, name: "", pid: 0), applications: $0, on: fastPath.system)
+        }
+        guard let steps, case .openApplication? = steps.first, case let .press(keys)? = steps.last else { return false }
+        return WindowPlace(keys) != nil
     }
 
     /// Whether the screen has the one field `transcript` asks to type into.
