@@ -261,19 +261,17 @@ private final class GatedTranscriber: ParakeetTranscribing, @unchecked Sendable 
             return (waiters.removeValue(forKey: started) ?? [])
         }
         for waiter in toWake { waiter.resume() }
-        let nextReleaser = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            waiters.removeValue(forKey: -1) ?? []
-        }
-        if !nextReleaser.isEmpty {
-            for waiter in nextReleaser { waiter.resume() }
-            return ParakeetReading(text: text, confidence: 0.9)
-        }
+        // Looked for and left waiting under one lock: with two, the releaser came between them, each then waited
+        // for the other, and the test run never ended.
         await withCheckedContinuation { continuation in
-            let go = lock.withLock { () -> Bool in
-                if releases > 0 { releases -= 1; return true }
+            let (go, releasers) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+                let releasers = waiters.removeValue(forKey: -1) ?? []
+                if !releasers.isEmpty { return (true, releasers) }
+                if releases > 0 { releases -= 1; return (true, []) }
                 gates.append(continuation)
-                return false
+                return (false, [])
             }
+            for releaser in releasers { releaser.resume() }
             if go { continuation.resume() }
         }
         return ParakeetReading(text: text, confidence: 0.9)
