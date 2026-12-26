@@ -29,12 +29,7 @@ struct CalculatorRequest: Equatable {
     private static let leadIns = #"^(?:(?:versailles|por favor|pode|please)[,]? )+"#
 
     static func read(_ request: String, locale: String) -> CalculatorRequest? {
-        let text = request
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased()
-            .trimmingCharacters(in: CharacterSet(charactersIn: " .?!").union(.whitespacesAndNewlines))
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            .replacing(pattern: leadIns, with: "")
+        let text = plain(request)
         let name: String, sum: String
         if let found = groups(opening, in: text) {
             (name, sum) = (found[0], found[1])
@@ -50,8 +45,18 @@ struct CalculatorRequest: Equatable {
         return CalculatorRequest(appName: name.capitalized, keys: keys, results: results)
     }
 
+    /// `request` with no accents, no marks at its ends and none of the words of courtesy before it.
+    static func plain(_ request: String) -> String {
+        request
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: " .?!").union(.whitespacesAndNewlines))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .replacing(pattern: leadIns, with: "")
+    }
+
     /// The two captured groups of `pattern`, or nil.
-    private static func groups(_ pattern: String, in text: String) -> [String]? {
+    static func groups(_ pattern: String, in text: String) -> [String]? {
         guard let expression = CompiledPatterns.expression(pattern),
               let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               match.numberOfRanges == 3 else { return nil }

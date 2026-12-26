@@ -247,6 +247,17 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps(steps, metrics: metrics, route: .local)
         }
 
+        // Several sums, which the model makes up: the calculator opens now, and the loop asks for them meanwhile (`SeveralSums`).
+        if fast.route != .ignore, !fast.stop, generator != nil, let request = SeveralSums.read(transcript.text) {
+            let steps = request.actions.map { action in
+                ActionStep(
+                    id: UUID(), action: action, rationale: SeveralSums.rationale, origin: .fastPath,
+                    provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration))
+            }
+            metrics.totalDuration = started.duration(to: clock.now)
+            return .steps(steps, metrics: metrics, route: .local)
+        }
+
         // A search and then an order on its results: the search page opens now and the loop goes on (`SearchThenOrder`).
         if fast.route != .ignore, !fast.stop, fast.intent == nil, fast.clarification == nil,
            let page = searchPage(before: transcript, fast: fast, on: snapshot, opened: Self.lastOpened(context.earlier)),
@@ -597,7 +608,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         return ["la", "ali", "nele", "nela", "there"].contains(last)
     }
 
-    private static func isCalculator(_ app: AppRef?) -> Bool {
+    static func isCalculator(_ app: AppRef?) -> Bool {
         // Where Windows has no Store, the program of its calculator does not spell the word out.
         guard let program = app?.bundleID?.lowercased() else { return false }
         return program.contains("calculator") || program.hasSuffix(#"\win32calc.exe"#)
