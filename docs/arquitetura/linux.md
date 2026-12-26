@@ -28,7 +28,8 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 |---|---|
 | `LinuxVoiceSession` | Quem ouve e quem fala, a conversa aberta e o que a pessoa faz com a voz, a barra e o atalho (`heard`) |
 | `LinuxWake` | A chamada pelo nome |
-| `LinuxHoldToTalk`, `LinuxInvocation`, `LinuxLiveSpeech` | Segurar o atalho para falar, para que serve a barra aberta e as palavras enquanto a pessoa fala. Ainda vazios |
+| `LinuxHoldToTalk`, `LinuxInvocation` | Segurar o atalho para falar e tocar para digitar, e para que serve a barra aberta. As regras são `ShortcutHold`, `WindowsHoldToTalk`, `WindowsInvocation` e `HeldAnswer`, os mesmos arquivos do Mac e do Windows |
+| `LinuxLiveSpeech` | As palavras enquanto a pessoa fala. Ainda vazio |
 | `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
 | `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
 | `LinuxAgentTest` | O teste do microfone |
@@ -110,7 +111,8 @@ swift build --build-tests && scripts/linux-sound-test.sh
 
 - Provar quem falou em toda frase curta dita por cima de um filme com falas: algumas ficam em dúvida e são ignoradas na conversa aberta. Chamar pelo nome resolve. Tudo isso foi medido numa sala simulada, não com caixa de som e microfone de verdade.
 - O que o Mac e o Windows têm e aqui ainda não:
-  - segurar o atalho para falar, com os pedidos feitos enquanto a pessoa ainda fala, e segurá-lo para responder a uma pergunta;
+  - a extensão contar quando o atalho desce e sobe: o app já segue as duas teclas (`.shortcut(fase, at:)`), e por enquanto só recebe o toque;
+  - fazer o pedido enquanto a pessoa ainda fala;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
   - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
   - nos Ajustes: “Usar só o modo local”, o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.
