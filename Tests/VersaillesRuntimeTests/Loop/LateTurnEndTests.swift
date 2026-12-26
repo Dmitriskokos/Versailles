@@ -7,18 +7,18 @@ import VersaillesTestSupport
 /// then is about itself.
 @Suite("Session: an old request that ends late", .timeLimit(.minutes(5)))
 struct LateTurnEndTests {
-    private let oldAnswer = LoopLatch(), newRoute = LoopLatch()
+    private let oldAnswer = LoopLatch(), newRoute = LoopLatch(), oldIsStopped = Box(false)
     private let recent = RecentRequest()
     private let session: LoopTestHarness
 
     init() {
-        session = LoopTestHarness(router: FakeTurnRouter { [oldAnswer, newRoute] transcript, _ in
+        session = LoopTestHarness(router: FakeTurnRouter { [oldAnswer, newRoute, oldIsStopped] transcript, _ in
             guard transcript.text == "pedido antigo" else {
                 await newRoute.enterAndWait()
                 return .local(steps: [LoopTestFixtures.step(.wait(milliseconds: 10))])
             }
             return .planner(stream: AsyncThrowingStream {
-                await oldAnswer.enterAndWait()
+                await withTaskCancellationHandler { await oldAnswer.enterAndWait() } onCancel: { oldIsStopped.update { $0 = true } }
                 throw CancellationError()
             })
         }, recentRequest: recent)
@@ -68,6 +68,35 @@ struct LateTurnEndTests {
         #expect(ends.map(\.detail) == ["interrupted:voice", "done"])
         #expect(Set(ends.map(\.turnID)).count == 2)
         #expect(remembered == ["pedido novo"])
+        await session.coordinator.stop()
+    }
+
+    enum Stop: CaseIterable { case listening, closing }
+
+    /// Whoever stops the old one waits for all of it. What is said meanwhile is a request of its own.
+    @Test("one stopped by the microphone that opens again, or by the session that closes, tells nothing in the name of the next one",
+          arguments: Stop.allCases)
+    func stoppedWithoutAWord(by stop: Stop) async {
+        let timing = await TimingCollector(coordinator: session.coordinator)
+        await say("pedido antigo")
+        #expect(await oldAnswer.waitUntilEntered())
+        let stopping = Task {
+            switch stop {
+            case .listening: await session.coordinator.beginListening()
+            case .closing: await session.coordinator.stop()
+            }
+        }
+        #expect(await waitUntil { oldIsStopped.value })
+        await say("pedido novo")
+        #expect(await newRoute.waitUntilEntered())
+        await oldAnswer.open()
+        await stopping.value
+
+        #expect(remembered.isEmpty, "the new one did nothing yet")
+        #expect(await timing.events.allSatisfy { $0.stage != .turnFinished })
+        // The pill rests only because the session closed.
+        #expect(await session.overlay.states.map(\.0).filter { [.idle, .interrupted, .error].contains($0) } == (stop == .closing ? [.idle] : []))
+        await newRoute.open()
         await session.coordinator.stop()
     }
 }
