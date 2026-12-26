@@ -5,7 +5,6 @@ import VersaillesCore
 /// proof of the Mac layer, joined here as its `MusicFilter` joins them there. The blocks come from one thread.
 final class PlayedSound: @unchecked Sendable {
     static let block = EchoCanceller.blockSize
-    private static let nanosPerBlock = UInt64(Double(block) / EchoCanceller.sampleRate * 1e9)
 
     /// Made when something plays for the first time.
     private lazy var room = EchoRoom(EchoCanceller())
@@ -15,17 +14,17 @@ final class PlayedSound: @unchecked Sendable {
     private var loudspeaker = 0
     /// Zeros are only silence after a sound.
     private var hasPlayed = false
+    /// When each block that is still in it was heard, the oldest first.
+    private var inside: [UInt64] = []
 
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
-    /// before, clean. `reference`, `volume` and `loudspeaker`: ``versailles_linux_audio_compared_callback``.
+    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker` and `endedAt`:
+    /// ``versailles_linux_audio_compared_callback``.
     func take(_ heard: UnsafeBufferPointer<Int16>, reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int,
-              now: UInt64) -> [Float] {
+              endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
         let samples = heard.map { Float($0) / 32_768 }
         guard loudspeaker != 0 else {
-            guard let last = speech?.finish() else { return samples }
-            speech = nil
-            evidence.sent(last.count, endingAt: Double(now - Self.nanosPerBlock))
-            return last.flatMap(\.samples) + samples
+            return (finish().samples + samples, endedAt)
         }
         if loudspeaker != self.loudspeaker {
             if self.loudspeaker != 0 { room.forget() }
@@ -34,9 +33,21 @@ final class PlayedSound: @unchecked Sendable {
         if !hasPlayed, let reference { hasPlayed = reference.left.contains { $0 != 0 } || reference.right.contains { $0 != 0 } }
         let speech = speech ?? CleanSpeech(room: room, rehearses: false, evidence: evidence)
         self.speech = speech
-        let ready = speech.take(.init(microphone: samples, reference: reference, referenceWorks: hasPlayed, volume: volume))
-        evidence.sent(ready.count, endingAt: Double(now))
-        return ready.flatMap(\.samples)
+        inside.append(endedAt)
+        return out(speech.take(.init(microphone: samples, reference: reference, referenceWorks: hasPlayed, volume: volume)))
+    }
+
+    /// What is still in it, when nothing more comes.
+    func finish() -> (samples: [Float], endedAt: UInt64) {
+        defer { speech = nil }
+        return out(speech?.finish() ?? [])
+    }
+
+    private func out(_ ready: [CleanSpeech.Ready]) -> (samples: [Float], endedAt: UInt64) {
+        guard let last = inside.prefix(ready.count).last else { return ([], 0) }
+        inside.removeFirst(ready.count)
+        evidence.sent(ready.count, endingAt: Double(last))
+        return (ready.flatMap(\.samples), last)
     }
 
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,

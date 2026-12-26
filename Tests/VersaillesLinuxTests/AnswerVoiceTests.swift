@@ -19,6 +19,12 @@ import VersaillesProviders
         #expect(PiperVoice.phrase(" doutor\nana \nveio\n", clauses: ["O Dr. Ana,", "veio."]) == "doutor ana veio.")
     }
 
+    /// eSpeak has no sound for "①", and answers an empty line.
+    @Test(arguments: ["", "\n", " \n\n", "(en)\n"]) func whatHasNoSoundIsNotSaid(_ written: String) {
+        #expect(PiperVoice.phrase(written, clauses: ["①"]) == "")
+        #expect(PiperVoice.phrase(written, clauses: []) == "")
+    }
+
     @Test func everySoundHasItsNumberAndAPauseBesideIt() {
         let map: [String: [Int64]] = ["a": [14], "ɪ": [74], "aɪ": [161], "̃": [141], "v": [34], ".": [10]]
         #expect(PiperVoice.numbers(of: "vaɪ.", in: map) == [1, 0, 34, 0, 161, 0, 10, 0, 2])

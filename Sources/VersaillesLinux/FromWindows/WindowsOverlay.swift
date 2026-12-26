@@ -166,6 +166,9 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         if let line, !headless { host?.overlayConfirmHint(line, isHeard: words != nil) }
     }
 
+    /// What was said before is still becoming words.
+    func showTranscribing() { host?.overlayShow(stateCode: Self.stateCode(for: .thinking)) }
+
     /// The line currently under the question (what is heard, then the hint, take precedence over the invitation).
     var presentedHint: String? {
         lock.withLock {

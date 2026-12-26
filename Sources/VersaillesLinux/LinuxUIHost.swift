@@ -40,6 +40,10 @@ public final class LinuxUIHost: @unchecked Sendable {
             for message in early where message.isCurrent() { answer(message) }
         }
     }
+    /// The keys of the shortcut as they move, for who holds them to talk (`WindowsHoldToTalk`).
+    var onShortcut: (@Sendable (ShortcutPhase, UInt64) -> Void)?
+    /// How the field of the bar is, never what is written in it. The extension does not say yet.
+    var onInvocationField: (@Sendable (InvocationField) -> Void)?
     /// Nobody is while the screen is locked or the extension is off.
     private var isPersonHere: Bool { lock.withLock { here } ?? shell.answersNow() }
     private let telling = NSLock()
@@ -246,6 +250,9 @@ public final class LinuxUIHost: @unchecked Sendable {
         shell.send("BarStatus", Words(text: status))
         narration.show(status, on: .invocationBar)
     }
+
+    /// "Segure Ctrl+Alt+Espaço para falar", under the field. The extension does not draw it yet.
+    func invocationSetTalkHint(_ hint: String?) {}
 
     /// The theme of the bar, the pill and the answer.
     public func setTheme(_ theme: PillTheme) {
