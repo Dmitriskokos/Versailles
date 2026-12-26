@@ -99,6 +99,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         guard isRiskAccepted() else { return }
         let model = configuration.model
         let executable = configuration.executable
+        // A warm process is a process too.
+        guard (try? beforeRequest()) != nil else { return }
         await pool.prepareLast { launch in
             Self.model(of: launch) == model && (executable == nil || launch.executable == executable)
         }
@@ -115,6 +117,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    // First of all: while it refuses nothing runs, the search for the program included.
+                    try beforeRequest()
                     guard isRiskAccepted() else { throw ClaudeCodeError.riskNotAccepted }
                     let model = request.modelOverride ?? configuration.model
                     guard Self.isValidModel(model) else { throw ClaudeCodeError.requestRejected }
@@ -129,8 +133,8 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
                         workingDirectory: workingDirectory
                     )
                     try Task.checkCancellation()
-                    try beforeRequest()
-                    let (handle, _) = try await pool.checkout(launch)
+                    // Asked again by the pool: finding the program takes a moment.
+                    let (handle, _) = try await pool.checkout(launch, mayLaunch: beforeRequest)
                     var reopen = true
                     do {
                         try await Self.run(
@@ -142,10 +146,11 @@ public struct ClaudeCodeGenerator: GeneratorProvider, Sendable {
                         if let error = error as? ClaudeCodeError, error == .signInRequired || error == .usageLimitReached {
                             reopen = false
                         }
-                        await pool.finished(handle, launch: launch, reopen: reopen && !Task.isCancelled)
+                        let mayReopen = reopen && !Task.isCancelled && (try? beforeRequest()) != nil
+                        await pool.finished(handle, launch: launch, reopen: mayReopen)
                         throw error
                     }
-                    await pool.finished(handle, launch: launch)
+                    await pool.finished(handle, launch: launch, reopen: (try? beforeRequest()) != nil)
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish(throwing: VersaillesError.cancelled)

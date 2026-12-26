@@ -123,11 +123,16 @@ public struct ProviderFactory: Sendable {
     private let platformFactories: PlatformProviderFactories
     private let claudeCodeConsent: ClaudeCodeRiskConsent
     private let claudeCodePool: ClaudeCodeProcessPool
+    private let claudeCodeDiscovery: ClaudeCodeDiscovery
     private let screenOutOfReach: (@Sendable () -> ScreenOutOfReach?)?
 
     /// What models are asked through. Voice and sign-in go around it: the refusal itself has to be said.
     private var modelTransport: any HTTPTransport {
         screenOutOfReach.map { ScreenGuardedTransport(base: transport, outOfReach: $0) } ?? transport
+    }
+
+    private func guarded(_ tokens: any ChatGPTTokenSource) -> any ChatGPTTokenSource {
+        screenOutOfReach.map { ScreenGuardedTokens(base: tokens, outOfReach: $0) } ?? tokens
     }
 
     public init(
@@ -137,6 +142,7 @@ public struct ProviderFactory: Sendable {
         chatGPTGate: ChatGPTSessionGate = .shared,
         claudeCodeConsent: ClaudeCodeRiskConsent = ClaudeCodeRiskConsent(),
         claudeCodePool: ClaudeCodeProcessPool = .shared,
+        claudeCodeDiscovery: ClaudeCodeDiscovery = ClaudeCodeDiscovery(),
         screenOutOfReach: (@Sendable () -> ScreenOutOfReach?)? = nil
     ) {
         self.secretStore = secretStore
@@ -145,6 +151,7 @@ public struct ProviderFactory: Sendable {
         self.platformFactories = platformFactories
         self.claudeCodeConsent = claudeCodeConsent
         self.claudeCodePool = claudeCodePool
+        self.claudeCodeDiscovery = claudeCodeDiscovery
         self.screenOutOfReach = screenOutOfReach
     }
 
@@ -410,7 +417,7 @@ public struct ProviderFactory: Sendable {
             )
             return ChatGPTSubscriptionGenerator(
                 configuration: config,
-                tokens: ChatGPTSession(secretStore: secretStore, transport: transport, gate: chatGPTGate),
+                tokens: guarded(ChatGPTSession(secretStore: secretStore, transport: transport, gate: chatGPTGate)),
                 transport: modelTransport
             )
 
@@ -428,6 +435,7 @@ public struct ProviderFactory: Sendable {
                 ),
                 isRiskAccepted: { consent.isAccepted },
                 pool: claudeCodePool,
+                discovery: claudeCodeDiscovery,
                 beforeRequest: { [screenOutOfReach] in if let reason = screenOutOfReach?() { throw reason } }
             )
 

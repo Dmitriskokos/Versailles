@@ -38,6 +38,32 @@ private final class LocksWhileRefusing: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// Counts the connections opened ahead of a request.
+private final class CountingWarmUps: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var warmUps: Int { lock.withLock { count } }
+
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse { throw VersaillesError.unsupported("send") }
+    func stream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> { AsyncThrowingStream { $0.finish() } }
+    func warmUp(host: String, port: Int) async { lock.withLock { count += 1 } }
+}
+
+/// Counts how often what was saved is read.
+private actor CountingSecrets: SecretStore {
+    private let store = InMemorySecretStore()
+    private(set) var reads = 0
+
+    func secret(for ref: SecretRef) async throws -> Secret? {
+        reads += 1
+        return try await store.secret(for: ref)
+    }
+
+    func setSecret(_ secret: Secret, for ref: SecretRef) async throws { try await store.setSecret(secret, for: ref) }
+    func removeSecret(for ref: SecretRef) async throws { try await store.removeSecret(for: ref) }
+}
+
 @Suite("A screen out of reach holds every request to a model")
 struct ScreenGuardedRequestTests {
     private static func factory(
@@ -90,6 +116,33 @@ struct ScreenGuardedRequestTests {
 
         await #expect(throws: ScreenOutOfReach.locked) { try await Self.text(from: generator) }
         #expect(transport.requests == 1)
+    }
+
+    @Test(arguments: [ConfiguredProvider.openAI(), .gemini(), .anthropic()])
+    func noConnectionIsOpenedAhead(_ entry: ConfiguredProvider) async throws {
+        let transport = CountingWarmUps(), screen = Screen(.locked)
+        let registry = try await Self.factory(for: entry, screen: screen, transport: transport)
+        let generator = try #require(await registry.generatorProvider(requiring: [.textGeneration]))
+
+        await generator.warmUp()
+        #expect(transport.warmUps == 0)
+        screen.reason = nil
+        await generator.warmUp()
+        #expect(transport.warmUps == 1)
+    }
+
+    @Test func theTokenOfAnAccountIsNotReadForARequestThatDoesNotLeave() async throws {
+        let entry = ConfiguredProvider.chatGPTSubscription()
+        let secrets = CountingSecrets(), transport = MockHTTPTransport()
+        try await secrets.setSecret(Secret("sessao-inventada"), for: #require(entry.secretRef))
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, screenOutOfReach: { .locked })
+        let registry = await factory.build(configuration: ProvidersConfiguration(providers: [entry])).registry
+        let generator = try #require(await registry.generatorProvider(requiring: [.textGeneration]))
+        let readToBuild = await secrets.reads
+
+        await #expect(throws: ScreenOutOfReach.locked) { try await Self.text(from: generator) }
+        #expect(await secrets.reads == readToBuild)
+        #expect(transport.recordedRequests().isEmpty)
     }
 
     @Test func aScreenWithinReachChangesNothing() async throws {
