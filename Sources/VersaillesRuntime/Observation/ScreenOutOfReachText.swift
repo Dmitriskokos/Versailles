@@ -13,6 +13,10 @@ extension ScreenOutOfReach {
             appText("O \(SystemNames.system) está pedindo a sua permissão, e só você pode responder. Depois, se faltar algo, peça de novo.",
                     "\(SystemNames.system) is asking for your permission, and only you can answer. After that, if something is missing, ask again.",
                     preferredLanguages: preferredLanguages)
+        case .unknownScreen:
+            appText("Não consegui confirmar se a tela está livre. Tente de novo.",
+                    "I could not confirm that the screen is available. Try again.",
+                    preferredLanguages: preferredLanguages)
         }
     }
 }

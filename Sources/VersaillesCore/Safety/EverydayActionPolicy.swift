@@ -11,7 +11,8 @@ import Foundation
 /// - a digit, when the focus was read and is no protected field, or when the person said that digit;
 /// - going to the start or the end of what is in front, unless a loudspeaker may have asked;
 /// - for whoever asks from near the Mac, the folders of the Finder's Go menu, the Return that lets the name of an item of the
-///   Finder be written, arranging windows, and the look of a text.
+///   Finder be written, arranging windows, and the look of a text;
+/// - in a terminal, only what hides, minimizes, fills or places its window (`CommonCommand.onlyMovesTheWindow`).
 ///
 /// Sending, closing, quitting, copying and pasting are never decided here, whatever the focus: they belong to
 /// `ConfirmationCategoryPolicy`, which lets them run when the person's own words asked for them. The one key it does not
@@ -40,9 +41,10 @@ enum EverydayActionPolicy {
             || (target.isSystemSettingsSurface && isAskedInSettings(step.action, target: target, requestText: requestText)) {
             return true
         }
+        let onlyMovesTheWindow = if case let .press(combo) = step.action { CommonCommand.onlyMovesTheWindow(combo, on: target.system) } else { false }
         guard step.origin != .untrusted, !strongContamination,
               target.app != nil,
-              !target.isShellSurface,
+              !target.isShellSurface || onlyMovesTheWindow,
               !target.isSystemSettingsSurface,
               !target.isPasswordManagerSurface,
               !target.isSystemSecurityDialog,
