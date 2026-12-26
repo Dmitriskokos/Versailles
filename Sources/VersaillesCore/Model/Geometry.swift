@@ -267,6 +267,8 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     /// True when everything the page shows is here (`truncated` says otherwise) and something outside it is not: the
     /// last of a list or of a row of tabs may be another one.
     public var offscreenLeftOut: Bool?
+    /// True when the page has things in it and the browser, asked what it shows, named none of them. Nil when the reader does not ask.
+    public var pageShowsNothing: Bool?
 
     public init(
         app: AppRef,
@@ -290,6 +292,24 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     public func isAnotherPage(than other: AccessibilitySnapshot) -> Bool {
         guard let pageFingerprint, let theirs = other.pageFingerprint else { return false }
         return pageFingerprint != theirs
+    }
+
+    /// Whether the page in front was not read yet: it has things in it, and none of them shows. A browser just opened answers like this
+    /// before it has placed anything, and so does a page nobody can see. A reader that leaves out what is out of sight says so by
+    /// `offscreenLeftOut`. A blank page, and a window with no page, are read. Never asked of a reading of the controls alone.
+    public var isPageUnread: Bool {
+        guard let start = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return false }
+        if pageShowsNothing == true { return true }
+        func hasSize(_ frame: Rect) -> Bool { frame.size.width > 0 && frame.size.height > 0 }
+        let window = elements.first { $0.rawRole == "AXWindow" }?.frame.flatMap { hasSize($0) ? $0 : nil }
+        let page = elements[start].frame.flatMap { hasSize($0) ? $0 : nil } ?? window
+        let items = elements[(start + 1)...].prefix { $0.depth > elements[start].depth && $0.subrole != ScreenElement.floatingPlayerSubrole }
+        guard !items.isEmpty else { return offscreenLeftOut == true }
+        return !items.contains { item in
+            guard let frame = item.frame, hasSize(frame) else { return false }
+            guard let seen = page.map({ frame.intersection($0) }) ?? frame else { return false }
+            return hasSize(seen)
+        }
     }
 }
 

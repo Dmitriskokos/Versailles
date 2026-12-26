@@ -1,0 +1,147 @@
+import Foundation
+import Testing
+import VersaillesCore
+import VersaillesPlatform
+import VersaillesTestSupport
+@testable import VersaillesRuntime
+
+/// Called by its name over a browser just opened, the app has one reading of the page: it has everything, and nothing shows. The next one has
+/// the video.
+@Suite("A page that was not read yet", .timeLimit(.minutes(5)))
+struct UnreadPageTests {
+    typealias Node = PostScreens.Node
+
+    /// How a system tells that the page has nothing placed.
+    enum Way: CaseIterable, Sendable { case noPlaces, askedTheBrowser, leftOut }
+
+    private static let video = Rect(x: 280, y: 170, width: 880, height: 500)
+
+    private static func page(plays: Bool = false, generation: Int = 1) -> AccessibilitySnapshot {
+        PostScreens.screen("Gato astronauta aprende a miar em órbita", [
+            PostScreens.group("video", video, label: "Vídeo", [
+                PostScreens.button("control", plays ? "Pausar" : "Reproduzir", at: 290, 620), PostScreens.button("full", "Tela cheia", at: 1_100, 620),
+            ]),
+            PostScreens.text("title", "Gato astronauta aprende a miar em órbita", at: 280, 700),
+        ], generation: generation)
+    }
+
+    private static func unread(_ way: Way = .noPlaces, plays: Bool = false) -> AccessibilitySnapshot {
+        var screen = page(plays: plays)
+        let start = screen.elements.firstIndex { $0.rawRole == "AXWebArea" }!
+        switch way {
+        case .noPlaces: for index in screen.elements.indices where index > start { screen.elements[index].frame = nil }
+        case .askedTheBrowser: screen.pageShowsNothing = true
+        case .leftOut:
+            screen.elements.removeSubrange((start + 1)...)
+            screen.offscreenLeftOut = true
+        }
+        return screen
+    }
+
+    private struct Sound: MediaPlaybackProbing {
+        let playing: Bool?
+        func isAudioPlaying() async -> Bool? { playing }
+        func isAnySoundPlaying() async -> Bool? { playing }
+    }
+
+    /// `after`: how many readings after the first one still show nothing; nil: all of them.
+    private func say(
+        _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false
+    ) async -> (pressed: [String], readings: Int, waited: Duration, told: [String]) {
+        let engine = TurnRouterEngine()
+        let observer = FakeObserver(snapshot: first, reobserveHandler: { _, index in
+            ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, generation: UInt64(index + 2))
+        })
+        if asTree { await observer.answerTree(ObservationUpdate(snapshot: first, generation: 1)) }
+        let harness = LoopTestHarness(
+            observer: observer,
+            router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }, continueHandler: { _, _ in nil },
+                                   need: { engine.screenNeed($0, context: $1) }, settled: { engine.settles($0, on: $1, context: $2) },
+                                   decidesAlone: { engine.needsNoModel($0, on: $1, context: $2) }),
+            mediaPlayback: Sound(playing: sound))
+        let over = Flag()
+        let turn = Task {
+            await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript(said))
+            over.raise()
+        }
+        // Only the time a limit asks for goes by.
+        while !over.isUp {
+            harness.time.advanceToNextWake(within: UnreadPage.ceiling)
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        await turn.value
+        let pressed = await harness.executor.executedSteps.map { step -> String in
+            switch step.action {
+            case let .performElementAction(id, _): PostScreens.name(id)
+            case ScreenIntentResolver.mediaKey: "key"
+            default: "\(step.action)"
+            }
+        }
+        let readings = await observer.reobserveActions.filter { $0 == .wait(milliseconds: 0) }.count
+        let told = await harness.overlay.states.compactMap(\.1)
+        await harness.coordinator.stop()
+        return (pressed, readings, harness.time.elapsed, told)
+    }
+
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var up = false
+        var isUp: Bool { lock.withLock { up } }
+        func raise() { lock.withLock { up = true } }
+    }
+
+    // MARK: - The request is decided on the page, and not on its first reading
+
+    @Test(arguments: ["toca o vídeo", "play the video"], Way.allCases)
+    func theVideoIsPlayedByItsOwnButton(said: String, way: Way) async {
+        for asTree in [false, true] {
+            let did = await say(said, over: Self.unread(way), then: Self.page(generation: 2), asTree: asTree)
+            #expect(did.pressed == ["control"], "\(said) \(way) \(did)")
+        }
+    }
+
+    @Test(arguments: ["pausa o vídeo", "pause the video"], Way.allCases)
+    func theVideoThatPlaysIsNotTakenForStopped(said: String, way: Way) async {
+        let did = await say(said, over: Self.unread(way, plays: true), then: Self.page(plays: true, generation: 2))
+        #expect(did.pressed == ["control"], "\(said) \(way) \(did)")
+    }
+
+    /// It is read until something shows, and no further.
+    @Test func itStopsAtTheFirstReadingThatShowsSomething() async {
+        let did = await say("toca o vídeo", over: Self.unread(), then: Self.page(generation: 2), after: 3)
+        #expect(did.pressed == ["control"] && did.waited == UnreadPage.rest * 3, "\(did)")
+    }
+
+    // MARK: - A page that never shows anything
+
+    @Test(arguments: ["toca o vídeo", "play the video", "pausa o vídeo", "pause the video", "abre o vídeo do gato astronauta", "open the astronaut cat video"], Way.allCases)
+    func nothingIsDoneAndThePersonIsTold(said: String, way: Way) async {
+        let did = await say(said, over: Self.unread(way), then: Self.page(), after: nil)
+        #expect(did.pressed.isEmpty, "\(said) \(way) \(did)")
+        #expect(did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(way) \(did)")
+        #expect(did.waited <= UnreadPage.ceiling, "\(did)")
+    }
+
+    // MARK: - What costs nothing
+
+    @Test(arguments: ["toca o vídeo", "play the video"])
+    func aPageAlreadyReadIsNotReadAgain(said: String) async {
+        let did = await say(said, over: Self.page(), then: Self.page(generation: 2))
+        #expect(did.pressed == ["control"] && did.readings == 0 && did.waited == .zero, "\(did)")
+    }
+
+    /// The words settle these, whatever the page shows.
+    @Test(arguments: ["aumenta o volume", "rola pra baixo", "abre uma nova aba", "abre o Notas"])
+    func whatThePageDoesNotDecideDoesNotWaitForIt(said: String) async {
+        let did = await say(said, over: Self.unread(), then: Self.page(), after: nil)
+        #expect(!did.pressed.isEmpty && did.waited == .zero && !did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(did)")
+    }
+
+    /// A blank page has no video, and the key goes to the music that was on, as it always did.
+    @Test func aBlankPageIsReadAtOnce() async {
+        var blank = Self.unread(.leftOut)
+        blank.offscreenLeftOut = nil
+        let did = await say("toca a música", over: blank, then: blank)
+        #expect(did.pressed == ["key"] && did.waited == .zero, "\(did)")
+    }
+}
