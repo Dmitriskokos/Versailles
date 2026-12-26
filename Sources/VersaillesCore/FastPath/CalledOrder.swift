@@ -217,8 +217,13 @@ extension FastPathEngine {
     /// quotes is a text.
     private func isCalledOrder(_ transcript: Transcript) -> Bool {
         let words = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
-        guard transcript.isFinal, transcript.origin.isDeliberate || words.hasWakeWord, !transcript.text.contains(where: "\"“”«»".contains) else { return false }
-        return !transcript.text.contains("?") || StopPhrases.endsAsAQuestion(transcript.text) && Self.isPolite(words.words)
+        return transcript.isFinal && (transcript.origin.isDeliberate || words.hasWakeWord) && !Self.isAskedBackOrQuoted(words.originalRemainder ?? transcript.text)
+    }
+
+    /// `said`: the request as it was written, with no name of the assistant's.
+    static func isAskedBackOrQuoted(_ said: String) -> Bool {
+        said.contains(where: "\"“”«»".contains)
+            || said.contains("?") && !(StopPhrases.endsAsAQuestion(said) && isPolite(TextNormalizer.words(TextNormalizer.normalize(said))))
     }
 
     /// "Pode copiar isso?", "now can you go down?".
