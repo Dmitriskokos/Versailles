@@ -91,8 +91,7 @@ struct OnlyTheRequestLeavesTests {
         let failing = Task { [errors = voice.errors] in for await error in errors { Issue.record("\(error)") } }
         defer { failing.cancel() }
         var events = voice.events.makeAsyncIterator()
-        voice.press()
-        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
         while let event = await events.next() {
             if case let .transcript(heard) = event, heard.isFinal { #expect(heard.text == "de longe" && heard.origin == .shortcut); break }
         }
@@ -105,8 +104,12 @@ struct OnlyTheRequestLeavesTests {
     @Test("with nobody to hear what comes after a request, the request goes on; of a microphone that opened by itself, it is said", arguments: [true, false])
     func whoIsToldThatNobodyHears(pressed: Bool) async throws {
         let microphone = Microphone(), voice = CalledVoiceIO(microphone), other = VersaillesError.providerUnavailable("no microphone")
-        if pressed { voice.press() } else { voice.goOn() }
-        try await voice.startListening(locale: "pt-BR", format: format)
+        if pressed {
+            try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
+        } else {
+            voice.goOn()
+            try await voice.startListening(locale: "pt-BR", format: format)
+        }
         // The words of the request may still be on their way to the session.
         microphone.fail(OnlyTheRequestLeaves.nobodyHears)
         microphone.fail(other)
@@ -148,24 +151,47 @@ struct OnlyTheRequestLeavesTests {
     @Test("only the person's own press asks: going on, the microphone of a question and the name do not")
     func whoAsks() async throws {
         let microphone = Microphone(), voice = CalledVoiceIO(microphone)
-        voice.press()
-        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
         voice.goOn()
         try await voice.startListening(locale: "pt-BR", format: format)
         try await voice.startListening(locale: "pt-BR", format: format)
-        voice.press(by: .wakePhrase)
-        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.press(by: .wakePhrase) { try await voice.startListening(locale: "pt-BR", format: format) }
         #expect(microphone.asked.withLock { $0 } == [true, false, false, false], "nor does the name, which a video can say")
     }
 
-    @Test("a press that opened no microphone, with the screen locked, asks for none that opens later")
+    @Test("a press asks for its own microphone, and for none that opens beside it or later")
     func aPressIsForItsOwnMicrophone() async throws {
         let microphone = Microphone(), voice = CalledVoiceIO(microphone)
         await voice.press {}
         voice.converse()
         try await voice.startListening(locale: "pt-BR", format: format)
-        await voice.press { try? await voice.startListening(locale: "pt-BR", format: format) }
-        #expect(microphone.asked.withLock { $0 } == [false, true])
+        try await voice.press {
+            // The one of the name was on its way.
+            try await Task.detached { try await voice.startListening(locale: "pt-BR", format: format) }.value
+            try await voice.startListening(locale: "pt-BR", format: format)
+            // For the question of what was asked with the press.
+            try await voice.startListening(locale: "pt-BR", format: format)
+        }
+        #expect(microphone.asked.withLock { $0 } == [false, false, true, false])
+    }
+
+    @Test("a call by the name does not take a request made with the key back to what was said before it")
+    func theKeyGoesFirst() {
+        let session = LinuxVoiceSession(), now = WindowsAudioInput.nowNanos(), tenth: UInt64 = 100_000_000
+        let tail = MicrophoneTail(now: { now }, soundPlaying: { false })
+        tail.keep(true)
+        tail.opening(.wake)
+        for index in 0..<20 { _ = tail.take(AudioChunk(format: format, data: voice.data, hostTimeNanos: now - UInt64(19 - index) * tenth), level: 0.1, from: .wake, keeps: true) }
+        // Somebody said the name, and pressed the key before that was understood. Its microphone is open by the time it is.
+        let before = session.presses
+        session.pressBegins(tail)
+        #expect(!session.nameGoesFirst(since: before) { Issue.record("it went back") })
+        session.pressIsOver()
+        #expect(!session.nameGoesFirst(since: before) { Issue.record("it went back") })
+        tail.opening(.request)
+        #expect(tail.take(AudioChunk(format: format, data: voice.data, hostTimeNanos: now + tenth), level: 0.1, from: .request, keeps: false).count <= 3)
+        var began = false
+        #expect(session.nameGoesFirst(since: session.presses) { began = true } && began)
     }
 
     @Test("the microphone opens by itself only with a model of this computer to hear it", arguments: [true, false])

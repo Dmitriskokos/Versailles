@@ -25,9 +25,11 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Before the session gets words. False: the person types instead.
     private let wordsCount: @Sendable () -> Bool
     private let names: @Sendable () -> [String]
+    /// The one `base` hears with. While the screen is locked no microphone opens, whoever asks, and what was heard before is not done
+    /// after it.
+    private let recognizer: HeardSinceTheLock?
     private let lock = NSLock()
     private var opening = Next.answer
-    private var presses = 0
     private var called = RequestOrigin.shortcut
     private var next = Next.anybody
     private var open = false
@@ -43,7 +45,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
          measure: @escaping @Sendable (Transcript) async -> MeasuredVoice? = { _ in nil },
          isItsTargetHere: @escaping @Sendable (_ words: String, MeasuredVoice) async -> Bool = { _, _ in false },
          wordsCount: @escaping @Sendable () -> Bool = { true },
-         names: @escaping @Sendable () -> [String] = { WakeSettings.load().phrases }) {
+         names: @escaping @Sendable () -> [String] = { WakeSettings.load().phrases },
+         recognizer: HeardSinceTheLock? = nil) {
         self.base = base
         self.soundPlaying = soundPlaying
         self.isRequest = isRequest
@@ -51,17 +54,32 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         self.isItsTargetHere = isItsTargetHere
         self.wordsCount = wordsCount
         self.names = names
+        self.recognizer = recognizer
     }
 
-    /// The person pressed the button, or said the name: a conversation starts, and the next microphone to open is for their
-    /// request.
-    func press(by origin: RequestOrigin = .shortcut) { lock.withLock { (opening, conversing, called, presses) = (.request, true, origin, presses + 1) } }
-    /// The same for the microphone that `open` opens now. When it opens none, the next one to open is not the person's.
-    func press(by origin: RequestOrigin = .shortcut, _ open: () async -> Void) async {
-        press(by: origin)
-        let mine = lock.withLock { presses }
-        await open()
-        lock.withLock { if presses == mine, opening == .request { opening = .answer } }
+    /// Of one microphone: the first that opens because of it.
+    private final class Press: Sendable {
+        private let origin: OSAllocatedUnfairLock<RequestOrigin?>
+        init(_ origin: RequestOrigin) { self.origin = .init(initialState: origin) }
+        func take() -> RequestOrigin? {
+            origin.withLock {
+                defer { $0 = nil }
+                return $0
+            }
+        }
+    }
+    @TaskLocal private static var press: Press?
+
+    /// The person pressed the button, or said the name: a conversation starts, and the microphone that `open` opens is for their
+    /// request. No other is, that opens meanwhile or after it.
+    func press<Failure>(by origin: RequestOrigin = .shortcut, _ open: () async throws(Failure) -> Void) async throws(Failure) {
+        lock.withLock { conversing = true }
+        let press = Press(origin)
+        let result = await Self.$press.withValue(press) { () async -> Result<Void, Failure> in
+            do throws(Failure) { return .success(try await open()) } catch { return .failure(error) }
+        }
+        _ = press.take()
+        try result.get()
     }
     /// The request came with the name: the conversation starts after it.
     func converse() { lock.withLock { conversing = true } }
@@ -100,7 +118,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             lock.withLock { talking = false }
             return event
         case let .transcript(transcript):
-            guard let heard = await judged(transcript) else { return nil }
+            // Before they are judged, too: the request the person asks for now is still to come.
+            guard recognizer?.has(transcript) != false, let heard = await judged(transcript), recognizer?.has(transcript) != false else { return nil }
             guard TextNormalizer.normalize(heard.text).isEmpty || wordsCount() else { return nil }
             return .transcript(heard)
         default:
@@ -186,17 +205,26 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private func failed() { lock.withLock { (open, talking, conversing) = (false, false, false) } }
 
     func startListening(locale: String, format: AudioFormat) async throws {
+        let origin = Self.press?.take()
         let isAsked = lock.withLock {
-            next = opening
+            next = origin == nil ? opening : .request
             // Opened by nobody else: the session itself, for the answer to what it just asked.
             opening = .answer
+            called = origin ?? called
             open = true
             // After the name, whose words they are is only known at the end.
-            isAsked = next == .request && called == .shortcut
+            isAsked = origin == .shortcut
             return isAsked
         }
         do {
+            let presence = recognizer?.presence ?? { 0 }
+            guard let present = presence() else { throw CancellationError() }
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }
+            // The screen locked while it opened, and whoever locks had nothing open to close.
+            if presence() != present {
+                await base.stopListening()
+                throw CancellationError()
+            }
         } catch {
             failed()
             throw error

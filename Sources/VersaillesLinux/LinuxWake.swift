@@ -35,22 +35,29 @@ extension WindowsSessionAssembly {
             },
             level: { uiHost.setAudioLevel($0) },
             hide: { [weak self] in Task { if await self?.currentSession()?.state == .idle { uiHost.overlayHide() } } },
-            open: { [weak self] in await self?.called($0) ?? false },
+            open: { [weak self] in await self?.called($0, locks: $1) ?? false },
             isResting: { [weak self] in await self?.isResting() ?? true },
-            requestMicrophoneOpened: { [microphone] in for await _ in microphone.level { return } }), tail: tail)
+            requestMicrophoneOpened: { [microphone] in for await _ in microphone.level { return } },
+            locks: { [voiceSession] in voiceSession.locks }), tail: tail)
     }
 
-    /// Somebody said the name. With a request it is done, and otherwise listened to. False: something else goes on.
-    func called(_ call: WakeActivation) async -> Bool {
+    /// Somebody said the name. With a request it is done, and otherwise listened to. False: something else goes on, or the screen
+    /// locked since `locks`.
+    func called(_ call: WakeActivation, locks: Int) async -> Bool {
+        let presses = voiceSession.presses
         await ensureSession()
-        guard !voiceSession.isAway else { return false }
         guard call.phrase != nil || call.isByTheSound, let session = currentSession(), let voice = stateLock.withLock({ calledVoice }) else { return false }
-        guard await isResting() else { return false }
+        guard await isResting(), voiceSession.isPresent(since: locks) else { return false }
         guard let request = call.request, !request.isEmpty else {
             // They went on talking and none of it was written: the microphone of the request hears it again. Not with a name that
             // was written as something else, which would be part of the request.
-            if call.isUnfinished, !call.isByTheSound, tail.offersACall { tail.hearTheCallAgain() }
-            await voice.press(by: call.origin) { await session.beginListening(locale: nil) }
+            let goesFirst = voiceSession.nameGoesFirst(since: presses) {
+                if call.isUnfinished, !call.isByTheSound, tail.offersACall { tail.hearTheCallAgain() }
+            }
+            guard goesFirst else { return false }
+            await LinuxVoiceSession.$asked.withValue(locks) {
+                await voice.press(by: call.origin) { await session.beginListening(locale: nil) }
+            }
             return true
         }
         voice.converse()
@@ -60,7 +67,7 @@ extension WindowsSessionAssembly {
                                     isJudgedRequest: call.isByTheSound)
         transcript.wordTimes = call.wordTimes
         transcript.measured = call.measured
-        await session.runTurn(transcript: transcript)
+        await LinuxVoiceSession.$asked.withValue(locks) { await session.runTurn(transcript: transcript) }
         return true
     }
 

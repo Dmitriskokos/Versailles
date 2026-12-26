@@ -27,12 +27,14 @@ actor NameListening {
         var show: @Sendable (_ request: String?) -> Void = { _ in }
         var level: @Sendable (Float) -> Void = { _ in }
         var hide: @Sendable () -> Void = {}
-        /// Does what was asked, or listens to it. False: something else was going on.
-        var open: @Sendable (WakeActivation) async -> Bool
+        /// Does what was asked, or listens to it, unless the screen locked after `locks`. False: something else was going on.
+        var open: @Sendable (WakeActivation, _ locks: Int) async -> Bool
         /// Nothing asked is being done or heard.
         var isResting: @Sendable () async -> Bool
         /// The microphone of the request gives sound: until then the one of the name stays open.
         var requestMicrophoneOpened: @Sendable () async -> Void = {}
+        /// How many times the screen locked: what was heard before one of them is nobody's call after it.
+        var locks: @Sendable () -> Int = { 0 }
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         /// When each piece of sound was heard.
         var clock: any WakeClock = ContinuousWakeClock()
@@ -48,6 +50,8 @@ actor NameListening {
     private var listener: WakeListener?, locale = ""
     /// Until the app says that there is somebody, and where to show that it listens.
     private var isAway = true, isBusy = false
+    /// When the listener was made.
+    private var locks = 0
     /// Of the microphone, in a row.
     private var failures = 0
     private var ending: Task<Void, Never>?, retrying: Task<Void, Never>?
@@ -86,7 +90,7 @@ actor NameListening {
         var settings = app.settings()
         settings.followUpEnabled = false
         let wanted = settings.isActive && !isAway ? app.recognizer() : nil
-        if wanted == nil || locale != app.locale() { await release() }
+        if wanted == nil || locale != app.locale() || locks != app.locks() { await release() }
         guard let wanted else {
             retrying?.cancel()
             return
@@ -95,10 +99,10 @@ actor NameListening {
             await listener.update(settings: settings)
             return
         }
-        locale = app.locale()
+        (locale, locks) = (app.locale(), app.locks())
         tail.keep(true)
         let made = WakeListener(
-            settings: settings, audio: app.microphone(), recognizer: wanted, handler: Handler(names: self), locale: locale,
+            settings: settings, audio: app.microphone(), recognizer: wanted, handler: Handler(names: self, locks: locks), locale: locale,
             clock: app.clock, soundPlaying: app.soundPlaying, isOrder: app.isOrder, tail: tail,
             handingOver: { [app] call in
                 // With the request already heard, no other microphone opens.
@@ -190,9 +194,9 @@ actor NameListening {
         }
     }
 
-    private func called(_ call: WakeActivation) {
+    private func called(_ call: WakeActivation, locks: Int) {
         // Heard as the screen locked or the switch went off.
-        guard listener != nil, !isAway, app.settings().isActive else { return app.hide() }
+        guard listener != nil, !isAway, locks == app.locks(), app.settings().isActive else { return app.hide() }
         WindowsTrace.log("name: called words=\(call.request?.split(separator: " ").count ?? 0) sound=\(call.soundWhileSaid.map(String.init) ?? "?") written=\(!call.isByTheSound)")
         isBusy = true
         ending?.cancel()
@@ -201,7 +205,8 @@ actor NameListening {
             var call = call
             if call.soundWhileSaid != false { call.measured = await app.whoSaid(call) }
             // Over what this computer plays a name nobody wrote is no proof that a person said it.
-            let isProven = !call.isByTheSound || call.soundWhileSaid == false || call.measured?.isSomebodyNear == true, opened = isProven ? await app.open(call) : false
+            let isProven = !call.isByTheSound || call.soundWhileSaid == false || call.measured?.isSomebodyNear == true
+            let opened = isProven ? await app.open(call, locks) : false
             if !opened { app.hide() }
             rests()
         }
@@ -209,11 +214,12 @@ actor NameListening {
 
     private struct Handler: WakeActivationHandler {
         weak var names: NameListening?
+        let locks: Int
 
         func prepareVoiceMode(_ call: WakeActivation) async { names?.app.show(call.request) }
         func dismissPreparedVoiceMode() async { names?.app.hide() }
         func voiceLevelChanged(_ level: Float) { names?.app.level(level) }
-        func openVoiceMode(_ activation: WakeActivation) async { await names?.called(activation) }
+        func openVoiceMode(_ activation: WakeActivation) async { await names?.called(activation, locks: locks) }
         func followUpWindowChanged(isOpen _: Bool, until _: ContinuousClock.Instant?) async {}
     }
 }

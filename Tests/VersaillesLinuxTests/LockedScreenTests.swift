@@ -24,14 +24,77 @@ private actor SlowHands: StepExecutor {
 }
 
 private struct SilentVoice: VoiceIO {
-    let events = AsyncStream<VoiceEvent> { $0.finish() }
-    func startListening(locale: String, format: AudioFormat) async throws {}
-    func stopListening() async {}
+    var opening: @Sendable () -> Void = {}, closing: @Sendable () -> Void = {}
+    var events = AsyncStream<VoiceEvent> { $0.finish() }
+    func startListening(locale: String, format: AudioFormat) async throws { opening() }
+    func stopListening() async { closing() }
     func speak(_ text: String, voice: String?, locale: String) async throws {}
     func stopSpeaking() async {}
 }
 
+/// Hears the text it is given.
+private struct Echo: SpeechToTextProvider {
+    final class Session: SpeechToTextSession {
+        private let pair = AsyncThrowingStream<Transcript, Error>.makeStream()
+        var transcripts: AsyncThrowingStream<Transcript, Error> { pair.stream }
+        func append(_ chunk: AudioChunk) async throws {
+            pair.continuation.yield(Transcript(id: UUID(), text: String(decoding: chunk.data, as: UTF8.self), isFinal: true, locale: "pt-BR",
+                                               startedAt: Date(), updatedAt: Date(), providerID: "test"))
+        }
+        func finishInput() async throws {}
+        func cancel() async { pair.continuation.finish() }
+    }
+    let id = ProviderID(rawValue: "test"), kind = ProviderKind.speechToText, displayName = "test", capabilities: Set<Capability> = [.speechToText]
+    func supportedLocales() async -> [String] { ["pt-BR"] }
+    func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession { Session() }
+}
+
 @Suite struct LockedScreenTests {
+    private static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+
+    /// Whoever asked for it: whoever locks found nothing open to close.
+    @Test func aMicrophoneThatWasOpeningAsTheScreenLockedCloses() async {
+        let presence = OSAllocatedUnfairLock<Int?>(initialState: 0), calls = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let voice = CalledVoiceIO(SilentVoice(opening: {
+            calls.withLock { $0.append("open") }
+            presence.withLock { $0 = nil }
+        }, closing: { calls.withLock { $0.append("close") } }), recognizer: HeardSinceTheLock(base: Echo(), presence: { presence.withLock { $0 } }))
+        await #expect(throws: CancellationError.self) { try await voice.press { try await voice.startListening(locale: "pt-BR", format: Self.format) } }
+        #expect(!voice.isOpen && !voice.isConversing)
+        await #expect(throws: CancellationError.self) { try await voice.startListening(locale: "pt-BR", format: Self.format) }
+        #expect(calls.withLock { $0 } == ["open", "close"])
+    }
+
+    /// The words were read, and waited for their turn while the screen locked, somebody came back and asked for something else.
+    @Test(.timeLimit(.minutes(1))) func wordsHeardBeforeTheLockAreNotDoneAfterIt() async throws {
+        let presence = OSAllocatedUnfairLock<Int?>(initialState: 0), (events, input) = AsyncStream<VoiceEvent>.makeStream()
+        let recognizer = HeardSinceTheLock(base: Echo(), presence: { presence.withLock { $0 } })
+        // The last thing said is judged for as long as it takes to lock the screen.
+        let voice = CalledVoiceIO(SilentVoice(events: events), isRequest: { words, _ in
+            if words.contains("relógio") { presence.withLock { $0 = 2 } }
+            return true
+        }, recognizer: recognizer)
+        func open() async throws -> any SpeechToTextSession {
+            try await voice.press { try await voice.startListening(locale: "pt-BR", format: Self.format) }
+            return try await recognizer.makeSession(locale: "pt-BR", format: Self.format)
+        }
+        func say(_ text: String, to session: any SpeechToTextSession) async throws {
+            try await session.append(AudioChunk(format: Self.format, data: Data(text.utf8), hostTimeNanos: 1))
+            for try await heard in session.transcripts { input.yield(.transcript(heard)); break }
+        }
+        let before = try await open()
+        try await say("abre o bloco de notas", to: before)
+        presence.withLock { $0 = 1 }
+        let after = try await open()
+        try await say("abre a calculadora", to: after)
+        try await say("abre o relógio", to: after)
+        input.finish()
+        var passed: [Transcript] = []
+        for await case let .transcript(heard) in voice.events { passed.append(heard) }
+        #expect(passed.map(\.text) == ["abre a calculadora"])
+        #expect(passed.first?.origin == .shortcut, "what was dropped did not take the place of the request")
+    }
+
     @Test(.timeLimit(.minutes(1))) func aRequestUnderWayEndsAndDoesNotGoOnWhenThePersonIsBack() async throws {
         let bench = try Bench(), hands = SlowHands()
         defer { bench.end() }
@@ -70,8 +133,15 @@ private struct SilentVoice: VoiceIO {
         await assembly.personLeft()
         await assembly.submitText("abra a calculadora")
         #expect(await hands.actions.isEmpty)
+        let voice = try #require(assembly.calledVoice)
+        await #expect(throws: CancellationError.self) { try await voice.startListening(locale: "pt-BR", format: Self.format) }
         await assembly.personReturned()
-        await assembly.submitText("abra a calculadora")
+        // Said with the name before the lock, and understood only now.
+        let call = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: "abra a calculadora")
+        #expect(await !assembly.called(call, locks: assembly.voiceSession.locks - 1))
+        await LinuxVoiceSession.$asked.withValue(assembly.voiceSession.locks - 1) { await assembly.submitText("abra a calculadora") }
+        #expect(await hands.actions.isEmpty)
+        #expect(await assembly.called(call, locks: assembly.voiceSession.locks))
         #expect(await hands.actions.count == 1)
         await assembly.stop()
     }
@@ -83,11 +153,12 @@ private struct SilentVoice: VoiceIO {
         assembly.voiceModels = bench.voice
         let test = Task { await assembly.hearMicrophone(with: microphone) }
         while microphone.recordedConfigurations().isEmpty { await Task.yield() }
-        let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
-        microphone.deliver(AudioChunk(format: format, data: Data(repeating: 0x20, count: 3_200), hostTimeNanos: 1))
+        // Told again of who is here, which changes nothing.
+        await assembly.personReturned()
+        microphone.deliver(AudioChunk(format: Self.format, data: Data(repeating: 0x20, count: 3_200), hostTimeNanos: 1))
         await assembly.personLeft()
+        #expect(microphone.stopCount() > 0, "at once, and not when its five seconds are over")
         #expect(await test.value == nil)
-        #expect(microphone.stopCount() > 0)
         #expect(await assembly.hearMicrophone(with: microphone) == nil)
         #expect(microphone.recordedConfigurations().count == 1, "it does not open behind the lock")
     }
@@ -98,7 +169,7 @@ private struct SilentVoice: VoiceIO {
         defer { bench.end() }
         let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
         assembly.calledVoice = voice
-        try await voice.startListening(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+        try await voice.startListening(locale: "pt-BR", format: Self.format)
         #expect(voice.isOpen)
         await assembly.personLeft()
         #expect(!voice.isOpen)
@@ -109,7 +180,7 @@ private struct SilentVoice: VoiceIO {
         let voice = CalledVoiceIO(SilentVoice()), (ended, end) = AsyncStream<Void>.makeStream()
         let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}),
                                             window: { voice.endConversation(); end.finish(); return .seconds(60) }, volume: { _ in }, pause: .milliseconds(1))
-        voice.press()
+        voice.converse()
         await conversation.handle(.stateChanged(.idle))
         for await _ in ended {}
         try? await Task.sleep(for: .milliseconds(100))

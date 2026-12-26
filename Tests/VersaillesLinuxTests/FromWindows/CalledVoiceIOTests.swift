@@ -44,8 +44,7 @@ struct CalledVoiceIOTests {
             guard case let .transcript(heard)? = await events.next() else { return nil }
             return heard
         }
-        voice.press()
-        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
         source.say("o bloco de notas, abre e escreve um poema")
         #expect(await next()?.origin == .shortcut)
 
@@ -111,8 +110,7 @@ struct CalledVoiceIOTests {
         let source = Source(), typing = Flag(true)
         let voice = CalledVoiceIO(source, wordsCount: { !typing.value })
         var events = voice.events.makeAsyncIterator()
-        voice.press()
-        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
         source.say("abre o navegador")
         source.input.yield(.endpointReached)
         guard case .endpointReached? = await events.next() else { Issue.record("the words passed"); return }
@@ -169,8 +167,7 @@ struct OpenConversationTests {
 
     private func pressed() async throws -> (Source, CalledVoiceIO) {
         let source = Source(), voice = CalledVoiceIO(source)
-        voice.press()
-        try await voice.startListening(locale: "pt-BR", format: format)
+        try await voice.press { try await voice.startListening(locale: "pt-BR", format: format) }
         return (source, voice)
     }
 
