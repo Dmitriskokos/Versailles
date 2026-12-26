@@ -29,6 +29,23 @@ struct LinuxSystemTests {
     @Test("What was not written by this app is no shortcut", arguments: ["", "3", "3,32,1", "16,32", "-1,32", "a,b", "3,99999999"])
     func garbage(_ saved: String) { #expect(LinuxShortcut(saved) == nil) }
 
+    @Test("The app already open is known by its file, also after an update; another program is not it", arguments: [
+        ("/usr/lib/versailles/VersaillesLinuxApp", true), ("/usr/lib/versailles/VersaillesLinuxApp (deleted)", true),
+        ("/usr/lib/versailles/VersaillesLinuxApp2", false), ("/home/ana/VersaillesLinuxApp", false), (nil, false),
+    ])
+    func whoHasTheName(_ owner: String?, _ isIt: Bool) {
+        let app = "/usr/lib/versailles/VersaillesLinuxApp"
+        #expect(SingleInstance.isSame(owner, app) == isIt)
+        #expect(SingleInstance.isSame(owner, app + " (deleted)") == isIt)
+        #expect(SingleInstance.isSame(owner, nil) == false)
+    }
+
+    @Test("Who cannot open it hears which program to close", arguments: ["pt-BR", "en-US"])
+    func whoToClose(_ language: String) {
+        #expect(SingleInstance.notice(about: "/opt/outro", languages: [language]).body.contains("/opt/outro"))
+        #expect(!SingleInstance.notice(about: nil, languages: [language]).body.contains(":"))
+    }
+
     @Test("The computer as the system's files describe it")
     func hardware() {
         let info = LinuxHardwareProfileProvider.read(cpu: "processor\t: 0\nmodel name\t: Example CPU @ 2.00GHz\n",

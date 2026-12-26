@@ -43,8 +43,11 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 
 ## Segurança
 
-- A extensão só atende programas de `/usr/lib/versailles`, conferidos pelo processo de quem chama (`/proc/<pid>/exe`). Limite conhecido: um programa da mesma pessoa que injete código nesse processo passa por ele.
-- O que se faz na barra e nas perguntas é dito só ao app, nunca a todo o barramento.
+- A extensão só atende o app instalado, `/usr/lib/versailles/VersaillesLinuxApp`, conferido pelo processo de quem chama. A conferência separa os programas uns dos outros; não é uma barreira contra um programa feito para enganar que já rode na conta da pessoa.
+- O que se faz na barra e nas perguntas é endereçado só ao app, e não anunciado a todos os programas do barramento.
+- `VERSAILLES_SHELL_TRUSTS` só vale para a extensão numa pasta de quem desenvolve, e `VERSAILLES_RESOURCES`, numa compilação de depuração. O que o pacote instala não olha nenhuma das duas.
+- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão desse pacote diz isso.
+- Se outro programa tem o nome `dev.versailles.Versailles`, o app não abre, e um aviso do sistema diz qual programa fechar.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
 - Nada é clicado, digitado ou fotografado enquanto o sistema pede uma senha. Isso vale também para o que passa por fora da extensão, pelo AT-SPI: `ShellState.whenFree` recusa antes.
 - O teclado e o mouse da pessoa só são escutados enquanto há um pedido em andamento (`LinuxInputDriver.setWorking`), e só chegam ao app como "tecla", "clique" ou "Esc", nunca qual tecla.
@@ -90,7 +93,7 @@ Nome `dev.versailles.Shell`, objeto `/dev/versailles/Shell`. `Call(método, argu
 gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
-Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, a extensão atende a compilação local. `VERSAILLES_RESOURCES=Resources/linux` diz ao app onde está o `settings.js`.
+Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, a extensão atende a compilação local, desde que ela mesma esteja em `~/.local/share/gnome-shell/extensions`, e não no pacote. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 

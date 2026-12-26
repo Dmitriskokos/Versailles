@@ -21,8 +21,8 @@ const INTERFACE = `<node><interface name="${NAME}">
   <signal name="Event"><arg type="s" name="kind"/><arg type="s" name="details"/></signal>
 </interface></node>`;
 
-// Where the package installs the program, which only the administrator can write to.
-const PROGRAMS = '/usr/lib/versailles/';
+// What the package installs, where only the administrator can write.
+const PROGRAMS = ['/usr/lib/versailles/VersaillesLinuxApp'];
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
 
@@ -99,10 +99,12 @@ export default class Versailles extends Extension {
             Gio.DBusCallFlags.NONE, 1000, null, (bus, result) => {
                 try { done(bus.call_finish(result).deepUnpack()); } catch (e) { failed(e); }
             }));
-        const program = GLib.file_read_link(`/proc/${pid}/exe`);
-        // For whoever builds it: a folder given to the shell itself when the session starts.
-        const folders = [PROGRAMS, GLib.getenv('VERSAILLES_SHELL_TRUSTS')].filter(f => f?.startsWith('/') && f.endsWith('/'));
-        return folders.some(f => program.startsWith(f));
+        // An update may have replaced the file while the program ran.
+        const program = GLib.file_read_link(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '');
+        if (PROGRAMS.includes(program)) return true;
+        // For whoever builds it, with the extension in a folder of their own: a folder given to the shell when the session starts.
+        const folder = this.path.startsWith('/usr/') ? null : GLib.getenv('VERSAILLES_SHELL_TRUSTS');
+        return !!folder?.startsWith('/') && folder.endsWith('/') && program.startsWith(folder);
     }
 
     async _serve(invocation, work) {

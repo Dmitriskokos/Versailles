@@ -3,6 +3,7 @@ import Foundation
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
+import VersaillesRuntime
 
 extension Locale {
     /// See `windowsLanguages`.
@@ -14,6 +15,15 @@ func defaultHandler(of type: String) -> String? {
     guard let program = g_app_info_get_default_for_type(type, 0) else { return nil }
     defer { g_object_unref(UnsafeMutableRawPointer(program)) }
     return g_app_info_get_id(program).map { String(cString: $0) }
+}
+
+/// Where whoever builds it keeps the files the package puts beside the program. A released one only looks beside itself.
+var developmentResources: String? {
+    #if DEBUG
+    ProcessInfo.processInfo.environment["VERSAILLES_RESOURCES"]
+    #else
+    nil
+    #endif
 }
 
 /// Hears the microphone for a while and writes the words, with the model chosen in Settings.
@@ -46,15 +56,47 @@ public final class SingleInstance: @unchecked Sendable {
     private let lock = NSLock()
     private var subscription: SessionBus.Subscription?
 
-    /// Nil when another one is running, after telling it to show itself.
+    /// Nil when another one is running, after telling it to show itself, and when another program has the name, after telling the person.
     public init?() {
-        // 4: without waiting in line for it. The answer 3 is "it has an owner", and no bus is no reason not to start.
-        let answer = SessionBus.session.callNow("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
-                                                [.text(Self.name), .unsigned(4)])
-        if answer?[0]?.number == 3 {
-            SessionBus.session.tell(Self.name, "/dev/versailles/Versailles", Self.name, "Launched")
+        func ask(_ method: String, _ arguments: BusArgument...) -> Double? {
+            SessionBus.session.callNow("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, arguments)?[0]?.number
+        }
+        // The owner may leave between the two questions: then the name is free.
+        for _ in 0..<2 {
+            // 4: without waiting in line for it. The answer 3 is "it has an owner", and no bus is no reason not to start.
+            guard ask("RequestName", .text(Self.name), .unsigned(4)) == 3 else { return }
+            guard let pid = ask("GetConnectionUnixProcessID", .text(Self.name)) else { continue }
+            let owner = processExecutablePath(pid: Int32(pid))
+            if Self.isSame(owner, processExecutablePath(pid: getpid())) {
+                SessionBus.session.tell(Self.name, "/dev/versailles/Versailles", Self.name, "Launched")
+            } else {
+                Self.tellThePerson(about: owner)
+            }
             return nil
         }
+    }
+
+    /// Whether two programs run from the same file. An update may have replaced the file of the one that was already open.
+    static func isSame(_ owner: String?, _ mine: String?) -> Bool {
+        func file(_ path: String?) -> String? { path.map { $0.hasSuffix(" (deleted)") ? String($0.dropLast(10)) : $0 } }
+        return owner != nil && file(owner) == file(mine)
+    }
+
+    static func notice(about owner: String?, languages: [String] = Locale.preferredLanguages) -> (title: String, body: String) {
+        let place = owner.map { ": \($0)" } ?? ""
+        return (appText("O Versailles não abriu", "Versailles did not open", preferredLanguages: languages),
+                appText("Outro programa está usando o nome dele\(place). Feche esse programa e abra o Versailles de novo.",
+                        "Another program is using its name\(place). Close that program and open Versailles again.", preferredLanguages: languages))
+    }
+
+    /// There is no window yet, and there will be none: the system says it, and keeps it until it is read.
+    private static func tellThePerson(about owner: String?) {
+        let notice = notice(about: owner)
+        _ = SessionBus.session.callNow("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", [
+            .text("Versailles"), .unsigned(0), .text(name), .text(notice.title), .text(notice.body), .texts([]),
+            .written(type: "a{sv}", "{'urgency': <byte 2>}"), .int(0),
+        ])
+        FileHandle.standardError.write(Data("\(notice.title). \(notice.body)\n".utf8))
     }
 
     public func onSecondLaunch(_ work: @escaping @Sendable () -> Void) {
