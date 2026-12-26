@@ -11,7 +11,7 @@ import VersaillesTestSupport
 /// router and safety gate. Simulated: the sound (a tone for each word), what the recognizer reads of it, the screen, and
 /// a text model that takes 0.9 s to answer.
 ///
-/// The sound plays in real time, since the panel's own waits do. What a scenario needs to have happened before the
+/// The panel clock follows the samples. What a scenario needs to have happened before the
 /// person goes on, or lets go (a draft asked for, a step run), is waited for with silence going in: a loaded machine
 /// makes the wait longer, never the outcome different. The checks are about what ran and in what order, never about how
 /// long it took; `VERSAILLES_TIMINGS=1` prints that.
@@ -169,12 +169,14 @@ struct SpokenDraftTests {
         let executor = RecordingExecutor(), log = Lines()
         let overlay = FakeOverlay(defaultConfirmationResponse: false)
         let gate = RecordingGate()
+        let speechClock = InvocationLiveSpeechTests.Clock()
         let notes = InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app")
         let fastPath = RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [notes])).fastPath
         var engine = TurnRouterEngine(fastPath: fastPath, generator: model, plannerSpeculationEnabled: true)
         engine.onSpeculation = { log.append($0.logLine) }
         let pipeline = VoicePipeline(dependencies: .init(
-            audioInput: microphone, speechToText: SpokenRecognizer(script: script)))
+            audioInput: microphone, speechToText: SpokenRecognizer(script: script),
+            hostTime: { microphone.lastMoment }))
         let session = SessionCoordinator(dependencies: .init(
             router: InvokedRouter(engine: engine), gate: gate, executor: executor, observer: StillScreen(),
             voice: pipeline, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
@@ -184,6 +186,7 @@ struct SpokenDraftTests {
             voice: CalledVoice(await InvocationVoiceAdapter(pipeline: pipeline), origin: .shortcut),
             coordinator: InvocationCoordinatorAdapter(session: session),
             idleTimeout: UnexercisedClocks.idleTimeout, watchdogSleep: UnexercisedClocks.watchdogSleep,
+            speechTime: speechClock.time,
             present: {}, dismiss: { panel.isClosed = true }, announce: { _ in }, releaseFocus: {},
             frontmostApplication: { "com.apple.Notes" }, frontmostLimit: UnexercisedClocks.frontmostLimit)
         controller.configureLiveSpeech(fastPath: fastPath, applicationNames: { ["Notas"] })
@@ -192,13 +195,13 @@ struct SpokenDraftTests {
         await waitWhile { !controller.microphoneListeningForTesting }
 
         let clock = ContinuousClock()
-        var next = clock.now, at = 0, lastWord = next
-        /// One tenth of a second of sound, in real time.
+        var at = 0, lastWord = clock.now
+        /// One tenth of a second of sound. The test clock advances without waiting for the machine.
         func push(_ level: Double) async throws {
-            next = next.advanced(by: .milliseconds(100))
-            try await clock.sleep(until: next)
+            speechClock.pass(.milliseconds(100))
             microphone.push(from: at, level: level)
             at += 1_600
+            await Task.yield()
         }
         func silence(_ seconds: Double, until cue: Cue?) async throws {
             for _ in 0..<Int((seconds * 10).rounded()) { try await push(30) }
@@ -259,6 +262,11 @@ private final class SpokenMicrophone: AudioInput, @unchecked Sendable {
     private let lock = NSLock()
     private var open: AsyncThrowingStream<AudioChunk, Error>.Continuation?
     private var format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+    private var given: UInt64 = 0
+
+    /// The moment of the last sound given. On a busy machine the pipeline is still reading what came before it when the key
+    /// comes up, and none of that was said after the release.
+    var lastMoment: UInt64 { lock.withLock { given } }
 
     var level: AsyncStream<Float> { AsyncStream { $0.yield(0.1) } }
 
@@ -273,7 +281,10 @@ private final class SpokenMicrophone: AudioInput, @unchecked Sendable {
     func push(from start: Int, level: Double) {
         let samples = (start..<start + 1_600).map { Int16(level * sin(Double($0) * 2 * .pi * 220 / 16_000)) }
         let chunk = AudioChunk(format: format, data: samples.withUnsafeBytes { Data($0) }, hostTimeNanos: UInt64(start) * 62_500)
-        lock.withLock { open }?.yield(chunk)
+        lock.withLock {
+            given = chunk.hostTimeNanos
+            return open
+        }?.yield(chunk)
     }
 }
 
