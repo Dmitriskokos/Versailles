@@ -13,6 +13,9 @@ struct CommonCommandTests {
         (.deleteItem, "cmd+delete", ["forward-delete"]), (.eraseItem, "cmd+opt+delete", ["cmd+opt+delete"]),
         (.hideApp, "cmd+h", ["hide-app"]), (.minimizeWindow, "cmd+m", ["minimize-window"]), (.maximizeWindow, "ctrl+cmd+f", ["maximize-window"]),
         (.windowLeft, "ctrl+fn+left", ["window-left"]), (.windowRight, "ctrl+fn+right", ["window-right"]), (.allWindows, "ctrl+up", ["all-windows"]),
+        (.windowTop, "window-top", ["window-top"]), (.windowBottom, "window-bottom", ["window-bottom"]), (.windowTopLeft, "window-top-left", ["window-top-left"]),
+        (.windowTopRight, "window-top-right", ["window-top-right"]), (.windowBottomLeft, "window-bottom-left", ["window-bottom-left"]),
+        (.windowBottomRight, "window-bottom-right", ["window-bottom-right"]),
         (.desktopLeft, "ctrl+left", ["desktop-left"]), (.desktopRight, "ctrl+right", ["desktop-right"]), (.switchApp, "cmd+tab", ["opt+tab"]),
         (.forceQuit, "cmd+opt+escape", ["cmd+shift+escape"]), (.lockScreen, "ctrl+cmd+q", ["lock-screen"]), (.search, "cmd+space", ["search-windows"]),
         (.captureArea, "cmd+shift+4", ["capture-area"]), (.captureScreen, "cmd+shift+3", ["print-screen"]), (.emoji, "ctrl+cmd+space", ["emoji-panel"]),
@@ -100,7 +103,7 @@ struct CommonCommandTests {
 
     @Test func theNamesOfWindowsAreNoKeysOfAMac() throws {
         for command in WindowsCommand.allCases {
-            #expect(Self.key(command.rawValue, on: .mac) == nil && Self.key(command.rawValue, on: .windows) == KeyCombo(command))
+            #expect((Self.key(command.rawValue, on: .mac) != nil) == command.isOnAMac && Self.key(command.rawValue, on: .windows) == KeyCombo(command))
             for held in ["ctrl", "shift", "cmd", "opt", "fn"] { #expect(Self.key("\(held)+\(command.rawValue)", on: .windows) == nil, "\(held)+\(command)") }
             // A key of its own never hides behind one of them.
             #expect(KeyName(rawValue: command.rawValue) == nil)

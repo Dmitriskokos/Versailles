@@ -87,7 +87,7 @@ struct Bench {
 extension SettingsLine {
     var id: String? {
         switch self {
-        case let .toggle(id, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
+        case let .toggle(id, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
              let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
         default: nil
         }
@@ -96,7 +96,7 @@ extension SettingsLine {
     /// What the person could change it to.
     var another: String? {
         switch self {
-        case let .toggle(_, on, enabled): enabled ? on ? "0" : "1" : nil
+        case let .toggle(_, on, enabled, _): enabled ? on ? "0" : "1" : nil
         case let .option(_, value, on, _, _, _, _, _): on ? nil : value
         case let .list(_, value, _, choices): choices.first { $0.value != value }?.value
         case .text, .paragraph: "Exemplo"
@@ -188,7 +188,7 @@ extension SettingsLine {
                 let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete"].contains($0.id) }
                 #expect(lhs.count == rhs.count && (isAlone || ["confirm.sendOrPublish", "wake.enabled"].contains(id)), "\(id)")
             }
-            if case let .toggle(_, on, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
+            if case let .toggle(_, on, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
         }
         let offered = Self.read.keys.filter { $0 != "sound.reduceNoise" || !WindowsSettings.missing.contains(.noiseReduction) }
         #expect(changed == Set(offered), "the table has what the window has")
@@ -882,7 +882,7 @@ extension SettingsLine {
 
         let before = await Self.providerLines(bench)
         #expect(before.contains(.status(.plain, "Falta a chave")), "Jev has no saved key")
-        #expect(before.contains(.status(.plain, "Chave salva")), "Anthropic has a key, not tested yet")
+        #expect(before.contains(.status(.key, "Chave salva")), "Anthropic has a key, not tested yet")
         #expect(before.contains(.status(.plain, "Ainda não testado")), "Ollama has no key and was not tested")
         #expect(before.contains(.status(.plain, "Desativado")), "LM Studio is off")
 
