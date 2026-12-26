@@ -34,7 +34,7 @@ struct ReachingOthersOnTheScreenTests {
                 }
             }, fieldsAround: { _ in
                 fields.map { nodes in StepScreen.page(nodes).snapshot.elements.filter { node in nodes.contains { $0.id == node.id.rawValue } } }
-            }, system: .mac)
+            }, longestSecondLook: .seconds(60), system: .mac)
     }
 
     private static func form(_ button: String = "Enviar", and others: [Node] = []) -> StepScreen {
@@ -89,6 +89,23 @@ struct ReachingOthersOnTheScreenTests {
             #expect(await !Self.runs("envia o formulário", on: cut, now: .changed(Self.form()), fields: nil))
         }
         #expect(await !Self.runs("compartilha esse arquivo com a Ana", "go", on: Self.sheet("Restrito").with { $0.truncated = true }, now: .nothing))
+    }
+
+    @Test("the second look has a limit, and the log says how long it took and nothing of the screen", arguments: [true, false])
+    func secondLook(_ isStuck: Bool) async throws {
+        let screen = Self.form().with { $0.leftOut = true }, lines = LockedLines()
+        let gate = SafetyStepGate(
+            preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), diagnostics: { lines.append($0) },
+            readAround: { _ in
+                if isStuck { await withCheckedContinuation { stuck in Task { try? await Task.sleep(for: .seconds(5)); stuck.resume() } } }
+                return Self.form().snapshot
+            }, fieldsAround: { _ in [] }, longestSecondLook: isStuck ? .milliseconds(20) : .seconds(60), system: .mac)
+        let start = ContinuousClock.now
+        #expect(await Self.runs("envia o formulário", on: screen, gate: gate) == !isStuck)
+        if isStuck { #expect(.now - start < .seconds(5)) }
+        let looks = lines.all.filter { $0.hasPrefix("gate second look ") }, line = try #require(looks.first)
+        #expect(looks.count == 1 && line.contains(isStuck ? "read=late elements=0 fields=none" : "read=whole"), "\(line)")
+        #expect(line.wholeMatch(of: /gate second look ms=\d+ around=\d+ read=(whole|late) elements=\d+ fields=(\d+|none)/) != nil, "\(line)")
     }
 
     @Test("sharing with somebody runs, and with anyone at all only if it was said")

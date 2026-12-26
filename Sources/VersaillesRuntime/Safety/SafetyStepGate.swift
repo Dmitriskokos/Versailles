@@ -158,6 +158,8 @@ public struct SafetyStepGate: StepGate {
     private let readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)?
     /// Every text field of the page of one element, in sight or not (`AccessibilityReader.textFields(around:)`).
     private let fieldsAround: (@Sendable (ScreenElement) async -> [ScreenElement]?)?
+    /// How long what is around a button may take to be read again right before the press (`SecondLook`). Past it, the person is asked.
+    private let longestSecondLook: Duration
     /// Whose keys, applications and dialogs the step is judged by.
     private let system: HostSystem
 
@@ -170,12 +172,14 @@ public struct SafetyStepGate: StepGate {
         diagnostics: (@Sendable (String) -> Void)? = nil,
         readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil,
         fieldsAround: (@Sendable (ScreenElement) async -> [ScreenElement]?)? = nil,
+        longestSecondLook: Duration = .milliseconds(300),
         system: HostSystem = .current
     ) {
         self.system = system
         self.diagnostics = diagnostics
         self.readAround = readAround
         self.fieldsAround = fieldsAround
+        self.longestSecondLook = longestSecondLook
         self.preferencesStore = preferencesStore
         self.safetyGate = safetyGate
         self.taintTracker = taintTracker
@@ -321,11 +325,15 @@ public struct SafetyStepGate: StepGate {
         if let before { own += reasons(before.step, before.target) }
         if mayReach(own) {
             // Read now, whole or not: a password may have come up since, or somebody else may get what is shared.
-            if !isLookingForIt { piece = await around(target.element) }
             // The password of a long form may be above what is in sight.
-            var fields: [ScreenElement]? = []
-            if isCut, !own.allSatisfy({ ![.send, .submit].contains($0) }), let element = target.element { fields = await fieldsAround?(element) }
-            target.reach = fields.flatMap { Self.reach(around: target.element, now: piece, on: snapshot, fields: $0, focused: focused, takesASecret: takesASecret) }
+            let maySubmit = own.contains(.send) || own.contains(.submit), element = target.element, known = isLookingForIt ? piece : nil
+            let readFields: (@Sendable () async -> [ScreenElement]?)? = if isCut, maySubmit, let element { { await fieldsAround?(element) } } else { nil }
+            let look = await SecondLook.read(within: longestSecondLook, around: {
+                if isLookingForIt { known } else { await around(element) }
+            }, fields: readFields)
+            diagnostics?(look.logLine)
+            piece = look.piece
+            target.reach = look.fields.flatMap { Self.reach(around: target.element, now: piece, on: snapshot, fields: $0, focused: focused, takesASecret: takesASecret) }
         }
         guard maySendUnasked, own.contains(.send) || own.contains(.submit) else { return target }
 

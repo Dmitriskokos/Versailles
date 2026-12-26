@@ -221,7 +221,7 @@ private final class WindowsNeighborhoodTree: NeighborhoodTree {
     func climb(_ node: String) -> (element: ScreenElement, parent: String?)? { holders[node] }
 
     func children(of node: String) -> [String]? {
-        guard ContinuousClock.now < until, let children = read(versailles_uia_inside(node)) else { return nil }
+        guard ContinuousClock.now < until, !Task.isCancelled, let children = read(versailles_uia_inside(node)) else { return nil }
         return children.map(\.id.rawValue)
     }
 
