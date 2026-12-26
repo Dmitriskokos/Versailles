@@ -9,6 +9,8 @@
 #
 # Needs, besides Swift: libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev
 set -euo pipefail
+# What is installed is written by the administrator alone, whatever the one who packages it has set.
+umask 022
 cd "$(dirname "$0")/.."
 
 PROGRAMS=(VersaillesLinuxApp)
