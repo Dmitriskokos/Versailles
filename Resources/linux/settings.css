@@ -149,7 +149,9 @@
     background: var(--graphite);
     color: white;
 }
-.versailles.night switch:checked { background: var(--accent); color: #1e1e1e; }
+.versailles.night switch:checked { background: var(--graphite); color: white; }
+.versailles.night switch:checked slider { background: var(--accent); }
+.versailles.night .command.suggested-action, .versailles.night .command:checked { color: white; }
 .versailles switch:hover { box-shadow: inset 0 0 0 1px var(--accent); }
 .versailles switch:active slider { background: #e5e5e5; }
 .versailles checkbutton { padding: 0; min-height: 17px; min-width: 17px; }
