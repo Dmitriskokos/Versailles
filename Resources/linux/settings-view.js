@@ -6,8 +6,14 @@ import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
+import Pango from 'gi://Pango';
 
 const SHELL = {width: 864, height: 554, wide: 805, side: 24, inset: 8, groupGap: 18, rowGap: 8, pageTurn: 450};
+// Let the controls move to another line before the words become a column of letters.
+function wrapping() {
+    return new Adw.WrapBox({child_spacing: SHELL.rowGap, line_spacing: SHELL.rowGap, wrap_policy: Adw.WrapPolicy.NATURAL});
+}
+
 const TONES = {ok: 'success', bad: 'error', plain: 'dim-label'};
 /** What a button without words draws: `SettingsLine.Icon` has the characters of the icon font of Windows. */
 const DRAWINGS = {
@@ -83,7 +89,7 @@ const CONTROLS = {
 
     list([id, value, width], items) {
         const control = Gtk.DropDown.new_from_strings(items.map(i => i.title));
-        control.set({valign: Gtk.Align.CENTER, width_request: Number(width)});
+        control.set({valign: Gtk.Align.CENTER, width_request: Math.min(220, Number(width)), enable_search: false});
         control.selected = Math.max(0, items.findIndex(i => i.value === value));
         control.get_first_child().focus_on_click = false;
         control.connect('notify::selected', () => say(id, items[control.selected]?.value ?? ''));
@@ -91,13 +97,13 @@ const CONTROLS = {
     },
 
     text([id, value, width, hint]) {
-        const control = new Gtk.Entry({text: value, placeholder_text: hint, valign: Gtk.Align.CENTER, width_request: Math.max(200, Number(width))});
+        const control = new Gtk.Entry({text: value, placeholder_text: hint, valign: Gtk.Align.CENTER, width_request: Math.min(220, Number(width))});
         sendWhenDone(control, id, value);
         return control;
     },
 
     secret([id, typed, hint]) {
-        const control = new Gtk.PasswordEntry({placeholder_text: hint, show_peek_icon: true, valign: Gtk.Align.CENTER, width_request: 240});
+        const control = new Gtk.PasswordEntry({placeholder_text: hint, show_peek_icon: true, valign: Gtk.Align.CENTER, width_request: 220});
         // What was typed is not said back to this window: it stays in the field, and nowhere else.
         if (typed === '1') control.text = secrets.get(id) ?? '';
         control.connect('changed', () => secrets.set(id, control.text));
@@ -114,7 +120,9 @@ const CONTROLS = {
             control.label = title;
         }
         if (look === 'main') control.add_css_class('suggested-action');
-        if (look === 'link') control.add_css_class('flat');
+        if (look === 'link') control.add_css_class('link');
+        control.add_css_class('command');
+        if (control.child instanceof Gtk.Label) control.child.wrap = true;
         control.connect('clicked', () => {
             // The field being typed in is said before the button that saves it.
             finishTyping();
@@ -124,7 +132,7 @@ const CONTROLS = {
     },
 
     recorder([id, title, recording]) {
-        const control = new Gtk.ToggleButton({label: title, valign: Gtk.Align.CENTER});
+        const control = new Gtk.ToggleButton({label: title, valign: Gtk.Align.CENTER, css_classes: ['command']});
         const keys = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
         control.connect('toggled', () => {
             control.label = control.active ? recording : title;
@@ -298,6 +306,10 @@ export class Settings {
             css_classes: ['strip'],
         });
         this.strip.get_child().scroll_to_focus = true;
+        this.tabs.connect('map', () => {
+            const current = this.buttons.get(this.stack.visible_child_name);
+            if (current) this.strip.get_child().scroll_to(current, null);
+        });
         this.main = new Adw.ToolbarView({content: this.stack});
         this.main.add_top_bar(new Adw.HeaderBar());
         this.main.add_top_bar(this.strip);
@@ -351,7 +363,7 @@ export class Settings {
         const before = this.stack.visible_child_name;
         if (before && before !== id) say('window.section', id);
         this.stack.set_visible_child_full(id, this.stack.get_mapped() ? Gtk.StackTransitionType.ROTATE_LEFT_RIGHT : Gtk.StackTransitionType.NONE);
-        if (this.tabs.get_mapped()) this.strip.get_child().scroll_to(tab, Gtk.ListScrollFlags.NONE, null);
+        if (this.tabs.get_mapped()) this.strip.get_child().scroll_to(tab, null);
     }
 
     show(description, section) {
@@ -497,7 +509,7 @@ export class Settings {
     group({title, rows, notes, extra}) {
         const group = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: SHELL.rowGap});
         if (title || extra.length) {
-            const header = new Gtk.Box({spacing: 8});
+            const header = wrapping();
             header.append(new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true,
                 accessible_role: Gtk.AccessibleRole.HEADING, css_classes: ['heading']}));
             for (const control of extra.map(c => this.control(c)).filter(Boolean)) header.append(control);
@@ -510,31 +522,49 @@ export class Settings {
                 group.append(control);
                 continue;
             }
-            const line = new Adw.ActionRow({title: row.title, subtitle: row.detail, use_markup: false, title_lines: 0, subtitle_lines: 0});
+            const content = wrapping();
+            const line = new Gtk.ListBoxRow({child: content, activatable: false, focusable: false});
+            const words = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true, valign: Gtk.Align.CENTER});
+            const heading = new Gtk.Box({spacing: 6});
+            if (row.title) {
+                heading.append(new Gtk.Label({label: row.title, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, xalign: 0, max_width_chars: 28, css_classes: ['row-title']}));
+                words.append(heading);
+            }
+            if (row.detail) words.append(new Gtk.Label({label: row.detail, wrap: true, wrap_mode: Pango.WrapMode.WORD_CHAR, max_width_chars: 28, xalign: 0, css_classes: ['detail']}));
+            let toggle;
+            const suffix = [];
             if (row.kind === 'option') {
                 const check = new Gtk.CheckButton({active: row.on, valign: Gtk.Align.CENTER, group: choices.get(row.id) ?? null});
                 if (!choices.has(row.id)) choices.set(row.id, check);
                 check.connect('toggled', () => { if (check.active) say(row.id, row.value); });
-                line.add_prefix(this.known(check, row.id + row.value));
-                line.activatable_widget = check;
-                for (const theme of {both: ['dark', 'light'], dark: ['dark'], light: ['light']}[row.sample] ?? []) line.add_suffix(pill(theme, row.word));
-                if (row.badge) line.add_suffix(new Gtk.Label({label: row.badge, valign: Gtk.Align.CENTER, css_classes: ['dim-label', 'caption']}));
+                content.append(this.known(check, row.id + row.value));
+                toggle = check;
+                for (const theme of {both: ['dark', 'light'], dark: ['dark'], light: ['light']}[row.sample] ?? []) suffix.push(pill(theme, row.word));
+                if (row.badge) heading.append(new Gtk.Label({label: row.badge, valign: Gtk.Align.CENTER, css_classes: ['badge']}));
+                const icon = {fastTyping: 'input-keyboard', paste: 'edit-paste', foreground: 'window-new', background: 'view-grid'}[row.value];
+                if (icon) suffix.push(new Gtk.Image({icon_name: icon + '-symbolic', valign: Gtk.Align.CENTER, css_classes: ['symbol']}));
             }
+            if (row.title || row.detail) content.append(words);
+            for (const sample of suffix) content.append(sample);
             for (const control of row.controls.map(c => this.control(c)).filter(Boolean)) {
                 // A button says what it does; the others are known by their row.
                 if (row.title && !(control instanceof Gtk.Button)) control.update_property?.([Gtk.AccessibleProperty.LABEL], [row.title]);
-                line.add_suffix(control);
-                if (control instanceof Gtk.Switch) line.activatable_widget = control;
+                content.append(control);
+                if (control instanceof Gtk.Switch) toggle = control;
             }
             const picked = row.kind === 'option' || row.controls.some(c => c.kind === 'switch' && c.fields[0].startsWith('confirm.'));
             line.add_css_class(picked ? 'choice' : 'surface');
-            const toggle = line.activatable_widget;
+            if (toggle) {
+                toggle.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [row.title, row.detail]);
+                line.activatable = true;
+            }
             if (picked && toggle) {
                 const mark = () => toggle.active ? line.add_css_class('chosen') : line.remove_css_class('chosen');
                 toggle.connect('notify::active', mark);
                 mark();
             }
             const list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.NONE, css_classes: ['panel']});
+            if (toggle) list.connect('row-activated', () => { if (toggle.sensitive) toggle.activate(); });
             list.append(line);
             group.append(list);
         }
