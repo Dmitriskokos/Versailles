@@ -5,25 +5,28 @@ import Foundation
 /// Only another app in its place, or nothing at all, does: "não fecha o Mail" and "aliás, cria uma nota" are about what comes next.
 public enum OpeningTakenBack: Hashable, Sendable {
     case dropped
+    /// Nothing in its place, and another request after that: "deixa pra lá e abre o Mail".
+    case goneOn(to: String)
     /// The request without what was taken back.
     case replaced(by: String)
+
+    /// What is left to do.
+    public var request: String? {
+        switch self {
+        case .dropped: nil
+        case let .goneOn(request), let .replaced(request): request
+        }
+    }
+
+    /// Whether the person wants what was in front before it.
+    public var goesBack: Bool { if case .replaced = self { false } else { true } }
 
     /// `text`: what was said after `opened` came, or the request from that opening on.
     public init?(_ text: String, opened: AppRef, locale: String, fastPath: FastPathEngine) {
         let said = LiveSpeechTokens(SpokenImperatives.canonical(text)), words = said.words
         let isEnglish = locale.hasPrefix("en")
 
-        func application(in clause: String) -> FastPathApplication? {
-            if let window = SpokenWindow.prefix(of: clause, using: fastPath).first,
-               window.end == LiveSpeechTokens(clause).words.count { return window.application }
-            let now = Date()
-            let heard = Transcript(id: UUID(), text: clause, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
-                                   providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
-            let decision = fastPath.evaluate(transcript: heard, sessionOpen: true, snapshot: nil, lastActionLine: nil)
-            guard decision.route == .local, decision.intent == nil, decision.actions.count == 1,
-                  case let .openApplication(name) = decision.actions[0] else { return nil }
-            return fastPath.appResolver?.resolveExactApplication(named: name)
-        }
+        func application(in clause: String) -> FastPathApplication? { Self.application(in: clause, locale, fastPath) }
         /// How many words from `index` on correct what was said before them.
         func correction(at index: Int) -> Int {
             // "Abre o Notas no Safari" corrects nothing. "No o Safari" is how Apple's recognizer writes some "não, o Safari".
@@ -34,19 +37,32 @@ public enum OpeningTakenBack: Hashable, Sendable {
         func isTheOpened(_ application: FastPathApplication) -> Bool {
             application.bundleID == opened.bundleID || TextNormalizer.normalize(application.displayName) == TextNormalizer.normalize(opened.name)
         }
-        func isDropped(from index: Int) -> Bool {
-            RequestRefusal.takesBackWhatRan(said.text(from: index), isEnglish: isEnglish)
+        func isDropped(_ text: String) -> Bool { RequestRefusal.takesBackWhatRan(text, isEnglish: isEnglish) }
+        func isDropped(from index: Int) -> Bool { isDropped(said.text(from: index)) }
+        /// "Não, deixa pra lá e escreve bom dia". "Não, abre o Safari" is no such thing: the Safari comes in its place.
+        func goneOn(from start: Int) -> String? {
+            guard let verb = words.indices.dropFirst(start + 1).first(where: {
+                LiveSpeechSegmenter.actionVerbs.contains(words[$0])
+                    && (LiveSpeechSegmenter.connectors.contains(words[$0 - 1]) || said.tokens[$0 - 1].punctuationAfter)
+            }), let last = words[start..<verb].lastIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }),
+                last < verb - 1 || !words[start...last].allSatisfy({ LiveSpeechCoordinator.correctionWords.contains($0) || RequestRefusal.waiting.contains($0) }),
+                isDropped(said.text(of: start..<(last + 1))) else { return nil }
+            return said.text(from: verb)
         }
 
         var start = words.firstIndex { !LiveSpeechSegmenter.connectors.contains($0) } ?? words.count
         guard start < words.count else { return nil }
         if Self.opens(words[start]) {
-            guard let cut = (start + 1..<words.count).first(where: { correction(at: $0) > 0 || isDropped(from: $0) }),
+            guard let cut = (start + 1..<words.count).first(where: { correction(at: $0) > 0 || isEnglish && words[$0] == "not" || isDropped(from: $0) || goneOn(from: $0) != nil }),
                   let first = application(in: said.text(of: start..<cut).trimmingConnectors()), isTheOpened(first) else { return nil }
             start = cut
         }
         if isDropped(from: start) {
             self = .dropped
+            return
+        }
+        if let request = goneOn(from: start) {
+            self = .goneOn(to: request)
             return
         }
         var next = start
@@ -65,12 +81,61 @@ public enum OpeningTakenBack: Hashable, Sendable {
         guard next < words.count else { return nil }
         let hasVerb = Self.opens(words[next])
         // "Não abre o Safari" denies the next one, and "não, abre o Safari" takes back the one before.
-        if hasVerb, ["nao", "no"].contains(words[next - 1]), !said.tokens[next - 1].punctuationAfter { return nil }
+        if hasVerb, ["nao", "no"].contains(words[next - 1]), !said.tokens[next - 1].punctuationAfter {
+            // "Não, não abre": this one.
+            guard words[(next + 1)...].allSatisfy(LiveSpeechCoordinator.softWords.contains) else { return nil }
+            self = .dropped
+            return
+        }
         let verb = hasVerb ? "" : isEnglish ? "open " : "abre "
         let clause = said.text(of: next..<LiveSpeechSegmenter.clauseEnd(in: said, from: next))
         // With no verb only a whole name is one: "abre sim" would be read as the Mail.
         guard hasVerb || Self.isWholeName(clause, fastPath), let other = application(in: verb + clause), !isTheOpened(other) else { return nil }
         self = .replaced(by: verb + said.text(from: next))
+    }
+
+    /// "Abre o Notas, não o Safari": what is said in `rest`, right after the opening, would put another in its place without the comma before it.
+    /// `opening`: how it was said.
+    static func onlyDeniesAnother(_ said: LiveSpeechTokens, _ rest: Range<Int>, opening: String?, opened: AppRef, locale: String, fastPath: FastPathEngine) -> Bool {
+        guard rest.lowerBound > 0, let first = said.words[rest].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }) else { return false }
+        let between = said.text[said.tokens[rest.lowerBound - 1].range.upperBound..<said.tokens[rest.lowerBound].range.lowerBound]
+        // "Not Mail" alone is read as "no, Mail" would be.
+        let isNot = said.words[first] == "not" && first + 1 < rest.upperBound
+        let alone = isNot ? "no " + said.text(of: (first + 1)..<rest.upperBound) : said.text(of: first..<rest.upperBound)
+        return Self((opening ?? (locale.hasPrefix("en") ? "open " : "abre ") + opened.name) + between + said.text(of: rest), opened: opened, locale: locale, fastPath: fastPath) == nil
+            && Self(alone, opened: opened, locale: locale, fastPath: fastPath) != nil
+    }
+
+    /// "Abre o Notas, não, o Safari", said in one breath: what is left to ask, as if the opening had run
+    /// at a pause.
+    public static func request(inWhole text: String, locale: String, fastPath: FastPathEngine) -> String? {
+        let said = LiveSpeechTokens(SpokenImperatives.canonical(text)), words = said.words
+        guard let start = words.firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }), opens(words[start]),
+              RequestAtAPause.held(said.text, locale: locale) else { return nil }
+        for cut in words.indices.dropFirst(start + 2) {
+            let opening = said.text(of: start..<cut)
+            guard let app = application(in: opening, locale, fastPath) else { continue }
+            let opened = AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0)
+            if let taken = Self(said.text(from: start), opened: opened, locale: locale, fastPath: fastPath) { return taken.request }
+            if LiveSpeechSegmenter.clauseEnd(in: said, from: cut) == words.count,
+               onlyDeniesAnother(said, cut..<words.count, opening: opening, opened: opened, locale: locale, fastPath: fastPath) { return opening }
+        }
+        return nil
+    }
+
+    private static func heard(_ text: String, _ locale: String) -> Transcript {
+        let now = Date()
+        return Transcript(id: UUID(), text: text, isFinal: true, locale: locale, startedAt: now, updatedAt: now,
+                          providerID: LiveSpeechCoordinator.clauseProviderID, origin: .shortcut)
+    }
+
+    private static func application(in clause: String, _ locale: String, _ fastPath: FastPathEngine) -> FastPathApplication? {
+        if let window = SpokenWindow.prefix(of: clause, using: fastPath).first,
+           window.end == LiveSpeechTokens(clause).words.count { return window.application }
+        let decision = fastPath.evaluate(transcript: heard(clause, locale), sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        guard decision.route == .local, decision.intent == nil, decision.actions.count == 1,
+              case let .openApplication(name) = decision.actions[0] else { return nil }
+        return fastPath.appResolver?.resolveExactApplication(named: name)
     }
 
     private static func isWholeName(_ clause: String, _ fastPath: FastPathEngine) -> Bool {

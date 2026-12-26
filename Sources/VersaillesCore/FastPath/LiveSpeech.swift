@@ -718,6 +718,10 @@ public struct LiveSpeechCoordinator: Sendable {
                                    lineBefore: lastLocalActionLine))
                 continue
             }
+            if !hasDeferred, onlyDeniesAnother(segment) {
+                acted.append(Acted(segment: segment, clause: .other, transcriptID: UUID(), lineBefore: lastLocalActionLine))
+                continue
+            }
             if !hasDeferred, let stop = acted.last?.stop, saysMore(of: stop, segment.words) {
                 acted.append(Acted(segment: segment, clause: .other, transcriptID: UUID(), lineBefore: lastLocalActionLine,
                                    stop: Stop(words: stop.words + segment.words, hadWork: stop.hadWork)))
@@ -892,10 +896,38 @@ public struct LiveSpeechCoordinator: Sendable {
         return LiveSpeechRequest(kind: .stop(transcript), detail: localizedText("Parando", "Stopping"), clause: .other)
     }
 
+    /// "Abre o Notas, não o Safari": the Notas it is, and there is nothing more to do.
+    private func onlyDeniesAnother(_ segment: LiveSpeechSegment) -> Bool {
+        let tokens = LiveSpeechTokens(lastPartial), words = tokens.words
+        guard let opening = acted.last?.segment.words,
+              let rest = words.indices.last(where: { words[$0...].starts(with: segment.words) }),
+              let start = words[..<rest].indices.last(where: { words[$0..<rest].starts(with: opening) }) else { return false }
+        return onlyDeniesAnother(tokens, from: start, (start + opening.count)..<(rest + segment.words.count))
+    }
+
+    /// `rest`: what comes after the opening that begins at `start`.
+    private func onlyDeniesAnother(_ tokens: LiveSpeechTokens, from start: Int, _ rest: Range<Int>) -> Bool {
+        // "O Notas na direita, não o Mail": a second window is said with no verb.
+        let opening = acted.last?.window == nil ? tokens.text(of: start..<rest.lowerBound) : nil
+        return justOpened.map { OpeningTakenBack.onlyDeniesAnother(tokens, rest, opening: opening, opened: $0, locale: source.locale, fastPath: fastPath) } ?? false
+    }
+
+    /// The app that opened last, with nothing asked after it.
+    private var justOpened: AppRef? {
+        guard let last = acted.last, last.clause == .open, let app = last.application else { return nil }
+        return AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0)
+    }
+
+    private func takenBack(_ text: String) -> OpeningTakenBack? {
+        justOpened.flatMap { OpeningTakenBack(text, opened: $0, locale: source.locale, fastPath: fastPath) }
+    }
+
     /// "Abre o Notas… deixa pra lá": the turn after the opening closes what it opened (``OpeningTakenBack``).
     private func takesTheOpeningBack(_ text: String) -> Bool {
-        guard let last = acted.last, last.clause == .open, let app = last.application else { return false }
-        return OpeningTakenBack(text, opened: AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0), locale: source.locale, fastPath: fastPath) == .dropped
+        switch takenBack(text) {
+        case .dropped?, .goneOn?: true
+        case .replaced?, nil: false
+        }
     }
 
     private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading, placing: SpokenWindow? = nil) -> LiveSpeechRequest? {
@@ -1037,7 +1069,7 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     private func asksForNothingMore(_ words: [String]) -> Bool {
-        lastReversible != nil && !words.isEmpty && words.allSatisfy(Self.softWords.contains)
+        (lastReversible != nil || acted.last?.clause == .open) && !words.isEmpty && words.allSatisfy(Self.softWords.contains)
     }
 
     /// What `segment` asks for when it only completes the scroll that ran ("… até o fim", "… não, para cima"), as a
@@ -1236,7 +1268,27 @@ public struct LiveSpeechCoordinator: Sendable {
         // is a request of its own; the app is open already and is not opened again.
         let saidApart = (restStart < cursor || (restStart > 0 && tokens.tokens[restStart - 1].punctuationAfter))
             && !LiveSpeechSegmenter.nounMarkers.contains(words[cursor]) && !["ponto", "dot"].contains(words[cursor])
-        if acted.last?.clause == .open, acted.last?.window == nil, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
+        let last = starts.last ?? restStart, isCorrection = words[cursor] == "not" || Self.correctionWords.contains(words[cursor])
+        let deniesAnother = onlyDeniesAnother(tokens, from: last, restStart..<words.count)
+        if deniesAnother, LiveSpeechSegmenter.clauseEnd(in: tokens, from: cursor) == words.count {
+            return [LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
+        }
+        if !deniesAnother, takenBack(tokens.text(from: restStart)) != nil {
+            // "Não, o Safari": the session has what it takes the place of.
+        } else if !deniesAnother, takenBack(tokens.text(from: last)) != nil {
+            // "Open Safari, no… Mail".
+            start = last
+            skipped -= 1
+        } else if acted.last?.clause == .open, isCorrection || acted.last?.window != nil && !saidApart,
+                  !LiveSpeechSegmenter.actionVerbs.contains(words[words[cursor...].firstIndex { !Self.correctionWords.contains($0) } ?? cursor]) {
+            // "Na direita… do Notas", "na direita… não, na esquerda", "não o Safari e…": it says nothing without the opening.
+            let first = starts.lastIndex { LiveSpeechSegmenter.actionVerbs.contains(words[$0]) } ?? 0
+            if restStart == cursor || isCorrection || words[cursor...].contains(where: SpokenWindow.sides.contains)
+                && SpokenWindow.prefix(of: tokens.text(from: starts[first]), using: fastPath).last?.end != words.count - starts[first] {
+                start = starts[first]
+                skipped = first
+            }
+        } else if acted.last?.clause == .open, acted.last?.window == nil, !saidApart && !LiveSpeechSegmenter.actionVerbs.contains(words[cursor])
             || SearchSites.request(words: Array(words[cursor...]), original: nil) != nil {
             // "abre as notas do trabalho": the opening ran on a stable name the person then went on qualifying.
             // Or "…, entra no <site> e coloca X": the page opens in the app just opened, which only the request

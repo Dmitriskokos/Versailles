@@ -40,6 +40,7 @@ public struct RequestAtAPause: Sendable {
     private static let holding = WithheldRequestData.negations.union(LiveSpeechCoordinator.correctionWords)
         .union(RequestRefusal.holding).union(["sem", "without"])
 
+    /// "Entra no site" denies nothing.
     static func held(_ sentence: String, locale: String) -> Bool {
         let words = LiveSpeechTokens(sentence).words.filter { $0 != "no" || locale.hasPrefix("en") }
         return !holding.isDisjoint(with: words) || zip(words, words.dropFirst()).contains { OpeningTakenBack.corrections.contains([$0, $1]) }

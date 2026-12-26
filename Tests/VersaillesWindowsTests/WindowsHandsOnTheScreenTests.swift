@@ -273,6 +273,9 @@ extension WindowsPillTests {
         await #expect(throws: VersaillesError.self) { try await apps.quit(opened, launchedSince: Date()) }
         let gone = AppRef(bundleID: opened.bundleID, name: opened.name, pid: -1)
         await #expect(throws: VersaillesError.self) { try await apps.quit(gone, launchedSince: before) }
+        // Another program came to the front while the one asked for was opening, and was taken for it.
+        let another = AppRef(bundleID: opened.bundleID, name: "Calculator", pid: opened.pid)
+        await #expect(throws: VersaillesError.self) { try await apps.quit(another, launchedSince: before) }
         #expect(isThere())
         try await apps.quit(opened, launchedSince: before)
         for _ in 0..<100 where isThere() { try await Task.sleep(for: .milliseconds(50)) }

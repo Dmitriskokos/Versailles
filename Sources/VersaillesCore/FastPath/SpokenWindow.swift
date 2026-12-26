@@ -47,5 +47,5 @@ struct SpokenWindow {
     private static let articles = ["o", "a", "os", "as", "um", "uma", "do", "da", "meu", "minha", "my", "the", "app", "aplicativo"]
     private static let towards = ["na", "no", "à", "a", "ao", "pra", "para", "do", "da", "lado", "metade", "on", "to", "the"]
     private static let lefts = ["esquerda", "esquerdo", "left"]
-    private static let sides = lefts + ["direita", "direito", "right"]
+    static let sides = lefts + ["direita", "direito", "right"]
 }
