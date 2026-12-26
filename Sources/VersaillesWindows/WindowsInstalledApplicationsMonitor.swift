@@ -42,28 +42,23 @@ public final class WindowsInstalledApplicationsMonitor: @unchecked Sendable {
 
     /// Reads again at most once in `minimumInterval`. The previous reading stays available while this one runs.
     public func refresh(minimumInterval: Duration = .seconds(5)) {
-        let reading = state.withLock { state -> (task: Task<Void, Never>, generation: Int)? in
-            if state.reading != nil { return nil }
+        state.withLock { state in
+            if state.reading != nil { return }
             let now = now()
-            if let last = state.lastRefresh, now - last < minimumInterval { return nil }
+            if let last = state.lastRefresh, now - last < minimumInterval { return }
             state.lastRefresh = now
             state.generation += 1
             let generation = state.generation
             // The person may be waiting for the first. With a low priority it had no turn while the computer was busy: 0.4 s became 30.
-            let task = Task.detached(priority: state.first == nil ? .userInitiated : .utility) { [catalog, read] in
+            let task = Task.detached(priority: state.first == nil ? .userInitiated : .utility) { [catalog, read, lock = self.state] in
                 catalog.replaceApps(read())
+                // By the reading itself: whoever awaited it finds it over. Left to another task, the next request could be lost.
+                lock.withLock { state in
+                    if state.generation == generation { state.reading = nil }
+                }
             }
             state.reading = task
             if state.first == nil { state.first = task }
-            return (task, generation)
-        }
-        guard let reading else { return }
-        let (task, generation) = reading
-        Task {
-            await task.value
-            state.withLock { state in
-                if state.generation == generation { state.reading = nil }
-            }
         }
     }
 }
