@@ -383,7 +383,7 @@ export class Interface {
         for (const button of [this._deny, this._approve]) {
             button.reactive = button.can_focus = on;
             button.remove_transition('opacity');
-            if (on) button.ease({opacity: 255, duration: BUTTONS_COME_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            if (on) button.ease({opacity: 255, duration: BUTTONS_COME_MS, mode: Clutter.AnimationMode.EASE_OUT});
             else button.opacity = 0;
         }
     }
