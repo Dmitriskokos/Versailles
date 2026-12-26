@@ -15,6 +15,7 @@ cd "$(dirname "$0")/.."
 
 PROGRAMS=(VersaillesLinuxApp)
 if [[ "${1:-}" == --diagnostics ]]; then PROGRAMS+=(versailles-linux); shift; fi
+(( $# <= 1 )) || { echo "usage: scripts/package-linux.sh [--diagnostics] [VERSION]" >&2; exit 2; }
 VERSION="${1:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
 VERSION="${VERSION:-0.0.0}"
 [[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "package-linux: '$VERSION' is not a version" >&2; exit 2; }
@@ -43,6 +44,7 @@ if (( ${#PROGRAMS[@]} > 1 )); then
     install -d "$STAGE/usr/bin"
     ln -s ../lib/versailles/versailles-linux "$STAGE/usr/bin/versailles-linux"
     sed -i "s|^const PROGRAMS = \['/usr/lib/versailles/VersaillesLinuxApp'|&, '/usr/lib/versailles/versailles-linux'|" "$SHELL_FOLDER/extension.js"
+    grep -q "^const PROGRAMS = .*/versailles-linux'" "$SHELL_FOLDER/extension.js"
 fi
 install -D -m 644 Resources/AppIcon/AppIcon.svg "$SHARE/icons/hicolor/scalable/apps/$APP.svg"
 install -D -m 644 "Resources/linux/$APP.desktop" "$SHARE/applications/$APP.desktop"

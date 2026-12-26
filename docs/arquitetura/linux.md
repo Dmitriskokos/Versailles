@@ -46,8 +46,8 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - A extensão só atende o app instalado, `/usr/lib/versailles/VersaillesLinuxApp`, conferido pelo processo de quem chama. A conferência separa os programas uns dos outros; não é uma barreira contra um programa feito para enganar que já rode na conta da pessoa.
 - O que se faz na barra e nas perguntas é endereçado só ao app, e não anunciado a todos os programas do barramento.
 - `VERSAILLES_SHELL_TRUSTS` só vale para a extensão numa pasta de quem desenvolve, e `VERSAILLES_RESOURCES`, numa compilação de depuração. O que o pacote instala não olha nenhuma das duas.
-- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão desse pacote diz isso.
-- Se outro programa tem o nome `dev.versailles.Versailles`, o app não abre, e um aviso do sistema diz qual programa fechar.
+- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`: nesse pacote a extensão atende também o comando, e a versão termina em `+diagnostics`.
+- Se outro programa tem o nome `dev.versailles.Versailles`, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
 - Nada é clicado, digitado ou fotografado enquanto o sistema pede uma senha. Isso vale também para o que passa por fora da extensão, pelo AT-SPI: `ShellState.whenFree` recusa antes.
 - O teclado e o mouse da pessoa só são escutados enquanto há um pedido em andamento (`LinuxInputDriver.setWorking`), e só chegam ao app como "tecla", "clique" ou "Esc", nunca qual tecla.

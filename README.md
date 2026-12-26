@@ -281,10 +281,11 @@ voice of the answers, in Portuguese and English, is a download there too
 `windows`, `screenshot`, `run "…"`, `open`, `say`, `listen`, `permissions`,
 `hardware` and `secrets`. The package leaves it out; `scripts/package-linux.sh
 --diagnostics` puts it in one for a test machine. For the extension to answer a
-build of yours, copy it to `~/.local/share/gnome-shell/extensions` and start the
-shell with `VERSAILLES_SHELL_TRUSTS=<folder of the build>/` (the last slash
-counts). More in [`docs/arquitetura/linux.md`](docs/arquitetura/linux.md)
-(Portuguese).
+build of yours, copy its folder from
+`/usr/share/gnome-shell/extensions/versailles@versailles.dev` to
+`~/.local/share/gnome-shell/extensions` and start the shell with
+`VERSAILLES_SHELL_TRUSTS=<folder of the build>/` (the last slash counts). More
+in [`docs/arquitetura/linux.md`](docs/arquitetura/linux.md) (Portuguese).
 
 ## Documentation
 

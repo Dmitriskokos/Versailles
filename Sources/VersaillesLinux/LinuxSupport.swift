@@ -61,12 +61,12 @@ public final class SingleInstance: @unchecked Sendable {
         func ask(_ method: String, _ arguments: BusArgument...) -> Double? {
             SessionBus.session.callNow("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, arguments)?[0]?.number
         }
-        // The owner may leave between the two questions: then the name is free.
-        for _ in 0..<2 {
+        for attempt in 0..<2 {
+            // Whoever is leaving still has the name for a moment, and no file to be known by.
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.3) }
             // 4: without waiting in line for it. The answer 3 is "it has an owner", and no bus is no reason not to start.
             guard ask("RequestName", .text(Self.name), .unsigned(4)) == 3 else { return }
-            guard let pid = ask("GetConnectionUnixProcessID", .text(Self.name)) else { continue }
-            let owner = processExecutablePath(pid: Int32(pid))
+            guard let owner = ask("GetConnectionUnixProcessID", .text(Self.name)).flatMap({ processExecutablePath(pid: Int32($0)) }) else { continue }
             if Self.isSame(owner, processExecutablePath(pid: getpid())) {
                 SessionBus.session.tell(Self.name, "/dev/versailles/Versailles", Self.name, "Launched")
             } else {
@@ -74,6 +74,8 @@ public final class SingleInstance: @unchecked Sendable {
             }
             return nil
         }
+        Self.tellThePerson(about: nil)
+        return nil
     }
 
     /// Whether two programs run from the same file. An update may have replaced the file of the one that was already open.
