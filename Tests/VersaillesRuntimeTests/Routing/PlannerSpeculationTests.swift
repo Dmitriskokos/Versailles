@@ -97,6 +97,96 @@ struct PlannerSpeculationTests {
         #expect(await waitForRequests(generator, count: 2))
     }
 
+    /// Drafts and rounds asked ahead share one count per request: two that came to nothing, and no more is asked ahead for it.
+    @Test(arguments: [0, 1, 2])
+    func draftsThrownAwayCountAgainstTheRoundsAskedAhead(drafts: Int) async throws {
+        let generator = TerminationRecordingGenerator()
+        let router = drafting(generator)
+        let context = context(snapshot: RoutingFixtures.snapshot(named: "mail-compose-pt")!)
+        var prepared: PreparedRoute?
+        for (index, words) in ["Versailles, organiza os compromissos", "Versailles, organiza os compromissos de amanhã"].prefix(drafts).enumerated() {
+            prepared = await router.speculate(transcript: RoutingFixtures.transcript(words, final: false).paused, context: context)
+            #expect(await generator.waitForStarts(index + 1))
+        }
+        _ = try await router.route(transcript: transcript, context: context, preparedRoute: prepared)
+        for _ in drafts..<WastedCalls.maximum {
+            // Used ones are not counted.
+            for _ in 0..<3 {
+                let used = try #require(await router.earlyRound(transcript: transcript, context: context))
+                var next = context
+                next.earlyRound = used
+                _ = try await router.continuePlanner(transcript: transcript, context: next)
+                #expect(used.logLine(round: 1).contains("used=yes"))
+                used.drop(.turnEnded)
+            }
+            try #require(await router.earlyRound(transcript: transcript, context: context)).drop(.changed)
+        }
+        #expect(await router.earlyRound(transcript: transcript, context: context) == nil)
+        // Another request starts over.
+        let other = RoutingFixtures.transcript("Versailles, organiza as fotos da viagem")
+        _ = try await router.route(transcript: other, context: context, preparedRoute: nil)
+        #expect(await router.earlyRound(transcript: other, context: context) != nil)
+    }
+
+    /// The app itself lets a draft go in the middle of a speech: the call was lost all the same. A speech given up counts for none
+    /// of the next one, nor for what is typed.
+    @Test(arguments: ["same speech", "straight to the planner", "next speech", "typed"])
+    func aDraftTheAppLetsGoIsCounted(final: String) async throws {
+        let generator = TerminationRecordingGenerator()
+        let router = drafting(generator)
+        var context = context(snapshot: RoutingFixtures.snapshot(named: "mail-compose-pt")!)
+        context.speech = UUID()
+        for (index, words) in ["Versailles, organiza os compromissos", "Versailles, organiza os compromissos de amanhã"].enumerated() {
+            _ = await router.speculate(transcript: RoutingFixtures.transcript(words, final: false).paused, context: context)
+            #expect(await generator.waitForStarts(index + 1))
+            await router.cancelSpeculation()
+        }
+        var request = transcript
+        if final == "typed" { request.origin = .typed }
+        if final == "next speech" {
+            context.speech = UUID()
+            _ = await router.speculate(transcript: RoutingFixtures.transcript("Versailles, organiza", final: false), context: context)
+        }
+        if final != "straight to the planner" { _ = try await router.route(transcript: request, context: context, preparedRoute: nil) }
+        #expect((await router.earlyRound(transcript: request, context: context) == nil) == ["same speech", "straight to the planner"].contains(final))
+    }
+
+    /// Taken, and then no use from its first line: it is asked again, so the call was lost. Not when a step of it ran.
+    @Test(arguments: [("cannot\n", 2), ("press cmd+n\ncannot\n", 0), (nil, 2)] as [(String?, Int)])
+    func aCallTakenForNothingIsCounted(answer: String?, lost: Int) async throws {
+        func events() -> AsyncThrowingStream<GenerationEvent, Error> {
+            AsyncThrowingStream { continuation in
+                guard let answer else { return continuation.finish(throwing: VersaillesError.unsupported("refused")) }
+                continuation.yield(.textDelta(answer))
+                continuation.finish()
+            }
+        }
+        let request = GenerationRequest(messages: []), wasted = WastedCalls()
+        let before = RoutingFixtures.snapshot(named: "mail-compose-pt")!, after = RoutingFixtures.snapshot(named: "mail-compose-en")!
+        for _ in 0..<WastedCalls.maximum {
+            let draft = SpeculativePlannerStream(
+                request: request, partialText: "x", historyCount: 0, events: events(),
+                parser: TurnRouterEngine(generator: nil).planParser, snapshot: before, snapshotGeneration: 1, wasted: wasted)
+            for try await _ in try #require(draft.take(for: "x", on: after)) {}
+        }
+        #expect(wasted.isSpent == (lost == 2))
+    }
+
+    @Test func anEarlyRoundRefusedAfterItWasTakenIsCounted() async throws {
+        let request = GenerationRequest(messages: []), wasted = WastedCalls()
+        let snapshot = RoutingFixtures.snapshot(named: "mail-compose-pt")!
+        for _ in 0..<WastedCalls.maximum {
+            let (answer, relay) = AsyncThrowingStream<GenerationEvent, Error>.makeStream()
+            let early = EarlyPlannerRound(request: request, snapshot: snapshot, wasted: wasted, answer: answer)
+            let again = early.take(for: request, on: snapshot, orElse: { AsyncThrowingStream { $0.finish() } })
+            let taken = try #require(again)
+            #expect(!wasted.isSpent)
+            relay.finish(throwing: VersaillesError.unsupported("refused"))
+            for try await _ in taken {}
+        }
+        #expect(wasted.isSpent)
+    }
+
     @Test func disabledSwitchKeepsFinalOnlyGeneration() async throws {
         let generator = FakeGeneratorProvider(events: [
             .textDelta("done\n"),

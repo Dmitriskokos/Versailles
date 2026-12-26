@@ -35,13 +35,13 @@ private func loadPerformanceCorpus() throws -> [PerfCase] {
     return []
 }
 
-/// FastPath latency guard: the full 262-case corpus must evaluate in a few
+/// FastPath latency guard: the full 265-case corpus must evaluate in a few
 /// milliseconds per utterance (fastpath.md §2/§5: local, no network).
 /// The recorded budget is deliberately loose for CI noise; the measured
 /// value is printed into the test log for the Phase 1b notes.
 @Test func fastPathEvaluatesCorpusWithinMillisecondBudget() throws {
     let cases = try loadPerformanceCorpus()
-    #expect(cases.count == 262)
+    #expect(cases.count == 265)
 
     let engine = FastPathEngine(config: .default)
     let transcripts = cases.map { c in

@@ -13,7 +13,7 @@ private struct ScratchDefaults {
     let name = "VoiceInputSettingsTests.\(UUID().uuidString)"
 
     /// A fresh handle on the same domain: what the next launch of the app would see.
-    var defaults: UserDefaults { UserDefaults(suiteName: name)! }
+    var defaults: UserDefaults { TestDefaults.open(name)! }
 
     func remove() {
         #if canImport(Darwin)
@@ -118,7 +118,7 @@ struct VoicePipelineSavedChoiceTests {
                 audioInput: input,
                 speechToText: FakeSpeechToText(script: []),
                 voiceInput: {
-                    VoiceInputSettings.load(from: UserDefaults(suiteName: domainName)!)
+                    VoiceInputSettings.load(from: TestDefaults.open(domainName)!)
                 }
             )
         )

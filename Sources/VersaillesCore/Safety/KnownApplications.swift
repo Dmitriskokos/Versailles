@@ -79,6 +79,28 @@ public enum KnownApplications {
         return isTerminal(app.bundleID, on: system) || terminals(on: system).contains(app.name.lowercased())
     }
 
+    private static let codeEditorBundleIdentifiers: Set<String> = [
+        "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.zed",
+        "com.google.android.studio", "com.sublimetext.3", "com.sublimetext.4", "com.apple.dt.xcode", "com.panic.nova",
+    ]
+    private static let codeEditorExecutableNames: Set<String> = [
+        "code", "code - insiders", "vscodium", "cursor", "windsurf", "zed", "idea64", "pycharm64", "webstorm64", "phpstorm64", "clion64", "goland64", "rider64",
+        "rubymine64", "datagrip64", "rustrover64", "studio64", "sublime_text", "devenv", "notepad++",
+    ]
+
+    /// The same on Linux, by the names of their desktop files or of their programs. A snap says its own name first: `code_code`.
+    private static let codeEditorNamesOfLinux: Set<String> = [
+        "code", "code_code", "code-insiders", "code-oss", "com.visualstudio.code", "codium", "codium_codium", "vscodium", "com.vscodium.codium", "cursor",
+        "windsurf", "zed", "sublime_text", "com.sublimetext.three", "android-studio", "org.gnome.builder", "org.kde.kate", "org.kde.kdevelop", "geany",
+    ]
+
+    /// An editor of code: a terminal may be open beside the text, and a cut with nothing selected takes the whole line.
+    public static func isCodeEditor(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = bundleIdentifier.map({ named($0, on: system) }) else { return false }
+        return codeEditorBundleIdentifiers.contains(id) || id.hasPrefix("com.jetbrains.") || isExecutable(id, in: codeEditorExecutableNames)
+            || system == .linux && (codeEditorNamesOfLinux.contains(id) || id.hasPrefix("jetbrains-"))
+    }
+
     /// A terminal or an app that runs scripts or automations.
     public static func runsCommands(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
@@ -147,6 +169,16 @@ public enum KnownApplications {
         guard let segment = afterWindowsApps.split(separator: "\\").first else { return false }
         return segment.hasSuffix("__8wekyb3d8bbwe")
             && systemStorePackagePrefixes.contains(where: { segment.hasPrefix($0) })
+    }
+
+    /// Whether `identifier` is of the calculator that comes with the system, by where it lives and never by its name: another one, or one on
+    /// a page, may do anything with a key. On Linux it is the one of GNOME, by its desktop file: the package's and Flatpak's, or the snap's.
+    package static func isSystemCalculator(_ identifier: String?, on system: HostSystem = .current) -> Bool {
+        guard let id = identifier?.lowercased() else { return false }
+        if system == .linux { return ["org.gnome.calculator", "gnome-calculator_gnome-calculator", "/usr/bin/gnome-calculator"].contains(id) }
+        if id == "com.apple.calculator" { return true }
+        if isSystemStoreProgram(id) { return id.contains(#"\windowsapps\microsoft.windowscalculator_"#) }
+        return comesWithWindows(id) && ["calc", "win32calc"].contains(executableName(id, on: .windows) ?? "")
     }
 
     /// Whether `identifier` is of one of the system's own applications: Apple's there, a program of the Windows

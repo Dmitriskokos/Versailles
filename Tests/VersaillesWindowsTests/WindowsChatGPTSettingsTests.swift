@@ -5,7 +5,11 @@ import VersaillesCore
 import VersaillesProviders
 @testable import VersaillesRuntime
 import VersaillesTestSupport
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 private let provider = ChatGPTSubscriptionGenerator.Configuration.defaultID.rawValue
 private let sessionName = "provider.chatgpt.session"
@@ -94,8 +98,14 @@ struct WindowsChatGPTSettingsTests {
         lines = await bench.settings.lines
         #expect(lines.button("provider.chatgpt.signIn")?.title == say("Entrar com ChatGPT", "Sign In with ChatGPT"))
         #expect(lines.button("provider.chatgpt.otherAccount")?.title == say("Usar outra conta", "Use Another Account"))
-        #expect(!lines.contains { if case .status(.bad, _) = $0 { true } else { false } }, "the service confirmed it")
-        #expect(MacWords.found(in: SettingsLine.encode(lines).replacingOccurrences(of: "Português", with: "")) == [])
+        #if os(Windows)
+        let answered = lines
+        #else
+        // The page of the permissions says there what the desktop of who runs the tests does not have.
+        let answered = await bench.settings.providersPage
+        #endif
+        #expect(!answered.contains { if case .status(.bad, _) = $0 { true } else { false } }, "the service confirmed it")
+        #expect(Here.foreignWords(in: SettingsLine.encode(lines).replacingOccurrences(of: "Português", with: "")) == [])
 
         // Another account registers again instead of going back to the saved one.
         await bench.take("provider.chatgpt.otherAccount\t")
@@ -242,6 +252,7 @@ private func moments(_ language: String) async throws -> [(name: String, lines: 
     return all
 }
 
+#if os(Windows)
 extension WindowsPillTests {
     @MainActor @Test(arguments: ["pt-BR", "en-US"]) func theChatGPTAccountFitsTheSmallestWindow(_ language: String) async throws {
         let all = try await moments(language)
@@ -277,3 +288,4 @@ extension WindowsPillTests {
         }
     }
 }
+#endif

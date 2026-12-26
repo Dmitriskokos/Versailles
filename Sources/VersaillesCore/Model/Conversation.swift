@@ -43,6 +43,9 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// These words hold what the turn just before already did, because it ran while they were still being said ("pausa a
     /// música", then "… quando acabar"): the request is whole, and that part is not done again.
     public var continuesLastAction = false
+    /// The person is still saying the sentence these words are of, and is heard elsewhere: no other microphone opens for them. Never
+    /// written down.
+    public var isStillBeingSaid = false
     /// When each word started, and then when the last one ended, on the clock of `AudioChunk.hostTimeNanos`; nil when the
     /// recognizer does not say. A word's time may have the pause before it. Only good while the audio is fresh: never
     /// written down.

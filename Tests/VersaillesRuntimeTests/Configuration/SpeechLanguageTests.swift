@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 @Suite("Language of the app and of the speech")
 struct SpeechLanguageTests {
@@ -34,7 +35,7 @@ struct SpeechLanguageTests {
 
     @Test func theChoiceIsKept() throws {
         let name = "SpeechLanguageTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(TestDefaults.open(name))
         defer { defaults.removePersistentDomain(forName: name) }
         #expect(SpeechLanguage.current(in: defaults) == .automatic)
         defaults.set(SpeechLanguage.english.rawValue, forKey: SpeechLanguage.defaultsKey)

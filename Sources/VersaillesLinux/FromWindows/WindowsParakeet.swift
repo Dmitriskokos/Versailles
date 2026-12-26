@@ -13,6 +13,7 @@ final class WindowsParakeet: @unchecked Sendable {
     private let queue = DispatchQueue(label: "versailles.parakeet", qos: .userInitiated)
     private let idle: DispatchTimeInterval
     private let keep: @Sendable () -> Bool
+    private let onLoadFailed: @Sendable () -> Void
     // On the queue only.
     private var handle: UnsafeMutableRawPointer?
     private var cannotLoad = false
@@ -20,8 +21,9 @@ final class WindowsParakeet: @unchecked Sendable {
 
     /// `keep`: it stays, by choice or because somebody may call at any moment.
     init(folder: URL, idle: DispatchTimeInterval = .seconds(300),
-         keep: @escaping @Sendable () -> Bool = { VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive }) {
-        (self.folder, self.idle, self.keep) = (folder, idle, keep)
+         keep: @escaping @Sendable () -> Bool = { VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive },
+         onLoadFailed: @escaping @Sendable () -> Void = {}) {
+        (self.folder, self.idle, self.keep, self.onLoadFailed) = (folder, idle, keep, onLoadFailed)
         if keep() { prepare() }
     }
 
@@ -44,9 +46,10 @@ final class WindowsParakeet: @unchecked Sendable {
         let started = Date()
         // More threads spin for half a second after each reading, and nothing here can tell them not to: four took 4.9 s of
         // processor to read 3 s of sound in 0.11 s, and one takes 0.18 s for both.
-        handle = versailles_win_parakeet_load(nativePath(folder), 1)
+        handle = versailles_win_parakeet_load(VoiceEngine.sherpa(in: folder), nativePath(folder), 1)
         cannotLoad = handle == nil
         WindowsTrace.log(cannotLoad ? "parakeet: could not load the model" : "parakeet: ready in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        if cannotLoad { onLoadFailed() }
         return handle
     }
 
@@ -126,15 +129,20 @@ struct WindowsParakeetProvider: SpeechToTextProvider {
         "sk", "sl", "es", "sv", "ru", "uk",
     ]
 
+    static func knows(_ locale: String) -> Bool { languages.contains(String(locale.prefix(2)).lowercased()) }
+
     let hear: ParakeetHearing
     let reserve: (any SpeechToTextProvider)?
     /// The person is about to speak.
     var prepare: @Sendable () -> Void = {}
 
+    /// The same model with nobody behind it.
+    var onlyHere: ParakeetOnlyHere { ParakeetOnlyHere(hear: hear) }
+
     func supportedLocales() async -> [String] { await reserve?.supportedLocales() ?? Self.languages.sorted() }
 
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
-        guard Self.languages.contains(String(locale.prefix(2)).lowercased()) else {
+        guard Self.knows(locale) else {
             guard let reserve else { throw VersaillesError.unsupported(localizedText("Este modelo de voz não conhece o idioma \(locale)", "This voice model does not know the language \(locale)")) }
             return try await reserve.makeSession(locale: locale, format: format)
         }
@@ -254,6 +262,28 @@ extension WindowsParakeet {
             throw VersaillesError.invalidInput("Parakeet cannot read this audio format")
         }
         return mono([chunk], channels: chunk.format.channelCount)
+    }
+}
+
+/// Parakeet for a microphone nobody asked for, as the one left open after a request: what it hears stays on this computer. When it
+/// cannot read, nobody hears.
+struct ParakeetOnlyHere: OnDeviceSpeechRecognizing {
+    let id = ProviderID(rawValue: "windows-parakeet")
+    let kind = ProviderKind.speechToText
+    let displayName = "Parakeet (local)"
+    let capabilities: Set<Capability> = [.speechToText, .audioInput]
+    let hear: ParakeetHearing
+
+    func supportedLocales() async -> [String] { WindowsParakeetProvider.languages.sorted() }
+
+    func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
+        try await WindowsParakeetProvider(hear: { [hear] samples in
+            do {
+                return try await hear(samples)
+            } catch where !(error is CancellationError) {
+                throw OnlyTheRequestLeaves.nobodyHears
+            }
+        }, reserve: nil).makeSession(locale: locale, format: format)
     }
 }
 

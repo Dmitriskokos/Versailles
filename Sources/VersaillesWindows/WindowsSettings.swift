@@ -1,10 +1,8 @@
-import CWinNative
 import Foundation
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
 import VersaillesRuntime
-import WinSDK
 
 /// Settings: what each page says and what each change does. The window only knows lines (`SettingsLine`).
 /// Each page has a file, `WindowsSettings+<Page>.swift`, with what it says, what it does with a change and what it remembers.
@@ -14,16 +12,19 @@ public actor WindowsSettings {
         var open: @Sendable (_ description: String, SettingsSection?) -> Void = { _, _ in }
         var update: @Sendable (_ description: String) -> Void = { _ in }
         var close: @Sendable () -> Void = {}
-        var isScreenReaderActive: @Sendable () -> Bool = { versailles_win_screen_reader_active() != 0 }
+        var isScreenReaderActive: @Sendable () -> Bool = { WindowsSettings.isScreenReaderActive() }
         var setFailureLog: @Sendable (Bool) async -> Void = { _ in }
         var prepareSpokenTest: @Sendable () async -> String? = { nil }
         var beginSpokenTestListening: @Sendable (@Sendable @escaping (String) -> Void, @Sendable @escaping () -> Void) async -> String? = { _, _ in nil }
         var finishSpokenTestListening: @Sendable () async -> SpokenTestCaptureResult = { .heardNothing(microphone: nil) }
         var cancelSpokenTestListening: @Sendable () async -> Void = {}
+        /// What this system cannot do: the pages do not offer it.
+        var missing: Set<Missing> = WindowsSettings.missing
+        enum Missing { case spokenTest, nameTest, noiseReduction }
         var beginMicrophoneTest: @Sendable (@Sendable @escaping (Int) -> Void, @Sendable @escaping (Bool) -> Void) async -> MicrophoneTestStartResult = { _, _ in .failed }
         var stopMicrophoneTest: @Sendable () async -> Void = {}
         var autoCloseDelay: Duration = .seconds(8)
-        var isSettingsHeldByPerson: @Sendable () -> Bool = { versailles_win_settings_held_by_person() != 0 }
+        var isSettingsHeldByPerson: @Sendable () -> Bool = { WindowsSettings.isHeldByPerson() }
         var setTheme: @Sendable (PillTheme) -> Void = { _ in }
         var microphone: @Sendable () async -> PermissionStatus = { .unknown }
         var openMicrophoneSettings: @Sendable () async -> Void = {}
@@ -54,7 +55,7 @@ public actor WindowsSettings {
         }
         /// One short real request through the person's Claude Code; counts toward the plan's usage limit.
         var testClaude: @Sendable (String) async -> ClaudeCodeSubscriptionModel.TestResult = { model in
-            await ClaudeCodeSubscriptionModel(consent: ClaudeCodeRiskConsent()).testConnection(model: model, on: .windows)
+            await ClaudeCodeSubscriptionModel(consent: ClaudeCodeRiskConsent()).testConnection(model: model, on: .current)
         }
         var setSilent: @Sendable (Bool) async -> Void = { _ in }
         /// Called after "Keep voice always ready" changes so a loaded engine arms or cancels its idle unload.
@@ -72,7 +73,7 @@ public actor WindowsSettings {
         /// False when another program has it: the one before stays.
         var setShortcut: @Sendable (WindowsShortcut, _ name: String) -> Bool = { _, _ in true }
         /// How loud it is now, from 0 to 100, for the `.level` of the page. Any thread, many times a second.
-        var showLevel: @Sendable (Int) -> Void = { versailles_win_settings_level(Int32($0)) }
+        var showLevel: @Sendable (Int) -> Void = { WindowsSettings.showLevel($0) }
         /// Opens a known `https://` page (such as where to create an API key) in the default browser.
         var openURL: @Sendable (URL) -> Void = { _ in }
         /// The ChatGPT sign-in page, in the person's browser. False when it did not open.
@@ -125,7 +126,7 @@ public actor WindowsSettings {
     var permissions = PermissionsPageState(), general = GeneralPageState(), welcomeState = WelcomePageState()
     var chatGPT = ChatGPTPageState()
     var chatGPTModel: ChatGPTSignInModel?
-    var privacy = PrivacyPageState(), report = ReportPageState()
+    var privacy = PrivacyPageState(), report = ReportPageState(), own = OwnPageState()
 
     /// True while step 6's spoken Calculator test owns the global shortcut. Safe to read on the keyboard thread.
     public nonisolated var takesTheShortcut: Bool { spokenTestLock.withLock { spokenTestActive } }
@@ -182,108 +183,7 @@ public actor WindowsSettings {
         }
     }
 
-    public init(assembly: WindowsSessionAssembly, host: WindowsUIHost) {
-        let permissions = WindowsPermissionsProvider()
-        let transport = URLSessionTransport()
-        let version = Self.installedVersion() ?? "dev"
-        let endpoint = Self.configuredReportEndpoint()
-        let sender: (any FailureReportSending)? = endpoint.flatMap { try? HTTPFailureReportSender(endpoint: $0) }
-        let languages = Locale.preferredLanguages
-        self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: Outside(
-            open: { host.openSettings($0, section: $1) },
-            update: { host.updateSettings($0) },
-            close: { host.closeSettings() },
-            setFailureLog: { on in
-                try? await assembly.failureLog.setEnabled(on)
-                if !on { WindowsTrace.removeAllFiles() }
-            },
-            prepareSpokenTest: { await assembly.prepareSpokenTest() },
-            beginSpokenTestListening: { onWords, onCancelled in
-                await assembly.beginSpokenTestListening(onWords: onWords, onCancelled: onCancelled)
-            },
-            finishSpokenTestListening: { await assembly.finishSpokenTestListening() },
-            cancelSpokenTestListening: { await assembly.cancelSpokenTestListening() },
-            beginMicrophoneTest: { onLevel, onEnded in
-                await assembly.beginMicrophoneTest(onLevel: onLevel, onEnded: onEnded)
-            },
-            stopMicrophoneTest: { await assembly.stopMicrophoneTest() },
-            setTheme: { host.setTheme($0) },
-            microphone: { await permissions.status(.microphone) },
-            openMicrophoneSettings: { await permissions.openSystemSettings(for: .microphone) },
-            openSoundSettings: { permissions.openSoundSettings() },
-            openPage: { page in
-                do { try await assembly.applications.open(url: page) } catch { WindowsTrace.log("settings: the page did not open: \(error)") }
-            },
-            voiceTrouble: { assembly.lastVoiceTrouble.trouble },
-            openCalculator: { await assembly.openCalculator() },
-            computer: { await WindowsHardwareProfileProvider().current() },
-            version: Self.installedVersion(),
-            sessionPartsChanged: { assembly.sessionPartsChanged() },
-            acceptsClaudeRisk: { Self.askAboutClaudeRisk() },
-            showClaudeNotice: { Self.showClaudeNotice() },
-            setSilent: { await assembly.setSilentMode($0) },
-            voiceResidencyChanged: { assembly.voiceResidencyChanged() },
-            wakeChanged: { assembly.applyWake($0) },
-            refreshWake: { Task { @MainActor in assembly.refreshWake() } },
-            wakeTest: { await MainActor.run { assembly.wakeTestSnapshot() } },
-            setWakeTesting: { testing in await MainActor.run { assembly.setWakeTesting(testing) } },
-            retryWake: { await MainActor.run { assembly.retryWake() } },
-            acceptWakeTestForm: { form in await MainActor.run { assembly.acceptWakeTestForm(form) } },
-            setShortcut: {
-                guard host.setShortcut($0, name: $1) else { return false }
-                assembly.shortcutIs($1)
-                return true
-            },
-            openURL: { Self.openInBrowser($0) },
-            openSignIn: { SignInSystem.openBrowser($0) },
-            failureLog: assembly.failureLog,
-            removeTraceLogs: { WindowsTrace.removeAllFiles() },
-            reportEnvironment: {
-                let v = ProcessInfo.processInfo.operatingSystemVersion
-                return FailureReportEnvironment(
-                    appVersion: version,
-                    systemName: "Windows",
-                    systemVersion: "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)",
-                    localeIdentifier: languages.first ?? Locale.current.identifier,
-                    macModel: nil
-                )
-            },
-            reportVoice: { await assembly.voiceForFailureReport() },
-            reportSender: sender,
-            setupFinished: { assembly.historySites.setupFinished() },
-            test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
-            testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) }),
-                  transport: transport)
-    }
-
-    private static func openInBrowser(_ url: URL) {
-        guard url.scheme?.lowercased() == "https" else { return }
-        let target = wideString(url.absoluteString)
-        target.withUnsafeBufferPointer { buffer in
-            _ = ShellExecuteW(nil, nil, buffer.baseAddress, nil, nil, Int32(SW_SHOWNORMAL))
-        }
-    }
-
     deinit { turns.finish() }
-
-    /// The person's yes to using their Claude plan here, asked once, with the notice the Mac app shows. "No" is the default.
-    private static func askAboutClaudeRisk() -> Bool {
-        let consent = ClaudeCodeRiskConsent()
-        if consent.isAccepted { return true }
-        let text = ClaudeCodeRiskNotice.body() + "\n\n" + ClaudeCodeRiskNotice.question()
-        let answer = MessageBoxW(nil, wideString(text), wideString(ClaudeCodeRiskNotice.title()),
-                                 UINT(MB_YESNO) | UINT(MB_ICONWARNING) | UINT(MB_DEFBUTTON2) | UINT(MB_SETFOREGROUND) | UINT(MB_TOPMOST))
-        guard answer == IDYES else { return false }
-        consent.accept()
-        return true
-    }
-
-    /// The notice again, read-only: looking at it accepts and withdraws nothing.
-    private static func showClaudeNotice() {
-        let text = ClaudeCodeRiskNotice.body()
-        _ = MessageBoxW(nil, wideString(text), wideString(ClaudeCodeRiskNotice.title()),
-                        UINT(MB_OK) | UINT(MB_ICONWARNING) | UINT(MB_SETFOREGROUND) | UINT(MB_TOPMOST))
-    }
 
     /// What `scripts/package-windows.ps1` wrote beside the program.
     static func installedVersion(beside program: URL? = Bundle.main.executableURL) -> String? {
@@ -301,38 +201,6 @@ public actor WindowsSettings {
               let url = URL(string: trimmed, encodingInvalidCharacters: false),
               url.scheme?.lowercased() == "https" else { return nil }
         return (try? HTTPFailureReportSender(endpoint: url))?.endpoint
-    }
-
-    static func copyText(_ text: String) -> Bool {
-        let units = Array(text.utf16) + [0]
-        let byteCount = units.count * MemoryLayout<WCHAR>.stride
-        guard OpenClipboard(nil) else { return false }
-        defer { _ = CloseClipboard() }
-        guard EmptyClipboard(),
-              let memory = GlobalAlloc(UINT(GMEM_MOVEABLE), SIZE_T(byteCount)) else { return false }
-        guard let dest = GlobalLock(memory) else {
-            GlobalFree(memory)
-            return false
-        }
-        units.withUnsafeBytes { dest.copyMemory(from: $0.baseAddress!, byteCount: byteCount) }
-        _ = GlobalUnlock(memory)
-        guard SetClipboardData(UINT(CF_UNICODETEXT), memory) != nil else {
-            GlobalFree(memory)
-            return false
-        }
-        return true
-    }
-
-    static func saveJSON(_ data: Data) -> Bool? {
-        guard let raw = versailles_win_save_file("Versailles.json", "JSON", "*.json", "json") else { return nil }
-        defer { versailles_win_free(raw) }
-        let url = URL(fileURLWithPath: String(cString: raw))
-        do {
-            try data.write(to: url, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
     }
 
     /// Records the same technical settings failures as the Mac (`FailureReportingModel.recordSettingsFailure`).
@@ -439,7 +307,7 @@ public actor WindowsSettings {
                 case .quiet: return
                 }
             }
-            return
+            guard await takeOwn(id, value) == .shown else { return }
         }
         showChanges()
     }
@@ -479,7 +347,8 @@ public actor WindowsSettings {
             return [.window(title: FailureReportStrings.reportAction(preferredLanguages: languages), at: next)] + reportPage
         }
         if welcome { return welcomeLines }
-        return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)] + SettingsSection.allCases.flatMap(page)
+        return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)]
+            + SettingsSection.allCases.flatMap { page($0) + ownLines(of: $0) }
     }
 
     /// Called by whoever changed something that the person did not just ask for in the window.
@@ -508,8 +377,6 @@ public actor WindowsSettings {
         closeShortcut()
         await closeProviders()
     }
-
-    func text(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: languages) }
 
     /// What the General page shows of the updates, as last told.
     public nonisolated func showUpdates(status: String, action: String, actionId: String, automatic: Bool, canReplace: Bool) {

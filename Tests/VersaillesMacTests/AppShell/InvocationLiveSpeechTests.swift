@@ -50,7 +50,7 @@ struct InvocationLiveSpeechTests {
     }
 
     /// Time that only the test moves.
-    private final class Clock: @unchecked Sendable {
+    final class Clock: @unchecked Sendable {
         private let lock = NSLock()
         private let origin = ContinuousClock.now
         private var elapsed = Duration.zero

@@ -92,11 +92,22 @@ private func stillColours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -
 
 private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x: Int, y: Int)]) -> [UInt32] {
     var r = RECT()
-    GetWindowRect(window, &r)
+    guard GetWindowRect(window, &r), r.right > r.left, r.bottom > r.top else { return [] }
     let screen = GetDC(nil), dc = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, r.right - r.left, r.bottom - r.top)
     defer { DeleteDC(dc); DeleteObject(bitmap); ReleaseDC(nil, screen) }
-    SelectObject(dc, bitmap)
+    let old = SelectObject(dc, bitmap)
+    defer { SelectObject(dc, old) }
+
+    // Another screen capture can exclude the pill again while we read it. Let stillColours
+    // retry that frame without stopping the window thread or leaving the pill exposed.
+    var previousAffinity = DWORD(WDA_EXCLUDEFROMCAPTURE)
+    let hadAffinity = GetWindowDisplayAffinity(window, &previousAffinity)
+    guard SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
+    defer { _ = SetWindowDisplayAffinity(window, hadAffinity ? previousAffinity : DWORD(WDA_EXCLUDEFROMCAPTURE)) }
+    _ = DwmFlush()
     guard PrintWindow(window, dc, UINT(PW_RENDERFULLCONTENT)) else { return [] }
+    var affinity = DWORD.max
+    guard GetWindowDisplayAffinity(window, &affinity), affinity == DWORD(WDA_NONE) else { return [] }
     return points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
 }
 
@@ -458,10 +469,15 @@ extension WindowsPillTests {
         }
         pill.host.setTheme(.light)
         await pill.overlay.show(state: .thinking, detail: nil)
-        _ = await ShownPill.says { $0.contains("Pensando") }
+        var visible = false
+        let ready = await ShownPill.settles {
+            let window = ownWindow("VersaillesPill")
+            visible = IsWindowVisible(window)
+            return visible && windowText(window).contains("Pensando")
+        }
+        try #require(visible, "the pill never became visible")
+        try #require(ready, "the visible pill never said Pensando")
         let window = try #require(ownWindow("VersaillesPill"))
-        SetWindowDisplayAffinity(window, DWORD(WDA_NONE))
-        defer { SetWindowDisplayAffinity(window, DWORD(WDA_EXCLUDEFROMCAPTURE)) }
         // Sample along the straight top border of the pill card (`y = 18 pt`, skipping the rounded corners).
         let border = await stillColours(window) { width, dpi in
             (width / 2 - 40 * dpi / 96...width / 2 + 40 * dpi / 96).map { ($0, 18 * dpi / 96 + 1) }
@@ -695,8 +711,6 @@ extension WindowsPillTests {
         _ = await ShownPill.says { $0.contains("Pensando") }
         let window = try #require(ownWindow("VersaillesPill"))
         #expect(IsWindowVisible(window))
-        SetWindowDisplayAffinity(window, DWORD(WDA_NONE))
-        defer { SetWindowDisplayAffinity(window, DWORD(WDA_EXCLUDEFROMCAPTURE)) }
         // Sample inside the pill's solid area (to the right of text): matches COLOR_WINDOW.
         let expected = GetSysColor(COLOR_WINDOW)
         let solid = await stillColours(window) { [($0 / 2 + 45 * $1 / 96, 28 * $1 / 96)] }

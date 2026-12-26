@@ -225,7 +225,8 @@ extension CommandGrammar {
     /// The system's file manager, by the identifier that does not change with the language.
     static let fileManagerBundleID = "com.apple.finder"
 
-    /// The folders the file manager opens by a shortcut of its own (its Go menu). Pictures has none.
+    /// The folders the file manager opens by a shortcut of its own (its Go menu). Pictures, Music and Movies have none, and
+    /// open by their address (`FastPathConfig.macSystemFolders`).
     private static let folderShortcuts: [(names: Set<String>, key: String, modifiers: Set<Modifier>)] = [
         (["downloads", "download"], "l", [.command, .option]),
         (["documentos", "documents"], "o", [.command, .shift]),
@@ -255,11 +256,12 @@ extension CommandGrammar {
             return name == nil ? nil : .noMatch(.openEndedTask)
         }
         guard let name else { return nil }
-        let spoken = name.joined(separator: " ")
-        // Where the file manager has no such shortcuts (Linux), the folder itself is what opens.
-        if !config.systemFolders.isEmpty {
-            return config.systemFolders[spoken].map { .local([.openApplication(name: $0)]) } ?? .noMatch(.openEndedTask)
+        let spoken = Self.withoutPossessive(Array(name)).joined(separator: " ")
+        // The file manager of Linux has no such shortcuts: the folder itself is what opens, by its name.
+        if system == .linux {
+            return isAskedBack ? .noMatch(.openEndedTask) : config.systemFolders[spoken].map { .local([.openApplication(name: $0)]) } ?? .noMatch(.openEndedTask)
         }
+        if !isAskedBack, let address = config.systemFolders[spoken].flatMap(URL.init(string:)) { return .local([.openURL(address)]) }
         guard let folder = Self.folderShortcuts.first(where: { $0.names.contains(spoken) }),
               let combo = try? KeyCombo(key: folder.key, modifiers: folder.modifiers) else {
             return .noMatch(.openEndedTask)
@@ -271,19 +273,50 @@ extension CommandGrammar {
     /// music") is the person's own folder too. Said bare, the names of applications stay applications: "a música"
     /// is the Media Player and "as fotos" are Photos, and only "a pasta Música"/"a pasta Fotos" are folders.
     private func windowsFolder(_ words: [String], isBare: Bool) -> String? {
-        var candidate = words
-        if let first = candidate.first, candidate.count > 1,
-           ["meu", "minha", "meus", "minhas", "my"].contains(first) {
-            candidate.removeFirst()
-        }
-        let spoken = candidate.joined(separator: " ")
+        let spoken = Self.withoutPossessive(words).joined(separator: " ")
         if isBare, Self.windowsBareFolderExclusions.contains(spoken) { return nil }
         return config.systemFolders[spoken] ?? FastPathConfig.windowsSystemFolders[spoken]
+    }
+
+    private static func withoutPossessive(_ words: [String]) -> [String] {
+        words.count > 1 && ["meu", "minha", "meus", "minhas", "my"].contains(words[0]) ? Array(words.dropFirst()) : words
     }
 
     private static let windowsBareFolderExclusions: Set<String> = [
         "musica", "musicas", "music", "fotos", "imagens", "pictures", "images",
     ]
+
+    // MARK: - settings
+
+    /// The page of the settings of this system that `words` are the whole name of.
+    func settingsPage(_ words: [String]) -> String? {
+        system == .windows ? FastPathConfig.windowsSettingsPage(named: words.joined(separator: " "))
+            : FastPathConfig.settingsSubject(of: words).flatMap { FastPathConfig.macSettingsPages[$0.joined(separator: " ")] }
+    }
+
+    /// What "as configurações de X" opens on the Mac: a page of the System Settings, or the settings window of an application,
+    /// which there has the same key in all of them. Windows has no such key, and that request goes on to the model. So does one
+    /// for a thing of that very name in the window in front ("Privacy settings" at the foot of a site): it may be the one meant.
+    func macSettings(_ words: [String], on snapshot: AccessibilitySnapshot?) -> CommandMatch? {
+        guard let subject = FastPathConfig.settingsSubject(of: words) else { return nil }
+        let opened: [Action]
+        if let page = settingsPage(words) {
+            guard let address = URL(string: "x-apple.systempreferences:" + page) else { return nil }
+            opened = [.openURL(address)]
+        } else if let application = appResolver?.application(wholeNamed: subject.joined(separator: " ")),
+                  let key = try? KeyCombo(key: "comma", modifiers: [.command]) {
+            opened = [.openApplication(name: application.displayName), .press(key)]
+        } else {
+            return nil
+        }
+        guard !isAskedBack else { return .noMatch(.openEndedTask) }
+        let isInFront = snapshot?.elements.contains { element in
+            [element.title, element.label, element.value].contains { name in
+                name.flatMap { FastPathConfig.settingsSubject(of: TextNormalizer.words(TextNormalizer.normalize($0))) } == subject
+            }
+        }
+        return isInFront == true ? .decision(.unresolvedTarget) : .local(opened)
+    }
 
     // MARK: - back to an app
 

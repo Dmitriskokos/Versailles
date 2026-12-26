@@ -142,12 +142,14 @@ public struct FastPathEngine: Sendable {
         // "Próxima aba, se puder", "pausa, por gentileza".
         let said = restored(transcript), asked = withoutCourtesy(said, isWhole: true)
         let decision = evaluateRestored(asked, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
+        if !decision.stop, decision.reason != .deniedOrder,
+           let order = calledOrder(transcript, after: decision, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine) { return order }
         guard asked.text != said.text, decision.holdsTheirWords else { return decision }
         // What is written, and what is left for the model, is as it was said: "abre o Notas e pede pra Ana me ligar quando puder".
         return evaluateRestored(withoutCourtesy(said, isWhole: true, keepsTheEnd: true), sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
     }
 
-    private func evaluateRestored(
+    func evaluateRestored(
         _ transcript: Transcript, sessionOpen: Bool, snapshot: AccessibilitySnapshot?, lastActionLine: String?
     ) -> FastPathDecision {
         let lastActionLine = FollowUpRequest.isOffered(body(of: transcript).words, by: transcript) ? nil : lastActionLine
@@ -423,7 +425,7 @@ public struct FastPathEngine: Sendable {
     }
 
     /// What is left of the request without each of the lead words it opens with, the fewest taken away first.
-    private func withoutLeadWords(_ transcript: Transcript) -> [Transcript] {
+    func withoutLeadWords(_ transcript: Transcript) -> [Transcript] {
         let normalized = TextNormalizer.normalize(transcript.text)
         let stripped = Addressing.stripWake(normalized: normalized, original: transcript.text, config: config)
         let cuts = LeadWords.cuts(stripped.words, alsoDropping: LeadWords.enough)
@@ -439,7 +441,7 @@ public struct FastPathEngine: Sendable {
         }
     }
 
-    private static func isWholeOrder(_ decision: FastPathDecision) -> Bool {
+    static func isWholeOrder(_ decision: FastPathDecision) -> Bool {
         decision.route == .local && decision.clarification == nil && decision.remainder == nil
             && (!decision.actions.isEmpty || decision.intent != nil)
     }
@@ -600,6 +602,8 @@ public struct FastPathEngine: Sendable {
         }
 
         // 3) Grammar (§3). Composite -> planner (multiple dependent steps).
+        var grammar = self.grammar
+        grammar.isAskedBack = Self.isAskedBackOrQuoted(stripped.originalRemainder ?? original)
         let bodyNormalized = Self.stripRequestLeadIns(joinedAfter)
         if TabCommands.reopens(words: TextNormalizer.words(bodyNormalized)), let action = TabCommands.reopening {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [action],
@@ -884,7 +888,7 @@ public struct FastPathEngine: Sendable {
     /// Strips polite/request lead-ins so the grammar sees the command verb:
     /// "por favor abre o terminal", "pode abrir o Safari",
     /// "voce consegue abrir o terminal", "please scroll down", "can you open...".
-    private static let politeModals: Set<String> = ["pode", "poderia", "podia", "consegue"]
+    static let politeModals: Set<String> = ["pode", "poderia", "podia", "consegue"]
 
     static func stripRequestLeadIns(_ joined: String) -> String {
         var words = TextNormalizer.words(joined)

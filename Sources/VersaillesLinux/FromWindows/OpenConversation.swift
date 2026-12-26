@@ -11,6 +11,8 @@ actor OpenConversation {
         var listen: @Sendable () async -> Bool
         /// Closes both, unless a request started meanwhile.
         var close: @Sendable () async -> Void
+        /// It rests: a microphone still open after its request closes.
+        var rest: @Sendable () async -> Void
     }
 
     private let voice: CalledVoiceIO
@@ -76,10 +78,11 @@ actor OpenConversation {
 
     private func goOn(after wait: Duration) async {
         guard voice.isConversing, let window = window() else {
-            if voice.isOpen { await voice.stopListening() }
-            return
+            return await session.rest()
         }
         guard (try? await Task.sleep(for: wait)) != nil, !Task.isCancelled else { return }
+        // It may have ended in that moment: closed by hand, or by the lock of the screen.
+        guard voice.isConversing else { return }
         goesOn = true
         voice.goOn()
         guard await session.listen() else { return }

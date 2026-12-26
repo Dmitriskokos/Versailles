@@ -56,15 +56,6 @@ public struct UnavailableSpeechToTextProvider: SpeechToTextProvider {
 }
 
 
-/// One stderr line per diagnostic (planner calls, blocked steps, interrupts).
-/// Ids, times and tags only — never the person's words nor the screen.
-enum WindowsTrace {
-    static func log(_ line: String) {
-        // A GUI launch has no stderr: `write(_:)` traps there, the throwing form only fails.
-        try? FileHandle.standardError.write(contentsOf: Data("[versailles] \(line)\n".utf8))
-    }
-}
-
 /// The names a step may open: the installed programs, and the person's folders, which the grammar gives names of ours.
 struct CatalogAndFolders: FastPathApplicationResolving {
     let catalog: any FastPathApplicationResolving
@@ -265,6 +256,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
 public final class WindowsSessionAssembly: @unchecked Sendable {
     /// In the place of the screen of this computer and of the hands on it. What asks is always the real gate.
     struct TestHooks: Sendable {
+        var reading: (any TextToSpeechProvider)?
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
     }
@@ -296,12 +288,10 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let catalog: InstalledAppsCatalog
     public let screenObserver: ScreenObserver
 
-    /// `UserDefaults` key mirroring the settings window's silent-mode toggle.
-    public static let silentModeDefaultsKey = "Versailles.silentMode"
-
     private let includeConsoleHostsAsOwn: Bool
     let secrets: any SecretStore
     let configurationStore: ConfigurationStore
+    let failureLog: FailureLogStore
     let transport: any HTTPTransport
     /// What the voice, and what tells whether the person is there, keep between sessions: a new thing to keep goes in them.
     let voiceSession = LinuxVoiceSession()
@@ -345,6 +335,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     ///     `uiHost`.
     ///   - secrets: defaults to Credential Manager chained over env vars.
     ///   - transport: what asks the providers.
+    ///   - microphone: one that hears what a test says.
     public init(
         uiHost: WindowsUIHost? = nil,
         includeConsoleHostsAsOwn: Bool = true,
@@ -352,13 +343,21 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         pointerGuide: WindowsPointerGuide? = nil,
         secrets: (any SecretStore)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
-        configurationStore: ConfigurationStore = ConfigurationStore()
+        configurationStore: ConfigurationStore = ConfigurationStore(),
+        failureLog: FailureLogStore? = nil,
+        microphone: WindowsAudioInput = WindowsAudioInput(),
+        defaults: UserDefaults = .standard
     ) {
         self.uiHost = uiHost
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
         self.configurationStore = configurationStore
+        self.failureLog = failureLog ?? FailureLogStore(
+            directoryURL: FailureLogStore.defaultDirectory(),
+            appVersion: WindowsSettings.installedVersion() ?? "dev",
+            isEnabled: defaults.bool(forKey: FailureLogStore.defaultsKey)
+        )
         self.transport = transport
-        self.silentMode = UserDefaults.standard.bool(forKey: Self.silentModeDefaultsKey)
+        self.silentMode = SilentReplies.isOn(in: defaults)
         // The person may call before the first session is ready, which tells it for sure.
         canListen = voiceModels.inUse != nil || !Self.isLocalOnly(beside: configurationStore)
             && (try? configurationStore.load()).flatMap(WindowsProviderForm.speech)?.enabled == true
@@ -368,13 +367,15 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         input = WindowsInputDriver(beforeVolumeKey: { [listeningVolume] in await listeningVolume.giveBackNow() })
         applications = WindowsApplicationController()
         textInserter = WindowsTextInserter(reader: accessibility)
-        microphone = WindowsAudioInput()
+        self.microphone = microphone
         let tail = MicrophoneTail(
-            now: { UInt64(Date().timeIntervalSince1970 * 1_000_000_000) },
+            now: { WindowsAudioInput.hostTimeNanos() },
+            latency: { [microphone] in microphone.latency },
             soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
         )
         self.tail = tail
-        listening = SharedMicrophone(microphone, tail: tail, mayOpen: { versailles_win_has_microphone() != 0 })
+        listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in !voiceSession.isPresent() }), tail: tail,
+                                     mayOpen: { microphone.isThere })
         speakers = WindowsAudioOutput()
         assistantSpeakers = AssistantSpeakers(speakers, tail: tail)
         if let overlay {
@@ -459,6 +460,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         await names?.apply()
     }
 
+    /// Never the words: what is written of an event is in `WindowsTrace`.
+    public func note(_ event: AgentEvent) { if let line = WindowsTrace.line(of: event) { WindowsTrace.log(line) } }
+
     func currentSession() -> SessionCoordinator? {
         sessionLock.withLock { session }
     }
@@ -466,8 +470,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     private func makeSession() async -> SessionCoordinator {
         // The first request may be for an app of the Store.
         await stateLock.withLock { readingApplications }?.value
-        let registry = await buildRegistry()
-        let router = await makeRouter(registry: registry)
+        let (registry, keyProblem) = await buildRegistry()
+        let router = await makeRouter(models: models(in: registry, keyProblem: keyProblem))
         let hooks = test
         let (voice, stopListener) = await makeVoice(over: registry)
         let gate = SafetyStepGate(
@@ -496,7 +500,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         return SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver)
     }
 
-    private func makeRouter(registry: ProviderRegistry) async -> any TurnRouter {
+    private func makeRouter(models: Models) async -> any TurnRouter {
         var fastPathConfig = FastPathConfig.default
         fastPathConfig.systemFolders = WindowsApplicationController.systemFolders
         // "abre o X": a short name that is no installed app opens the site the browsers' history knows by it.
@@ -505,8 +509,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         let fastPath = FastPathEngine(config: fastPathConfig, appResolver: resolver)
         stateLock.withLock { self.fastPath = fastPath }
 
-        let decision = await registry.decisionProvider(requiring: [.decisionChoice, .decisionNoul])
-        let generators = await registry.generatorProviders(requiring: [.textGeneration, .streamingOutput])
+        let decision = models.decision, generators = models.generators
         let generator = GeneratorFallback.make(generators)
         // Internal switch, off by default: with no text model the Jev steps
         // the request over options built from the screen.
@@ -534,7 +537,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         engine.onPlannerCall = { report in WindowsTrace.log(report.logLine) }
         engine.onDecisionCall = { report in WindowsTrace.log(report.logLine) }
         engine.onSpeculation = { event in WindowsTrace.log(event.logLine) }
-        if isLocalMode { engine.missingDecision = .localMode }
+        engine.missingDecision = models.missingDecision
         connectScreen(to: &engine, over: resolver)
         engine.onScreenIntent = { report in WindowsTrace.log(report.logLine) }
         engine.onOrdinalGiveUp = { report in WindowsTrace.log(report.logLine) }

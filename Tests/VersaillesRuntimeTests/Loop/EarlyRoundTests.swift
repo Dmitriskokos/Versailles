@@ -42,6 +42,137 @@ struct EarlyRoundTests {
         #expect(session.early.count == 1)
     }
 
+    @Test("the last part of what was asked: it is looked at first, and nothing is asked ahead of it")
+    func lastPart() async {
+        let session = makeSession(["click @b\n", "done\n"])
+        let page: @Sendable ([ScreenElement], UInt64) -> ScreenObservation = { elements, generation in
+            var page = reading(elements, generation)
+            page.update.snapshot.app = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 88)
+            page.update.snapshot.pageFingerprint = URL(string: "https://example.com/").map(PageAddress.fingerprint)
+            return page
+        }
+        await session.observer.onWait { _ in
+            // The address opened; now the press on what it brought.
+            await session.observer.onWait { early in
+                early(.screen(page(third, 3)))
+                for _ in 0..<2_000 where session.writer.requests.count < 2 { await Task.yield() }
+                return page(third, 3)
+            }
+            return page(second, 2)
+        }
+        await session.run("abre o example.com e clica em Confirmar")
+        #expect(await session.executor.executedSteps.count == 2)
+        #expect(session.writer.requests.count == 1)
+    }
+
+    @Test("an application came to the front: the next step is thought of while its window settles")
+    func opened() async throws {
+        let session = makeSession(["open \"Notas\"\n", "click @b\ndone\n"], opens: notes)
+        await session.observer.onWait { early in
+            await show(second, early, of: notes, until: session.writer)
+            #expect(await waitUntil { session.writer.requests.count == 2 }, "asked during the wait")
+            #expect(await session.executor.executedSteps.count == 1, "its answer is only held")
+            return reading(second, 3, of: notes)
+        }
+        await session.run()
+        #expect(session.writer.requests.count == 2)
+        let steps = await session.executor.executedSteps
+        #expect(steps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "click"])
+        #expect(steps.last?.provenance?.snapshotGeneration == 3, "planned on the screen that was confirmed")
+        #expect(session.early.count == 1 && session.early.first?.hasPrefix("early round=1 used=yes") == true, "\(session.early)")
+    }
+
+    @Test("the wait after an opening ends by the application that opened, with the next step thought of or not", arguments: [true, false])
+    func waitsForWhatOpened(wasRunning: Bool) async {
+        let session = makeSession(["open \"Notas\"\n", "click @b\ndone\n"], opens: notes, wasRunning: wasRunning)
+        await session.observer.onWait { _ in reading(second, 3, of: notes) }
+        await session.run()
+        #expect(await session.observer.brought.first == BroughtApplication(app: notes, wasRunning: wasRunning, needsOnlyFocus: false))
+    }
+
+    @Test("the window is ready before the thought is: the round waits for the answer already asked for, and asks nothing again")
+    func readyBeforeTheThought() async throws {
+        let session = makeSession(["open \"Notas\"\n", nil], opens: notes)
+        await session.observer.onWait { early in
+            await show(second, early, of: notes, until: session.writer)
+            return reading(second, 3, of: notes)
+        }
+        async let turn: Void = session.run()
+        #expect(await waitUntil { await session.observer.waitsOver == 1 && session.writer.requests.count == 2 })
+        #expect(await session.executor.executedSteps.count == 1)
+        session.writer.answerOpenCalls("click @b\ndone\n")
+        await turn
+        #expect(session.writer.requests.count == 2 && session.writer.cancelled == 0)
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "click"])
+        #expect(session.early.first?.hasPrefix("early round=1 used=yes") == true, "\(session.early)")
+    }
+
+    @Test("the application is opened by the words alone, and the model is needed for the rest")
+    func openedLocally() async {
+        let session = makeSession(["click @b\ndone\n"], opens: notes, isWholeRouter: true)
+        await session.observer.onWait { early in
+            await show(second, early, of: notes, until: session.writer, has: 1)
+            #expect(await waitUntil { session.writer.requests.count == 1 }, "asked during the wait")
+            return reading(second, 3, of: notes)
+        }
+        await session.run("abre as Notas e clica em Confirmar")
+        #expect(session.writer.requests.count == 1)
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "click"])
+        #expect(session.early.first?.hasPrefix("early round=1 used=yes") == true, "\(session.early)")
+    }
+
+    @Test("as the app comes, nothing is asked while an application opens: one call, on the screen that was confirmed", arguments: [true, false])
+    func openedAsItComes(_ byTheWords: Bool) async {
+        let session = makeSession(byTheWords ? ["click @b\ndone\n"] : ["open \"Notas\"\n", "click @b\ndone\n"], opens: notes,
+                                  isWholeRouter: byTheWords, whileOpening: false)
+        await session.observer.onWait { early in
+            // The whole answer is in before the screen is handed out: with the switch on, it is asked on it.
+            if !byTheWords { #expect(await waitUntil { session.log.lines.contains { $0.hasPrefix("call ") && $0.contains("round=0 ") } }) }
+            for _ in 0..<200 {
+                early(.screen(reading(second, 2, of: notes)))
+                await Task.yield()
+            }
+            return reading(second, 3, of: notes)
+        }
+        await session.run(byTheWords ? "abre as Notas e clica em Confirmar" : "abre os detalhes e organiza o que aparecer")
+        #expect(session.early.isEmpty, "\(session.early)")
+        #expect(session.writer.requests.count == (byTheWords ? 1 : 2))
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "click"])
+    }
+
+    @Test("the text is written with no round: nothing is asked ahead of it", arguments: ["abre as Notas e escreve um poema", "open Notes and write a poem"])
+    func writtenDirectly(_ request: String) async {
+        let session = makeSession(["Rosas são vermelhas"], opens: notes, isWholeRouter: true)
+        await session.observer.onWait { early in
+            for _ in 0..<200 {
+                early(.screen(reading(second, 2, of: notes)))
+                await Task.yield()
+            }
+            return reading(second, 3, of: notes)
+        }
+        await session.run(request)
+        #expect(session.early.isEmpty, "\(session.early)")
+        // It went on to the new note by itself.
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "press"])
+    }
+
+    @Test("an application still on its way: the one from before is in front, or its window has nothing of its own yet, or nobody knows which one opened",
+          arguments: ["before", "empty", "loading", "unknown"])
+    func stillOpening(_ what: String) async {
+        let session = makeSession(["open \"Notas\"\n", "click @b\ndone\n"], opens: what == "unknown" ? nil : notes)
+        await session.observer.onWait { early in
+            // The whole answer is in before the screen is handed out.
+            #expect(await waitUntil { session.log.lines.contains { $0.hasPrefix("call ") && $0.contains("round=0 ") } })
+            early(.screen(what == "before" ? reading(first, 2) : reading(what == "empty" ? bareWindow : what == "loading" ? bareWindow + [spinner] + second : second,
+                                                                        2, of: notes)))
+            return reading(second, 3, of: notes)
+        }
+        await session.run()
+        #expect(session.early.isEmpty, "\(session.early)")
+        #expect(session.writer.requests.count == 2)
+        #expect(await session.executor.executedSteps.count == 2)
+    }
+
     @Test("another screen in the end: the early answer is dropped and the round asked again on it")
     func screenDiffers() async throws {
         let session = makeSession(["click @a\n", "click @a\ndone\n", "click @c\ndone\n"])
@@ -59,6 +190,53 @@ struct EarlyRoundTests {
         }, "the step of the new screen ran")
         #expect(await session.executor.executedSteps.count == 2, "no step of the early answer ran")
         #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"])
+    }
+
+    @Test("one more element appears between the early reading and the one that counts: the early call is dropped and the round is asked again")
+    func oneMoreElement() async throws {
+        let session = makeSession(["click @a\n", "click @b\ndone\n"])
+        let oneMore = button("extra", "Nova linha")
+        await session.observer.onWait { early in
+            await show(second, early, until: session.writer)
+            #expect(await waitUntil(timeout: .seconds(15)) { session.writer.requests.count == 2 })
+            return reading(second + [oneMore], 3)
+        }
+        await session.run()
+        #expect(session.early == ["early round=1 used=no reason=request savedMs=0 wastedCalls=1"], "\(session.early)")
+        #expect(await waitUntil(timeout: .seconds(15)) {
+            let steps = await session.executor.executedSteps
+            return steps.count == 2 && steps.last?.action == .click(target: .element(ElementID(rawValue: "b")), button: .left, count: 1)
+        }, "the step planned on the extra element ran")
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["click", "click"])
+        #expect(session.writer.requests.count == 3, "the early call was dropped and the round asked again on the last screen")
+    }
+
+    @Test("two early answers of a request dropped: its next rounds are asked for only on the screen that was confirmed")
+    func twoDropped() async {
+        let session = makeSession(["click @a\n", "click @a\ndone\n", "click @c\n", "click @a\ndone\n", "click @b\n", "done\n"])
+        let differs: ScriptedWait.Wait = { early in
+            let before = session.writer.requests.count
+            await show(second, early, until: session.writer, has: before + 1)
+            return reading(third, 3)
+        }
+        await session.observer.onWait { early in
+            await session.observer.onWait { early in
+                await session.observer.onWait { early in
+                    #expect(await waitUntil { session.log.lines.count { $0.hasPrefix("call ") && $0.contains("round=2 ") } == 2 }, "the early one and the real one")
+                    for _ in 0..<2_000 where session.writer.requests.count < 6 {
+                        early(.screen(reading(second, 4)))
+                        await Task.yield()
+                    }
+                    return reading(second, 5)
+                }
+                return try await differs(early)
+            }
+            return try await differs(early)
+        }
+        await session.run()
+        #expect(session.early == (1...2).map { "early round=\($0) used=no reason=request savedMs=0 wastedCalls=1" })
+        #expect(session.writer.requests.count == 6)
+        #expect(await waitUntil { await session.executor.executedSteps.count == 3 })
     }
 
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
@@ -270,22 +448,33 @@ struct EarlyRoundTests {
     }
 
     /// `time`: what the limits of the loop run on; the real clock when there is none.
-    private func makeSession(_ answers: [String?], sound: SwitchedSound? = nil, time: ManualTimeSource? = nil) -> Session {
-        let writer = ScriptedWriter(answers), executor = FakeStepExecutor(), overlay = LoopFakeOverlay()
+    private func makeSession(_ answers: [String?], sound: SwitchedSound? = nil, time: ManualTimeSource? = nil, opens app: AppRef? = nil,
+                             wasRunning: Bool? = nil, isWholeRouter: Bool = false, whileOpening: Bool = true) -> Session {
+        let writer = ScriptedWriter(answers), overlay = LoopFakeOverlay()
+        let executor = FakeStepExecutor(customHandler: app.map { app in { @Sendable step in
+            var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+            if case .openApplication = step.action { (result.openedApplication, result.openedApplicationWasRunning) = (app, wasRunning) }
+            return result
+        } })
         let observer = ScriptedWait(), log = RetestLogLines()
-        var engine = TurnRouterEngine(generator: writer)
+        let catalog = InstalledAppsCatalog(initialApps: app.map {
+            [InstalledApp(displayName: $0.name, bundleID: $0.bundleID ?? "", path: "/System/Applications/Notes.app", alternateNames: ["Notes"])]
+        } ?? [])
+        var engine = isWholeRouter ? TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: writer)
+            : TurnRouterEngine(generator: writer)
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60),
                                                    firstTextBeforeNewTry: .seconds(60))
         engine.onPlannerCall = { log.append("call " + $0.logLine) }
+        var configuration = SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false)
+        if whileOpening { configuration.asksWhileOpening = true }
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: engine, gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(),
+                router: isWholeRouter ? InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }) : engine,
+                gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(),
                 overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
                 diagnostics: log.append, mediaPlayback: sound),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20),
-                                                           reopenListeningOnAsk: false),
-            timeSource: time?.source ?? .continuous)
+            configuration: configuration, timeSource: time?.source ?? .continuous)
         return Session(coordinator: coordinator, observer: observer, writer: writer, executor: executor, overlay: overlay,
                        log: log)
     }
@@ -298,9 +487,26 @@ private actor SwitchedSound: MediaPlaybackProbing {
     func isAnySoundPlaying() async -> Bool? { isPlaying }
 }
 
-private func reading(_ elements: [ScreenElement], _ generation: UInt64) -> ScreenObservation {
+/// What a window has before the application puts anything in it.
+private let bareWindow: [ScreenElement] = {
+    let bar = Rect(x: 0, y: 0, width: 400, height: 28)
+    let buttons = ["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton"].map { subrole in
+        var button = kit.element(subrole, .button, "AXButton", label: subrole, at: bar, actions: ["AXPress"])
+        button.subrole = subrole
+        return button
+    }
+    return [kit.element("w", .window, "AXWindow", label: "Notas", at: Rect(x: 0, y: 0, width: 400, height: 300), actions: [])] + buttons
+        + [kit.element("t", .staticText, "AXStaticText", label: "Notas", at: bar, actions: []),
+           kit.element("m", .menuItem, "AXMenuItem", label: "Sistema", at: bar, actions: ["AXPress"])]
+}()
+private let spinner = kit.element("s", .other, "AXProgressIndicator", label: "", at: Rect(x: 180, y: 140, width: 32, height: 32), actions: [])
+
+private let notes = AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 73)
+
+private func reading(_ elements: [ScreenElement], _ generation: UInt64, of app: AppRef? = nil) -> ScreenObservation {
     let now = ContinuousClock.now
     var update = kit.screen(elements, generation: generation)
+    if let app { (update.snapshot.app, update.snapshot.windowTitle) = (app, app.name) }
     let metadata = ObservationMetadata(focusedApp: update.snapshot.app)
     update.metadata = metadata
     return ScreenObservation(
@@ -313,14 +519,15 @@ private func reading(_ elements: [ScreenElement], _ generation: UInt64) -> Scree
 
 /// Hands the screen of the wait over, and again while nothing was asked with it. The loop asks ahead only once it has read that the answer
 /// being run is over: on a loaded machine that may come after the first screen does, and then it rightly asks for nothing.
-private func show(_ elements: [ScreenElement], _ early: @Sendable (EarlyReading) -> Void, until writer: ScriptedWriter) async {
+private func show(_ elements: [ScreenElement], _ early: @Sendable (EarlyReading) -> Void, of app: AppRef? = nil, until writer: ScriptedWriter,
+                  has count: Int = 2) async {
     let end = ContinuousClock.now.advanced(by: SignalWait.limit)
     repeat {
-        early(.screen(reading(elements, 2)))
+        early(.screen(reading(elements, 2, of: app)))
         // Long enough that the screen before this one has been seen: a second call for the same round would be the test's own.
         let again = ContinuousClock.now.advanced(by: .seconds(5))
-        while writer.requests.count < 2, ContinuousClock.now < again, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
-    } while writer.requests.count < 2 && ContinuousClock.now < end && !Task.isCancelled
+        while writer.requests.count < count, ContinuousClock.now < again, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+    } while writer.requests.count < count && ContinuousClock.now < end && !Task.isCancelled
 }
 
 /// An observer whose first wait after an action is the test's own; the later ones end at once on the same screen.
@@ -331,17 +538,22 @@ private actor ScriptedWait: EarlyReadingObserver {
 
     func onWait(_ wait: @escaping Wait) { self.wait = wait }
 
+    private(set) var brought: [BroughtApplication?] = []
+    private(set) var waitsOver = 0
+
     func reobserveDetailed(
-        after action: Action, early: @escaping @Sendable (EarlyReading) -> Void
+        after action: Action, bringing: BroughtApplication?, early: @escaping @Sendable (EarlyReading) -> Void
     ) async throws -> ScreenObservation {
+        brought.append(bringing)
         if let wait {
             self.wait = nil
             last = try await wait(early)
         }
+        waitsOver += 1
         return last
     }
     func reobserveDetailed(after action: Action) async throws -> ScreenObservation {
-        try await reobserveDetailed(after: action) { _ in }
+        try await reobserveDetailed(after: action, bringing: nil) { _ in }
     }
     func reobserve(after action: Action) async throws -> ObservationUpdate { try await reobserveDetailed(after: action).update }
     func currentObservation() async throws -> ObservationUpdate { last.update }
@@ -373,6 +585,15 @@ private final class ScriptedWriter: GeneratorProvider, @unchecked Sendable {
 
     func refuseOpenCalls() {
         for call in lock.withLock({ open }) { call.finish(throwing: VersaillesError.unsupported("refused")) }
+    }
+
+    func answerOpenCalls(_ text: String) {
+        for call in lock.withLock({ let calls = open; open = []; return calls }) {
+            call.onTermination = nil
+            call.yield(.textDelta(text))
+            call.yield(.finished(GenerationUsage(model: "scripted", total: .zero)))
+            call.finish()
+        }
     }
 
     func generate(_ request: GenerationRequest) -> AsyncThrowingStream<GenerationEvent, Error> {

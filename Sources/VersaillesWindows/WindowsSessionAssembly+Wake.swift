@@ -4,25 +4,6 @@ import VersaillesPlatform
 import VersaillesProviders
 import VersaillesRuntime
 
-/// What the Voice page shows of the listening for the name: its test, and what keeps it from running.
-struct WindowsWakeTestSnapshot: Equatable, Sendable {
-    var isTesting = false
-    var canTest = false
-    var test = WakeVoiceTest()
-    var unavailability: WakeUnavailability?
-    var downloadProgress: Double?
-    var downloadProblem: WakeDownloadProblem?
-
-    /// The Mac asks its spelling dictionary whether a word is ordinary. Windows has no
-    /// equivalent shared dictionary, so only the app's own spoken vocabulary counts here.
-    /// A proper name outside it may still be offered as another way to call the app.
-    static func isCommonWord(_ word: String) -> Bool {
-        let normalized = TextNormalizer.normalize(word)
-        return WakeLexicon.standard.leadIns.contains(normalized)
-            || WakeLexicon.standard.greetings.contains(normalized)
-    }
-}
-
 /// The listening for the name, connected to the same session, microphone tail and pill as a request.
 /// Off by default: nothing is made until `applyWake(_:)` turns it on.
 extension WindowsSessionAssembly {
@@ -51,12 +32,12 @@ extension WindowsSessionAssembly {
     /// The request of the person, told to the only one who waits for the next sentence.
     func makeRequestUnderWay() -> RequestUnderWay {
         RequestUnderWay(.init(
-            started: { [weak self] opensMicrophone in
+            started: { [weak self] opensMicrophone, isStillBeingSaid in
                 if opensMicrophone {
                     await self?.stopMicrophoneTest(forRequest: true)
                     await self?.cancelSpokenTestListening(forRequest: true)
                 }
-                await self?.wakeOnMain.requestStarted(opensMicrophone: opensMicrophone)
+                await self?.wakeOnMain.requestStarted(opensMicrophone: opensMicrophone, isStillBeingSaid: isStillBeingSaid)
             },
             ended: { [weak self] in await self?.wakeOnMain.requestEnded(goesOn: $0, wasStopped: $1) },
             isConversing: { [weak self] in self?.isConversing == true },
@@ -240,6 +221,11 @@ extension WindowsSessionAssembly {
                                              locale: WakeSettings.recognizerLocale())
             },
             nameSound: SoundOfTheName.inTheApp(),
+            requestAtAPause: { [weak self] in
+                guard let self, let fastPath = self.stateLock.withLock({ self.fastPath }) else { return nil }
+                return RequestAtAPause(fastPath: fastPath, applicationNames: { [catalog = self.catalog] in catalog.snapshot().map(\.displayName) },
+                                       locale: WakeSettings.recognizerLocale())
+            },
             clock: clock,
             closesMicrophoneFirst: UserDefaults.standard.bool(forKey: WakeController.closesMicrophoneFirstKey),
             tail: tail,
@@ -272,6 +258,7 @@ extension WindowsSessionAssembly {
         wake.testChanged = { [weak self] on in self?.stateLock.withLock { self?.voiceState.testsTheName = on } }
         wake.keyWatchingChanged = { [weak self] on in self?.input.setKeyWatching(on) }
         wake.hearsHere = { [weak self] in self?.hearsHere == true }
+        wake.lastRequestOpened = { [weak self] in await self?.currentSession()?.lastTurnDid.hasOpened ?? false }
         wake.tellHow = { [weak self] in
             if let session = self?.currentSession() { await self?.tellHowToSpeakAgain(session) }
         }
@@ -492,7 +479,7 @@ extension WindowsSessionAssembly {
                 await wakeOnMain.endWindowAfterRequest()
                 return true
             }
-            await requests.begins(opensMicrophone: true)
+            await requests.begins(opensMicrophone: true, isStillBeingSaid: call.isStillBeingSaid)
             let now = Date()
             var transcript = Transcript(
                 id: UUID(), text: request, isFinal: true, locale: Self.speechLocale(),
@@ -501,7 +488,10 @@ extension WindowsSessionAssembly {
                 isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
             transcript.measured = call.measured
             transcript.goesOn = call.goesOn
+            transcript.continuesLastAction = call.continuesLastAction
+            transcript.isStillBeingSaid = call.isStillBeingSaid
             uiHost?.hideInvocation()
+            if call.goesOnWith != nil { await session.goesOn(with: await session.lastTurnDid) }
             await session.runTurn(transcript: transcript)
             // "Para" ends "Which one?" too. With nothing running to stop, the window goes on.
             let stops = StopPhrases.stopsTheAssistant(request)

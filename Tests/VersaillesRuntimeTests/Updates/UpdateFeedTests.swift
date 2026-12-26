@@ -2,10 +2,12 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 struct UpdateFeedTests {
     private static let digest = String(repeating: "ab", count: 32)
     private static let files = "https://github.com/graseeel/Versailles/releases/download"
+    private static let newFiles = "https://github.com/Grasel-Labs/Versailles/releases/download"
 
     private func feed(tag: String = "v0.2.2", name: String = "Versailles-0.2.2.dmg", url: String? = nil, size: Int = 12,
                       digest: String? = "sha256:" + digest, extra: String = "", assets: String = "") -> Data {
@@ -116,12 +118,15 @@ struct UpdateFeedTests {
     }
 
     /// The person was told of a new version and found nothing to install in it.
-    @Test func aReleaseOnlyForTheMacIsNoVersionForWindows() throws {
+    @Test func aReleaseOnlyForTheMacIsNoVersionForTheOthers() throws {
         let noFiles = Data(#"{"tag_name": "v0.2.2"}"#.utf8), empty = Data(#"{"tag_name": "v0.2.2", "assets": []}"#.utf8)
         let olderSetup = feed(name: "Versailles-Setup-0.2.1.exe")
         for data in [feed(), noFiles, empty, olderSetup] {
             #expect(try UpdateFeed.offer(from: data, source: .gitHub, on: .windows) == nil)
+            #expect(try UpdateFeed.offer(from: data, source: .gitHub, on: .linux) == nil)
         }
+        let package = try UpdateFeed.offer(from: feed(name: "versailles_0.2.2_amd64.deb"), source: .gitHub, on: .linux)
+        #expect(package?.version == AppVersionNumber("0.2.2"))
         #expect(try UpdateFeed.offer(from: feed(), source: .gitHub, on: .mac)?.image != nil)
         for data in [noFiles, empty, olderSetup] {
             let offer = try #require(try UpdateFeed.offer(from: data, source: .gitHub, on: .mac), "the Mac still tells it")
@@ -158,7 +163,7 @@ struct UpdateFeedTests {
 
     @Test func looksOnceADay() throws {
         let suite = "Versailles.UpdateFeedTests." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(TestDefaults.open(suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = UpdateSettings(defaults: defaults), now = Date()
         #expect(settings.automatic && settings.isDue(at: now))
@@ -172,4 +177,98 @@ struct UpdateFeedTests {
         settings.updatedTo = nil
         #expect(UpdateSettings(defaults: defaults).updatedTo == nil)
     }
+
+    @Test func theLatestReleaseAtTheNewProjectAddressIsOfferedOnMac() throws {
+        let url = "\(Self.newFiles)/v0.2.2/Versailles-0.2.2.dmg"
+        let offer = try #require(try UpdateFeed.offer(from: feed(url: url), source: .gitHub, on: .mac))
+        #expect(offer.image?.url.absoluteString == url)
+        #expect(offer.image?.digest == .sha256(Self.digest))
+    }
+
+    @Test func theLatestReleaseAtTheNewProjectAddressIsSignedOnWindows() throws {
+        let name = "Versailles-Setup-0.2.2.exe"
+        let setup = "\(Self.newFiles)/v0.2.2/\(name)"
+        let list = setup + ".sha256", signature = list + ".sig"
+        let assets = ", {\"name\": \"\(name).sha256\", \"size\": 90, \"browser_download_url\": \"\(list)\"}, {\"name\": \"\(name).sha256.sig\", \"size\": 70, \"browser_download_url\": \"\(signature)\"}"
+        let data = feed(name: name, url: setup, digest: nil, assets: assets)
+        let offer = try #require(try UpdateFeed.offer(from: data, source: .gitHub, on: .windows))
+        #expect(offer.image?.name == name)
+        #expect(offer.image?.digest == .signed(at: try #require(URL(string: list)), signature: try #require(URL(string: signature))))
+    }
+
+    @Test func releaseAssetsMayBeOnEitherProjectAddress() throws {
+        let name = "Versailles-Setup-0.2.2.exe"
+        let setup = "\(Self.files)/v0.2.2/\(name)"
+        let list = "\(Self.newFiles)/v0.2.2/\(name).sha256"
+        let signature = "\(Self.files)/v0.2.2/\(name).sha256.sig"
+        let assets = ", {\"name\": \"\(name).sha256\", \"size\": 90, \"browser_download_url\": \"\(list)\"}, {\"name\": \"\(name).sha256.sig\", \"size\": 70, \"browser_download_url\": \"\(signature)\"}"
+        let data = feed(name: name, url: setup, digest: nil, assets: assets)
+        let offer = try #require(try UpdateFeed.offer(from: data, source: .gitHub, on: .windows))
+        #expect(offer.image != nil)
+    }
+
+    @Test func onlyExactProjectReleaseFileAddressesAreAccepted() throws {
+        let version = "v0.2.2", name = "Versailles-0.2.2.dmg"
+        let rejected = [
+            "https://github.com/Grasel-Labs/Versailles2/releases/download/\(version)/\(name)",
+            "https://github.com/grasel-labs-x/Versailles/releases/download/\(version)/\(name)",
+            "https://github.com/outro/Versailles/releases/download/\(version)/\(name)",
+            "https://github.com/evil/Grasel-Labs/Versailles/releases/download/\(version)/\(name)",
+            "http://github.com/Grasel-Labs/Versailles/releases/download/\(version)/\(name)",
+            "https://example.com/Grasel-Labs/Versailles/releases/download/\(version)/\(name)",
+            "https://github.com/Grasel-Labs/Versailles/releases/download/v0.2.1/\(name)",
+            "https://github.com/Grasel-Labs/Versailles/releases/download/\(version)/Other.dmg",
+            "https://github.com/Grasel-Labs/Versailles/releases/download/\(version)/../\(name)",
+            "https://github.com/Grasel-Labs/Versailles/releases/download/\(version)/Versailles-0.2.2%2Fdmg"
+        ]
+        for url in rejected {
+            let offer = try #require(try UpdateFeed.offer(from: feed(url: url), source: .gitHub, on: .mac))
+            #expect(offer.image == nil)
+        }
+    }
+
+    #if !canImport(Darwin)
+    /// Another opening of the app finds only what is in the file, so each check opens a copy of it, with a name nobody
+    /// opened before.
+    @Test func whatItRemembersIsThereWhenTheAppOpensAgain() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "update-settings-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let suite = folder.appending(path: "now").path
+        let defaults = try #require(TestDefaults.open(suite)), settings = UpdateSettings(defaults: defaults)
+        func openedAgain() throws -> UpdateSettings {
+            let copy = folder.appending(path: UUID().uuidString).path
+            try FileManager.default.copyItem(atPath: suite + ".plist", toPath: copy + ".plist")
+            return UpdateSettings(defaults: try #require(TestDefaults.open(copy)))
+        }
+        let version = AppVersionNumber("0.2.2"), day = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        settings.automatic = false
+        settings.updatedTo = version
+        defaults.synchronize() // As when something is changed in Settings.
+        settings.updatedTo = nil
+        #expect(try openedAgain().updatedTo == nil, "the notice was seen")
+        settings.announced = version
+        #expect(try openedAgain().announced == version)
+        settings.lastCheck = day
+        #expect(try openedAgain().lastCheck == day)
+    }
+
+    /// While a version waits for power, it looks again at the end of every request.
+    @Test func lookingAgainOnTheSameDayDoesNotSaveAgain() throws {
+        /// Keeps the values itself, so that only the saves are counted here.
+        final class Store: UserDefaults {
+            nonisolated(unsafe) var values: [String: Any] = [:], saves = 0
+            override func object(forKey key: String) -> Any? { values[key] }
+            override func set(_ value: Any?, forKey key: String) { values[key] = value }
+            override func synchronize() -> Bool { saves += 1; return true }
+        }
+        let store = try #require(Store(suiteName: "unused")), settings = UpdateSettings(defaults: store)
+        let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        settings.lastCheck = day
+        settings.lastCheck = day.addingTimeInterval(3_600)
+        #expect(store.saves == 1 && settings.lastCheck == day.addingTimeInterval(3_600))
+        settings.lastCheck = day.addingTimeInterval(86_400)
+        #expect(store.saves == 2)
+    }
+    #endif
 }

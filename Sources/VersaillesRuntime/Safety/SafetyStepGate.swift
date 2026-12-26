@@ -196,6 +196,20 @@ public struct SafetyStepGate: StepGate {
         return LineBreakRule(isPlain: isPlain, isAsked: verdict != .allow)
     }
 
+    public func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool {
+        let input = Self.input(from: context)
+        // On a page that seems to give orders, the model is asked again with the page in front of it.
+        if let score = input.injectionProbability, !(score < safetyGate.policy.injectionLogThreshold) { return false }
+        let asksAboutAll = ConfirmationPreferences(asksBefore: Set(ConfirmationCategory.allCases))
+        let step = Self.checkingTheReply(step, on: input.snapshot)
+        var taint = await taintTracker.state()
+        // The model wrote it with a screen in its prompt.
+        if case .clean = taint { taint = .contaminated(since: input.now, reasons: [.externalInstructions]) }
+        let place = await safetyContext(for: step, input: input, preferences: asksAboutAll)
+        let found = judge(step, in: place, input: input, taint: taint, preferences: asksAboutAll, requestText: nil)
+        return found.verdict == .allow && found.risk <= .low
+    }
+
     /// Maps the loop' raw-fact `StepGateContext` port into `SafetyStepGateInput`.
     private static func input(from context: StepGateContext) -> SafetyStepGateInput {
         let metadata = ObservationMetadata(
@@ -495,6 +509,7 @@ public struct SafetyStepGate: StepGate {
         target.followsSensitiveApplication = input.followsSensitiveApplication
         target.isInsidePage = input.isWebPage && Self.isInsidePage(element, in: input.snapshot)
         target.dialogText = input.snapshot.flatMap { DialogText.around(element, in: $0) }
+        target.mayShowADialog = input.snapshot.map { $0.truncated || $0.elements.contains(where: DialogText.isDialog) } ?? true
         target.opensAnotherPage = input.isWebPage && element?.role == .link && PageLink.opensAnotherPage(input.linkAddress, from: input.url)
         target.system = system
         // What is looked for around a key is what the key does there.

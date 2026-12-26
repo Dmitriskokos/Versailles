@@ -13,12 +13,14 @@ import VersaillesRuntime
 import VersaillesTestSupport
 #if canImport(VersaillesMac)
 @testable import VersaillesMac
+#elseif canImport(VersaillesLinux)
+@testable import VersaillesLinux
 #else
 @testable import VersaillesWindows
 #endif
 
-/// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift` and in
-/// `WindowsSignInTestSupport.swift`.
+/// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift`,
+/// `WindowsSignInTestSupport.swift` and `LinuxSignInTestSupport.swift`.
 @Suite("Sign in with ChatGPT in the app", .timeLimit(.minutes(5)))
 @MainActor
 struct ChatGPTSignInFlowTests {
@@ -299,6 +301,8 @@ struct ChatGPTSignInFlowTests {
     @Test func theReturnPageUsesTheFontOfTheSystem() {
         #if canImport(Network)
         let font = "-apple-system,sans-serif"
+        #elseif os(Linux)
+        let font = "system-ui,sans-serif"
         #else
         let font = "'Segoe UI',sans-serif"
         #endif

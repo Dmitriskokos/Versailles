@@ -182,6 +182,9 @@ public actor SharedMicrophone {
             }
             await close(capture)
         }
+        // From here on: what opens ahead meanwhile would open a second one, which closes this one.
+        isOpening = true
+        defer { isOpening = false }
         await closing?.value
         try await open(configuration, for: listener, hearsBefore: hearsBefore, output)
         return stream

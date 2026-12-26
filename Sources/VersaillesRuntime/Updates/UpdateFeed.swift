@@ -3,9 +3,10 @@ import VersaillesCore
 
 /// Where new versions come from, and the only addresses anything of them may come from.
 public struct UpdateSource: Hashable, Sendable {
-    private static let project = "graseeel/Versailles"
+    // The project is moving to the second address; GitHub keeps the first for requests and sends files to either.
+    private static let projects = ["graseeel/Versailles", "Grasel-Labs/Versailles"]
     public static let gitHub = UpdateSource(
-        feed: URL(string: "https://api.github.com/repos/\(project)/releases/latest")!, isLocal: false)
+        feed: URL(string: "https://api.github.com/repos/\(Self.projects[0])/releases/latest")!, isLocal: false)
 
     public let feed: URL
     public let isLocal: Bool
@@ -50,15 +51,15 @@ public struct UpdateSource: Hashable, Sendable {
     func allowsFile(_ url: URL, version: AppVersionNumber, name: String) -> Bool {
         guard allows(url), url.lastPathComponent == name else { return false }
         return isLocal || (url.host?.lowercased() == "github.com"
-            && url.path == "/\(Self.project)/releases/download/v\(version)/\(name)")
+            && Self.projects.contains { url.path == "/\($0)/releases/download/v\(version)/\(name)" })
     }
 
     /// Every version, for the person to see.
-    public static let releases = URL(string: "https://github.com/\(project)/releases")!
+    public static let releases = URL(string: "https://github.com/\(Self.projects[0])/releases")!
 
     /// What changed in a version, for the person to read.
     public static func page(of version: AppVersionNumber) -> URL {
-        URL(string: "https://github.com/\(project)/releases/tag/v\(version)")!
+        URL(string: "https://github.com/\(Self.projects[0])/releases/tag/v\(version)")!
     }
 
     private static func isLocal(_ url: URL) -> Bool {
@@ -121,19 +122,18 @@ public enum UpdateFeed {
         switch system {
         case .mac: "Versailles-\(version).dmg"
         case .windows: "Versailles-Setup-\(version).exe"
-        // PORT: nothing is published for Linux yet; `package-linux.sh` makes this file.
         case .linux: "versailles_\(version)_amd64.deb"
         }
     }
 
-    /// Nil when the latest is not a version to update to: a draft, a preview or, on Windows, one published without its installer.
+    /// Nil when the latest is not a version to update to: a draft, a preview or, outside the Mac, one published without what installs there.
     public static func offer(from data: Data, source: UpdateSource, on system: HostSystem = .current) throws -> UpdateOffer? {
         let release = try JSONDecoder().decode(Release.self, from: data)
         guard release.draft != true, release.prerelease != true, let version = AppVersionNumber(release.tag_name)
         else { return nil }
         let name = fileName(of: version, on: system)
-        // Both systems read the same latest release, and some are only for the Mac.
-        if system == .windows, release.assets?.contains(where: { $0.name == name }) != true { return nil }
+        // All the systems read the same latest release, and some are only for the Mac.
+        if system != .mac, release.assets?.contains(where: { $0.name == name }) != true { return nil }
         func file(_ name: String) -> (Release.Asset, URL)? {
             guard let asset = release.assets?.first(where: { $0.name == name }),
                   let url = URL(string: asset.browser_download_url),

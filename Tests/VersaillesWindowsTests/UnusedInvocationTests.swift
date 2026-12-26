@@ -3,7 +3,11 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
+#if os(Linux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 /// Time that only the test moves. Who waits is woken when theirs comes.
 final class SteppedInvocationTime: InvocationClock, @unchecked Sendable {
@@ -17,8 +21,14 @@ final class SteppedInvocationTime: InvocationClock, @unchecked Sendable {
         let id = Foundation.UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (wake: CheckedContinuation<Void, any Error>) in
-                lock.withLock { waiting[id] = (time + duration, wake) }
-                if Task.isCancelled { cancel(id) }
+                // One that was cancelled already is never seen waiting: the test would take it for the next one, and let the time
+                // pass before that one began to wait.
+                let isCancelled = lock.withLock {
+                    if Task.isCancelled { return true }
+                    waiting[id] = (time + duration, wake)
+                    return false
+                }
+                if isCancelled { wake.resume(throwing: CancellationError()) }
             }
         } onCancel: { cancel(id) }
     }
@@ -168,5 +178,25 @@ final class SteppedInvocationTime: InvocationClock, @unchecked Sendable {
         bench.unused.hears(.endpointReached)
         // Only the time to begin to speak is counted.
         await bench.closes(after: .seconds(20), .unheard)
+    }
+
+    /// The microphone and the session tell by different ways, and the shortcut may come up before either.
+    @Test func aHoldThatEndsBeforeItIsToldToListenClosesToo() async throws {
+        let (closings, close) = AsyncStream<UnusedInvocation.Ending>.makeStream()
+        let unused = UnusedInvocation { close.yield($0) }
+        unused.types()
+        unused.hears(.endpointReached)
+        // Of another one: a new press starts over.
+        unused.pressed()
+        unused.listens(held: true, isDown: false)
+        unused.ends()
+        unused.pressed()
+        unused.types()
+        unused.hears(.endpointReached)
+        unused.listens(held: true, isDown: false)
+        close.finish()
+        var told: [UnusedInvocation.Ending] = []
+        for await ending in closings { told.append(ending) }
+        #expect(told == [.notUnderstood])
     }
 }

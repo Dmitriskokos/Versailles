@@ -29,6 +29,38 @@ struct LinuxSystemTests {
     @Test("What was not written by this app is no shortcut", arguments: ["", "3", "3,32,1", "16,32", "-1,32", "a,b", "3,99999999"])
     func garbage(_ saved: String) { #expect(LinuxShortcut(saved) == nil) }
 
+    @Test("The app already open is known by its file, also after an update; another program is not it", arguments: [
+        ("/usr/lib/versailles/VersaillesLinuxApp", true), ("/usr/lib/versailles/VersaillesLinuxApp (deleted)", true),
+        ("/usr/lib/versailles/VersaillesLinuxApp2", false), ("/home/ana/VersaillesLinuxApp", false), (nil, false),
+    ])
+    func whoHasTheName(_ owner: String?, _ isIt: Bool) {
+        let app = "/usr/lib/versailles/VersaillesLinuxApp"
+        #expect(SingleInstance.isSame(owner, app) == isIt)
+        #expect(SingleInstance.isSame(owner, app + " (deleted)") == isIt)
+        #expect(SingleInstance.isSame(owner, nil) == false)
+    }
+
+    @Test("The one that is leaving is waited for once, and nobody else is")
+    func waitsForWhoIsLeaving() {
+        func found(taken: [Bool], owners: [String?]) -> (SingleInstance.Owner, pauses: Int) {
+            var taken = taken, owners = owners, pauses = 0
+            let owner = SingleInstance.whoHasTheName(mine: "/app", isTaken: { taken.removeFirst() }, owner: { owners.removeFirst() }, pause: { pauses += 1 })
+            return (owner, pauses)
+        }
+        #expect(found(taken: [false], owners: []) == (.nobody, 0))
+        #expect(found(taken: [true], owners: ["/app"]) == (.versailles, 0))
+        #expect(found(taken: [true], owners: ["/outro"]) == (.another("/outro"), 0))
+        #expect(found(taken: [true, false], owners: [nil]) == (.nobody, 1))
+        #expect(found(taken: [true, true], owners: [nil, "/app"]) == (.versailles, 1))
+        #expect(found(taken: [true, true], owners: [nil, nil]) == (.another(nil), 1))
+    }
+
+    @Test("Who cannot open it hears which program to close", arguments: ["pt-BR", "en-US"])
+    func whoToClose(_ language: String) {
+        #expect(SingleInstance.notice(about: "/opt/outro", languages: [language]).body.contains("/opt/outro"))
+        #expect(!SingleInstance.notice(about: nil, languages: [language]).body.contains(":"))
+    }
+
     @Test("The computer as the system's files describe it")
     func hardware() {
         let info = LinuxHardwareProfileProvider.read(cpu: "processor\t: 0\nmodel name\t: Example CPU @ 2.00GHz\n",
@@ -139,10 +171,18 @@ struct LinuxSystemTests {
     func permissions() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        let off = await bench.settings.linuxPermissionsPage(.unknown, reads: false), on = await bench.settings.linuxPermissionsPage(.granted, reads: true)
+        let off = await bench.settings.permissionsPage(.unknown, reads: false), on = await bench.settings.permissionsPage(.granted, reads: true)
         #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Nenhum microfone encontrado")))
         #expect(off.contains { if case let .note(text) = $0 { text.contains("Saia da sua conta") } else { false } })
         #expect(on.filter { $0 == .status(.ok, "Liberado") }.count == 2)
         #expect(!on.contains { if case .note = $0 { true } else { false } })
+    }
+}
+
+private extension WindowsSettings {
+    /// The page as it is once this was seen.
+    func permissionsPage(_ microphone: PermissionStatus, reads: Bool) -> [SettingsLine] {
+        permissions = .init(microphone: microphone, readsTheScreen: reads)
+        return permissionsPage
     }
 }

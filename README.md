@@ -279,10 +279,11 @@ voice of the answers, in Portuguese and English, is a download there too
 
 `versailles-linux` does from a terminal what is useful to diagnose: `probe`,
 `windows`, `screenshot`, `run "…"`, `open`, `say`, `listen`, `permissions`,
-`hardware` and `secrets`. The ones that need the screen work only with
-`Resources/linux/development.js` copied beside the extension, which the package
-never has. More in [`docs/arquitetura/linux.md`](docs/arquitetura/linux.md)
-(Portuguese).
+`hardware` and `secrets`. The package leaves it out; `scripts/package-linux.sh
+--diagnostics` puts it in one for a test machine. The ones that need the screen
+work only with `Resources/linux/development.js` copied beside the extension,
+which no package has. More in
+[`docs/arquitetura/linux.md`](docs/arquitetura/linux.md) (Portuguese).
 
 ## Documentation
 

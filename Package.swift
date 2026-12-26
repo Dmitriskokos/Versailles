@@ -173,6 +173,7 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Wake/MentionOfTheVoiceTestTests.swift",
     "VersaillesMacTests/Wake/NameInTheSoundCallTests.swift",
     "VersaillesMacTests/Wake/OrderWithItsTargetTests.swift",
+    "VersaillesMacTests/Wake/RestOfTheSentenceTests.swift",
     "VersaillesMacTests/Wake/SecondReaderTests.swift",
     "VersaillesMacTests/Wake/VideoInTheOpenWindowTests.swift",
     "VersaillesMacTests/Wake/WakeControllerTests.swift",
@@ -251,7 +252,7 @@ targets += [
 #if os(Linux)
 // The desktop part needs the libraries of the desktop (`docs/arquitetura/linux.md`). A computer without them, such as the
 // container of the CI, still builds and tests everything portable.
-let hasDesktopLibraries = ["glib-2.0/gio/gio.h", "libsecret-1/libsecret/secret.h", "png.h", "turbojpeg.h", "pulse/simple.h", "sqlite3.h"].allSatisfy {
+let hasDesktopLibraries = ["glib-2.0/gio/gio.h", "libsecret-1/libsecret/secret.h", "gcrypt.h", "png.h", "turbojpeg.h", "pulse/simple.h", "sqlite3.h"].allSatisfy {
     FileManager.default.fileExists(atPath: "/usr/include/" + $0)
 }
 // The parts of the Mac layer that touch no Apple framework, or guard the ones that do: one copy of each rule.
@@ -279,11 +280,21 @@ let sharedWithMac: [String] = [
 // The Mac's tests of those files, which run here too: one copy of each test.
 let sharedTests: [String] = [
     "VersaillesMacTests/Accessibility/SettledHitTestTests.swift",
+    "VersaillesMacTests/AppShell/ChatGPTSignInTests.swift",
     "VersaillesMacTests/AppShell/HumanOverlayTests.swift",
     "VersaillesMacTests/Audio/CleanSpeechTests.swift",
     "VersaillesMacTests/Audio/EchoCancellerTests.swift",
     "VersaillesMacTests/Audio/NearbyVoiceTests.swift",
     "VersaillesMacTests/Audio/VoiceEvidenceTests.swift",
+    "VersaillesMacTests/Support/SignalPolling.swift",
+    "VersaillesMacTests/Support/TestEnvironment.swift",
+    "VersaillesMacTests/Updates/UpdateModelTests.swift",
+    "VersaillesMacTests/Updates/UpdateTransferTests.swift",
+    "VersaillesWindowsTests/UnusedInvocationTests.swift",
+    "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
+    "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
+    "VersaillesWindowsTests/WindowsSettingsTests.swift",
+    "VersaillesWindowsTests/WindowsVoicePageTests.swift",
 ]
 if hasDesktopLibraries {
     targets += [
@@ -300,7 +311,7 @@ if hasDesktopLibraries {
         .executableTarget(name: "VersaillesLinuxApp", dependencies: ["VersaillesCore", "VersaillesPlatform", "VersaillesRuntime", "VersaillesLinux"], path: "Sources/VersaillesLinuxApp"),
         .testTarget(
             name: "VersaillesLinuxTests",
-            dependencies: ["VersaillesLinux", "VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "VersaillesTestSupport"],
+            dependencies: ["VersaillesLinux", "VersaillesCore", "VersaillesPlatform", "VersaillesProviders", "VersaillesRuntime", "VersaillesTestSupport", "VersaillesTestServer"],
             path: "Tests",
             exclude: allBut("VersaillesLinuxTests", sharedTests, in: "Tests"),
             sources: ["VersaillesLinuxTests"] + sharedTests

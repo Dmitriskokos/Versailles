@@ -162,13 +162,18 @@ private func area(_ window: WindowInfo) -> Double {
     max(0, window.frame.size.width) * max(0, window.frame.size.height)
 }
 
+/// As Windows keeps it, without asking the window. `GetWindowText` sends a message to a window of this process and waits, with no
+/// limit, for its thread to answer: a single one that was stuck held every reading of the screen, which goes through all of them.
+/// What an EDIT holds is not its title, and does not come here.
 func windowTitle(_ window: HWND) -> String {
-    let length = GetWindowTextLengthW(window)
-    guard length > 0 else { return "" }
-    var buffer = [WCHAR](repeating: 0, count: Int(length) + 1)
-    let copied = GetWindowTextW(window, &buffer, Int32(buffer.count))
-    guard copied > 0 else { return "" }
-    return String(decoding: buffer[..<Int(copied)], as: UTF16.self)
+    var buffer = [WCHAR](repeating: 0, count: 512)
+    while true {
+        let copied = Int(InternalGetWindowText(window, &buffer, Int32(buffer.count)))
+        guard copied > 0 else { return "" }
+        // One that fills it was cut short.
+        if copied < buffer.count - 1 || buffer.count > 65_536 { return String(decoding: buffer[..<copied], as: UTF16.self) }
+        buffer = [WCHAR](repeating: 0, count: buffer.count * 8)
+    }
 }
 
 func wideString(_ string: String) -> [WCHAR] {
@@ -291,6 +296,16 @@ func processExecutablePath(pid: Int32) -> String? {
     var size = DWORD(buffer.count)
     guard QueryFullProcessImageNameW(handle, 0, &buffer, &size) else { return nil }
     return String(decoding: buffer[..<Int(size)], as: UTF16.self)
+}
+
+func processBegan(pid: Int32) -> Date? {
+    guard pid > 0, let handle = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(bitPattern: pid)) else { return nil }
+    defer { _ = CloseHandle(handle) }
+    var began = FILETIME(), ended = FILETIME(), kernel = FILETIME(), user = FILETIME()
+    guard GetProcessTimes(handle, &began, &ended, &kernel, &user) else { return nil }
+    // Tenths of a microsecond since 1601.
+    let ticks = UInt64(began.dwHighDateTime) << 32 | UInt64(began.dwLowDateTime)
+    return Date(timeIntervalSince1970: Double(ticks) / 1e7 - 11_644_473_600)
 }
 
 /// Takes a malloc'd UTF-8 string from `CWinNative`.

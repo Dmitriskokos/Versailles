@@ -1,5 +1,5 @@
-// A Piper voice, run by the onnxruntime that comes with the speech engine. Nothing links to it: it is loaded from the folder of
-// the voice, only when that is there.
+// A Piper voice, run by the onnxruntime that comes with the speech engine. Nothing links to it: it comes from
+// versailles_linux_library.
 #include "versailles_win_native.h"
 
 #include <dlfcn.h>
@@ -35,17 +35,11 @@ typedef struct {
     const char *(*version)(void);
 } RuntimeBase;
 
-static int load_runtime(const char *folder, Runtime *runtime) {
-    char *path = g_build_filename(folder, "libonnxruntime.so", NULL);
-    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    g_free(path);
+static int load_runtime(void *library, Runtime *runtime) {
     const RuntimeBase *(*base)(void) = NULL;
-    if (library) *(void **)&base = dlsym(library, "OrtGetApiBase");
+    *(void **)&base = dlsym(library, "OrtGetApiBase");
     const void *const *table = base ? base()->table(17) : NULL;
-    if (!table) {
-        if (library) dlclose(library);
-        return 0;
-    }
+    if (!table) return 0;
 #define TAKE(function, place) memcpy(&runtime->function, &table[place], sizeof(void *))
     TAKE(create_env, 3); TAKE(create_session, 7); TAKE(run, 9); TAKE(create_options, 10); TAKE(set_threads, 24);
     TAKE(create_tensor, 49); TAKE(tensor_data, 51); TAKE(element_count, 64); TAKE(tensor_shape, 65); TAKE(cpu_memory, 69);
@@ -70,13 +64,13 @@ void versailles_linux_voice_unload(void *handle) {
     free(voice);
 }
 
-void *versailles_linux_voice_load(const char *folder, const char *model) {
-    Voice *voice = folder && model ? calloc(1, sizeof *voice) : NULL;
+void *versailles_linux_voice_load(void *onnxruntime, const char *model) {
+    Voice *voice = onnxruntime && model ? calloc(1, sizeof *voice) : NULL;
     if (!voice) return NULL;
     const Runtime *run = &voice->runtime;
     void *options = NULL;
     // 3: only errors. One thread: more of them spin for a while after each sentence.
-    const int done = load_runtime(folder, &voice->runtime) && worked(run, run->create_env(3, "versailles", &voice->env))
+    const int done = load_runtime(onnxruntime, &voice->runtime) && worked(run, run->create_env(3, "versailles", &voice->env))
         && worked(run, run->create_options(&options)) && worked(run, run->set_threads(options, 1))
         && worked(run, run->create_session(voice->env, model, options, &voice->session)) && worked(run, run->cpu_memory(1, 0, &voice->memory));
     if (options) run->release_options(options);
