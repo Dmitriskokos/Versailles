@@ -31,14 +31,20 @@ extension WindowsApplicationController {
     }
 
     /// As the close button of each of its windows. One that was just launched may have none yet.
+    ///
+    /// Only windows of the program that was asked for. What came to the front meanwhile may be of another one (`awaitWindow`), with
+    /// somebody's work in it: in doubt it stays open.
     public func quit(_ app: AppRef, launchedSince start: Date) async throws {
         try WindowsInputDriver.refuseIfOutOfReach()
         guard app.pid > 0, let launched = processBegan(pid: app.pid), launched >= start else {
             throw VersaillesError.invalidInput("Application was running already: \(app.name)")
         }
+        guard let asked = resolveApplication(app.name) else { throw VersaillesError.invalidInput("Application is not known: \(app.name)") }
         for _ in 0..<30 {
-            let own = applicationWindows().filter { $0.pid == app.pid }
-            if !own.isEmpty {
+            let shown = applicationWindows().filter { $0.pid == app.pid }
+            if !shown.isEmpty {
+                let own = Self.windows(shown, of: asked).map(\.window)
+                guard !own.isEmpty else { throw VersaillesError.invalidInput("The window is of another application: \(app.name)") }
                 guard processBegan(pid: app.pid) == launched, own.allSatisfy({ PostMessageW($0.handle, UINT(WM_CLOSE), 0, 0) }) else {
                     throw VersaillesError.providerUnavailable("Failed to close application: \(app.name)")
                 }
