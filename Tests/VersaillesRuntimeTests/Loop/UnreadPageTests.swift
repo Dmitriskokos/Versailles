@@ -46,13 +46,17 @@ struct UnreadPageTests {
 
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
-        _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false
-    ) async -> (pressed: [String], readings: Int, told: [String]) {
+        _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
+        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false
+    ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
-        let observer = FakeObserver(snapshot: first, reobserveHandler: { _, index in
-            ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, generation: UInt64(index + 2))
+        let rounds = Rounds(answers)
+        let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
+            // Only another reading shows the page, never the wait after a step.
+            if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), generation: UInt64(index + 2)) }
+            return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, generation: UInt64(index + 2))
         })
         var front = first
         front.elements = []
@@ -60,7 +64,10 @@ struct UnreadPageTests {
         if asTree { await observer.answerTree(ObservationUpdate(snapshot: first, generation: 1)) }
         let harness = LoopTestHarness(
             observer: observer,
-            router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }, continueHandler: { _, _ in nil },
+            router: FakeTurnRouter(routeHandler: { transcript, context in
+                guard !answers.isEmpty else { return try await engine.route(transcript: transcript, context: context) }
+                return .planner(stream: makePlannedStream(await rounds.next(on: context.snapshot) ?? []))
+            }, continueHandler: { _, context in await rounds.next(on: context.snapshot).map(makePlannedStream) },
                                    need: { engine.screenNeed($0, context: $1) }, settled: { engine.settles($0, on: $1, context: $2) },
                                    decidesAlone: { engine.needsNoModel($0, on: $1, context: $2) }),
             mediaPlayback: Sound(playing: sound))
@@ -85,7 +92,18 @@ struct UnreadPageTests {
         let readings = await observer.reobserveActions.filter { $0 == .wait(milliseconds: 0) }.count
         let told = await harness.overlay.states.compactMap(\.1)
         await harness.coordinator.stop()
-        return (pressed, readings, told)
+        return (pressed, readings, told, await rounds.unread)
+    }
+
+    /// What a model answers, round after round, and whether the page it was given was not read.
+    private actor Rounds {
+        private var answers: [[PlannedStep]]
+        private(set) var unread: [Bool?] = []
+        init(_ answers: [[PlannedStep]]) { self.answers = answers }
+        func next(on screen: AccessibilitySnapshot?) -> [PlannedStep]? {
+            unread.append(screen?.isPageUnread)
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
     }
 
     private final class Flag: @unchecked Sendable {
@@ -117,6 +135,23 @@ struct UnreadPageTests {
         #expect(did.pressed == ["control"] && did.readings == 4, "\(did)")
     }
 
+    /// "Pausa" alone, with nothing heard: only the page tells whether something plays.
+    @Test func pausesWhatThePageShowsPlaying() async {
+        let did = await say("pausa", over: Self.unread(plays: true), then: Self.page(plays: true, generation: 2), sound: nil)
+        #expect(did.pressed == ["control"], "\(did)")
+        let never = await say("pausa", over: Self.unread(plays: true), then: Self.page(), after: nil, sound: nil)
+        #expect(never.pressed.isEmpty && never.told.contains(SpokenMessages.pageNotRead()), "\(never)")
+    }
+
+    /// A model that opened the page is asked again on what the page shows, or not at all.
+    @Test func noModelIsAskedOnAPageThatWasNotRead() async throws {
+        let answers: [[PlannedStep]] = [[.action(LoopTestFixtures.step(.press(try KeyCombo(key: "f5"))))], [.control(.done)]]
+        let did = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(generation: 2), answers: answers, unreadOnceItActed: true)
+        #expect(did.shown.count >= 2 && did.shown.allSatisfy { $0 == false }, "\(did)")
+        let never = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(), after: nil, answers: answers, unreadOnceItActed: true)
+        #expect(never.shown == [false] && never.told.contains(SpokenMessages.pageNotRead(acted: true)), "\(never)")
+    }
+
     // MARK: - A page that never shows anything
 
     @Test(arguments: ["toca o vídeo", "play the video", "pausa o vídeo", "pause the video", "abre o vídeo do gato astronauta", "open the astronaut cat video"], Way.allCases)
@@ -124,6 +159,7 @@ struct UnreadPageTests {
         let did = await say(said, over: Self.unread(way), then: Self.page(), after: nil)
         #expect(did.pressed.isEmpty, "\(said) \(way) \(did)")
         #expect(did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(way) \(did)")
+        #expect(did.readings >= 10, "it insisted: \(did)")
         #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 2, "once, and no further than the ceiling: \(did)")
     }
 

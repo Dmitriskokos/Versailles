@@ -46,6 +46,21 @@ import VersaillesCore
         #expect(Self.screen([]) { $0.offscreenLeftOut = true }.isPageUnread)
     }
 
+    @Test func aReadingThatStoppedBeforeTheFirstThingWasNotRead() {
+        #expect(Self.screen([]) { $0.truncated = true }.isPageUnread)
+        #expect(!Self.screen([Self.shown]) { $0.truncated = true }.isPageUnread)
+    }
+
+    /// A panel nobody sees, before the page that shows: the inspector, a side bar drawn as a page.
+    @Test func ofSeveralPagesOneThatShowsIsEnough() {
+        let hidden = Self.screen([nil]), other = Self.screen([Self.shown]).elements.dropFirst(2)
+        var both = hidden
+        both.elements.append(contentsOf: other)
+        #expect(!both.isPageUnread)
+        both.elements = hidden.elements + Self.screen([nil]).elements.dropFirst(2)
+        #expect(both.isPageUnread)
+    }
+
     @Test func aBlankPageAndAWindowWithNoneAreRead() {
         #expect(!Self.screen([]).isPageUnread)
         #expect(!Self.screen([nil]) { $0.elements.removeAll { $0.rawRole == "AXWebArea" } }.isPageUnread)

@@ -1525,14 +1525,19 @@ public actor SessionCoordinator {
         var observation = try? await screenForNewRequest().update
         let playing = await dependencies.mediaPlayback?.isAudioPlaying()
         guard canContinueGeneration(generation) else { return }
+        var isRead = true
         if let screen = observation {
             currentObservation = screen
             // What is heard is paused by its key. In silence, only the page tells whether something plays.
-            if let read = try? await pageRead(screen, if: playing != true) { observation = read }
+            do {
+                observation = try await pageRead(screen, if: playing != true)
+            } catch {
+                isRead = false
+            }
             guard canContinueGeneration(generation) else { return }
         }
         var steps: [Action] = []
-        if ScreenIntentResolver.somethingIsPlaying(on: observation?.snapshot, audioPlaying: playing),
+        if isRead, ScreenIntentResolver.somethingIsPlaying(on: observation?.snapshot, audioPlaying: playing),
            case let .actions(actions) = ScreenIntentResolver().resolve(
                .media(.pause), on: observation?.snapshot, audioPlaying: playing) {
             steps = actions
@@ -1541,6 +1546,9 @@ public actor SessionCoordinator {
         if !steps.isEmpty {
             await transition(to: .thinking, detail: nil, expectedGeneration: generation)
             detail = "done"
+        } else if !isRead {
+            detail = "failed"
+            await presentFailure(SpokenMessages.pageNotRead(), generation: generation)
         }
         for action in steps {
             var step = ActionStep(
@@ -3550,6 +3558,14 @@ public actor SessionCoordinator {
         return read
     }
 
+    /// Whether the screen in hand can decide `transcript`. False: its page never showed anything, and the turn ended here, told.
+    private func pageIsRead(for transcript: Transcript, acted: Bool, generation: UInt64) async -> Bool {
+        guard let screen = currentObservation else { return true }
+        if (try? await pageRead(screen, if: UnreadPage.decides(transcript))) != nil { return true }
+        await finishHere(telling: SpokenMessages.pageNotRead(acted: acted), generation: generation)
+        return false
+    }
+
     /// "E menos 200?", "e em Londres?": goes on with what this Mac has just answered, with no screen and no model. False:
     /// the request is decided as any other.
     private func answerGoingOn(_ transcript: Transcript, turnID: UUID, generation: UInt64) async -> Bool {
@@ -5114,9 +5130,7 @@ public actor SessionCoordinator {
         }
         var rest = transcript
         rest.text = left
-        if let screen = currentObservation, (try? await pageRead(screen, if: UnreadPage.decides(rest))) == nil {
-            return await finishHere(telling: SpokenMessages.pageNotRead(acted: true), generation: generation)
-        }
+        guard await pageIsRead(for: rest, acted: true, generation: generation) else { return }
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
         if let steps = await localSteps(for: rest) {
             _ = await executeBatchRoute(
@@ -6403,10 +6417,8 @@ public actor SessionCoordinator {
                 return .goesOn
             }
             // "Done" over a page that was not read yet says nothing of the page.
-            if sawTerminal, onlyAnswer == nil, soundBefore == nil || !PlaybackRequest.asks(transcript.text, opened: opened), untoldRefusal == nil, unrecoveredFailure == nil, let screen = currentObservation,
-               (try? await pageRead(screen, if: UnreadPage.decides(transcript))) == nil {
-                return await finishHere(telling: SpokenMessages.pageNotRead(acted: !worked.isEmpty), generation: generation)
-            }
+            if sawTerminal, onlyAnswer == nil, soundBefore == nil || !PlaybackRequest.asks(transcript.text, opened: opened), untoldRefusal == nil, unrecoveredFailure == nil,
+               await !pageIsRead(for: transcript, acted: !worked.isEmpty, generation: generation) { return }
             if sawTerminal, let soundBefore, untoldRefusal == nil, unrecoveredFailure == nil,
                PlaybackRequest.asks(transcript.text, opened: opened) {
                 switch await seeThatItPlays(soundBefore, executedSteps) {
@@ -6553,6 +6565,7 @@ public actor SessionCoordinator {
                 _ = await readScreenAnew(generation: generation)
                 guard canContinueGeneration(generation) else { return }
             }
+            guard await pageIsRead(for: transcript, acted: !worked.isEmpty, generation: generation) else { return }
             var (nextContext, nextStreamScreenTextInPrompt) = await plannerRoundContext(
                 iteration: nextIteration, replanReason: replanReason, note: plannerNote,
                 executedSteps: executedSteps, turnDeadline: turnDeadline
@@ -9433,6 +9446,7 @@ public actor SessionCoordinator {
         hint: String? = nil,
         onlyAnswer: String? = nil
     ) async {
+        guard await pageIsRead(for: transcript, acted: executedSteps > 0, generation: generation) else { return }
         await takePictureIfMissing(generation: generation)
         let observation = currentObservation
         turnSkip = await MediaSkip(transcript, on: observation?.snapshot, at: timeSource.now(),

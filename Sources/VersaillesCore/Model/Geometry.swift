@@ -296,20 +296,26 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
 
     /// Whether the page in front was not read yet: it has things in it, and none of them shows. A browser just opened answers like this
     /// before it has placed anything, and so does a page nobody can see. A reader that leaves out what is out of sight says so by
-    /// `offscreenLeftOut`. A blank page, and a window with no page, are read. Never asked of a reading of the controls alone.
+    /// `offscreenLeftOut`, and one that stopped before the first thing by `truncated`. A blank page, and a window with no page, are read;
+    /// so is a window with several, when one of them shows something. Never asked of a reading of the controls alone.
     public var isPageUnread: Bool {
-        guard let start = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return false }
+        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return false }
         if pageShowsNothing == true { return true }
-        func hasSize(_ frame: Rect) -> Bool { frame.size.width > 0 && frame.size.height > 0 }
-        let window = elements.first { $0.rawRole == "AXWindow" }?.frame.flatMap { hasSize($0) ? $0 : nil }
-        let page = elements[start].frame.flatMap { hasSize($0) ? $0 : nil } ?? window
-        let items = elements[(start + 1)...].prefix { $0.depth > elements[start].depth && $0.subrole != ScreenElement.floatingPlayerSubrole }
-        guard !items.isEmpty else { return offscreenLeftOut == true }
-        return !items.contains { item in
-            guard let frame = item.frame, hasSize(frame) else { return false }
-            guard let seen = page.map({ frame.intersection($0) }) ?? frame else { return false }
-            return hasSize(seen)
+        func sized(_ frame: Rect?) -> Rect? { frame.flatMap { $0.size.width > 0 && $0.size.height > 0 ? $0 : nil } }
+        let window = sized(elements.first { $0.rawRole == "AXWindow" }?.frame)
+        var hasItems = false
+        while at < elements.endIndex {
+            guard elements[at].rawRole == "AXWebArea" else { at += 1; continue }
+            let page = sized(elements[at].frame) ?? window, depth = elements[at].depth
+            at += 1
+            while at < elements.endIndex, elements[at].depth > depth {
+                defer { at += 1 }
+                guard elements[at].subrole != ScreenElement.floatingPlayerSubrole else { continue }
+                hasItems = true
+                if let frame = sized(elements[at].frame), page == nil || sized(page.flatMap { frame.intersection($0) }) != nil { return false }
+            }
         }
+        return hasItems || offscreenLeftOut == true || truncated
     }
 }
 
