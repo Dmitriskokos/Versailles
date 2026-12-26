@@ -37,6 +37,18 @@ struct LinuxPrivacyTests {
         }
     }
 
+    @Test("A page that was not told yet is where what holds it is, whatever place it says")
+    func untold() {
+        let root = node(23, Rect(x: 0, y: 0, width: 300, height: 200), parent: nil), nowhere = Rect(x: 0, y: 87, width: 0, height: 0)
+        let holder = node(39, Rect(x: 0, y: 40, width: 300, height: 160)), frame = Rect(x: 10, y: 50, width: 100, height: 60)
+        func hidden(_ nodes: AccessibleNode...) -> [Rect]? { AccessibilityBus.passwords(in: .init(nodes: [root] + nodes)) }
+        let page = AccessibleKind.webDocument, inner = AccessibleKind.webFrame
+        #expect(hidden(holder, node(page, nowhere, parent: 1)) == [Rect(x: 0, y: 40, width: 300, height: 160)])
+        #expect(hidden(node(39, nowhere), node(page, nowhere, parent: 1)) == nil, "nobody says where")
+        #expect(hidden(holder, node(page, holder.extents, parent: 1), node(inner, frame, parent: 2), node(page, nowhere, parent: 3)) == [frame], "in a frame")
+        #expect(hidden(holder, node(page, holder.extents, parent: 1), node(inner, nowhere, parent: 2), node(page, nowhere, parent: 3)) == [nowhere], "one with no room")
+    }
+
     @Test("A browser tells its passwords only with a page that has something in it")
     func browsers() {
         typealias Part = AccessibilityBus.BrowserPart

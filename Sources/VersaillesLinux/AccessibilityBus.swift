@@ -554,6 +554,13 @@ final class AccessibilityBus: Sendable {
         return page.scale.map(place.divided(by:))
     }
 
+    /// Where to hide a page that was not told yet, by the place of what holds it: until then the page itself may say any place, and even that it
+    /// takes no room. A frame with no room shows nothing, but a window always has some for its page.
+    static func placeOfUntold(holder: Rect?, isInAPage: Bool) -> Rect? {
+        guard let holder, isInAPage || holder.size.width > 0 && holder.size.height > 0 else { return nil }
+        return holder
+    }
+
     /// What is at a point of a window, the innermost.
     /// - Parameter scale: of the screen the window is on.
     func object(at point: Point, in window: Accessible, scale: Double) async -> Accessible? {
@@ -646,17 +653,19 @@ final class AccessibilityBus: Sendable {
         var found: [Rect] = [], candidates = Self.alike(await siblings(of: window), window)
         if candidates.isEmpty { return nil }
         candidates = await together(candidates) { await self.wake($0.object); return $0 }
-        for (candidate, fields) in await together(candidates, { ($0, await self.secrets(in: $0.object, isEnlarged: isEnlarged)) }) {
+        for (candidate, fields) in await together(candidates, { ($0, await self.secrets(in: $0.object, isNormal: window.kind == 0, isEnlarged: isEnlarged)) }) {
             guard let fields else { return nil }
             found += fields.map(window.layout(root: candidate.extents).onScreen)
         }
         return found
     }
 
-    private func secrets(in window: Accessible, isEnlarged: Bool) async -> [Rect]? {
+    /// - Parameter isNormal: it is no dialog nor menu.
+    private func secrets(in window: Accessible, isNormal: Bool, isEnlarged: Bool) async -> [Rect]? {
+        let toolkit = await toolkit(of: window)
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
-        if ["Gecko", "Chromium"].contains(await toolkit(of: window)), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
+        if ["Gecko", "Chromium"].contains(toolkit), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
             guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
                   told.count < Self.mostInAWindow else { return nil }
             let found = Self.passwords(in: await together(objects) { await self.browserPart($0, isEnlarged: isEnlarged) })
@@ -664,6 +673,8 @@ final class AccessibilityBus: Sendable {
             if found.sawAPage { return found.fields }
         }
         let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true)
+        // A window of Chrome is there for a page: one that names none did not tell it yet.
+        if isNormal, toolkit == "Chromium", !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
         return Self.passwords(in: tree)
     }
 
@@ -673,11 +684,14 @@ final class AccessibilityBus: Sendable {
     private func browserPart(_ object: Accessible, isEnlarged: Bool) async -> BrowserPart {
         async let role = role(of: object), children = childrenTold(by: object)
         let shows = await states(of: object)?.contains(.showing) != false
-        var part = BrowserPart(role: await role, shows: shows, isEmpty: await children?.isEmpty, place: shows ? await placed(object) : nil)
-        if isEnlarged, let place = part.place {
-            let up = await wayUp(from: object)
-            part.place = up.isWhole ? Self.inPoints(place, page: up.page) : nil
-        }
+        var part = BrowserPart(role: await role, shows: shows, isEmpty: await children?.isEmpty)
+        let isUntold = part.role == AccessibleKind.webDocument && part.isEmpty != false
+        guard shows, let told = isUntold ? await parent(of: object) : object else { return part }
+        part.place = await placed(told)
+        guard isEnlarged || isUntold, let place = part.place else { return part }
+        let up = await wayUp(from: told)
+        if isEnlarged { part.place = up.isWhole ? Self.inPoints(place, page: up.page) : nil }
+        if isUntold { part.place = Self.placeOfUntold(holder: part.place, isInAPage: up.page != nil) }
         return part
     }
 
@@ -698,7 +712,11 @@ final class AccessibilityBus: Sendable {
         let places = tree.nodes.indices.filter { index in
             let node = tree.nodes[index]
             return node.isSecret || !full.contains(index) && [AccessibleKind.webDocument, AccessibleKind.webFrame].contains(node.role)
-        }.map { cover($0, in: tree.nodes) }
+        }.map { index in
+            guard tree.nodes[index].role == AccessibleKind.webDocument, let holder = tree.nodes[index].parent else { return cover(index, in: tree.nodes) }
+            let around = sequence(first: holder) { tree.nodes[$0].parent }
+            return placeOfUntold(holder: tree.nodes[holder].extents, isInAPage: around.contains { tree.nodes[$0].role == AccessibleKind.webDocument })
+        }
         return places.contains { $0.map { $0.size.width < 0 || $0.size.height < 0 } != false } ? nil : places.compactMap { $0 }
     }
 
