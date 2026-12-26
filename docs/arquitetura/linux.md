@@ -118,7 +118,9 @@ Para provar antes de publicar, uma compilação de depuração aceita `--update-
 
 ## Protocolo da extensão
 
-O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
+O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`, com os métodos e o sinal abaixo.
+
+O GNOME só lê uma extensão quando a pessoa entra na conta. Depois de trocar o pacote, a antiga continua ligada até ela sair e entrar de novo, e as duas partes podem não se entender. Por isso o pacote escreve a versão dele na extensão, que a passa em `VERSAILLES_EXTENSION`. Se for outra que não a instalada, o app pede num aviso do sistema para sair e entrar (`ShellChannel.waitsForLogin`): ao abrir, mesmo quando a versão do contrato não serve e ele tem de sair, e ao abrir os Ajustes, para quem trocou o pacote com o app aberto.
 
 - `Call(método, argumentos em JSON)` devolve JSON. Os métodos estão em `METHODS`, no `extension.js`.
 - `Arrow` move a seta que mostra onde o app age: `travel` (devolve em quantos milissegundos ela chega), `click`, `type` e `leave`. Os tempos e as curvas são os do Mac e ficam no começo do `cursor.js`. O app espera só a viagem e mais um quadro. O anel do clique termina sozinho, e nada o espera.

@@ -134,6 +134,15 @@ struct ShellChannelTests {
         #expect(ShellChannel.connect(ends[1], to: getppid()) == nil)
     }
 
+    @Test("An extension that came in another package waits for the next login", arguments: [
+        ("0.3.0", "0.3.1", true), ("0.3.1", "0.3.0", true), (nil, "0.3.0", true),
+        // The same package, a copy no package brought, and a program that is not installed.
+        ("0.3.0", "0.3.0", false), ("", "0.3.0", false), ("0.3.0", nil, false), (nil, nil, false),
+    ] as [(String?, String?, Bool)])
+    func login(loaded: String?, installed: String?, waits: Bool) {
+        #expect(ShellChannel.isOfAnotherPackage(loaded, installed: installed) == waits)
+    }
+
     @Test("When the extension goes away the app hears it")
     func closed() async {
         let extensionOfGnome = FakeShell()

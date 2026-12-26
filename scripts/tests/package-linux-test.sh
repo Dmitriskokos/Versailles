@@ -42,6 +42,8 @@ check "with no address the package has none" address_is ""
 package --report-url "$good" 9.8.7
 check "the address goes beside the program" address_is "$good"
 check "only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/versailles/report_url.txt")" = 644
+check "the extension says which package it came in" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["version-name"] != "9.8.7")' \
+    "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
 ADDRESS="$good" package --for-release 9.8.7
 check "the address may come from who packages" address_is "$good"
 ADDRESS="https://other.example.test" package --for-release --report-url "$good" 9.8.7

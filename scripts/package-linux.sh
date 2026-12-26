@@ -64,6 +64,9 @@ install -m 644 Resources/linux/settings.js Resources/NameSound/versailles.f16 "$
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 if [[ -n "$REPORT_URL" ]]; then printf '%s\n' "$REPORT_URL" > "$LIB/report_url.txt"; fi
 install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"
+# GNOME reads the extension only at login: by this the app knows that the one it talks to came in another package.
+sed -i "s/^{\$/{\n  \"version-name\": \"$VERSION\",/" "$SHELL_FOLDER/metadata.json"
+grep -qF "\"version-name\": \"$VERSION\"" "$SHELL_FOLDER/metadata.json" || { echo "package-linux: metadata.json did not take the version" >&2; exit 1; }
 # Of whoever builds it, who may have left a copy there.
 rm -f "$SHELL_FOLDER/development.js"
 install -m 644 Resources/AppIcon/AppIcon.svg "$SHELL_FOLDER/versailles.svg"
