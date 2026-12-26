@@ -507,6 +507,7 @@ public struct SafetyStepGate: StepGate {
         target.followsSensitiveApplication = input.followsSensitiveApplication
         target.isInsidePage = input.isWebPage && Self.isInsidePage(element, in: input.snapshot)
         target.dialogText = input.snapshot.flatMap { DialogText.around(element, in: $0) }
+        target.mayShowADialog = input.snapshot.map { $0.truncated || $0.elements.contains(where: DialogText.isDialog) } ?? true
         target.opensAnotherPage = input.isWebPage && element?.role == .link && PageLink.opensAnotherPage(input.linkAddress, from: input.url)
         target.system = system
         // What is looked for around a key is what the key does there.
