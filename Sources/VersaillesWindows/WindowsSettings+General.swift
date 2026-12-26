@@ -51,7 +51,7 @@ extension WindowsSettings {
     var generalPage: [SettingsLine] {
         let about = general.computer.map { computer in
             let memory = (Double(computer.physicalMemoryBytes) / 1_073_741_824).rounded()
-            return "\(computer.chip), \(Int(memory)) GB, Windows \(computer.osVersion.patch >= 22_000 ? 11 : 10)"
+            return "\(computer.chip), \(Int(memory)) GB, \(Self.systemName(of: computer))"
         }
         let words = UpdateText(preferredLanguages: languages)
         var lines: [SettingsLine] = [
