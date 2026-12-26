@@ -98,21 +98,17 @@ private func colours(_ window: HWND, _ points: (_ width: Int, _ dpi: Int) -> [(x
     let old = SelectObject(dc, bitmap)
     defer { SelectObject(dc, old) }
 
-    // The pill is deliberately absent from desktop captures. A PrintWindow call can therefore report success
-    // while returning an all-black bitmap if it races the overlay thread changing that protection. Freeze that
-    // thread for one compositor frame, temporarily allow capture, and read the actual screen image.
-    guard let drawing = OpenThread(DWORD(THREAD_SUSPEND_RESUME), false, GetWindowThreadProcessId(window, nil)) else { return [] }
-    defer { CloseHandle(drawing) }
-    _ = SuspendThread(drawing)
-    defer { _ = ResumeThread(drawing) }
+    // Another screen capture can exclude the pill again while we read it. Let stillColours
+    // retry that frame without stopping the window thread or leaving the pill exposed.
     var previousAffinity = DWORD(WDA_EXCLUDEFROMCAPTURE)
     let hadAffinity = GetWindowDisplayAffinity(window, &previousAffinity)
     guard SetWindowDisplayAffinity(window, DWORD(WDA_NONE)) else { return [] }
     defer { _ = SetWindowDisplayAffinity(window, hadAffinity ? previousAffinity : DWORD(WDA_EXCLUDEFROMCAPTURE)) }
     _ = DwmFlush()
-    _ = DwmFlush()
     guard BitBlt(dc, 0, 0, r.right - r.left, r.bottom - r.top, screen, r.left, r.top,
                  DWORD(SRCCOPY) | DWORD(CAPTUREBLT)) else { return [] }
+    var affinity = DWORD.max
+    guard GetWindowDisplayAffinity(window, &affinity), affinity == DWORD(WDA_NONE) else { return [] }
     return points(Int(r.right - r.left), Int(GetDpiForWindow(window))).map { UInt32(GetPixel(dc, Int32($0.x), Int32($0.y))) }
 }
 
@@ -716,8 +712,6 @@ extension WindowsPillTests {
         _ = await ShownPill.says { $0.contains("Pensando") }
         let window = try #require(ownWindow("VersaillesPill"))
         #expect(IsWindowVisible(window))
-        SetWindowDisplayAffinity(window, DWORD(WDA_NONE))
-        defer { SetWindowDisplayAffinity(window, DWORD(WDA_EXCLUDEFROMCAPTURE)) }
         // Sample inside the pill's solid area (to the right of text): matches COLOR_WINDOW.
         let expected = GetSysColor(COLOR_WINDOW)
         let solid = await stillColours(window) { [($0 / 2 + 45 * $1 / 96, 28 * $1 / 96)] }
