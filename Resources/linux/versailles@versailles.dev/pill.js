@@ -55,8 +55,12 @@ export class Pill {
         this._title.clutter_text.set({line_wrap_mode: Pango.WrapMode.WORD_CHAR});
         this._lines = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, y_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this._lines.add_child(this._title);
-        this._scroll = new St.ScrollView({hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC, overlay_scrollbars: true, child: this._lines});
-        for (const child of [this._mark, this._scroll, this._detail]) this._words.add_child(child);
+        this._scroll = new St.ScrollView({hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.EXTERNAL, child: this._lines});
+        // That a question goes on, and where one is in it: thin, not something to press. The Shell's own bar is wider and longer.
+        this._more = new St.Widget({visible: false, width: 4});
+        this._scroll.vadjustment.connect('changed', () => this._markMore());
+        this._scroll.vadjustment.connect('notify::value', () => this._markMore());
+        for (const child of [this._mark, this._scroll, this._detail, this._more]) this._words.add_child(child);
         this.actor.add_child(this._words);
         this.answer = new Answer(this.actor, copy);
         for (const button of Object.values(buttons)) this.actor.add_child(button);
@@ -171,7 +175,7 @@ export class Pill {
         if (this.isOpen) this._stopGrowing();
         this.answer.end();
         this._shownMark = null;
-        this._scroll.opacity = this._detail.opacity = 255;
+        this._scroll.opacity = this._detail.opacity = this._more.opacity = 255;
     }
 
     _stopGrowing() {
@@ -235,6 +239,14 @@ export class Pill {
     scroll(lines) {
         const place = this._scroll.vadjustment;
         place.value += lines * 18;
+    }
+
+    _markMore() {
+        const {value, upper, page_size: page} = this._scroll.vadjustment;
+        this._more.visible = this._face?.kind === 'question' && upper > page + 1;
+        if (!this._more.visible) return;
+        const height = Math.max(12, Math.round(page * page / upper));
+        this._more.set({y: this._scroll.y + Math.round((page - height) * value / (upper - page)), height});
     }
 
     /** They come in only when they can be used. */
@@ -314,6 +326,9 @@ export class Pill {
         this._title.set_height(this._face.isMessage ? shown : -1);
         this._scroll.set({x: left, y: top, width: room, height: shown});
         this._detail.set({x: left, y: top + shown + 1, width: room});
+        this._more.x = left + room + 2;
+        this._more.style = `border-radius: 2px; background-color: ${css([...this._colours.text.slice(0, 3), 0.3])};`;
+        this._markMore();
         this._words.set_size(width, height);
     }
 
@@ -436,7 +451,7 @@ export class Pill {
         if (answer) {
             answer.draw(time, frame);
             // The words of before, on their way out.
-            this._scroll.opacity = this._detail.opacity = Math.round(255 * frame.title);
+            this._scroll.opacity = this._detail.opacity = this._more.opacity = Math.round(255 * frame.title);
             this._words.y = 0;
         } else {
             const whole = motion.contentWidth, {width: most, height: high} = this._place;
