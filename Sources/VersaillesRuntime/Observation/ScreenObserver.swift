@@ -1274,8 +1274,12 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         let steadyTime = brought.needsOnlyFocus ? Self.steadyTime : configuration.quietAfterChange
         let ceiling = startedAt.advanced(by: configuration.settleTimeout)
         // A reading started now must end by the ceiling: what is not ready by then is read there.
-        func hasTimeToRead() -> Bool {
-            clock.now.advanced(by: maxDuration(latestObservation?.measurement.snapshotDuration ?? .zero, steadyTime)) <= ceiling
+        func readTime() -> Duration { maxDuration(latestObservation?.measurement.snapshotDuration ?? .zero, steadyTime) }
+        func hasTimeToRead() -> Bool { clock.now.advanced(by: readTime()) <= ceiling }
+        /// One only to think on, started now, does not keep the one that counts from ending in time; or no other would count.
+        func hasTimeToReadAhead() -> Bool {
+            hasTimeToRead() && (clock.now.advanced(by: readTime() * 2) <= ceiling
+                || max(clock.now, readsFrom).advanced(by: readTime()) > ceiling || accessibilityReader.observesChanges(of: app) != true)
         }
         func capture() async throws -> ScreenObservation {
             let observation = try await captureSnapshotBody(
@@ -1294,7 +1298,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
             return true
         }
         var window: ScreenLook?
-        var readings = 0
+        var (readings, readAhead) = (0, false)
         // The last reading that was given up.
         var earlier: AccessibilitySnapshot?
         while clock.now < ceiling {
@@ -1335,20 +1339,22 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
                     // Two at most before the one at the ceiling: a window that keeps changing is not read again and again.
                     if !brought.needsOnlyFocus, readings == 2 { return nil }
                 }
-            } else if !mayRead, early != nil, readings == 0, hasTimeToRead(),
+            } else if !mayRead, early != nil, !readAhead, readings == 0, hasTimeToReadAhead(),
                       signalAt.map({ $0.advanced(by: configuration.heardQuietWindow) <= lookedAt }) ?? true,
                       await look(expecting: app.pid)?.windowFrame != nil {
-                readings = 1
+                readAhead = true
                 let heardBefore = heardChanges + movedFrames
                 do {
                     let observation = try await capture()
                     let read = observation.update.snapshot
                     // It is waited for in any case, and handed out by that wait.
                     if BroughtApplication.showsPage(read) { return nil }
-                    if read.app.pid == app.pid, BroughtApplication.mayBeWhole(read, since: nil), handOut(observation, heardBefore: heardBefore) {
-                        earlier = read
-                    }
+                    // Of one that announces nothing no reading counts before the ceiling: this is the only one to think on.
+                    let isEnough = BroughtApplication.mayBeWhole(read, since: nil)
+                        || accessibilityReader.observesChanges(of: app) != true && !WaitingAnswers.isLoading(read, since: nil)
+                    if read.app.pid == app.pid, isEnough, handOut(observation, heardBefore: heardBefore) { earlier = read }
                 } catch where !(error is CancellationError) {}
+                continue
             }
             try await clock.sleep(for: min(Self.readinessPoll, maxDuration(clock.now.duration(to: ceiling), .zero)))
         }
