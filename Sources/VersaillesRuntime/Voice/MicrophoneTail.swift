@@ -91,6 +91,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         /// What it already heard.
         var aside: [Heard] = []
         var line: [Heard] = []
+        /// Up to where the owner was heard, kept in the line or not.
+        var heardUntil: UInt64 = 0
         /// Nothing from before this is handed on.
         var begins: UInt64 = 0
         /// What came after this waits longer.
@@ -281,6 +283,7 @@ public final class MicrophoneTail: @unchecked Sendable {
             // The one before, after the next took its place.
             guard state.owner == microphone else { return (isRead ? [heard] : [], [], false) }
             guard let heard = heard.since(state.seam) else { return ([], [], false) }
+            state.heardUntil = heard.end
             if keeps { Self.append(heard, to: &state) }
             // The listening for the name reads the sound itself.
             let reads = keeps && !(isRead && microphone == .wake) && Self.isTimeToRead(heard, &state)
@@ -353,9 +356,17 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     /// The microphone before has to reach the first sound of this one, unless it closed or gives nothing more.
     private func mayJoin(_ microphone: Microphone, _ state: State) -> Bool {
-        guard let first = state.aside.first, let last = state.line.last, let owner = state.owner, owner != microphone,
-              last.end < first.start else { return true }
+        guard let first = state.aside.first, let owner = state.owner, owner != microphone,
+              let reached = Self.reached(state), reached < first.start else { return true }
         return state.aside.reduce(0) { $0 + $1.duration } >= (state.isToStop ? Self.patienceToStop : Self.patience)
+    }
+
+    /// Up to where the microphone before has nothing more to give; nil when all it brings is for nobody. The line is empty right
+    /// after a request, whose words are not kept, and what is said next may still be on its way.
+    private static func reached(_ state: State) -> UInt64? {
+        if let last = state.line.last { return last.end }
+        guard state.isKept, state.repliesPlaying == 0 else { return nil }
+        return max(state.heardUntil, state.begins, state.quietAt)
     }
 
     private func join(_ microphone: Microphone, keeps: Bool, isRead: Bool, in state: inout State) -> [Heard] {
@@ -375,6 +386,7 @@ public final class MicrophoneTail: @unchecked Sendable {
         state.joining = nil
         state.aside = []
         state.owner = microphone
+        state.heardUntil = own.last?.end ?? state.heardUntil
         state.line = []
         if keeps { (before + own).forEach { Self.append($0, to: &state) } }
         // Opened ahead, with nobody listening yet, the release is still to come.
