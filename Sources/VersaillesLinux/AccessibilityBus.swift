@@ -449,10 +449,16 @@ final class AccessibilityBus: Sendable {
         return await together(own) { await self.windows(of: $0.0) }.flatMap { $0 }
     }
 
-    /// GTK tells what is in a menu with the window it opened from, in places that are not the menu's own. The others tell it by itself, if at all.
-    func tellsMenusWithTheirWindow(_ window: ShellWindow) async -> Bool {
-        guard let one = await siblings(of: window).first else { return false }
-        return await toolkit(of: one.object).lowercased().hasPrefix("gtk")
+    /// Whether what is in a menu is told with the window it opened from, in places that are not the menu's own.
+    func tellsMenusWithTheirWindow(_ menu: ShellWindow) async -> Bool {
+        let windows = await siblings(of: menu)
+        guard let one = windows.first else { return false }
+        return Self.isToldWithItsWindow(menu, among: windows, toolkit: await toolkit(of: one.object))
+    }
+
+    /// GTK does so. A menu that is there by itself tells its own things, and one that could not be read is not known by its window.
+    static func isToldWithItsWindow(_ menu: ShellWindow, among windows: [Window], toolkit: String) -> Bool {
+        toolkit.lowercased().hasPrefix("gtk") && !windows.isEmpty && alike(windows, menu).isEmpty
     }
 
     private func match(for window: ShellWindow) async -> Window? {
@@ -659,7 +665,12 @@ final class AccessibilityBus: Sendable {
     /// Nil when some part of the window was not read, when a password is there and nobody says where, and for a window with nothing inside.
     static func passwords(in tree: Tree) -> [Rect]? {
         guard !tree.unread, tree.nodes.count > 1 else { return nil }
-        let places = tree.nodes.indices.filter { tree.nodes[$0].isSecret }.map { cover($0, in: tree.nodes) }
+        // A page with nothing in it was not told yet, as in `passwords(in parts:)`.
+        let full = Set(tree.nodes.compactMap(\.parent))
+        let places = tree.nodes.indices.filter { index in
+            let node = tree.nodes[index]
+            return node.isSecret || !full.contains(index) && [AccessibleKind.webDocument, AccessibleKind.webFrame].contains(node.role)
+        }.map { cover($0, in: tree.nodes) }
         return places.contains { $0.map { $0.size.width < 0 || $0.size.height < 0 } != false } ? nil : places.compactMap { $0 }
     }
 

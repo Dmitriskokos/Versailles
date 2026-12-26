@@ -29,6 +29,12 @@ struct LinuxPrivacyTests {
         #expect(AccessibilityBus.passwords(in: .init(nodes: [root])) == nil, "a window with nothing inside")
         #expect(AccessibilityBus.passwords(in: .init()) == nil)
         #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(AccessibleKind.passwordText, nil)])) == nil, "there is one, nobody says where")
+        for role in [AccessibleKind.webDocument, AccessibleKind.webFrame] {
+            var text = node(116, field)
+            text.parent = 1
+            #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(role, field)]))?.count == 1, "a page that was not told yet")
+            #expect(AccessibilityBus.passwords(in: .init(nodes: [root, node(role, field), text])) == [])
+        }
     }
 
     @Test("A browser tells its passwords only with a page that has something in it")
@@ -120,6 +126,18 @@ struct LinuxPrivacyTests {
         #expect(!AccessibilityBus.isDrawn(Rect(x: 327, y: 200, width: 320, height: 40), isOpenField: true, in: list))
         #expect(!AccessibilityBus.isDrawn(Rect(x: 40, y: 410, width: 320, height: 40), isOpenField: true, in: list))
         #expect(!AccessibilityBus.isDrawn(Rect(x: 327, y: 410, width: 320, height: 40), isOpenField: false, in: list))
+    }
+
+    @Test("Only GTK tells a menu with its window, and only one that is not there by itself")
+    func toldWithTheirWindow() throws {
+        func shown(_ width: Double) -> AccessibilityBus.Window {
+            .init(object: Accessible(program: ":1.5", path: "/1"), title: "", states: AccessibleStates(.showing), extents: Rect(x: 0, y: 0, width: width, height: 200))
+        }
+        let menu = try window(1, kind: 9)
+        #expect(AccessibilityBus.isToldWithItsWindow(menu, among: [shown(900)], toolkit: "GTK"))
+        #expect(!AccessibilityBus.isToldWithItsWindow(menu, among: [shown(900), shown(300)], toolkit: "GTK"), "it is there, and was not read")
+        #expect(!AccessibilityBus.isToldWithItsWindow(menu, among: [shown(900)], toolkit: "Qt"))
+        #expect(!AccessibilityBus.isToldWithItsWindow(menu, among: [], toolkit: "GTK"))
     }
 
     @Test("A menu that its program tells with the window it opened from is hidden unless that one was read and has no password")
