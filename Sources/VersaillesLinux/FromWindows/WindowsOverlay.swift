@@ -289,41 +289,50 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
 /// The visible cursor that travels to each point before the real mouse acts. The extension moves it with the frames of the screen
 /// (`cursor.js`), and says how long it takes.
-public final class WindowsPointerGuide: PointerGuide, @unchecked Sendable {
+public actor WindowsPointerGuide: PointerGuide {
     private let host: WindowsUIHost?
-    private let pulseLock = NSLock()
-    private var isPulsing = false
+    private let clock: any Clock<Duration>
+    private var ring: (@Sendable () async -> Void)?
 
-    public init(host: WindowsUIHost? = nil) { self.host = host }
+    public init(host: WindowsUIHost? = nil, clock: any Clock<Duration> = ContinuousClock()) {
+        self.host = host
+        self.clock = clock
+    }
 
     public func travel(to point: Point) async {
         guard !Task.isCancelled else { return }
-        pulseLock.withLock { isPulsing = false }
+        ring = nil
         guard let time = await host?.arrowTravels(to: point), time > .zero else { return }
         // One frame more, so it was drawn there when the click goes out.
-        try? await Task.sleep(for: time + .milliseconds(16))
+        try? await clock.sleep(for: time + .milliseconds(16))
     }
 
     public func click() async {
-        guard !Task.isCancelled else { return }
-        pulseLock.withLock { isPulsing = true }
-        host?.arrow(.click)
+        guard !Task.isCancelled, let host else { return }
+        host.arrow(.click)
+        ring = Self.pulse(on: clock)
+    }
+
+    // The click goes out at once. The last step may finish well after the ring started.
+    private static func pulse(on clock: some Clock<Duration>) -> @Sendable () async -> Void {
+        let end = clock.now.advanced(by: .milliseconds(200))
+        return {
+            if clock.now < end { try? await clock.sleep(until: end, tolerance: nil) }
+        }
     }
 
     public func beginTyping(near point: Point?) async {
         guard !Task.isCancelled else { return }
-        pulseLock.withLock { isPulsing = false }
+        ring = nil
         host?.arrow(.type, point)
     }
 
-    /// The last ring is seen to its end by the extension alone, whatever comes next: nothing waits for it.
     public func waitForClickPulse() async {
-        guard pulseLock.withLock({ isPulsing }) else { return }
-        try? await Task.sleep(for: .milliseconds(200))
+        await ring?()
     }
 
     public func finish() async {
-        pulseLock.withLock { isPulsing = false }
+        ring = nil
         host?.arrow(.leave)
     }
 }
