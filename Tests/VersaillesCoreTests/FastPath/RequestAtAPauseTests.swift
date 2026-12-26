@@ -5,7 +5,7 @@ import Testing
 private struct Catalog: FastPathApplicationResolving {
     /// Name, and whether it is open.
     static let apps: [(name: String, isOpen: Bool)] = [
-        ("Notas", true), ("Mail", true), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
+        ("Notas", true), ("Mail", true), ("Terminal", false), ("Calculator", false), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
     ]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
@@ -108,6 +108,37 @@ struct RequestAtAPauseTests {
     func less(sentence: String) {
         #expect(pause.rest(of: "abre o Notas", in: sentence) == .nothing)
     }
+
+    @Test("each window goes to its side once, leaving the last order to the final", arguments: [
+        ("Abre o Terminal na direita", "depois abre a Calculadora na esquerda", "e faz várias contas"),
+        ("Abre o Terminal na direita", "depois a Calculadora na esquerda", "e apaga o arquivo"),
+        ("Open my Terminal to the right", "and then open the Calculator app on the left", "and do a bunch of calculations"),
+    ])
+    func twoWindows(first: String, next: String, rest: String) throws {
+        let second = next.split(separator: " ").drop(while: { ["and", "then", "depois"].contains($0) }).joined(separator: " ")
+        let both = first + ", " + next, whole = both + " " + rest
+        #expect(pause.mayRunAlready(in: first, after: []) == first)
+        #expect(pause.mayRunAlready(in: both, after: [first]) == second)
+        #expect(pause.mayRunAlready(in: whole, after: [first, second]) == nil)
+        #expect(pause.rest(of: first + ", " + second, in: whole) == .request(rest, continues: false))
+        #expect(pause.rest(of: first + ", " + second, in: both) == .nothing)
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: whole, isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        let sent = live.atRest(speech)
+        #expect(sent.compactMap { if case let .immediate(t) = $0.kind { t.text } else { nil } } == [first, second])
+        #expect(live.atRest(speech).isEmpty)
+        speech.isFinal = true
+        let final = try #require(live.ingest(speech).last)
+        guard case let .finalTurn(tail) = final.kind else { Issue.record("missing tail"); return }
+        #expect(tail.text == rest)
+    }
+
+    @Test("a side alone, a denial and words to write never place windows", arguments: [
+        "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
+        "escreve abre o Terminal na direita e faz", "open Unknown on the left and do", "open Terminal on the right of the text",
+    ])
+    func noWindow(_ text: String) { #expect(pause.mayRunAlready(in: text, after: []) == nil) }
 
     // MARK: Still being said
 

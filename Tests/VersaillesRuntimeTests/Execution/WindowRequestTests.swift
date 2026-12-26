@@ -42,7 +42,7 @@ struct WindowRequestTests {
         ("Põe o Lumora na esquerda.", [left]), ("lumora na metade direita da tela", [right]), ("E o Cartas na direita.", ["open \"Cartas\"", right]),
         ("joga essa janela pra direita", [right]), ("abre o Bloco Azul do lado esquerdo, por favor", ["open \"Bloco Azul\"", left]),
         ("agora encosta a janela do Cartas à esquerda", ["open \"Cartas\"", left]),
-        ("Put Lumora on the left.", [left]), ("And Letters on the right.", ["open \"Cartas\"", right]), ("move this window to the right half of the screen", [right]),
+        ("Open my Bloco Azul app on the left", ["open \"Bloco Azul\"", left]), ("Put Lumora on the left.", [left]), ("And Letters on the right.", ["open \"Cartas\"", right]), ("move this window to the right half of the screen", [right]),
         ("can you snap this window left", [left]),
     ])
     func oneHalf(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
