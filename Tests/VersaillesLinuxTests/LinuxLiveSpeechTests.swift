@@ -159,7 +159,9 @@ private final class UnansweredOverlay: Overlay {
         /// At rest with nothing left to begin: between a part and the turn of the final there is a moment that looks the same.
         func rests() async throws {
             try await eventually("nothing goes on") {
-                await assembly.isResting() && assembly.voiceOfTheSession?.isMidRequest != true && assembly.voiceOfTheSession?.live?.queueTask == nil
+                let voice = assembly.voiceOfTheSession
+                guard await assembly.isResting(), voice?.isMidRequest != true else { return false }
+                return await MainActor.run { voice?.live?.live.queueTask == nil }
             }
         }
         var opened: [String] {
