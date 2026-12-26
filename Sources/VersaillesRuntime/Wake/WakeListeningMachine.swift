@@ -36,6 +36,8 @@ public struct WakeTimings: Hashable, Sendable {
     public var riseWindow: Duration
     /// How far back new speech is still read again, when what came before it was something else.
     public var lookBack: Duration
+    /// The longest sentence, with its name, read at a short pause. "Versailles, abre os ajustes do sistema" takes over 2.5 s.
+    public var pauseReach: Duration
     /// While a sound goes on, checks that find no name come at most once in this long, after `spareChecks` in a row.
     public var checkInterval: Duration
     public var spareChecks: Int
@@ -48,6 +50,7 @@ public struct WakeTimings: Hashable, Sendable {
         midSentence: Duration = .milliseconds(1_200),
         riseWindow: Duration = .milliseconds(2_500),
         lookBack: Duration = .milliseconds(3_500),
+        pauseReach: Duration = .milliseconds(3_500),
         checkInterval: Duration = .seconds(10),
         spareChecks: Int = 2
     ) {
@@ -58,6 +61,7 @@ public struct WakeTimings: Hashable, Sendable {
         self.midSentence = midSentence
         self.riseWindow = riseWindow
         self.lookBack = lookBack
+        self.pauseReach = pauseReach
         self.checkInterval = checkInterval
         self.spareChecks = spareChecks
     }
@@ -615,7 +619,7 @@ public struct WakeListeningMachine: Sendable {
               recognition.heldSince == nil, !recognition.wasRise, recognition.pausesRead < 3 else { return false }
         let elapsed = clock.now - recognition.startedAt
         // The name alone is shorter, and most people pause after it.
-        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= timings.lookBack - .seconds(1)
+        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= timings.pauseReach
     }
 
     /// It was a pause: the sentence is read again from its first word, with what comes now.

@@ -170,7 +170,7 @@ struct WholeRequestAtAPauseTests {
         #expect(speak(to: &machine).isEmpty)
     }
 
-    @Test("the pause after the name, and a sentence too long to be read again, are left alone", arguments: [700, 2_600])
+    @Test("the pause after the name, and a sentence too long to be read again, are left alone", arguments: [700, 3_600])
     func whatIsNotRead(length: Int) {
         var machine = machine()
         #expect(speak(length, to: &machine).isEmpty)

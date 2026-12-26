@@ -12,9 +12,9 @@ public struct RequestAtAPause: Sendable {
         case request(String, continues: Bool)
     }
 
-    private let fastPath: FastPathEngine
+    let fastPath: FastPathEngine
     private let applicationNames: @Sendable () -> [String]
-    private let locale: String
+    let locale: String
 
     public init(fastPath: FastPathEngine, applicationNames: @escaping @Sendable () -> [String], locale: String) {
         self.fastPath = fastPath
@@ -23,8 +23,11 @@ public struct RequestAtAPause: Sendable {
     }
 
     /// Whether `request` may run at the pause: one clause that no other name or number goes on from, which only moves the screen, pauses
-    /// what plays, or opens an app, which goes again if they then say "não, o Safari" (``OpeningTakenBack``).
-    public func mayRun(_ request: String) -> Bool {
+    /// what plays, or opens an app, which goes again if they then say "não, o Safari" (``OpeningTakenBack``). And what only the pause
+    /// runs (``isWholeOrder(_:)``).
+    public func mayRun(_ request: String) -> Bool { mayRunWhileSaid(request) || isWholeOrder(request) }
+
+    private func mayRunWhileSaid(_ request: String) -> Bool {
         var live = coordinator()
         let requests = live.atThePause(transcript(request))
         guard requests.count == 1, live.hasReadEverything, case .immediate = requests[0].kind,
@@ -66,7 +69,7 @@ public struct RequestAtAPause: Sendable {
         var ready: [String] = []
         for request in requests {
             // Read alone, as ``rest(of:in:)`` will: one that is not whole there would be asked again.
-            guard case let .immediate(order) = request.kind, mayRun(order.text) else { break }
+            guard case let .immediate(order) = request.kind, mayRunWhileSaid(order.text) else { break }
             ready.append(order.text)
         }
         guard ready.count > done.count, ready.starts(with: done) else { return nil }
@@ -105,6 +108,7 @@ public struct RequestAtAPause: Sendable {
         if said.starts(with: known), said.dropFirst(known.count).allSatisfy(LiveSpeechCoordinator.softWords.contains) { return .nothing }
         // A cough, and less of it was written this time.
         if known.starts(with: said) { return .nothing }
+        if !mayRunWhileSaid(done), let order = wholeOrder(done) { return rest(after: order, in: sentence, opened: opened) }
         // An application opened and then placed: what ran is not what was said, word by word.
         if opened, var live = coordinator(after: done.components(separatedBy: ", "), in: sentence), live.hasOpenedBeforeThePlace {
             return rest(from: live.ingest(transcript(sentence, isFinal: true)), of: sentence)
@@ -155,7 +159,9 @@ public struct RequestAtAPause: Sendable {
     }
 
     private func coordinator() -> LiveSpeechCoordinator {
-        LiveSpeechCoordinator(fastPath: fastPath, applicationNames: applicationNames, createsAfterPause: false)
+        var live = LiveSpeechCoordinator(fastPath: fastPath, applicationNames: applicationNames, createsAfterPause: false)
+        live.opensSystemTools = true
+        return live
     }
 
     private func transcript(_ text: String, isFinal: Bool = false) -> Transcript {
