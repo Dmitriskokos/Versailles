@@ -12,6 +12,7 @@
 
 #include "utf8.h"
 #include "versailles_win_keys.h"
+#include "versailles_win_screen.h"
 #include "win_settings.h"
 #include "win_ui.h"
 
@@ -456,36 +457,23 @@ void versailles_win_keys_set_presence_callback(versailles_win_presence_callback 
 }
 
 int versailles_win_session_facts(int* out_locked, int* out_on_screen) {
-    int locked = 0;
+    const int locked = versailles_win_session_locked();
     int onScreen = 1;
     LPWSTR buffer = nullptr;
     DWORD bytes = 0;
-    if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &buffer, &bytes)
-        && buffer && bytes >= sizeof(WTSINFOEXW)) {
+    const bool answered = WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &buffer, &bytes)
+        && buffer && bytes >= sizeof(WTSINFOEXW);
+    if (answered) {
         const auto* info = reinterpret_cast<const WTSINFOEXW*>(buffer);
         if (info->Level == 1) {
             const auto& level1 = info->Data.WTSInfoExLevel1;
             onScreen = (level1.SessionState == WTSActive) ? 1 : 0;
-            if (level1.SessionFlags == WTS_SESSIONSTATE_LOCK) locked = 1;
-            else if (level1.SessionFlags == WTS_SESSIONSTATE_UNLOCK) locked = 0;
         }
         WTSFreeMemory(buffer);
     }
-    // Confirm the active input desktop name when available: "Winlogon" means locked.
-    if (!locked) {
-        if (HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS)) {
-            wchar_t name[64]{};
-            DWORD needed = 0;
-            if (GetUserObjectInformationW(desktop, UOI_NAME, name, sizeof(name), &needed)
-                && _wcsicmp(name, L"Default") != 0) {
-                locked = 1;
-            }
-            CloseDesktop(desktop);
-        }
-    }
     if (out_locked) *out_locked = locked;
     if (out_on_screen) *out_on_screen = onScreen;
-    return 1;
+    return answered ? 1 : 0;
 }
 
 int versailles_win_lid_closed(void) {

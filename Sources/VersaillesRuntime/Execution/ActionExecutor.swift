@@ -66,6 +66,8 @@ public struct ActionExecutionResult: Hashable, Sendable {
     public var typedFrom: Int?
     /// A text was typed over, and the new one could not go on to its end: neither of them is whole.
     public var stoppedHalfway = false
+    /// The screen went out of reach, so the step did not go on: the request ends with that reason.
+    public var outOfReach: ScreenOutOfReach? = nil
 
     /// Refused before anything reached the screen: it is as it was, and nothing on it is waited for.
     public var wasRefusedUntouched: Bool {
@@ -660,6 +662,8 @@ public struct ActionExecutor: Sendable {
         let tracker = StepMetadataTracker()
         let pointer = StepPointer()
         let executionTask = Task<Void, Error> {
+            // A press by accessibility goes through no key or mouse, so the hands are asked before any step.
+            if let reason = self.input.outOfReach { throw reason }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 do {
@@ -727,6 +731,7 @@ public struct ActionExecutor: Sendable {
         }
 
         var outcome: ActionOutcome
+        var refused: ScreenOutOfReach?
         do {
             try await withTaskCancellationHandler {
                 await interruptSession.state.beginStep(id: stepID) {
@@ -743,6 +748,7 @@ public struct ActionExecutor: Sendable {
         } catch VersaillesError.cancelled {
             outcome = .cancelled
         } catch {
+            refused = error as? ScreenOutOfReach
             outcome = Task.isCancelled ? .cancelled : .failed(reason: Self.describe(error))
         }
 
@@ -768,7 +774,7 @@ public struct ActionExecutor: Sendable {
         }
 
         let metadata = await tracker.snapshot()
-        return await finish(
+        var result = await finish(
             step: step,
             outcome: outcome,
             start: start,
@@ -776,6 +782,8 @@ public struct ActionExecutor: Sendable {
             interruptSource: interruptSource,
             metadata: metadata
         )
+        result.outOfReach = refused
+        return result
     }
 
     private func finish(

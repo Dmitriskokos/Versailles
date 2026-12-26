@@ -7777,6 +7777,11 @@ public actor SessionCoordinator {
             return .stopTurnCleanly
         }
 
+        if let reason = executionResult.outOfReach {
+            currentObservation = nil
+            return await stopOutOfReach(reason, generation: generation)
+        }
+
         return await readAfter(
             step, on: resolvedElement, result: executionResult, watch: watch, observationBefore: observationBefore,
             generation: generation, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next)
