@@ -266,8 +266,8 @@ sudo apt install ~/.versailles-build/versailles_*.deb
 
 Open Versailles, then **log out and in again, once**: on Wayland only the shell
 may see the windows, press keys and take pictures, so Versailles brings a small
-GNOME extension, which GNOME loads at login. It obeys only the app in
-`/usr/lib/versailles`, takes no picture and presses nothing while the system
+GNOME extension, which GNOME loads at login. It talks only to the app it opened
+itself, by a private channel, takes no picture and presses nothing while the system
 asks for a password, and is off while the screen is locked.
 
 `Ctrl+Alt+Space` opens the bar, until you record another shortcut. The pill,
@@ -280,12 +280,10 @@ voice of the answers, in Portuguese and English, is a download there too
 `versailles-linux` does from a terminal what is useful to diagnose: `probe`,
 `windows`, `screenshot`, `run "…"`, `open`, `say`, `listen`, `permissions`,
 `hardware` and `secrets`. The package leaves it out; `scripts/package-linux.sh
---diagnostics` puts it in one for a test machine. For the extension to answer a
-build of yours, copy its folder from
-`/usr/share/gnome-shell/extensions/versailles@versailles.dev` to
-`~/.local/share/gnome-shell/extensions` and start the shell with
-`VERSAILLES_SHELL_TRUSTS=<folder of the build>/` (the last slash counts). More
-in [`docs/arquitetura/linux.md`](docs/arquitetura/linux.md) (Portuguese).
+--diagnostics` puts it in one for a test machine. The ones that need the screen
+work only with `Resources/linux/development.js` copied beside the extension,
+which no package has. More in
+[`docs/arquitetura/linux.md`](docs/arquitetura/linux.md) (Portuguese).
 
 ## Documentation
 

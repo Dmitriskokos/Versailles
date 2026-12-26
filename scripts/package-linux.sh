@@ -4,8 +4,7 @@
 #
 # Usage: scripts/package-linux.sh [--diagnostics] [VERSION]
 #
-#   --diagnostics   adds the command `versailles-linux`, which the extension then answers as it answers the app. For a test
-#                   machine, never for people: the version says so.
+#   --diagnostics   adds the command `versailles-linux`. For a test machine, never for people: the version says so.
 #
 # Needs, besides Swift: libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev
 set -euo pipefail
@@ -39,12 +38,12 @@ install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
 install -m 644 Resources/linux/settings.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 install -m 644 "Resources/linux/$EXTENSION"/* Resources/Cursor/{moving,click,typing}.svg "$SHELL_FOLDER/"
+# Of whoever builds it, who may have left a copy there.
+rm -f "$SHELL_FOLDER/development.js"
 install -m 644 Resources/AppIcon/AppIcon.svg "$SHELL_FOLDER/versailles.svg"
 if (( ${#PROGRAMS[@]} > 1 )); then
     install -d "$STAGE/usr/bin"
     ln -s ../lib/versailles/versailles-linux "$STAGE/usr/bin/versailles-linux"
-    sed -i "s|^const PROGRAMS = \['/usr/lib/versailles/VersaillesLinuxApp'|&, '/usr/lib/versailles/versailles-linux'|" "$SHELL_FOLDER/extension.js"
-    grep -q "^const PROGRAMS = .*/versailles-linux'" "$SHELL_FOLDER/extension.js"
 fi
 install -D -m 644 Resources/AppIcon/AppIcon.svg "$SHARE/icons/hicolor/scalable/apps/$APP.svg"
 install -D -m 644 "Resources/linux/$APP.desktop" "$SHARE/applications/$APP.desktop"

@@ -35,19 +35,24 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
 | `LinuxMenuCommand`, `LinuxItems`, `LinuxMedia` | Menus e tela cheia, item novo, e o que está tocando |
 | `LinuxTabSearch` | A busca de abas. Ainda não encontra nenhuma e não está ligada |
-| `LinuxProviderSession` | Os serviços escolhidos, ou nenhum |
+| `LinuxProviderSession` | Os serviços escolhidos, ou nenhum, e o motivo quando ninguém decide |
 
 A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta responde primeiro (`WindowsOverlay.handleAction`), depois a voz (`heard`), e o app fica com Ajustes e “Sair”. Um caso novo não obriga a mudar os outros. `.shortcut(fase, at:)` leva as teclas do atalho como se movem, no relógio do `MicrophoneTail`; por enquanto a extensão só manda `.hotkeyPressed`.
 
-**Só no computador.** Quem escolheu isso tem `fastPathOnlyUserChoice` no `onboarding.json`, ao lado do `providers.json`. A sessão então nasce sem serviço nenhum: ninguém decide, escreve, ouve nem fala fora daqui, nem adianta nada. Um `onboarding.json` que não dá para ler vale como “sim”. `LocalOnlySessionTests` monta a sessão do app com todos os serviços configurados e conta o que tentou sair.
+**Só no computador.** Quem escolheu isso tem `fastPathOnlyUserChoice` no `onboarding.json`, ao lado do `providers.json`. A sessão então nasce sem serviço nenhum: ninguém decide, escreve, ouve nem fala fora daqui, nem adianta nada. Um `onboarding.json` que não dá para ler vale como “sim”. A escolha fica em Configurações › Provedores, e guardar uma chave que decide a desliga, como no Mac. `LocalOnlySessionTests` monta a sessão do app com todos os serviços configurados e conta o que tentou sair.
+
+**Quem decide vem primeiro.** Um modelo de texto só é oferecido quando há um de decisão que funciona (`models(in:)`), como no Mac: sem ele, nenhum pedido sai, e a pessoa lê o que falta.
+
+**O chaveiro fechado não é chave que falta.** A `libsecret` responde “nada” nos dois casos, então `versailles_secret_read` pergunta de novo se há uma guardada. A recusa vira um `SecretAccessProblem`, que a pessoa ouve (`DecisionProblem.unreadableKey`), e nada é salvo por cima do que não deu para ler. Fechar a pergunta do chaveiro também não dá erro: por isso `setSecret` lê a chave de volta antes de dizer que guardou.
 
 ## Segurança
 
-- A extensão só atende o app instalado, `/usr/lib/versailles/VersaillesLinuxApp`, conferido pelo processo de quem chama. A conferência separa os programas uns dos outros; não é uma barreira contra um programa feito para enganar que já rode na conta da pessoa.
-- O que se faz na barra e nas perguntas é endereçado só ao app, e não anunciado a todos os programas do barramento.
-- `VERSAILLES_SHELL_TRUSTS` só vale para a extensão numa pasta de quem desenvolve, e `VERSAILLES_RESOURCES`, numa compilação de depuração. O que o pacote instala não olha nenhuma das duas.
-- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`: nesse pacote a extensão atende também o comando, e a versão termina em `+diagnostics`.
-- Se outro programa tem o nome `dev.versailles.Versailles`, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
+- **Um canal só dos dois.** A extensão abre o app e lhe entrega um soquete particular (`channel.js`, `ShellChannel.swift`). Ele não tem nome nem passa pelo barramento: nenhum outro programa da pessoa consegue abri-lo, escutá-lo ou ficar no lugar de um dos lados. A extensão só atende quem ela mesma abriu, e o app só aceita um soquete cuja outra ponta é o processo do GNOME desta sessão.
+- No barramento fica só um pedido sem resposta, `Open`: abre o app ou, se ele já está aberto, os Ajustes. É o que o ícone faz. O app aberto de outro jeito não vê a tela nem age: pede `Open` e sai. Sem extensão para atender, ele fica aberto só para dizer nos Ajustes o que falta.
+- O app não deixa os outros programas da pessoa lerem a memória nem os arquivos abertos dele (`versailles_keep_to_itself`). A foto da tela e a conversa com a janela de Ajustes também passam por soquetes só deles.
+- `VERSAILLES_RESOURCES` só vale numa compilação de depuração. O que o pacote instala não olha essa variável.
+- O comando `versailles-linux` não vai no pacote. Quem testa em outra máquina o acrescenta com `scripts/package-linux.sh --diagnostics`, e a versão termina em `+diagnostics`.
+- Sem extensão para atender, o app guarda o nome `dev.versailles.Versailles` para não abrir duas vezes. Se outro programa o tem, o app não abre, e um aviso do sistema diz qual programa fechar, quando dá para saber.
 - Um clique do próprio agente nunca responde a uma pergunta: a extensão ignora nos botões dela o que ela mesma injetou, e o mouse do agente passa por baixo da pílula.
 - Nada é clicado, digitado ou fotografado enquanto o sistema pede uma senha. Isso vale também para o que passa por fora da extensão, pelo AT-SPI: `ShellState.whenFree` recusa antes.
 - O teclado e o mouse da pessoa só são escutados enquanto há um pedido em andamento (`LinuxInputDriver.setWorking`), e só chegam ao app como "tecla", "clique" ou "Esc", nunca qual tecla.
@@ -55,7 +60,8 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - O Chrome só monta a árvore da página quando alguém pede os atributos de uma janela (`GetAttributes`). Sem isso, um campo de senha não seria conhecido nem coberto. `AccessibilityBus.wake` faz esse pedido em todo caminho que olha uma janela.
 - O Chrome conta as posições a partir da sombra da janela; a maioria, da borda. `ShellWindow.place` descobre pelo tamanho que o programa informa. Sem isso, a tarja das senhas e os cliques saem deslocados quando a janela não está maximizada.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
-- Com a tela bloqueada a extensão sai, o app fecha o microfone, desiste da pergunta que esperava resposta e esquece a conversa. Os dois se encontram de novo no desbloqueio.
+- Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre a mesma pergunta. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
+- Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, desiste da pergunta que esperava resposta e esquece a conversa. O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
 
 ## O que cada programa conta de um jeito
 
@@ -85,7 +91,39 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 
 ## Protocolo da extensão
 
-Nome `dev.versailles.Shell`, objeto `/dev/versailles/Shell`. `Call(método, argumentos em JSON)` devolve JSON; `Picture(arquivo, cursor)` escreve um PNG no arquivo recebido; o sinal `Event(tipo, detalhes em JSON)` vai só para quem chamou `Watch` ou `Attach`. Os métodos estão em `METHODS`, no `extension.js`.
+O app recebe o soquete no descritor 3 e a versão do contrato em `VERSAILLES_CHANNEL`. Nele os dois falam D-Bus sem barramento, no objeto `/dev/versailles/Shell`:
+
+- `Call(método, argumentos em JSON)` devolve JSON. Os métodos estão em `METHODS`, no `extension.js`.
+- `Picture(arquivo, cursor)` escreve um PNG no arquivo recebido.
+- O sinal `Event(mensagem)` conta ao app o que aconteceu.
+
+Cada mensagem é um objeto JSON:
+
+```json
+{"version":1,"id":42,"at":81234567,"until":82734567,"about":41,"kind":"gesture","details":{"phase":"pressed"}}
+```
+
+| Campo | O que é |
+|---|---|
+| `version` | A versão do contrato, hoje 1. Outra não é lida. Muda quando um campo ou um tipo muda de sentido; um tipo novo não muda a versão, e quem não o conhece o ignora |
+| `id` | Conta de um em um. Uma mensagem com número já passado é ignorada |
+| `at` | Quando aconteceu, em microssegundos do relógio monotônico, o mesmo do `DispatchTime` e do `MicrophoneTail` |
+| `until` | Validade: a partir daí não se age mais por ela. Só o que começa ou aprova algo vence. O que para, recusa ou desfaz vale sempre, com ou sem `until`. O que começa ou aprova sem `until` é recusado |
+| `about` | A mensagem de que esta é continuação |
+
+| `kind` | `details` | Vale por | Quem manda hoje |
+|---|---|---|---|
+| `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | ninguém ainda |
+| `presence` | `here`; se falso, `why`: `locked` ou `off` (extensão desligada) | sempre | extensão |
+| `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed` | 1 s | ninguém ainda |
+| `focus` | `id` da janela que tem o teclado ou nulo; `takesText` | 1 s | ninguém ainda |
+| `takenBack` | nada; `about` diz qual mensagem deixou de valer | sempre | ninguém ainda |
+| `key`, `click`, `escape` | `x`, `y` | sempre | extensão, depois de `Watch` |
+| `approved`, `denied` | `id` da pergunta | `approved`, o que resta do prazo dela | pílula |
+| `shortcut`, `voice`, `text` (`text`) | | 2 s, 2 s e 30 s | atalho, barra e menu |
+| `stop`, `quit`, `settings`, `welcome`, `opened`, `quiet`, `cancelled` | nada | sempre | pílula, barra e menu |
+
+`ShellMessage.swift` lê as mensagens e `ShellInbox` aplica as regras de validade e de ordem: uma soltura só chega se o aperto dela chegou. O que acontece antes de o app fazer o primeiro pedido espera por ele, e chega com a hora em que aconteceu. Quem depende das mensagens não precisa do GNOME para testar: `FakeShell`, em `Tests/VersaillesLinuxTests`, é a outra ponta de um canal de verdade, responde o que o teste disser e manda qualquer mensagem da tabela, inclusive as que a extensão ainda não manda.
 
 ## Testar sem uma tela
 
@@ -93,7 +131,7 @@ Nome `dev.versailles.Shell`, objeto `/dev/versailles/Shell`. `Call(método, argu
 gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
-Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, a extensão atende a compilação local, desde que ela mesma esteja em `~/.local/share/gnome-shell/extensions`, e não no pacote. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
+Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`.
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 
@@ -104,5 +142,5 @@ Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode
   - segurar o atalho para falar, com os pedidos feitos enquanto a pessoa ainda fala, e segurá-lo para responder a uma pergunta;
   - na conversa aberta, mandar ao modelo as palavras que podem ser para ele (`mayGoOn`). Aqui elas são ignoradas;
   - vários provedores em ordem, com o seguinte no lugar de um que falha, e a entrada com a conta do ChatGPT;
-  - nos Ajustes: “Usar só o modo local”, o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.
+  - nos Ajustes: o teste de chamar pelo nome, “Reduzir ruído”, atualizações e “Relatar um problema”. Os dois últimos dependem de uma versão publicada.
 - Outras versões do GNOME, KDE e outras distribuições.
