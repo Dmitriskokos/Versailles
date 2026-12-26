@@ -59,7 +59,7 @@ extension WindowsSessionAssembly {
 
     /// Who writes down the test in Settings: the model on this computer and no other, as the page says.
     var hearsTheMicrophoneTest: (any SpeechToTextProvider)? {
-        test.recognizer ?? (hearsHere ? parakeetInUse().map { ParakeetSentences(hear: $0.read) } : nil)
+        test.recognizer ?? (hearsHere ? parakeetInUse().map { ParakeetSentences(inference: $0) } : nil)
     }
 
     /// For the test in Settings: how loud the microphone hears, for a minute at most. Nothing of it is kept.
@@ -102,13 +102,10 @@ extension WindowsSessionAssembly {
     // MARK: - What the setup's test by speaking asks (`WindowsSessionAssembly+SpokenTest.swift`)
 
     func isBusyForVoiceTest() async -> Bool {
-        if isConversing || isWaitingForWords { return true }
+        if await requests.isRunning || isConversing || isWaitingForWords { return true }
         guard let session = currentSession() else { return false }
         return !(await session.state.isResting)
     }
-
-    /// Nobody waits for the name while the test has the microphone.
-    func voiceTestListens(_ listens: Bool) async { await names?.changed(to: listens ? .listening : .idle) }
 
     /// Before the microphone: with nothing to understand it, or no microphone, it would only end in "couldn't start listening".
     func whyItCannotHear() async -> VoiceTrouble? {
