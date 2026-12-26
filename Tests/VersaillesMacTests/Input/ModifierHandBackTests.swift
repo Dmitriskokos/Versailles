@@ -13,7 +13,7 @@ import VersaillesPlatform
 /// the key table included, and stays so until the person's next real modifier change. With nobody holding
 /// anything, the system went on saying Command was down after Cmd+N; the next letter typed would then be a
 /// shortcut. A tagged flagsChanged carrying the earlier flags puts everything back.
-@Suite("Input modifier state handed back after the agent's keys")
+@Suite("Input modifier state handed back after the agent's keys", DesktopSession.eventSource)
 struct ModifierHandBackTests {
     /// Every event the driver posted, in order, and its tag. Nothing reaches the system.
     private final class Sink: Sendable {

@@ -31,8 +31,8 @@ struct OpeningTakenBackLoopTests {
         var asked: [String], quit: [AppRef], activated: [AppRef], shown: [String], isIdle: Bool
     }
 
-    /// `rest`: what follows. `inPieces`: said with the shortcut held, in one session; else each part comes from a call, with its own.
-    private func said(_ rest: String, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false) async -> Outcome {
+    /// `placing`: what ran between the two. `rest`: what follows. `inPieces`: said with the shortcut held, in one session; else each part comes from a call, with its own.
+    private func said(_ rest: String, after placing: String? = nil, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false) async -> Outcome {
         let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened]), asked = Asked(), overlay = LoopFakeOverlay()
         if staysOpen { applications.refuseCommands() }
         func session() -> SessionCoordinator {
@@ -55,7 +55,15 @@ struct OpeningTakenBackLoopTests {
         var beginning = LoopTestFixtures.transcript("abre o Contas")
         if inPieces { beginning.providerID = LiveSpeechCoordinator.clauseProviderID } else { beginning.providerID = "first-call" }
         await first.runTurn(transcript: beginning)
-        if !inPieces, isTold { await second.goesOn(with: first.lastTurnDid) }
+        var last = first
+        if let placing {
+            var between = LoopTestFixtures.transcript(placing)
+            between.providerID = beginning.providerID
+            if !inPieces { last = session() }
+            if !inPieces { await last.goesOn(with: first.lastTurnDid) }
+            await last.runTurn(transcript: between)
+        }
+        if !inPieces, isTold { await second.goesOn(with: last.lastTurnDid) }
         var end = LoopTestFixtures.transcript(rest)
         end.providerID = "final-call"
         // It began to be said with the first words.
@@ -63,8 +71,7 @@ struct OpeningTakenBackLoopTests {
         await second.runTurn(transcript: end)
         if let later { await second.runTurn(transcript: LoopTestFixtures.transcript(later)) }
         let isIdle = await second.state == .idle
-        await first.stop()
-        await second.stop()
+        for session in [first, last, second] { await session.stop() }
         return Outcome(asked: await asked.texts, quit: applications.recordedQuitApplications(),
                        activated: applications.recordedActivatedApplications(),
                        shown: await overlay.states.compactMap(\.1), isIdle: isIdle)
@@ -86,6 +93,25 @@ struct OpeningTakenBackLoopTests {
         #expect(outcome.asked == ["abre o Contas", "abre o site do Contas"])
         #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
         #expect(outcome.activated.isEmpty)
+    }
+
+    @Test("an app opened before its side was said is still the one that goes",
+          arguments: [false, true, nil] as [Bool?], [true, false])
+    func placedMeanwhile(wasRunning: Bool?, inPieces: Bool) async {
+        for (rest, next) in [("não, o Mapas", ["abre o Mapas"]), ("não, deixa pra lá", [])] {
+            for placing in ["põe Contas na direita", "put Contas on the left"] {
+                let outcome = await said(rest, after: placing, wasRunning: wasRunning, inPieces: inPieces)
+                #expect(outcome.asked == ["abre o Contas", placing] + next)
+                #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
+                #expect(outcome.activated == (next.isEmpty ? [LoopTestFixtures.sampleApp] : []))
+            }
+        }
+    }
+
+    @Test("anything else done after it leaves it there", arguments: ["rola pra baixo", "põe o texto na direita", "põe Contas na direita e o Mapas na esquerda"])
+    func somethingElseMeanwhile(between: String) async {
+        let outcome = await said("não, deixa pra lá", after: between, wasRunning: false, inPieces: true)
+        #expect(outcome.quit.isEmpty && outcome.activated.isEmpty)
     }
 
     @Test("with nothing in its place the person is back where they were",

@@ -41,7 +41,7 @@ struct CalculatorDemoTests {
         )
     }
 
-    @Test func localizedDisplayNameSucceedsOnlyForRealCalculatorBundleID() async throws {
+    @Test(DesktopSession.clipboard) func localizedDisplayNameSucceedsOnlyForRealCalculatorBundleID() async throws {
         let apps = FakeApplicationController()
         let catalog = InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Calculator", bundleID: "com.apple.calculator", path: "/Applications/Calculator.app"),
@@ -63,7 +63,7 @@ struct CalculatorDemoTests {
         await session.stop()
     }
 
-    @Test(arguments: ["com.example.calculator"])
+    @Test(DesktopSession.clipboard, arguments: ["com.example.calculator"])
     func openedBundleIDIsAuthoritative(bundleID: String) async throws {
         let apps = FakeApplicationController()
         let catalog = InstalledAppsCatalog(initialApps: [
