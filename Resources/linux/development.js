@@ -1,7 +1,11 @@
 // Only for who builds Versailles, and never in the package: beside `extension.js`, it lets a program of the folder below be started from
-// a terminal with the way to this shell that only the installed app has (`docs/arquitetura/linux.md`).
+// a terminal with the way to this shell that only the installed app has, and draws the pill for a picture (`docs/arquitetura/linux.md`).
+import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PROGRAMS} from './extension.js';
 
 const PATH = '/dev/versailles/Development';
@@ -9,8 +13,16 @@ const INTERFACE = `<node><interface name="dev.versailles.Development"><method na
   <arg type="as" direction="in" name="command"/><arg type="s" direction="in" name="folder"/>
   <arg type="h" direction="in" name="input"/><arg type="h" direction="in" name="output"/><arg type="h" direction="in" name="errors"/>
   <arg type="i" direction="out" name="status"/>
+</method><method name="Draw">
+  <arg type="s" direction="in" name="scene"/><arg type="s" direction="in" name="wall"/><arg type="s" direction="in" name="picture"/>
+  <arg type="s" direction="out" name="places"/>
 </method></interface></node>`;
 const SIGTERM = 15;
+
+const later = ms => new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+    done();
+    return GLib.SOURCE_REMOVE;
+}));
 
 export class Development {
     constructor(extension) {
@@ -43,6 +55,44 @@ export class Development {
             });
         } catch (e) {
             invocation.return_dbus_error('dev.versailles.Development.Failed', `${e.message ?? e}`);
+        }
+    }
+    /**
+     * What a scene looks like, without an app and without the desktop of who draws it: over a wall of one colour, as a PNG.
+     *
+     * `scene`: what the app would ask, in order, and between two of them how many ms to wait:
+     * `[["Pill", {"state": 2}], 900, ["Ask", {"id": "a", "summary": "Enviar?", "seconds": 20}], 1100]`.
+     * Answers where each thing is by then: `{"pill": {"x", "y", "width", "height", "opacity"}}`.
+     */
+    async DrawAsync([scene, wall, picture], invocation) {
+        const extension = this._extension, nobody = {tell: () => 0};
+        const [, colour] = Cogl.Color.from_string(wall);
+        const behind = new Clutter.Actor({background_color: colour, width: global.stage.width, height: global.stage.height});
+        const hadWhoShows = extension._shower;
+        try {
+            if (hadWhoShows) throw new Error('Close the app first: it is showing its own');
+            extension.call(nobody, 'Attach', {portuguese: true, icon: false});
+            const ui = extension._ui;
+            Main.layoutManager.uiGroup.insert_child_below(behind, ui._layer);
+            for (const step of JSON.parse(scene)) {
+                if (typeof step === 'number') await later(step);
+                else extension.call(nobody, ...step);
+            }
+            const places = Object.fromEntries(['pill', 'answer', 'bar', 'pointer', 'frame'].map(name => [name, ui[`_${name}`]]).filter(([, a]) => a.visible).map(([name, a]) => {
+                const [x, y] = a.get_transformed_position(), [width, height] = a.get_transformed_size();
+                return [name, {x, y, width, height, opacity: a.opacity}];
+            }));
+            const file = Gio.File.new_for_path(picture).replace(null, false, Gio.FileCreateFlags.PRIVATE, null), camera = new Shell.Screenshot();
+            await new Promise((done, failed) => camera.screenshot(false, file, (_c, result) => {
+                try { done(camera.screenshot_finish(result)); } catch (e) { failed(e); }
+            }));
+            file.close(null);
+            invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(places)]));
+        } catch (e) {
+            invocation.return_dbus_error('dev.versailles.Development.Failed', `${e.message ?? e}`);
+        } finally {
+            if (!hadWhoShows) extension._attach(null);
+            behind.destroy();
         }
     }
 }

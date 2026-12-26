@@ -223,6 +223,8 @@ export class Interface {
 
     _buildPill() {
         this._pill = new St.BoxLayout({style_class: 'versailles-pill', visible: false, reactive: true});
+        // As high as its words need at the width it has. A row asks for the height of one line otherwise.
+        this._pill.request_mode = Clutter.RequestMode.HEIGHT_FOR_WIDTH;
         this._mark = new St.Icon({style_class: 'versailles-mark', y_align: Clutter.ActorAlign.CENTER});
         this._meter = this._newMeter();
         const words = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, y_align: Clutter.ActorAlign.CENTER, x_expand: true});

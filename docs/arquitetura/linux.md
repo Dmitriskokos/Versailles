@@ -53,8 +53,13 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - O Chrome só monta a árvore da página quando alguém pede os atributos de uma janela (`GetAttributes`). Sem isso, um campo de senha não seria conhecido nem coberto. `AccessibilityBus.wake` faz esse pedido em todo caminho que olha uma janela.
 - O Chrome conta as posições a partir da sombra da janela; a maioria, da borda. `ShellWindow.place` descobre pelo tamanho que o programa informa. Sem isso, a tarja das senhas e os cliques saem deslocados quando a janela não está maximizada.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
-- Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre a mesma pergunta. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
+- Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre o botão da mesma pergunta. Os botões só aparecem 850 ms depois da pergunta, como no Mac, e o app não aceita um “sim” dado antes disso. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. A pergunta sai do mesmo `ConfirmationGate` do Mac: uma por vez, sem senha nem chave no texto, e “Parar” a recusa na hora. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
 - Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, desiste da pergunta que esperava resposta e esquece a conversa. O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto.
+
+## Sem mouse e sem ver a tela
+
+- **Teclado.** Ctrl+Alt+Tab leva à pílula e à resposta, como leva à barra do GNOME. Tab anda pelos botões, Enter aperta e Esc devolve o teclado à janela de antes. “Confirmar” não obedece ao Enter: diz ali mesmo que se confirma com clique, toque ou “sim” na barra.
+- **Leitor de tela.** O app manda `Say` com o que acabou de desenhar, já sem senhas, e a extensão o anuncia pelo AT-SPI (`object:announcement`). Vai a pergunta, a dica, o estado e a resposta inteira, uma vez cada; nunca a resposta pela metade. Pergunta e erro interrompem o que o leitor estiver dizendo.
 
 ## O que cada programa conta de um jeito
 
@@ -125,6 +130,13 @@ gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
 Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz ao app onde está o `settings.js`.
+
+O mesmo arquivo desenha a pílula para uma foto, sem o app e sem mostrar a área de trabalho: `Draw` recebe a cena, a cor da parede e onde gravar o PNG, e responde onde ficou cada peça. A foto que vai para o modelo continua sem a pílula.
+
+```bash
+gdbus call --session -d org.gnome.Shell -o /dev/versailles/Development -m dev.versailles.Development.Draw \
+  '[["Ask",{"id":"a","summary":"Enviar para Ana?","seconds":20}],1200]' '#ffffff' /tmp/pergunta.png
+```
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
 
