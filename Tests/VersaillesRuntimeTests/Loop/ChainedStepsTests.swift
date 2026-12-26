@@ -62,6 +62,7 @@ struct ChainedStepsTests {
         await run(harness)
         #expect(await harness.executor.executedSteps.map(\.action) == [Self.open.action, side])
         #expect(await observer.readinessAsked.map(\.app) == [Self.notes])
+        #expect(await observer.currentCount == 1, "only the one the request began with")
         #expect(await waitUntil { await observer.reobserveActions == [side] }, "only the one behind the last step")
         await harness.coordinator.stop()
     }
