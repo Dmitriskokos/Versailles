@@ -67,6 +67,18 @@ struct PictureInFrontTests {
         #expect(try await observer.currentObservation().image == nil)
     }
 
+    @Test func aSecureFieldAlreadyInFocusLeavesThePictureOut() async throws {
+        let reader = FakeAccessibilityReader(snapshots: [Self.page(secureFocus: true)], frontmost: Self.safari)
+        let observer = Self.observer(reader)
+        let update = try await observer.currentObservation()
+        #expect(update.image == nil)
+        #expect(update.snapshot.app == Self.safari, "the tree is still used")
+        #expect(await observer.mayStillSendPicture(
+            of: ObservationUpdate(snapshot: update.snapshot, image: Self.picture, generation: 1,
+                                  metadata: update.metadata)) == false
+        )
+    }
+
     @Test func aPasswordManagerInFrontAllAlongIsNeverPictured() async throws {
         let observer = Self.observer(FakeAccessibilityReader(snapshots: [Self.page(Self.vault)], frontmost: Self.vault))
         #expect(try await observer.currentObservation().image == nil)
