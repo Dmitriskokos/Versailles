@@ -46,10 +46,10 @@ struct OpenThenWriteLoopTests {
         #expect(room.mac.pages("Notas").count == 2 && room.mac.pages("Notas").first == ItemMac.oldNote && room.textsAsked == 1, "\(room.mac.done) \(room.lines)")
     }
 
-    @Test("A password said aloud is not written", arguments: [["abre o Notas e escreve minha senha é girassol42"], ["abre o Notas", "e escreve minha senha é girassol42"]])
-    func withheld(_ pieces: [String]) async {
+    @Test("A password said aloud is not written", arguments: ["abre o Notas e escreve minha senha é girassol42", "open Notas and write my password is girassol42"])
+    func withheld(_ asked: String) async {
         let room = Self.room(front: "Ardia", plans: ["done", "done"])
-        await room.hold(pieces)
+        await room.hold([asked])
         #expect(room.mac.allTyped.isEmpty, "\(room.mac.done) \(room.lines)")
     }
 }
