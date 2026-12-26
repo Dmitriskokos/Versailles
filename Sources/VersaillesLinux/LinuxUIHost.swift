@@ -57,6 +57,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     private struct Question: Encodable, Sendable { var id: String, summary: String, seconds: Int }
     private struct Hint: Encodable, Sendable { var text: String, isHeard: Bool }
     private struct Words: Encodable, Sendable { var text: String?, complete = false, brief = false }
+    private struct Microphone: Encodable, Sendable { var remaining: Int, total: Int, words: String?, reason: String?, ofTheSession: Bool }
     private struct Bar: Encodable, Sendable { var voice: Bool }
     private struct Theme: Encodable, Sendable { var theme: String }
     private struct Said: Encodable, Sendable { var `where`: String, text: String }
@@ -207,6 +208,21 @@ public final class LinuxUIHost: @unchecked Sendable {
         shell.send("Hide")
         narration.hide(.pill)
     }
+
+    /// The microphone still open after a request: how long it still listens, what it hears or why that was set aside, and a click that
+    /// closes it (`invocationListeningStopped`). `ofTheSession`: it is the session that listens, and the pill's next state takes this
+    /// away too. The extension counts down by itself.
+    public func overlayOpenMicrophone(remaining: Int, total: Int, face: OpenWindowHearing.Face = .ready, ofTheSession: Bool = false) {
+        let (words, reason): (String?, String?) = switch face {
+        case .ready: (nil, nil)
+        case let .words(words): (words, nil)
+        case let .explanation(line): (nil, line)
+        }
+        shell.send("Microphone", Microphone(remaining: remaining, total: max(1, total), words: words, reason: reason, ofTheSession: ofTheSession))
+        if let reason { narration.show(reason, on: .pill) }
+    }
+
+    public func hideOpenMicrophone() { shell.send("Microphone") }
 
     /// The extension says nothing of the clicks on what it draws.
     public func isOwnPoint(x: Double, y: Double) -> Bool { false }

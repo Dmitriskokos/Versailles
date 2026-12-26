@@ -163,7 +163,7 @@ export default class Versailles extends Extension {
             this._news = isWatched ? new WindowNews((kind, details) => { for (const program of this._watchers) program.tell(kind, details); }) : null;
         }
         // The keys that joined the ones of the shortcut are heard here too.
-        const on = isWatched || !!this._ui?.isShortcutDown;
+        const on = isWatched || !!this._ui?.isShortcutDown || !!this._ui?.wantsEscape;
         if (on === !!this._captured) return;
         if (this._captured) global.stage.disconnect(this._captured);
         if (this._active) global.backend.get_core_idle_monitor().remove_watch(this._active);
@@ -198,6 +198,7 @@ export default class Versailles extends Extension {
         // Ctrl alone says nothing yet.
         if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
+        if (kind === 'escape') this._ui?.escaped();
         const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
         // What is done on the pill or in the bar is said by them.
         if (this._ui?.holds(x, y)) return;
@@ -388,6 +389,7 @@ const METHODS = {
     Say({where, text}, program) { this._shown(program)?.say(where, text); },
     Hide(_none, program) { this._shown(program)?.hide(); },
     Notice(words, program) { return this._shown(program)?.notice(words) ?? false; },
+    Microphone(shown, program) { this._shown(program)?.showMicrophone(shown); },
     Highlight(place, program) { this._shown(program)?.highlight(place); },
     Arrow(move, program) { return this._shown(program)?.arrow(move) ?? 0; },
     Bar(options, program) { this._shown(program)?.openBar(options); },

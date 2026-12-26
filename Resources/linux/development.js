@@ -19,7 +19,7 @@ const INTERFACE = `<node><interface name="dev.versailles.Development"><method na
 </method></interface></node>`;
 const SIGTERM = 15;
 // What a scene may ask for: only what draws.
-const DRAWS = new Set(['Pill', 'Level', 'Ask', 'Hint', 'Invite', 'Answer', 'Hide', 'Highlight', 'Arrow', 'Bar', 'BarStatus', 'CloseBar', 'Theme', 'Notice']);
+const DRAWS = new Set(['Pill', 'Level', 'Ask', 'Hint', 'Invite', 'Answer', 'Hide', 'Highlight', 'Arrow', 'Bar', 'BarStatus', 'CloseBar', 'Theme', 'Notice', 'Microphone']);
 
 const later = ms => new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     done();
@@ -82,7 +82,7 @@ export class Development {
                 else if (DRAWS.has(step[0])) extension.call(nobody, ...step);
                 else throw new Error(`${step[0]} draws nothing`);
             }
-            const places = Object.fromEntries([['pill', ui._pill.actor], ['answer', ui._answer], ['bar', ui._bar], ['arrow', ui._cursor._sprite], ['target', ui._target._box]].filter(([, a]) => a.visible).map(([name, a]) => {
+            const places = Object.fromEntries([['pill', ui._pill.actor], ['microphone', ui._microphone.actor], ['bar', ui._bar], ['arrow', ui._cursor._sprite], ['target', ui._target._box]].filter(([, a]) => a.visible).map(([name, a]) => {
                 const [x, y] = a.get_transformed_position(), [width, height] = a.get_transformed_size();
                 return [name, {x, y, width, height, opacity: a.opacity}];
             }));

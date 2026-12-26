@@ -4,20 +4,21 @@ import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {SortGroup} from 'resource:///org/gnome/shell/ui/ctrlAltTab.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {ReadingTime} from './answer.js';
 import {Cursor, TargetMark} from './cursor.js';
 import {palette, symbol} from './look.js';
+import {OpenMicrophone} from './microphone.js';
 import {Pill} from './pill.js';
 import {Shortcut} from './shortcut.js';
 
 // As in `WindowsOverlay.stateCode`.
-const IDLE = 0, LISTENING = 1, THINKING = 2, ACTING = 3, ASKING = 4, SPEAKING = 5, INTERRUPTED = 6, FAILED = 7;
+const IDLE = 0, LISTENING = 1, THINKING = 2, ACTING = 3, ASKING = 4, INTERRUPTED = 6, FAILED = 7;
 const STATES = [['ready', 'Pronto', 'Ready'], ['listening', 'Ouvindo', 'Listening'], ['thinking', 'Pensando', 'Thinking'], ['acting', 'Agindo', 'Working'],
     ['asking'], ['speaking', 'Falando', 'Speaking'], ['interrupted', 'Interrompido', 'Interrupted'], ['failed', 'Erro', 'Error']];
 // How long the words of what went wrong, of a question back and of a refusal are there to be read, as in `PillReadingTime.swift`; and
@@ -25,7 +26,6 @@ const STATES = [['ready', 'Pronto', 'Ready'], ['listening', 'Ouvindo', 'Listenin
 const READ_MS = 6000, EXPLAINED_MS = 3000, ACTION_MS = 250;
 const BAR_WIDTH = 420;
 const BARS = 5;
-const ANSWER_WIDTH = 400, ANSWER_HEIGHT = 300;
 // As on the Mac (`NotchOverlay.render`): a question can be read before it can be answered, and a click already on its way is no answer.
 const TO_BE_READ_MS = 850;
 // The keys that press a button.
@@ -46,12 +46,13 @@ export class Interface {
      * @param {(kind: string, details?: object, life?: {lasts?: number, about?: number}) => number} tell what the person did, for how many
      *     ms it holds and what it goes on from
      * @param {(event: Clutter.Event) => boolean} isOwnInput whether the program itself did it
-     * @param {() => void} keysMoved the ones of the shortcut went down or up
+     * @param {() => void} keysMoved the keys are to be heard from now on, or not any more (`isShortcutDown` and `wantsEscape`)
      * @param {string} folder of the extension
      */
     constructor(tell, isOwnInput, keysMoved, folder, {portuguese, icon}) {
         this._tell = tell;
         this._isOwnInput = isOwnInput;
+        this._keysMoved = keysMoved;
         this._folder = folder;
         this._pt = portuguese;
         this._state = IDLE;
@@ -62,7 +63,7 @@ export class Interface {
             const id = phase === 'pressed' && this._bar.visible ? null : phase === 'pressed' || about ? this._tell('gesture', {phase}, {about}) : null;
             // As on the Mac, the shortcut also closes what it opened.
             if (phase === 'pressed' && !id) this._cancelBar();
-            if (phase !== 'repeated') keysMoved();
+            if (phase !== 'repeated') this._keysMoved();
             return id;
         }, isOwnInput);
 
@@ -72,7 +73,10 @@ export class Interface {
         this._layer.add_child(this._marks);
         Shell.util_set_hidden_from_pick(this._marks, true);
         this._buildPill();
-        this._buildAnswer();
+        this._microphone = new OpenMicrophone(this._layer, this._say.bind(this), () => {
+            this.hideMicrophone();
+            this._tell('quiet');
+        });
         this._buildBar();
         this._target = new TargetMark(this._marks);
         this._cursor = new Cursor(this._marks, folder);
@@ -97,6 +101,8 @@ export class Interface {
         this._access.disconnectObject(this);
         global.display.disconnectObject(this);
         this._pill.destroy();
+        this._microphone.destroy();
+        this._dropAnswer();
         Main.layoutManager.disconnectObject(this);
         this._icon?.destroy();
         this._layer.destroy();
@@ -167,9 +173,10 @@ export class Interface {
         this._shortcut.giveUp();
         this._stopListening();
         this.closeBar();
-        if (this._question) this._closePill();
+        if (this._pill.hasAnswer) this._closeAnswer();
+        else if (this._question) this._closePill();
         this._endQuestion();
-        this._closeAnswer();
+        this.hideMicrophone();
         this._clearMarks();
         this._tell('stop');
     }
@@ -182,14 +189,14 @@ export class Interface {
 
     /** The mouse of the program reaches what is under the pill, never the pill. */
     letInputThrough() {
-        for (const actor of [this._pill.actor, this._answer]) Shell.util_set_hidden_from_pick(actor, true);
+        for (const actor of [this._pill.actor, this._microphone.actor]) Shell.util_set_hidden_from_pick(actor, true);
         this._after('input', 400, () => {
-            for (const actor of [this._pill.actor, this._answer]) Shell.util_set_hidden_from_pick(actor, false);
+            for (const actor of [this._pill.actor, this._microphone.actor]) Shell.util_set_hidden_from_pick(actor, false);
         });
     }
 
     holds(x, y) {
-        return [this._pill.actor, this._answer, this._bar].some(actor => actor.reactive && isOn(actor, x, y));
+        return [this._pill.actor, this._microphone.actor, this._bar].some(actor => actor.reactive && isOn(actor, x, y));
     }
 
     // MARK: Look
@@ -203,10 +210,11 @@ export class Interface {
         const isDark = this._style.get_string('color-scheme') === 'prefer-dark';
         const colours = this._colours = palette({theme: this._theme, isDesktopDark: isDark, hasContrast: this._access.get_boolean('high-contrast')});
         const looks = {'versailles-light': colours.isLight, 'versailles-dark': !colours.isLight, 'versailles-glass': colours.isGlass, 'versailles-contrast': colours.hasContrast};
-        for (const actor of [this._pill.actor, this._answer, this._bar])
+        for (const actor of [this._pill.actor, this._microphone.actor, this._bar])
             for (const [name, isOn] of Object.entries(looks)) actor[isOn ? 'add_style_class_name' : 'remove_style_class_name'](name);
         for (const drawing of this._drawings) drawing.queue_repaint();
         this._pill.paint(colours);
+        this._microphone.paint(colours);
     }
 
     /** On the screen in use, in the middle, hanging from the panel or from the edge where there is none. Each thing under the one before. */
@@ -230,8 +238,9 @@ export class Interface {
             // Its buttons are somewhere else: a click on its way there, or to where they were, answers nothing.
             if (this._question) this._offerSoon();
         }
-        if (this._pill.isOpen) under = this._pill.bottom - edge - 36 + 8;
-        if (this._answer.visible) hang(this._answer);
+        if (this._pill.isOpen) under = this._pill.bottom - edge - 36 + 12;
+        // Under what is being read, or in its place.
+        this._microphone.place(middle, edge + 36 + under);
     }
 
     _appear(actor) {
@@ -242,18 +251,6 @@ export class Interface {
         actor.remove_transition('opacity');
         actor.ease({opacity: 255, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         this._place();
-    }
-
-    _leave(actor) {
-        if (!actor.visible) return;
-        this._giveKeyboardBack(actor);
-        actor.ease({
-            opacity: 0, duration: 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => {
-                actor.hide();
-                this._place();
-            },
-        });
     }
 
     // MARK: Pill
@@ -281,9 +278,16 @@ export class Interface {
                 // As on the Mac: it listens again.
                 this._tell('shortcut');
             }),
-            close: round('close', this._say('Fechar', 'Close'), () => this._endReading()),
+            close: round('close', this._say('Fechar', 'Close'), () => this._pill.hasAnswer ? this._closeAnswer() : this._endReading()),
             deny: this._deny, approve: this._approve,
-        }, () => this._place());
+        }, () => this._place(), () => this._copyAnswer());
+        this._pill.actor.track_hover = true;
+        this._pill.actor.connect('notify::hover', () => this._pointsAtAnswer(this._pill.actor.hover));
+        // Read by the wheel: the time starts over.
+        this._pill.answer.onScroll = () => {
+            this._reading?.restart(this._now());
+            this._waitForReading();
+        };
         // As on the Mac, a yes is only a click of the person's own mouse or finger, down and up on the same question. No key, no other
         // program and no virtual device gives one.
         this._approve.connect('captured-event', (_b, event) => {
@@ -309,7 +313,7 @@ export class Interface {
             if (!isDown) this._after('hand', 0, () => { this._hand = null; });
             return Clutter.EVENT_PROPAGATE;
         });
-        this._reach(this._pill.actor, 'Versailles');
+        this._reach(this._pill.actor, 'Versailles', () => { if (this._pill.hasAnswer) this._closeAnswer(); });
     }
 
     _newMeter() {
@@ -319,6 +323,7 @@ export class Interface {
     }
 
     setLevel(level) {
+        if (this._microphone.isOpen) return this._microphone.setLevel(level);
         if (!this._bar.visible) return this._pill.setLevel(level);
         const meter = this._barMeter;
         if (!meter.visible) return;
@@ -331,6 +336,15 @@ export class Interface {
     show(state, title, detail) {
         // Only `ask` puts a question on the screen.
         if (state === ASKING || (state === IDLE && this._holding)) return;
+        if (this._microphone.isOpen) {
+            // It already says that it listens, with the time left.
+            if (state === LISTENING) {
+                this._listensToo = true;
+                return;
+            }
+            // One of its own stays open while something is read. A request that begins closes it.
+            if (this._microphone.isOfTheSession || (state !== IDLE && state < INTERRUPTED)) this.hideMicrophone();
+        }
         let from = null;
         if (this._bar.visible && this._barHears) {
             if (state <= LISTENING || state >= INTERRUPTED) {
@@ -346,13 +360,17 @@ export class Interface {
             this._state = IDLE;
             return;
         }
+        // An answer outlives its session, when all of it came.
+        if (state === IDLE && this._pill.hasAnswer) {
+            this._state = IDLE;
+            return this._pill.hasWholeAnswer ? this._isAnswerSaid() : this._closeAnswer();
+        }
         if (state === IDLE && this._waitsForAction(() => this.show(state, title, detail))) return;
         if (state !== ACTING) this._clearMarks();
         // Said again, it is what is already there, unless it was about to leave.
-        const isSame = this._state === state && this._drawn === `${title ?? ''}\n${detail ?? ''}` && this._pill.isOpen && !this._question;
+        const isSame = this._state === state && this._drawn === `${title ?? ''}\n${detail ?? ''}` && this._pill.isOpen && !this._question && !this._pill.hasWholeAnswer;
         if (isSame && state !== FAILED && !this._timers.has('pill')) return;
-        // An answer still being read stays while the microphone waits for the next request.
-        if (state !== IDLE && !(state === LISTENING && this._answerComplete)) this._leave(this._answer);
+        this._dropAnswer();
         // The words of a failure or a notice stay for as long as they take to read.
         this._holding = !!detail && (state === INTERRUPTED || state === FAILED);
         const isQuestion = state === INTERRUPTED && !!detail?.trim().endsWith('?');
@@ -367,7 +385,7 @@ export class Interface {
 
     /** A word of the program itself, with nothing going on. False when the place is taken. */
     notice({title, text}) {
-        if (this._pill.isOpen || this._bar.visible || this._question || this._answer.visible) return false;
+        if (this._pill.isOpen || this._bar.visible || this._question) return false;
         this._holding = true;
         this._place();
         const isWide = this._pill.fitsInLine(text, true);
@@ -415,9 +433,10 @@ export class Interface {
         if (!this._holding && !this._question && this._waitsForAction(() => this.hide())) return;
         this._clearMarks();
         this._endQuestion();
-        if (!this._holding) this._closePill();
         // A whole answer stays for as long as it takes to read.
-        if (!this._answerComplete) this._leave(this._answer);
+        if (this._pill.hasWholeAnswer) return this._isAnswerSaid();
+        this._dropAnswer();
+        if (!this._holding) this._closePill();
     }
 
     // MARK: Questions
@@ -425,8 +444,8 @@ export class Interface {
     ask({id, summary, seconds}) {
         this._holding = false;
         this._cancel('pill');
-        this._leave(this._answer);
-        this._answerComplete = false;
+        this._dropAnswer();
+        this.hideMicrophone();
         this._question = id;
         this._voice.visible = false;
         this._hint = '';
@@ -483,49 +502,97 @@ export class Interface {
 
     // MARK: Answer
 
-    _buildAnswer() {
-        this._answer = new St.BoxLayout({style_class: 'versailles-answer', visible: false, reactive: true});
-        this._scroll = new St.ScrollView({hscrollbar_policy: St.PolicyType.NEVER, x_expand: true, width: ANSWER_WIDTH, overlay_scrollbars: true});
-        this._text = new St.Label({style_class: 'versailles-text', x_expand: true});
-        this._text.clutter_text.line_wrap = true;
-        this._text.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-        this._text.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-        const inside = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
-        inside.add_child(this._text);
-        this._scroll.set_child(inside);
-        this._answer.add_child(this._scroll);
-        const close = this._button('versailles-round', null, 'close', this._say('Fechar', 'Close'), () => this._closeAnswer());
-        close.y_align = Clutter.ActorAlign.START;
-        this._answer.add_child(close);
-        this._layer.add_child(this._answer);
-        this._reach(this._answer, this._say('Resposta do Versailles', 'Answer from Versailles'), () => this._closeAnswer());
-    }
-
     /** `brief`: a word back to a "thank you", gone in a moment. */
     showAnswer(text, complete, brief) {
         // A question on the screen is never covered.
         if (!text || this._question) return;
-        this._text.text = text;
-        // A scrolled view asks for almost no height by itself.
-        this._scroll.height = Math.min(ANSWER_HEIGHT, this._text.get_preferred_height(ANSWER_WIDTH)[1]);
-        this._answerComplete = complete;
-        this._appear(this._answer);
-        if (complete) {
-            this._after('answer', brief ? 1500 : Math.min(Math.max(text.length * 60, 6000), 60000), () => this._closeAnswer());
-            // All that goes on beside a whole answer is its reading aloud.
-            if (this._pill.isOpen && [THINKING, ACTING].includes(this._state)) this._draw(SPEAKING);
-        } else {
-            this._cancel('answer');
-            // What is being written is at the end.
-            const place = this._scroll.vadjustment;
-            this._after('scroll', 50, () => { place.value = place.upper - place.page_size; });
-        }
+        // Without movement it comes once, whole.
+        if (!complete && !St.Settings.get().enable_animations) return;
+        this._holding = false;
+        this._actionUntil = 0;
+        this._cancel('pill');
+        this._clearMarks();
+        this._place();
+        // All that goes on beside a whole answer is its reading aloud, which can be stopped.
+        this._isSaying = !complete || [THINKING, ACTING].includes(this._state);
+        this._pill.actor.accessible_role = Atk.Role.NOTIFICATION;
+        this._pill.write(text, {isComplete: complete, kind: this._isSaying ? 'stop' : 'close'});
+        if (!complete) return;
+        this._reading = new ReadingTime(brief ? ReadingTime.COURTESY : ReadingTime.of(text), this._now());
+        if (this._pill.actor.hover) this._pointsAtAnswer(true);
+        this._waitForReading();
+        this._keysMoved();
+    }
+
+    _now() { return GLib.get_monotonic_time() / 1000; }
+
+    /** Leaves once it was read, unless it is still being read aloud. */
+    _waitForReading() {
+        const left = this._reading?.remaining(this._now()) ?? null;
+        if (left === null) return this._cancel('answer');
+        this._after('answer', left, () => {
+            this._reading = null;
+            if (!this._isSaying) this._closeAnswer();
+        });
+    }
+
+    /** Nothing goes on any more beside the answer. */
+    _isAnswerSaid() {
+        this._isSaying = false;
+        if (!this._reading) return this._closeAnswer();
+        this._pill.setKind('close');
+    }
+
+    _pointsAtAnswer(isThere) {
+        if (!this._pill.hasWholeAnswer) return;
+        this._pill.sign(isThere ? 'copy' : 'ribbon');
+        this._reading?.[isThere ? 'pause' : 'resume'](this._now());
+        this._waitForReading();
+    }
+
+    _copyAnswer() {
+        if (!this._pill.hasWholeAnswer) return;
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this._pill.answer.text);
+        this._pill.sign('copied');
+        this.say('pill', this._say('Copiado', 'Copied'));
     }
 
     _closeAnswer() {
+        this._closePill();
+        this._dropAnswer();
+    }
+
+    /** No time to read, no key and no pointer of it is left. */
+    _dropAnswer() {
         this._cancel('answer');
-        this._answerComplete = false;
-        this._leave(this._answer);
+        this._reading = null;
+        this._isSaying = false;
+        this._keysMoved();
+    }
+
+    /** An answer is there, which Esc closes from anywhere, as on the Mac. It still is what it is for the program of the person. */
+    get wantsEscape() { return this._pill.hasWholeAnswer; }
+
+    escaped() { if (this.wantsEscape) this._closeAnswer(); }
+
+    // MARK: Microphone
+
+    /** The microphone is open for the next request (`OpenMicrophone.show`), or, with nothing, not any more. */
+    showMicrophone(shown) {
+        if (!shown?.total) {
+            const goesOn = this._listensToo;
+            this.hideMicrophone();
+            if (goesOn) this.show(LISTENING, null, null);
+        } else if (!this._question && !this._bar.visible) {
+            this._place();
+            this._microphone.show(shown);
+        }
+    }
+
+    hideMicrophone() {
+        this._listensToo = false;
+        this._giveKeyboardBack(this._microphone.actor);
+        this._microphone.hide();
     }
 
     // MARK: Where it acts
@@ -586,7 +653,12 @@ export class Interface {
         this._isWrittenByProgram = false;
         this._setBarListening(false);
         // What is being asked stays in sight, and its buttons too.
-        if (!this._question) this._closePill();
+        if (!this._question) {
+            this._dropAnswer();
+            this._giveKeyboardBack(this._pill.actor);
+            this._pill.stepAside();
+        }
+        this.hideMicrophone();
         this._appear(this._bar);
         // Or nothing of what is pressed is seen here before it gets where it goes.
         this._layer.reactive = true;

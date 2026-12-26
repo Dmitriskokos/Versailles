@@ -82,6 +82,34 @@ export class Motion {
     _shrinking(now) { return Math.max(0, now - this.asked - 0.05 * this.fromContent); }
 }
 
+/** One length on the spring of an answer (`DobraSpring`): a new target goes on from where the length is and from how fast it goes. */
+export class Spring {
+    static LASTS = 0.6;
+
+    constructor(value, start = 0) { Object.assign(this, {target: value, start, away: 0, speed: 0}); }
+
+    move(target, now) {
+        if (target === this.target) return;
+        const {value, speed} = this._state(now);
+        Object.assign(this, {target, start: now, away: value - target, speed});
+    }
+
+    at(now) { return this._state(now).value; }
+
+    _state(now) {
+        const t = Math.max(0, now - this.start), {target, away, speed} = this;
+        if (t >= Spring.LASTS || (!away && !speed)) return {value: target, speed: 0};
+        const omega = 2 * Math.PI / 0.34, decay = 0.9 * omega, wave = omega * Math.sqrt(1 - 0.9 * 0.9), b = (speed + decay * away) / wave;
+        const envelope = Math.exp(-decay * t), c = Math.cos(wave * t), s = Math.sin(wave * t);
+        // The last of it is gone before the movement ends, as in `Motion`.
+        const rest = 1 - ease((t - 0.4) / (Spring.LASTS - 0.4));
+        return {
+            value: target + envelope * (away * c + b * s) * rest,
+            speed: envelope * ((b * wave - decay * away) * c - (away * wave + decay * b) * s) * rest,
+        };
+    }
+}
+
 /** How high the bar `i` of the voice is. `level`: 0 to 1. */
 export function barHeight(i, level, time, reduced) {
     if (reduced) return i % 2 ? 7 : 16;

@@ -1,52 +1,36 @@
 // The pill: a capsule that falls from the panel as a drop, opens, and changes its size from one state to the next without leaving. The
 // measures are the Mac's (`DobraPill.swift`, `DobraLayout.swift` and `NotchOverlay.swift`). What it shows, and for how long, is
 // decided in `ui.js`.
-import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
-import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import {Answer} from './answer.js';
+import {Glass, reach} from './glass.js';
+import {DROP, css, drop, meter, ribbon, ring, shaded, symbol} from './look.js';
 import {CAPSULE, Motion, barHeight, ease} from './motion.js';
-import {DROP, css, drop, meter, ribbon, ring, surface, symbol} from './look.js';
 
 /** How far under the edge the capsule stops. */
 const FALL = 36;
 /** The highest it gets. What does not fit in it is scrolled. */
 const MOST_HIGH = 148, MOST_WIDE = 640;
 const MARK = 32, METER = 77, GLOW = 18;
-/** How far its shadow goes. */
-const REACH = 64;
 const TURN_MS = 1450, SWAY = {by: 1.5, ms: 2000 * Math.PI / 5};
 const BUTTONS_COME_MS = 160;
 const WORDS = {size: 15, small: 15 * 0.85, detail: 13, hint: 12};
 
 const now = () => GLib.get_monotonic_time() / 1e6;
 
-/** While the pill is narrower than its words, they fade out before its edge instead of being cut by it. */
-const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffect {
-    vfunc_build_pipeline() {
-        this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, 'uniform float whole; uniform float edge; uniform float missing;',
-            'cogl_color_out *= 1.0 - missing * clamp((cogl_tex_coord_in[0].x * whole - edge + 44.0) / 34.0, 0.0, 1.0);', false);
-    }
-
-    set(whole, edge) {
-        this._names ??= ['whole', 'edge', 'missing'].map(name => this.get_uniform_location(name));
-        [whole, edge, Math.min(1, Math.max(0, (whole - edge) / 24))].forEach((value, i) => this.set_uniform_float(this._names[i], 1, [value]));
-        this.queue_repaint();
-    }
-});
-
 export class Pill {
     /**
      * @param {St.Widget} layer where it is drawn
      * @param {{stop, close, retry, deny, approve}} buttons which it only places
      * @param {() => void} moved its size or its place is another
+     * @param {() => void} copy the person asked for all of the answer
      */
-    constructor(layer, buttons, moved) {
+    constructor(layer, buttons, moved, copy) {
         this._moved = moved;
         this._buttons = buttons;
         this._motion = this._face = null;
@@ -60,19 +44,8 @@ export class Pill {
         }));
         this.actor = new St.Widget({style_class: 'versailles-pill', layout_manager: fixed(), visible: false, reactive: true,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY});
-        // The shell blurs a shadow again for each new size, which takes longer than a frame. This one is always as wide as the widest
-        // pill, and what is seen is one end of it on each side of the middle.
-        this._shadows = [0, 1].map(() => new St.Widget({width: MOST_WIDE}));
-        this._halves = [new Clutter.Actor(), new Clutter.Actor()];
-        for (const shadow of this._shadows) {
-            this._halves[0].add_child(shadow);
-            this._halves[1].add_child(new Clutter.Clone({source: shadow}));
-        }
-        this._body = new St.DrawingArea();
-        this._body.connect('repaint', () => this._paint(this._body, context => surface(context, this._body.width, this._body.height, this._colours)));
+        this._glass = new Glass(this.actor, MOST_WIDE, CAPSULE / 2);
         this._words = new St.Widget({layout_manager: fixed(), clip_to_allocation: true});
-        this._reach = new Reach({enabled: false});
-        this._words.add_effect(this._reach);
 
         // Its shadow goes around it, and is not cut.
         this._mark = new St.DrawingArea({pivot_point: new Graphene.Point({x: 0.5, y: 0.5}), height: MARK + 2 * GLOW});
@@ -84,7 +57,9 @@ export class Pill {
         this._lines.add_child(this._title);
         this._scroll = new St.ScrollView({hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC, overlay_scrollbars: true, child: this._lines});
         for (const child of [this._mark, this._scroll, this._detail]) this._words.add_child(child);
-        for (const child of [...this._halves, this._body, this._words, ...Object.values(buttons)]) this.actor.add_child(child);
+        this.actor.add_child(this._words);
+        this.answer = new Answer(this.actor, copy);
+        for (const button of Object.values(buttons)) this.actor.add_child(button);
         for (const button of Object.values(buttons)) button.hide();
         layer.add_child(this._drop);
         layer.add_child(this.actor);
@@ -107,6 +82,11 @@ export class Pill {
     /** Where what comes under it begins. */
     get bottom() { return this._edge + this._under + FALL + (this.isOpen ? this._motion.toHeight : 0); }
 
+    /** An answer is on it, and not on its way out. */
+    get hasAnswer() { return this.isOpen && this.answer.isOn && !this.answer.isAside; }
+
+    get hasWholeAnswer() { return this.hasAnswer && this.answer.isComplete; }
+
     get state() { return this._face?.state; }
 
     /** From when its words can be read, in seconds of the monotonic clock. */
@@ -114,19 +94,17 @@ export class Pill {
 
     paint(colours) {
         this._colours = colours;
-        this._shadows.forEach((shadow, i) => {
-            const [blur, down, colour] = colours.shadows[i];
-            shadow.style = `border-radius: ${CAPSULE / 2}px; box-shadow: 0 ${down}px ${blur}px ${css(colour)};`;
-        });
+        this._glass.paint(colours);
+        this.answer.paint(colours);
         this._dress();
-        for (const area of [this._body, this._mark, this._drop]) area.queue_repaint();
+        for (const area of [this._mark, this._drop]) area.queue_repaint();
     }
 
     /** `middle` and `edge`: of the screen, where it hangs from. `under`: how much is already hanging there. */
     place({middle, edge, width}, under) {
         const isWider = this._available !== width;
         [this._middle, this._edge, this._under, this._available] = [middle, edge, under, width];
-        if (this.isOpen && isWider) {
+        if (this.isOpen && isWider && !this.answer.isOn) {
             // Another screen: laid out again for it, where it is.
             const {width: most, height} = this._measure();
             this._motion = Motion.to(this._motion, now(), most, {height, inPlace: true, reduced: !St.Settings.get().enable_animations});
@@ -147,7 +125,9 @@ export class Pill {
         const keepsButtons = this.isOpen && this._face?.kind === face.kind && face.kind !== 'question' && this._areButtonsIn;
         this._face = face;
         this._hint = this._invitation = '';
-        const isReduced = !St.Settings.get().enable_animations, {width, height} = this._measure();
+        const isReduced = !St.Settings.get().enable_animations;
+        this._leaveAnswer();
+        const {width, height} = this._measure();
         if (from) this._motion = new Motion({start: now() - 10, fromWidth: from, toWidth: from, reduced: isReduced});
         this._motion = Motion.to(this._motion, now(), width, {height, inPlace, reduced: isReduced});
         this._dress();
@@ -158,12 +138,63 @@ export class Pill {
         this._go();
     }
 
+    /** The answer, as much of it as came, in the pill that was thinking of it. `kind`: of its button. */
+    write(text, {isComplete, kind}) {
+        const time = now(), reduced = !St.Settings.get().enable_animations, {answer} = this, isNew = !answer.isOn || !this.isOpen;
+        if (isNew) {
+            const frame = this.isOpen ? this._motion.at(time) : null, isAppearing = this._motion?.opening && time - this._motion.start < 0.16;
+            answer.begin(time, {width: frame?.width ?? CAPSULE, height: CAPSULE, mark: this._mark, fadesIn: !frame || isAppearing, reduced, available: this._available});
+        }
+        answer.write(time, text, isComplete);
+        const {width, height} = answer.size, keepsButtons = this.isOpen && this._face?.kind === kind && this._areButtonsIn;
+        this._face = {state: this._face?.state ?? 'ready', title: '', detail: null, isMessage: false, kind};
+        this._motion = new Motion({start: time - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height, reduced});
+        this.actor.show();
+        this.actor.reactive = true;
+        if (!keepsButtons) this._bringButtons(isNew ? 0.3 : 0);
+        this._go();
+    }
+
+    /** What the mark of the answer says. */
+    sign(kind) {
+        this.answer.sign(kind, now());
+        this._go();
+    }
+
+    /** Another button in the same place. */
+    setKind(kind) {
+        if (!this._face || this._face.kind === kind) return;
+        this._face.kind = kind;
+        this._bringButtons(0);
+    }
+
+    /** What comes now goes on from the size the answer has. */
+    _leaveAnswer() {
+        if (!this.answer.isOn) return;
+        if (this.isOpen) {
+            const {width, height} = this.answer.frame(now(), this._motion);
+            this._motion = new Motion({start: now() - 10, fromWidth: width, toWidth: width, fromHeight: height, toHeight: height});
+        }
+        this.answer.end();
+        this._shownMark = null;
+        this._scroll.opacity = this._detail.opacity = 255;
+    }
+
+    /** The answer gives its place to something else, which is not a pill: it fades where it is. */
+    stepAside() {
+        if (!this.isOpen || !this.answer.isOn) return this.leave();
+        this.answer.stepAside(now());
+        this._cancelButtons();
+        this.actor.reactive = false;
+        this._go();
+    }
+
     leave() {
         if (!this.isOpen) return;
         this._motion = Motion.to(this._motion, now(), CAPSULE, {closing: true, reduced: !St.Settings.get().enable_animations});
         this._cancelButtons();
         // What is under it can be clicked from now on.
-        this.actor.reactive = this._scroll.reactive = false;
+        this.actor.reactive = this._scroll.reactive = this.answer.button.reactive = false;
         this._go();
     }
 
@@ -172,6 +203,7 @@ export class Pill {
         this._clock.stop();
         this._cancelButtons();
         this._motion = this._frame = null;
+        this._leaveAnswer();
         this._mark.remove_all_transitions();
         for (const actor of [this.actor, this._drop]) actor.hide();
         this._moved();
@@ -305,7 +337,7 @@ export class Pill {
     }
 
     _drawMark(context) {
-        const {state} = this._face, isReduced = this._motion?.reduced ?? true, [colour, spread] = this._colours.markShadow;
+        const {state} = this._face, isReduced = this._motion?.reduced ?? true;
         const picture = {thinking: c => ring(c, MARK, this._colours), asking: c => symbol(c, 'shield', MARK, this._colours.shield),
             interrupted: c => symbol(c, 'pause', MARK, this._colours.paused), failed: c => symbol(c, 'failed', MARK, this._colours.failed)}[state];
         const draw = target => {
@@ -325,20 +357,7 @@ export class Pill {
             // Without movement the voice is seen by how strong they are.
             target.paintWithAlpha(isReduced ? 0.25 + 0.75 * this._level : 1);
         };
-        // The shadow is the same picture, very small and then made big again, which spreads it.
-        const coarse = 2 * spread, [width, height] = [this._mark.width, this._mark.height].map(side => Math.ceil(side / coarse) + 1);
-        const small = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height), inSmall = new Cairo.Context(small);
-        inSmall.scale(1 / coarse, 1 / coarse);
-        inSmall.translate(GLOW, GLOW);
-        draw(inSmall);
-        inSmall.$dispose();
-        context.save();
-        context.scale(coarse, coarse);
-        context.setSourceRGBA(...colour);
-        context.maskSurface(small, 0, 0);
-        context.restore();
-        context.translate(GLOW, GLOW);
-        draw(context);
+        shaded(context, GLOW, this._mark.width, this._mark.height, this._colours.markShadow, draw);
     }
 
     /** What moves by itself. It turns by the clock, not by when it began: another ring goes on from the very same angle. */
@@ -396,35 +415,34 @@ export class Pill {
     }
 
     _step() {
-        const motion = this._motion;
-        if (now() < motion.start + motion.duration) return this._draw();
+        const motion = this._motion, {answer} = this;
+        if (now() < Math.max(motion.start + motion.duration, answer.isOn ? answer.movingUntil : 0)) return this._draw();
         this._clock.stop();
-        if (motion.closing) this.vanish();
+        if (motion.closing || (answer.isOn && answer.isAside)) this.vanish();
         else this._draw();
     }
 
     _draw() {
-        const time = now(), motion = this._motion, frame = this._frame = motion.at(time), {width, height} = frame, whole = motion.contentWidth;
-        const top = this._edge + this._under;
+        const time = now(), motion = this._motion, answer = this.answer.isOn ? this.answer : null;
+        const frame = this._frame = answer ? answer.frame(time, motion) : motion.at(time), {width, height} = frame, top = this._edge + this._under;
         this.actor.set({x: this._middle - width / 2, y: top + FALL + frame.offset, width, height, opacity: Math.round(255 * frame.opacity)});
-        const isResized = this._body.width !== width || this._body.height !== height;
-        this._body.set_size(width, height);
-        if (isResized) this._body.queue_repaint();
-        for (const shadow of this._shadows) shadow.height = height;
-        const [left, right] = this._halves;
-        right.x = width - MOST_WIDE;
-        left.set_clip(-REACH, -REACH, REACH + width / 2, height + 2 * REACH);
-        right.set_clip(MOST_WIDE - width / 2, -REACH, REACH + width / 2, height + 2 * REACH);
-        this._words.set({y: (height - this._place.height) / 2, opacity: Math.round(255 * frame.content)});
-        this._words.set_size(Math.min(whole, this._place.width), this._place.height);
-        const isCut = width < whole - 0.5;
-        this._words.set_clip(0, 0, width, this._place.height);
-        this._reach.enabled = isCut;
-        if (isCut) this._reach.set(whole, width);
+        this._glass.setSize(width, height);
+        if (answer) {
+            answer.draw(time, frame);
+            // The words of before, on their way out.
+            this._scroll.opacity = this._detail.opacity = Math.round(255 * frame.title);
+            this._words.y = 0;
+        } else {
+            const whole = motion.contentWidth, {width: most, height: high} = this._place;
+            this._words.set({y: (height - high) / 2, opacity: Math.round(255 * frame.content)});
+            this._words.set_size(Math.min(whole, most), high);
+            reach(this._words, whole, width, high);
+        }
         let x = width - 10 - this._widthOfButtons();
         for (const name of this._group()) {
             const button = this._buttons[name];
-            button.set_position(x, (height - 36) / 2);
+            // Beside the first line of an answer, however long it gets.
+            button.set_position(x, answer ? (CAPSULE - 36) / 2 : (height - 36) / 2);
             x += button.width + 10;
         }
         const falling = frame.drop !== null;

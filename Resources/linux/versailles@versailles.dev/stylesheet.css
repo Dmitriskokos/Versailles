@@ -1,26 +1,18 @@
 /* The pill draws itself (`pill.js`), with the colours of `look.js`. The numbers here are the same ones. */
-.versailles-answer, .versailles-bar {
-    border-radius: 26px;
-    padding: 8px 10px 8px 16px;
-    spacing: 12px;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
-}
-.versailles-answer { border-radius: 20px; padding: 14px 12px 14px 18px; }
-.versailles-bar { width: 420px; border-radius: 28px; padding: 12px 14px 14px 16px; }
+.versailles-bar { width: 420px; border-radius: 28px; padding: 12px 14px 14px 16px; spacing: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
 .versailles-row { spacing: 10px; }
 
-.versailles-bar.versailles-dark, .versailles-answer.versailles-dark { background-color: #0a1128; color: #ffffff; border: 1px solid rgba(169, 237, 255, 0.35); }
-.versailles-bar.versailles-dark.versailles-glass, .versailles-answer.versailles-dark.versailles-glass { background-color: #1b202b; border-color: rgba(255, 255, 255, 0.3); }
-.versailles-bar.versailles-light, .versailles-answer.versailles-light { background-color: #ebeff6; color: #101b30; border: 1px solid rgba(22, 42, 77, 0.2); }
-.versailles-bar.versailles-light.versailles-glass, .versailles-answer.versailles-light.versailles-glass { background-color: #f0f2f7; }
-.versailles-contrast.versailles-bar, .versailles-contrast.versailles-answer { border-width: 2px; }
+.versailles-bar.versailles-dark { background-color: #0a1128; color: #ffffff; border: 1px solid rgba(169, 237, 255, 0.35); }
+.versailles-bar.versailles-dark.versailles-glass { background-color: #1b202b; border-color: rgba(255, 255, 255, 0.3); }
+.versailles-bar.versailles-light { background-color: #ebeff6; color: #101b30; border: 1px solid rgba(22, 42, 77, 0.2); }
+.versailles-bar.versailles-light.versailles-glass { background-color: #f0f2f7; }
+.versailles-contrast.versailles-bar { border-width: 2px; }
 .versailles-contrast.versailles-dark { border-color: rgba(255, 255, 255, 0.9); }
 .versailles-contrast.versailles-light { border-color: rgba(16, 27, 48, 0.72); }
 
 .versailles-status { font-size: 13px; }
 .versailles-dark .versailles-status { color: rgba(255, 255, 255, 0.76); }
 .versailles-light .versailles-status { color: #354866; }
-.versailles-text { font-size: 14px; }
 
 .versailles-meter { spacing: 3px; height: 24px; }
 .versailles-level { border-radius: 2px; background-color: #3a8bff; }
@@ -56,3 +48,7 @@
 
 .versailles-dark .versailles-entry StLabel.hint-text { color: rgba(255, 255, 255, 0.55); }
 .versailles-light .versailles-entry StLabel.hint-text { color: rgba(16, 27, 48, 0.62); }
+
+/* Over the words of the answer, for who copies it with the keyboard. */
+.versailles-dark .versailles-words:focus { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8); border-radius: 28px; }
+.versailles-light .versailles-words:focus { box-shadow: inset 0 0 0 2px rgba(16, 27, 48, 0.7); border-radius: 28px; }

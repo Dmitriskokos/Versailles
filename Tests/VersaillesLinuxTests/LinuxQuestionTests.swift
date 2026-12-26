@@ -127,6 +127,27 @@ struct LinuxQuestionTests {
         }
     }
 
+    @Test("The microphone still open says how long it listens, what it hears without a secret in it, and why that was set aside")
+    func openMicrophone() async throws {
+        overlay.showOpenMicrophone(remaining: 30, total: 60, ofTheSession: true)
+        overlay.showOpenMicrophone(remaining: 29, total: 60, face: .words("o cartão é 4111 1111 1111 1111"))
+        overlay.showOpenMicrophone(remaining: 28, total: 60, face: .explanation("Diga o nome antes"))
+        overlay.hideOpenMicrophone()
+        host.overlayHide()
+        await gnome.wasAsked("Hide")
+        let asked = try gnome.everythingAsked.filter { $0.method == "Microphone" }.map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.arguments.utf8)) as? [String: Any])
+        }
+        try #require(asked.count == 4)
+        #expect(asked[0]["remaining"] as? Int == 30 && asked[0]["total"] as? Int == 60 && asked[0]["ofTheSession"] as? Bool == true)
+        #expect(asked[0]["words"] == nil && asked[0]["reason"] == nil)
+        #expect((asked[1]["words"] as? String)?.contains("4111") == false)
+        #expect(asked[2]["reason"] as? String == "Diga o nome antes")
+        #expect(asked[3].isEmpty)
+        #expect(said.count == 1 && said[0].contains("Diga o nome antes"))
+        host.stop()
+    }
+
     @Test("The question is said once, when it is drawn and with the words drawn, and what follows an end is said again")
     func saidWithTheQuestion() async {
         await overlay.show(state: .thinking, detail: nil)

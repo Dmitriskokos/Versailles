@@ -162,12 +162,14 @@ export function ring(context, side, colours) {
     }
 }
 
+/** The colours of the voice, from `top` to `bottom`. */
+export const voice = (top, bottom, colours) => blend(new Cairo.LinearGradient(0, top, 0, bottom), colours.meter);
+
 /** The voice, seven bars in the middle of `height`. */
 export function meter(context, height, heights, colours) {
     heights.forEach((tall, i) => {
         capsule(context, i * 6, (height - tall) / 2, 3, tall, 1.5);
-        const gradient = new Cairo.LinearGradient(0, (height - tall) / 2, 0, (height + tall) / 2);
-        context.setSource(blend(gradient, colours.meter));
+        context.setSource(voice((height - tall) / 2, (height + tall) / 2, colours));
         context.fill();
     });
 }
@@ -217,7 +219,78 @@ export function symbol(context, name, side, colour) {
         }
         context.setLineWidth(1.8);
         context.stroke();
+    } else if (name === 'copy') {
+        context.setLineWidth(1.8);
+        capsule(context, -3.5, -3.5, 12, 12, 3);
+        context.stroke();
+        context.arc(-5.5, -5.5, 3, Math.PI, 1.5 * Math.PI);
+        context.lineTo(0.5, -8.5);
+        context.arc(0.5, -5.5, 3, 1.5 * Math.PI, 1.9 * Math.PI);
+        context.moveTo(-8.5, -5.5);
+        context.lineTo(-8.5, 0.5);
+        context.arcNegative(-5.5, 0.5, 3, Math.PI, 0.6 * Math.PI);
+        context.stroke();
+    } else if (name === 'copied') {
+        context.arc(0, 0, 10, 0, 2 * Math.PI);
+        // The mark is a hole in it: under it is what the pill is made of.
+        context.fill();
+        context.setOperator(Cairo.Operator.DEST_OUT);
+        context.moveTo(-4.4, 0.4);
+        context.lineTo(-1.2, 3.8);
+        context.lineTo(4.6, -3.6);
+        context.stroke();
     }
+    context.restore();
+}
+
+/** `draw`, over the shadow of what it draws. `room`: how far the shadow may go on each side, in a square that is `width` by `height`. */
+export function shaded(context, room, width, height, [colour, spread], draw) {
+    // The shadow is the same picture, very small and then made big again, which spreads it.
+    const coarse = 2 * spread, small = new Cairo.ImageSurface(Cairo.Format.ARGB32, ...[width, height].map(side => Math.ceil(side / coarse) + 1));
+    const inSmall = new Cairo.Context(small);
+    inSmall.scale(1 / coarse, 1 / coarse);
+    inSmall.translate(room, room);
+    draw(inSmall);
+    inSmall.$dispose();
+    context.save();
+    context.scale(coarse, coarse);
+    context.setSourceRGBA(...colour);
+    context.maskSurface(small, 0, 0);
+    context.restore();
+    context.translate(room, room);
+    draw(context);
+}
+
+/** The microphone of a conversation that goes on, folded as the ribbon is, in a square of `side`. */
+export function microphone(context, side) {
+    context.save();
+    context.scale(side / 400, side / 400);
+    const across = (x, y, width, height, colours) => blend(new Cairo.LinearGradient(x, y, x + width, y + height), colours.map(rgb => ink(rgb)));
+    const PRISM = [0xffffff, 0x9eeaff, 0x3abfff, 0x1162ff, 0x1925c4, 0xa185ff, 0xffffff];
+    context.setLineCap(Cairo.LineCap.ROUND);
+    context.setLineWidth(38);
+    context.moveTo(88, 178);
+    context.curveTo(88, 254, 134, 300, 200, 300);
+    context.curveTo(266, 300, 312, 254, 312, 178);
+    context.setSource(across(69, 159, 262, 160, PRISM));
+    context.stroke();
+    context.moveTo(200, 300);
+    context.curveTo(200, 340, 214, 364, 246, 368);
+    context.setSource(across(181, 281, 84, 106, PRISM));
+    context.stroke();
+    context.arc(200, 86, 62, Math.PI, 0);
+    context.arc(200, 180, 62, 0, Math.PI);
+    context.closePath();
+    context.setSource(across(138, 24, 124, 218, [0xffffff, REFLECTION, 0x309fff, 0x305bff, ACTION]));
+    context.fillPreserve();
+    context.setSource(across(138, 24, 124, 218, [0xffffff, REFLECTION, 0x669cff, 0xffffff]));
+    context.setLineWidth(12);
+    context.stroke();
+    context.moveTo(172, 190);
+    context.curveTo(158, 116, 184, 62, 226, 58);
+    context.setSourceRGBA(1, 1, 1, 0.92);
+    context.setLineWidth(13);
+    context.stroke();
     context.restore();
 }
 

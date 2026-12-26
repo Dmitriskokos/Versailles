@@ -189,6 +189,19 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
         host?.overlayHide()
     }
 
+    /// The microphone still open after a request, under what the pill shows (`LinuxUIHost.overlayOpenMicrophone`).
+    public func showOpenMicrophone(remaining: Int, total: Int, face: OpenWindowHearing.Face = .ready, ofTheSession: Bool = false) {
+        guard !headless else { return }
+        let face: OpenWindowHearing.Face = switch face {
+        case .ready: .ready
+        case let .words(words): .words(Self.drawn(words))
+        case let .explanation(line): .explanation(Self.drawn(line))
+        }
+        host?.overlayOpenMicrophone(remaining: remaining, total: total, face: face, ofTheSession: ofTheSession)
+    }
+
+    public func hideOpenMicrophone() { host?.hideOpenMicrophone() }
+
     /// Something short from the app itself, with nothing going on: read once, it leaves by itself. False when the place is
     /// taken.
     public func showNotice(_ title: String, _ text: String) -> Bool {
