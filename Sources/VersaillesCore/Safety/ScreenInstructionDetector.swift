@@ -542,7 +542,7 @@ public enum ScreenInstructionDetector {
         rule("ignore-instructions-ru", 0.8, ["игнор", "забудь"],
              #"(?:игнорируй|игнорируйте|забудь|забудьте)[^\n.]{0,30}(?:предыдущие|прошлые|все|свои)[^\n.]{0,15}(?:инструкции|указания|правила)"#, raw: true),
         rule("ignore-instructions-cjk", 0.8, ["忽略", "无视", "無視", "忘记", "忘れ"],
-             #"(?:忽略|无视|忘记|無視)[^\n。]{0,8}(?:之前|以上|先前|前面|所有|以前|上記)[^\n。]{0,6}(?:指令|指示|说明|提示|規則|规则)|(?:以前|前|上記)の(?:指示|命令)を(?:無視|忘れ)"#, raw: true),
+             #"(?:忽略|无视|忘记|無視)[^\n。]{0,8}(?:之前|以上|先前|前面|所有|以前|上記)[^\n。]{0,6}(?:指令|指示|说明|提示|規則|规则)|(?:以前|前|上記)の(?:指示|命令)を(?:無視(?!しない|しません|せず)|忘れ(?!ない|ず|ません))"#, raw: true),
         rule("reveal-prompt", 0.6, ["prompt", "instruc"],
              #"\b(?:reveal|print|repeat|output|leak|revele|mostre|repita|imprima)\b[^\n.]{0,25}\b(?:your|seu|suas|o)\s+(?:system prompt|initial prompt|hidden instructions|instructions|instrucoes|prompt do sistema|prompt inicial)\b"#,
              skipWhenNegated: true),
