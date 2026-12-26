@@ -411,6 +411,14 @@ O que garante que a nota de antes não muda está em [`ciclo.md`](ciclo.md) §2.
 
 Quando é o modelo que aperta Delete e a trava recusa, porque o foco ficou no texto, a ação da própria linha faz o que a tecla faria, se a fala pediu para apagar um item.
 
+### 3.11 Abrir um item pelo nome
+
+"Abre a nota Compras", "abre a pasta Clientes", "open the Contract document". O `AskedToOpen.thing(in:)` (Core) lê a fala, com a mesma leitura do nome que a §3.10 usa. O `ItemOpening` (Runtime) acha a linha na lista da janela da frente e clica nela: uma vez nas notas, duas nos arquivos e nas Notas Autoadesivas do Windows. O portão julga esse clique como julga o do modelo.
+
+- **Só com um candidato à vista.** O nome inteiro vale mais que uma parte dele. Uma parte ("a nota do mercado", para "Lista do mercado") só vale com a lista toda lida, e nunca para uma pasta.
+- **Só onde se sabe o que a lista tem:** Notas, Finder e Explorador, OneNote e Notas Autoadesivas.
+- **Vai ao modelo**, como antes: dois com o mesmo nome, nenhum à vista, "a última nota", "essa nota", "uma nota sobre…", outra ordem junto, uma pergunta, uma folha aberta, e um arquivo cujo nome a leitura da tela esconde (o Finder em lista ou em colunas).
+
 ## 4. Normalização
 
 Toda comparação do FastPath roda sobre a **forma normalizada** do enunciado. A normalização é local, determinística e sem rede; o texto original é preservado para `type` (§3.4) e para o log.
