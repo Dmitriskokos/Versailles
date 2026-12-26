@@ -6,6 +6,9 @@ import Graphene from 'gi://Graphene';
 import Gsk from 'gi://Gsk?version=4.0';
 import Gtk from 'gi://Gtk?version=4.0';
 
+/** How far the one in the hand goes past the others at each side, and how much larger it is. Its words stay where they were. */
+const LIFTED = {side: 8, scale: .015};
+
 /** One under the other, each away from its place as much as `away` says. */
 const Places = GObject.registerClass(class VersaillesPlaces extends Gtk.LayoutManager {
     vfunc_get_request_mode() { return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH; }
@@ -28,8 +31,9 @@ const Places = GObject.registerClass(class VersaillesPlaces extends Gtk.LayoutMa
     vfunc_allocate(rows, width) {
         let y = 0;
         for (const row of rows.all) {
-            const [height] = row.measure(Gtk.Orientation.VERTICAL, width);
-            row.allocate(width, height, -1, new Gsk.Transform().translate(new Graphene.Point({x: 0, y: y + (rows.away.get(row) ?? 0)})));
+            const side = row === rows.lifted ? LIFTED.side : 0, whole = width + 2 * side, [height] = row.measure(Gtk.Orientation.VERTICAL, whole);
+            const scale = side ? 1 + LIFTED.scale * rows.lift : 1, middle = new Graphene.Point({x: width / 2, y: y + (rows.away.get(row) ?? 0) + height / 2});
+            row.allocate(whole, height, -1, new Gsk.Transform().translate(middle).scale(scale, scale).translate(new Graphene.Point({x: -whole / 2, y: -height / 2})));
             y += height;
         }
     }
@@ -59,12 +63,14 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
     start() {
         this.away = new Map();
         this.lifted = null;
+        /** From 0, in its place, to 1, in the hand. */
+        this.lift = 0;
         this.layout_manager = new Places();
         // On what does not move, or the row would run away from the hand that takes it.
         const drag = new Gtk.GestureDrag();
         // Each one asks the gesture for its rows. With a `this` in any function of this scope, they would stay after they leave the window.
         drag.connect('drag-begin', (gesture, x, y) => {
-            gesture.set_state(gesture.widget.lift(x, y) ? Gtk.EventSequenceState.CLAIMED : Gtk.EventSequenceState.DENIED);
+            gesture.set_state(gesture.widget.take(x, y) ? Gtk.EventSequenceState.CLAIMED : Gtk.EventSequenceState.DENIED);
         });
         drag.connect('drag-update', (gesture, _x, y) => { if (gesture.widget === Rows.held) gesture.widget.follow(y); });
         drag.connect('drag-end', gesture => { if (gesture.widget === Rows.held) gesture.widget.drop(); });
@@ -83,7 +89,7 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
     }
 
     /** Takes the row whose handle is there. */
-    lift(x, y) {
+    take(x, y) {
         const row = this.all.find(one => handleOf(one)?.compute_bounds(this)[1].contains_point(new Graphene.Point({x, y})));
         if (!row) return false;
         this.motion?.skip();
@@ -94,6 +100,7 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
         this.moved = 0;
         row.add_css_class('lifted');
         this.handle.set_cursor_from_name('grabbing');
+        this.settle(new Map());
         return true;
     }
 
@@ -134,10 +141,11 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
 
     settle(wanted, except = null, done = () => {}) {
         this.motion?.pause();
-        const from = new Map(this.away);
+        const from = new Map(this.away), low = this.lift, high = Rows.held === this && this.get_settings().gtk_enable_animations ? 1 : 0;
         const motion = this.motion = new Adw.TimedAnimation({widget: this, value_from: 0, value_to: 1, duration: 220, easing: Adw.Easing.EASE_OUT_CUBIC,
             target: Adw.CallbackAnimationTarget.new(part => {
                 for (const [row, to] of wanted) if (row !== except) this.away.set(row, (from.get(row) ?? 0) + (to - (from.get(row) ?? 0)) * part);
+                this.lift = low + (high - low) * part;
                 this.queue_allocate();
             })});
         motion.connect('done', () => {
@@ -175,6 +183,7 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
         this.waiting = 0;
         this.lifted?.remove_css_class('lifted');
         this.lifted = this.handle = null;
+        this.lift = 0;
         if (Rows.held === this) Rows.held = null;
         this.away.clear();
     }

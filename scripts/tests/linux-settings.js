@@ -80,8 +80,13 @@ const controllers = list.observe_controllers();
 const hand = Array.from({length: controllers.get_n_items()}, (_none, i) => controllers.get_item(i)).find(c => c instanceof Gtk.GestureDrag), grip = named('move:a').compute_bounds(list)[1];
 hand.emit('drag-begin', bounds('Alpha').get_x(), 10);
 check(!list.lifted, 'Only the handle takes a row');
+const wasAt = bounds('Alpha').get_x();
 hand.emit('drag-begin', grip.get_x() + grip.get_width() / 2, middle(grip));
 check(list.lifted === alpha, 'The handle takes its row');
+list.lift = 0;
+list.allocate(list.get_width(), list.get_height(), -1, null);
+const raised = alpha.compute_bounds(list)[1];
+check(raised.get_x() === -8 && raised.get_width() === list.get_width() + 16 && bounds('Alpha').get_x() === wasAt, 'Its card goes 8 past the others at each side, and its words stay');
 hand.emit('drag-update', 0, 1000);
 check(list.moved === 2 && list.away.get(alpha) === beta.get_height() + gamma.get_height(), 'It stays inside its list');
 hand.emit('drag-end', 0, 1000);
@@ -93,6 +98,7 @@ list.forget();
 draw('window\tSetup\nsetup\t2\t7\tStep\t226\tAllow\tWhat it needs.\ncolumn\tleft\nring\t1\t2\tOne of two\nbutton\tagain\tCheck again\ncolumn\tright\nrow\tMicrophone\tTo hear\tcheck\tline\nstatus\tok\tAllowed', null);
 check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 + 226, 'Each side has what is its own');
 
+
 // The shortcut is drawn, and a screen reader says it.
 draw(`window\tExample\npage\tshortcut\tShortcut\ngroup\tShortcut\nkeys\tCtrl\tAlt\tSpace\n${close}`, 'shortcut');
 const drawnKeys = settings.keycaps;
@@ -103,14 +109,14 @@ const rowsOf = detail => `window\tExample\npage\torder\tOrder\nrow\tAlpha\t${det
 draw(rowsOf('One'), 'order');
 const held = named('order:a').get_ancestor(Rows), taken = named('order:a').compute_bounds(held)[1], said = [];
 named('order:a').versaillesMove = places => said.push(places);
-check(held.lift(taken.get_x() + 5, middle(taken)), 'The row is in the hand');
+check(held.take(taken.get_x() + 5, middle(taken)), 'The row is in the hand');
 draw(rowsOf('Another'), 'order');
 check(named('order:a').get_ancestor(Rows) === held && Rows.held === held, 'The page stays while a row is in the hand');
 held.follow(1000);
 held.drop();
 check(said.join() === '1' && !Rows.held, 'The move is not lost');
 held.forget();
-check(held.lift(taken.get_x() + 5, middle(taken)), 'It is taken again');
+check(held.take(taken.get_x() + 5, middle(taken)), 'It is taken again');
 draw(rowsOf('The last'), 'order');
 held.drop();
 window.content.allocate(864, 554, -1, null);
@@ -149,3 +155,10 @@ for (let i = 0; i < 5; i++) {
 }
 const now = new Set(all(settings.drawn.get('all').widget, Gtk.Widget)), left = passed.map(ref => ref.deref()).filter(piece => piece && !now.has(piece));
 check(passed.length > 100 * TIMES && !left.length, `Pieces of the old pages are still here: ${left.map(piece => piece.constructor.name).join()}`);
+
+// What is missing is said in one line where there is room, and the button of them all is right under them.
+draw(`window\tExample\npage\tpermissions\tPermissions\nrow\tMicrophone\tOptional\t\tline\nstatus\tplain\tNo microphone was found here\nbutton\topen\tOpen\nrow\tScreen\tNeeded\tcheck\tline\nstatus\tok\tAllowed\ngroup\t\nbutton\tagain\tCheck again\n${close}`, 'permissions');
+const missing = words.find(w => w.label === 'No microphone was found here'), lastRow = place(named('open').get_ancestor(Rows)), again = place(named('again'));
+check(missing.get_layout().get_line_count() === 1, 'What is missing is in one line');
+check(again.get_x() === 24 && again.get_y() - lastRow.get_y() - lastRow.get_height() === 10, 'The button of all the rows is right under them');
+

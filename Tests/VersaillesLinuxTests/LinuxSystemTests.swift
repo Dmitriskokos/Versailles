@@ -171,18 +171,48 @@ struct LinuxSystemTests {
     func permissions() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        let off = await bench.settings.permissionsPage(.unknown, reads: false), on = await bench.settings.permissionsPage(.granted, reads: true)
-        #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Nenhum microfone encontrado")))
+        let off = await bench.settings.permissions(.unknown, reads: false).page, on = await bench.settings.permissions(.granted, reads: true).page
+        #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Sem microfone")))
         #expect(off.contains { if case let .note(text) = $0 { text.contains("Saia da sua conta") } else { false } })
-        #expect(on.filter { $0 == .status(.ok, "Liberado") }.count == 2)
+        #expect(on.filter { $0 == .status(.ok, "Concedida") }.count == 2)
         #expect(!on.contains { if case .note = $0 { true } else { false } })
+    }
+
+    @Test("The system is opened only for what is missing, and only what one can do without is optional", arguments: ["pt-BR", "en-US"])
+    func whatIsMissing(_ language: String) async throws {
+        let isPortuguese = language == "pt-BR", bench = try Bench(languages: [language])
+        defer { bench.end() }
+        for hears in [true, false] {
+            for reads in [true, false] {
+                let (page, step) = await bench.settings.permissions(hears ? .granted : .unknown, reads: reads)
+                for lines in [page, step] {
+                    #expect(lines.contains { $0.id == "permission.microphone" } == !hears)
+                    let details = lines.compactMap { if case let .row(_, detail, _, _) = $0 { detail } else { nil } }
+                    #expect(details.map { $0.hasPrefix(isPortuguese ? "Opcional · " : "Optional · ") } == [false, true])
+                    #expect(lines.filter { $0.id == "permission.check" }.count == 1)
+                }
+                // Of them all, and so after the rows but not in the last one.
+                #expect(page.last?.id == "permission.check")
+                switch page.dropLast().last {
+                case .note: #expect(!reads)
+                case let .group(title, _, _): #expect(reads && title.isEmpty)
+                default: Issue.record("the button is of the last row")
+                }
+                // In the guide it is under the story, with how many there are.
+                let done = (hears ? 1 : 0) + (reads ? 1 : 0)
+                #expect(Array(step.prefix(4)) == [
+                    .column(.left), .ring(done, of: 2, label: isPortuguese ? "\(done) de 2 permissões concedidas" : "\(done) of 2 permissions granted"),
+                    .button("permission.check", isPortuguese ? "Verificar novamente" : "Check Again"), .column(.right),
+                ])
+            }
+        }
     }
 }
 
 private extension WindowsSettings {
-    /// The page as it is once this was seen.
-    func permissionsPage(_ microphone: PermissionStatus, reads: Bool) -> [SettingsLine] {
+    /// The page, and the step of the guide, as they are once this was seen.
+    func permissions(_ microphone: PermissionStatus, reads: Bool) -> (page: [SettingsLine], step: [SettingsLine]) {
         permissions = .init(microphone: microphone, readsTheScreen: reads)
-        return permissionsPage
+        return (permissionsPage, permissionsContentLines)
     }
 }

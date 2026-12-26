@@ -218,7 +218,8 @@ export function grip() {
 
 /** How many of them are done, one arc for each: `PermissionDial` on the Mac. */
 export function dial(done, of) {
-    const SIDE = 122, RADIUS = 55, part = TURN / of;
+    // As far apart as the five of the Mac, however many they are.
+    const SIDE = 122, RADIUS = 55, GAP = TURN * .04, part = TURN / of;
     return picture(SIDE, SIDE, (cr, width, height, art) => {
         const {red, green, blue, alpha} = art.get_color(), ink = opacity => cr.setSourceRGBA(red, green, blue, alpha * opacity);
         cr.translate(width / 2, height / 2);
@@ -226,7 +227,7 @@ export function dial(done, of) {
         cr.setLineCap(Cairo.LineCap.ROUND);
         for (let i = 0; i < of; i++) {
             cr.newPath();
-            cr.arc(0, 0, RADIUS, i * part - TURN / 4, (i + .8) * part - TURN / 4);
+            cr.arc(0, 0, RADIUS, i * part - TURN / 4, (i + 1) * part - TURN / 4 - GAP);
             if (i < done) paint(cr, Adw.StyleManager.get_default().dark ? 0xa8edff : 0x14458c);
             else ink(.1);
             cr.stroke();

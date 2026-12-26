@@ -236,9 +236,9 @@ const CONTROLS = {
     },
 
     status([tone, text]) {
-        // Two words by themselves are never cut in two lines.
+        // Two words by themselves are never cut in two lines, and more of them only where there is no room.
         const words = new Gtk.Label({label: text, wrap: text.length > 24, valign: Gtk.Align.CENTER, xalign: 1, max_width_chars: 36,
-            css_classes: [TONES[tone] ?? 'dim-label', 'status']});
+            natural_wrap_mode: Gtk.NaturalWrapMode.NONE, css_classes: [TONES[tone] ?? 'dim-label', 'status']});
         if (tone !== 'key') return words;
         const control = new Gtk.Box({spacing: 6, valign: Gtk.Align.CENTER});
         control.append(mark('key', 21));
@@ -639,7 +639,13 @@ export class Settings {
             if (isTest) page = {...page, groups: page.groups.slice(0, 1)};
         }
         if (page.detail) cards.append(new Gtk.Label({label: page.detail, wrap: true, xalign: 0, css_classes: ['detail']}));
-        for (const group of page.groups) cards.append(this.group(group, page, folds));
+        // Without a title of its own, a button goes on with the group above it.
+        const groups = page.groups.reduce((all, group) => {
+            const above = all.at(-1);
+            if (!above || group.title || group.extra.some(({kind}) => kind !== 'button')) return [...all, group];
+            return all.with(-1, {...above, rows: [...above.rows, ...group.extra.map(control => ({kind: 'alone', control})), ...group.rows]});
+        }, []);
+        for (const group of groups) cards.append(this.group(group, page, folds));
         inside.append(cards);
         const layout = compact => folds.forEach(fold => fold(compact));
         layout(!!this.compact);
