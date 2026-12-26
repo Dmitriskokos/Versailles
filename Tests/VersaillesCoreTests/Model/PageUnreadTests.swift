@@ -61,6 +61,22 @@ import VersaillesCore
         #expect(both.isPageUnread)
     }
 
+    /// The first reading of Safari just opened: the window and its bars, and no page.
+    @Test func aBrowserWithAnAddressAndNoPageWasNotRead() {
+        func window(_ address: String?, isFocused: Bool = false, app: String = "com.apple.Safari") -> AccessibilitySnapshot {
+            var screen = Self.screen([])
+            screen.elements.removeAll { $0.rawRole == "AXWebArea" }
+            screen.elements.append(ScreenElement(id: ElementID(rawValue: "address"), role: .textField, rawRole: "AXTextField", value: address,
+                                                 frame: Rect(x: 200, y: 10, width: 500, height: 30), isFocused: isFocused, depth: 2))
+            screen.app = AppRef(bundleID: app, name: "App", pid: 5)
+            return screen
+        }
+        #expect(window("site.example").isPageUnread && window("localhost").isPageUnread)
+        #expect(!window("").isPageUnread && !window(nil).isPageUnread, "the start page")
+        #expect(!window("site.exa", isFocused: true).isPageUnread, "an address being typed")
+        #expect(!window("site.example", app: "com.apple.Notes").isPageUnread)
+    }
+
     @Test func aBlankPageAndAWindowWithNoneAreRead() {
         #expect(!Self.screen([]).isPageUnread)
         #expect(!Self.screen([nil]) { $0.elements.removeAll { $0.rawRole == "AXWebArea" } }.isPageUnread)

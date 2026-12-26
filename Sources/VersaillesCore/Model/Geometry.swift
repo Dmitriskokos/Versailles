@@ -296,10 +296,17 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
 
     /// Whether the page in front was not read yet: it has things in it, and none of them shows. A browser just opened answers like this
     /// before it has placed anything, and so does a page nobody can see. A reader that leaves out what is out of sight says so by
-    /// `offscreenLeftOut`, and one that stopped before the first thing by `truncated`. A blank page, and a window with no page, are read;
-    /// so is a window with several, when one of them shows something. Never asked of a reading of the controls alone.
+    /// `offscreenLeftOut`, and one that stopped before the first thing by `truncated`. A blank page is read, and so is a window with
+    /// several, when one of them shows something. Never asked of a reading of the controls alone.
+    ///
+    /// Safari just opened has no page at all in its first reading, and has it 25 ms later. The address in its bar says that there is one;
+    /// with the bar empty, the start page, there is none to read.
     public var isPageUnread: Bool {
-        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return false }
+        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else {
+            return KnownApplications.isBrowser(app.bundleID) && elements.contains {
+                [.textField, .comboBox].contains($0.role) && !$0.isFocused && $0.value?.contains { !$0.isWhitespace } == true
+            }
+        }
         if pageShowsNothing == true { return true }
         func sized(_ frame: Rect?) -> Rect? { frame.flatMap { $0.size.width > 0 && $0.size.height > 0 ? $0 : nil } }
         let window = sized(elements.first { $0.rawRole == "AXWindow" }?.frame)

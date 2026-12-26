@@ -12,7 +12,7 @@ struct UnreadPageTests {
     typealias Node = PostScreens.Node
 
     /// How a system tells that the page has nothing placed.
-    enum Way: CaseIterable, Sendable { case noPlaces, askedTheBrowser, leftOut }
+    enum Way: CaseIterable, Sendable { case noPage, noPlaces, askedTheBrowser, leftOut }
 
     private static let video = Rect(x: 280, y: 170, width: 880, height: 500)
 
@@ -29,6 +29,7 @@ struct UnreadPageTests {
         var screen = page(plays: plays)
         let start = screen.elements.firstIndex { $0.rawRole == "AXWebArea" }!
         switch way {
+        case .noPage: screen.elements.removeSubrange(start...)
         case .noPlaces: for index in screen.elements.indices where index > start { screen.elements[index].frame = nil }
         case .askedTheBrowser: screen.pageShowsNothing = true
         case .leftOut:
@@ -190,6 +191,14 @@ struct UnreadPageTests {
         "que horas são", "resume essa página", "digita oi", "aumenta o volume", "fecha a janela",
     ])
     func whatThePageDoesNotDecide(said: String) { #expect(!UnreadPage.decides(LoopTestFixtures.transcript(said))) }
+
+    /// The start page of a browser has no page in it, and no address in its bar.
+    @Test func theStartPageIsNotWaitedFor() async {
+        var start = Self.unread(.noPage)
+        for index in start.elements.indices where start.elements[index].role == .textField { start.elements[index].value = "" }
+        let did = await say("toca a música", over: start, then: start)
+        #expect(did.pressed == ["key"] && did.readings == 0, "\(did)")
+    }
 
     /// A blank page has no video, and the key goes to the music that was on, as it always did.
     @Test func aBlankPageIsReadAtOnce() async {
