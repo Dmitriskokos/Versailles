@@ -48,10 +48,15 @@ struct UnreadPageTests {
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false
     ) async -> (pressed: [String], readings: Int, waited: Duration, told: [String]) {
-        let engine = TurnRouterEngine()
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
+        ])))
         let observer = FakeObserver(snapshot: first, reobserveHandler: { _, index in
             ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, generation: UInt64(index + 2))
         })
+        var front = first
+        front.elements = []
+        await observer.answerGlance(ObservationUpdate(snapshot: front, generation: 1))
         if asTree { await observer.answerTree(ObservationUpdate(snapshot: first, generation: 1)) }
         let harness = LoopTestHarness(
             observer: observer,
@@ -109,7 +114,7 @@ struct UnreadPageTests {
     /// It is read until something shows, and no further.
     @Test func itStopsAtTheFirstReadingThatShowsSomething() async {
         let did = await say("toca o vídeo", over: Self.unread(), then: Self.page(generation: 2), after: 3)
-        #expect(did.pressed == ["control"] && did.waited == UnreadPage.rest * 3, "\(did)")
+        #expect(did.pressed == ["control"] && did.readings == 4, "\(did)")
     }
 
     // MARK: - A page that never shows anything
@@ -122,26 +127,39 @@ struct UnreadPageTests {
         #expect(did.waited <= UnreadPage.ceiling, "\(did)")
     }
 
-    // MARK: - What costs nothing
+    // MARK: - What costs nothing: no reading more, and the wait is only ever between two of them
 
     @Test(arguments: ["toca o vídeo", "play the video"])
     func aPageAlreadyReadIsNotReadAgain(said: String) async {
         let did = await say(said, over: Self.page(), then: Self.page(generation: 2))
-        #expect(did.pressed == ["control"] && did.readings == 0 && did.waited == .zero, "\(did)")
+        #expect(did.pressed == ["control"] && did.readings == 0, "\(did)")
     }
 
     /// The words settle these, whatever the page shows.
-    @Test(arguments: ["aumenta o volume", "rola pra baixo", "abre uma nova aba", "abre o Notas", "toca Queen"])
+    @Test(arguments: ["aumenta o volume", "rola pra baixo", "abre uma nova aba", "abre o Notas"])
     func whatThePageDoesNotDecideDoesNotWaitForIt(said: String) async {
         let did = await say(said, over: Self.unread(), then: Self.page(), after: nil)
-        #expect(!did.pressed.isEmpty && did.waited == .zero && !did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(did)")
+        #expect(!did.pressed.isEmpty && did.readings == 0 && !did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(did)")
     }
+
+    @Test(arguments: [
+        "toca o vídeo", "pause the video", "toca o vídeo da Ana", "abre o vídeo do gato astronauta", "open the astronaut cat video", "abre o segundo vídeo",
+        "clica em enviar", "clica no link do edital", "curte o post da Ana", "tela cheia",
+    ])
+    func whatThePageDecides(said: String) { #expect(UnreadPage.decides(LoopTestFixtures.transcript(said))) }
+
+    /// An application the catalog does not know, and what is searched for from anywhere, are not only on the page.
+    @Test(arguments: [
+        "abre o Notas", "abre o Djavan", "toca Queen", "toca Bohemian Rhapsody do Queen", "rola pra baixo", "próxima aba", "procura gatos no Google",
+        "que horas são", "resume essa página", "digita oi", "aumenta o volume", "fecha a janela",
+    ])
+    func whatThePageDoesNotDecide(said: String) { #expect(!UnreadPage.decides(LoopTestFixtures.transcript(said))) }
 
     /// A blank page has no video, and the key goes to the music that was on, as it always did.
     @Test func aBlankPageIsReadAtOnce() async {
         var blank = Self.unread(.leftOut)
         blank.offscreenLeftOut = nil
         let did = await say("toca a música", over: blank, then: blank)
-        #expect(did.pressed == ["key"] && did.waited == .zero, "\(did)")
+        #expect(did.pressed == ["key"] && did.readings == 0, "\(did)")
     }
 }
