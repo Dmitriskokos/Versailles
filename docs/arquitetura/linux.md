@@ -52,7 +52,9 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - O Chrome só monta a árvore da página quando alguém pede os atributos de uma janela (`GetAttributes`). Sem isso, um campo de senha não seria conhecido nem coberto. `AccessibilityBus.wake` faz esse pedido em todo caminho que olha uma janela.
 - O Chrome conta as posições a partir da sombra da janela; a maioria, da borda. `ShellWindow.place` descobre pelo tamanho que o programa informa. Sem isso, a tarja das senhas e os cliques saem deslocados quando a janela não está maximizada.
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
-- Com a tela bloqueada a extensão sai, o app fecha o microfone, desiste da pergunta que esperava resposta e esquece a conversa. Os dois se encontram de novo no desbloqueio.
+- Com a tela bloqueada a extensão sai, o app fecha o microfone, para de falar, interrompe o pedido em andamento com a pergunta dele e esquece a conversa. Os dois se encontram de novo no desbloqueio, e nada do que parou continua.
+- O motor das vozes fica na pasta da pessoa e roda dentro do app. `library.c` copia cada biblioteca para a memória, sela a cópia, confere o SHA-256 dela e só então a carrega. Custa cerca de 0,1 s, uma vez por execução do app.
+- Os programas chamados (`curl`, `tar`, `unzip`, `espeak-ng`) são os de `/usr/bin`, sem olhar o `PATH`.
 
 ## O que cada programa conta de um jeito
 
@@ -67,6 +69,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 ## Voz
 
 - **O modelo** (Parakeet, pelo sherpa-onnx) é um só para o app inteiro e sai da memória 5 min depois do último uso. Fica enquanto “Manter a voz sempre pronta” ou “Acionar pela voz” está ligado (cerca de 1 GB). A sessão que o usa é a do Mac, `ParakeetSpeechSession`.
+- **Só o pedido sai.** Quem usa um serviço de voz da internet manda para ele só a frase dita depois do atalho. O que o microfone ouve por conta própria (a conversa aberta, a resposta a uma pergunta, o que vem depois do nome) é lido aqui ou por ninguém: é o `OnlyTheRequestLeaves` do Windows. Sem um modelo neste computador para o idioma da pessoa, o microfone não abre sozinho.
 - **Uma thread.** Com mais, o motor gira meio segundo depois de cada leitura: quatro gastavam 4,9 s de processador para ler 3 s de som, e uma gasta 0,18 s.
 - **O idioma.** O modelo descobre o idioma pelo som, e uma frase curta não basta: “para” saía “But”, e o nome, “Версай”. `ParakeetOpening` põe antes do som algumas palavras do eSpeak no idioma da pessoa e tira do texto o que veio delas.
 - **Voz das respostas.** Sem nada baixado, fala o eSpeak NG do Ubuntu. Com a “Voz natural” dos Ajustes, falam duas vozes do Piper (Cadu em português, Norman em inglês), uma frase por vez, em uns 0,25 s cada (`LinuxAnswerVoice`). O eSpeak só escreve como as palavras soam, como programa à parte, porque a licença dele é GPL. Quem faz o som é o ONNX Runtime que já vem com o motor da escuta, chamado direto (`piper.c`).
