@@ -6,6 +6,10 @@ import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 private struct Installed: FastPathApplicationResolving {
+    func knownSite(named name: String) -> URL? {
+        TextNormalizer.normalize(name) == "contas" ? URL(string: "https://contas.example.org") : nil
+    }
+
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
         ["Contas", "Mapas"].first { TextNormalizer.normalize($0) == TextNormalizer.normalize(name) }
@@ -71,6 +75,15 @@ struct OpeningTakenBackLoopTests {
     func replaced(wasRunning: Bool?, inPieces: Bool) async {
         let outcome = await said("não, o Mapas", wasRunning: wasRunning, inPieces: inPieces)
         #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
+        #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
+        #expect(outcome.activated.isEmpty)
+    }
+
+    @Test("only the app launched by this request goes when the same name means the website",
+          arguments: [false, true, nil] as [Bool?], [true, false])
+    func website(wasRunning: Bool?, inPieces: Bool) async {
+        let outcome = await said("não o app, o site", wasRunning: wasRunning, inPieces: inPieces)
+        #expect(outcome.asked == ["abre o Contas", "abre o site do Contas"])
         #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
         #expect(outcome.activated.isEmpty)
     }
