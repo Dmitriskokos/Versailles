@@ -223,7 +223,7 @@ private struct Echo: SpeechToTextProvider {
     /// In the moment between a request and the microphone that opens again after it.
     @Test(.timeLimit(.minutes(1))) func aConversationThatEndedDoesNotOpenTheMicrophoneAgain() async {
         let voice = CalledVoiceIO(SilentVoice()), (ended, end) = AsyncStream<Void>.makeStream()
-        let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}),
+        let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}, rest: {}),
                                             window: { voice.endConversation(); end.finish(); return .seconds(60) }, volume: { _ in }, pause: .milliseconds(1))
         voice.converse()
         await conversation.handle(.stateChanged(.idle))
