@@ -176,6 +176,21 @@ struct PictureInFrontTests {
         #expect(generator.recordedRequests().isEmpty)
     }
 
+    /// The request still reaches the model, with the tree and no picture when a password field has the focus.
+    @Test func aRequestWithASecureFieldInFocusStillReachesTheModelWithoutThePicture() async throws {
+        let reader = FakeAccessibilityReader(snapshots: [Self.page(secureFocus: true)], frontmost: Self.safari)
+        let observer = Self.observer(reader)
+        let generator = Self.generator()
+        let engine = TurnRouterEngine(generator: generator, plannerSpeculationEnabled: false)
+        let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
+            router: engine,
+            gate: FakeStepGate(), executor: FakeStepExecutor(), observer: observer, voice: FakeVoiceIO(),
+            overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("Versailles, organiza os próximos compromissos"))
+        #expect(generator.recordedRequests().count == 1)
+        #expect(Self.pictures(generator.recordedRequests()) == 0)
+    }
+
     /// The loop asks its observer: the whole way, with the application changing after the picture was taken.
     @Test func theLoopAsksTheObserverBeforeEachRequest() async throws {
         let reader = FakeAccessibilityReader(snapshots: [Self.page()], frontmost: Self.safari)
