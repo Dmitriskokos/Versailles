@@ -126,6 +126,36 @@ struct DialogChangedUnderTheQuestionTests {
         }
     }
 
+    @Test(arguments: [
+        ("Time left: 04:32", "Time left: 04:20"),
+        ("Tempo restante para concluir a compra: 09:41", "Tempo restante para concluir a compra: 09:29"),
+        ("Your order is held for 09:59", "Your order is held for 09:47"),
+    ])
+    func aCountdownInAPaymentDialogTakesOneAnswer(asked: String, now: String) async {
+        #expect(DialogText.asksTheSame(asked, now, after: .seconds(12)))
+        let dialogs = [asked, now].map { Self.dialog("Pagar agora? " + $0) }
+        for action in Self.agreeing {
+            let told = await answering(action, on: dialogs, wait: .seconds(12))
+            #expect(told.steps == 1 && told.questions.count == 1, "\(action): \(told)")
+        }
+    }
+
+    @Test(arguments: ["às", "das", "da", "de", "at", "from", "until", "até", "the", "to"])
+    func earlierScheduledTimesNeedTheirOwnAnswer(_ word: String) {
+        #expect(!DialogText.asksTheSame("\(word) 14:10", "\(word) 14:00", after: .seconds(10)))
+    }
+
+    @Test func aCountdownTracksElapsedTimeWithinFiveSeconds() {
+        func same(_ after: Int) -> Bool {
+            DialogText.asksTheSame("Tempo restante: 0:19", "Tempo restante: 0:09", after: .seconds(after))
+        }
+        #expect(same(5))
+        #expect(same(15))
+        #expect(!same(4))
+        #expect(!same(16))
+        #expect(!DialogText.asksTheSame("Time left: 04:32", "Time left: 04h20", after: .seconds(12)))
+    }
+
     @Test("what the words of two readings may differ by")
     func asksTheSame() {
         func same(_ one: String, _ other: String, after seconds: Int = 10) -> Bool { DialogText.asksTheSame(one, other, after: .seconds(seconds)) }

@@ -106,13 +106,18 @@ enum DialogText {
                 case let (.pair(a), .pair(b)):
                     // A scheduled time belongs to the question. Only a countdown or a clock ticks.
                     let previous = index > 0 ? before[index - 1].lowercased().trimmingCharacters(in: .punctuationCharacters) : ""
+                    if b < a {
+                        guard before[index].contains(":"), now[index].contains(":"),
+                              !["às", "das", "da", "de", "at", "from", "until", "até", "the", "to"].contains(previous) else { return false }
+                        let drift = Duration.seconds(a - b) - elapsed
+                        return drift >= .seconds(-5) && drift <= .seconds(5)
+                    }
                     let remaining = ["restam", "resta", "faltam", "falta", "restante", "remaining", "em", "in"].contains(previous)
                         || ["left", "remaining"].contains(next.lowercased().trimmingCharacters(in: .punctuationCharacters))
-                    let timer = a < 60 && b < a && (before.count == 1 || before[index].hasPrefix("("))
-                    if before[index].contains(":"), remaining || timer { return b <= a && a - b <= most }
+                    if before[index].contains(":"), remaining { return b == a }
                     guard before.count == 1 || ["são", "agora", "hora", "now", "time", "it's", "it’s"].contains(previous) else { return false }
                     // A minute boundary can fall between readings even a second apart.
-                    return b >= a && b - a <= (most + 59) / 60
+                    return b - a <= (most + 59) / 60
                 default:
                     return false
                 }
