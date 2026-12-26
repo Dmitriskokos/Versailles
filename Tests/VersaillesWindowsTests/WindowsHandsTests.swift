@@ -31,7 +31,7 @@ private final class Hands: @unchecked Sendable {
     var inputThroughCalls: Int { lock.withLock { inputThroughCount } }
 
     /// `focused`: the field that has the keyboard, as a number.
-    func driver(agentTag: UInt = 7, focused: UInt = 0) -> WindowsInputDriver {
+    func driver(agentTag: UInt = 7, focused: UInt = 0, checkReach: @escaping @Sendable () throws -> Void = {}) -> WindowsInputDriver {
         WindowsInputDriver(
             agentTag: agentTag, sink: { inputs in self.lock.withLock { inputs.forEach(self.take) } },
             modifiers: .init(
@@ -46,7 +46,7 @@ private final class Hands: @unchecked Sendable {
             focusedWindow: { HWND(bitPattern: focused) },
             letInputThrough: { self.lock.withLock { self.inputThroughCount += 1 } },
             pause: { pause in self.lock.withLock { self.recorded.append(.pause(pause)) } },
-            runMouseSequence: { work in try work { Task.isCancelled } })
+            runMouseSequence: { work in try work { Task.isCancelled } }, checkReach: checkReach)
     }
 
     private func take(_ input: INPUT) {
@@ -164,6 +164,62 @@ private final class Hands: @unchecked Sendable {
         #expect(await task.result.isFailure)
         let sent = state.withLock { $0.turns }
         #expect(sent >= 2 && sent < 100, "stopped after cancellation instead of sending all \(sent)")
+    }
+
+    @Test func lockingAfterTwoClicksStopsTheThird() async {
+        let hands = Hands()
+        let driver = hands.driver {
+            if hands.steps.count(where: { $0 == Self.release }) == 2 { throw ScreenOutOfReach.locked }
+        }
+        await #expect(throws: PartialInput(reason: .locked, sent: 2, total: 3)) {
+            try await driver.execute(.click(button: .left, at: point, count: 3))
+        }
+        #expect(hands.steps.filter { $0 == Self.press || $0 == Self.release } == [Self.press, Self.release, Self.press, Self.release])
+    }
+
+    @Test func lockingAfterOneWheelTurnStopsBothAxes() async {
+        let hands = Hands()
+        let driver = hands.driver {
+            if hands.steps.contains(where: { if case .wheel = $0 { true } else { false } }) { throw ScreenOutOfReach.locked }
+        }
+        await #expect(throws: PartialInput.self) {
+            try await driver.execute(.scroll(at: point, dx: 400, dy: -100_000))
+        }
+        #expect(hands.inputThroughCalls == 2, "only the move and one turn")
+    }
+
+    @Test func lockingAfterTheFirstTextBlockStopsTheRest() async {
+        let hands = Hands()
+        let driver = hands.driver {
+            if !hands.steps.isEmpty { throw ScreenOutOfReach.locked }
+        }
+        let size = UnicodeTypingChunker.defaultMaxUTF16Units
+        await #expect(throws: PartialInput(reason: .locked, sent: 1, total: 2)) {
+            try await driver.execute(.typeText(String(repeating: "a", count: size + 1)))
+        }
+        #expect(hands.steps == Array(repeating: .letter(0x61), count: size))
+    }
+
+    @Test func aDirectInsertChecksTheScreenBeforeWriting() throws {
+        let stage = Stage { let top = Stage.top(); return [top, Stage.child("EDIT", "", of: top)] }
+        let field = try #require(stage.made.last)
+        #expect(throws: ScreenOutOfReach.locked) {
+            try WindowsInputDriver.insert("azul", into: field, checkReach: { throw ScreenOutOfReach.locked })
+        }
+        #expect(GetWindowTextLengthW(field) == 0)
+    }
+
+    /// Three minutes at 150 words a minute still go to the editor as one message.
+    @Test func aLongDirectInsertNeedsOneCheck() async throws {
+        let stage = Stage { let top = Stage.top(); return [top, Stage.child("EDIT", "", of: top, ES_MULTILINE)] }
+        let editor = try #require(stage.made.last)
+        let field = UInt(bitPattern: editor)
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        let driver = Hands().driver(focused: field) { checks.withLock { $0 += 1 } }
+        let text = String(repeating: "verde ", count: 450)
+        try await driver.execute(.typeText(text))
+        #expect(checks.withLock { $0 } == 1)
+        #expect(Int(GetWindowTextLengthW(editor)) == text.utf16.count)
     }
 
     @Test func aPressLastsAsLongAsAFinger() async throws {
