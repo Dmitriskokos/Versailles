@@ -1285,6 +1285,23 @@ public actor SessionCoordinator {
     /// The question on the screen, for whoever takes a moment to read an answer to it (``handleAnswer(_:to:)``).
     public var pendingQuestion: UUID? { pendingConfirmation?.id }
 
+    /// Whether that question still waits for an answer. One that is over, by whatever way, is the ``pendingQuestion`` until the voice is
+    /// silent.
+    public func isUnanswered(_ question: UUID) -> Bool {
+        pendingConfirmation?.id == question && pendingConfirmation?.continuation != nil && endedQuestion?.id != question
+    }
+
+    /// Whether `text` is said to that question. Once it is over, only another answer is: a second yes is no request.
+    public func isSaid(_ text: String, to question: UUID) -> Bool {
+        if isUnanswered(question) { return true }
+        guard let pending = pendingConfirmation, pending.id == question else {
+            return ConfirmationMatcher.isAnswer(text, to: endedQuestion?.id == question ? endedQuestion?.act : nil)
+        }
+        return pending.act?.isRefused(by: text) == true || ConfirmationMatcher.classify(
+            text, to: pending.act, evaluation: pending.evaluation, voiceAllowed: pending.voiceAllowed, expectedTerms: pending.expectedTerms
+        ) != .bargeIn
+    }
+
     /// Whether `text` can only be an answer to that question.
     public func isAnswer(_ text: String) -> Bool { ConfirmationMatcher.isAnswer(text, to: pendingConfirmation?.act) }
 

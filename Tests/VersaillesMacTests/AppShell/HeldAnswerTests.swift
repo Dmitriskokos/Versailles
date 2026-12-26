@@ -178,6 +178,39 @@ struct HeldAnswerTests {
         }
     }
 
+    /// A voice that takes a while to fall silent. A question that was answered is only cleared after it, so what comes in between
+    /// comes in an order that otherwise only a slow machine gives.
+    private actor SlowToFallSilent: VoiceIO {
+        nonisolated let events = AsyncStream<VoiceEvent> { _ in }
+        private var isHeld = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        func hold() { isHeld = true }
+        func letGo() {
+            isHeld = false
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+        func startListening(locale: String, format: AudioFormat) async throws {}
+        func stopListening() async {}
+        func speak(_ text: String, voice: String?, locale: String) async throws {}
+        func stopSpeaking() async {
+            guard isHeld else { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+    }
+
+    /// Shows nothing and answers nothing: the question is only the session's, with no screen to wait for.
+    private struct NoOverlay: Overlay {
+        func show(state: AgentState, detail: String?) async {}
+        func highlight(_ rect: Rect, style: HighlightStyle) async {}
+        func showPointerIntent(at point: Point) async {}
+        func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
+            for await _ in AsyncStream<Void>(Void.self, { _ in }) {}
+            return false
+        }
+        func hide() async {}
+    }
+
     /// A question's identity, given once.
     private final class SharedID: @unchecked Sendable {
         private let lock = NSLock()
@@ -203,12 +236,12 @@ struct HeldAnswerTests {
         let overlay = NotchOverlay(reduceMotion: { true })
         let executor = Executor(), router: Router, seen = Seen(), time = SessionTime(), journal = ActionJournal()
 
-        init(_ reason: SafetyReason = .send, playing: Bool = false, asks: Bool = true, questions: Int = 1) async {
+        init(_ reason: SafetyReason = .send, playing: Bool = false, asks: Bool = true, questions: Int = 1, speaker: SlowToFallSilent? = nil) async {
             router = Router(steps: questions)
             let pipeline = VoicePipeline(dependencies: .init(audioInput: FakeAudioInput(), speechToText: FakeSpeechToText()))
             session = SessionCoordinator(
                 dependencies: .init(router: router, gate: Gate(reason: reason), executor: executor, observer: Screen(),
-                                    voice: pipeline, overlay: overlay, journal: journal, eventBus: EventBus(),
+                                    voice: speaker ?? pipeline, overlay: speaker == nil ? overlay : NoOverlay(), journal: journal, eventBus: EventBus(),
                                     mediaPlayback: Playback(playing: playing)),
                 configuration: .init(silentMode: true, reopenListeningOnAsk: false, answerShortcut: "Fn+Control"),
                 applicationResolver: nil, timeSource: time.source)
@@ -545,7 +578,8 @@ struct HeldAnswerTests {
     /// The person opened the microphone, asked, and the question is on the screen. `first`: what they asked for, nil for nothing yet.
     private func conversation(
         _ bench: Bench, asks: Bool = true, first: String? = "fecha o documento por favor e avisa", speechTime: SpeechTime = SpeechTime(),
-        playing: @escaping () -> Bool = { false }, measured: @escaping () -> MeasuredVoice? = { nil }, isRequest: @escaping (String) -> Bool = { _ in true }
+        playing: @escaping () -> Bool = { false }, measured: @escaping () -> MeasuredVoice? = { nil }, isRequest: @escaping (String) -> Bool = { _ in true },
+        saidByName: @escaping (String) -> String? = { _ in nil }
     ) async -> (InvocationPanelController, Voice) {
         let voice = Voice(nil)
         let controller = InvocationPanelController(
@@ -558,7 +592,7 @@ struct HeldAnswerTests {
             frontmostLimit: UnexercisedClocks.frontmostLimit)
         let fastPath = RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [])).fastPath
         controller.configureLiveSpeech(fastPath: fastPath)
-        controller.configureConversation(window: .seconds(600), soundPlaying: playing, isRequest: { words, _ in isRequest(words) }, measure: { _ in measured() })
+        controller.configureConversation(window: .seconds(600), soundPlaying: playing, isRequest: { words, _ in isRequest(words) }, saidByName: saidByName, measure: { _ in measured() })
         controller.open(mode: .voiceOnly)
         await Self.until { await voice.starts == 1 }
         guard let first else { return (controller, voice) }
@@ -620,6 +654,75 @@ struct HeldAnswerTests {
         #expect(arrived == [request, "pause: rola para baixo"], "what reached the router: \(arrived)")
         #expect(!controller.isShowingFailure, "the next speech is not compared with that one")
         #expect(await bench.executor.steps == 0)
+        controller.cancel()
+        await bench.session.stop()
+    }
+
+    @Test("the question already declined is still being cleared as the final ends: the request runs once all the same", arguments: [
+        ("tela cheia", "tela cheia"), ("tela cheia", "vai para o topo"), ("manda oi pra Ana", "manda oi pra Ana"),
+    ])
+    func theQuestionTakesLongToClear(pause: String, final: String) async {
+        let speaker = SlowToFallSilent()
+        let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
+        let (controller, voice) = await conversation(bench, asks: false)
+        await Self.until { await bench.session.pendingQuestion != nil }
+        guard let question = await bench.session.pendingQuestion else { return }
+        await speaker.hold()
+        voice.hear(pause, pause: true)
+        voice.hear(final, final: true)
+        // By then the command of the pause left the queue. What comes next is read only once the final was dealt with.
+        await Self.until { await !bench.session.isUnanswered(question) }
+        voice.hear("rola para baixo", pause: true)
+        await Self.until { controller.waitingClausesForTesting >= 1 }
+        await speaker.letGo()
+        voice.hear("rola para baixo", final: true)
+        let arrived = await arrivals(bench, controller, until: "pause: rola para baixo")
+        #expect(arrived == [final, "pause: rola para baixo"], "what reached the router: \(arrived)")
+        controller.cancel()
+        await bench.session.stop()
+    }
+
+    @Test("a request said while the declined question is still being cleared waits for the one that took its place")
+    func anotherBeforeTheQuestionClears() async {
+        let speaker = SlowToFallSilent()
+        let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
+        let (controller, voice) = await conversation(bench, asks: false)
+        await Self.until { await bench.session.pendingQuestion != nil }
+        await bench.router.hold("vai para o topo")
+        await speaker.hold()
+        voice.hear("vai para o topo", final: true)
+        voice.hear("rola para baixo", final: true)
+        voice.hear("tela cheia", pause: true)
+        await Self.until { controller.waitingClausesForTesting >= 1 }
+        await speaker.letGo()
+        await Self.until { await bench.router.requests.count >= 2 }
+        await bench.router.letGo("vai para o topo")
+        voice.hear("tela cheia", final: true)
+        let arrived = await arrivals(bench, controller, until: "pause: tela cheia")
+        #expect(arrived == ["vai para o topo", "rola para baixo", "pause: tela cheia"], "what reached the router: \(arrived)")
+        #expect(await bench.router.cutShort.isEmpty)
+        controller.cancel()
+        await bench.session.stop()
+    }
+
+    @Test("a second yes, said while the question it answered is still being cleared, is no request", arguments: [
+        "confirmar", "Versailles, confirmar",
+    ])
+    func aSecondYesBeforeTheQuestionClears(words: String) async {
+        let speaker = SlowToFallSilent()
+        let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
+        let (controller, voice) = await conversation(bench, asks: false, saidByName: { $0.hasPrefix("Versailles, ") ? String($0.dropFirst(12)) : nil })
+        await Self.until { await bench.session.pendingQuestion != nil }
+        await speaker.hold()
+        voice.hear("confirmar", final: true)
+        voice.hear(words, final: true)
+        voice.hear("rola para baixo", pause: true)
+        await Self.until { controller.waitingClausesForTesting >= 1 }
+        await speaker.letGo()
+        voice.hear("rola para baixo", final: true)
+        let arrived = await arrivals(bench, controller, until: "pause: rola para baixo")
+        #expect(arrived == ["pause: rola para baixo"], "what reached the router: \(arrived)")
+        #expect(await bench.executor.steps == 1)
         controller.cancel()
         await bench.session.stop()
     }
