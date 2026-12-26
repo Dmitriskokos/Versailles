@@ -178,7 +178,7 @@ private struct Echo: SpeechToTextProvider {
         await assembly.personLeft()
         await assembly.submitText("abra a calculadora")
         #expect(await hands.actions.isEmpty)
-        let voice = try #require(assembly.calledVoice)
+        let voice = try #require(assembly.voiceState.called)
         await #expect(throws: CancellationError.self) { try await voice.startListening(locale: "pt-BR", format: Self.format) }
         await assembly.personReturned()
         // Said with the name before the lock, and understood only now.
@@ -213,7 +213,7 @@ private struct Echo: SpeechToTextProvider {
         let bench = try Bench(), voice = CalledVoiceIO(SilentVoice())
         defer { bench.end() }
         let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
-        assembly.calledVoice = voice
+        assembly.voiceState.called = voice
         try await voice.startListening(locale: "pt-BR", format: Self.format)
         #expect(voice.isOpen)
         await assembly.personLeft()

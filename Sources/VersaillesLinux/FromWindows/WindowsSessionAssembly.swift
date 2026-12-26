@@ -314,7 +314,6 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// The session being put together: whoever needs one meanwhile waits for it.
     private var building: Task<Void, Never>?
     var silentMode: Bool
-    var calledVoice: CalledVoiceIO?
     var canListen = false
     /// Behind `stateLock`.
     var voiceState = VoiceState()

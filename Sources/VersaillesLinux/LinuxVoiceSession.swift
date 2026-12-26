@@ -226,7 +226,7 @@ extension WindowsSessionAssembly {
         }
         stateLock.withLock {
             let isHeard = !(speechToText is UnavailableSpeechToTextProvider)
-            (calledVoice, canListen, self.stopListener) = (voice, isHeard, stopListener)
+            (voiceState.called, canListen, self.stopListener) = (voice, isHeard, stopListener)
             voiceState.speechToText = isHeard ? speechToText : nil
         }
         return (voice, stopListener)
@@ -314,7 +314,7 @@ extension WindowsSessionAssembly {
         await voiceOfTheSession?.press(held: held, untilTold: untilTold) { await currentSession()?.beginListening(locale: nil) }
     }
 
-    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { calledVoice } }
+    var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { voiceState.called } }
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func listenOn() async {
