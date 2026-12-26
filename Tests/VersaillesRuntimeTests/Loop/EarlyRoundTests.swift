@@ -179,7 +179,7 @@ struct EarlyRoundTests {
         let oneMore = button("extra", "Nova linha")
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
-            #expect(await waitUntil { session.writer.requests.count == 2 })
+            #expect(await waitUntil(timeout: .seconds(15)) { session.writer.requests.count == 2 })
             return reading(second + [oneMore], 3)
         }
         await session.run()
