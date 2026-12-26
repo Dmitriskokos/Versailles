@@ -534,10 +534,10 @@ public enum RiskClassifier {
         }
     }
 
-    /// On Windows Alt+← leaves the page from inside a field of it, where on the Mac the same keys only move the cursor: what is written there
+    /// On Windows and on Linux Alt+← leaves the page from inside a field of it, where on the Mac the same keys only move the cursor: what is written there
     /// goes with it. The words of a search may be written again.
     private static func losesWhatWasWritten(_ target: TargetContext) -> Bool {
-        target.system == .windows && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
+        target.system != .mac && target.isInsidePage && isTextInput(target.element) && target.element?.value?.isEmpty == false
             && !SafetyTextAnalysis.isSearchField(target.element)
     }
 
@@ -751,7 +751,7 @@ public enum RiskClassifier {
             "apagar dados", "apagar os dados", "apagar todos os dados", "excluir dados", "excluir os dados", "excluir todos os dados",
             "delete data", "delete all data", "erase data", "erase all data", "erase all content",
             "clear browsing data",
-        ]) || context.target.system == .windows && containsAny(text, ["permanently delete"]) {
+        ]) || context.target.system != .mac && containsAny(text, ["permanently delete"]) {
             return (.high, [.permanentDelete])
         }
 

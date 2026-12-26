@@ -7,7 +7,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-#if os(Windows)
+#if !os(macOS)
 import VersaillesProviders
 #endif
 import VersaillesRuntime
@@ -137,7 +137,11 @@ struct UpdateTransfer: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         if file == nil { request.setValue("application/vnd.github+json, */*", forHTTPHeaderField: "Accept") }
         let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
+        #if os(Linux)
+        defer { session.letGo() }
+        #else
         defer { session.finishTasksAndInvalidate() }
+        #endif
         let task = session.dataTask(with: request)
         #if os(macOS)
         task.priority = URLSessionTask.lowPriority

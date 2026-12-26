@@ -9,6 +9,8 @@ import VersaillesLinux
 
 // Only the program the extension starts sees the screen and acts on it. Opened from the icon, this one asks for that one and leaves;
 // without an extension to ask, it stays, once, to say in Settings what is missing.
+let waitsForLogin = ShellChannel.waitsForLogin
+if waitsForLogin { SystemNotice.askForLogin() }
 if ShellChannel.isRefused { exit(1) }
 if !ShellChannel.isOpen, ShellChannel.openTheOther() { exit(0) }
 let instance = ShellChannel.isOpen ? nil : SingleInstance()
@@ -51,7 +53,10 @@ host.onAction = { action in
     assembly.uiOverlay?.handleAction(action)
     assembly.heard(action)
     switch action {
-    case .openSettings: settings.open()
+    case .openSettings:
+        // The package may have been replaced with this program open.
+        if !waitsForLogin, ShellChannel.waitsForLogin { SystemNotice.askForLogin() }
+        settings.open()
     case .openOnboarding: settings.open(welcome: true)
     case .settingsChanged(let change): settings.heard(change)
     case .personReturned: Task { await updates.personReturned() }
