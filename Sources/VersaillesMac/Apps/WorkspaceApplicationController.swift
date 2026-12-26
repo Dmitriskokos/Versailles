@@ -168,6 +168,19 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
         }
     }
 
+    /// As Command-Q.
+    public func quit(_ app: AppRef, launchedSince start: Date) async throws {
+        guard app.pid > 0, let target = try findRunningApplication(matching: app), target.processIdentifier == app.pid, !target.isTerminated else {
+            throw VersaillesError.invalidInput("Application is not running: \(app.name)")
+        }
+        guard let launched = target.launchDate, launched >= start else {
+            throw VersaillesError.invalidInput("Application was running already: \(app.name)")
+        }
+        guard target.terminate() else {
+            throw VersaillesError.providerUnavailable("Failed to quit application: \(app.name)")
+        }
+    }
+
     /// Returns regular user-visible running applications sorted by name then PID.
     public func runningApplications() async throws -> [AppRef] {
         try Task.checkCancellation()

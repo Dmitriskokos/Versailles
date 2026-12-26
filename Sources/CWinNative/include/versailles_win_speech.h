@@ -21,12 +21,14 @@ extern "C" {
 //   2 = no installed voice matches the requested voice or locale
 //   3 = cancelled through cancel_handle
 //   4 = WinRT / synthesis / decoding failure
+//   5 = another speech never left the engine; this one was not generated
 enum {
     VERSAILLES_WIN_TTS_OK = 0,
     VERSAILLES_WIN_TTS_INVALID = 1,
     VERSAILLES_WIN_TTS_NO_VOICE = 2,
     VERSAILLES_WIN_TTS_CANCELLED = 3,
-    VERSAILLES_WIN_TTS_ERROR = 4
+    VERSAILLES_WIN_TTS_ERROR = 4,
+    VERSAILLES_WIN_TTS_BUSY = 5
 };
 
 // Cooperative cancellation token shared across one synthesis call.
@@ -42,6 +44,8 @@ void versailles_win_tts_cancel_destroy(void* cancel_handle);
 //   2. Exact normalized BCP-47 Language match for locale_utf8 (e.g. "pt-BR").
 //   3. Same primary language prefix match for locale_utf8 (e.g. "pt-BR" -> "pt-PT").
 //   4. Otherwise returns VERSAILLES_WIN_TTS_NO_VOICE without falling back to another language.
+// One speech is generated at a time in the whole process. The next waits up to 3 s for the one before to leave the engine,
+// even when that one was cancelled and its call has already returned.
 // On success (0), sets *out_samples (malloc'd, release with versailles_win_free),
 // *out_sample_count, *out_sample_rate, and *out_channels (1).
 int versailles_win_tts_synthesize(
@@ -65,10 +69,19 @@ uint32_t versailles_win_tts_live_async_events(void);
 
 // Test gates, inert unless explicitly armed. They let a test hold a completion
 // callback or an audio read while the waiting synthesis is cancelled.
-// phase: 1 = completion callback, 2 = audio read. 0 disarms and releases both.
-// hold returns after the selected phase was entered, or 0 on timeout.
-int versailles_win_tts_test_hold(int phase, uint32_t timeout_ms);
+// phase: 1 = completion callback, 2 = audio read, 3 = completion callback, and cancelling does not let it go.
+// arm before the synthesis starts, or it may go through the gate first. Only the one with this cancel
+// handle is held, and only cancelling that one lets it go. Returns 0 when it cannot.
+// held returns after the armed phase was entered, or 0 on timeout. It keeps its thread meanwhile.
+int versailles_win_tts_test_arm(int phase, const void* cancel_handle);
+int versailles_win_tts_test_held(uint32_t timeout_ms);
 void versailles_win_tts_test_release(void);
+
+// The most speeches the engine ever had at once in this process, and how many wait for their turn now.
+int versailles_win_tts_test_most_at_once(void);
+int versailles_win_tts_test_waiting(void);
+// How long the speech with this handle waits for its turn, in place of the 3 s.
+void versailles_win_tts_test_give_up_after(void* cancel_handle, uint32_t wait_ms);
 
 #ifdef __cplusplus
 }

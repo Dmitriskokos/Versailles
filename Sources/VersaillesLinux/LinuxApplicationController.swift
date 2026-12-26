@@ -8,11 +8,11 @@ import VersaillesRuntime
 ///
 /// `open(application:)` takes the name of a program that is installed and shown to the person, never a command.
 public final class LinuxApplicationController: ApplicationController, @unchecked Sendable {
-    private let shell = GnomeShell()
+    private let shell: GnomeShell
     private let entries: DesktopEntries
 
     public convenience init() { self.init(entries: .shared) }
-    init(entries: DesktopEntries) { self.entries = entries }
+    init(entries: DesktopEntries, shell: GnomeShell = GnomeShell()) { (self.entries, self.shell) = (entries, shell) }
 
     /// The spoken names that are the same here; the Mac's own apps are known by the names in `otherNames`.
     static let aliases = AppNameMatcher.defaultAliases.filter { !$0.value.hasPrefix("com.apple.") }
@@ -94,7 +94,7 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
                 ?? AppRef(bundleID: nil, name: appText("Arquivos", "Files"), pid: 0)
         }
         guard let entry = resolve(application) else {
-            throw VersaillesError.invalidInput("Application is not a plain catalogued name: \(application)")
+            throw VersaillesError.invalidInput("Application is not a plain catalogued name")
         }
         let before = try await shell.state()
         try await shell.call("Open", Program(app: entry.id))
@@ -147,6 +147,21 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
             try await Task.sleep(for: .milliseconds(50))
         }
         throw VersaillesError.system(operation: "activateApplication.denied", code: 0)
+    }
+
+    /// As the close button of each of its windows, so it may still ask about what was not saved.
+    ///
+    /// Only the program that was asked for, in a process that began with the request: most programs of GNOME have one process for
+    /// all their windows, and one that was there without any (Files, a mail program) is not of this request. In doubt it stays open.
+    public func quit(_ app: AppRef, launchedSince start: Date) async throws {
+        let windows = try await shell.state().windows.filter { $0.isMain && $0.pid == app.pid }
+        // After the windows were told: the process they are of is the one looked at here.
+        guard let began = processBegan(pid: app.pid), began >= start else {
+            throw VersaillesError.invalidInput("Application was running already: \(app.name)")
+        }
+        let own = windows.filter { app.bundleID != nil && $0.appRef.bundleID?.lowercased() == app.bundleID?.lowercased() }
+        guard !own.isEmpty else { throw VersaillesError.invalidInput("Application has no window: \(app.name)") }
+        for window in own { try await shell.call("Close", Number(id: window.id)) }
     }
 
     public func runningApplications() async throws -> [AppRef] {

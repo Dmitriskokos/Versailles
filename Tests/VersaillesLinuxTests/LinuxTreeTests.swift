@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesLinux
+@testable import VersaillesRuntime
 
 @Suite("What programs show on Linux")
 struct LinuxTreeTests {
@@ -40,6 +41,21 @@ struct LinuxTreeTests {
         #expect(AccessibilityBus.cover(1, in: margins) == Rect(x: 20, y: 59, width: 460, height: 242), "margins are in the sums")
         let page = tree([Rect(x: 0, y: 0, width: 800, height: 900), Rect(x: 0, y: 0, width: 800, height: 34)])
         #expect(AccessibilityBus.cover(1, in: page)?.size.height == 82, "an empty page is not all padding")
+    }
+
+    /// An alert, a dialog, and the ones that choose a colour, a file and a letter, in a window of their own or drawn inside another.
+    @Test("Every dialog of GTK is a dialog for the gate", arguments: [2, 16, 9, 19, 22], [true, false])
+    func dialogs(role: Int, isRoot: Bool) {
+        #expect(DialogText.isDialog(node(role).element(kind: .of(role: role, isRoot: isRoot), frame: nil, parent: nil, app: nil)))
+    }
+
+    @Test("A window that keeps the others from the keys is a dialog; one that does not is not", arguments: [AccessibleKind.frame, AccessibleKind.window])
+    func windows(role: Int) {
+        func isDialog(_ states: AccessibleStates) -> Bool {
+            DialogText.isDialog(node(role).element(kind: .of(role: role, states: states, isRoot: true), frame: nil, parent: nil, app: nil))
+        }
+        #expect(isDialog(AccessibleStates(.enabled, .modal)))
+        #expect(!isDialog(AccessibleStates(.enabled, .active)))
     }
 
     @Test("Only what Firefox has yet to place is waited for")

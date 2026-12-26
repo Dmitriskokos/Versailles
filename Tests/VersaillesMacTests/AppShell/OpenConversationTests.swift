@@ -162,11 +162,11 @@ struct OpenConversationTests {
             }
         }
 
-        func say(_ text: String, final: Bool = true, pause: Bool = false) {
+        func say(_ text: String, final: Bool = true, pause: Bool = false, by recognizer: String = "test") {
             let now = Date()
             voice.emit(.userSpeechStarted)
             voice.emit(.transcript(Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR",
-                                              startedAt: now, updatedAt: now, providerID: "test", endsSegment: pause)))
+                                              startedAt: now, updatedAt: now, providerID: recognizer, endsSegment: pause)))
             if final { voice.emit(.endpointReached) }
         }
     }
@@ -275,6 +275,22 @@ struct OpenConversationTests {
         speech.advance(by: .milliseconds(1))
         await waitWhile { await f.coordinator.turns.isEmpty }
         #expect(await f.coordinator.turns.map { $0.lowercased() } == [command.lowercased()])
+        await f.controller.shutdown()
+    }
+
+    /// Apple writes in bursts, and corrects nothing once one is over.
+    @Test func appleSWordsRestSooner() async {
+        let speech = SpeechClock()
+        let f = Fixture(speechTime: speech.time)
+        f.controller.open()
+        f.say("Rola pra baixo", final: false, by: "apple-speech")
+        await waitWhile { speech.sleeping == 0 }
+        speech.advance(by: .milliseconds(149))
+        await settle()
+        #expect(await f.coordinator.turns.isEmpty)
+        speech.advance(by: .milliseconds(1))
+        await waitWhile { await f.coordinator.turns.isEmpty }
+        #expect(await f.coordinator.turns == ["Rola pra baixo"])
         await f.controller.shutdown()
     }
 

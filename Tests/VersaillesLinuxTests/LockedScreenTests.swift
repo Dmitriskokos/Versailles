@@ -196,15 +196,15 @@ private struct Echo: SpeechToTextProvider {
         defer { bench.end() }
         let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
         assembly.voiceModels = bench.voice
-        let test = Task { await assembly.hearMicrophone(with: microphone) }
-        while microphone.recordedConfigurations().isEmpty { await Task.yield() }
+        let (ends, end) = AsyncStream<Bool>.makeStream()
+        #expect(await assembly.beginMicrophoneTest(with: microphone, onLevel: { _ in }, onEnded: { end.yield($0) }) == .started)
         // Told again of who is here, which changes nothing.
         await assembly.personReturned()
         microphone.deliver(AudioChunk(format: Self.format, data: Data(repeating: 0x20, count: 3_200), hostTimeNanos: 1))
         await assembly.personLeft()
-        #expect(microphone.stopCount() > 0, "at once, and not when its five seconds are over")
-        #expect(await test.value == nil)
-        #expect(await assembly.hearMicrophone(with: microphone) == nil)
+        #expect(microphone.stopCount() > 0, "at once, and not when its minute is over")
+        #expect(await ends.first { _ in true } == false, "the page is told")
+        #expect(await assembly.beginMicrophoneTest(with: microphone, onLevel: { _ in }, onEnded: { _ in }) == .failed)
         #expect(microphone.recordedConfigurations().count == 1, "it does not open behind the lock")
     }
 
@@ -223,7 +223,7 @@ private struct Echo: SpeechToTextProvider {
     /// In the moment between a request and the microphone that opens again after it.
     @Test(.timeLimit(.minutes(1))) func aConversationThatEndedDoesNotOpenTheMicrophoneAgain() async {
         let voice = CalledVoiceIO(SilentVoice()), (ended, end) = AsyncStream<Void>.makeStream()
-        let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}),
+        let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}, rest: {}),
                                             window: { voice.endConversation(); end.finish(); return .seconds(60) }, volume: { _ in }, pause: .milliseconds(1))
         voice.converse()
         await conversation.handle(.stateChanged(.idle))

@@ -25,7 +25,11 @@ struct LinuxShortcut: Equatable, Sendable {
 
     var text: String { "\(modifiers),\(key)" }
 
-    enum Refusal: Equatable { case keys, types(String), taken }
+    /// The page has words for all of them. Here AltGr is a key apart from Ctrl+Alt, and the shell keeps its own combinations.
+    enum Refusal: Equatable { case keys, types(String), taken, altGr, changesKeyboardLanguage }
+
+    /// Two modifiers alone: the shell only hears a combination that ends in another key.
+    var physicalModifiers: LinuxShortcut? { nil }
 
     /// Why it cannot be the one, before the shell is asked. One modifier alone belongs to the programs (Ctrl+C, Alt+F4), the
     /// Super key to the system, and Ctrl+Alt with F1 to F12 leaves the desktop.
@@ -64,6 +68,7 @@ struct LinuxShortcut: Equatable, Sendable {
     }
 
     /// What is written on each key.
+    func names(preferredLanguages: [String]) -> [String] { names(preferredLanguages) }
     func names(_ preferredLanguages: [String] = Locale.preferredLanguages) -> [String] {
         [(Self.windows, "Super"), (Self.control, "Ctrl"), (Self.alt, "Alt"), (Self.shift, "Shift")].filter { modifiers & $0.0 != 0 }.map(\.1)
             + [keyName(preferredLanguages)].compactMap { $0 }

@@ -13,6 +13,7 @@ final class WindowsParakeet: @unchecked Sendable {
     private let queue = DispatchQueue(label: "versailles.parakeet", qos: .userInitiated)
     private let idle: DispatchTimeInterval
     private let keep: @Sendable () -> Bool
+    private let onLoadFailed: @Sendable () -> Void
     // On the queue only.
     private var handle: UnsafeMutableRawPointer?
     private var cannotLoad = false
@@ -20,8 +21,9 @@ final class WindowsParakeet: @unchecked Sendable {
 
     /// `keep`: it stays, by choice or because somebody may call at any moment.
     init(folder: URL, idle: DispatchTimeInterval = .seconds(300),
-         keep: @escaping @Sendable () -> Bool = { VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive }) {
-        (self.folder, self.idle, self.keep) = (folder, idle, keep)
+         keep: @escaping @Sendable () -> Bool = { VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive },
+         onLoadFailed: @escaping @Sendable () -> Void = {}) {
+        (self.folder, self.idle, self.keep, self.onLoadFailed) = (folder, idle, keep, onLoadFailed)
         if keep() { prepare() }
     }
 
@@ -47,6 +49,7 @@ final class WindowsParakeet: @unchecked Sendable {
         handle = versailles_win_parakeet_load(VoiceEngine.sherpa(in: folder), nativePath(folder), 1)
         cannotLoad = handle == nil
         WindowsTrace.log(cannotLoad ? "parakeet: could not load the model" : "parakeet: ready in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        if cannotLoad { onLoadFailed() }
         return handle
     }
 

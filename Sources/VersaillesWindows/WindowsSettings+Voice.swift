@@ -581,7 +581,7 @@ extension WindowsSettings {
         lines += [
             .group(WakeSettingsText.title(preferredLanguages: languages)),
             .row(WakeSettingsText.toggle(preferredLanguages: languages),
-                 WakeSettingsText.explanation(preferredLanguages: languages, on: .windows)),
+                 WakeSettingsText.explanation(preferredLanguages: languages, on: .current)),
             .toggle("wake.enabled", wake.isEnabled),
         ] + (wake.isEnabled ? wakeTroubleLines : []) + wakePhraseLines(wakePhrases) + [
             .row(WakeSettingsText.sensitivityTitle(preferredLanguages: languages)),
@@ -602,16 +602,22 @@ extension WindowsSettings {
             .row(text("Abaixar o som enquanto você fala", "Lower the sound while you speak"),
                  text("Ajuda o Versailles a ouvir você com música.", "Helps Versailles hear you over music.")),
             .toggle("sound.lowers", ListeningVolume.rule(defaults: defaults)()),
-            .row(text("Reduzir ruído", "Reduce noise"),
-                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
-                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
-            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise),
-        ] + personalWordsLines
+        ] + noiseLines + personalWordsLines
         return lines + [
             .group(text("Respostas", "Replies")),
             .row(text("Modo silencioso", "Silent mode"), text("Desativa as respostas faladas.", "Turns off spoken replies.")),
             .toggle("replies.silent", SilentReplies.isOn(in: defaults)),
         ] + speechReplyLines
+    }
+
+    private var noiseLines: [SettingsLine] {
+        guard !outside.missing.contains(.noiseReduction) else { return [] }
+        return [
+            .row(text("Reduzir ruído", "Reduce noise"),
+                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
+                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
+            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise),
+        ]
     }
 
     private var personalWordsLines: [SettingsLine] {
@@ -819,14 +825,14 @@ extension WindowsSettings {
     private var wakeTroubleLines: [SettingsLine] {
         let wake = hearing.wakeTest
         if let progress = wake.downloadProgress {
-            return [.row(WakeSettingsText.downloading(progress, preferredLanguages: languages, on: .windows)), .progress(Int(progress * 100))]
+            return [.row(WakeSettingsText.downloading(progress, preferredLanguages: languages, on: .current)), .progress(Int(progress * 100))]
         }
         if let problem = wake.downloadProblem {
-            return [.row(""), .status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: languages, on: .windows)),
+            return [.row(""), .status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: languages, on: .current)),
                     .button("wake.retry", WakeSettingsText.tryAgain(preferredLanguages: languages))]
         }
         guard let reason = wake.unavailability else { return [] }
-        return [.row(""), .status(.bad, WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .windows))]
+        return [.row(""), .status(.bad, WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .current))]
     }
 
     var voiceMemoryNote: String {
@@ -835,6 +841,7 @@ extension WindowsSettings {
     }
 
     private func wakeTestLines(_ settings: WakeSettings) -> [SettingsLine] {
+        guard !outside.missing.contains(.nameTest) else { return [] }
         let snapshot = hearing.wakeTest, test = snapshot.test
         let name = settings.phrases.first ?? "Versailles"
         let toggle = WakeSettingsText.toggle(preferredLanguages: languages)
@@ -852,7 +859,7 @@ extension WindowsSettings {
         lines.append(.level)
         if test.isTooLow {
             lines.append(.row(""))
-            lines.append(.status(.bad, WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .windows)))
+            lines.append(.status(.bad, WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .current)))
             lines.append(.button("wake.test.sound", WakeSettingsText.openSound(preferredLanguages: languages), .link))
         } else if test.isStillWaiting {
             lines.append(.note(WakeSettingsText.noVoiceYet(preferredLanguages: languages)))

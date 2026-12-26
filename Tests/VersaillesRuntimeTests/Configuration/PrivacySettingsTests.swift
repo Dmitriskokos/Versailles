@@ -1,12 +1,13 @@
 import Foundation
 import Testing
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 @Suite("PrivacySettings")
 struct PrivacySettingsTests {
     private func scratch() -> (UserDefaults, String) {
         let name = "PrivacySettingsTests.\(UUID().uuidString)"
-        return (UserDefaults(suiteName: name)!, name)
+        return (TestDefaults.open(name)!, name)
     }
 
     @Test func theKeyIsTheOneTheSettingsScreenUses() {

@@ -8,6 +8,11 @@ extension FastPathEngine {
     ///
     /// The same for a partial and for the final: a draft counts only for the very words it was made from.
     func asAnOrder(_ transcript: Transcript) -> Transcript {
+        if let left = OpeningTakenBack.request(inWhole: transcript.text, locale: transcript.locale, fastPath: self) {
+            var asked = transcript
+            asked.text = left
+            return asked
+        }
         let asked = withoutCourtesy(transcript)
         guard asked.text != transcript.text else { return transcript }
         if isDoneHere(asked) { return asked }

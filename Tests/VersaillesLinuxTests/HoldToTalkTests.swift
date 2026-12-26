@@ -80,7 +80,10 @@ final class SpokenMicrophone: @unchecked Sendable {
 
     /// Of 10 ms each, the first one from `began` on.
     func hear(_ pieces: [Int16], from began: UInt64) {
-        guard let listener = lock.withLock({ listener }) else { return }
+        // As on the capture thread, stop must wait for the last callback to return.
+        lock.lock()
+        defer { lock.unlock() }
+        guard let listener else { return }
         for (index, value) in pieces.enumerated() {
             let samples = [Int16](repeating: value, count: 160)
             listener.chunk(samples, samples.count, Float(value) / 32_768, 16_000, 1, began + UInt64(index + 1) * 10_000_000, listener.context)
@@ -103,6 +106,14 @@ actor CountingHands: StepExecutor {
 
 /// The app's own session and what the extension tells of the keys, with a microphone, a service and hands that are not there.
 @Suite("Holding the shortcut to talk", .timeLimit(.minutes(1))) struct HoldToTalkTests {
+    /// Stays in the middle of the reply without ever sending a sample to the speakers.
+    private final class SilentReading: TextToSpeechProvider {
+        let id = ProviderID(rawValue: "silent"), kind = ProviderKind.textToSpeech, displayName = "silent"
+        let capabilities: Set<Capability> = [.textToSpeech]
+        let reply = AsyncThrowingStream<AudioChunk, Error>.makeStream()
+        func synthesize(_ text: String, voice: String?, locale: String) -> AsyncThrowingStream<AudioChunk, Error> { reply.stream }
+    }
+
     private struct App {
         let bench: Bench, assembly: WindowsSessionAssembly, transport = MockHTTPTransport(), hands = CountingHands(), host: LinuxUIHost, overlay = FakeOverlay()
         /// `keys`: of the services, which a session asks for as it is built.
@@ -110,7 +121,7 @@ actor CountingHands: StepExecutor {
         /// Far enough back that everything a test says was heard by now.
         let press = WindowsAudioInput.hostTimeNanos() - 5_000_000_000
 
-        init(hears said: String, shell: GnomeShell = GnomeShell()) async throws {
+        init(hears said: String, shell: GnomeShell = GnomeShell(), reading: SilentReading? = nil) async throws {
             host = LinuxUIHost(shell: shell)
             var service = try #require(ProvidersConfiguration.presets(on: .linux).first { $0.type == .openAISpeech })
             (service.enabled, service.capabilities) = (true, [.speechToText, .audioInput])
@@ -124,8 +135,8 @@ actor CountingHands: StepExecutor {
             assembly = WindowsSessionAssembly(uiHost: host, overlay: overlay, secrets: bench.secrets, transport: transport,
                                               configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device))
             assembly.voiceModels = bench.voice
-            assembly.test = .init(observer: EditorInFront(), executor: hands)
-            await assembly.setSilentMode(true)
+            assembly.test = .init(reading: reading, observer: EditorInFront(), executor: hands)
+            await assembly.setSilentMode(reading == nil)
             await assembly.start()
             assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
         }
@@ -149,6 +160,11 @@ actor CountingHands: StepExecutor {
         /// The session says it before its microphone is open.
         func listens() async throws {
             try await eventually("it listens") { await assembly.currentSession()?.state == .listening && microphone.isOpen }
+        }
+        /// To the second press: the microphone of the first one may still be closing, and what is said to that one is nobody's.
+        func listensAgain() async throws {
+            try await eventually("the new press takes the microphone") { assembly.voiceSession.presses == 2 && !assembly.voiceSession.isOpening }
+            try await listens()
         }
         var hasListened: Bool { overlay.recordedStates().contains { $0.state == .listening } }
         /// Presses the shortcut, or the button of the bar, and `meanwhile` is what the person does before `slow` is ready.
@@ -224,6 +240,56 @@ actor CountingHands: StepExecutor {
 
     /// What is not ready yet as the shortcut goes down.
     enum Slow: CaseIterable { case session, microphone }
+
+    @Test func aSecondPressWaitsForTheReleaseBeforeIt() async throws {
+        let hold = LinuxHoldToTalk(), host = LinuxUIHost(), release = Gate()
+        let received = OSAllocatedUnfairLock<[ShortcutPhase]>(initialState: [])
+        release.shut()
+        defer { release.open(); host.stop() }
+        host.onShortcut = { phase, _ in
+            if phase == .released { release.waits() }
+            received.withLock { $0.append(phase) }
+        }
+        hold.keys(.pressed, at: 0, for: host)
+        let first = Task.detached { hold.keys(.released, at: 1, for: host) }
+        try await eventually("release in progress") { release.isReached }
+        hold.keys(.pressed, at: 2, for: host)
+        release.open()
+        await first.value
+        try await eventually("both presses and their intervening release") { received.withLock { $0.count } == 3 }
+        #expect(received.withLock { $0 } == [.pressed, .released, .pressed])
+    }
+
+    @Test func aTapWhileOpeningDoesNotSwallowTheNextHold() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        try await app.press(before: .microphone) {
+            app.keys(.released, at: 100)
+            app.keys(.pressed, at: 500)
+        }
+        try await app.listensAgain()
+        app.say([Int16](repeating: 12_000, count: 200))
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(app.transport.recordedRequests().count == 1)
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
+    @Test func aPressWhileReadingTheReplyListensAgain() async throws {
+        let reading = SilentReading()
+        defer { reading.reply.continuation.finish() }
+        let app = try await App(hears: "abra a calculadora", reading: reading)
+        let first = Task { await app.assembly.submitText("Quanto é dois mais dois?") }
+        try await eventually("the reply is still being read") { app.assembly.isSpeaking }
+        app.keys(.pressed, at: 0)
+        try await app.listens()
+        try await eventually("the reading gives way") { !app.assembly.isSpeaking }
+        await first.value
+        app.keys(.cancelled, at: 500)
+        try await app.isClosed()
+        await app.end()
+    }
 
     @Test func aReleaseBeforeTheSessionIsReadyStillSendsIt() async throws {
         let app = try await App(hears: "abra a calculadora")
@@ -308,7 +374,7 @@ actor CountingHands: StepExecutor {
                 act()
             }
         }
-        try await app.listens()
+        try await app.listensAgain()
         app.say([Int16](repeating: 12_000, count: 250))
         app.keys(.released, at: 3_000)
         try await app.acts()
@@ -316,6 +382,89 @@ actor CountingHands: StepExecutor {
         #expect(app.transport.recordedRequests().count == 1)
         #expect(await app.hands.actions.count == 1)
         await app.end()
+    }
+
+    /// What the session tells may come after the next press.
+    @Test func aRestToldLateLeavesTheMicrophoneOfTheNextPress() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        app.keys(.pressed, at: 0)
+        try await app.listens()
+        await app.assembly.eventBus.publish(.stateChanged(.idle))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(app.microphone.isOpen)
+        app.say([Int16](repeating: 12_000, count: 200))
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
+    // MARK: What never ends
+
+    /// Whatever it was that the press before began.
+    @Test func aWorkThatNeverEndsDoesNotKeepTheNextPress() async throws {
+        let hold = LinuxHoldToTalk(limit: .milliseconds(200)), host = LinuxUIHost(), (never, end) = AsyncStream<Void>.makeStream()
+        let pressed = OSAllocatedUnfairLock(initialState: 0), wasLeft = OSAllocatedUnfairLock(initialState: false)
+        defer { end.finish(); host.stop() }
+        host.onShortcut = { phase, _ in if phase == .pressed { pressed.withLock { $0 += 1 } } }
+        hold.enqueue {
+            // As what waits for a thread that is held: cancelling it ends nothing.
+            await Task { for await _ in never {} }.value
+            wasLeft.withLock { $0 = Task.isCancelled }
+        }
+        hold.keys(.pressed, at: 0, for: host)
+        #expect(pressed.withLock { $0 } == 0, "it waits for the one before")
+        try await eventually("the press has its turn") { pressed.withLock { $0 } == 1 }
+        end.finish()
+        try await eventually("the one left behind knows it") { wasLeft.withLock { $0 } }
+    }
+
+    /// The keyring does not answer, and the session is never built.
+    @Test func aSessionThatIsNeverReadyDoesNotKeepTheNextPress() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        app.assembly.voiceSession.opensWithin(.milliseconds(300))
+        try await app.press(before: .session) {
+            try await eventually("the press is taken") { app.assembly.voiceSession.presses == 1 }
+            try await eventually("nobody waits for it any more") { !app.assembly.voiceSession.isOpening }
+            app.keys(.released, at: 1_000)
+        }
+        // Ready at last, for a press that is over.
+        try await eventually("the session is built") { app.assembly.currentSession() != nil }
+        try await app.isClosed()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!app.hasListened && !app.microphone.isOpen)
+        app.assembly.voiceSession.opensWithin(.seconds(10))
+        app.keys(.pressed, at: 2_000)
+        try await app.listens()
+        app.say([Int16](repeating: 12_000, count: 400))
+        app.keys(.released, at: 4_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
+    /// Whatever it waits for: the one after it opens, and the one left behind is told.
+    @Test func anOpeningThatNeverEndsDoesNotKeepTheNextOne() async throws {
+        let session = LinuxVoiceSession(), (never, end) = AsyncStream<Void>.makeStream()
+        let log = OSAllocatedUnfairLock<[String]>(initialState: [])
+        defer { end.finish() }
+        session.opensWithin(.milliseconds(200))
+        session.pressBegins(nil)
+        async let first = session.opens({
+            await Task { for await _ in never {} }.value
+            log.withLock { $0.append(Task.isCancelled ? "left behind" : "opened late") }
+            return true
+        }, gaveUp: { log.withLock { $0.append("gave up") } })
+        #expect(await !first)
+        #expect(!session.isOpening)
+        session.pressBegins(nil)
+        #expect(await session.opens({ true }, gaveUp: { log.withLock { $0.append("gave up too") } }))
+        end.finish()
+        try await eventually("the first one comes back") { log.withLock { $0.count } == 2 }
+        #expect(log.withLock { $0 } == ["gave up", "left behind"])
+        #expect(!session.isOpening)
     }
 
     @Test func anotherKeyCancelsIt() async throws {

@@ -297,8 +297,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
         install: Bool
     ) async -> (coordinator: SessionCoordinator, called: CalledVoiceIO, fastPath: FastPathEngine?) {
-        // The first request may be for an app of the Store.
-        await installedApplicationsMonitor.currentReading?.value
+        // The first request may be for an app of the Store, or for one that a Store app took the place of.
+        await installedApplicationsMonitor.firstReading?.value
         let registry = await buildRegistry()
         let hooks = stateLock.withLock { test }
         let router: any TurnRouter

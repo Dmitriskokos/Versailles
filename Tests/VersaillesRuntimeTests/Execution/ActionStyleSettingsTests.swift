@@ -1,11 +1,12 @@
 import Foundation
 import Testing
 import VersaillesRuntime
+import VersaillesTestSupport
 
 private func isolatedDefaults() -> (defaults: UserDefaults, cleanup: @Sendable () -> Void) {
     let name = "VersaillesTests.ActionStyle.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    return (defaults, { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) })
+    let defaults = TestDefaults.open(name)!
+    return (defaults, { TestDefaults.open(name)?.removePersistentDomain(forName: name) })
 }
 
 @Suite("Action style settings")

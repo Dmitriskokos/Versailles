@@ -62,7 +62,7 @@ enum WindowChoice {
     }
 
     /// The questions of Windows itself: a permission, a password.
-    private static let asking: Set<String> = ["$$$Secure UAP Background Window", "Credential Dialog Xaml Host"]
+    private static let asking: Set<String> = ScreenOutOfReach.secureClasses
 
     private static func isPopup(_ window: TopLevelWindow) -> Bool {
         if menus.contains(window.className) { return true }

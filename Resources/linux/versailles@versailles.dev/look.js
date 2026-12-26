@@ -1,6 +1,5 @@
 // The colours and the drawings of the Dobra, the Mac's own (`DobraTheme.swift`, `DobraArtwork.swift` and `DobraPill.swift`), drawn with
-// Cairo. The shell has nothing like the Mac's glass and never copies the desktop to imitate it: every surface here is opaque, as the
-// Mac's are when the person asks for less transparency.
+// Cairo over the glass in glass.js.
 import Cairo from 'cairo';
 import {ease, spring, CAPSULE} from './motion.js';
 
@@ -23,12 +22,13 @@ const REFLECTION = 0x65f3ff, ACTION = 0xa9edff, NIGHT = 0x101b30;
 export function palette({theme, isDesktopDark, hasContrast}) {
     const isGlass = theme === 'system', isLight = theme === 'light' || (isGlass && !isDesktopDark);
     const pick = (light, dark, lightGlass = light, darkGlass = dark) => isGlass ? isLight ? lightGlass : darkGlass : isLight ? light : dark;
+    const translucent = !hasContrast;
     const word = isLight ? NIGHT : 0xffffff;
     return {
-        isLight, isGlass, hasContrast,
+        isLight, isGlass, hasContrast, translucent,
         body: isGlass ? null : isLight ? [0xf4f7fb, 0xebeff6, 0xe3e9f3] : [0x142449, 0x060b1c, 0x141335],
         glass: ink(isLight ? 0xf0f2f7 : 0x1b202b),
-        light: isLight ? white(0.38) : ink(0x639eff, 0.28),
+        light: isLight ? white(translucent ? 0.4 : 0.38) : ink(0x639eff, translucent ? 0.35 : 0.28),
         text: ink(word),
         detail: ink(pick(0x15468c, ACTION, 0x0b3270, 0xc4f2ff)),
         failed: ink(pick(0xb51532, 0xff9caf, 0x9e0f29)),
@@ -74,13 +74,15 @@ export function capsule(context, x, y, width, height, radius) {
 export function surface(context, width, height, colours, radius = CAPSULE / 2) {
     capsule(context, 0, 0, width, height, radius);
     if (colours.body) {
-        context.setSource(down(height, colours.body.map(rgb => ink(rgb))));
+        const amounts = colours.isLight ? [0.84, 0.88, 0.85] : [0.9, 0.96, 0.91];
+        context.setSource(down(height, colours.body.map((rgb, i) => ink(rgb, colours.translucent ? amounts[i] : 1))));
         context.fillPreserve();
         context.setSource(around(width * 0.07, 0, 115, [colours.light, null]));
     } else {
-        context.setSourceRGBA(...colours.glass);
+        const veil = colours.isLight ? white(0.36) : ink(0x0b1326, 0.57);
+        context.setSourceRGBA(...(colours.translucent ? veil : colours.glass));
         context.fillPreserve();
-        context.setSource(blend(new Cairo.LinearGradient(0, 0, width, height), [white(colours.isLight ? 0.13 : 0.05), null, ink(0, 0.045)]));
+        context.setSource(blend(new Cairo.LinearGradient(0, 0, width, height), [white(0.13), null, ink(0, 0.045)]));
     }
     context.fill();
     const {stops, isAcross} = colours.border, line = colours.borderWidth;
@@ -332,12 +334,14 @@ export function drop(context, time, colours) {
         context.restore();
     };
     if (colours.isLight) {
-        paint(fall([ink(0xf7f9fc), ink(0xc7eaff), ink(0x8ac6ff), lit(0xffffff, 0x8ac6ff, 1, 1)], [0, 0.55, 0.88, 1]), 1);
+        paint(fall([ink(0xf7f9fc), ink(0xc7eaff), ink(0x8ac6ff), lit(0xffffff, 0x8ac6ff, 1, 1)], [0, 0.55, 0.88, 1]),
+            colours.translucent ? colours.isGlass ? 0.68 : 0.94 : 1);
         paint(around(middle - 15, y - 5, 17, [white(1), white(0)]), 0.6 * (1 - release) * glow);
         context.setSource(down(base, [white(0.92), ink(0x162a4d, 0.28), white(0.8)]));
     } else {
-        paint(fall([ink(0x06070c), ink(0x12265e, 0.9), ink(0x2559b1, 0.68), lit(0x84eeff, 0x2559b1, 0.88, 0.68), lit(0xffffff, 0x2559b1, 1, 0.68)], [0, 0.4, 0.72, 0.91, 1]), 1);
-        paint(fall([ink(0x233866), ink(0x070e25), ink(0x171d43)]), release);
+        const alpha = colours.translucent && colours.isGlass ? 0.65 : 1;
+        paint(fall([ink(0x06070c), ink(0x12265e, 0.9), ink(0x2559b1, 0.68), lit(0x84eeff, 0x2559b1, 0.88, 0.68), lit(0xffffff, 0x2559b1, 1, 0.68)], [0, 0.4, 0.72, 0.91, 1]), alpha);
+        paint(fall([ink(0x233866), ink(0x070e25), ink(0x171d43)]), release * alpha);
         paint(around(middle - 15, y - 5, 17, [white(1), white(0)]), 0.54 * (1 - release) * glow);
         context.setSource(down(base, [null, ink(ACTION), ink(0x85acff), lit(0xffffff, 0x85acff, 1, 0.6)]));
     }
