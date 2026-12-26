@@ -6987,13 +6987,13 @@ public actor SessionCoordinator {
                 await dependencies.eventBus.publish(.stepFinished(step, skipped))
                 await presentNotice(SpokenMessages.clarification(.chooseApplication(heard: name, apps)), generation: generation)
                 return .stopTurnCleanly
-            case .unknown:
+            case let .unknown(said):
                 diagnose("step refused action=open reason=unknownApp")
-                let reason = ApplicationOpenFailure.notFoundReason(name)
+                let reason = ApplicationOpenFailure.notFoundReason(said)
                 let outcome: ActionOutcome = .failed(reason: reason)
                 await dependencies.journal.record(step: step, outcome: outcome, duration: .zero, effectApplied: false)
                 await dependencies.eventBus.publish(.stepFinished(step, outcome))
-                return .failure(reason: reason, userMessage: SpokenMessages.applicationNotFound(name: name), refused: true)
+                return .failure(reason: reason, userMessage: SpokenMessages.applicationNotFound(name: said), refused: true)
             }
         }
 

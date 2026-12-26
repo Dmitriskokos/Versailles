@@ -9,6 +9,9 @@ public extension FastPathEngine {
         // "Aplicativo X" is X, unless some application is really called so.
         var asked = [(name: name, plain: words.joined(separator: " "))]
         if let bare = CommandGrammar.withoutApplicationNoun(words)?.joined(separator: " ") { asked.append((bare, bare)) }
+        if let named = grammar.namedAfterApplicationOf(words)?.joined(separator: " ") { asked = [(named, named)] }
+        // A whole name first: "app Do Zero" is the Do Zero, whatever the two words together resemble.
+        for (_, plain) in asked { if let app = appResolver.application(wholeNamed: plain) { return [app] } }
         for (name, plain) in asked {
             if CommandGrammar.isCommonWord(plain) {
                 if let app = appResolver.application(wholeNamed: plain) { return [app] }
@@ -22,6 +25,12 @@ public extension FastPathEngine {
         }
         return []
     }
+
+    /// `name` without the "app do" before it, as it was written: what is said when no application answers to it.
+    func withoutApplicationOf(_ name: String) -> String {
+        guard grammar.namedAfterApplicationOf(TextNormalizer.words(TextNormalizer.normalize(name))) != nil else { return name }
+        return name.split(whereSeparator: \.isWhitespace).dropFirst(2).joined(separator: " ")
+    }
 }
 
 extension CommandGrammar {
@@ -29,6 +38,24 @@ extension CommandGrammar {
     static let trailingApplicationNouns: Set<String> = ["app", "application", "program"]
 
     private static let leadingApplicationNouns = trailingApplicationNouns.union(["aplicativo", "aplicacao", "programa"])
+
+    private static let prepositions: Set<String> = ["de", "do", "da", "dos", "das"]
+
+    /// The X of "app de X", "programa do X": the preposition says which application, and is no part of the name. Nil for
+    /// any other words.
+    static func afterApplicationOf(_ words: [String]) -> [String]? {
+        guard words.count > 2, leadingApplicationNouns.contains(words[0]), prepositions.contains(words[1]) else { return nil }
+        return Array(words.dropFirst(2))
+    }
+
+    /// `afterApplicationOf`, unless an installed application is called so in whole (an "App da Lousa", a "Do Zero").
+    func namedAfterApplicationOf(_ words: [String]) -> [String]? {
+        guard let named = Self.afterApplicationOf(words),
+              ![words, Array(words.dropFirst())].contains(where: {
+                  appResolver?.application(wholeNamed: $0.joined(separator: " ")) != nil
+              }) else { return nil }
+        return named
+    }
 
     /// `words` without the one that says they name an application, before the name or after it; nil when none does.
     static func withoutApplicationNoun(_ words: [String]) -> [String]? {
