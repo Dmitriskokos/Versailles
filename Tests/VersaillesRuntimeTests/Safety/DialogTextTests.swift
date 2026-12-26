@@ -67,4 +67,28 @@ struct DialogTextTests {
         snapshot.elements.append(Self.element("o", .button, "AXButton", "Continuar", in: "w", app: Self.finder))
         #expect(try await !asks(snapshot, "click @o", said: "clica em continuar"))
     }
+
+    /// Return is the equal sign there and Delete takes a digit away. With a dialog open they are for the dialog, wherever the focus is said to be.
+    @Test("a key and a click on the calculator, with and without something open over it", arguments: [true, false])
+    func onTheCalculator(focusIsMarked: Bool) async throws {
+        func screen(_ identifier: String, sheet: Bool = false, words: Bool = false, truncated: Bool = false) -> AccessibilitySnapshot {
+            let app = AppRef(bundleID: identifier, name: "Calculadora", pid: 12)
+            var elements = [Self.element("w", .window, "AXWindow", "Calculadora", app: app), Self.element("v", .group, "AXGroup", "Visor", in: "w", app: app),
+                            Self.element("k", .button, "AXButton", "Apagar", in: "w", app: app)]
+            elements[1].isFocused = focusIsMarked
+            if sheet { elements.append(Self.element("s", .group, "AXSheet", nil, in: "w", app: app)) }
+            if words { elements.append(Self.element("t", .staticText, "AXStaticText", nil, in: "s", value: "Trocar de modo?", app: app)) }
+            if sheet { elements.append(Self.element("b", .button, "AXButton", "Trocar", in: "s", app: app)) }
+            return AccessibilitySnapshot(app: app, windowTitle: "Calculadora", elements: elements, capturedAt: Date(), truncated: truncated,
+                                         focusedElement: ElementID(rawValue: "v"))
+        }
+        let calculator = "com.apple.calculator", said = "faz 12 vezes 8"
+        for line in ["press return", "press delete", "click @k"] {
+            #expect(try await !asks(screen(calculator), line, said: said), "\(line)")
+            #expect(try await asks(screen(calculator, truncated: true), line, said: said), "\(line): part of the window is missing")
+            #expect(try await asks(screen(calculator, sheet: true, words: true), line, said: said), "\(line): a sheet")
+            #expect(try await asks(screen(calculator, sheet: true), line, said: said), "\(line): a sheet with no words that can be read")
+            #expect(try await asks(screen("com.example.calculator"), line, said: said), "\(line): another program")
+        }
+    }
 }

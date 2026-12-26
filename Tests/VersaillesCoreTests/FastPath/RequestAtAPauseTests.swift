@@ -5,7 +5,7 @@ import Testing
 private struct Catalog: FastPathApplicationResolving {
     /// Name, and whether it is open.
     static let apps: [(name: String, isOpen: Bool)] = [
-        ("Notas", true), ("Mail", true), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
+        ("Notas", true), ("Mail", true), ("Terminal", false), ("Calculator", false), ("1Password", false), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
     ]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
@@ -27,7 +27,7 @@ struct RequestAtAPauseTests {
 
     @Test("what is whole and leaves nothing behind runs", arguments: [
         "abre o Notas", "Abre o Notas.", "abra o Mail", "open Mail", "pausa", "pausa o vídeo", "pause the video",
-        "rola pra baixo", "scroll down", "vai pro topo", "tela cheia",
+        "rola pra baixo", "scroll down", "vai pro topo", "tela cheia", "abre a Calculadora",
     ])
     func runs(request: String) { #expect(pause.mayRun(request)) }
 
@@ -45,7 +45,7 @@ struct RequestAtAPauseTests {
     ])
     func waitsForTheEnd(request: String) { #expect(!pause.mayRun(request)) }
 
-    @Test("what would stay open if the person changed their mind waits", arguments: ["abre a Calculadora", "abre o youtube.com"])
+    @Test("what would stay open if the person changed their mind waits", arguments: ["abre o youtube.com", "nova janela"])
     func leavesNothingOpen(request: String) { #expect(!pause.mayRun(request)) }
 
     @Test("what is left of the sentence, once its start ran", arguments: [
@@ -59,6 +59,15 @@ struct RequestAtAPauseTests {
     ])
     func rest(done: String, sentence: String, expected: RequestAtAPause.Rest) {
         #expect(pause.rest(of: done, in: sentence) == expected)
+    }
+
+    /// Whoever takes it back needs to know which opening, even when nothing else is asked.
+    @Test("an opening taken back is told from the opening on", arguments: [
+        ("abre o Notas", "Abre o Notas, não, o Mail.", "Abre o Notas, não, o Mail."), ("abre o Notas", "abre o Notas e deixa pra lá", "abre o Notas e deixa pra lá"),
+        ("abre o Mail, abre o Notas", "abre o Mail e abre o Notas, não, a Calculadora", "abre o Notas, não, a Calculadora"),
+    ])
+    func takenBack(done: String, sentence: String, request: String) {
+        #expect(pause.rest(of: done, in: sentence) == .request(request, continues: false))
     }
 
     /// Said without the pause it would have been read whole, and so it is.
@@ -100,6 +109,89 @@ struct RequestAtAPauseTests {
         #expect(pause.rest(of: "abre o Notas", in: sentence) == .nothing)
     }
 
+    @Test("each window goes to its side once, leaving the last order to the final", arguments: [
+        ("Abre o Terminal na direita", "depois abre a Calculadora na esquerda", "e faz várias contas"),
+        ("Abre o Terminal na direita", "depois a Calculadora na esquerda", "e apaga o arquivo"),
+        ("Open my Terminal to the right", "and then open the Calculator app on the left", "and do a bunch of calculations"),
+    ])
+    func twoWindows(first: String, next: String, rest: String) throws {
+        let second = next.split(separator: " ").drop(while: { ["and", "then", "depois"].contains($0) }).joined(separator: " ")
+        let both = first + ", " + next, whole = both + " " + rest
+        #expect(pause.mayRunAlready(in: first, after: []) == first)
+        #expect(pause.mayRunAlready(in: both, after: [first]) == second)
+        #expect(pause.mayRunAlready(in: whole, after: [first, second]) == nil)
+        #expect(pause.rest(of: first + ", " + second, in: whole) == .request(rest, continues: false))
+        #expect(pause.rest(of: first + ", " + second, in: both) == .nothing)
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: whole, isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        let sent = live.atRest(speech)
+        #expect(sent.compactMap { if case let .immediate(t) = $0.kind { t.text } else { nil } } == [first, second])
+        #expect(live.atRest(speech).isEmpty)
+        speech.isFinal = true
+        let final = try #require(live.ingest(speech).last)
+        guard case let .finalTurn(tail) = final.kind else { Issue.record("missing tail"); return }
+        #expect(tail.text == rest)
+    }
+
+    /// From 24 recordings: names in lower case, and "and" and "open the" heard as something else.
+    @Test("windows as Apple's recognizer writes them", arguments: [
+        ("pt-BR", "abre o terminal na direita depois abre a calculadora na esquerda e faz várias contas", ["abre o Terminal na direita", "abre a Calculadora na esquerda"], "e faz várias contas"),
+        ("pt-BR", "abre o terminal à direita e depois da calculadora da esquerda e faz várias contas.", ["abre o Terminal à direita", "da Calculadora da esquerda"], "e faz várias contas."),
+        ("en-US", "open my terminal to the right, and then open the calculator app on the left end, do a bunch of calculations as rapidly as you can.",
+         ["open my Terminal to the right", "open the Calculator app on the left"], "and, do a bunch of calculations as rapidly as you can."),
+        ("en-US", "opened the terminal on the right and then the calculator on the left end do some math", ["open the Terminal on the right", "the Calculator on the left"], "and do some math"),
+    ])
+    func asTheyAreHeard(locale: String, sentence: String, windows: [String], rest: String) {
+        let rules = RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: locale)
+        var done: [String] = []
+        while let next = rules.mayRunAlready(in: sentence, after: done), done.count < 4 { done.append(next) }
+        #expect(done == windows)
+        #expect(rules.rest(of: done.joined(separator: ", "), in: sentence) == .request(rest, continues: false))
+    }
+
+    @Test("an app that opened before its side was written is only placed", arguments: [
+        ("pt-BR", "abre a Calculadora", " na direita", "põe Calculadora na direita", " e faz várias contas"),
+        ("en-US", "Open Calculator", " to the right", "put Calculator on the right", " and do a bunch of calculations"),
+    ])
+    func theSideComesLater(locale: String, opening: String, side: String, placing: String, rest: String) throws {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: opening, isFinal: false, locale: locale, startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        func orders(_ requests: [LiveSpeechRequest]) -> [String] { requests.compactMap { if case let .immediate(t) = $0.kind { t.text } else { nil } } }
+        #expect(orders(live.atRest(speech)).map { $0.lowercased() } == [opening.lowercased()])
+        speech.text = opening + side
+        #expect(orders(live.atRest(speech)) == [placing])
+        speech.text += rest
+        #expect(live.atRest(speech).isEmpty)
+        speech.isFinal = true
+        guard case let .finalTurn(tail)? = live.ingest(speech).last?.kind else { Issue.record("missing tail"); return }
+        #expect(tail.text == rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    @Test("the final writes the window another way, and it is not placed again", arguments: [
+        ("abre Terminal do lado direito e faz várias contas", "e faz várias contas" as String?), ("abre o Terminal na esquerda e faz várias contas", nil),
+    ])
+    func aWindowRewritten(final: String, rest: String?) throws {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let now = Date()
+        var speech = Transcript(id: UUID(), text: "abre o Terminal na direita", isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+        #expect(live.atRest(speech).count == 1)
+        (speech.text, speech.isFinal) = (final, true)
+        switch live.ingest(speech).last?.kind {
+        case let .finalTurn(tail)?: #expect(tail.text == rest)
+        case .corrected?: #expect(rest == nil)
+        default: Issue.record("neither the rest nor a correction")
+        }
+    }
+
+    @Test("a side alone, a denial and words to write never place windows", arguments: [
+        "abre o 1Password na direita", "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
+        "escreve abre o Terminal na direita e faz", "open Unknown on the left and do", "open Terminal on the right of the text",
+        "open Terminal on the right end of the text", "abre uma janela na direita e escreve", "põe o terminal na direita e escreve",
+    ])
+    func noWindow(_ text: String) { #expect(pause.mayRunAlready(in: text, after: []) == nil) }
+
     // MARK: Still being said
 
     @Test("an order runs once the person is at the next one", arguments: [
@@ -135,7 +227,7 @@ struct RequestAtAPauseTests {
 
     @Test("what writes, sends, closes, sounds, changes the sound or the video, is not whole alone or would stay open waits, and what comes after it too", arguments: [
         "fecha o Notas e abre o Mail", "escreve bom dia e abre o Mail", "manda um oi pra Ana e abre o Mail", "curte esse vídeo e abre o Mail",
-        "toca a música e abre o Mail", "próxima música e abre o Mail", "aumenta o volume e abre o Mail", "muta e abre o Mail", "abre a Calculadora e abre o Mail",
+        "toca a música e abre o Mail", "próxima música e abre o Mail", "aumenta o volume e abre o Mail", "muta e abre o Mail",
         "desce a página e abre o Mail", "page down and open Mail", "coloca legenda e abre o Mail", "pula dez segundos e abre o Mail", "sai do vídeo e abre o Mail",
         "vai pra aba 4 e abre o Mail", "continua rolando pra baixo e abre o Mail", "cria uma nova nota e abre o Mail", "apaga essa linha e rola pra baixo",
     ])

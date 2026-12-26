@@ -168,6 +168,8 @@ open Spotify             → open "Spotify"
 ```
 
 - O objeto é resolvido pela tabela de apelidos (§4); sem apelido conhecido, o FastPath usa o nome falado como está (`open "nome falado"`) **somente** se houver um app instalado correspondente — a conferência com os apps instalados é do `ApplicationController.open` (`contratos.md` §6); se não existir, o FastPath **não** adivinha: `decision`.
+- "Abre o app X", "abra o aplicativo X", "abre o programa X" e "open the X app" abrem, ou perguntam qual, o mesmo que "abre X"; um nome que já vem com a palavra ("App Azul") fica como é. Com a palavra junto, o que foi dito é nome de programa, nunca endereço. "Whats app" é o mesmo que "whatsapp", instalado ou não.
+- O nome que um modelo manda abrir passa pela mesma regra antes da conferência de segurança (`NameToOpen`): o passo, a pergunta e o registro levam o nome completo, e o executor segue exato. Nome completado que a pessoa disse abre como "abre X" (a conferência pergunta o que já perguntava, como um terminal); o que ela não disse pergunta ("Abrir o app X?"), como o ouvido errado; empate pergunta qual; sem nenhum, o modelo recebe os parecidos e nada é perguntado.
 - Sem wake word e sem sessão, "abre o Safari" dito a outra pessoa é conversa paralela — §1.3 decide antes da gramática.
 - "Abre o maior", "open the red one" apontam algo da tela → `decision`. Um app ou um site conhecido que se chama assim inteiro ("abre o Melhor Frete") abre na hora.
 - "Open up Notes" é "open Notes" quando o resto é o nome inteiro de um app ou de um site; "open up about it" não abre nada.
@@ -411,6 +413,14 @@ O que garante que a nota de antes não muda está em [`ciclo.md`](ciclo.md) §2.
 
 Quando é o modelo que aperta Delete e a trava recusa, porque o foco ficou no texto, a ação da própria linha faz o que a tecla faria, se a fala pediu para apagar um item.
 
+### 3.11 Abrir um item pelo nome
+
+"Abre a nota Compras", "abre a pasta Clientes", "open the Contract document". O `AskedToOpen.thing(in:)` (Core) lê a fala, com a mesma leitura do nome que a §3.10 usa. O `ItemOpening` (Runtime) acha a linha na lista da janela da frente e clica nela: uma vez nas notas, duas nos arquivos e nas Notas Autoadesivas do Windows. O portão julga esse clique como julga o do modelo.
+
+- **Só com um candidato à vista.** O nome inteiro vale mais que uma parte dele. Uma parte ("a nota do mercado", para "Lista do mercado") só vale com a lista toda lida, e nunca para uma pasta.
+- **Só onde se sabe o que a lista tem:** Notas, Finder e Explorador, OneNote e Notas Autoadesivas.
+- **Vai ao modelo**, como antes: dois com o mesmo nome, nenhum à vista, "a última nota", "essa nota", "uma nota sobre…", outra ordem junto, uma pergunta, uma folha aberta, e um arquivo cujo nome a leitura da tela esconde (o Finder em lista ou em colunas).
+
 ## 4. Normalização
 
 Toda comparação do FastPath roda sobre a **forma normalizada** do enunciado. A normalização é local, determinística e sem rede; o texto original é preservado para `type` (§3.4) e para o log.
@@ -493,6 +503,8 @@ O FastPath decide localmente só o que é **certo**. Todo o resto escala exatame
 **Contas, horas e data** não vão ao modelo. A gramática continua mandando essas frases para `planner`, e o roteador responde antes de chamar alguém: `SpokenArithmetic` (contas) e `SpokenClock` (horas e data, aqui ou em uma cidade ou país). O pedido inteiro tem de ser a pergunta. Cidades vêm dos fusos do sistema (`VVV`, no idioma do pedido e em inglês) e países do `zone.tab`, só quando todos os fusos do país mostram a mesma hora. Lugar desconhecido, nome que vale para duas horas diferentes ou país com várias seguem para o modelo.
 
 **Conta pedida na Calculadora** (`CalculatorRequest`: "abre a calculadora e faz 12 vezes 8", "quanto é 12 mais 7 na calculadora") também não vai ao modelo: o app é aberto e a conta inteira é digitada. O turno só termina quando o visor mostra o resultado. Se ele mostra outro número, ou nenhum depois de mais uma leitura, o planejador continua daquela tela. "Faz" e "do" servem para qualquer coisa, então só valem quando nada sobra no pedido e o resultado cabe no visor.
+
+**Várias contas na Calculadora** (`SeveralSums`: "abre a calculadora e faz várias contas o mais rápido que puder", "open the calculator and do a bunch of calculations"): quais são as contas quem diz é o modelo, numa chamada só, feita enquanto o app abre e sem nada da tela nem do pedido. São 8, ou o número dito, de 2 a 12; mais que isso segue para o planejador. Só entra linha que seja uma conta inteira. Cada uma é digitada de uma vez, passa pelo portão de segurança e espera, por até 1 s, o resultado no visor (`Observer.treeNow`), sem esperar a tela assentar. Uma conta com o resultado que já está no visor é pulada. Se vierem menos contas, o turno termina com as que vieram; se não vier nenhuma, ou se o resultado não aparecer, o planejador continua dali.
 
 **Uma chamada, nunca duas no mesmo turno pela decisão:** quando o FastPath escala para `decision`, o ciclo monta **uma** requisição agrupada (triagem + injeção + escolha do alvo, mesmo assunto, `contratos.md` §5) — a regra medida na latência: 178 ms agrupado vs ~900 ms sequencial, com a mesma acurácia. Se nem a decisão fechar o alvo, o turno vai ao planejador com o contexto já resolvido.
 

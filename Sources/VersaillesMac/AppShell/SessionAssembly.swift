@@ -258,7 +258,7 @@ public struct SessionAssembly: Sendable {
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
             mediaPlayback: mediaPlayback, recentRequest: recentRequest,
             measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
-            openApplications: WorkspaceOpenApplications(),
+            openApplications: WorkspaceOpenApplications(), applications: applications,
             clipboardChanges: { NSPasteboard.general.changeCount }),
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
                                  answerShortcut: answerShortcut),

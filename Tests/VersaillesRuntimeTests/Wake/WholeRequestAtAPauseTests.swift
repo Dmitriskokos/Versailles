@@ -470,6 +470,7 @@ struct PausesInARoomTests {
                          early: Bool, sound: @escaping (Duration) -> Float = Room.fan(0.002)) async -> Outcome {
         let mayRun: (@Sendable (String) -> Bool)? = early ? { @Sendable in pause.mayRun($0) } : nil
         let room = Room(voice: voice, window: window, soundPlaying: { playing }, mayRunAtAPause: mayRun, sound: sound)
+        room.finalOnNextFrame = playing != false
         await room.open()
         let end = room.say("Versailles " + sentence.replacing("|", with: "\(length)"), at: .seconds(4), pace: pace)
         let calls = await room.live(until: end + .seconds(5))
@@ -561,6 +562,7 @@ struct PausesInARoomTests {
             let now = await outcome(sentence, pause: 320, playing: playing, early: true)
             let before = await outcome(sentence, pause: 320, playing: playing, early: false)
             #expect(now.calls.map(\.call.request) == before.calls.map(\.call.request))
+            #expect(now.sessions == before.sessions)
             #expect(now.calls.map(\.at) == before.calls.map(\.at))
         }
         // From somewhere else in the room: no pause is heard in it.

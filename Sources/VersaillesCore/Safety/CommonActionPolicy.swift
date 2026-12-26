@@ -85,8 +85,9 @@ public enum CommonActionPolicy {
             // screen text it asks. Links and ordinary controls with a label pass.
             return !(SafetyTextAnalysis.isWebSurface(target) && isUnlabeledButton(target.element))
         case .typeText, .setValue:
-            return SafetyTextAnalysis.returnKeyCount(of: step) == 0 || lineBreakIsSafe(target)
+            return SafetyTextAnalysis.returnKeyCount(of: step) == 0 || lineBreakIsSafe(target) || CalculatorKeys.areAll(of: step.typed, on: target)
         case let .press(combo):
+            if CalculatorKeys.areAll(of: step.action, on: target) { return true }
             if combo.key == "return" && combo.modifiers.isEmpty {
                 return lineBreakIsSafe(target) && (target.returnSendsNothing || target.element?.role != .textArea || target.returnIsANewLine)
             }

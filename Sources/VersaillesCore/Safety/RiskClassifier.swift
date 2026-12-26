@@ -651,6 +651,9 @@ public enum RiskClassifier {
             return (.low, [])
         }
 
+        // "Apagar" and "Limpar tudo" are keys of a sum there, and delete nothing.
+        if context.target.isAtACalculator, CalculatorKeys.isOneThatClears(context.target.element) { return (.low, []) }
+
         // A click in a text puts the cursor there. What the text says ("copiar a lista", "fechar a conta") is what the
         // person wrote, not the name of a button (a note asked "Clicar em Notas?", 21/12/2026).
         if isTextInput(context.target.element), !context.target.sensitiveFlows.contains(.browserPermission) {

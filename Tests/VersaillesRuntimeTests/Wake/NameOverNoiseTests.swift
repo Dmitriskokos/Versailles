@@ -130,6 +130,7 @@ final class Room {
     var words: [Word] = []
     private(set) var openedAt: Duration?
     private var frames: [WakeAudioFrame] = []
+    var finalOnNextFrame = false
 
     /// `window`: whether the listening goes on after a request without the name.
     init(voice: Float, window: Bool = true, soundPlaying: (@Sendable () async -> Bool?)? = nil,
@@ -266,7 +267,9 @@ final class Room {
         // Given all the audio up to now, or time by hand would run ahead of it.
         _ = await eventually { session.heardUntil.value >= now || session.isFinishing.value || session.isOver.value }
         guard let hearsFrom = session.hearsFrom.value else { return }
-        let isFinal = session.isFinishing.value
+        // finishInput runs beside the listener. A final due on the next frame must not arrive one frame
+        // sooner just because that task ran before the test looked. Host times round up by at most 1 ns.
+        let isFinal = session.isFinishing.value && (!finalOnNextFrame || now > session.heardUntil.value)
         let blocks = Int((now - hearsFrom) / Self.block)
         guard isFinal || blocks >= 2 else { return }
         let written = isFinal ? now : hearsFrom + Self.block * blocks

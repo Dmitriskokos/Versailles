@@ -272,6 +272,11 @@ public actor WakeListener {
         forgetTheCall()
         await send(.requestIsTyped)
     }
+    /// The order of a sentence still being said is over: the next one may run.
+    public func orderOver() async {
+        machine.isKnownToBeQuiet = isKnownToBeQuiet
+        await send(.orderOver)
+    }
     /// The person closed the open window.
     public func endFollowUp() async { await send(.endFollowUp) }
     /// Checks time limits now (the internal timer does this when ``WakeListenerConfiguration/tickInterval`` is set).
@@ -347,6 +352,7 @@ public actor WakeListener {
                 }
                 isUnfinished = tail?.begin(at: recognition.heardUntil, offering: unwrittenCall(activation, recognition)) == true
                 callEnd = recognition.heardUntil
+                if gate.goesOnUntil != nil { tail?.keepTheRest(since: recognition.heardUntil) }
             }
             handover = handingOver?(activation)
         }
