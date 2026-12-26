@@ -209,6 +209,34 @@ actor CountingHands: StepExecutor {
         }
     }
 
+    /// The microphone of the test in Settings, which takes its time to close.
+    private final class SlowToClose: AudioInput {
+        let gate = Gate(), level = AsyncStream<Float> { $0.finish() }, latency = Duration.zero
+        func start(_ configuration: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> { .init { $0.finish() } }
+        func stop() async { await gate.isPassed() }
+    }
+
+    @Test func whatTheLockStillClosesLeavesTheNextPressAlone() async throws {
+        let app = try await App(hears: "abra a calculadora"), test = SlowToClose()
+        #expect(app.assembly.voiceSession.testBegins(with: test))
+        test.gate.shut()
+        defer { test.gate.open() }
+        app.assembly.heard(.personLeft)
+        try await eventually("it is closing") { test.gate.isReached }
+        app.assembly.heard(.personReturned)
+        app.keys(.pressed, at: 0)
+        try await Task.sleep(for: .milliseconds(300))
+        test.gate.open()
+        try await Task.sleep(for: .milliseconds(300))
+        try await app.listens()
+        app.say()
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
     /// As the app joins the two (`VersaillesLinuxApp`).
     @Test func theKeysComeByThePrivateWayOfTheExtension() async throws {
         let extensionOfGnome = FakeShell()

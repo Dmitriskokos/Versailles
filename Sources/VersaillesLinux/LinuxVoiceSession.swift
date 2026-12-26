@@ -24,6 +24,8 @@ final class LinuxVoiceSession: Sendable {
         /// The shortcut went down with somebody here, and did not come up yet.
         var isFollowed = false
         var lastOpening: Task<Bool, Never>?
+        /// Closes what was open as the screen locked.
+        var leaving: Task<Void, Never>?
         var limit = Duration.seconds(10)
         var test: (any AudioInput & AnyObject)?
         var requests: RequestUnderWay?
@@ -78,6 +80,16 @@ final class LinuxVoiceSession: Sendable {
             ($0.isAway, $0.locks, $0.lockedAt, $0.closings) = (true, $0.locks + 1, moment, $0.closings + 1)
             defer { $0.test = nil }
             return $0.test
+        }
+    }
+
+    /// `close` ends what the lock found open. The next press waits for it: late, it would close the microphone of that press.
+    func leaves(_ close: @escaping @Sendable () async -> Void) {
+        state.withLock { state in
+            state.leaving = Task { [before = state.leaving] in
+                await before?.value
+                await close()
+            }
         }
     }
 
@@ -142,6 +154,9 @@ final class LinuxVoiceSession: Sendable {
             let opening = Task { [before = state.lastOpening, limit = state.limit, self] in
                 _ = await before?.value
                 defer { pressIsOver() }
+                if let leaving = self.state.withLock({ $0.leaving }) {
+                    _ = await isDone(within: limit) { await leaving.value; return true }
+                }
                 if let listens = await isDone(within: limit, open) { return listens }
                 await gaveUp()
                 return false
@@ -328,7 +343,7 @@ extension WindowsSessionAssembly {
         case .personLeft:
             // Before the task has its turn: nothing opens meanwhile.
             let test = leave()
-            Task { await close(test) }
+            voiceSession.leaves { [self] in await close(test) }
         case .personReturned:
             voiceSession.comeBack()
             Task { await tellTheNameOfTheLock() }
