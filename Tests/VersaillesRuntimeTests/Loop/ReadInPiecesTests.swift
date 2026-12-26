@@ -162,6 +162,23 @@ struct ReadInPiecesTests {
               Outcome(open: ["Safari", "Notas"], done: ["press ctrl+fn+left in Safari", "press ctrl+fn+right in Notas"]))
     }
 
+    /// Its side came after it was opened, or never: whatever takes its place finds it the same.
+    @Test("the mind changes with the place half said", arguments: [
+        ("abre o Notas na não o Safari", ["Safari"]), ("abre o Notas na, na verdade o Safari", ["Safari"]), ("abre o Notas na, deixa pra lá", []),
+        ("abre o Notas no o Safari", ["Safari"]), ("open Safari on the, no, Mail", ["Mail"]),
+    ])
+    func halfAPlace(sentence: String, open: [String]) {
+        check(sentence, sentence.hasPrefix("open") ? "en-US" : "pt-BR", Outcome(open: open))
+    }
+
+    @Test func aWindowTakenBack() {
+        let sentence = "abre o Safari na esquerda, não, o Notas"
+        for (how, texts) in Self.readings(of: sentence, locale: "pt-BR") {
+            let outcome = Self.outcome(of: texts, locale: "pt-BR")
+            #expect(outcome.open == ["Notas"] && outcome.asked.isEmpty, "\(how) \(texts)")
+        }
+    }
+
     @Test("the site or the app", arguments: [
         ("abre o GitHub, não o site", ["GitHub"], false), ("abre o GitHub no app, não o site", ["GitHub"], false),
         ("abre o GitHub e não o site", ["GitHub"], false), ("open GitHub, not the website", ["GitHub"], false),

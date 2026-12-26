@@ -146,8 +146,8 @@ public struct CommandGrammar: Sendable {
         if joined == "fecha tudo" || joined == "close everything" || joined == "close all" {
             return .noMatch(.openEndedTask)
         }
-        // --- hide a named app
-        if let result = hideCommand(words: words, snapshot: snapshot) { return result }
+        // --- hide, minimize or fill the screen: a named app, or the window in front
+        if let result = windowCommand(words: words, snapshot: snapshot) { return result }
         // --- close or quit a named app, a window or a tab
         if let result = closeCommand(words: words, original: originalRemainder, snapshot: snapshot) { return result }
         // --- close something else (a thing on the screen) -> decision
@@ -625,11 +625,19 @@ public struct CommandGrammar: Sendable {
         }
         // `rest` is a tail of `words` here; the politeness tail then cuts it from the end. Where the object
         // sits in `words` tells which of the original's own words it is.
-        let objectStart = words.count - rest.count
+        var objectStart = words.count - rest.count
         // Trailing politeness: "abre o terminal, por favor" -> strip "por favor"/"please".
         rest = stripPolitenessTail(rest)
         // "abre as notas no meu Mac": the computer it runs on adds nothing to the app's name.
         if isOpen { rest = Self.strippingThisComputer(rest) }
+        // "abre o app do X", "o programa de X": from here on it is what "abre X" is, but never an address.
+        var isSaidToBeOfAnApplication = false
+        if isOpen, let named = namedAfterApplicationOf(rest) {
+            let bare = TextNormalizer.words(TextNormalizer.stripLeadingArticle(named.joined(separator: " ")))
+            objectStart += rest.count - bare.count
+            rest = bare
+            isSaidToBeOfAnApplication = true
+        }
 
         guard !rest.isEmpty else { return .noMatch(.incompleteUtterance) }
         let object = rest.joined(separator: " ")
@@ -638,6 +646,12 @@ public struct CommandGrammar: Sendable {
         let originalObject = OriginalAlignment(words: words, original: originalRemainder)
             .originalText(wordRange: objectStart..<(objectStart + rest.count))
             .map(Self.trimmedObject)
+
+        // "o app do meu banco": a description, never taken for an application that only sounds like it.
+        if isSaidToBeOfAnApplication, appResolver != nil, Self.isOwned(rest) {
+            guard let app = applicationOwned(rest) else { return .clarify(.applicationNotFound(name: originalObject ?? object)) }
+            return .local([.openApplication(name: app.displayName)])
+        }
 
         // An address: "abre o site example.com", "abre example.com". Only the web opens; a scheme that is
         // not http or https is refused with a sentence.
@@ -686,7 +700,7 @@ public struct CommandGrammar: Sendable {
         // and "https/http" prefix means a full URL whose path follows.
         // Said to be an application ("the Zimbro app", "o app Net"), it is a name, never an address.
         let bare = isOpen ? Self.withoutApplicationNoun(rest) : nil
-        if bare == nil, let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
+        if bare == nil, !isSaidToBeOfAnApplication, let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
             // ... except that an installed app of that name wins, and one that only sounds like it opens too.
             if let appResolver, rest.first != "https", rest.first != "http" {
                 if let app = appResolver.resolveApplication(named: object) ?? similarApplication(to: object) {
@@ -796,6 +810,10 @@ public struct CommandGrammar: Sendable {
     ) -> CommandMatch? {
         guard let appResolver, let bare = Self.withoutApplicationNoun(rest) else { return nil }
         let object = rest.joined(separator: " ")
+        // A whole name said after the word ("o app Do Zero") is above any application that only resembles the two together.
+        if appResolver.application(wholeNamed: object) == nil, let app = appResolver.application(wholeNamed: bare.joined(separator: " ")) {
+            return .local([.openApplication(name: app.displayName)])
+        }
         guard appResolver.resolveApplication(named: object) == nil, appResolver.tiedApplications(for: object).count < 2 else { return nil }
         let words = Array(verb) + bare
         let match = openAction(words: words, joined: words.joined(separator: " "), originalRemainder: nil, snapshot: snapshot)
@@ -860,6 +878,10 @@ public struct CommandGrammar: Sendable {
         if let app = appResolver?.application(wholeNamed: name.joined(separator: " ")) { return .openApplication(name: app.displayName) }
         // "o aplicativo X", "the X app".
         if let bare = Self.withoutApplicationNoun(name), let app = appResolver?.application(wholeNamed: bare.joined(separator: " ")) {
+            return .openApplication(name: app.displayName)
+        }
+        // "o app do X".
+        if let named = namedAfterApplicationOf(name), let app = appResolver?.application(wholeNamed: named.joined(separator: " ")) {
             return .openApplication(name: app.displayName)
         }
         return tabSite(name).map(Action.openURL)

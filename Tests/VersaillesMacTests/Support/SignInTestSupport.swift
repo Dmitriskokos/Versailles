@@ -69,6 +69,13 @@ func connectSocket(ipv4: String, port: UInt16) -> Int {
         close(descriptor)
         return -1
     }
+    if ipv4 != "127.0.0.1" {
+        // A Mac can have addresses of its own that never answer, not even to refuse. The system waits 75 s for each one,
+        // and the main actor with it. What listens on this Mac answers at once.
+        var limit: Int32 = 1 // s
+        let limited = setsockopt(descriptor, IPPROTO_TCP, TCP_CONNECTIONTIMEOUT, &limit, socklen_t(MemoryLayout<Int32>.size))
+        #expect(limited == 0)
+    }
     let result = withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
