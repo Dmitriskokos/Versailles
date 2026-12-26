@@ -9,6 +9,10 @@ import {css, surface} from './look.js';
 /** How far the shadows go. */
 const SPREAD = 64;
 
+// GNOME spreads and paints a `box-shadow` otherwise than SwiftUI does a shadow of the same numbers. With these two, the shadow drawn from the
+// numbers of the Mac (`look.js`) measures as on its pictures: a radius of 16 is drawn as a blur of 20, at 82% of its strength.
+const SPREADS = 20 / 32, PAINTS = 0.82;
+
 /** While the surface is narrower than its words, they fade out before its edge instead of being cut by it. */
 const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffect {
     vfunc_build_pipeline() {
@@ -128,7 +132,8 @@ export class Glass {
         this._shadows.forEach((shadow, i) => {
             const [blur, down, colour] = colours.shadows[i], [wide, low] = this._distances?.[i] ?? [blur, down];
             this._falls[i] = low;
-            shadow.style = `border-radius: ${this._radius}px; box-shadow: 0 ${low}px ${wide}px ${css(colour)};`;
+            const [r, g, b, a] = colour;
+            shadow.style = `border-radius: ${this._radius}px; box-shadow: 0 ${low}px ${wide * SPREADS}px ${css([r, g, b, a * PAINTS])};`;
         });
         this._body.queue_repaint();
         if (this._body.width) this._placeShadows(this._body.width, this._body.height);
