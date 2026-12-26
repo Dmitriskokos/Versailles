@@ -59,7 +59,7 @@ extension WindowsSessionAssembly {
 
     /// Who writes down the test in Settings: the model on this computer and no other, as the page says.
     var hearsTheMicrophoneTest: (any SpeechToTextProvider)? {
-        test.recognizer ?? (hearsHere ? parakeetInUse().map { ParakeetSentences(hear: $0.read) } : nil)
+        test.recognizer ?? (hearsHere ? parakeetInUse().map { ParakeetSentences(inference: $0) } : nil)
     }
 
     /// For the test in Settings: how loud the microphone hears, for a minute at most. Nothing of it is kept.
