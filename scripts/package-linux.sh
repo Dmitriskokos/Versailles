@@ -39,6 +39,7 @@ install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
 install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"
+install -m 644 "Resources/linux/$EXTENSION/look.js" "Resources/linux/$EXTENSION/motion.js" "$LIB/"
 # Of whoever builds it, who may have left a copy there.
 rm -f "$SHELL_FOLDER/development.js"
 install -m 644 Resources/AppIcon/AppIcon.svg "$SHELL_FOLDER/versailles.svg"

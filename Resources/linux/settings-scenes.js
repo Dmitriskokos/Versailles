@@ -97,7 +97,7 @@ export function scene([kind, label, extra], appIcon) {
     const panel = new Gtk.Overlay({child: art});
     if (label) art.update_property([Gtk.AccessibleProperty.LABEL], [label]);
     if (kind === 'completion') {
-        panel.add_overlay(new Gtk.Image({icon_name: appIcon, pixel_size: 165, css_classes: ['complete']}));
+        panel.add_overlay(appIcon(165));
         return panel;
     }
     if (calendarPage) {
