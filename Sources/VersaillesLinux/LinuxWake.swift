@@ -175,7 +175,7 @@ extension WindowsSessionAssembly {
             },
             requestMicrophoneOpened: { [microphone] in for await _ in microphone.level { return } },
             assistantIsSpeaking: { [speakers] in await speakers.isPlaying },
-            soundPlaying: { hooks.soundPlaying ?? CoreAudioPlaybackProbe.anotherProcessIsAudible() },
+            soundPlaying: { [soundPlaying] in soundPlaying() },
             isOrder: { [weak self] in self?.isOrder($0) == true },
             actsAtOnce: { [weak self] in self?.actsAtOnce($0) == true },
             nameSound: SoundOfTheName.inTheApp(),

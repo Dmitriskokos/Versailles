@@ -78,11 +78,11 @@ private final class UnansweredOverlay: Overlay {
         var overlay: FakeOverlay { pill.base }
         private var now = WindowsAudioInput.hostTimeNanos() - 20_000_000_000
 
-        /// `asks`: before it does anything, and for how long.
-        init(asks: TimeInterval? = nil) async throws {
+        /// `asks`: before it does anything, and for how long. `plays`: something plays on the computer, nil when nobody can tell.
+        init(asks: TimeInterval? = nil, plays: Bool? = false) async throws {
             bench = try Bench()
             assembly = WindowsSessionAssembly(uiHost: host, overlay: pill, secrets: bench.secrets, transport: MockHTTPTransport(),
-                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device))
+                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { plays })
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
             await assembly.setSilentMode(true)
@@ -99,6 +99,10 @@ private final class UnansweredOverlay: Overlay {
                 now += 10_000_000
                 return false
             }
+        }
+        func talks(for milliseconds: Int) async throws {
+            let end = ContinuousClock.now + .milliseconds(milliseconds)
+            try await talks(until: "a moment") { ContinuousClock.now >= end }
         }
         /// Held for longer than a tap.
         func press() async throws {
@@ -204,6 +208,22 @@ private final class UnansweredOverlay: Overlay {
         app.writer.ends(with: "Abre a calculadora e abre o relógio, não, abre o navegador.")
         app.release()
         try await eventually("the whole sentence was judged") { app.overlay.recordedStates().last.map { $0.state != .listening } == true }
+        try await app.rests()
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    /// A film may have said it, and with no hand on the shortcut only the whole sentence tells.
+    @Test("with something playing, or nobody to tell, a request nobody holds the shortcut for waits for its end", arguments: [true, nil])
+    func overSoundItWaitsForTheEnd(plays: Bool?) async throws {
+        let app = try await App(plays: plays)
+        try await app.call()
+        app.writer.hears("abre a calculadora e")
+        try await app.shows("abre a calculadora")
+        try await app.talks(for: 1_500)
+        #expect(await app.opened.isEmpty)
+        app.writer.ends(with: "Abre a calculadora.")
+        do { try await app.pauses(until: "the end brings it") { await !app.opened.isEmpty } } catch { print("DIAG", app.overlay.recordedStates().map { "\($0.state) \($0.detail ?? "-")" }, app.writer.sentences); throw error }
         try await app.rests()
         #expect(await app.opened == ["Calculadora"])
         await app.end()

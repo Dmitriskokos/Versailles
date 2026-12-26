@@ -104,13 +104,14 @@ actor CountingHands: StepExecutor {
 /// The app's own session and what the extension tells of the keys, with a microphone, a service and hands that are not there.
 @Suite("Holding the shortcut to talk", .timeLimit(.minutes(1))) struct HoldToTalkTests {
     private struct App {
-        let bench: Bench, assembly: WindowsSessionAssembly, transport = MockHTTPTransport(), hands = CountingHands(), host = LinuxUIHost(), overlay = FakeOverlay()
+        let bench: Bench, assembly: WindowsSessionAssembly, transport = MockHTTPTransport(), hands = CountingHands(), host: LinuxUIHost, overlay = FakeOverlay()
         /// `keys`: of the services, which a session asks for as it is built.
         let gate = Gate(), keys = Gate(), microphone: SpokenMicrophone
         /// Far enough back that everything a test says was heard by now.
         let press = WindowsAudioInput.hostTimeNanos() - 5_000_000_000
 
-        init(hears said: String) async throws {
+        init(hears said: String, shell: GnomeShell = GnomeShell()) async throws {
+            host = LinuxUIHost(shell: shell)
             var service = try #require(ProvidersConfiguration.presets(on: .linux).first { $0.type == .openAISpeech })
             (service.enabled, service.capabilities) = (true, [.speechToText, .audioInput])
             let address = try #require(URL(string: "https://voz.example.com"))
@@ -171,6 +172,25 @@ actor CountingHands: StepExecutor {
             host.stop()
             bench.end()
         }
+    }
+
+    /// As the app joins the two (`VersaillesLinuxApp`).
+    @Test func theKeysComeByThePrivateWayOfTheExtension() async throws {
+        let extensionOfGnome = FakeShell()
+        let app = try await App(hears: "abra a calculadora", shell: GnomeShell(bus: extensionOfGnome.way))
+        app.host.onAction = { [assembly = app.assembly] in assembly.heard($0) }
+        let began = WindowsAudioInput.hostTimeNanos()
+        let press = extensionOfGnome.tell("gesture", #"{"phase":"pressed"}"#, lasts: .seconds(60))
+        try await app.listens()
+        try await Task.sleep(for: .milliseconds(600))
+        app.microphone.hear([Int16](repeating: 12_000, count: 60), from: began)
+        #expect(app.transport.recordedRequests().isEmpty)
+        extensionOfGnome.tell("gesture", #"{"phase":"released"}"#, about: press)
+        try await app.acts()
+        try await app.rests()
+        #expect(app.transport.recordedRequests().count == 1)
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
     }
 
     @Test func aRequestWithAPauseInsideIsOneAndGoesAtTheRelease() async throws {
