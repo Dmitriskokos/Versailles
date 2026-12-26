@@ -84,6 +84,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 
 ## O que cada programa conta de um jeito
 
+- **Janela nos lados e nos cantos.** Sem tecla: a extensão põe a janela na parte pedida da área livre do monitor dela (`Place`), em qualquer programa, terminal também. A que precisa de mais espaço que o lugar fica como estava, e o Versailles diz que não deu.
 - **Escala da tela.** O shell trabalha em pontos. O Chrome diz em pixels os lugares da página, e em pontos o resto da janela; os programas de X11 dizem tudo em pixels; o Firefox diz em pontos, mas quer em pixels o ponto que se pergunta a ele (`GetAccessibleAtPoint`). `WindowLayout` e `AccessibilityBus.scale(ofPage:in:)` cuidam disso. Errar aqui põe a tarja da senha no lugar errado.
 - **Listas do GTK 3 e planilhas do LibreOffice** não entregam as linhas como filhos: são tabelas a que se pergunta por ponto ou por linha e coluna (`cellsShown`). Só entra na leitura o que aparece.
 - **Busca de senhas.** `Collection.GetMatches` só é usado no Firefox e nos Chromium. No LibreOffice ele anda por todas as células possíveis e trava o programa; nos outros a árvore é percorrida.

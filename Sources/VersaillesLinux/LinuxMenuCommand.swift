@@ -28,19 +28,21 @@ struct LinuxWindowCommand: MenuCommandPressing {
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
     ) async -> MenuCommandOutcome {
-        let halves = [("Left", [0, 0, 0.5, 1]), ("Right", [0.5, 0, 0.5, 1])]
-        guard let (side, part) = halves.first(where: { titles.contains($0.0) }) else { return .notPressed }
+        guard let place = WindowPlace.allCases.first(where: { $0.itemTitles.first.map(titles.contains) == true }) else { return .notPressed }
+        // The common account of the places, on a screen of 1000, gives the fractions the shell takes.
+        let unit = place.frame(in: Rect(x: 0, y: 0, width: 1000, height: 1000))
+        let part = [unit.minX, unit.minY, unit.size.width, unit.size.height].map { $0 / 1000 }
         do {
             guard let front = try await shell.state().front, front.pid == app.pid else {
-                WindowsTrace.log("window: not put on the half \(side), another one is in front")
+                WindowsTrace.log("window: not put in place \(place.rawValue), another one is in front")
                 return .notPressed
             }
             guard try await shell.call("Place", Place(id: front.id, part: part), as: Bool.self) else {
-                WindowsTrace.log("window: did not go to the half \(side)")
+                WindowsTrace.log("window: did not go to place \(place.rawValue)")
                 return .notPressed
             }
         } catch {
-            WindowsTrace.log("window: not put on the half \(side): \(error)")
+            WindowsTrace.log("window: not put in place \(place.rawValue): \(error)")
             return .notPressed
         }
         return .pressed

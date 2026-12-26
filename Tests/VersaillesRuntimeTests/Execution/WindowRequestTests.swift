@@ -393,13 +393,14 @@ struct WindowRequestTests {
         #expect(ActionExecutor.windowNotPlaced("No application known to be in front") == nil)
     }
 
-    @Test("On Linux the shell is asked for a half, also of a terminal, and nothing is typed", arguments: [left, right])
-    func linuxAsksItsShell(_ line: String) async throws {
+    @Test("On Linux the shell is asked for every place, also of a terminal, and nothing is typed", arguments: WindowPlace.allCases)
+    func linuxAsksItsShell(_ place: WindowPlace) async throws {
         let menu = Menu(.pressed), terminal = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: 8)
+        let line = try Action.press(#require(place.keys(on: .linux))).line(on: .linux)
         let pressed = try await press(line, menu: menu, in: terminal, on: .linux)
         #expect(pressed.outcome == .success && pressed.keys.isEmpty)
-        #expect(await menu.asked.map(\.submenus) == [WindowPlace.menuTitles])
-        let routed = try await route(line == Self.left ? "põe o Lumora na esquerda" : "põe o Lumora na direita", menu: menu, on: .linux)
+        #expect(await menu.asked.map(\.titles) == [place.itemTitles])
+        let routed = try await route("põe o Lumora \(place.said(english: false))", menu: menu, on: .linux)
         guard case let .steps(steps, _, _) = routed.decision else { Issue.record("not local"); return }
         #expect(steps.isEmpty)
         #expect(await menu.asked.count == 2)

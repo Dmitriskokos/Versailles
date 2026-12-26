@@ -362,20 +362,21 @@ const METHODS = {
 
     /** Puts a window on a part of its own screen: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there, so
      *  that no number falls outside it, whatever the screen and its scale. Without a key: the person may be holding the shortcut to talk,
-     *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. False when the
-     *  window is in full screen, does not go, or needs more room: it is then as it was. */
+     *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. A window in full
+     *  screen leaves it. False when the window does not go or needs more room: it is then as it was. */
     async Place({id, part}, program) {
         const [x, y, width, height] = Array.isArray(part) && part.length === 4 && part.every(Number.isFinite) ? part : [];
         if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
         await this._leaveOverview(program, false);
         const window = this._window(id);
-        if (window.is_fullscreen()) return false;
-        const flags = window.get_maximize_flags(), before = window.get_frame_rect();
+        const full = window.is_fullscreen(), flags = window.get_maximize_flags(), before = window.get_frame_rect();
         const stays = () => {
             if (flags) window.set_maximize_flags(flags);
             else window.move_resize_frame(true, before.x, before.y, before.width, before.height);
+            if (full) window.make_fullscreen();
             return false;
         };
+        if (full) window.unmake_fullscreen();
         // Maximized, no window takes another size.
         if (flags) window.unmaximize();
         if (!window.allows_move() || !window.allows_resize()) return stays();

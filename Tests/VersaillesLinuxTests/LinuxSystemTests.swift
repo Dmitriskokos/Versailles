@@ -167,12 +167,15 @@ struct LinuxSystemTests {
         #expect(overview.front == nil)
     }
 
-    @Test("A window goes to its half by the shell, with no key: one may be off, or be typed in a terminal", arguments: [
+    @Test("A window goes to its place by the shell, with no key: one may be off, or be typed in a terminal", arguments: [
         ("Left", "[0,0,0.5,1]", "true", 40, .pressed), ("Right", "[0.5,0,0.5,1]", "true", 40, .pressed),
-        // It needs more than half, the shell refused, another program came to the front.
+        ("Top", "[0,0,1,0.5]", "true", 40, .pressed), ("Bottom", "[0,0.5,1,0.5]", "true", 40, .pressed),
+        ("Top Left", "[0,0,0.5,0.5]", "true", 40, .pressed), ("Top Right", "[0.5,0,0.5,0.5]", "true", 40, .pressed),
+        ("Bottom Left", "[0,0.5,0.5,0.5]", "true", 40, .pressed), ("Bottom Right", "[0.5,0.5,0.5,0.5]", "true", 40, .pressed),
+        // It needs more than its place, the shell refused, another program came to the front.
         ("Right", "[0.5,0,0.5,1]", "false", 40, .notPressed), ("Right", "[0.5,0,0.5,1]", nil, 40, .notPressed), ("Right", nil, "true", 41, .notPressed),
     ] as [(String, String?, String?, Int32, MenuCommandOutcome)])
-    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async {
+    func place(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async {
         let gnome = FakeShell { method in
             switch method {
             case "Windows": """

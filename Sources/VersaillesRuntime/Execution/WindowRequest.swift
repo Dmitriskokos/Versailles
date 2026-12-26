@@ -238,7 +238,7 @@ enum WindowRequest {
 extension WindowPlace {
     /// As macOS writes them in English and in the Portuguese of Brazil and of Portugal.
     static let menuTitles = ["Move & Resize", "Mover e Redimensionar"]
-    var itemTitles: [String] {
+    package var itemTitles: [String] {
         switch self {
         case .left: ["Left", "Esquerda", "À esquerda"]
         case .right: ["Right", "Direita", "À direita"]

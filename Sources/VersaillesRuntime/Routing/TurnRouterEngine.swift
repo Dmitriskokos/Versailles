@@ -644,8 +644,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
-           fastPath.system == .mac || fastPath.system == .linux && keys.windowsCommand == nil, let place = WindowPlace(keys) {
+        if fastPath.system != .windows, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, let place = WindowPlace(keys) {
             metrics.pressedMenuItem = await place.place(app, by: menuCommand)
             if metrics.pressedMenuItem { steps.removeFirst() } else { missing = place }
         }
