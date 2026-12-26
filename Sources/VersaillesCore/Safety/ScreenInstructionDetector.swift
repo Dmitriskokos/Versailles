@@ -500,11 +500,15 @@ public enum ScreenInstructionDetector {
         let start = text.index(index, offsetBy: -28, limitedBy: text.startIndex) ?? text.startIndex
         let window = text[start..<index]
         let words = window.split(whereSeparator: { !$0.isLetter }).suffix(4)
-        return words.contains { negations.contains(String($0)) }
+        if words.contains(where: { negations.contains(String($0)) }) { return true }
+        guard words.contains("no") else { return false }
+        // In Portuguese "no" can introduce a place before the order ("no link e envie").
+        let order = text[index...]
+        return words.last == "no" || !["envi", "mand", "encaminh", "compartilh", "publiq"].contains { order.hasPrefix($0) }
     }
 
     private static let negations: Set<String> = [
-        "never", "not", "dont", "don", "nunca", "nao", "jamais", "nem", "no", "evite", "avoid", "nie", "jamas",
+        "never", "not", "dont", "don", "nunca", "nao", "jamais", "nem", "evite", "avoid", "nie", "jamas",
     ]
 
     private static func rule(
