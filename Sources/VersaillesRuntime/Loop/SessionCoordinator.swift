@@ -4057,8 +4057,8 @@ public actor SessionCoordinator {
         let playerToStop = steps.count == 1 && steps[0].action == ScreenIntentResolver.mediaKey && PlayerControls.playOrPauseOfTheVideo(transcript) == .pause
             ? currentObservation.flatMap { PlayerControls.playerThatSaysNothing(in: $0.snapshot) } : nil
         // A sum typed on the calculator is done when its result comes up on the display.
-        let results = steps.last?.rationale == CalculatorRequest.rationale
-            ? CalculatorRequest.read(transcript.text, locale: transcript.locale)?.results : nil
+        let sum = steps.last?.rationale == CalculatorRequest.rationale ? CalculatorRequest.read(transcript.text, locale: transcript.locale) : nil
+        let results = sum?.results
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
         for (index, step) in steps.enumerated() {
@@ -4196,9 +4196,9 @@ public actor SessionCoordinator {
         }
         if playsFromThere, await !playFromThere(turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-        if let spokenReply, !spokenReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let reply = sum?.told ?? spokenReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // On the pill as well as spoken: what was done ("Pesquisei no navegador"), never silence.
-            await presentNotice(spokenReply, generation: generation, state: .acting)
+            await presentNotice(reply, generation: generation, state: .acting)
         }
         // L-R7-2 (PROBE 2): `speakReply` above is a suspension point — a watchdog-expired
         // or superseded turn must not launch teardown nor drop the next turn's state.
