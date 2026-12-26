@@ -794,12 +794,13 @@ struct PlannerStreamCore {
             return
         }
         if configuration.isLinux, case let .press(combo) = written {
-            let keys = CommonCommand(macKeys: combo, in: snapshot.app, on: .linux)?.keys(on: .linux) ?? []
+            let keys = CommonCommand(macKeys: combo, in: snapshot.app, on: .linux)?.keys(on: .linux) ?? [combo.fromLinux]
             guard keys.count < 2 else {
                 for key in keys { append(.press(key), citing: [], into: &batch) }
                 return
             }
-            written = .press(keys.first ?? combo.fromLinux)
+            guard let key = keys.first else { recordInvalidLine(line, reason: "no key for this shortcut on Linux", into: &batch); return }
+            written = .press(key)
         }
 
         do {

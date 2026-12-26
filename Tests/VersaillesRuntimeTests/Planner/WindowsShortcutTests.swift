@@ -79,6 +79,12 @@ import VersaillesProviders
         #expect(try await pressed(written, isWindows: false, isLinux: true) == read.map { Action(line: $0, on: .linux) })
     }
 
+    @Test("A Mac shortcut with no key on Linux is refused, not typed as another key")
+    func aShortcutWithNoKeyOnLinuxIsRefused() async throws {
+        #expect(try await pressed("press ctrl+cmd+q", isWindows: false, isLinux: true).isEmpty)
+        #expect(try await pressed("press cmd+shift+4", isWindows: false, isLinux: true).isEmpty)
+    }
+
     @Test("And the ones of the Finder, in the files of GNOME", arguments: [
         ("press cmd+d", ["press cmd+c", "press cmd+v"]), ("press cmd+down", ["press return"]), ("press cmd+up", ["press opt+up"]), ("press cmd+i", ["press opt+return"]),
         ("press cmd+y", ["press space"]), ("press cmd+delete", ["press cmd+delete"]), ("press f2", ["press f2"]),

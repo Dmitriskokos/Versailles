@@ -157,10 +157,10 @@ public enum ItemApplications {
         return menuItem.map { names(kind, in: TextNormalizer.words(TextNormalizer.normalize($0))) } ?? false
     }
 
-    /// The mail applications of the Mac and of Office. Not rows of the table, which choose where to open: an e-mail goes to
+    /// The mail applications of the Mac, of Office and of Thunderbird. Not rows of the table, which choose where to open: an e-mail goes to
     /// the application the person chose for it.
     private static let mailApplications: Set<String> = [
-        "com.apple.mail", "com.microsoft.outlook",
+        "com.apple.mail", "com.microsoft.outlook", "thunderbird", "thunderbird_thunderbird", "org.mozilla.thunderbird", "org.gnome.geary", "org.gnome.evolution",
     ]
 
     /// Whether the words say the item goes in the application in front (`NewItemRequest.saysHere`).

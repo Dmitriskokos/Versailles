@@ -128,10 +128,12 @@ struct ItemApplicationsTests {
 
     @Test("A mail application makes an e-mail whatever its menu says")
     func mailApplications() {
-        for bundleID in ["com.apple.mail", "com.microsoft.Outlook", "org.mozilla.thunderbird", "org.gnome.Geary"] {
+        for bundleID in ["com.apple.mail", "com.microsoft.Outlook", "org.mozilla.thunderbird"] {
             #expect(ItemApplications.says(.message, by: bundleID, menuItem: nil, isMail: true), "\(bundleID)")
             #expect(!ItemApplications.says(.message, by: bundleID, menuItem: nil), "a message is no e-mail")
         }
+        #expect(ItemApplications.says(.message, by: "org.gnome.Geary", menuItem: nil, isMail: true, on: .linux))
+        #expect(ItemApplications.says(.message, by: "org.gnome.Evolution", menuItem: nil, isMail: true, on: .linux))
         #expect(!ItemApplications.says(.message, by: "com.example.editor", menuItem: nil, isMail: true))
     }
 

@@ -172,6 +172,7 @@ struct LinuxKeysTests {
         let finder = Desk.app("com.apple.finder", "Finder"), safari = Desk.app("com.apple.Safari", "Safari")
         // The Mac fills the screen with the window by keys of its own, and shows a file with the space bar too: those are the ones to compare with.
         // The search of GNOME is in the overview, which the extension closes before anything is typed: it only shows the windows, as ⌃↑ does.
+        // Only the ones that have a key on both systems are compared here.
         let sameThere: [CommonCommand: KeyCombo] = [
             .maximizeWindow: KeyCombo(.f, [.control, .function]), .previewFile: KeyCombo(.space), .search: KeyCombo(.up, [.control]),
         ]
@@ -185,8 +186,8 @@ struct LinuxKeysTests {
                     taint: .contaminated(since: Desk.now, reasons: [.externalInstructions]), asksBefore: [], requestText: said, speaker: speaker).verdict
             }.max { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
         }
-        // A picture of the screen goes to a file and never asked off the Mac (`WindowsCommand.printScreen`).
-        guard command != .captureScreen else { return }
+        // Commands with no key on Linux, and the screen capture, are outside this comparison.
+        guard command != .captureScreen, !command.keys(on: .linux).isEmpty else { return }
         let ofFiles: Set<CommonCommand> = [.renameFile, .openItem, .folderAround, .duplicateFile, .properties, .previewFile, .deleteItem, .eraseItem]
         let ofTexts: Set<CommonCommand> = [.redo, .lineStart, .lineEnd, .previousWord, .nextWord, .deleteWord]
         func places(_ system: HostSystem) -> [(String, TargetContext)] {
