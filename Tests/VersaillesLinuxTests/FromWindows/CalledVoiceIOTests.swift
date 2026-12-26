@@ -212,6 +212,9 @@ struct OpenConversationTests {
             await open.handle(.stateChanged(.interrupted))
         }
         await open.handle(.stateChanged(.idle))
+        for _ in 0..<300 where source.open { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!source.open)
+        // Nor does it open again.
         try await Task.sleep(for: .milliseconds(200))
         #expect(log.all.isEmpty && !source.open)
     }
