@@ -5077,6 +5077,9 @@ public actor SessionCoordinator {
         }
         var rest = transcript
         rest.text = left
+        if let screen = currentObservation, (try? await pageRead(screen, if: UnreadPage.decides(rest))) == nil {
+            return await finishHere(telling: SpokenMessages.pageNotRead(acted: true), generation: generation)
+        }
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
         if let steps = await localSteps(for: rest) {
             _ = await executeBatchRoute(
@@ -5091,7 +5094,6 @@ public actor SessionCoordinator {
     /// The router's own steps for words that need no model, on the screen in hand; nil when they do.
     private func localSteps(for transcript: Transcript) async -> [ActionStep]? {
         guard let local = dependencies.router as? any LeftoverRouting, local.hasLocalPath(transcript) else { return nil }
-        if let screen = currentObservation, (try? await pageRead(screen, if: UnreadPage.decides(transcript))) == nil { return nil }
         let observation = currentObservation
         let context = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation?.snapshot), screenImage: observation?.image,

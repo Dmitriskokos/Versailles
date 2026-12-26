@@ -47,7 +47,7 @@ struct UnreadPageTests {
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false
-    ) async -> (pressed: [String], readings: Int, waited: Duration, told: [String]) {
+    ) async -> (pressed: [String], readings: Int, told: [String]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
@@ -85,7 +85,7 @@ struct UnreadPageTests {
         let readings = await observer.reobserveActions.filter { $0 == .wait(milliseconds: 0) }.count
         let told = await harness.overlay.states.compactMap(\.1)
         await harness.coordinator.stop()
-        return (pressed, readings, harness.time.elapsed, told)
+        return (pressed, readings, told)
     }
 
     private final class Flag: @unchecked Sendable {
@@ -124,7 +124,7 @@ struct UnreadPageTests {
         let did = await say(said, over: Self.unread(way), then: Self.page(), after: nil)
         #expect(did.pressed.isEmpty, "\(said) \(way) \(did)")
         #expect(did.told.contains(SpokenMessages.pageNotRead()), "\(said) \(way) \(did)")
-        #expect(did.waited <= UnreadPage.ceiling, "\(did)")
+        #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 2, "once, and no further than the ceiling: \(did)")
     }
 
     // MARK: - What costs nothing: no reading more, and the wait is only ever between two of them
