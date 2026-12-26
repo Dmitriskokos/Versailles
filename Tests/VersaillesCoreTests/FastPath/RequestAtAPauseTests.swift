@@ -6,6 +6,7 @@ private struct Catalog: FastPathApplicationResolving {
     /// Name, and whether it is open.
     static let apps: [(name: String, isOpen: Bool)] = [
         ("Notas", true), ("Mail", true), ("Terminal", false), ("Calculator", false), ("1Password", false), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
+        ("Calendário", false), ("Calendário na Nuvem", false),
     ]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
@@ -186,11 +187,132 @@ struct RequestAtAPauseTests {
     }
 
     @Test("a side alone, a denial and words to write never place windows", arguments: [
-        "abre o 1Password na direita", "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
+        "abre o 1Password na direita", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
         "escreve abre o Terminal na direita e faz", "open Unknown on the left and do", "open Terminal on the right of the text",
         "open Terminal on the right end of the text", "abre uma janela na direita e escreve", "põe o terminal na direita e escreve",
     ])
     func noWindow(_ text: String) { #expect(pause.mayRunAlready(in: text, after: []) == nil) }
+
+    // MARK: The name is whole, and the place is still to come
+
+    /// The blocks of Apple's recognizer, 0.9 s apart, and what runs at each one.
+    private static let blocks: [(locale: String, said: [(text: String, runs: [String])], rest: String)] = [
+        ("pt-BR", [("abre o app", []), ("abre o app calculadora na", ["abre o app Calculadora"]),
+                   ("abre o app calculadora na esquerda", ["põe Calculadora na esquerda"]), ("abre o app calculadora na esquerda e faz um", [])], "e faz um monte de contas"),
+        ("en-US", [("open the calculator", []), ("open the calculator app on the", ["open the Calculator app"]),
+                   ("open the calculator app on the left and do", ["put Calculator on the left"])], "and do a bunch of calculations"),
+        ("pt-BR", [("abre o meu terminal", []), ("abre o meu terminal na", ["abre Terminal"]), ("abre o meu terminal na direita e", ["põe Terminal na direita"]),
+                   ("abre o meu terminal na direita e depois abre o app", []), ("abre o meu terminal na direita e depois abre o app calculadora na", ["abre o app Calculadora"]),
+                   ("abre o meu terminal na direita e depois abre o app calculadora na esquerda e", ["põe Calculadora na esquerda"])],
+         "e faz um monte de contas o mais rápido que você conseguir"),
+        ("en-US", [("open my terminal to the", ["open Terminal"]), ("open my terminal to the right and then the calculator on", ["put Terminal on the right"]),
+                   ("open my terminal to the right and then the calculator on the", ["open Calculator"]),
+                   ("open my terminal to the right and then the calculator on the left", ["put Calculator on the left"])], "and do some math"),
+    ]
+
+    private static func rules(_ locale: String) -> RequestAtAPause {
+        RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: locale)
+    }
+
+    private static func speech(_ text: String, _ locale: String, isFinal: Bool = false) -> Transcript {
+        let now = Date()
+        return Transcript(id: UUID(), text: text, isFinal: isFinal, locale: locale, startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut)
+    }
+
+    private static func orders(_ requests: [LiveSpeechRequest]) -> [String] { requests.compactMap { if case let .immediate(t) = $0.kind { t.text } else { nil } } }
+
+    @Test("an application opens at its name, and its side only moves it", arguments: blocks.indices)
+    func opensAtTheName(index: Int) throws {
+        let (locale, said, rest) = Self.blocks[index]
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        // By a recognizer that comes to rest at each block, as Apple's does: "abre a calculadora" alone runs there too, as before.
+        for (text, runs) in said where !text.hasSuffix("the calculator") {
+            #expect(Self.orders(live.atRest(Self.speech(text, locale))) == runs, "\(text)")
+            #expect(live.atRest(Self.speech(text, locale)).isEmpty, "twice: \(text)")
+        }
+        let whole = try #require(said.last).text, end = whole.hasSuffix(String(rest.prefix(while: { $0 != " " }))) ? String(rest.drop(while: { $0 != " " }).dropFirst()) : rest
+        let sentence = whole.hasSuffix("um") ? whole + " monte de contas" : whole.hasSuffix("and do") ? whole + " a bunch of calculations" : whole + " " + end
+        guard case let .finalTurn(tail)? = live.ingest(Self.speech(sentence, locale, isFinal: true)).last?.kind else { Issue.record("no rest"); return }
+        #expect(tail.text == rest)
+
+        // Called by its name, the same: one order at a time, and the rest of the sentence once.
+        let pause = Self.rules(locale)
+        var done: [String] = []
+        for (text, runs) in said {
+            for order in runs {
+                #expect(pause.mayRunAlready(in: text, after: done) == order, "\(text)")
+                let places = ["põe", "put"].contains(order.prefix(3))
+                #expect(pause.opensAnApp(order) == !places)
+                #expect((done.last.map { pause.goesOn(order, with: $0) } ?? false) == places)
+                // Told that it goes on with the opening, it is still all there is to do.
+                if places { #expect(pause.rest(of: done.last!, in: order) == .request(order, continues: false)) }
+                done.append(order)
+            }
+            #expect(pause.mayRunAlready(in: text, after: done) == nil, "\(text)")
+        }
+        #expect(pause.rest(of: done.joined(separator: ", "), in: sentence) == .request(rest, continues: false))
+    }
+
+    @Test("a name that may still grow, two applications by one name, and no name wait", arguments: [
+        "abre o app calendário na", "abre o app na", "abre na", "abre o na", "open the", "open on the", "abre o Terminal", "abre o Terminal n", "abre o Terminal na planilha",
+        "abre o Desconhecido na", "abre o 1Password na", "escreve abre o Terminal na", "não abre o Terminal na", "põe o terminal na", "o Terminal na",
+        "open Terminal on", "abre uma janela na", "abre o Terminal da", "abre o Terminal a",
+    ])
+    func waitsForTheName(text: String) {
+        #expect(pause.mayRunAlready(in: text, after: []) == nil)
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        #expect(live.atRest(Self.speech(text, "pt-BR")).isEmpty)
+    }
+
+    @Test("the side that comes only with the end of the sentence is done by itself, and nothing before it again", arguments: [
+        ("pt-BR", "abre o Terminal na direita e depois a calculadora na", "esquerda", ["põe Calculadora na esquerda"], nil as String?),
+        ("pt-BR", "abre o Terminal na", "direita e faz várias contas", ["põe Terminal na direita"], "e faz várias contas"),
+        ("en-US", "open Terminal on the", "left, and do some math", ["put Terminal on the left"], "and do some math"),
+        ("pt-BR", "abre o Terminal na", "direita do Mail", [], "abre o Terminal na direita do Mail"),
+        ("pt-BR", "abre o Terminal na", "direita, não, o Mail", [], "abre o Terminal na direita, não, o Mail"),
+    ])
+    func theSideWithTheFinal(locale: String, partial: String, end: String, placed: [String], rest: String?) {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        _ = live.atRest(Self.speech(partial, locale))
+        let requests = live.ingest(Self.speech(partial + " " + end, locale, isFinal: true))
+        #expect(Self.orders(requests) == placed)
+        switch requests.last?.kind {
+        case let .finalTurn(tail)?: #expect(tail.text == rest)
+        case .finalHandled?: #expect(rest == nil)
+        default: Issue.record("no end")
+        }
+    }
+
+    @Test("the name was all: nothing is asked again", arguments: ["abre o Terminal na", "abre o Terminal", "abre o Terminal, por favor", "abre Terminal na"])
+    func onlyTheName(final: String) {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        #expect(Self.orders(live.atRest(Self.speech("abre o Terminal na", "pt-BR"))) == ["abre o Terminal"])
+        guard case .finalHandled? = live.ingest(Self.speech(final, "pt-BR", isFinal: true)).last?.kind else { Issue.record("something is left"); return }
+    }
+
+    @Test("what comes after the name is no place: the rest goes whole to the end", arguments: [
+        "abre o Notas na pasta Trabalho", "abre o Notas na pasta Trabalho e escreve bom dia", "abre o Notas no trabalho",
+    ])
+    func noPlaceAfterAll(sentence: String) {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        #expect(live.atRest(Self.speech("abre o Notas " + sentence.split(separator: " ")[3], "pt-BR")).count == 1)
+        #expect(Self.orders(live.atRest(Self.speech(sentence, "pt-BR"))).isEmpty)
+        guard case let .finalTurn(rest)? = live.ingest(Self.speech(sentence, "pt-BR", isFinal: true)).last?.kind else { Issue.record("no rest"); return }
+        #expect(rest.text == sentence)
+        #expect(pause.rest(of: "abre o Notas", in: sentence) == .request(sentence, continues: false))
+    }
+
+    @Test("an opening that did not come takes its place with it", arguments: [true, false])
+    func revoked(placed: Bool) throws {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let sentence = "abre o Terminal na direita"
+        let opening = try #require(live.atRest(Self.speech("abre o Terminal na", "pt-BR")).first)
+        let placing = try #require(live.atRest(Self.speech(sentence, "pt-BR")).first)
+        #expect(live.handedOver(opening) && live.handedOver(placing) && live.actedCount == 1)
+        live.revoke(placed ? placing : opening)
+        guard case let .finalTurn(whole)? = live.ingest(Self.speech(sentence, "pt-BR", isFinal: true)).last?.kind else { Issue.record("nothing left"); return }
+        #expect(whole.text == sentence)
+    }
 
     // MARK: Still being said
 

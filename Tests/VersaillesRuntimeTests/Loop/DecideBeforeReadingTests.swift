@@ -104,6 +104,46 @@ struct DecideBeforeReadingTests {
         #expect(!Self.engine.needsNoScreen(said, context: RoutingContext(sessionOpen: true)))
     }
 
+    private static func windowEngine(front: String?) -> TurnRouterEngine {
+        let resolver = DefaultBrowserApplicationResolver(base: engine.fastPath.appResolver!, defaultBrowser: { nil }, frontBundleID: { front })
+        var windows = TurnRouterEngine(fastPath: FastPathEngine(appResolver: resolver))
+        windows.citedApplications = CitedApplicationFinder(applications: resolver, openBundleIDs: { ["test.maps"] })
+        return windows
+    }
+
+    @Test("An opening that also says the side needs no more of the screen than the opening alone", arguments: [
+        ("abre o Mapas na direita", "com.apple.Safari", true), ("open Safari on the left", "test.maps", true),
+        ("abre o Mapas na direita e a Calculadora na esquerda", "com.apple.Safari", true), ("põe o Mapas na esquerda", "com.apple.Safari", true),
+        // A window that is there already is only moved, on the screen as it is.
+        ("abre o Mapas na direita", "test.maps", false), ("põe essa janela na direita", "com.apple.Safari", false),
+        ("abre o Mapas na direita", nil, false), ("põe o texto na direita", "com.apple.Safari", false),
+        ("abre o Mapas na direita do texto", "com.apple.Safari", false), ("esconde o Mapas", "com.apple.Safari", false),
+    ] as [(String, String?, Bool)])
+    func aSideWithTheOpening(text: String, front: String?, settled: Bool) {
+        #expect(Self.windowEngine(front: front).needsNoScreen(LoopTestFixtures.transcript(text), context: RoutingContext(sessionOpen: true)) == settled)
+    }
+
+    /// The window is moved on the screen of what was opened, never on the glance.
+    @Test func aWindowIsPlacedOnTheScreenOfWhatWasOpened() async {
+        let maps = AppRef(bundleID: "test.maps", name: "Mapas", pid: 61)
+        let observer = FakeObserver()
+        await observer.answerGlance(Self.glance)
+        await observer.setObservation(ObservationUpdate(snapshot: AccessibilitySnapshot(app: maps, windowTitle: "Mapas", elements: [], capturedAt: Date())))
+        let judged = JudgedScreens()
+        let gate = FakeStepGate { step, context in
+            judged.add(context.snapshot?.app.bundleID, for: step.action)
+            return .allow
+        }
+        let engine = Self.windowEngine(front: LoopTestFixtures.sampleApp.bundleID)
+        let router = FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }, screenless: true)
+        let harness = LoopTestHarness(observer: observer, router: router, gate: gate, executor: FakeStepExecutor())
+        await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Mapas na direita"))
+        #expect(await harness.executor.executedSteps.count == 2)
+        #expect(await observer.currentCount == 0, "nothing read before the opening")
+        #expect(judged.apps == [LoopTestFixtures.sampleApp.bundleID, "test.maps"])
+        await harness.coordinator.stop()
+    }
+
     /// Two parts, the real router: nothing of the screen in front is read, the opening is judged on the glance and
     /// each step after it on the screen of what was opened.
     @Test func aSumForTheCalculatorReadsOnlyTheCalculator() async {
