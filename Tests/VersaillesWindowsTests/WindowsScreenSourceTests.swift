@@ -327,6 +327,22 @@ struct WindowsScreenSourceTests {
         await #expect(throws: reason) { try await WindowsScreenSource(outOfReach: { asked.next() > 1 ? reason : nil }).capture(config) }
     }
 
+    /// Windows may lock while printing or while the picture is being prepared for delivery.
+    @Test(arguments: [1, 2])
+    func lockingDuringAWindowCaptureDiscardsThePicture(at check: Int) {
+        let stage = Stage { [Stage.top()] }
+        let captured = OSAllocatedUnfairLock(initialState: false), after = LockedCount()
+        let source = WindowsScreenSource(outOfReach: {
+            captured.withLock { $0 } && after.next() >= check ? .locked : nil
+        }, windowForPID: { pid in
+            guard let window = stage.made.first else { return nil }
+            return WindowInfo(handle: window, pid: pid, title: "Exemplo", frame: Rect(x: 0, y: 0, width: 100, height: 100),
+                              isVisible: true, isForeground: false)
+        })
+        source.afterThePicture = { _ in captured.withLock { $0 = true } }
+        #expect(throws: ScreenOutOfReach.locked) { try source.captureWindow(pid: 1_000_000, maxDimension: 512) }
+    }
+
     /// The model's picture of one window is never a window of Versailles.
     @Test func aWindowOfVersaillesIsRefusedAsAScopedPicture() {
         #expect(throws: VersaillesError.invalidInput("capture.window")) {

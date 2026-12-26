@@ -7,3 +7,16 @@ public enum ScreenOutOfReach: String, Error, Hashable, Sendable, CaseIterable {
     /// Neither of the Windows session sources could answer, so nothing may act on the screen.
     case unknownScreen
 }
+
+/// A screen refusal after some clicks, wheel turns or text blocks were already sent.
+package struct PartialInput: Error, Equatable {
+    package let reason: ScreenOutOfReach
+    package let sent: Int
+    package let total: Int
+
+    package init(reason: ScreenOutOfReach, sent: Int, total: Int) {
+        self.reason = reason
+        self.sent = sent
+        self.total = total
+    }
+}
