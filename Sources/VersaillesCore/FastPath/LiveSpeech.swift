@@ -1028,7 +1028,10 @@ public struct LiveSpeechCoordinator: Sendable {
         let clause = classify(tail.text, lastActionLine: lastLocalActionLine)
         guard clause.kind == .open, case let .openApplication(name)? = clause.action,
               let app = lowRiskApplication(named: name, action: .openApplication(name: name)), app.displayName == name else { return nil }
-        let spoken = Self.object(of: tail.words).joined(separator: " ")
+        let object = Self.object(of: tail.words)
+        let spoken = object.joined(separator: " ")
+        // "abre o WhatsApp no…" resembles the name enough to be read as it, and the browser may come next.
+        if object.count > 1, ["no", "em", "in", "on"].contains(object.last), spoken != LiveSpeechSegmenter.identity(app.displayName) { return nil }
         guard paused || spoken.count > 2 else { return nil }
         let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)]
         // The resolver knows which names count (a build folder's copy never continues the installed app's

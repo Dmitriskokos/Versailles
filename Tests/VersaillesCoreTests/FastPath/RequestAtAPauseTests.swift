@@ -6,7 +6,7 @@ private struct Catalog: FastPathApplicationResolving {
     /// Name, and whether it is open.
     static let apps: [(name: String, isOpen: Bool)] = [
         ("Notas", true), ("Mail", true), ("Terminal", false), ("Calculator", false), ("1Password", false), ("Google Chrome", true), ("Code", true), ("Code Runner", false), ("Calculadora", false),
-        ("Calendário", false), ("Calendário na Nuvem", false),
+        ("Calendário", false), ("Calendário na Nuvem", false), ("WhatsApp", false), ("Spotify", false), ("Safari", true),
     ]
     func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func resolveExactApplication(named name: String) -> FastPathApplication? {
@@ -256,7 +256,7 @@ struct RequestAtAPauseTests {
     @Test("a name that may still grow, two applications by one name, and no name wait", arguments: [
         "abre o app calendário na", "abre o app na", "abre na", "abre o na", "open the", "open on the", "abre o Terminal", "abre o Terminal n", "abre o Terminal na planilha",
         "abre o Desconhecido na", "abre o 1Password na", "escreve abre o Terminal na", "não abre o Terminal na", "põe o terminal na", "o Terminal na",
-        "open Terminal on", "abre uma janela na", "abre o Terminal da", "abre o Terminal a",
+        "open Terminal on", "abre uma janela na", "abre o Terminal da", "abre o Terminal a", "abre o WhatsApp no", "abre o Terminal no", "abre o app calculadora no",
     ])
     func waitsForTheName(text: String) {
         #expect(pause.mayRunAlready(in: text, after: []) == nil)
@@ -290,8 +290,37 @@ struct RequestAtAPauseTests {
         guard case .finalHandled? = live.ingest(Self.speech(final, "pt-BR", isFinal: true)).last?.kind else { Issue.record("something is left"); return }
     }
 
+    /// "No" is said of a browser, of work and of a phone more than of a side: the application named first may not be the one that opens.
+    @Test("with \"no\" nothing opens before a place of the screen is named", arguments: [
+        "abre o WhatsApp no Chrome", "abre o WhatsApp no Google Chrome", "abre o WhatsApp no navegador", "abre o Spotify no Safari", "abre o Notas no trabalho",
+        "abre o Notas no celular", "open Spotify in Safari",
+    ])
+    func noIsNotYetAPlace(sentence: String) {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        let words = sentence.split(separator: " ")
+        for count in 4...words.count {
+            let said = words.prefix(count).joined(separator: " ")
+            #expect(Self.orders(live.atRest(Self.speech(said, "pt-BR"))).isEmpty, "\(said)")
+            #expect(pause.mayRunAlready(in: said, after: []) == nil, "\(said)")
+        }
+        let requests = live.ingest(Self.speech(sentence, "pt-BR", isFinal: true))
+        guard requests.count == 1, case let .finalTurn(whole)? = requests.first?.kind else { Issue.record("not whole"); return }
+        #expect(whole.text == sentence)
+    }
+
+    @Test("\"no lado\", \"no canto\", \"no meio\" and \"no topo\" are places", arguments: ["lado", "canto", "meio", "topo"])
+    func noWithAPlace(place: String) {
+        var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
+        #expect(live.atRest(Self.speech("abre o Terminal no", "pt-BR")).isEmpty)
+        #expect(Self.orders(live.atRest(Self.speech("abre o Terminal no \(place)", "pt-BR"))) == ["abre o Terminal"])
+        #expect(pause.mayRunAlready(in: "abre o Terminal no \(place)", after: []) == "abre o Terminal")
+        guard place == "lado" else { return }
+        #expect(Self.orders(live.atRest(Self.speech("abre o Terminal no lado direito", "pt-BR"))) == ["põe Terminal na direita"])
+        #expect(live.ingest(Self.speech("abre o Terminal no lado direito", "pt-BR", isFinal: true)).last?.kind == .finalHandled)
+    }
+
     @Test("what comes after the name is no place: the rest goes whole to the end", arguments: [
-        "abre o Notas na pasta Trabalho", "abre o Notas na pasta Trabalho e escreve bom dia", "abre o Notas no trabalho",
+        "abre o Notas na pasta Trabalho", "abre o Notas na pasta Trabalho e escreve bom dia", "abre o Notas na planilha",
     ])
     func noPlaceAfterAll(sentence: String) {
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })

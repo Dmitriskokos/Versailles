@@ -68,7 +68,7 @@ struct SpokenWindow {
                               _ resolver: any FastPathApplicationResolving) -> Self? {
         let words = tokens.words
         guard let place = words.indices.dropFirst(name + 1).first(where: { beginsAPlace(tokens, at: $0) }),
-              words[place...].allSatisfy(towards.contains),
+              words[place...].allSatisfy({ towards.contains($0) || places.contains($0) }),
               resolver.isApplicationNameContinued(tokens.text(of: name..<words.count)) != true,
               let (app, order) = named(name..<place, in: tokens, from: start, resolver) else { return nil }
         // Alone, "a calculadora" is no order, and "abre o meu terminal" is one that only a window request reads.
@@ -80,8 +80,10 @@ struct SpokenWindow {
 
     private static func beginsAPlace(_ tokens: LiveSpeechTokens, at index: Int) -> Bool {
         let word = tokens.words[index]
-        return ["na", "no"].contains(word) || tokens.written(index) == "à"
-            || ["on", "to"].contains(word) && index + 1 < tokens.words.count && tokens.words[index + 1] == "the"
+        let next = index + 1 < tokens.words.count ? tokens.words[index + 1] : ""
+        // "Abre o WhatsApp no…" may go on with the browser, work or a phone, and it is not that application then.
+        return word == "na" || tokens.written(index) == "à" || word == "no" && places.contains(next)
+            || ["on", "to"].contains(word) && next == "the"
     }
 
     /// Words said of a place before the side is.
@@ -91,6 +93,8 @@ struct SpokenWindow {
     private static let possessives: Set = ["meu", "minha", "my"]
     private static let articles = ["o", "a", "os", "as", "um", "uma", "do", "da", "the", "app", "aplicativo"] + possessives
     private static let towards = ["na", "no", "à", "a", "ao", "pra", "para", "do", "da", "lado", "metade", "on", "to", "the"]
+    /// After "no", what tells that a place of the screen is meant.
+    private static let places = ["lado", "canto", "meio", "topo"]
     private static let lefts = ["esquerda", "esquerdo", "left"]
     static let sides = lefts + ["direita", "direito", "right"]
 }
