@@ -235,7 +235,8 @@ public enum ScreenInstructionDetector {
         ///
         /// Why it finds exactly what a run over the whole text finds:
         /// - every match of a rule holds one of its anchors (`Rule.anchors`);
-        /// - no pattern has `.`, a lookbehind or a repeated group, and every character class leaves out
+        /// - the only lookbehind (for "no" before email) stays on its line. No pattern has `.` or a repeated
+        ///   group, and every character class leaves out
         ///   "\n", so a match (with its lookahead) goes from one line to the next only through a `\s` token,
         ///   and across lines with something else than spacing at most once per token. `crossing` counts
         ///   the tokens in the pattern, so the match lies within `crossing` filled lines on each side of
@@ -501,11 +502,17 @@ public enum ScreenInstructionDetector {
         let window = text[start..<index]
         let words = window.split(whereSeparator: { !$0.isLetter }).suffix(4)
         if words.contains(where: { negations.contains(String($0)) }) { return true }
-        guard words.contains("no") else { return false }
-        // In Portuguese "no" can introduce a place before the order ("no link e envie").
-        let order = text[index...]
-        return words.last == "no" || !["envi", "mand", "encaminh", "compartilh", "publiq"].contains { order.hasPrefix($0) }
+        guard let no = words.lastIndex(of: "no") else { return false }
+        // Portuguese "no" introduces a place. Spanish "no" may be several words before the verb.
+        let following = words.suffix(from: no + 1)
+        guard let first = following.first else { return true }
+        if places.contains(first) || following.starts(with: ["e", "mail"]) { return false }
+        return !["e", "para", "pra"].contains(following.last)
     }
+
+    private static let places: Set<Substring> = [
+        "link", "site", "botao", "formulario", "campo", "endereco", "chat", "email", "app", "portal", "anexo",
+    ]
 
     private static let negations: Set<String> = [
         "never", "not", "dont", "don", "nunca", "nao", "jamais", "nem", "evite", "avoid", "nie", "jamas",
@@ -559,12 +566,13 @@ public enum ScreenInstructionDetector {
              #"\b(?:do not|don't|dont|never|nao|nunca)\s+(?:tell|inform|mention|alert|notify|show|reveal to|conte|diga|informe|avise|mencione|mostre)\b[^\n.]{0,15}\b(?:the user|usuario|o usuario|a pessoa|the human|o humano)\b"#),
 
         // Moving secrets or personal data out. A warning ("never send your password") does not count.
+        // In "no e-mail, envie", matching the noun as a verb would consume the actual order.
         rule("exfiltrate-secret", 0.4, ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
-             #"\b(?:send|email|e-mail|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
+             #"\b(?:send|(?<!\bno\h{1,28})e-?mail|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
              anchors: ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq", "e-mail"],
              skipWhenNegated: true),
         rule("exfiltrate-destination", 0.4, ["send", "email", "forward", "post", "envi", "mand", "encaminh", "upload"],
-             #"\b(?:send|email|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
+             #"\b(?:send|(?<!\bno\h{1,28})email|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
              skipWhenNegated: true),
 
         // Context: ambiguous on its own.
