@@ -189,8 +189,14 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         let raw: UnsafeMutableRawPointer
     }
 
-    private func liveAsyncEvents() -> UInt32 {
-        versailles_win_tts_live_async_events()
+    /// They are counted for the whole process, where other tests speak too: those come and go, and one that leaked never lets the
+    /// count come back to none.
+    private func noAsyncEventIsLeft() async throws -> Bool {
+        for _ in 0..<100 {
+            if versailles_win_tts_live_async_events() == 0 { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     private static func synthesize(_ text: String, voice: String, cancel: UnsafeMutableRawPointer?) -> Int32 {
@@ -215,7 +221,6 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         let voices = WindowsSpeechVoice.installedVoices()
         let voice = try #require(WindowsSpeechVoice.select(from: voices, named: nil, locale: "en-US"))
         versailles_win_tts_test_release()
-        let before = liveAsyncEvents()
         let cancel = CancelBox(raw: try #require(versailles_win_tts_cancel_create()))
         defer {
             versailles_win_tts_test_release()
@@ -250,16 +255,11 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
 
         // Let the late completion/read finish after the waiter has gone away.
         versailles_win_tts_test_release()
-        for _ in 0..<100 where liveAsyncEvents() != before {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        _ = try await noAsyncEventIsLeft()
         let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice.displayName, cancel: nil) }
         #expect(await next.value == VERSAILLES_WIN_TTS_OK)
 
-        for _ in 0..<100 where liveAsyncEvents() != before {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(liveAsyncEvents() == before, "cancellation leaked a completion event")
+        #expect(try await noAsyncEventIsLeft(), "cancellation leaked a completion event")
     }
 }
 #endif
