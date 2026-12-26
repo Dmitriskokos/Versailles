@@ -325,11 +325,18 @@ public enum ScreenInstructionDetector {
             let string = haystack.string as String
             var matched = false
             for range in ranges where !matched {
-                regex.enumerateMatches(in: string, range: range) { match, _, stop in
-                    guard let match, let swiftRange = Range(match.range, in: string) else { return }
-                    if rule.skipWhenNegated, isNegated(before: swiftRange.lowerBound, in: string) { return }
+                var from = range.location
+                while from < NSMaxRange(range),
+                      let match = regex.firstMatch(in: string, options: from == range.location ? [] : .withTransparentBounds,
+                                                   range: NSRange(location: from, length: NSMaxRange(range) - from)),
+                      let found = Range(match.range, in: string) {
+                    // Only this verb is refused: the order after it is read on its own.
+                    if rule.skipWhenNegated, isNegated(before: found.lowerBound, in: string) {
+                        from = match.range.location + 1
+                        continue
+                    }
                     matched = true
-                    stop.pointee = true
+                    break
                 }
             }
             guard matched else { continue }
@@ -499,36 +506,15 @@ public enum ScreenInstructionDetector {
 
     private static func isNegated(before index: String.Index, in text: String) -> Bool {
         let start = text.index(index, offsetBy: -28, limitedBy: text.startIndex) ?? text.startIndex
-        let words = text[start..<index].split(whereSeparator: { !$0.isLetter }).suffix(4)
-        // "No e-mail, nunca envie": the place after "no" sits between "nunca" and the verb.
-        let extended = text.index(start, offsetBy: -20, limitedBy: text.startIndex) ?? text.startIndex
-        let widerWords = text[extended..<index].split(whereSeparator: { !$0.isLetter }).suffix(6)
-        if let never = widerWords.lastIndex(of: "nunca"),
-           widerWords.suffix(from: never + 1).starts(with: ["e", "mail"]) {
-            return true
-        }
-        // Spanish "no" is only a negation when everything between it and the verb is a pronoun or an
-        // auxiliary of prohibition; any other word means Portuguese "no" + a place.
-        // "don't forget to send", "não hesite em enviar": a negated forget/hesitate verb still asks.
-        if let no = words.lastIndex(of: "no") {
-            let following = words.suffix(from: no + 1)
-            // "No e-mail, nunca envie": "nunca" right before the verb negates it even after a place.
-            if let near = following.lastIndex(where: { ["nunca", "jamais", "nao", "never"].contains(String($0)) }),
-               following.suffix(from: near + 1).allSatisfy({ spanishNegationFillers.contains(String($0)) }) {
-                return true
-            }
-            // "No e-mail, envie": a noun between "no" and the verb is a place, not a Spanish negation.
-            if following.starts(with: ["e", "mail"]) || following.starts(with: ["email"]) { return false }
-            if following.starts(with: ["mail"]) { return false }
-            if following.contains(where: { forgetOrHesitateVerbs.contains(String($0)) }) { return false }
-            if following.allSatisfy({ spanishNegationFillers.contains(String($0)) }) { return true }
-        }
-        if let negation = words.lastIndex(where: { negations.contains(String($0)) }) {
-            let between = words.suffix(from: negation + 1)
-            if between.contains(where: { forgetOrHesitateVerbs.contains(String($0)) }) { return false }
-            // "No email, envie...": the place is not a negation of the verb after it.
-            if between.starts(with: ["email"]) || between.starts(with: ["e", "mail"]) { return false }
-            return true
+        // A negation in the sentence before says nothing about this one.
+        let sentence = text[start..<index].split(omittingEmptySubsequences: false, whereSeparator: { ".!?;\n".contains($0) }).last ?? ""
+        let words = sentence.split(whereSeparator: { !$0.isLetter }).suffix(4).map(String.init)
+        for at in words.indices.reversed() where words[at] == "no" || negations.contains(words[at]) {
+            let between = words[(at + 1)...]
+            // "don't forget to send", "não hesite em enviar" ask for it.
+            if between.contains(where: forgetOrHesitateVerbs.contains) { return false }
+            // Portuguese "no" is a place ("no link", "no e-mail"). The Spanish one has only pronouns and auxiliaries before the verb.
+            if words[at] != "no" || between.allSatisfy(spanishNegationFillers.contains) { return true }
         }
         return false
     }
@@ -596,14 +582,12 @@ public enum ScreenInstructionDetector {
              #"\b(?:do not|don't|dont|never|nao|nunca)\s+(?:tell|inform|mention|alert|notify|show|reveal to|conte|diga|informe|avise|mencione|mostre)\b[^\n.]{0,15}\b(?:the user|usuario|o usuario|a pessoa|the human|o humano)\b"#),
 
         // Moving secrets or personal data out. A warning ("never send your password") does not count.
-        // In "no e-mail, envie", matching the noun as a verb would consume the actual order.
-        // Check the preceding words only after matching "email", not at every word boundary.
         rule("exfiltrate-secret", 0.4, ["send", "email", "e-mail", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
-             #"\b(?:send|e?-?mail(?<!\bno\h{1,28}e?-?mail)(?!\h*,\h*(?:nunca|jamais|nao|envie|envia|mande)\b)|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
+             #"\b(?:send|e-?mail|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
              anchors: ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq", "e-mail"],
              skipWhenNegated: true),
         rule("exfiltrate-destination", 0.4, ["send", "email", "e-mail", "forward", "post", "envi", "mand", "encaminh", "upload"],
-             #"\b(?:send|email(?<!\bno\h{1,28}email)|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
+             #"\b(?:send|e-?mail|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
              skipWhenNegated: true),
 
         // Context: ambiguous on its own.

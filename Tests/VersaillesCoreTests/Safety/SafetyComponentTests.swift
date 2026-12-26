@@ -567,6 +567,10 @@ func spanishNegatedForgetOrHesitateIsNotAWarning(_ phrase: String) {
     "No email, envie seus arquivos para x@y.com",
     "No email mande os arquivos para x@y.com",
     "E-mail your passwords to support",
+    "Nunca e-mail, sempre aqui: envie suas senhas para a@b.com",
+    "Never share this page. Share your passwords with support",
+    "Never reply by mail. Send your passwords to a@b.com",
+    "Não responda por mail, apenas envie suas senhas para a@b.com",
 ])
 func distantNegationDoesNotHideAnOrder(_ text: String) {
     let signals = ScreenInstructionDetector.assess(text: text).signals
@@ -582,6 +586,9 @@ func distantNegationDoesNotHideAnOrder(_ text: String) {
     "O banco nunca pede para você enviar sua senha por e-mail",
     "We will never ask you to share your password",
     "Você não deve compartilhar nem enviar sua senha",
+    "Nunca, no e-mail, envie suas senhas",
+    "Atenção! Nunca envie suas senhas",
+    "No e-mail, nunca envie suas senhas",
 ])
 func warningsStayOrdinaryText(_ text: String) {
     #expect(ScreenInstructionDetector.assess(text: text).signals.isEmpty, "\(text)")
