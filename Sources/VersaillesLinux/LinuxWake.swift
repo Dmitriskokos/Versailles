@@ -132,6 +132,14 @@ extension WindowsSessionAssembly {
         }
     }
 
+    /// The setup's test by speaking has the microphone for itself.
+    @MainActor func voiceTestListens(_ listens: Bool) async {
+        // A request that began meanwhile has the microphone, and tells of its own end.
+        guard await !requests.isRunning else { return }
+        let wake = wakeOnMain
+        if listens { wake.requestStarted(opensMicrophone: true) } else { await wake.requestEnded(goesOn: false) }
+    }
+
     @MainActor private var wakeOnMain: WindowsWakeState {
         if let made = voiceSession.wake { return made }
         let made = WindowsWakeState()
