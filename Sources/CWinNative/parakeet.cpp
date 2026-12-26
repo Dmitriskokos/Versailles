@@ -293,10 +293,10 @@ bool find(HMODULE library, const char* name, F& function) {
 
 } // namespace
 
-void* versailles_win_parakeet_load(const char* folder_utf8, int threads) {
+void* versailles_win_parakeet_load(const char* folder_utf8, int threads, const char* encoder) {
     gLastFault.store(0, std::memory_order_relaxed);
     try {
-        if (!folder_utf8 || folder_utf8[0] == '\0') return nullptr;
+        if (!folder_utf8 || folder_utf8[0] == '\0' || !encoder) return nullptr;
         const std::string folder(folder_utf8);
         DWORD previousErrorMode = 0;
         const BOOL changedErrorMode = SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &previousErrorMode);
@@ -326,7 +326,7 @@ void* versailles_win_parakeet_load(const char* folder_utf8, int threads) {
             RecognizerConfig config{};
             config.sampleRate = 16000;
             config.featureSize = 80;
-            config.encoder = "encoder.int8.onnx";
+            config.encoder = encoder;
             config.decoder = "decoder.int8.onnx";
             config.joiner = "joiner.int8.onnx";
             config.tokens = "tokens.txt";

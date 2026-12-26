@@ -23,7 +23,7 @@ final class WindowsParakeet: @unchecked Sendable {
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
         static let live = Hooks(
-            load: { versailles_win_parakeet_load($0, $1) },
+            load: { folder, threads in VoiceModelIndex.open(folder) { versailles_win_parakeet_load(folder, threads, $0) } },
             lastFault: { versailles_win_parakeet_last_fault() },
             unload: { versailles_win_parakeet_unload($0) },
             read: { current, samples, sampleRate in
@@ -86,6 +86,17 @@ final class WindowsParakeet: @unchecked Sendable {
         private var activeLoads: [String: Int] = [:]
         private var removalBlocks: [String: Int] = [:]
         private var removalWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+        private var engines: [Weak] = []
+
+        private struct Weak { weak var engine: WindowsParakeet? }
+
+        func add(_ engine: WindowsParakeet) {
+            lock.withLock { engines = engines.filter { $0.engine != nil } + [Weak(engine: engine)] }
+        }
+
+        func engines(key: String) -> [WindowsParakeet] {
+            lock.withLock { engines.compactMap(\.engine) }.filter { folderKey($0.folder) == key }
+        }
 
         func enterLoad(key: String) -> Bool {
             lock.withLock {
@@ -144,9 +155,12 @@ final class WindowsParakeet: @unchecked Sendable {
 
     static func leaveLoad(key: String) { loadGate.leaveLoad(key: key) }
 
-    /// Blocks new loads of `folder` and waits for any load already running to finish, so removal never races it.
+    /// Blocks new loads of `folder` and waits for any load already running to finish, so removal never races it. Then closes
+    /// the engines still open: one kept for a model out of use has its files mapped, and Windows does not delete those.
     static func beginRemoval(of folder: URL) async {
-        await loadGate.beginRemoval(key: folderKey(folder))
+        let key = folderKey(folder)
+        await loadGate.beginRemoval(key: key)
+        for engine in loadGate.engines(key: key) { await engine.close() }
     }
 
     /// Allows future loads of `folder` again after removal or replacement finishes.
@@ -188,6 +202,7 @@ final class WindowsParakeet: @unchecked Sendable {
         self.verify = verify
         self.onLoadFailed = onLoadFailed
         self.hooks = hooks
+        Self.loadGate.add(self)
         queue.async { [weak self] in
             guard let self else { return }
             if self.loadIfNeededOnQueue() != nil {
@@ -225,6 +240,20 @@ final class WindowsParakeet: @unchecked Sendable {
             idleTask = Task { [weak self, sleep = hooks.sleep] in
                 do { try await sleep(timeout) } catch { return }
                 self?.unloadIfIdle()
+            }
+        }
+    }
+
+    /// After the reading under way.
+    private func close() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let released = lock.withLock { () -> UnsafeMutableRawPointer? in
+                    defer { handle = nil }
+                    return handle
+                }
+                hooks.unload(released)
+                continuation.resume()
             }
         }
     }
