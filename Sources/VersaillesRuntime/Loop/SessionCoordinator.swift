@@ -2273,9 +2273,10 @@ public actor SessionCoordinator {
         }
         var screen: ObservationUpdate?
         // Typing and opening an address are judged on the screen as it is (page instructions, payment fields): it is
-        // read, without the wait. A shortcut is judged on the application, window and focus alone.
+        // read, without the wait. A shortcut is judged on the application, window and focus alone, and so is one that
+        // only moves the window.
         var shortCheck = false
-        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) {
+        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) || Self.onlyMovesTheWindow(next) {
             screen = update
             shortCheck = true
         } else {
@@ -2289,6 +2290,10 @@ public actor SessionCoordinator {
         diagnose("ready next=\(LoopDiagnostics.verb(of: next)) ready=yes read=\(shortCheck ? "no" : "yes") ms=\(milliseconds)")
         await emitTiming(stage: .snapshotUpdated, detail: "ready")
         return screen == nil ? nil : .continueTurn
+    }
+
+    private static func onlyMovesTheWindow(_ action: Action) -> Bool {
+        if case let .press(combo) = action { CommonCommand.onlyMovesTheWindow(combo, on: .current) } else { false }
     }
 
     /// The last step of a local plan went out: the request ends now, and the screen is read behind it. Only a failure
@@ -7079,7 +7084,9 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                 currentObservation = whole
             }
-            if !observationIsGlance { await readWholePageIfNeeded() }
+            // Nor is the whole page read for a window that moves right after its application opens: the next step that acts
+            // on the page has it read then, as it is by that time.
+            if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) { await readWholePageIfNeeded() }
             if stepActsOnSuspiciousPage(step) {
                 return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
             }
