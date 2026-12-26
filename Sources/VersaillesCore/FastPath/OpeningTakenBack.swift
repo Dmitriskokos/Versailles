@@ -56,7 +56,8 @@ public enum OpeningTakenBack: Hashable, Sendable {
         // "Não, pera, o Safari", and "ou melhor, o Safari" written as "ou melhor ou Safari".
         while next < words.count, RequestRefusal.waiting.contains(words[next]) || ["ou", "or"].contains(words[next]) {
             // "Não, para a música" is no app called Música.
-            if StopPhrases.stopVerbs.contains(words[next]), !said.tokens[next].punctuationAfter { return nil }
+            if StopPhrases.stopVerbs.contains(words[next]),
+               !said.tokens[next].punctuationAfter || LiveSpeechSegmenter.startsStopClause(words, at: next) && words[next] == "para" { return nil }
             next += 1
         }
         guard next < words.count else { return nil }
