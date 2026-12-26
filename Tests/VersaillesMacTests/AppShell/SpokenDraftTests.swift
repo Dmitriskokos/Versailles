@@ -12,9 +12,10 @@ import VersaillesTestSupport
 /// a text model that takes 0.9 s to answer.
 ///
 /// The panel clock follows the samples. What a scenario needs to have happened before the
-/// person goes on, or lets go (a draft asked for, a step run), is waited for with silence going in: a loaded machine
-/// makes the wait longer, never the outcome different. The checks are about what ran and in what order, never about how
-/// long it took; `VERSAILLES_TIMINGS=1` prints that.
+/// person goes on, or lets go (a draft asked for, a step run, a pause the app took note of), is waited for with silence
+/// going in: a loaded machine makes the wait longer, never the outcome different. Silence alone proves nothing here: a
+/// second of it goes by at once, before the app could have done anything wrong in it. The checks are about what ran and
+/// in what order, never about how long it took; `VERSAILLES_TIMINGS=1` prints that.
 @Suite("Draft at the pause, from the sound to the action", .serialized, .timeLimit(.minutes(3)))
 @MainActor
 struct SpokenDraftTests {
@@ -58,7 +59,7 @@ struct SpokenDraftTests {
     @Test(arguments: ["não, espera", "deixa pra lá"])
     func takingItBackAfterThePauseActsOnNothing(words: String) async throws {
         let run = try await say(
-            [.init(Self.request), .init(words, after: 1.3, once: .asked(1))], release: 0.5, once: .asked(2)
+            [.init(Self.request), .init(words, after: 1.3, once: .answered(1), .pauseOver)], release: 0.5, once: .asked(2)
         ) {
             $0.contains(words) ? "done\n" : "click @organizar\ndone\n"
         }
@@ -71,7 +72,7 @@ struct SpokenDraftTests {
     /// turn while the stop said right after it waits for its own pause.
     @Test func cancellingAfterThePauseActsOnNothing() async throws {
         let run = try await say(
-            [.init(Self.request + ","), .init("cancela", after: 1.3, once: .asked(1))], release: 1.6,
+            [.init(Self.request + ","), .init("cancela", after: 1.3, once: .asked(1), .pauseOver)], release: 1.6,
             once: .stopHeard
         ) { _ in "click @organizar\ndone\n" }
         #expect(run.executed.isEmpty, "\(run.log)")
@@ -91,9 +92,11 @@ struct SpokenDraftTests {
 
     /// Cmd+W is a local step: at the pause it would be gone before "não" is said.
     @Test func closingWaitsForTheReleaseAndIsTakenBack() async throws {
-        let run = try await say([.init("fecha a aba,"), .init("não, cancela", after: 1.4)], release: 0.5) { _ in "done\n" }
+        let run = try await say(
+            [.init("fecha a aba,"), .init("não, cancela", after: 1.4, once: .pauseOver)], release: 0.5
+        ) { _ in "done\n" }
         #expect(run.executed.isEmpty, "\(run.executed)")
-        let kept = try await say([.init("fecha a aba")], release: 1.5) { _ in "done\n" }
+        let kept = try await say([.init("fecha a aba")], release: 1.5, once: .pauseOver) { _ in "done\n" }
         #expect(kept.executed == ["press cmd+w"])
         #expect(!kept.actedBeforeRelease)
         #expect(kept.asked.isEmpty, "still without a model")
@@ -129,12 +132,12 @@ struct SpokenDraftTests {
         /// Peak of the sound: 4600 is a normal voice, 30 the room.
         var level: Double
         /// What has happened by the time they are said.
-        var cue: Cue?
-        init(_ text: String, after: Double = 0.3, level: Double = 4_600, once cue: Cue? = nil) {
+        var cues: [Cue]
+        init(_ text: String, after: Double = 0.3, level: Double = 4_600, once cues: Cue...) {
             self.text = text
             self.after = after
             self.level = level
-            self.cue = cue
+            self.cues = cues
         }
     }
 
@@ -142,10 +145,14 @@ struct SpokenDraftTests {
     private enum Cue {
         /// The text model was asked this many times.
         case asked(Int)
+        /// It answered this many times.
+        case answered(Int)
         /// This many steps ran.
         case steps(Int)
         /// The pill heard the stop.
         case stopHeard
+        /// The app read everything said so far, saw the person's pause to its end, and finished what it began there.
+        case pauseOver
     }
 
     private struct Run {
@@ -158,10 +165,10 @@ struct SpokenDraftTests {
         var actedBeforeRelease: Bool
     }
 
-    /// Holds the shortcut, says `words`, keeps it down `release` seconds after the last one (and until `releaseCue`), lets
+    /// Holds the shortcut, says `words`, keeps it down `release` seconds after the last one (and until `releaseCues`), lets
     /// go, and waits for the panel to close.
     private func say(
-        _ words: [Words], release: Double, once releaseCue: Cue? = nil, answer: @escaping @Sendable (String) -> String
+        _ words: [Words], release: Double, once releaseCues: Cue..., answer: @escaping @Sendable (String) -> String
     ) async throws -> Run {
         let script = Script()
         let microphone = SpokenMicrophone()
@@ -169,13 +176,13 @@ struct SpokenDraftTests {
         let executor = RecordingExecutor(), log = Lines()
         let overlay = FakeOverlay(defaultConfirmationResponse: false)
         let gate = RecordingGate()
-        let speechClock = InvocationLiveSpeechTests.Clock()
+        let speechClock = InvocationLiveSpeechTests.Clock(), pause = Pause()
         let notes = InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app")
         let fastPath = RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [notes])).fastPath
         var engine = TurnRouterEngine(fastPath: fastPath, generator: model, plannerSpeculationEnabled: true)
         engine.onSpeculation = { log.append($0.logLine) }
         let pipeline = VoicePipeline(dependencies: .init(
-            audioInput: microphone, speechToText: SpokenRecognizer(script: script),
+            audioInput: microphone, speechToText: SpokenRecognizer(script: script, pause: pause),
             hostTime: { microphone.lastMoment }))
         let session = SessionCoordinator(dependencies: .init(
             router: InvokedRouter(engine: engine), gate: gate, executor: executor, observer: StillScreen(),
@@ -186,7 +193,7 @@ struct SpokenDraftTests {
             voice: CalledVoice(await InvocationVoiceAdapter(pipeline: pipeline), origin: .shortcut),
             coordinator: InvocationCoordinatorAdapter(session: session),
             idleTimeout: UnexercisedClocks.idleTimeout, watchdogSleep: UnexercisedClocks.watchdogSleep,
-            speechTime: speechClock.time,
+            speechTime: pause.watching(speechClock.time),
             present: {}, dismiss: { panel.isClosed = true }, announce: { _ in }, releaseFocus: {},
             frontmostApplication: { "com.apple.Notes" }, frontmostLimit: UnexercisedClocks.frontmostLimit)
         controller.configureLiveSpeech(fastPath: fastPath, applicationNames: { ["Notas"] })
@@ -203,28 +210,33 @@ struct SpokenDraftTests {
             at += 1_600
             await Task.yield()
         }
-        func silence(_ seconds: Double, until cue: Cue?) async throws {
+        func silence(_ seconds: Double, until cues: [Cue]) async throws {
             for _ in 0..<Int((seconds * 10).rounded()) { try await push(30) }
-            guard let cue else { return }
-            try await waitWhile {
-                let happened = switch cue {
-                case let .asked(times): model.calls.count >= times
-                case let .steps(count): await executor.steps.count >= count
-                case .stopHeard: pill.announcement == appText("Parei", "Stopped")
+            for cue in cues {
+                try await waitWhile {
+                    let happened = switch cue {
+                    case let .asked(times): model.calls.count >= times
+                    case let .answered(times): model.answers >= times
+                    case let .steps(count): await executor.steps.count >= count
+                    case .stopHeard: pill.announcement == appText("Parei", "Stopped")
+                    case .pauseOver: pause.isOver && !controller.hasRequestRunningForTesting
+                    }
+                    // No time goes by while a request runs: in a real pause it would be over long before the pause is.
+                    if !happened, !controller.hasRequestRunningForTesting { try await push(30) }
+                    return !happened
                 }
-                if !happened { try await push(30) }
-                return !happened
             }
         }
         for part in words {
-            try await silence(part.after, until: part.cue)
+            try await silence(part.after, until: part.cues)
             for word in part.text.split(separator: " ") {
                 script.add(.init(text: String(word), end: at + 4_800))
+                pause.startOver(after: at + 4_800)
                 for _ in 0..<3 { try await push(part.level) }
             }
             lastWord = clock.now
         }
-        try await silence(release, until: releaseCue)
+        try await silence(release, until: releaseCues)
         let released = clock.now
         controller.endHold(.talk)
         await waitWhile { !panel.isClosed }
@@ -255,6 +267,33 @@ private final class Script: @unchecked Sendable {
     private var stored: [SpokenRecognizer.Word] = []
     var words: [SpokenRecognizer.Word] { lock.withLock { stored } }
     func add(_ word: SpokenRecognizer.Word) { lock.withLock { stored.append(word) } }
+}
+
+/// Whether the app looked at the clock with the pause after the last word at its end: that is when it would act on it. It
+/// looks and queues what it decided in one go on the main actor, so a test there sees both or neither.
+private final class Pause: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastWord = 0, wasRead = false, over = false
+    private var began: ContinuousClock.Instant?
+
+    var isOver: Bool { lock.withLock { over } }
+
+    /// Another word is said, up to `end`.
+    func startOver(after end: Int) { lock.withLock { (lastWord, wasRead, over, began) = (end, false, false, nil) } }
+
+    /// The recognizer read this much sound: every word, when it goes past the last one by the silence that is a pause.
+    func read(_ samples: Int) { lock.withLock { if samples >= lastWord + 3_200 { wasRead = true } } }
+
+    func watching(_ time: SpeechTime) -> SpeechTime {
+        SpeechTime(now: { [self] in
+            let now = time.now()
+            lock.withLock {
+                guard wasRead else { return }
+                if let began { over = over || began.duration(to: now) >= LiveSpeechSegmenter.pauseDelay } else { began = now }
+            }
+            return now
+        }, sleep: time.sleep)
+    }
 }
 
 /// A tone while a word is said, near silence otherwise.
@@ -301,6 +340,7 @@ private struct SpokenRecognizer: SpeechToTextProvider, ParakeetTranscribing {
     let displayName = "Spoken"
     let capabilities: Set<Capability> = []
     let script: Script
+    let pause: Pause
 
     func supportedLocales() async -> [String] { ["pt-BR"] }
 
@@ -313,6 +353,7 @@ private struct SpokenRecognizer: SpeechToTextProvider, ParakeetTranscribing {
 
     func transcribe(_ samples: [Float]) async throws -> (text: String, confidence: Double?) {
         try await Task.sleep(for: .milliseconds(60))
+        pause.read(samples.count)
         let text = script.words.filter { $0.end <= samples.count }.map(\.text).joined(separator: " ")
         guard !text.isEmpty else { return ("", nil) }
         let bare = text.hasSuffix(",") ? String(text.dropLast()) : text
@@ -329,10 +370,12 @@ private final class SlowModel: GeneratorProvider, @unchecked Sendable {
     private let answer: @Sendable (String) -> String
     private let lock = NSLock()
     private var stored: [(prompt: String, at: ContinuousClock.Instant)] = []
+    private var answered = 0
 
     init(answer: @escaping @Sendable (String) -> String) { self.answer = answer }
 
     var calls: [(prompt: String, at: ContinuousClock.Instant)] { lock.withLock { stored } }
+    var answers: Int { lock.withLock { answered } }
 
     func generate(_ request: GenerationRequest) -> AsyncThrowingStream<GenerationEvent, Error> {
         let prompt = request.messages.flatMap(\.content)
@@ -340,11 +383,12 @@ private final class SlowModel: GeneratorProvider, @unchecked Sendable {
         lock.withLock { stored.append((prompt, .now)) }
         let text = answer(prompt)
         return AsyncThrowingStream { continuation in
-            let task = Task {
+            let task = Task { [self] in
                 try await Task.sleep(for: .milliseconds(900))
                 continuation.yield(.textDelta(text))
                 continuation.yield(.finished(GenerationUsage(model: "slow", total: .zero)))
                 continuation.finish()
+                lock.withLock { answered += 1 }
             }
             continuation.onTermination = { _ in task.cancel() }
         }
