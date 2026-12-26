@@ -1771,7 +1771,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     }
 
     /// Whether what is in front now, and was when the frame arrived (`frameFront`, nil when it was just taken), is
-    /// still the application of the tree, with no secure field newly in focus.
+    /// still the application of the tree, with no secure field in focus.
     ///
     /// Versailles in front changes nothing: its windows are left out of the capture. Not knowing what is in front
     /// counts as a change; a focus that cannot be read does not, the application was recognised.
