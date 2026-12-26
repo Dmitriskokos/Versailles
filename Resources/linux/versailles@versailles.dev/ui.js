@@ -148,6 +148,7 @@ export class Interface {
         this.closeBar();
         if (this._question) this._leave(this._pill);
         this._endQuestion();
+        this._closeAnswer();
         this._clearMarks();
         this._tell('stop');
     }
@@ -258,7 +259,10 @@ export class Interface {
             const kind = event.type();
             if (kind === KEY_PRESS || kind === KEY_RELEASE) {
                 if (!PRESSES.includes(event.get_key_symbol())) return Clutter.EVENT_PROPAGATE;
-                if (kind === KEY_PRESS) this.setHint(this._say('Para confirmar, clique, toque ou responda “sim” na barra.', 'To confirm, click, touch, or answer “yes” in the bar.'));
+                if (kind === KEY_PRESS) {
+                    this.setHint(this._say('Para confirmar, clique, toque ou responda “sim” na barra.', 'To confirm, click, touch, or answer “yes” in the bar.'));
+                    this.say('pill', this._hint);
+                }
                 return Clutter.EVENT_STOP;
             }
             if (kind === TOUCH_CANCEL) this._hand = null;
@@ -330,7 +334,9 @@ export class Interface {
         if (this._state === FAILED && detail) [title, detail] = [detail, ''];
         this._title.text = title;
         this._detail.text = detail ?? '';
-        this._detail.visible = !!detail;
+        // Under a question the line has its place kept, for what is said there later: the buttons do not move while they are being clicked.
+        this._detail.visible = !!detail || asking;
+        this._detail.clutter_text.set({line_wrap: !asking, ellipsize: asking ? Pango.EllipsizeMode.END : Pango.EllipsizeMode.NONE});
         // Its own mark while all goes well.
         if (this._state === IDLE || this._state === ACTING) this._mark.gicon = Gio.icon_new_for_string(`${this._folder}/versailles.svg`);
         else this._mark.icon_name = STATES[this._state][2];
@@ -343,6 +349,8 @@ export class Interface {
             this._pill[on ? 'add_style_class_name' : 'remove_style_class_name'](name);
         this._pill.accessible_role = asking ? Atk.Role.ALERT : Atk.Role.NOTIFICATION;
         this._pill.accessible_role = asking ? Atk.Role.ALERT : Atk.Role.NOTIFICATION;
+        this._pill.width = -1;
+        if (asking) this._pill.width = this._pill.get_preferred_width(-1)[1];
         this._appear(this._pill);
     }
 
@@ -362,6 +370,7 @@ export class Interface {
         this._leave(this._answer);
         this._answerComplete = false;
         this._question = id;
+        this._voice.visible = false;
         this._hint = this._invitation = '';
         this._deadline = GLib.get_monotonic_time() / 1e6 + seconds;
         this._state = ASKING;
@@ -395,19 +404,21 @@ export class Interface {
     _drawHint() {
         if (this._state !== ASKING || !this._pill.visible) return;
         this._detail.text = this._hint || this._invitation;
-        this._detail.visible = !!this._detail.text;
-        this._place();
     }
 
     _answerQuestion(answer) {
         const id = this._question, left = this._deadline * 1000 - GLib.get_monotonic_time() / 1000;
         this._endQuestion();
+        // What was approved acts on the person's program, which needs the keyboard back. What was being written stays after a no.
+        if (answer === 'approved' || !this._entry.text) this.closeBar();
         // A yes is worth nothing after the time the question gave for it. A no always is.
         if (id) this._tell(answer, {id}, answer === 'approved' ? {lasts: left} : {});
     }
 
     _endQuestion() {
         this._question = this._hand = null;
+        // Over a question, speaking would be another request in its place.
+        this._voice.visible = true;
         this._deny.reactive = this._approve.reactive = false;
         this._cancel('question');
         this._cancel('answers');
@@ -498,14 +509,16 @@ export class Interface {
         const top = new St.BoxLayout({style_class: 'versailles-row'});
         this._barMeter = this._newMeter();
         this._status = new St.Label({style_class: 'versailles-status', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-        const voice = this._button('versailles-plain', this._say('Falar', 'Speak'), null, null, () => this._tell('voice'));
+        this._voice = this._button('versailles-plain', this._say('Falar', 'Speak'), null, null, () => this._tell('voice'));
         const close = this._button('versailles-round', null, 'window-close-symbolic', this._say('Fechar', 'Close'), () => this._cancelBar());
-        for (const actor of [this._barMeter, this._status, voice, close]) top.add_child(actor);
+        for (const actor of [this._barMeter, this._status, this._voice, close]) top.add_child(actor);
         this._entry = new St.Entry({style_class: 'versailles-entry', hint_text: this._say('Digite aqui…', 'Type here…'), can_focus: true, x_expand: true,
             accessible_name: this._say('Pedido', 'Request')});
         this._entry.clutter_text.connect('activate', () => {
             // Enter is a key: another program may run this without one.
             if (Clutter.get_current_event()?.type() !== KEY_PRESS) return;
+            // Nor is a question answered before there was time to read it: the words wait for another Enter.
+            if (this._question && !this._deny.reactive) return;
             const text = this._entry.text.trim();
             this._stopListening();
             // First, so that the request finds the person's program in front.
@@ -537,6 +550,8 @@ export class Interface {
         // What is being asked stays in sight, and its buttons too.
         if (!this._question) this._leave(this._pill);
         this._appear(this._bar);
+        // Or nothing of what is pressed is seen here before it gets where it goes.
+        this._layer.reactive = true;
         this._grab = Main.pushModal(this._layer, {actionMode: Shell.ActionMode.POPUP});
         this._entry.grab_key_focus();
         this._layer.connectObject('captured-event', (_l, event) => {
@@ -565,6 +580,7 @@ export class Interface {
     closeBar() {
         if (!this._bar.visible) return;
         this._layer.disconnectObject(this);
+        this._layer.reactive = false;
         if (this._grab) Main.popModal(this._grab);
         this._grab = null;
         // At once: a bar on its way out would still be there for the program's first look at the screen.

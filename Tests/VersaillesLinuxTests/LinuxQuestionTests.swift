@@ -110,6 +110,43 @@ struct LinuxQuestionTests {
         host.stop()
     }
 
+    @Test("The question is said once, when it is drawn and with the words drawn, and what follows an end is said again")
+    func saidWithTheQuestion() async {
+        await overlay.show(state: .thinking, detail: nil)
+        await overlay.show(state: .awaitingConfirmation, detail: "Clicar em “Enviar” do Correio")
+        let approved = Task { await overlay.requestConfirmation(question("Clicar em “Enviar” do Correio", shown: "Enviar para Ana?")) }
+        await gnome.wasAsked("Ask")
+        gnome.tell("stop")
+        _ = await approved.value
+        await gnome.wasAsked("Hide")
+        await overlay.show(state: .thinking, detail: nil)
+        await overlay.show(state: .idle, detail: nil)
+        await overlay.show(state: .thinking, detail: nil)
+        await overlay.hide()
+        await gnome.wasAsked("Hide")
+        let states = said.filter { $0.contains(AgentState.thinking.dobraTitle) }.count
+        #expect(states == 3 && said.filter { $0.contains("Enviar para Ana?") }.count == 1 && !said.contains { $0.contains("Correio") })
+        let asked = gnome.everythingAsked.map(\.method)
+        #expect(asked.firstIndex(of: "Ask")! < asked.lastIndex(of: "Say")!)
+        host.stop()
+    }
+
+    @Test("What was drawn in the place of a question stays when the question ends, and a word typed too soon answers nothing")
+    func covered() async throws {
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        await gnome.wasAsked("Ask")
+        let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
+        host.onAction = { [overlay] in overlay.handleAction($0); heard.yield($0) }
+        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60))
+        await overlay.show(state: .acting, detail: "Enviando")
+        answer("denied", to: question)
+        #expect(await !approved.value)
+        var next = actions.makeAsyncIterator()
+        #expect(await next.next() == .confirmationResolved(requestID: question.id.uuidString, approved: false))
+        #expect(!gnome.everythingAsked.contains { $0.method == "Hide" })
+        host.stop()
+    }
+
     @Test("The screen reader is told of the question, the state and the whole answer, once each, and never of an answer half written")
     func told() async {
         await overlay.show(state: .thinking, detail: nil)

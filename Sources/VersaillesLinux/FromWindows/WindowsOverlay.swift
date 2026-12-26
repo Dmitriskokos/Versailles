@@ -59,6 +59,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     private var presentedQuestion: Foundation.UUID?
     /// Which showing of that question is on the screen.
     private var presentedToken: Foundation.UUID?
+    /// Nothing else was drawn in its place since.
+    private var isQuestionDrawn = false
     private var invitation: (question: Foundation.UUID, text: String)?
     private var currentHint: String?
     /// What the held shortcut hears, in the place of the hint.
@@ -73,6 +75,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     // MARK: - Overlay protocol
 
     public func show(state: AgentState, detail: String?) async {
+        if state != .awaitingConfirmation { lock.withLock { isQuestionDrawn = false } }
         host?.overlayShow(stateCode: Self.stateCode(for: state), detail: detail.map { Self.drawn(Self.asCalledHere($0)) })
     }
 
@@ -113,7 +116,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
             guard let presentation, presentedToken == presentation else { return false }
             (presentedQuestion, presentedToken, invitation) = (nil, nil, nil)
             (currentHint, answerWords) = (nil, nil)
-            return true
+            return isQuestionDrawn
         }
         if wasOnScreen { host?.overlayHide() }
         return approved
@@ -121,7 +124,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
 
     private func present(_ request: ConfirmationRequest, _ token: Foundation.UUID) {
         let invited = lock.withLock { () -> String? in
-            (presentedQuestion, presentedToken) = (request.id, token)
+            (presentedQuestion, presentedToken, isQuestionDrawn) = (request.id, token, true)
             (currentHint, answerWords) = (nil, nil)
             return invitation?.question == request.id ? invitation?.text : nil
         }

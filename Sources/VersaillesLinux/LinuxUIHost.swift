@@ -98,9 +98,9 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     private func answer(_ message: ShellMessage) {
         switch message.event {
-        // Written before the question was there to be read, it is no answer to it.
-        case .action(.invocationTextSubmitted) where message.at < lock.withLock({ asked }): break
-        case .action(.confirmationResolved(_, approved: true)) where message.at < lock.withLock({ asked }) + Self.toBeRead: break
+        // Neither a word nor a click answers a question before there was time to read it.
+        case .action(.invocationTextSubmitted) where message.at < readable,
+             .action(.confirmationResolved(_, approved: true)) where message.at < readable: break
         case let .action(action): act(action)
         case let .gesture(gesture):
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
@@ -113,6 +113,9 @@ public final class LinuxUIHost: @unchecked Sendable {
         case .window, .focus, .input, .takenBack: break
         }
     }
+
+    /// From when the question on the pill can be answered. Long gone when there is none.
+    private var readable: UInt64 { lock.withLock { asked } + Self.toBeRead }
 
     private func act(_ action: WindowsUIAction) { onAction?(action) }
 
@@ -132,6 +135,10 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     public func overlayShow(stateCode: Int, title: String? = nil, detail: String? = nil) {
         shell.send("Pill", Pill(state: stateCode, title: title, detail: detail))
+        // The question is said when it is drawn, with the words it is drawn with.
+        guard stateCode != 4 else { return }
+        // What comes after an end is said again, even when it is the same.
+        guard stateCode != 0 else { return narration.hide(.pill) }
         let name: String? = switch stateCode {
         case 1: AgentState.listening.dobraTitle
         case 2: AgentState.thinking.dobraTitle
@@ -176,6 +183,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     }
 
     public func overlayHide() {
+        lock.withLock { asked = 0 }
         shell.send("Hide")
         narration.hide(.pill)
     }

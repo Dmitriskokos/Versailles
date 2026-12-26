@@ -18,6 +18,8 @@ const INTERFACE = `<node><interface name="dev.versailles.Development"><method na
   <arg type="s" direction="out" name="places"/>
 </method></interface></node>`;
 const SIGTERM = 15;
+// What a scene may ask for: only what draws.
+const DRAWS = new Set(['Pill', 'Level', 'Ask', 'Hint', 'Invite', 'Answer', 'Hide', 'Highlight', 'Point', 'Bar', 'BarStatus', 'CloseBar', 'Theme']);
 
 const later = ms => new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
     done();
@@ -66,17 +68,19 @@ export class Development {
      */
     async DrawAsync([scene, wall, picture], invocation) {
         const extension = this._extension, nobody = {tell: () => 0};
-        const [, colour] = Cogl.Color.from_string(wall);
+        const [isColour, colour] = Cogl.Color.from_string(wall);
         const behind = new Clutter.Actor({background_color: colour, width: global.stage.width, height: global.stage.height});
         const hadWhoShows = extension._shower;
         try {
             if (hadWhoShows) throw new Error('Close the app first: it is showing its own');
+            if (!isColour || colour.alpha !== 255) throw new Error('The wall hides the desktop: it has to be one whole colour');
             extension.call(nobody, 'Attach', {portuguese: true, icon: false});
             const ui = extension._ui;
             Main.layoutManager.uiGroup.insert_child_below(behind, ui._layer);
             for (const step of JSON.parse(scene)) {
                 if (typeof step === 'number') await later(step);
-                else extension.call(nobody, ...step);
+                else if (DRAWS.has(step[0])) extension.call(nobody, ...step);
+                else throw new Error(`${step[0]} draws nothing`);
             }
             const places = Object.fromEntries(['pill', 'answer', 'bar', 'pointer', 'frame'].map(name => [name, ui[`_${name}`]]).filter(([, a]) => a.visible).map(([name, a]) => {
                 const [x, y] = a.get_transformed_position(), [width, height] = a.get_transformed_size();
@@ -91,7 +95,8 @@ export class Development {
         } catch (e) {
             invocation.return_dbus_error('dev.versailles.Development.Failed', `${e.message ?? e}`);
         } finally {
-            if (!hadWhoShows) extension._attach(null);
+            // An app that came meanwhile keeps what is its own.
+            if (extension._shower === nobody) extension._attach(null);
             behind.destroy();
         }
     }
