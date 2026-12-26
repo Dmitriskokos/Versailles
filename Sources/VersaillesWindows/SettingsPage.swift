@@ -15,7 +15,8 @@ enum SettingsLine: Equatable, Sendable {
     enum Look: String, Sendable { case plain, main, link }
     /// What is drawn on a button without words: a character of the icon font of Windows.
     enum Icon: String, Sendable { case up = "\u{E74A}", down = "\u{E74B}", edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}" }
-    enum Tone: String, Sendable { case plain, ok, bad }
+    /// `key`: the key is there, with the drawing of one.
+    enum Tone: String, Sendable { case plain, ok, bad, key }
     /// The bar with a theme, drawn beside its option.
     enum Sample: String, Sendable { case none = "", both, dark, light }
     /// Static illustration on a setup page (the last frame, as on the Mac with reduced motion).
@@ -30,7 +31,8 @@ enum SettingsLine: Equatable, Sendable {
     case page(SettingsSection, title: String, detail: String = "")
     case group(String)
     case row(String, String = "")
-    case toggle(String, Bool, enabled: Bool = true)
+    /// `word`: beside the switch, what it does when it is on. Its card is then marked as chosen.
+    case toggle(String, Bool, enabled: Bool = true, word: String = "")
     case option(String, value: String, on: Bool, title: String, detail: String, badge: String = "", sample: Sample = .none, word: String = "")
     case list(String, value: String, width: Int, [Choice])
     case text(String, value: String, width: Int, hint: String = "")
@@ -73,7 +75,7 @@ enum SettingsLine: Equatable, Sendable {
         case let .page(section, title, detail): [["page", section.rawValue, title, detail]]
         case let .group(title): [["group", title]]
         case let .row(title, detail): [["row", title, detail]]
-        case let .toggle(id, on, enabled): [["switch", id, on ? "1" : "0", enabled ? "" : "off"]]
+        case let .toggle(id, on, enabled, word): [["switch", id, on ? "1" : "0", enabled ? "" : "off", word]]
         case let .option(id, value, on, title, detail, badge, sample, word):
             [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word]]
         case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, $0.title] }
