@@ -575,6 +575,7 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `StepScene.targetFrame` (Core): onde estava o elemento do passo, para reconhecer o mesmo controle quando o nome dele muda com o estado (uma caixa marcada).
 - `SessionCoordinator.Dependencies.clipboardChanges` (Runtime): quantas vezes algo foi copiado, nunca o quê. Serve para saber se um `cmd+c` copiou mesmo. Sem ele, ninguém duvida da cópia.
 - `MenuCommandPressing.pressMenuItem(titledAnyOf:inSubmenuTitledAnyOf:in:timeout:)` (Runtime): o mesmo para um item de um submenu ("Mover e Redimensionar" → "Esquerda"). Quem não implementa responde `notPressed`.
+- `MenuCommandPressing.pressMenuItem` (Runtime) lança `ScreenOutOfReach`, sem apertar nada, quando a tela não está ao alcance; quem chama deixa a recusa subir. No Windows, `WindowsMenuCommand` confere logo antes de apertar o item. No Mac nada lança.
 - `ActionExecutor(menuCommand:)` (Runtime): põe a janela na metade da tela pelo item do menu Janela quando o passo é a tecla do macOS para isso (`WindowHalf`). Sem ele, a tecla é enviada.
 - `RoutingMetrics.pressedMenuItem` (Runtime): um item de menu já fez o pedido, ou o começo dele. Sem passos a dar, não há o que explicar.
 - `TextPlacement.atEnd` (Core): numa linha só dele, depois de tudo o que o campo tem, onde quer que esteja o cursor.

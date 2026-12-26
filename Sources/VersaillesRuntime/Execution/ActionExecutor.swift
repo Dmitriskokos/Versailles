@@ -1169,7 +1169,7 @@ public struct ActionExecutor: Sendable {
             try Task.checkCancellation()
             if let menuCommand, let half = WindowHalf(combo) {
                 await tracker.use(.accessibility)
-                guard await half.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(half) }
+                guard try await half.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(half) }
                 await tracker.markEffectApplied()
                 return
             }
@@ -1236,9 +1236,7 @@ public struct ActionExecutor: Sendable {
                 guard let menuCommand, let app = element.app ?? approvedApplication else {
                     throw VersaillesError.unsupported("There is no menu to press")
                 }
-                // A menu is pressed without a key or a click, and what it deletes may not come back.
-                if let reason = input.outOfReach { throw reason }
-                switch await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: ItemDeletion.menuTimeout) {
+                switch try await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: ItemDeletion.menuTimeout) {
                 case .pressed: await tracker.markEffectApplied()
                 case .unconfirmed:
                     await tracker.markEffectApplied()

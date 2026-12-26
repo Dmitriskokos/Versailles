@@ -301,11 +301,11 @@ extension WindowsPillTests {
         #expect(length() == 7)
         // The machine of the tests is busy, and each reading may take longer than the app waits.
         let menu = WindowsMenuCommand(), delete = ["Excluir", "Delete"], limit = Duration.seconds(2)
-        #expect(await menu.pressMenuItem(titledAnyOf: delete, in: opened, timeout: limit) == .notPressed)
-        #expect(await menu.pressMenuItem(titledAnyOf: ["Selecionar tudo", "Select All"], in: opened, timeout: limit) == .pressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: delete, in: opened, timeout: limit) == .notPressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: ["Selecionar tudo", "Select All"], in: opened, timeout: limit) == .pressed)
         #expect(await settles { SendMessageW(text, UINT(EM_GETSEL), 0, 0) == 7 << 16 })
         #expect(length() == 7)
-        #expect(await menu.pressMenuItem(titledAnyOf: delete, in: opened, timeout: limit) == .pressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: delete, in: opened, timeout: limit) == .pressed)
         #expect(await settles { length() == 0 })
         #expect(await menu.offersMenuItem(beginningWithAnyOf: ["desfazer", "undo"], in: opened, timeout: limit))
     }

@@ -98,10 +98,8 @@ public struct WindowsTabSearchMenu: MenuCommandPressing, Sendable {
         (self.menu, self.input, self.lastOneLeaves) = (menu, input, lastOneLeaves)
     }
 
-    public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        // A classic menu is pressed without a key or a click, so the hands are asked before it, as before any step.
-        guard input.outOfReach == nil else { return .notPressed }
-        let classic = await menu.pressMenuItem(titledAnyOf: titles, in: app, timeout: timeout)
+    public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
+        let classic = try await menu.pressMenuItem(titledAnyOf: titles, in: app, timeout: timeout)
         if classic != .notPressed { return classic }
         guard Self.isTabSearchCommand(titles), Self.supportsTabSearchShortcut(app),
               let combo = try? KeyCombo(key: "a", modifiers: [.command, .shift]) else { return .notPressed }
@@ -109,6 +107,8 @@ public struct WindowsTabSearchMenu: MenuCommandPressing, Sendable {
         do {
             try await input.execute(.press(combo))
             return .pressed
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             return .notPressed
         }
@@ -116,8 +116,8 @@ public struct WindowsTabSearchMenu: MenuCommandPressing, Sendable {
 
     public func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
-    ) async -> MenuCommandOutcome {
-        await menu.pressMenuItem(titledAnyOf: titles, inSubmenuTitledAnyOf: submenus, in: app, timeout: timeout)
+    ) async throws -> MenuCommandOutcome {
+        try await menu.pressMenuItem(titledAnyOf: titles, inSubmenuTitledAnyOf: submenus, in: app, timeout: timeout)
     }
 
     public func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool {

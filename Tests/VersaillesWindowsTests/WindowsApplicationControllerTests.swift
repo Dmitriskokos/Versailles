@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesRuntime
 @testable import VersaillesWindows
 
@@ -44,6 +45,16 @@ struct WindowsApplicationURLOpenTests {
                 Issue.record("expected VersaillesError for \(raw), got \(error)")
             }
         }
+    }
+}
+
+@Suite("WindowsApplicationController with the screen out of reach")
+struct WindowsApplicationCoveredScreenTests {
+    @Test("nothing is opened, and the reason arrives", arguments: ScreenOutOfReach.allCases)
+    func nothingOpens(_ reason: ScreenOutOfReach) async {
+        let controller = WindowsApplicationController(checkScreen: { throw reason })
+        await #expect(throws: reason) { try await controller.open(url: URL(string: "https://example.com")!) }
+        await #expect(throws: reason) { _ = try await controller.open(application: "notepad") }
     }
 }
 

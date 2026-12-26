@@ -21,13 +21,15 @@ enum WindowsWindowPlacement {
     }
 
     /// On one half of the screen it is in, without the taskbar.
-    static func place(_ window: HWND, onTheRight: Bool) async -> Bool {
+    static func place(_ window: HWND, onTheRight: Bool) async throws -> Bool {
         guard GetWindowLongPtrW(window, GWL_STYLE) & LONG_PTR(WS_THICKFRAME) != 0 else { return false }
         var frame = frames(of: window)
         if IsIconic(window) || IsZoomed(window) {
             _ = ShowWindowAsync(window, SW_RESTORE)
             guard let restored = await restoredFrame(of: window) else { return false }
             frame = restored
+            // The restore was waited for.
+            try WindowsInputDriver.refuseIfOutOfReach()
         }
         var monitor = MONITORINFO()
         monitor.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)

@@ -205,7 +205,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         let listed = lastList.take(for: transcript.text, opened: fast.actions)
 
         if fast.route != .ignore, !fast.stop,
-           let decision = await windowDecision(transcript, on: snapshot, generation: context.snapshotGeneration, metrics: metrics, started: started) {
+           let decision = try await windowDecision(transcript, on: snapshot, generation: context.snapshotGeneration, metrics: metrics, started: started) {
             return decision
         }
 
@@ -630,18 +630,18 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// nobody can tell what has the focus, which no window needs. An application that has to come to the front is a step.
     /// On Windows no menu does it: the step is done to the window itself.
     private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
-                                started: ContinuousClock.Instant) async -> RouteDecision? {
+                                started: ContinuousClock.Instant) async throws -> RouteDecision? {
         var metrics = metrics, missing: WindowHalf?
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
-           await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
+           try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
             metrics.pressedMenuItem = true
             metrics.totalDuration = started.duration(to: ContinuousClock.now)
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, keys.windowsCommand == nil, let half = WindowHalf(keys) {
-            metrics.pressedMenuItem = await half.place(app, by: menuCommand)
+            metrics.pressedMenuItem = try await half.place(app, by: menuCommand)
             if metrics.pressedMenuItem { steps.removeFirst() } else { missing = half }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
@@ -2005,7 +2005,7 @@ extension TurnRouterEngine {
             return .planned(Self.stream(of: [.control(.answer(said))]), metrics: metrics)
         case let .menu(titles, fallback):
             if let menuCommand, let app = snapshot?.app {
-                switch await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: menuCommandTimeout) {
+                switch try await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: menuCommandTimeout) {
                 case .pressed:
                     report(.menu)
                     return steps([])

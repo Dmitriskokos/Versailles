@@ -54,7 +54,7 @@ struct WindowsTabSearchTests {
         #expect(await tabs.openTabs(of: app, within: .seconds(1)) == ["Receitas", "Clube"])
     }
 
-    @Test func theShortcutGoesOnlyToEdgeAndChrome() async {
+    @Test func theShortcutGoesOnlyToEdgeAndChrome() async throws {
         let input = RecordingInput()
         let empty = WindowsMenuCommand(read: { _ in nil }, press: { _, _ in .refused })
         let menu = WindowsTabSearchMenu(menu: empty, input: input)
@@ -63,28 +63,24 @@ struct WindowsTabSearchTests {
         let firefox = AppRef(bundleID: #"c:\program files\mozilla firefox\firefox.exe"#, name: "Firefox", pid: 12)
         let notepad = AppRef(bundleID: #"c:\windows\system32\notepad.exe"#, name: "Notepad", pid: 13)
 
-        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100)) == .pressed)
-        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: chrome, timeout: .milliseconds(100)) == .pressed)
-        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: firefox, timeout: .milliseconds(100)) == .notPressed)
-        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: notepad, timeout: .milliseconds(100)) == .notPressed)
-        #expect(await menu.pressMenuItem(titledAnyOf: ["Enter Full Screen"], in: edge, timeout: .milliseconds(100)) == .notPressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100)) == .pressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: chrome, timeout: .milliseconds(100)) == .pressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: firefox, timeout: .milliseconds(100)) == .notPressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: notepad, timeout: .milliseconds(100)) == .notPressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: ["Enter Full Screen"], in: edge, timeout: .milliseconds(100)) == .notPressed)
         #expect(input.pressed.count == 2)
         #expect(input.pressed.allSatisfy { $0.key == "a" && $0.modifiers == [.command, .shift] })
     }
 
-    /// A classic menu is pressed with no key and no click: nothing else would stop it.
+    /// Chrome and Edge have no classic menu: the shortcut is refused by the keys themselves, and that is the reason that arrives.
     @Test(arguments: ScreenOutOfReach.allCases)
-    func nothingOpensTheSearchWhileTheHandsAreTaken(reason: ScreenOutOfReach) async {
-        let pressed = Locked(0), input = RecordingInput(outOfReach: reason)
-        let menus = [WindowsMenuCommand.Menu(title: "Guia", items: [item(TabSearch.titles[0])])]
-        let classic = WindowsMenuCommand(read: { _ in menus }, press: { _, _ in
-            pressed.update { $0 += 1 }
-            return .done
-        })
-        let menu = WindowsTabSearchMenu(menu: classic, input: input)
+    func theShortcutRefusedForTheScreenKeepsTheReason(_ reason: ScreenOutOfReach) async {
+        let menu = WindowsTabSearchMenu(menu: WindowsMenuCommand(read: { _ in nil }, press: { _, _ in .refused }),
+                                        input: RecordingInput(refusal: reason), lastOneLeaves: { _ in })
         let edge = AppRef(bundleID: #"c:\program files (x86)\microsoft\edge\application\msedge.exe"#, name: "Microsoft Edge", pid: 10)
-        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100)) == .notPressed)
-        #expect(pressed.value == 0 && input.pressed.isEmpty)
+        await #expect(throws: reason) {
+            _ = try await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100))
+        }
     }
 
     /// The list is opened, closed and given the keys through the reader, which looks at the screen first.
@@ -99,12 +95,12 @@ struct WindowsTabSearchTests {
         #expect(asked.value == 1)
     }
 
-    @Test func theShortcutWaitsForTheLastSearchToLeave() async {
+    @Test func theShortcutWaitsForTheLastSearchToLeave() async throws {
         let input = RecordingInput(), pressedBefore = Locked<[Int]>([])
         let menu = WindowsTabSearchMenu(menu: WindowsMenuCommand(read: { _ in nil }, press: { _, _ in .refused }), input: input,
                                         lastOneLeaves: { _ in pressedBefore.update { $0.append(input.pressed.count) } })
         let edge = AppRef(bundleID: #"c:\program files (x86)\microsoft\edge\application\msedge.exe"#, name: "Microsoft Edge", pid: 10)
-        #expect(await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100)) == .pressed)
+        #expect(try await menu.pressMenuItem(titledAnyOf: TabSearch.titles, in: edge, timeout: .milliseconds(100)) == .pressed)
         #expect(pressedBefore.value == [0] && input.pressed.count == 1)
     }
 
@@ -184,11 +180,12 @@ struct WindowsTabSearchTests {
 private final class RecordingInput: InputDriver, @unchecked Sendable {
     private let lock = NSLock()
     private var keys: [KeyCombo] = []
-    let outOfReach: ScreenOutOfReach?
-    init(outOfReach: ScreenOutOfReach? = nil) { self.outOfReach = outOfReach }
+    private let refusal: ScreenOutOfReach?
+    init(refusal: ScreenOutOfReach? = nil) { self.refusal = refusal }
     var pressed: [KeyCombo] { lock.withLock { keys } }
     var userActivity: AsyncStream<UserInputEvent> { AsyncStream { $0.finish() } }
     func execute(_ primitive: InputPrimitive) async throws {
+        if let refusal { throw refusal }
         if case let .press(combo) = primitive { lock.withLock { keys.append(combo) } }
     }
 }

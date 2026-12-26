@@ -213,8 +213,8 @@ enum WindowHalf: Sendable, CaseIterable {
 
     /// Puts the window in front of `app` there. False when neither the application nor this macOS has the command, or it is
     /// greyed. A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
-    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
-        await menu.pressMenuItem(
+    func place(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool {
+        try await menu.pressMenuItem(
             titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed
     }
 }

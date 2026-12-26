@@ -26,8 +26,13 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
 
     private let lock = NSLock()
     private var cachedCatalog: [String: ResolvedApplication]?
+    private let checkScreen: @Sendable () throws -> Void
 
-    public init() {}
+    public convenience init() { self.init(checkScreen: { if let reason = ScreenOutOfReach.now() { throw reason } }) }
+
+    /// `checkScreen` is asked before anything is opened or brought to the front. Only the screen is looked at: a window of an
+    /// administrator in front does not keep another program from being opened.
+    init(checkScreen: @escaping @Sendable () throws -> Void) { self.checkScreen = checkScreen }
 
     /// The spoken names that are the same here. The Mac's own apps ("ajustes" is com.apple.systempreferences there) are
     /// known here by the names in `knownApplications`, and an alias of an app that is not installed would hide them.
@@ -88,6 +93,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
             throw VersaillesError.invalidInput(ApplicationOpenFailure.notFoundReason(application))
         }
         if let window = Self.openWindow(of: resolved) {
+            try checkScreen()
             guard await Self.bringForward(window.handle) else {
                 throw VersaillesError.providerUnavailable(
                     ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "Windows kept its window behind"))
@@ -305,6 +311,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         var startupInfo = STARTUPINFOW()
         startupInfo.cb = DWORD(MemoryLayout<STARTUPINFOW>.size)
         var processInfo = PROCESS_INFORMATION()
+        try checkScreen()
         let created = commandLine.withUnsafeMutableBufferPointer { buffer in
             CreateProcessW(nil, buffer.baseAddress, nil, nil, false, 0, nil, nil, &startupInfo, &processInfo)
         }
@@ -323,6 +330,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         guard let window = own.first(where: { !IsIconic($0.handle) }) ?? own.first ?? largestVisibleWindow(pid: app.pid) else {
             throw VersaillesError.invalidInput("Application is not running: \(app.name)")
         }
+        try checkScreen()
         guard await Self.bringForward(window.handle) else {
             throw VersaillesError.providerUnavailable("Failed to activate application: \(app.name)")
         }
@@ -330,6 +338,8 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
 
     /// As a click on it in the taskbar. False when Windows keeps it behind.
     static func bringForward(_ window: HWND) async -> Bool {
+        // Also what comes a moment after a launch: the screen may have gone meanwhile.
+        guard ScreenOutOfReach.now() == nil else { return false }
         if IsIconic(window) { _ = ShowWindowAsync(window, SW_RESTORE) }
         for isSecondTry in [false, true] {
             if isSecondTry { takeTheTurn() }
@@ -700,6 +710,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
 
     /// The process it started, or 0 when Windows does not say which.
     private func launch(_ app: ResolvedApplication) throws -> Int32 {
+        try checkScreen()
         Self.letWhatOpensComeForward()
         if let id = app.storeID {
             let pid = versailles_win_open_store_app(id)
@@ -734,6 +745,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
 
     private func shellExecute(_ file: String) throws {
         var fileWide = wideString(file)
+        try checkScreen()
         let result = fileWide.withUnsafeMutableBufferPointer { buffer in
             ShellExecuteW(nil, nil, buffer.baseAddress, nil, nil, Int32(SW_SHOWNORMAL))
         }

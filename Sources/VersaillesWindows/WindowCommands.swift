@@ -22,8 +22,8 @@ extension WindowsApplicationController {
         case .hideApp: await WindowsWindowPlacement.minimize(own.map(\.handle))
         case .minimizeWindow: await WindowsWindowPlacement.minimize([window])
         case .maximizeWindow: await WindowsWindowPlacement.maximize(window)
-        case .windowLeft: await WindowsWindowPlacement.place(window, onTheRight: false)
-        case .windowRight: await WindowsWindowPlacement.place(window, onTheRight: true)
+        case .windowLeft: try await WindowsWindowPlacement.place(window, onTheRight: false)
+        case .windowRight: try await WindowsWindowPlacement.place(window, onTheRight: true)
         case .lockScreen, .printScreen, .showDesktop, .startMenu, .allWindows, .desktopLeft, .desktopRight, .searchWindows, .captureArea, .emojiPanel:
             false
         }
@@ -35,7 +35,6 @@ extension WindowsApplicationController {
     /// Only windows of the program that was asked for. What came to the front meanwhile may be of another one (`awaitWindow`), with
     /// somebody's work in it: in doubt it stays open.
     public func quit(_ app: AppRef, launchedSince start: Date) async throws {
-        try WindowsInputDriver.refuseIfOutOfReach()
         guard app.pid > 0, let launched = processBegan(pid: app.pid), launched >= start else {
             throw VersaillesError.invalidInput("Application was running already: \(app.name)")
         }
@@ -45,6 +44,8 @@ extension WindowsApplicationController {
             if !shown.isEmpty {
                 let own = Self.windows(shown, of: asked).map(\.window)
                 guard !own.isEmpty else { throw VersaillesError.invalidInput("The window is of another application: \(app.name)") }
+                // Asked here, after the wait for a window.
+                try WindowsInputDriver.refuseIfOutOfReach()
                 guard processBegan(pid: app.pid) == launched, own.allSatisfy({ PostMessageW($0.handle, UINT(WM_CLOSE), 0, 0) }) else {
                     throw VersaillesError.providerUnavailable("Failed to close application: \(app.name)")
                 }
