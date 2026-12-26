@@ -576,7 +576,7 @@ final class AppComposition {
         let heard = activation?.request ?? said
         let opensMicrophone = !voiceSkipped && heard == nil
         earlyCall.take()
-        wake?.requestStarted(opensMicrophone: opensMicrophone)
+        wake?.requestStarted(opensMicrophone: opensMicrophone, isStillBeingSaid: activation?.isStillBeingSaid == true)
         calledByVoice = activation != nil
         requestMade = false
         self.practice = practice
@@ -677,7 +677,8 @@ final class AppComposition {
                     voice = HeardVoice(request: heard, origin: activation?.origin ?? .shortcut, locale: WakeSettings.recognizerLocale(),
                                        soundWhileSaid: activation?.soundWhileSaid, isJudgedRequest: activation?.isJudgedRequest ?? false,
                                        measured: activation?.measured, goesOn: activation?.goesOn,
-                                       continuesLastAction: activation?.continuesLastAction ?? false)
+                                       continuesLastAction: activation?.continuesLastAction ?? false,
+                                       isStillBeingSaid: activation?.isStillBeingSaid ?? false)
                 } else {
                     // The panel opened because the person called: what it hears is a request, not side conversation.
                     // Called only by the sound of the name, it has the authority of the open window.
@@ -1240,6 +1241,7 @@ final class AppComposition {
         await answering?.settle()
         lastTurnDid = await current.lastTurnDid
         wake?.lastRequestOpened = lastTurnDid?.hasOpened == true
+        wake?.lastRequestWasStopped = await current.wasStopped
         await current.stop()
         guard session === current else { return }
         // The pill keeps the error on screen; its own close calls back here. The shortcut then only closes it:

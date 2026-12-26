@@ -41,7 +41,7 @@ struct RequestAtAPauseTests {
     @Test("what writes, sends, deletes, closes, buys, answers or creates waits for the end", arguments: [
         "fecha o Notas", "fecha a janela", "fecha a aba", "close the window", "apaga essa linha", "manda um oi pra Ana", "send it",
         "escreve bom dia", "compra esse livro", "sim", "pode", "confirma", "cancela", "para", "nova aba", "cria uma nova nota",
-        "curte esse vídeo", "aperta enter",
+        "curte esse vídeo", "aperta enter", "continua rolando pra baixo", "rola pra baixo até eu falar pare",
     ])
     func waitsForTheEnd(request: String) { #expect(!pause.mayRun(request)) }
 
@@ -99,6 +99,56 @@ struct RequestAtAPauseTests {
     func less(sentence: String) {
         #expect(pause.rest(of: "abre o Notas", in: sentence) == .nothing)
     }
+
+    // MARK: Still being said
+
+    @Test("an order runs once the person is at the next one", arguments: [
+        ("abre o Notas e cria", [], "abre o Notas"), ("open Notas and write", [], "open Notas"), ("abre o Notas e entra no", [], "abre o Notas"),
+        ("rola pra baixo e abre o", [], "rola pra baixo"), ("pausa o vídeo e fecha a", [], "pausa o vídeo"),
+        ("abre o Notas e abre o Mail e escreve", ["abre o Notas"], "abre o Mail"),
+    ])
+    func runsAlready(said: String, done: [String], order: String) {
+        #expect(pause.mayRunAlready(in: said, after: done) == order)
+        // And the end of the sentence does not ask for it again.
+        let ran = (done + [order]).joined(separator: ", "), whole = said + " Mail"
+        guard case let .request(rest, _) = pause.rest(of: ran, in: whole) else { return }
+        #expect(rest != whole)
+    }
+
+    @Test("nothing runs before it is over, twice, or in a sentence that denies or takes back", arguments: [
+        ("abre o", []), ("abre o Notas", []), ("abre o Notas e", []), ("rola pra baixo", []), ("abre o Notas e cria", ["abre o Notas"]),
+        ("abre o Notas e não", []), ("não abre o Notas e abre o Mail", []), ("abre o Notas, não, abre o Mail", []),
+        ("open Notas and don't", []), ("abre o Notas, aliás, abre o Mail", []), ("abre o Mail e escreve", ["abre o Notas"]),
+        ("abre o Notas e fecha o Mail, aliás, o", []), ("open Notas and close Mail, actually, the", []), ("abre o Notas e abre o Mail, cancela", []),
+        ("abre o Notas e espera", []), ("abre o Notas e rola pra baixo sem", []), ("abre o Notas e escreve que não", []),
+        ("abre o Mail e rola pra baixo e escreve", ["abre o Notas"]), ("abre o Notas e abre o Mail, quer dizer, o", []),
+        ("abre o Notas, ou melhor, abre o Mail", []), ("abre o Notas e rola pra baixo, na verdade", []), ("open Notas and close Mail, I mean, the", []),
+        ("open Notas and close Mail, or rather, the", []),
+    ] as [(String, [String])])
+    func waitsMore(said: String, done: [String]) { #expect(pause.mayRunAlready(in: said, after: done) == nil) }
+
+    @Test("in English \"no\" takes back what was said") func noInEnglish() {
+        let english = RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: "en-US")
+        #expect(english.mayRunAlready(in: "open Notas and close Mail, the", after: []) == "open Notas")
+        #expect(english.mayRunAlready(in: "open Notas and close Mail, no, the", after: []) == nil)
+    }
+
+    @Test("what writes, sends, closes, sounds, changes the sound or the video, is not whole alone or would stay open waits, and what comes after it too", arguments: [
+        "fecha o Notas e abre o Mail", "escreve bom dia e abre o Mail", "manda um oi pra Ana e abre o Mail", "curte esse vídeo e abre o Mail",
+        "toca a música e abre o Mail", "próxima música e abre o Mail", "aumenta o volume e abre o Mail", "muta e abre o Mail", "abre a Calculadora e abre o Mail",
+        "desce a página e abre o Mail", "page down and open Mail", "coloca legenda e abre o Mail", "pula dez segundos e abre o Mail", "sai do vídeo e abre o Mail",
+        "vai pra aba 4 e abre o Mail", "continua rolando pra baixo e abre o Mail", "cria uma nova nota e abre o Mail", "apaga essa linha e rola pra baixo",
+    ])
+    func waitsForItsEnd(said: String) { #expect(pause.mayRunAlready(in: said + " e rola", after: []) == nil) }
+
+    @Test("what is left after two orders ran")
+    func restAfterTwo() {
+        #expect(pause.rest(of: "abre o Notas, rola pra baixo", in: "Abre o Notas e rola pra baixo e fecha o Mail.") == .request("e fecha o Mail.", continues: false))
+        #expect(pause.rest(of: "abre o Notas, rola pra baixo", in: "Abre o Notas e rola pra baixo.") == .nothing)
+    }
+
+    @Test("which orders ask for an app", arguments: [("abre o Notas", true), ("rola pra baixo", false), ("pausa o vídeo", false)])
+    func opensAnApp(order: String, opens: Bool) { #expect(pause.opensAnApp(order) == opens) }
 
     @Test func whatOnlyGoesOnWithAPauseIsNotDoneTwice() {
         #expect(pause.rest(of: "pausa o vídeo", in: "pausa o vídeo daqui a dez minutos") == .request("pausa o vídeo daqui a dez minutos", continues: true))
