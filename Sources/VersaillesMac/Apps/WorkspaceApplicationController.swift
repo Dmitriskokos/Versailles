@@ -170,7 +170,7 @@ public final class WorkspaceApplicationController: ApplicationController, @unche
 
     /// As Command-Q.
     public func quit(_ app: AppRef, launchedSince start: Date) async throws {
-        guard let target = try findRunningApplication(matching: app), !target.isTerminated else {
+        guard app.pid > 0, let target = try findRunningApplication(matching: app), target.processIdentifier == app.pid, !target.isTerminated else {
             throw VersaillesError.invalidInput("Application is not running: \(app.name)")
         }
         guard let launched = target.launchDate, launched >= start else {

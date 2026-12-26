@@ -33,13 +33,15 @@ extension WindowsApplicationController {
     /// As the close button of each of its windows. One that was just launched may have none yet.
     public func quit(_ app: AppRef, launchedSince start: Date) async throws {
         try WindowsInputDriver.refuseIfOutOfReach()
+        guard app.pid > 0, let launched = processBegan(pid: app.pid), launched >= start else {
+            throw VersaillesError.invalidInput("Application was running already: \(app.name)")
+        }
         for _ in 0..<30 {
-            let own = Self.windows(of: app)
-            guard own.isEmpty else {
-                // The clock of the processes may be a tick behind.
-                let new = own.filter { processBegan(pid: $0.pid).map { $0 >= start.addingTimeInterval(-0.05) } ?? false }
-                guard !new.isEmpty else { throw VersaillesError.invalidInput("Application was running already: \(app.name)") }
-                for window in new { PostMessageW(window.handle, UINT(WM_CLOSE), 0, 0) }
+            let own = applicationWindows().filter { $0.pid == app.pid }
+            if !own.isEmpty {
+                guard processBegan(pid: app.pid) == launched, own.allSatisfy({ PostMessageW($0.handle, UINT(WM_CLOSE), 0, 0) }) else {
+                    throw VersaillesError.providerUnavailable("Failed to close application: \(app.name)")
+                }
                 return
             }
             try await Task.sleep(for: .milliseconds(100))
