@@ -142,7 +142,11 @@ import VersaillesProviders
         guard let english = WindowsSpeechVoice.select(from: voices, named: nil, locale: "en-US") else {
             return
         }
-        let provider = WindowsTextToSpeechProvider()
+        let provider = WindowsTextToSpeechProvider { sentence, voice, locale, cancel in
+            // Other tests speak too, and one holds the engine meanwhile.
+            versailles_win_tts_test_give_up_after(cancel.rawPointer, 60_000)
+            return WindowsTextToSpeechProvider.nativeSynthesize(sentence: sentence, voice: voice, locale: locale, cancel: cancel)
+        }
         let text = "Hello from Versailles. Your calculator is now open. Let me know if you need anything else."
         let clock = ContinuousClock()
         let start = clock.now
@@ -189,11 +193,21 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         let raw: UnsafeMutableRawPointer
     }
 
-    private func liveAsyncEvents() -> UInt32 {
-        versailles_win_tts_live_async_events()
+    /// They are counted for the whole process, where other tests speak too: those come and go, and one that leaked never lets the
+    /// count come back to none.
+    private func noAsyncEventIsLeft() async throws -> Bool {
+        for _ in 0..<100 {
+            if versailles_win_tts_live_async_events() == 0 { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
-    private static func synthesize(_ text: String, voice: String, cancel: UnsafeMutableRawPointer?) -> Int32 {
+    /// Other tests speak too: it waits long for its turn, or not at all when that is what is tested.
+    private static func synthesize(_ text: String, voice: String, cancel: UnsafeMutableRawPointer? = nil, patience: UInt32 = 60_000) -> Int32 {
+        let own = cancel == nil ? versailles_win_tts_cancel_create() : nil
+        defer { if let own { versailles_win_tts_cancel_destroy(own) } }
+        versailles_win_tts_test_give_up_after(cancel ?? own, patience)
         var samples: UnsafeMutablePointer<Int16>?
         var count = 0
         var rate: Int32 = 0
@@ -201,7 +215,7 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         let status = text.withCString { textPointer in
             voice.withCString { voicePointer in
                 "en-US".withCString { localePointer in
-                    versailles_win_tts_synthesize(textPointer, voicePointer, localePointer, cancel,
+                    versailles_win_tts_synthesize(textPointer, voicePointer, localePointer, cancel ?? own,
                                                   &samples, &count, &rate, &channels)
                 }
             }
@@ -215,7 +229,6 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         let voices = WindowsSpeechVoice.installedVoices()
         let voice = try #require(WindowsSpeechVoice.select(from: voices, named: nil, locale: "en-US"))
         versailles_win_tts_test_release()
-        let before = liveAsyncEvents()
         let cancel = CancelBox(raw: try #require(versailles_win_tts_cancel_create()))
         defer {
             versailles_win_tts_test_release()
@@ -223,8 +236,17 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
         }
 
         let text = "A short invented reply for the cancellation lifetime test."
+        // Armed first: a synthesis that started before went through the gate, and nobody was held.
+        try #require(versailles_win_tts_test_arm(phase, cancel.raw) == 1)
+        // The other tests cancel speeches of their own meanwhile, and that lets nobody else go.
+        let other = CancelBox(raw: try #require(versailles_win_tts_cancel_create()))
+        versailles_win_tts_cancel_signal(other.raw)
+        versailles_win_tts_cancel_destroy(other.raw)
         let task = Task.detached { Self.synthesize(text, voice: voice.displayName, cancel: cancel.raw) }
-        let held = versailles_win_tts_test_hold(phase, 10_000)
+        // Waited for on a thread of its own: here it would keep one of the few that also have to run the synthesis.
+        let held = await withCheckedContinuation { reached in
+            Thread.detachNewThread { reached.resume(returning: versailles_win_tts_test_held(10_000)) }
+        }
         #expect(held == 1, "the selected phase was not reached")
         versailles_win_tts_cancel_signal(cancel.raw)
         let status = await withTaskGroup(of: Int32?.self) { group -> Int32? in
@@ -241,16 +263,55 @@ struct WindowsSpeechAsyncLifetimeTests: @unchecked Sendable {
 
         // Let the late completion/read finish after the waiter has gone away.
         versailles_win_tts_test_release()
-        for _ in 0..<100 where liveAsyncEvents() != before {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice.displayName, cancel: nil) }
+        _ = try await noAsyncEventIsLeft()
+        let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice.displayName) }
         #expect(await next.value == VERSAILLES_WIN_TTS_OK)
 
-        for _ in 0..<100 where liveAsyncEvents() != before {
-            try await Task.sleep(for: .milliseconds(20))
+        #expect(try await noAsyncEventIsLeft(), "cancellation leaked a completion event")
+    }
+
+    /// Runs `body` while a reply that was cut, and that nobody waits for any more, is still in the engine.
+    private func whileOneThatWasCutStays(_ body: (_ voice: String) async throws -> Void) async throws {
+        let voice = try #require(WindowsSpeechVoice.select(from: WindowsSpeechVoice.installedVoices(), named: nil, locale: "en-US")).displayName
+        let cut = CancelBox(raw: try #require(versailles_win_tts_cancel_create()))
+        defer {
+            versailles_win_tts_test_release()
+            versailles_win_tts_cancel_destroy(cut.raw)
         }
-        #expect(liveAsyncEvents() == before, "cancellation leaked a completion event")
+        try #require(versailles_win_tts_test_arm(3, cut.raw) == 1)
+        let first = Task.detached { Self.synthesize("An invented reply that is cut.", voice: voice, cancel: cut.raw) }
+        let held = await withCheckedContinuation { reached in
+            Thread.detachNewThread { reached.resume(returning: versailles_win_tts_test_held(10_000)) }
+        }
+        versailles_win_tts_cancel_signal(cut.raw)
+        // Whoever waited for it leaves at once.
+        #expect(await first.value == VERSAILLES_WIN_TTS_CANCELLED)
+        try #require(held == 1)
+        try await body(voice)
+    }
+
+    /// Concurrent generation can crash the Windows speech engine.
+    @Test func theNextReplyOnlyEntersTheEngineWhenTheOneThatWasCutLeaves() async throws {
+        try await whileOneThatWasCutStays { voice in
+            let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice) }
+            for _ in 0..<500 where versailles_win_tts_test_waiting() == 0 && versailles_win_tts_test_most_at_once() < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            versailles_win_tts_test_release()
+            #expect(await next.value == VERSAILLES_WIN_TTS_OK)
+        }
+        #expect(versailles_win_tts_test_most_at_once() == 1)
+    }
+
+    @Test func aReplyGivesUpOnOneThatNeverLeavesTheEngineAndTheNextIsSpoken() async throws {
+        try await whileOneThatWasCutStays { voice in
+            let givesUp = Task.detached { Self.synthesize("This one stays written.", voice: voice, patience: 0) }
+            #expect(await givesUp.value == VERSAILLES_WIN_TTS_BUSY)
+            versailles_win_tts_test_release()
+            let next = Task.detached { Self.synthesize("The next reply finishes.", voice: voice) }
+            #expect(await next.value == VERSAILLES_WIN_TTS_OK)
+        }
+        #expect(versailles_win_tts_test_most_at_once() == 1)
     }
 }
 #endif

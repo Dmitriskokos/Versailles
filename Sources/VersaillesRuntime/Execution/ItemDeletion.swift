@@ -322,12 +322,13 @@ struct ItemLists {
 
     /// `chosenName`: how the list calls the one chosen in it, when the reading hides that. `inPages`: the lists of a page too, for what is about to be
     /// deleted there.
-    init(_ screen: AccessibilitySnapshot, calling chosenName: String? = nil, inPages: Bool = false) {
+    /// `iconsUnchosen`: the icons of a file manager with none of them chosen too, where a picture in a list is a file.
+    init(_ screen: AccessibilitySnapshot, calling chosenName: String? = nil, inPages: Bool = false, iconsUnchosen: Bool = false) {
         let tree = ScreenTree(screen)
         var all: [List] = [], texts: [ElementID: [Written]] = [:], hidden: [ElementID: [String]] = [:]
         // Icons in groups are in a list each. The ones of a group with none chosen are what the chosen one is, whatever that is made of.
         let icons = screen.elements.filter { icon in
-            icon.isSelected && ![.row, .cell, .button, .list].contains(icon.role) && tree.holders(of: icon).contains { $0.role == .list }
+            (icon.isSelected || iconsUnchosen && icon.role == .image) && ![.row, .cell, .button, .list].contains(icon.role) && tree.holders(of: icon).contains { $0.role == .list }
         }
         for list in screen.elements where list.role == .list && (inPages || tree.page(of: list) == nil) {
             let inside = tree.inside(list), marked = inside.filter { [.row, .cell].contains($0.role) || $0.isSelected && $0.role != .button }
@@ -501,6 +502,11 @@ struct ItemLists {
         }
     }
 
+    /// Whether `row` says its name alone and others of its list say more: "Novembro", over the notes of that month.
+    func isHeading(_ row: ScreenElement) -> Bool {
+        texts[row.id]?.count == 1 && lists.contains { list in list.items.contains { $0.id == row.id } && list.items.contains { (texts[$0.id]?.count ?? 0) > 1 } }
+    }
+
     // MARK: - The same one, on another reading
 
     func mark(of item: ScreenElement, in list: List?) -> Mark {
@@ -602,7 +608,7 @@ struct ItemLists {
         [name, ending(of: name).map { String(name[..<$0.lowerBound]) }].compactMap { $0.map(AskedDeletion.telling) }.filter { !$0.isEmpty }
     }
 
-    private static func ending(of name: String) -> Range<String.Index>? {
+    static func ending(of name: String) -> Range<String.Index>? {
         name.range(of: #"\.[A-Za-z0-9]{1,5}$"#, options: .regularExpression)
     }
 

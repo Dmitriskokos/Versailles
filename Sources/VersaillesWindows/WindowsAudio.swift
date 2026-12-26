@@ -333,6 +333,8 @@ public final class WindowsAudioOutput: AudioOutput, @unchecked Sendable {
     private let lock = NSLock()
     /// The replies that sound. A new one may begin while the one it took the place of ends.
     private var playing: Set<NativeSpeakers.Handle> = []
+    /// A reply whose speakers are still opening is not in `playing` yet, and learns from this that it was stopped.
+    private var stops = 0
 
     public convenience init() { self.init(device: NativeSpeakers()) }
 
@@ -344,6 +346,7 @@ public final class WindowsAudioOutput: AudioOutput, @unchecked Sendable {
 
     public func play(_ chunks: AsyncThrowingStream<AudioChunk, Error>) async throws {
         var opened: NativeSpeakers.Handle?
+        let stopsBefore = lock.withLock { stops }
         defer {
             if let opened {
                 device.drain(opened)
@@ -358,7 +361,10 @@ public final class WindowsAudioOutput: AudioOutput, @unchecked Sendable {
                     throw VersaillesError.system(operation: "audio.output.open", code: 0)
                 }
                 opened = handle
-                lock.withLock { _ = playing.insert(handle) }
+                guard lock.withLock({
+                    if stops == stopsBefore { playing.insert(handle) }
+                    return stops == stopsBefore
+                }) else { break }
             }
             let samples = Self.int16Samples(from: chunk)
             guard !samples.isEmpty, let handle = opened else { continue }
@@ -375,6 +381,7 @@ public final class WindowsAudioOutput: AudioOutput, @unchecked Sendable {
     public func stop() async {
         // Under the lock, that a reply takes before it closes what it opened.
         lock.withLock {
+            stops += 1
             playing.forEach(device.stop)
             playing = []
         }

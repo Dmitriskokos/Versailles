@@ -85,6 +85,9 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var dialogText: String?
     /// That dialog only tells something: it asks nothing, and "OK" is all there is to press.
     public var dialogOnlyTells = false
+    /// A dialog, a sheet or a popover may be open, whatever it says and wherever the focus is. True when nobody looked or when part of the
+    /// screen is missing, and never encoded, so it is true again in a context read back.
+    public var mayShowADialog = true
     /// The button that Return in the field in focus stands for, when that button does more than send (`ComposerNeighborhood`).
     public var returnButton: ScreenElement?
     /// The screen may be taking a payment: a field for a card, the card it charges, how it is paid. Only looked for around a button
@@ -98,6 +101,8 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var surroundings = StepSurroundings()
     /// The system whose keys and applications the rules go by: the one of this build, which is why it is not encoded either.
     public var system = HostSystem.current
+    /// Somebody near the computer uses the system's calculator, and nothing on the screen is suspect (`CalculatorKeys`). The gate says so.
+    var isAtACalculator = false
     /// The key as it came, when the rules know what it does by another name (`naming`). What is said of the key, and by whom, is about this one.
     var pressed: KeyCombo?
 

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 private final class CollectingSink: LogSink, @unchecked Sendable {
     private let lock = NSLock()
@@ -18,7 +19,7 @@ private final class CollectingSink: LogSink, @unchecked Sendable {
 struct TranscriptDebugLogTests {
     private func defaults() throws -> (UserDefaults, String) {
         let suite = "versailles.tests.transcripts.\(UUID().uuidString)"
-        return (try #require(UserDefaults(suiteName: suite)), suite)
+        return (try #require(TestDefaults.open(suite)), suite)
     }
 
     @Test("off by default: nothing is written for any stage")

@@ -60,12 +60,12 @@ final class ClaudeCodeSubscriptionConfigurationTests {
     /// The settings a test made. On Windows each one is a file in the profile of who runs the tests.
     private var suites: [String] = []
 
-    deinit { for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) } }
+    deinit { for suite in suites { TestDefaults.open(suite)?.removePersistentDomain(forName: suite) } }
 
     private func defaults() -> UserDefaults {
         let suite = "claude-code-tests-\(UUID().uuidString)"
         suites.append(suite)
-        return UserDefaults(suiteName: suite)!
+        return TestDefaults.open(suite)!
     }
 
 #if os(Windows)

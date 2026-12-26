@@ -3,6 +3,7 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesRuntime
+import VersaillesTestSupport
 
 /// Time that only moves when the test says so. A sleep ends once it is due.
 private final class RoomClock: AgentTestAudioClock, @unchecked Sendable {
@@ -271,8 +272,8 @@ struct AgentTestRoomTests {
 
     @Test func theNameIsTurnedOnOnlyInMemory() throws {
         let suite = "agent-test-room-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = try #require(TestDefaults.open(suite))
+        defer { TestDefaults.open(suite)?.removePersistentDomain(forName: suite) }
         WakeSettings(isEnabled: false, phrases: ["Oi Versailles"], followUpEnabled: false, followUpSeconds: 20).save(to: defaults)
         func saved() throws -> Data {
             try PropertyListSerialization.data(fromPropertyList: try #require(defaults.persistentDomain(forName: suite)),

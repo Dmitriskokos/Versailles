@@ -26,7 +26,7 @@ struct PlayerCommandWordsTests {
         ("próximo vídeo", .media(.next)), ("próxima música", .media(.next)), ("próximo", .media(.next)),
         ("pula essa música", .media(.next)), ("vai para o próximo vídeo", .media(.next)), ("next song", .media(.next)),
         ("toca a próxima", .media(.next)), ("anterior", .media(.previous)), ("música anterior", .media(.previous)),
-        ("volta para o vídeo anterior", .media(.previous)), ("previous track", .media(.previous)),
+        ("volta para o vídeo anterior", .media(.previous)), ("previous track", .media(.previous)), ("volta a música", .media(.previous)),
         ("aumenta o volume", .volume(steps: 2)), ("abaixa o volume", .volume(steps: -2)),
         ("aumenta um pouco o som", .volume(steps: 1)), ("abaixa bastante o volume do vídeo", .volume(steps: -4)),
         ("turn the volume up", .volume(steps: 2)), ("turn down the volume", .volume(steps: -2)),
@@ -51,7 +51,7 @@ struct PlayerCommandWordsTests {
     @Test(arguments: [
         "muta a conversa", "muta o microfone", "vai para o próximo", "próximo passo do projeto", "próxima página",
         "baixa a música", "o volume está muito alto", "espera um segundo", "30 segundos", "vai 10 segundos",
-        "volta a música", "baixa o áudio", "baixa o áudio do vídeo",
+        "baixa o áudio", "baixa o áudio do vídeo",
         "mais uns dez segundos", "faltam uns vinte segundos", "volta umas três músicas", "aumenta uns dez por cento", "abaixa o volume pra uns 20 por cento", "like ten seconds",
     ])
     func otherRequestsAreNotPlayerCommands(_ text: String) {

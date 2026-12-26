@@ -5,8 +5,8 @@ import VersaillesCore
 /// spoke to, ends too, with no request made.
 actor RequestUnderWay {
     struct Waiting: Sendable {
-        /// `opensMicrophone`: it is spoken, and not typed or already said.
-        var started: @Sendable (_ opensMicrophone: Bool) async -> Void
+        /// `opensMicrophone`: it is spoken, and not typed or already said. `isStillBeingSaid`: as `Transcript.isStillBeingSaid`.
+        var started: @Sendable (_ opensMicrophone: Bool, _ isStillBeingSaid: Bool) async -> Void
         /// `goesOn`: there was a request, and the person may want to say another one. `wasStopped`: they stopped it.
         var ended: @Sendable (_ goesOn: Bool, _ wasStopped: Bool) async -> Void
         /// "Ativar escuta" listens until it is told otherwise: one request of it is not the end.
@@ -36,12 +36,12 @@ actor RequestUnderWay {
 
     /// At the press, before the session does anything: the other microphone goes away in time, and what was heard before this is no
     /// part of the request.
-    func begins(opensMicrophone: Bool) async {
+    func begins(opensMicrophone: Bool, isStillBeingSaid: Bool = false) async {
         ending?.cancel()
         ending = nil
         count += 1
         (isRunning, isActive, wasMade, stop, toRead, wasConversing) = (true, false, false, nil, false, false)
-        await waiting.started(opensMicrophone)
+        await waiting.started(opensMicrophone, isStillBeingSaid)
     }
 
     func handle(_ event: AgentEvent) async {

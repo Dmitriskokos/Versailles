@@ -121,7 +121,8 @@ struct LinuxApplicationsTests {
 
     @Test("A folder said by name is a step that may be opened; the applications, which are no folder here, are not",
           arguments: [("abre a pasta downloads", "DOWNLOAD"), ("open the documents folder", "DOCUMENTS"), ("abre a pasta de fotos", "PICTURES"),
-                      ("abre a pasta aplicativos", nil)] as [(String, String?)])
+                      ("open my documents folder", "DOCUMENTS"), ("abre a pasta minhas fotos", "PICTURES"),
+                      ("abre a pasta downloads?", nil), ("open my documents folder?", nil), ("abre a pasta aplicativos", nil)] as [(String, String?)])
     func opensFolders(_ text: String, _ directory: String?) throws {
         var config = FastPathConfig.default
         config.systemFolders = LinuxApplicationController.systemFolders

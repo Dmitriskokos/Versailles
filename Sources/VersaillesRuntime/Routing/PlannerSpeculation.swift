@@ -33,6 +33,19 @@ public enum PlannerSpeculationSettings: Sendable {
     }
 }
 
+/// The calls to the model made ahead for one request that came to nothing: drafts of its words and next rounds asked for
+/// before the screen settled (`EarlyPlannerRound`), counted together. One that is used takes the place of a call, and costs
+/// nothing more.
+final class WastedCalls: @unchecked Sendable {
+    static let maximum = 2
+    private let lock = NSLock()
+    private var count = 0
+
+    var isSpent: Bool { lock.withLock { count >= Self.maximum } }
+
+    func add() { lock.withLock { count += 1 } }
+}
+
 /// A planner answer already in flight for a partial transcript.
 ///
 /// Its steps are parsed as they stream but never executed here: the stream is handed to the loop only after the
@@ -56,6 +69,7 @@ final class SpeculativePlannerStream: @unchecked Sendable {
     private let startedAt: ContinuousClock.Instant
     private let firstText: FirstTextMark
     private let failure: FailureMark
+    private let wasted: WastedCalls?
 
     private enum State { case open, taken, cancelled }
 
@@ -66,9 +80,11 @@ final class SpeculativePlannerStream: @unchecked Sendable {
         events: AsyncThrowingStream<GenerationEvent, Error>,
         parser: StreamingPlanParser,
         snapshot: AccessibilitySnapshot,
-        snapshotGeneration: UInt64?
+        snapshotGeneration: UInt64?,
+        wasted: WastedCalls? = nil
     ) {
         startedAt = .now
+        self.wasted = wasted
         self.request = request
         self.partialText = partialText
         self.historyCount = historyCount
@@ -161,37 +177,49 @@ final class SpeculativePlannerStream: @unchecked Sendable {
         guard taken else { return nil }
         let screenChanged = snapshot.map { !Self.sameObservation(self.snapshot, $0) } ?? true
         let (steps, continuation) = AsyncThrowingStream<PlannedStep, Error>.makeStream(bufferingPolicy: .unbounded)
-        let reading = Task { [stream, partialText] in
+        let reading = Task { [stream, partialText, wasted] in
             var acted = false
+            // Cut before its first step, it is all planned again.
+            func cut(_ what: String) {
+                if !acted { wasted?.add() }
+                onCut(what)
+                continuation.finish()
+            }
             do {
                 for try await step in stream {
                     switch step {
                     case .action(var action):
                         guard let settled = Self.settled(action.action, partial: partialText, final: final) else {
-                            onCut("text")
-                            continuation.finish()
-                            return
+                            return cut("text")
                         }
                         action.action = settled
                         acted = true
                         continuation.yield(.action(action))
+                    case .named(var named):
+                        if let text = named.text {
+                            guard case let .typeText(said, _)? = Self.settled(.typeText(text: text, into: nil), partial: partialText, final: final) else {
+                                onCut("text")
+                                continuation.finish()
+                                return
+                            }
+                            named.text = said
+                        }
+                        acted = true
+                        continuation.yield(.named(named))
                     case .control(.done) where acted || !screenChanged:
                         continuation.yield(step)
                     case let .answering(answer) where !answer.readsScreen, let .control(.answer(answer)) where !answer.readsScreen:
                         continuation.yield(step)
                     case .control, .lineError, .answering:
                         guard !screenChanged else {
-                            onCut("answer")
-                            continuation.finish()
-                            return
+                            return cut("answer")
                         }
                         continuation.yield(step)
                     }
                 }
                 continuation.finish()
             } catch where !acted && !TextModelRetry.isLate(error) && !Self.isCancellation(error) {
-                onCut("failed")
-                continuation.finish()
+                cut("failed")
             } catch {
                 continuation.finish(throwing: error)
             }
@@ -235,6 +263,7 @@ final class SpeculativePlannerStream: @unchecked Sendable {
             return true
         }
         guard shouldCancel else { return false }
+        wasted?.add()
         forwarder.cancel()
         relay.finish(throwing: CancellationError())
         return true
@@ -337,6 +366,7 @@ public enum PlannerSpeculationEvent: Hashable, Sendable {
 /// - A partial with the draft's words keeps it (Parakeet repeats a partial when it turns stable; restarting would pay
 ///   the model twice for the same words).
 /// - At most `maximumDraftsPerSpeech` calls start per speech, however many of its clauses run before the key comes up.
+/// - What a request lost in drafts counts against the rounds asked ahead for it later (`WastedCalls`).
 actor SpeculativePlannerCoordinator {
     /// Paid drafts per speech.
     static let maximumDraftsPerSpeech = 2
@@ -348,6 +378,10 @@ actor SpeculativePlannerCoordinator {
     private var speech: UUID?
     private var draftsThisSpeech = 0
     private var draftsThisTurn = 0
+    /// Of the words being said.
+    private var wasted = WastedCalls()
+    /// Of the request being done.
+    private var request: (id: UUID, wasted: WastedCalls)?
     /// Why the latest partial started no draft; nil when the turn had no partial.
     private var obstacle: PlannerSpeculationEvent.Obstacle?
     /// The final already accounted for: a turn that is decided twice is logged once.
@@ -355,8 +389,9 @@ actor SpeculativePlannerCoordinator {
     private var report: (@Sendable (PlannerSpeculationEvent) -> Void)?
 
     /// Words said with no pause after them yet.
-    func hear(_ spoken: String, report: (@Sendable (PlannerSpeculationEvent) -> Void)? = nil) {
+    func hear(_ spoken: String, speech: UUID? = nil, report: (@Sendable (PlannerSpeculationEvent) -> Void)? = nil) {
         self.report = report
+        begin(speech)
         if isPending(spoken) { return }
         obstacle = .noPause
         discardDraft(.changed)
@@ -368,13 +403,10 @@ actor SpeculativePlannerCoordinator {
         speech: UUID? = nil,
         report: (@Sendable (PlannerSpeculationEvent) -> Void)? = nil,
         maySend: @escaping @Sendable () async -> Bool = { true },
-        makeStream: @escaping @Sendable (String) -> SpeculativePlannerStream?
+        makeStream: @escaping @Sendable (String, WastedCalls) -> SpeculativePlannerStream?
     ) {
         self.report = report
-        if speech != self.speech {
-            self.speech = speech
-            draftsThisSpeech = 0
-        }
+        begin(speech)
         if isPending(spoken) { return }
         discardDraft(.changed)
         guard draftsThisSpeech < Self.maximumDraftsPerSpeech else {
@@ -413,6 +445,7 @@ actor SpeculativePlannerCoordinator {
         if draftsThisTurn == 0, final.origin != .typed, lastFinal != final.id {
             report?(.skipped(obstacle ?? .noPause))
         }
+        charge(final)
         lastFinal = final.id
         guard prepared != nil, final.mentionedApplications.isEmpty, let draft, !draft.isCancelled,
               SpokenWords.same(draft.partialText, final.text) else {
@@ -433,10 +466,24 @@ actor SpeculativePlannerCoordinator {
         return draft
     }
 
+    /// The count a round asked ahead for this request goes to; nil when it has lost enough calls already.
+    func callsAhead(of request: Transcript) -> WastedCalls? {
+        charge(request)
+        return self.request.flatMap { $0.wasted.isSpent ? nil : $0.wasted }
+    }
+
+    /// What was lost on the words goes to the request they became, once. Some reach the planner without ``claim``.
+    private func charge(_ request: Transcript) {
+        guard self.request?.id != request.id else { return }
+        self.request = (request.id, request.origin == .typed ? WastedCalls() : wasted)
+        wasted = WastedCalls()
+    }
+
     /// The words are not ones to draft: the draft goes.
-    func hold(for obstacle: PlannerSpeculationEvent.Obstacle,
+    func hold(for obstacle: PlannerSpeculationEvent.Obstacle, speech: UUID? = nil,
               report: (@Sendable (PlannerSpeculationEvent) -> Void)? = nil) {
         self.report = report
+        begin(speech)
         self.obstacle = obstacle
         discardDraft(.route)
     }
@@ -447,16 +494,26 @@ actor SpeculativePlannerCoordinator {
         endTurn(.cancelled)
     }
 
+    /// Another speech has its own limit and its own count. A draft left from the one before keeps that one's.
+    private func begin(_ speech: UUID?) {
+        guard speech != self.speech else { return }
+        self.speech = speech
+        draftsThisSpeech = 0
+        wasted = WastedCalls()
+    }
+
     /// Whether these words already have a draft, or one about to start.
     private func isPending(_ spoken: String) -> Bool {
         guard let pendingWords, pendingWords == spoken || SpokenWords.same(pendingWords, spoken) else { return false }
         return startTask != nil || draft?.isCancelled == false
     }
 
-    private func start(_ spoken: String, revision: UUID, makeStream: @Sendable (String) -> SpeculativePlannerStream?) {
+    private func start(
+        _ spoken: String, revision: UUID, makeStream: @Sendable (String, WastedCalls) -> SpeculativePlannerStream?
+    ) {
         guard self.revision == revision, draft == nil else { return }
         startTask = nil
-        guard let stream = makeStream(spoken) else { return }
+        guard let stream = makeStream(spoken, wasted) else { return }
         draftsThisSpeech += 1
         draftsThisTurn += 1
         draft = stream
