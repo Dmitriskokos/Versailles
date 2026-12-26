@@ -284,7 +284,7 @@ actor CountingHands: StepExecutor {
         try await eventually("the reply is still being read") { app.assembly.isSpeaking }
         app.keys(.pressed, at: 0)
         try await app.listens()
-        #expect(!app.assembly.isSpeaking)
+        try await eventually("the reading gives way") { !app.assembly.isSpeaking }
         await first.value
         app.keys(.cancelled, at: 500)
         try await app.isClosed()
@@ -398,6 +398,73 @@ actor CountingHands: StepExecutor {
         try await app.rests()
         #expect(await app.hands.actions.count == 1)
         await app.end()
+    }
+
+    // MARK: What never ends
+
+    /// Whatever it was that the press before began.
+    @Test func aWorkThatNeverEndsDoesNotKeepTheNextPress() async throws {
+        let hold = LinuxHoldToTalk(limit: .milliseconds(200)), host = LinuxUIHost(), (never, end) = AsyncStream<Void>.makeStream()
+        let pressed = OSAllocatedUnfairLock(initialState: 0), wasLeft = OSAllocatedUnfairLock(initialState: false)
+        defer { end.finish(); host.stop() }
+        host.onShortcut = { phase, _ in if phase == .pressed { pressed.withLock { $0 += 1 } } }
+        hold.enqueue {
+            // As what waits for a thread that is held: cancelling it ends nothing.
+            await Task { for await _ in never {} }.value
+            wasLeft.withLock { $0 = Task.isCancelled }
+        }
+        hold.keys(.pressed, at: 0, for: host)
+        #expect(pressed.withLock { $0 } == 0, "it waits for the one before")
+        try await eventually("the press has its turn") { pressed.withLock { $0 } == 1 }
+        end.finish()
+        try await eventually("the one left behind knows it") { wasLeft.withLock { $0 } }
+    }
+
+    /// The keyring does not answer, and the session is never built.
+    @Test func aSessionThatIsNeverReadyDoesNotKeepTheNextPress() async throws {
+        let app = try await App(hears: "abra a calculadora")
+        app.assembly.voiceSession.opensWithin(.milliseconds(300))
+        try await app.press(before: .session) {
+            try await eventually("the press is taken") { app.assembly.voiceSession.presses == 1 }
+            try await eventually("nobody waits for it any more") { !app.assembly.voiceSession.isOpening }
+            app.keys(.released, at: 1_000)
+        }
+        // Ready at last, for a press that is over.
+        try await eventually("the session is built") { app.assembly.currentSession() != nil }
+        try await app.isClosed()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!app.hasListened && !app.microphone.isOpen)
+        app.assembly.voiceSession.opensWithin(.seconds(10))
+        app.keys(.pressed, at: 2_000)
+        try await app.listens()
+        app.say([Int16](repeating: 12_000, count: 400))
+        app.keys(.released, at: 4_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
+    }
+
+    /// Whatever it waits for: the one after it opens, and the one left behind is told.
+    @Test func anOpeningThatNeverEndsDoesNotKeepTheNextOne() async throws {
+        let session = LinuxVoiceSession(), (never, end) = AsyncStream<Void>.makeStream()
+        let log = OSAllocatedUnfairLock<[String]>(initialState: [])
+        defer { end.finish() }
+        session.opensWithin(.milliseconds(200))
+        session.pressBegins(nil)
+        async let first = session.opens({
+            await Task { for await _ in never {} }.value
+            log.withLock { $0.append(Task.isCancelled ? "left behind" : "opened late") }
+            return true
+        }, gaveUp: { log.withLock { $0.append("gave up") } })
+        #expect(await !first)
+        #expect(!session.isOpening)
+        session.pressBegins(nil)
+        #expect(await session.opens({ true }, gaveUp: { log.withLock { $0.append("gave up too") } }))
+        end.finish()
+        try await eventually("the first one comes back") { log.withLock { $0.count } == 2 }
+        #expect(log.withLock { $0 } == ["gave up", "left behind"])
+        #expect(!session.isOpening)
     }
 
     @Test func anotherKeyCancelsIt() async throws {

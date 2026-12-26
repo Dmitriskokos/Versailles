@@ -192,18 +192,41 @@ enum OwnWindows {
 // MARK: When there is no screen to picture
 
 extension ScreenOutOfReach {
-    /// Asked of Windows, before every reading and picture.
-    static func now() -> ScreenOutOfReach? {
-        reason(isLocked: versailles_win_is_locked() != 0, desktop: inputDesktop(), front: GetForegroundWindow().map(windowClass))
+    /// The windows Windows itself puts in front while it asks for a password or consent.
+    static let securePrograms: Set<String> = ["consent", "credentialuibroker", "logonui", "lockapp"]
+    /// Window classes of those same prompts, for when the foreground process cannot be named.
+    static let secureClasses: Set<String> = ["Credential Dialog Xaml Host", "$$$Secure UAP Background Window"]
+
+    /// Asked of Windows, before every reading and picture: the session, the input desktop and the program in front.
+    static func now(
+        lock: WindowsScreenLock.Report = WindowsScreenLock.decide(),
+        frontProgram: String? = GetForegroundWindow().flatMap(program(of:)),
+        frontClass: String? = GetForegroundWindow().map(windowClass),
+        desktop: String? = inputDesktop()
+    ) -> ScreenOutOfReach? {
+        if lock.decision == .locked { return .locked }
+        if lock.decision == .unknown { return .unknownScreen }
+        return reason(desktop: desktop, frontProgram: frontProgram, frontClass: frontClass)
     }
 
-    /// `desktop`: the one that has the keyboard and shows, nil when no program may open it. `front`: the kind of the window in front.
-    static func reason(isLocked: Bool, desktop: String?, front: String?) -> ScreenOutOfReach? {
-        if isLocked || desktop == "Screen-saver" { return .locked }
+    static func program(of window: HWND) -> String? {
+        var pid: DWORD = 0
+        _ = GetWindowThreadProcessId(window, &pid)
+        return processExecutableName(pid: Int32(bitPattern: pid))
+    }
+
+    /// `desktop`: the one that has the keyboard and shows, nil when no program may open it. `frontClass`: the class of the window in front.
+    static func reason(
+        desktop: String?,
+        frontProgram: String? = nil,
+        frontClass: String? = nil
+    ) -> ScreenOutOfReach? {
+        if desktop == "Screen-saver" { return .locked }
         // The permission window dims the screen because it is alone in a desktop of its own, as Ctrl+Alt+Del is.
         guard let desktop, desktop != "Winlogon" else { return .systemWindow }
-        // The ones that ask for a password, and that one too where Windows was told not to dim the screen for it.
-        return front == "Credential Dialog Xaml Host" ? .systemWindow : nil
+        if frontProgram.map({ securePrograms.contains($0.lowercased()) }) == true
+            || frontClass.map({ secureClasses.contains($0) }) == true { return .systemWindow }
+        return nil
     }
 
     private static func inputDesktop() -> String? {
@@ -387,7 +410,7 @@ public final class WindowsScreenSource: ScreenSource, @unchecked Sendable {
     public private(set) var lastWay: CaptureWay = .gdi
     public private(set) var lastTiming = CaptureTiming(way: .gdi, windows: 0, capture: 0, paint: 0, reduce: 0, encode: 0)
 
-    public convenience init() { self.init(outOfReach: ScreenOutOfReach.now) }
+    public convenience init() { self.init(outOfReach: { ScreenOutOfReach.now() }) }
     init(outOfReach: @escaping @Sendable () -> ScreenOutOfReach?) { away = outOfReach }
 
     public var outOfReach: ScreenOutOfReach? { away() }

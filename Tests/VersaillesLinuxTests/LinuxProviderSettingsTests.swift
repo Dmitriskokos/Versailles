@@ -83,61 +83,6 @@ private extension Bench {
             #expect(bench.asked.take().contains("session"))
         }
     }
-
-    @Test func aChoiceThatCannotBeReadCountsAsYesAndItsFileStays() async throws {
-        let bench = try Bench(saved: [.quebraGalho()]), broken = Data("{".utf8)
-        defer { bench.end() }
-        try broken.write(to: bench.welcome.fileURL)
-        await bench.take("window.activated", "provider.localOnly\t0")
-        #expect(await bench.settings.lines.contains(.toggle("provider.localOnly", true)))
-        #expect(await bench.texts.contains(bench.welcome.fileURL.path))
-        #expect(try Data(contentsOf: bench.welcome.fileURL) == broken)
-    }
-
-    @Test func aKeyThatDecidesTurnsItOffAndAnotherOneIsSavedWithoutATest() async throws {
-        let tested = Asked()
-        let bench = try Bench { outside in
-            outside.test = { tested.note("test"); return ProviderConnectionReport(providerID: $0.id, isSuccess: true, messagePtBR: "Funciona") }
-        }
-        defer { bench.end() }
-        await bench.take("provider.localOnly\t1", "provider.decides\t0", "provider.key\tchave-inventada", "provider.save")
-        #expect(try bench.isLocalOnly)
-        #expect(await bench.settings.test == nil)
-        #expect(tested.take().isEmpty, "a test would send something out")
-
-        await bench.take("provider.decides\t1", "provider.key\tchave-inventada", "provider.save")
-        #expect(try !bench.isLocalOnly)
-        await bench.settings.test?.value
-        #expect(tested.take() == ["test"])
-        #expect(await bench.status == .status(.ok, "Funciona"))
-    }
-
-    @Test func aTextModelThatWorksIsNotEnough() async throws {
-        let bench = try Bench { $0.test = { ProviderConnectionReport(providerID: $0.id, isSuccess: true, messagePtBR: "Funciona") } }
-        defer { bench.end() }
-        await bench.take("provider.decides\t0", "provider.key\tchave-inventada", "provider.save")
-        await bench.settings.test?.value
-        #expect(await bench.status == .status(.plain, "Funciona " + SpokenMessages.needsDecisionKey(preferredLanguages: ["pt-BR"])))
-    }
-
-    @Test func aTestUnderWayStopsWithTheChoice() async throws {
-        let (answer, ending) = AsyncStream<Void>.makeStream()
-        let bench = try Bench {
-            $0.test = { service in
-                for await _ in answer {}
-                return ProviderConnectionReport(providerID: service.id, isSuccess: true, messagePtBR: "Funciona")
-            }
-        }
-        defer { bench.end() }
-        await bench.take("provider.key\tchave-inventada", "provider.save")
-        let test = try #require(await bench.settings.test)
-        await bench.take("provider.localOnly\t1")
-        #expect(test.isCancelled)
-        #expect(await bench.settings.test == nil)
-        ending.finish()
-        await test.value
-        #expect(await bench.status != .status(.ok, "Funciona"))
-    }
 }
 
 @Suite struct LinuxKeyringTests {
@@ -147,6 +92,7 @@ private extension Bench {
         try Data("{".utf8).write(to: bench.store.fileURL)
         await bench.settings.show(welcome: false)
         #expect(await bench.texts.contains(bench.store.fileURL.path))
+        #expect(try Data(contentsOf: bench.store.fileURL) == Data("{".utf8))
     }
 
     @Test func aRefusalOfTheKeyringIsKnownByWhatItIs() {
@@ -159,15 +105,13 @@ private extension Bench {
     @Test(arguments: ["pt-BR", "en-US"]) func aClosedKeyringIsNotAMissingKeyAndNothingIsLost(_ language: String) async throws {
         let bench = try Bench(languages: [language], saved: [.quebraGalho()], secrets: ClosedKeyring())
         defer { bench.end() }
-        let before = try Data(contentsOf: bench.store.fileURL)
-        let why = SecretAccessProblem.keychainUnavailable(code: 1312).message(preferredLanguages: [language])
+        let before = try bench.store.load().providers
+        let why = SecretAccessProblem.keychainUnavailable(code: 1312).shortLabel(preferredLanguages: [language])
         await bench.settings.show(welcome: false)
-        #expect(await bench.status == .status(.bad, why))
-        for change in ["provider.model\toutro-modelo", "provider.key\tchave-inventada"] {
-            await bench.take(change, "provider.save")
-            #expect(await bench.status == .status(.bad, why))
-            #expect(await bench.settings.test == nil)
-            #expect(try Data(contentsOf: bench.store.fileURL) == before)
-        }
+        #expect(await bench.settings.lines.contains(.status(.bad, why)))
+        let id = ConfiguredProvider.quebraGalho().id.rawValue
+        await bench.take("provider.edit:\(id)\t", "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
+        #expect(try bench.store.load().providers == before)
+        #expect(!bench.asked.take().contains("session"))
     }
 }

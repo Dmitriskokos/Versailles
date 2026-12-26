@@ -24,8 +24,8 @@ private final class Source: WindowsRequestVoice, @unchecked Sendable {
     func stopListening() async { lock.withLock { isOpen = false } }
     func speak(_ text: String, voice: String?, locale: String) async throws {}
     func stopSpeaking() async {}
-    func say(_ text: String) {
-        input.yield(.transcript(Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR",
+    func say(_ text: String, final: Bool = true) {
+        input.yield(.transcript(Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR",
                                            startedAt: Date(), updatedAt: Date(), providerID: "openai-stt")))
     }
 }
@@ -34,6 +34,45 @@ private let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: 
 
 @Suite("Voice after pressing Falar")
 struct CalledVoiceIOTests {
+    /// To the extension: the words as they come, without what is secret in them, and why a short sentence did nothing.
+    @Test(arguments: [false, true]) func theOpenMicrophoneSaysWhatItHearsAndWhyItWasSetAside(playing: Bool) async throws {
+        let shell = FakeShell(), source = Source(), reads = Flag(false)
+        let host = LinuxUIHost(shell: GnomeShell(bus: shell.way))
+        defer { host.stop() }
+        let window = LinuxOpenWindow(name: { "Versailles" }, sleep: { _ in while !reads.value { try await Task.sleep(for: .milliseconds(2)) } })
+        let voice = CalledVoiceIO(source, soundPlaying: { playing }, isRequest: { _, _ in false }, names: { ["Versailles"] },
+                                  hears: { window.hear($0) })
+        func shown() throws -> [[String: Any]] {
+            try shell.everythingAsked.filter { $0.method == "Microphone" }.map {
+                try #require(JSONSerialization.jsonObject(with: Data($0.arguments.utf8)) as? [String: Any])
+            }
+        }
+        var events = voice.events.makeAsyncIterator()
+        voice.goOn()
+        window.opened(for: 20, on: WindowsOverlay(host: host))
+        try await voice.startListening(locale: "pt-BR", format: format)
+        source.say("o cartão é 4111 1111 1111 1111", final: false)
+        source.say("está ali")
+        source.input.yield(.endpointReached)
+        _ = await events.next()
+        #expect(await events.next() == .endpointReached)
+        try await eventually("the window, the words and the reason") { (try? shown().count) == 3 }
+        let words = try #require(shown()[1]["words"] as? String)
+        #expect(words.contains("cartão") && !words.contains("4111"))
+        #expect(try shown()[2]["reason"] as? String == WakeSettingsText.setAside(playing ? .soundPlaying : .notARequest, name: "Versailles"))
+        #expect(try shown().allSatisfy { $0["ofTheSession"] as? Bool == true })
+        reads.value = true
+        try await eventually("the reason leaves once it was read") { (try? shown().count) == 4 }
+        #expect(try shown()[3]["reason"] == nil)
+        // A sentence judged after the microphone closed brings nothing back.
+        window.closed()
+        window.hear(.setAside("está ali", .notARequest))
+        host.overlayHide()
+        await shell.wasAsked("Hide")
+        #expect(try shown().count == 4)
+        #expect(!shell.everythingAsked.contains { $0.arguments.contains("4111") })
+    }
+
     /// The name is not needed here, and may be written as a word that nobody knows.
     @Test(arguments: [
         ("Versais, quanto é doze vezes sete?", "quanto é doze vezes sete?"), ("Ver sais. Abre o navegador", "Abre o navegador"),

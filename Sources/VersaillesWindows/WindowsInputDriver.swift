@@ -279,6 +279,8 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
             })
     }
 
+    public var outOfReach: ScreenOutOfReach? { ScreenOutOfReach.now() }
+
     public func execute(_ primitive: InputPrimitive) async throws {
         // A button that went down always comes up, also for a drag that was stopped.
         if case .mouseUp = primitive {} else { try Task.checkCancellation() }
@@ -486,6 +488,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
 
     /// An app opened as administrator, or a Windows password or permission window, throws away keys and clicks without a word.
     static func refuseIfOutOfReach() throws {
+        if let reason = ScreenOutOfReach.now() { throw reason }
         guard let front = foregroundWindow() else { return }
         let program = executableStem(ofPath: processExecutablePath(pid: front.pid) ?? "")
         if let message = reachRefusal(program: program, frontElevated: Self.isElevated(front.pid),
@@ -497,7 +500,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
     /// Why the window in front cannot be reached, or nil when it can. A window of our own elevation can be reached.
     static func reachRefusal(program: String, frontElevated: Bool, selfElevated: Bool,
                              preferredLanguages: [String] = Locale.preferredLanguages) -> String? {
-        if ["consent", "credentialuibroker", "logonui", "lockapp"].contains(program.lowercased()) {
+        if ScreenOutOfReach.securePrograms.contains(program.lowercased()) {
             return InputFailureText.windowsAsksForPassword(preferredLanguages: preferredLanguages)
         }
         if frontElevated, !selfElevated {

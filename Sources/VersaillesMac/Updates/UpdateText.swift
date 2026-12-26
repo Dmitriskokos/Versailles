@@ -31,6 +31,8 @@ public struct UpdateText: Sendable {
             say("Versailles \(version) está pronto. Atualize pelo menu do ícone perto do relógio", "Versailles \(version) is ready. Update from the icon menu near the clock")
         case let (.available(version), .windows):
             say("Versailles \(version) disponível. Veja no menu do ícone perto do relógio", "Versailles \(version) is available. See the icon menu near the clock")
+        case let (.available(version), .linux):
+            say("Versailles \(version) disponível. Veja em Configurações › Geral", "Versailles \(version) is available. See Settings › General")
         case let (.ready(version), _): say("Versailles \(version) está pronto. Atualize pelo menu", "Versailles \(version) is ready. Update from the menu")
         case let (.available(version), _): say("Versailles \(version) disponível. Veja no menu", "Versailles \(version) is available. See the menu")
         default: ""

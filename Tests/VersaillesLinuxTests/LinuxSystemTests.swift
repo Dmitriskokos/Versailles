@@ -171,10 +171,18 @@ struct LinuxSystemTests {
     func permissions() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        let off = await bench.settings.linuxPermissionsPage(.unknown, reads: false), on = await bench.settings.linuxPermissionsPage(.granted, reads: true)
+        let off = await bench.settings.permissionsPage(.unknown, reads: false), on = await bench.settings.permissionsPage(.granted, reads: true)
         #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Nenhum microfone encontrado")))
         #expect(off.contains { if case let .note(text) = $0 { text.contains("Saia da sua conta") } else { false } })
         #expect(on.filter { $0 == .status(.ok, "Liberado") }.count == 2)
         #expect(!on.contains { if case .note = $0 { true } else { false } })
+    }
+}
+
+private extension WindowsSettings {
+    /// The page as it is once this was seen.
+    func permissionsPage(_ microphone: PermissionStatus, reads: Bool) -> [SettingsLine] {
+        permissions = .init(microphone: microphone, readsTheScreen: reads)
+        return permissionsPage
     }
 }

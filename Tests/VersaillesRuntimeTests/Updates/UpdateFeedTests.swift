@@ -118,12 +118,15 @@ struct UpdateFeedTests {
     }
 
     /// The person was told of a new version and found nothing to install in it.
-    @Test func aReleaseOnlyForTheMacIsNoVersionForWindows() throws {
+    @Test func aReleaseOnlyForTheMacIsNoVersionForTheOthers() throws {
         let noFiles = Data(#"{"tag_name": "v0.2.2"}"#.utf8), empty = Data(#"{"tag_name": "v0.2.2", "assets": []}"#.utf8)
         let olderSetup = feed(name: "Versailles-Setup-0.2.1.exe")
         for data in [feed(), noFiles, empty, olderSetup] {
             #expect(try UpdateFeed.offer(from: data, source: .gitHub, on: .windows) == nil)
+            #expect(try UpdateFeed.offer(from: data, source: .gitHub, on: .linux) == nil)
         }
+        let package = try UpdateFeed.offer(from: feed(name: "versailles_0.2.2_amd64.deb"), source: .gitHub, on: .linux)
+        #expect(package?.version == AppVersionNumber("0.2.2"))
         #expect(try UpdateFeed.offer(from: feed(), source: .gitHub, on: .mac)?.image != nil)
         for data in [noFiles, empty, olderSetup] {
             let offer = try #require(try UpdateFeed.offer(from: data, source: .gitHub, on: .mac), "the Mac still tells it")
