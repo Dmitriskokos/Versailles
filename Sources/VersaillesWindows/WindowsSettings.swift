@@ -344,7 +344,7 @@ public actor WindowsSettings {
             return [.window(title: FailureReportStrings.reportAction(preferredLanguages: languages), at: next)] + reportPage
         }
         if welcome { return welcomeLines }
-        return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)] 
+        return [.window(title: text("Configurações do Versailles", "Versailles Settings"), at: next)]
             + SettingsSection.allCases.flatMap { page($0) + ownLines(of: $0) }
     }
 

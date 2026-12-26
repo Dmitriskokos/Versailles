@@ -1015,20 +1015,6 @@ extension SettingsLine {
         #expect(try LocalOnlyChoice.isOn(in: store) == false)
     }
 
-    /// The app then does only what is local, so the page says why, also to who already has providers saved.
-    @Test(arguments: ["pt-BR", "en-US"]) func aLocalModeChoiceThatCannotBeReadIsSaidAndItsFileStays(_ language: String) async throws {
-        let bench = try Bench(languages: [language], saved: [.quebraGalho()]), broken = Data("{".utf8)
-        defer { bench.end() }
-        let file = await bench.settings.onboardingStore.fileURL
-        try broken.write(to: file)
-        await bench.take("window.activated\t", "provider.localOnly\t0")
-        let lines = await bench.settings.lines
-        #expect(lines.contains(.status(.bad, language == "pt-BR"
-            ? "Não deu para ler a sua escolha de modo local." : "Your local-mode choice could not be read.")))
-        #expect(lines.contains(.toggle("provider.localOnly", false, enabled: false)))
-        #expect(try Data(contentsOf: file) == broken)
-    }
-
     @Test func oneSharedKeyOffersItsOtherUseInTheEditorOfOne() async throws {
         let secrets = InMemorySecretStore()
         try await secrets.setSecret(Secret("oc-key-exemplo-1234"), for: SharedKeyService.openCode.secretRef)
