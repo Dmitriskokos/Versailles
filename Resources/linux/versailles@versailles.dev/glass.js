@@ -9,6 +9,10 @@ import {css, surface} from './look.js';
 /** How far the shadows go. */
 const SPREAD = 64;
 
+// GNOME spreads and paints a `box-shadow` otherwise than SwiftUI does a shadow of the same numbers. With these two, the shadow drawn from the
+// numbers of the Mac (`look.js`) measures as on its pictures: a radius of 16 is drawn as a blur of 20, at 82% of its strength.
+const SPREADS = 20 / 32, PAINTS = 0.82;
+
 /** While the surface is narrower than its words, they fade out before its edge instead of being cut by it. */
 const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffect {
     vfunc_build_pipeline() {
@@ -16,15 +20,15 @@ const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffe
             'cogl_color_out *= 1.0 - missing * clamp((cogl_tex_coord_in[0].x * whole - edge + 44.0) / 34.0, 0.0, 1.0);', false);
     }
 
-    set(whole, edge, kept) {
+    set(whole, edge) {
         this._names ??= ['whole', 'edge', 'missing'].map(name => this.get_uniform_location(name));
-        [whole, edge - kept, Math.min(1, Math.max(0, (whole - edge) / 24))].forEach((value, i) => this.set_uniform_float(this._names[i], 1, [value]));
+        [whole, edge, Math.min(1, Math.max(0, (whole - edge) / 24))].forEach((value, i) => this.set_uniform_float(this._names[i], 1, [value]));
         this.queue_repaint();
     }
 });
 
-/** Shows as much of `actor` as fits in `edge`, when it was laid out for `whole`. `kept`: at the end of it, of what is over the words. */
-export function reach(actor, whole, edge, height, kept = 0) {
+/** Shows as much of `actor` as fits in `edge`, when it was laid out for `whole`. */
+export function reach(actor, whole, edge, height) {
     const isCut = edge < whole - 0.5;
     let effect = actor.get_effect('reach');
     if (!effect) {
@@ -34,7 +38,7 @@ export function reach(actor, whole, edge, height, kept = 0) {
     }
     actor.set_clip(0, 0, edge, height);
     effect.enabled = isCut;
-    if (isCut) effect.set(whole, edge, kept);
+    if (isCut) effect.set(whole, edge);
 }
 
 // The reference range for the material under the veil is measured in DobraTheme.swift.
@@ -128,7 +132,8 @@ export class Glass {
         this._shadows.forEach((shadow, i) => {
             const [blur, down, colour] = colours.shadows[i], [wide, low] = this._distances?.[i] ?? [blur, down];
             this._falls[i] = low;
-            shadow.style = `border-radius: ${this._radius}px; box-shadow: 0 ${low}px ${wide}px ${css(colour)};`;
+            const [r, g, b, a] = colour;
+            shadow.style = `border-radius: ${this._radius}px; box-shadow: 0 ${low}px ${wide * SPREADS}px ${css([r, g, b, a * PAINTS])};`;
         });
         this._body.queue_repaint();
         if (this._body.width) this._placeShadows(this._body.width, this._body.height);
