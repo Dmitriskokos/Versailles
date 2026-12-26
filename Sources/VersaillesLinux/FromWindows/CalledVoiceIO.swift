@@ -33,6 +33,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var called = RequestOrigin.shortcut
     private var next = Next.anybody
     private var open = false
+    /// How many times it opened with the person here: whoever took too long to open closes nothing of who came after.
+    private var openings = 0
     /// The microphone that is open is the one the person asked for (`OnlyTheRequestLeaves.isAsked`).
     private var isAsked = false
     private var talking = false
@@ -216,17 +218,24 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             isAsked = origin == .shortcut
             return isAsked
         }
+        let presence = recognizer?.presence ?? { 0 }
+        guard let present = presence() else {
+            failed()
+            throw CancellationError()
+        }
+        let mine = lock.withLock {
+            openings += 1
+            return openings
+        }
         do {
-            let presence = recognizer?.presence ?? { 0 }
-            guard let present = presence() else { throw CancellationError() }
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }
             // The screen locked while it opened, and whoever locks had nothing open to close.
             if presence() != present {
-                await base.stopListening()
+                if lock.withLock({ openings == mine }) { await base.stopListening() }
                 throw CancellationError()
             }
         } catch {
-            failed()
+            if lock.withLock({ openings == mine }) { failed() }
             throw error
         }
     }

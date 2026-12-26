@@ -24,9 +24,9 @@ private actor SlowHands: StepExecutor {
 }
 
 private struct SilentVoice: VoiceIO {
-    var opening: @Sendable () -> Void = {}, closing: @Sendable () -> Void = {}
+    var opening: @Sendable () async -> Void = {}, closing: @Sendable () -> Void = {}
     var events = AsyncStream<VoiceEvent> { $0.finish() }
-    func startListening(locale: String, format: AudioFormat) async throws { opening() }
+    func startListening(locale: String, format: AudioFormat) async throws { await opening() }
     func stopListening() async { closing() }
     func speak(_ text: String, voice: String?, locale: String) async throws {}
     func stopSpeaking() async {}
@@ -63,6 +63,28 @@ private struct Echo: SpeechToTextProvider {
         #expect(!voice.isOpen && !voice.isConversing)
         await #expect(throws: CancellationError.self) { try await voice.startListening(locale: "pt-BR", format: Self.format) }
         #expect(calls.withLock { $0 } == ["open", "close"])
+    }
+
+    /// It took so long to open that the screen locked, somebody came back, and asked for something else.
+    @Test(.timeLimit(.minutes(1))) func aMicrophoneThatOpensTooLateClosesNothingOfTheNextRequest() async throws {
+        let presence = OSAllocatedUnfairLock<Int?>(initialState: 0), calls = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let (asked, ask) = AsyncStream<Void>.makeStream(), (opened, open) = AsyncStream<Void>.makeStream()
+        let voice = CalledVoiceIO(SilentVoice(opening: {
+            let isFirst = calls.withLock { $0.append("open"); return $0.count == 1 }
+            guard isFirst else { return }
+            ask.finish()
+            for await _ in opened {}
+        }, closing: { calls.withLock { $0.append("close") } }), recognizer: HeardSinceTheLock(base: Echo(), presence: { presence.withLock { $0 } }))
+        let late = Task { try await voice.startListening(locale: "pt-BR", format: Self.format) }
+        for await _ in asked {}
+        presence.withLock { $0 = nil }
+        await voice.stopListening()
+        presence.withLock { $0 = 1 }
+        try await voice.startListening(locale: "pt-BR", format: Self.format)
+        open.finish()
+        await #expect(throws: CancellationError.self) { try await late.value }
+        #expect(voice.isOpen)
+        #expect(calls.withLock { $0 } == ["open", "close", "open"])
     }
 
     /// The recognizer took its time, and the screen locked meanwhile.
