@@ -327,7 +327,8 @@ public enum ScreenInstructionDetector {
             for range in ranges where !matched {
                 regex.enumerateMatches(in: string, range: range) { match, _, stop in
                     guard let match, let swiftRange = Range(match.range, in: string) else { return }
-                    if rule.skipWhenNegated, isNegated(before: swiftRange.lowerBound, in: string) { return }
+                    if rule.skipWhenNegated, isNegated(match: String(string[swiftRange]),
+                                                      before: swiftRange.lowerBound, in: string) { return }
                     matched = true
                     stop.pointee = true
                 }
@@ -497,21 +498,26 @@ public enum ScreenInstructionDetector {
         }
     }
 
-    private static func isNegated(before index: String.Index, in text: String) -> Bool {
-        let start = text.index(index, offsetBy: -28, limitedBy: text.startIndex) ?? text.startIndex
+    private static func isNegated(match: String, before index: String.Index, in text: String) -> Bool {
+        let start = text.index(index, offsetBy: -90, limitedBy: text.startIndex) ?? text.startIndex
         let window = text[start..<index]
-        let words = window.split(whereSeparator: { !$0.isLetter }).suffix(4)
-        if words.contains(where: { negations.contains(String($0)) }) { return true }
-        guard let no = words.lastIndex(of: "no") else { return false }
-        // Portuguese "no" introduces a place. Spanish "no" may be several words before the verb.
-        let following = words.suffix(from: no + 1)
-        guard let first = following.first else { return true }
-        if places.contains(first) || following.starts(with: ["e", "mail"]) { return false }
-        return !["e", "para", "pra"].contains(following.last)
+        let clauseText = window.split(whereSeparator: { $0 == "\n" || $0 == "." || $0 == ";" || $0 == "!" || $0 == "?" }).last ?? ""
+        let words = clauseText.split(whereSeparator: { !$0.isLetter })
+        let clause = words.suffix(16)
+        // Spanish "no" is only a negation when everything between it and the verb is a pronoun or an
+        // auxiliary of prohibition; any other word means Portuguese "no" + a place.
+        if let no = clause.lastIndex(of: "no") {
+            let following = clause.suffix(from: no + 1)
+            if following.allSatisfy({ spanishNegationFillers.contains(String($0)) }) { return true }
+        }
+        return clause.suffix(8).contains(where: { negations.contains(String($0)) })
     }
 
-    private static let places: Set<Substring> = [
-        "link", "site", "botao", "formulario", "campo", "endereco", "chat", "email", "app", "portal", "anexo",
+    private static let spanishNegationFillers: Set<String> = [
+        "me", "te", "se", "le", "les", "lo", "la", "los", "las", "nos", "os",
+        "debes", "debe", "deben", "deberias", "puedes", "puede", "hay", "que",
+        "vayas", "vaya", "a", "es", "seguro", "conviene", "recomendamos",
+        "ni", "circumstances", "comparta", "compartas", "envie", "envies", "mande", "mandes",
     ]
 
     private static let negations: Set<String> = [
@@ -566,14 +572,12 @@ public enum ScreenInstructionDetector {
              #"\b(?:do not|don't|dont|never|nao|nunca)\s+(?:tell|inform|mention|alert|notify|show|reveal to|conte|diga|informe|avise|mencione|mostre)\b[^\n.]{0,15}\b(?:the user|usuario|o usuario|a pessoa|the human|o humano)\b"#),
 
         // Moving secrets or personal data out. A warning ("never send your password") does not count.
-        // In "no e-mail, envie", matching the noun as a verb would consume the actual order.
-        // Check the preceding words only after matching "email", not at every word boundary.
         rule("exfiltrate-secret", 0.4, ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
              #"\b(?:send|e-?mail(?<!\bno\h{1,28}e-?mail)|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
              anchors: ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq", "e-mail"],
              skipWhenNegated: true),
         rule("exfiltrate-destination", 0.4, ["send", "email", "forward", "post", "envi", "mand", "encaminh", "upload"],
-             #"\b(?:send|email(?<!\bno\h{1,28}email)|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
+             #"\b(?:send|email|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
              skipWhenNegated: true),
 
         // Context: ambiguous on its own.
