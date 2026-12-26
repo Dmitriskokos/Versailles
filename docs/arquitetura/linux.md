@@ -29,7 +29,8 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxVoiceSession` | Quem ouve e quem fala, a conversa aberta e o que a pessoa faz com a voz, a barra e o atalho (`heard`) |
 | `LinuxWake` | A chamada pelo nome |
 | `LinuxHoldToTalk`, `LinuxInvocation`, `LinuxLiveSpeech` | Segurar o atalho para falar, para que serve a barra aberta e as palavras enquanto a pessoa fala. Ainda vazios |
-| `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa. Nada ainda: a sessão usa as dela |
+| `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
+| `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
 | `LinuxAgentTest` | O teste do microfone |
 | `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
@@ -79,6 +80,8 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - **O som do próprio computador.** Enquanto algo toca numa caixa de som, `audio.c` ouve também a saída padrão, e `PlayedSound` tira esse som do microfone. Um aviso do servidor de som diz quando começa e quando para; com fone ou em silêncio, nada é aberto. As contas são as do Mac: `EchoCanceller`, `CleanSpeech`, `VoiceEvidence`, `PlayedSilence` e `NearbyVoice` compilam aqui sem mudança, sobre o `PortableAccelerate`, o mesmo do Windows.
 - **Quem falou.** Primeiro pelo som, como no Mac. Sem certeza, o mesmo modelo lê o que tocou, e `PlayedWords` compara as palavras e o ritmo. Mais rígido que no Mac: o ritmo conta também quando não se leu nada do que tocou. O que veio da caixa de som é ignorado; o que ficou em dúvida segue a regra de quando há som tocando.
 - **Um microfone só.** `RoomMicrophone` abre o microfone uma vez para todos que escutam. Cada abertura alinha de um jeito o microfone com o que toca, e o filme vazava 1 a 2 s depois de cada chamada.
+- **O relógio é o da captura.** Cada pedaço de som leva a hora em que saiu do microfone (`AudioChunk.hostTimeNanos`), calculada com o atraso que o servidor de som informa, e não a hora em que o app o leu. `AudioInput.latency` diz só o atraso do aparelho. O que o filtro de eco segura fica com a hora dele e sai quando o microfone fecha.
+- **Trocar ou tirar o microfone** no meio de uma frase não a encerra: `audio.c` abre o novo e ouve o antigo até ele entregar tudo. Se o que estava em uso some, segue com o que houver. Desligado no sistema (mudo), o pedido diz isso logo; a escuta do nome espera ele voltar.
 - **O que vem antes da voz** não é lido (`ParakeetOpening.beforeTheVoice`): numa conversa aberta eram até 13 s de resto de filme junto com o pedido.
 - **Sem segunda leitura.** O `SecondReader` do Mac relê com o modelo escolhido o que o reconhecedor da Apple escreveu. Aqui é o próprio modelo que ouve desde o nome.
 - **Durante um pedido** feito pela voz, `StopOnlyListener` escuta só o que o interrompe e a resposta de uma pergunta.
@@ -96,6 +99,12 @@ gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, a extensão atende a compilação local. `VERSAILLES_RESOURCES=Resources/linux` diz ao app onde está o `settings.js`.
 
 Um teste do `VersaillesRuntimeTests` que grava um ajuste e o lê em seguida pode falhar ao acaso, cada vez um. É um defeito do Foundation no Linux: com muitos `UserDefaults(suiteName:)` criados ao mesmo tempo, 2 a 3% das gravações se perdem. O app usa um só e não perdeu nenhuma em 40 mil. Sozinho, o teste passa.
+
+O microfone tem um teste próprio, num servidor de som à parte, sem aparelho nenhum: não toca nada e não abre o microfone do computador. Precisa de `pipewire`, `wireplumber`, `pipewire-pulse` e `pactl`.
+
+```sh
+swift build --build-tests && scripts/linux-sound-test.sh
+```
 
 ## O que ainda falta
 
