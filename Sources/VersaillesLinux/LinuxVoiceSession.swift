@@ -10,6 +10,7 @@ final class LinuxVoiceSession: Sendable {
     let hold = LinuxHoldToTalk()
     let invocation = LinuxInvocation()
     let liveSpeech = LinuxLiveSpeech()
+    let openWindow = LinuxOpenWindow()
 
     private struct State {
         var isAway = false
@@ -199,7 +200,8 @@ extension WindowsSessionAssembly {
             measure: { [weak self] in await self?.whoSaid($0.text, at: $0.wordTimes) },
             isItsTargetHere: { [weak self] in await self?.hasItsTarget($0, measured: $1) == true },
             wordsCount: { [uiHost] in uiHost?.invocationGivesWay() ?? true },
-            heard: { [voiceSession] event in voiceSession.invocation.state.withLock { $0.hears }?(event) }, recognizer: recognizer)
+            heard: { [voiceSession] event in voiceSession.invocation.state.withLock { $0.hears }?(event) },
+            hears: { [voiceSession] in voiceSession.openWindow.hear($0) }, recognizer: recognizer)
         // While a request runs, the same microphone hears only what stops it, and over a question its answer. Only with a
         // recognizer on this computer: nobody asked for that sound to go anywhere.
         let stopListener = parakeet.map { engine in
@@ -223,6 +225,7 @@ extension WindowsSessionAssembly {
             for await event in events {
                 await conversation?.handle(event)
                 if case let .stateChanged(state) = event {
+                    if state != .listening { voiceSession.openWindow.closed() }
                     noteSession(state)
                     if state != .idle { prepareAnswer() }
                     await names?.changed(to: state)
@@ -430,11 +433,11 @@ extension WindowsSessionAssembly {
     func openConversation(over voice: CalledVoiceIO, _ coordinator: SessionCoordinator) -> OpenConversation {
         OpenConversation(
             voice: voice,
-            session: .init(listen: { [uiOverlay] in
-                let seconds = WakeSettings.load().followUpSeconds
+            session: .init(listen: { [uiOverlay, openWindow = voiceSession.openWindow] in
                 // Up before the session listens, so no pill of listening comes first.
-                uiOverlay?.showOpenMicrophone(remaining: seconds, total: seconds, ofTheSession: true)
+                openWindow.opened(for: WakeSettings.load().followUpSeconds, on: uiOverlay)
                 if await coordinator.listenAgain() { return true }
+                openWindow.closed()
                 uiOverlay?.hideOpenMicrophone()
                 return false
             }, close: { await coordinator.endListening() }, rest: {
