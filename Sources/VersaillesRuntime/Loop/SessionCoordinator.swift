@@ -1165,6 +1165,8 @@ public actor SessionCoordinator {
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
     public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
         endVerification()
+        // Ahead of the guards: what placed the window is over by then.
+        Task { [executor = dependencies.executor] in await executor.forgetWindows() }
         guard isInterruptibleState || activeTurnTask != nil else { return }
         // Idempotency under concurrency: the first interrupt marks the bumped generation
         // synchronously (below, before any await), so a duplicate that enters during the
@@ -1643,6 +1645,7 @@ public actor SessionCoordinator {
                                        isQuestion: StopPhrases.endsAsAQuestion(transcript.text))
             if !stops { stops = await isAStopNow(transcript) }
         }
+        if stops { await dependencies.executor.forgetWindows() }
         if stops, !isAtWork, whichOne == nil {
             var isBare = StopPhrases.isBarePause(normalized: normalized, config: .default)
             // "pare" just after the assistant's last step is for the assistant, which already finished: the key

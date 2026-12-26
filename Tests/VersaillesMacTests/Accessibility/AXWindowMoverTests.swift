@@ -14,7 +14,7 @@ struct AXWindowMoverTests {
     private final class Window: MovableWindow {
         var now: Rect
         /// What it does of what it is told.
-        var isFixed = false, minimum = 0.0, isDeaf = false
+        var isFixed = false, minimum = 0.0, isDeaf = false, isShown = true
         /// How many readings a move takes, and how many moves stop halfway.
         var slides = 0, stopsHalfway = 0
         private(set) var moves = 0
@@ -100,16 +100,32 @@ struct AXWindowMoverTests {
         #expect(rests(window, at: .left, readings: 15) == nil, "it may not have begun")
         window.now = there
         #expect(rests(window, at: .left) == true && rests(window, at: .right) == false && window.moves == 0)
+        window.isShown = false
+        #expect(rests(window, at: .right) == nil, "hidden or in the Dock since: it is left there")
+        window.isShown = true
         // On its way.
         (window.now, window.slides) = (Rect(x: 900, y: 200, width: there.size.width, height: there.size.height), 40)
         window.move(to: there.origin)
         #expect(rests(window, at: .left) == true && window.moves == 1)
         (window.now, window.slides, window.stopsHalfway) = (Rect(x: 900, y: 200, width: there.size.width, height: there.size.height), 40, 1)
         window.move(to: there.origin)
-        #expect(rests(window, at: .left) == false && window.moves == 2)
+        #expect(rests(window, at: .left) == nil && window.moves == 2, "it did move: a key of the person may have put it there")
         // One of a fixed size.
         window.now = WindowPlace.bottomRight.frame(in: Self.area, keeping: Size(width: 230, height: 408))
         #expect(rests(window, at: .bottomRight) == true && rests(window, at: .top) == false)
+    }
+
+    @Test("With the margins of the system around it, the window is in its place: as it got there, and asked for again", arguments: WindowPlace.allCases, [8.0, 16])
+    func withMargins(_ place: WindowPlace, margin: Double) {
+        let whole = place.frame(in: Self.area), size = Size(width: whole.size.width - 2 * margin, height: whole.size.height - 2 * margin)
+        let window = Window(Rect(x: 300, y: 200, width: size.width, height: size.height))
+        window.slides = 12
+        window.move(to: Point(x: whole.minX + margin, y: whole.minY + margin))
+        #expect(rests(window, at: place) == true)
+        #expect(rests(window, at: place) == true && window.moves == 1)
+        // Near the edges, and no larger than it was: the item did nothing.
+        let small = Window(Rect(x: whole.minX + margin, y: whole.minY + margin, width: 300, height: 200))
+        #expect(rests(small, at: place) == false)
     }
 
     @Test("A question of the system in front of the window, and what is no question") func questions() {
@@ -148,6 +164,29 @@ struct AXWindowMoverTests {
         }
         #expect(await menu.moved == [.left, .right])
         #expect(told.withLock { $0 } == [.right])
+    }
+
+    @Test("Once the person says to stop, no window on its way is moved") func forgotten() async {
+        /// It is on its way until nobody looks any more.
+        struct Sliding: MenuCommandPressing {
+            let moved = OSAllocatedUnfairLock(initialState: 0)
+            func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome { .pressed }
+            func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? {
+                while !Task.isCancelled { await Task.yield() }
+                return false
+            }
+            func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
+                moved.withLock { $0 += 1 }
+                return false
+            }
+        }
+        let watch = WindowsOnTheirWay(), menu = Sliding(), told = OSAllocatedUnfairLock(initialState: 0)
+        watch.whenNotPlaced { _ in told.withLock { $0 += 1 } }
+        for pid in [pid_t(7), 8] { watch.watch(AppRef(name: "Lumora", pid: pid), goingTo: .left, by: menu) }
+        let looks = watch.looks
+        watch.forgetAll()
+        for look in looks { await look.value }
+        #expect(looks.count == 2 && watch.looks.isEmpty && menu.moved.withLock { $0 } == 0 && told.withLock { $0 } == 0)
     }
 
     /// (what the system keeps written about its margins, the version of macOS) and whether windows get one from the menu.

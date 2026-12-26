@@ -50,6 +50,18 @@ struct SpokenWindow {
         return result
     }
 
+    /// The stop that ends `text` right after its windows ("abre o Terminal na direita, para"): it is about them, and none is placed.
+    /// "Pausa" names a player, and "para" with no pause before it is only the beginning of "para a planilha".
+    static func stop(after text: String, using fastPath: FastPathEngine) -> LiveSpeechSegment? {
+        let tokens = LiveSpeechTokens(text)
+        guard let end = prefix(of: text, using: fastPath, isOver: true).last(where: { !$0.isBegun })?.end, tokens.tokens[end - 1].punctuationAfter,
+              let start = tokens.words[end...].firstIndex(where: { !LiveSpeechSegmenter.connectors.contains($0) }) else { return nil }
+        let said = Array(tokens.words[start...])
+        guard StopPhrases.onlyStops(tokens.text(from: start)), pauses.isDisjoint(with: said) else { return nil }
+        return LiveSpeechSegment(text: tokens.text(from: start), words: said)
+    }
+    private static let pauses: Set = ["pausa", "pausar", "pause"]
+
     /// The application called by the words in `range`, and the order that begins at `start` up to its name.
     private static func named(_ range: Range<Int>, in tokens: LiveSpeechTokens, from start: Int,
                               _ resolver: any FastPathApplicationResolving) -> (application: FastPathApplication, order: String)? {

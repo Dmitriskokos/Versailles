@@ -62,6 +62,9 @@ public protocol MenuCommandPressing: Sendable {
     /// Whether the window in front of `app` stopped at `place`, once it rests. Nil when nobody can tell, or somebody else moved it meanwhile.
     func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool?
 
+    /// The person said to stop, or asked for something else of a window: no window is looked at any more (`watchWindow`), and none is moved behind that.
+    func forgetWindows() async
+
     /// Whether that ends as the item of the menu does for `app`, so that it comes first: it is the faster of the two.
     func movesWindowsFirst(of app: AppRef) async -> Bool
 }
@@ -80,6 +83,8 @@ extension MenuCommandPressing {
     public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {}
 
     public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { nil }
+
+    public func forgetWindows() async {}
 
     public func movesWindowsFirst(of app: AppRef) async -> Bool { false }
 }

@@ -40,7 +40,8 @@ enum AXWindowMover {
     }
 
     /// Whether `window` stopped at `place`, moved by somebody else: nothing is told to it. The menu slides it there, so it is read until it rests; one that
-    /// never moved gets longer, since it may not have begun. Nil when it no longer answers, or `isOver` first.
+    /// never moved gets longer, since it may not have begun, and only that one is false. Nil for one that stopped somewhere else, where the person may
+    /// have put it with a key meanwhile, for one that is no longer shown, and when it does not answer or `isOver` comes first.
     static func rests<Window: MovableWindow>(
         _ window: Window, at place: WindowPlace, in area: Rect, isOver: () -> Bool, pause: () -> Void
     ) -> Bool? {
@@ -49,9 +50,12 @@ enum AXWindowMover {
         while !isOver(), let now = window.frame {
             if let last { (still, hasMoved) = now == last ? (still + 1, hasMoved) : (0, true) }
             if still >= 3 {
-                let isThere = leans(now, on: place, in: area)
-                if isThere, hasTheSize(now, of: wanted) { return true }
-                if still >= (hasMoved ? 10 : 25) { return isThere }
+                if leans(now, on: place, in: area), hasTheSize(now, of: wanted) { return true }
+                if still >= (hasMoved ? 10 : 25) {
+                    // One that was there already, with the margins of the system around it, has nowhere to go.
+                    let isThere = leans(now, on: place, in: area, within: hasMoved || hasTheSize(now, of: wanted, within: 2 * widestMargin) ? widestMargin : tolerance)
+                    return isThere ? true : hasMoved || !window.isShown ? nil : false
+                }
             }
             last = now
             pause()
@@ -60,16 +64,18 @@ enum AXWindowMover {
     }
 
     /// On the edges of `place`, whatever its size. One as large as the whole area is on all of them, and in no place.
-    private static func leans(_ window: Rect, on place: WindowPlace, in area: Rect) -> Bool {
+    private static func leans(_ window: Rect, on place: WindowPlace, in area: Rect, within tolerance: Double = tolerance) -> Bool {
         let home = place.frame(in: area, keeping: window.size)
         return place.isPossible(for: window.size, in: area) && abs(window.minX - home.minX) <= tolerance && abs(window.minY - home.minY) <= tolerance
     }
 
-    private static func hasTheSize(_ window: Rect, of wanted: Rect) -> Bool {
+    private static func hasTheSize(_ window: Rect, of wanted: Rect, within tolerance: Double = tolerance) -> Bool {
         abs(window.size.width - wanted.size.width) <= tolerance && abs(window.size.height - wanted.size.height) <= tolerance
     }
 
     private static let tolerance = 2.0
+    /// What the system may leave around a window it places. How much is not written anywhere, so this only tells it from a window that is elsewhere.
+    private static let widestMargin = 20.0
 
     /// Whether the menu leaves a margin around the windows it places. Only the system knows how wide, so its menu goes first then.
     /// `written`: `EnableTiledWindowMargins`, nil while nobody has touched it. macOS 27 leaves none then; the ones before are taken to leave it.
@@ -96,12 +102,15 @@ enum AXWindowMover {
 protocol MovableWindow {
     /// From the top left of the main screen; nil when it no longer answers.
     var frame: Rect? { get }
+    /// Not hidden, in the Dock or in a screen of its own.
+    var isShown: Bool { get }
     func move(to origin: Point)
     func resize(to size: Size)
 }
 
 struct AXMovableWindow: MovableWindow {
     let element: AXUIElement
+    private let application: AXUIElement
 
     /// The window `pid` has in front, and not a sheet or a panel over it. Nil for none, and for one that fills a screen of its own or is in the Dock.
     init?(inFrontOf pid: pid_t) {
@@ -114,9 +123,13 @@ struct AXMovableWindow: MovableWindow {
         let isOrdinary = { (window: AXUIElement) in Self.value(kAXSubroleAttribute as String, of: window) as? String == kAXStandardWindowSubrole as String }
         guard let found = windows.first(where: isOrdinary) ?? windows.first else { return nil }
         AXUIElementSetMessagingTimeout(found, Self.answerLimit)
-        guard !["AXFullScreen", kAXMinimizedAttribute as String].contains(where: { Self.value($0, of: found) as? Bool == true }) else { return nil }
-        element = found
+        (element, self.application) = (found, application)
+        guard !isElsewhere else { return nil }
     }
+
+    /// In the Dock, or in a screen of its own.
+    private var isElsewhere: Bool { ["AXFullScreen", kAXMinimizedAttribute as String].contains { Self.value($0, of: element) as? Bool == true } }
+    var isShown: Bool { !isElsewhere && Self.value(kAXHiddenAttribute as String, of: application) as? Bool != true }
 
     private static let answerLimit: Float = 0.25
 
@@ -152,6 +165,8 @@ extension AXMenuCommand {
         WindowsOnTheirWay.shared.forget(app.pid)
         return !SystemQuestion.isInFront(of: app.pid)
     }
+
+    public func forgetWindows() async { WindowsOnTheirWay.shared.forgetAll() }
 
     public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { WindowsOnTheirWay.shared.watch(app, goingTo: place, by: self) }
 
