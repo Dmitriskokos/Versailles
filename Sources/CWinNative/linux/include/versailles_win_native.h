@@ -19,18 +19,54 @@ extern "C" {
 void versailles_win_free(void* ptr);
 
 // --- Audio input ------------------------------------------------------------
+// Why a microphone did not open or went away. The numbers are the ones of Windows; 10 is WindowsAudioInput.noSoundErrorCode.
+enum {
+    VERSAILLES_WIN_AUDIO_ERR_NONE = 0,
+    VERSAILLES_WIN_AUDIO_ERR_NO_DEVICE = 1,
+    VERSAILLES_WIN_AUDIO_ERR_ACCESS_DENIED = 2,
+    VERSAILLES_WIN_AUDIO_ERR_IN_USE = 3,
+    VERSAILLES_WIN_AUDIO_ERR_INIT = 5,
+    VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE = 6, // no sound server, or it went away
+    VERSAILLES_WIN_AUDIO_ERR_START = 7,
+    VERSAILLES_WIN_AUDIO_ERR_DISCONNECTED = 8,
+    VERSAILLES_WIN_AUDIO_ERR_WAIT = 9, // it never said whether it opened
+    VERSAILLES_LINUX_AUDIO_ERR_NO_SOUND = 10, // it opened, and not even silence came
+    VERSAILLES_LINUX_AUDIO_ERR_MUTED = 11
+};
+
+// CLOCK_MONOTONIC in nanoseconds, the clock of the keys that the desktop tells of. Every moment of a sound is on it.
+uint64_t versailles_win_host_time(void);
+
+// ended_at: when the last sample came out of the device, versailles_win_audio_input_latency after it was heard.
 typedef void (*versailles_win_audio_chunk_callback)(
     const int16_t* samples,
     size_t sample_count,
     float rms_level,
     int sample_rate,
     int channels,
+    uint64_t ended_at,
     void* context
 );
 typedef void (*versailles_win_audio_error_callback)(int32_t error_code, const char* message, void* context);
 
+// What the shared code calls with no device of its own. The microphone of Linux is one for the whole app and opens in
+// RoomMicrophone: none of these opens anything.
+typedef void* (*versailles_win_microphone_finder)(void* context);
+void* versailles_win_audio_input_start(int target_sample_rate, int target_channels, int piece_ms, versailles_win_microphone_finder find,
+                                       void* find_context, versailles_win_audio_chunk_callback on_chunk,
+                                       versailles_win_audio_error_callback on_error, void* context, int voice_processing);
+int versailles_win_audio_input_wait_open(void* handle, int timeout_ms, int32_t* out_error, int32_t* out_hr);
+void versailles_win_audio_input_device_changed(void* handle);
+
+// These are for what versailles_linux_audio_input_start returned.
+// How long after it was heard a sound comes out of the device, in nanoseconds. 0 until the first one.
+int64_t versailles_win_audio_input_latency(void* handle);
+// Tells what was heard until now, and nothing after it returns.
 void versailles_win_audio_input_stop(void* handle);
 int versailles_win_has_microphone(void);
+// The one that opens now. kind: 0 = other, 1 = built-in, 2 = bluetooth, 3 = usb. 0 = there is none.
+int versailles_win_default_microphone_info(char* id_utf8, int id_capacity, int* out_kind, int* out_sample_rate, int* out_channels,
+                                           int* out_muted);
 
 // --- Audio output -----------------------------------------------------------
 void* versailles_win_audio_output_open(int sample_rate, int channels);
@@ -79,12 +115,30 @@ void versailles_linux_voice_unload(void* handle);
 // the volume of the loudspeaker: NULL when it did not come. `loudspeaker`: another number each time it is listened to again, 0
 // while nothing plays through any.
 typedef void (*versailles_linux_audio_compared_callback)(const int16_t* heard, const float* left, const float* right, float volume,
-                                                         int loudspeaker, void* context);
-// Stopped with versailles_win_audio_input_stop.
-void* versailles_linux_audio_input_start(versailles_linux_audio_compared_callback on_block, versailles_win_audio_error_callback on_error,
-                                         void* context);
-// 0 once the person chose another microphone, or unplugged this one.
-int versailles_linux_audio_input_is_current(void* handle);
+                                                         int loudspeaker, uint64_t ended_at, void* context);
+// From one thread, in this order. All are given.
+typedef struct {
+    // It opened. The sound follows, and may take a while.
+    void (*on_open)(void* context);
+    versailles_linux_audio_compared_callback on_block;
+    // The person chose another microphone, or unplugged this one, and what comes now is from the other. lost: what neither
+    // heard, in nanoseconds.
+    void (*on_moved)(int64_t lost, void* context);
+    // Always the last. VERSAILLES_WIN_AUDIO_ERR_NONE after a stop.
+    void (*on_end)(int32_t error, void* context);
+} versailles_linux_audio_calls;
+// Stopped with versailles_win_audio_input_stop, also when it ended by itself.
+void* versailles_linux_audio_input_start(const versailles_linux_audio_calls* calls, void* context);
+// When a microphone hears, in nanoseconds of versailles_win_host_time. next: when its next sample is heard. delay: how much later
+// it comes out of the device.
+typedef struct {
+    int64_t next, delay;
+    int has_begun, is_told;
+} versailles_linux_audio_line;
+// Samples of `length` came out at `now`, and the server says that the first one was heard at `told`: 0 when it does not say.
+void versailles_linux_audio_line_goes_on(versailles_linux_audio_line* line, int64_t now, int64_t length, int64_t told);
+// The person muted the open microphone in the system: it goes on, with silence.
+int versailles_linux_audio_input_is_muted(void* handle);
 
 // --- Downloads --------------------------------------------------------------
 // Runs a program of /usr/bin in folder_utf8. It ends with this process. NULL when it did not start; release with
@@ -95,6 +149,7 @@ int versailles_win_tool_wait(void* handle, int wait_ms);
 void versailles_win_tool_end(void* handle);
 // SHA-256 of a file, in lowercase hex. 0 when it cannot be read.
 int versailles_win_sha256(const char* path_utf8, char hex[65]);
+int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]);
 
 // --- System sound -----------------------------------------------------------
 // Process ids with a running stream on any active endpoint (capturing: 1 =

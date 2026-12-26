@@ -120,6 +120,13 @@ int versailles_win_sha256(const char *path, char hex[65]) {
     return count == 0;
 }
 
+int versailles_win_sha256_bytes(const uint8_t *bytes, size_t count, char hex[65]) {
+    char *sum = bytes || !count ? g_compute_checksum_for_data(G_CHECKSUM_SHA256, bytes, count) : NULL;
+    if (sum) g_strlcpy(hex, sum, 65);
+    g_free(sum);
+    return sum != NULL;
+}
+
 // ------------------------------------------------------------------ voice ----
 
 static uint32_t number_at(const uint8_t *bytes) {

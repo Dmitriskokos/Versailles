@@ -127,7 +127,7 @@ final class PiperVoice {
               let samples else { return nil }
         defer { versailles_win_free(samples) }
         return AudioChunk(format: AudioFormat(sampleRate: Double(description.audio.sample_rate), channelCount: 1, encoding: .pcmInt16),
-                          data: Data(bytes: samples, count: count * 2), hostTimeNanos: WindowsAudioInput.nowNanos())
+                          data: Data(bytes: samples, count: count * 2), hostTimeNanos: WindowsAudioInput.hostTimeNanos())
     }
 
     /// eSpeak answers one line for each, and the marks are not in its answer.

@@ -130,8 +130,9 @@ extension WindowsSessionAssembly {
             speechToText: recognizer,
             textToSpeech: textToSpeech,
             audioOutput: assistantSpeakers,
-            hostTime: { WindowsAudioInput.nowNanos() },
-            releasedAt: { [tail] in tail.releasedAt }
+            hostTime: { WindowsAudioInput.hostTimeNanos() },
+            releasedAt: { [tail] in tail.releasedAt },
+            voiceHeard: { MicrophoneVoiceMemory().learn($0) }
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
@@ -151,7 +152,7 @@ extension WindowsSessionAssembly {
                 audioInput: listening.commands, recognizer: ParakeetSentences(hear: engine.read),
                 mayOpenMicrophone: { [voiceSession] in !voiceSession.isAway && versailles_win_has_microphone() != 0 },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
-                hostTime: { WindowsAudioInput.nowNanos() }, onCommand: { [tail] in tail.begin() })
+                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
         }
         stateLock.withLock {
             (calledVoice, canListen, self.stopListener) = (voice, !(speechToText is UnavailableSpeechToTextProvider), stopListener)
@@ -180,9 +181,9 @@ extension WindowsSessionAssembly {
     public func heard(_ action: WindowsUIAction) {
         switch action {
         case .hotkeyPressed:
-            let listens = hearsSpeech
-            uiHost?.showInvocation(focusVoice: listens)
-            if listens { Task { await listenForTheBar() } }
+            let opening = hearsSpeech ? openAtThePress() : nil
+            uiHost?.showInvocation(focusVoice: opening != nil)
+            if let opening { Task { await listenForTheBar(opening) } }
         case let .shortcut(phase, at): voiceSession.hold.keys(phase, at: at)
         case .invocationOpened: personCalled()
         case .invocationListeningStopped: Task { await endListening() }
@@ -222,16 +223,33 @@ extension WindowsSessionAssembly {
     var hearsHere: Bool { voiceModels.inUse != nil && WindowsParakeetProvider.knows(Self.speechLocale()) }
 
     /// The bar opened to speak or type: listens at once, unless a request is under way. A reply read aloud gives way.
-    public func listenForTheBar() async {
-        // Now, and not when the session is ready.
-        voiceSession.pressBegins(tail)
+    public func listenForTheBar() async { await listenForTheBar(openAtThePress()) }
+
+    private func listenForTheBar(_ opening: Task<Void, Never>) async {
         defer { voiceSession.pressIsOver() }
         await ensureSession()
         // Still open from the last request: this is a new one.
         await endListening()
-        guard let session = currentSession() else { return }
-        let state = await session.state, isReadingAloud = await session.isReadingAloud
-        if [.idle, .interrupted, .error].contains(state) || isReadingAloud { await startListening() }
+        if let session = currentSession() {
+            let state = await session.state, isReadingAloud = await session.isReadingAloud
+            if [.idle, .interrupted, .error].contains(state) || isReadingAloud { return await startListening() }
+        }
+        await opening.value
+        await listening.closeIfUnused()
+    }
+
+    /// Now, and not when the bar and the session are ready: the person speaks with the key. ``listenForTheBar(_:)`` ends what begins here.
+    private func openAtThePress() -> Task<Void, Never> {
+        voiceSession.pressBegins(tail)
+        return Task {
+            guard hearsSpeech, !voiceSession.isAway else { return }
+            parakeetInUse()?.prepare()
+            // As `VoicePipeline` opens it: with something else, it would close and open again.
+            await listening.openAhead(VoiceInputSettings.load().inputConfiguration(
+                format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)))
+            // The screen locked meanwhile, and whoever locks found nothing open to close.
+            if voiceSession.isAway { await listening.closeIfUnused() }
+        }
     }
 
     /// The person types instead, or closed the bar: the microphone closes, and nothing is told to be interrupted.

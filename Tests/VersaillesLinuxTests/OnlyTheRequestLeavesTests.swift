@@ -133,7 +133,7 @@ struct OnlyTheRequestLeavesTests {
         defer { bench.end() }
         let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
         assembly.voiceModels = bench.voice
-        let tail = assembly.tail, now = WindowsAudioInput.nowNanos(), tenth: UInt64 = 100_000_000
+        let tail = assembly.tail, now = WindowsAudioInput.hostTimeNanos(), tenth: UInt64 = 100_000_000
         func heard(at moment: UInt64) -> AudioChunk { AudioChunk(format: format, data: voice.data, hostTimeNanos: moment) }
         tail.keep(true)
         tail.opening(.wake)
@@ -177,7 +177,7 @@ struct OnlyTheRequestLeavesTests {
 
     @Test("a call by the name does not take a request made with the key back to what was said before it")
     func theKeyGoesFirst() {
-        let session = LinuxVoiceSession(), now = WindowsAudioInput.nowNanos(), tenth: UInt64 = 100_000_000
+        let session = LinuxVoiceSession(), now = WindowsAudioInput.hostTimeNanos(), tenth: UInt64 = 100_000_000
         let tail = MicrophoneTail(now: { now }, soundPlaying: { false })
         tail.keep(true)
         tail.opening(.wake)

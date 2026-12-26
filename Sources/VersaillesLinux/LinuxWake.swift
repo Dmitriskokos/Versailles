@@ -18,6 +18,7 @@ extension WindowsSessionAssembly {
                 }, reserve: nil), isOnDevice: true)
             },
             microphone: { NameMicrophone(tail: tail) },
+            knownVoiceLevel: { MicrophoneVoiceMemory().level },
             soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
             whoSaid: { [weak self] in await self?.whoSaid([$0.phrase, $0.request].compactMap { $0 }.joined(separator: " "), at: $0.wordTimes) },
             isOrder: { [weak self, recentRequest] in

@@ -15,6 +15,8 @@ actor NameListening {
         /// Nil with no model on this computer: nothing else may hear what was said to nobody.
         var recognizer: @Sendable () -> (any WakeRecognizer)?
         var microphone: @Sendable () -> any WakeAudioSource
+        /// How loud the person's voice arrives at it.
+        var knownVoiceLevel: @Sendable () -> Float? = { nil }
         var soundPlaying: @Sendable () async -> Bool?
         /// Of a call said over that.
         var whoSaid: @Sendable (WakeActivation) async -> MeasuredVoice? = { _ in nil }
@@ -109,7 +111,7 @@ actor NameListening {
                 guard call.request == nil else { return nil }
                 return { await Self.opened(app) }
             },
-            nameSound: app.nameSound, actsAtOnce: app.actsAtOnce,
+            knownVoiceLevel: app.knownVoiceLevel, nameSound: app.nameSound, actsAtOnce: app.actsAtOnce,
             onReport: { [weak self] report in
                 switch report {
                 case .microphoneFailed: Task { await self?.microphoneFailed() }
@@ -234,7 +236,7 @@ final class NameMicrophone: WakeAudioSource, @unchecked Sendable {
     private var reading: Task<Void, Never>?
     private var gaveWay = false
 
-    init(_ microphone: any AudioInput = WindowsAudioInput(), tail: MicrophoneTail,
+    init(_ microphone: any AudioInput = WindowsAudioInput.ofTheName, tail: MicrophoneTail,
          mayOpen: @escaping @Sendable () -> Bool = { versailles_win_has_microphone() != 0 }) {
         (self.microphone, self.tail, self.mayOpen) = (microphone, tail, mayOpen)
     }

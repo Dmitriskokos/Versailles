@@ -370,7 +370,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         textInserter = WindowsTextInserter(reader: accessibility)
         microphone = WindowsAudioInput()
         let tail = MicrophoneTail(
-            now: { UInt64(Date().timeIntervalSince1970 * 1_000_000_000) },
+            now: { WindowsAudioInput.hostTimeNanos() },
+            latency: { [microphone] in microphone.latency },
             soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
         )
         self.tail = tail
