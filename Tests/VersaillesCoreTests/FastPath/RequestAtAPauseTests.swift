@@ -134,9 +134,25 @@ struct RequestAtAPauseTests {
         #expect(tail.text == rest)
     }
 
+    /// From 24 recordings: names in lower case, and "and" and "open the" heard as something else.
+    @Test("windows as Apple's recognizer writes them", arguments: [
+        ("pt-BR", "abre o terminal na direita depois abre a calculadora na esquerda e faz várias contas", ["abre o Terminal na direita", "abre a Calculadora na esquerda"], "e faz várias contas"),
+        ("pt-BR", "abre o terminal à direita e depois da calculadora da esquerda e faz várias contas.", ["abre o Terminal à direita", "da Calculadora da esquerda"], "e faz várias contas."),
+        ("en-US", "open my terminal to the right, and then open the calculator app on the left end, do a bunch of calculations as rapidly as you can.",
+         ["open my Terminal to the right", "open the Calculator app on the left"], "and, do a bunch of calculations as rapidly as you can."),
+        ("en-US", "opened the terminal on the right and then the calculator on the left end do some math", ["open the Terminal on the right", "the Calculator on the left"], "and do some math"),
+    ])
+    func asTheyAreHeard(locale: String, sentence: String, windows: [String], rest: String) {
+        let rules = RequestAtAPause(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) }, locale: locale)
+        var done: [String] = []
+        while let next = rules.mayRunAlready(in: sentence, after: done), done.count < 4 { done.append(next) }
+        #expect(done == windows)
+        #expect(rules.rest(of: done.joined(separator: ", "), in: sentence) == .request(rest, continues: false))
+    }
+
     @Test("an app that opened before its side was written is only placed", arguments: [
-        ("pt-BR", "abre o Terminal", " na direita", "põe o Terminal na direita", " e faz várias contas"),
-        ("en-US", "Open my Terminal", " to the right", "put Terminal on the right", " and do a bunch of calculations"),
+        ("pt-BR", "abre a Calculadora", " na direita", "põe Calculadora na direita", " e faz várias contas"),
+        ("en-US", "Open Calculator", " to the right", "put Calculator on the right", " and do a bunch of calculations"),
     ])
     func theSideComesLater(locale: String, opening: String, side: String, placing: String, rest: String) throws {
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: Catalog()), applicationNames: { Catalog.apps.map(\.name) })
@@ -172,6 +188,7 @@ struct RequestAtAPauseTests {
     @Test("a side alone, a denial and words to write never place windows", arguments: [
         "abre o 1Password na direita", "abre o Terminal na", "abre o Terminal na direita da planilha", "abre o Terminal na direita e não a Calculadora",
         "escreve abre o Terminal na direita e faz", "open Unknown on the left and do", "open Terminal on the right of the text",
+        "open Terminal on the right end of the text", "abre uma janela na direita e escreve", "põe o terminal na direita e escreve",
     ])
     func noWindow(_ text: String) { #expect(pause.mayRunAlready(in: text, after: []) == nil) }
 

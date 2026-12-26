@@ -456,6 +456,13 @@ public enum SpokenImperatives {
         word.hasPrefix("abr") && (4...5).contains(word.count) && !["abre", "abra", "abrir", "abril"].contains(word)
     }
 
+    /// "Opened the terminal on the left end do some math": how Apple writes "open the terminal on the left and do some math".
+    private static func misheard(_ words: [String], at index: Int) -> String? {
+        if index == 0 { return words[0] == "opened" ? "open" : nil }
+        guard words[index] == "end", ["open", "opened"].contains(words[0]), ["left", "right"].contains(words[index - 1]) else { return nil }
+        return index + 1 < words.count && words[index + 1] == "of" ? nil : "and"
+    }
+
     /// `text` with each first-person verb that opens a clause (the first word, a word after punctuation or after a
     /// connector) written as the imperative, in the case the recognizer wrote it. Everything else is kept as is.
     public static func canonical(_ text: String) -> String {
@@ -463,8 +470,8 @@ public enum SpokenImperatives {
         var result = ""
         var cursor = text.startIndex
         for (index, token) in tokens.tokens.enumerated() {
-            guard let imperative = firstPerson[token.word] else { continue }
-            let opens = index == 0 || tokens.tokens[index - 1].punctuationAfter
+            guard let imperative = firstPerson[token.word] ?? misheard(tokens.words, at: index) else { continue }
+            let opens = index == 0 || firstPerson[token.word] == nil || tokens.tokens[index - 1].punctuationAfter
                 || clauseOpeners.contains(tokens.tokens[index - 1].word)
             guard opens else { continue }
             result += text[cursor..<token.range.lowerBound]

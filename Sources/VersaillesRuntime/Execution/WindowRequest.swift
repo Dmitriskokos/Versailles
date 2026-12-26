@@ -59,7 +59,7 @@ enum WindowRequest {
 
         /// "o Safari", "essa janela", "a janela do Notas": all that is left before `end`. Nil when it is neither an
         /// application nor a window.
-        private mutating func subject(upTo end: Int, _ applications: CitedApplicationFinder) -> Subject? {
+        private mutating func subject(upTo end: Int, _ applications: CitedApplicationFinder, isAskedToOpen: Bool = false) -> Subject? {
             defer { start = end }
             var isWindow = false
             while start < end, articles.contains(plain[start]) || windows.contains(plain[start]) {
@@ -67,8 +67,10 @@ enum WindowRequest {
                 start += 1
             }
             guard start < end else { return isWindow ? .front : nil }
+            // "Abre um Safari" is how "abre o Safari" is heard; "abre uma janela" asks for a new one.
+            if ["um", "uma"].contains(plain[start]), start + 1 < end, !windows.contains(plain[start + 1]) { start += 1 }
             let nameEnd = end > start + 1 && plain[end - 1] == "app" ? end - 1 : end
-            return applications.application(named: written[start..<nameEnd].joined(separator: " ")).map(Subject.application)
+            return applications.application(named: written[start..<nameEnd].joined(separator: " "), isAskedToOpen: isAskedToOpen).map(Subject.application)
         }
 
         func hides(_ applications: CitedApplicationFinder) -> [Order]? {
@@ -98,15 +100,16 @@ enum WindowRequest {
 
         /// "Safari na esquerda e Notas na direita": every part of the request has to be one of these.
         func places(_ applications: CitedApplicationFinder) -> [Order]? {
-            var rest = self, orders: [Order] = []
+            var rest = self, orders: [Order] = [], opens = false
             rest.skip(courtesy)
             while rest.start < plain.count {
                 let hasVerb = rest.skip(placing)
+                if hasVerb { opens = opening.contains(plain[rest.start - 1]) }
                 guard let side = plain[rest.start...].firstIndex(where: { sides[$0] != nil }), let keys = sides[plain[side]]?.keys(on: system) else { return nil }
                 var end = side
                 while end > rest.start, towards.contains(plain[end - 1]) { end -= 1 }
                 // "Snap Safari left", but not "Safari left", which may be news.
-                guard end < side || hasVerb, end > rest.start, let subject = rest.subject(upTo: end, applications) else { return nil }
+                guard end < side || hasVerb, end > rest.start, let subject = rest.subject(upTo: end, applications, isAskedToOpen: opens) else { return nil }
                 orders.append(Order(application: subject.application, keys: keys))
                 rest.start = side + 1
                 rest.skip(ofTheScreen)
@@ -127,6 +130,7 @@ enum WindowRequest {
         "encoste", "encostar", "manda", "mande", "mandar", "move", "mova", "mover", "leva", "leve", "levar", "passa", "passe", "passar", "arrasta",
         "arraste", "arrastar", "abre", "abra", "abrir", "put", "place", "snap", "send", "tile", "drag", "open", "keep", "set",
     ]
+    private static let opening: Set<String> = ["abre", "abra", "abrir", "open"]
     private static let articles: Set<String> = ["o", "a", "os", "as", "do", "da", "essa", "esta", "esse", "este", "minha", "meu", "the", "this", "my", "of"]
     private static let windows: Set<String> = ["janela", "window", "app", "aplicativo"]
     private static let towards: Set<String> = [

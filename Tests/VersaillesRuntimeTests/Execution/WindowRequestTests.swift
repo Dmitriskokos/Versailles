@@ -44,6 +44,9 @@ struct WindowRequestTests {
         ("agora encosta a janela do Cartas à esquerda", ["open \"Cartas\"", left]),
         ("Open my Bloco Azul app on the left", ["open \"Bloco Azul\"", left]), ("Put Lumora on the left.", [left]), ("And Letters on the right.", ["open \"Cartas\"", right]), ("move this window to the right half of the screen", [right]),
         ("can you snap this window left", [left]),
+        // As recognizers write them.
+        ("abre o bloco azul na esquerda", ["open \"Bloco Azul\"", left]), ("abre um bloco azul na esquerda", ["open \"Bloco Azul\"", left]),
+        ("open the bloco azul on the left", ["open \"Bloco Azul\"", left]),
     ])
     func oneHalf(_ request: String, _ expected: [String]) { #expect(lines(request) == expected) }
 
@@ -61,7 +64,7 @@ struct WindowRequestTests {
 
     @Test("Anything else on one side goes to whoever reads the screen", arguments: [
         "põe o texto na esquerda", "alinha isso à direita", "põe isso na esquerda", "arrasta a foto pra direita", "vira à direita", "passa pra esquerda",
-        "clica no Lumora na direita", "põe o Lumora na esquerda e o texto na direita", "põe o Lumora na esquerda da planilha", "abre o bloco azul na esquerda",
+        "clica no Lumora na direita", "põe o Lumora na esquerda e o texto na direita", "põe o Lumora na esquerda da planilha", "põe o bloco azul na esquerda", "abre uma janela na esquerda",
         "esconde os comentários", "esconde isso", "esconde o Bloco Azul", "põe o texto e a foto lado a lado", "o Lumora ficou à esquerda no mercado",
         "put France on the map", "put the text on the left", "scroll right", "move the picture to the right", "hide the comments", "hide this", "turn left",
         "Lumora left", "", "abre o Lumora",

@@ -51,7 +51,7 @@ public struct RequestAtAPause: Sendable {
         guard !Self.held(sentence, locale: locale) else { return nil }
         var live = coordinator()
         let requests = live.atRest(transcript(sentence))
-        if !SpokenWindow.prefix(of: sentence, using: fastPath).isEmpty {
+        if !SpokenWindow.prefix(of: SpokenImperatives.canonical(sentence), using: fastPath).isEmpty {
             let ready = requests.compactMap { if case let .immediate(order) = $0.kind { order.text } else { nil } }
             guard ready.count > done.count, zip(ready, done).allSatisfy({ LiveSpeechTokens($0).words == LiveSpeechTokens($1).words }) else { return nil }
             return ready[done.count]

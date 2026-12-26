@@ -11,7 +11,7 @@ struct SpokenWindow {
     /// For an application that this sentence opened already: only its side is left to do.
     func placing(from read: Int, in tokens: LiveSpeechTokens, isEnglish: Bool) -> LiveSpeechSegment {
         let name = application.displayName
-        let order = isEnglish ? "put \(name) on the \(isLeft ? "left" : "right")" : "põe o \(name) na \(isLeft ? "esquerda" : "direita")"
+        let order = isEnglish ? "put \(name) on the \(isLeft ? "left" : "right")" : "põe \(name) na \(isLeft ? "esquerda" : "direita")"
         return LiveSpeechSegment(text: order, words: Array(tokens.words[read..<end]))
     }
 
@@ -31,10 +31,11 @@ struct SpokenWindow {
             guard end < side, end > name else { break }
             if words[end - 1] == "app" { end -= 1 }
             guard end > name else { break }
-            let subject = tokens.text(of: name..<end)
-            guard let app = resolver.application(wholeNamed: subject), resolver.tiedApplications(for: subject).isEmpty,
-                  subject.first?.isUppercase == true || resolver.isApplicationRunning(bundleID: app.bundleID) == true else { break }
-            result.append(Self(segment: LiveSpeechSegment(text: tokens.text(of: start..<(side + 1))), application: app,
+            let subject = tokens.text(of: name..<end), before = start < name ? tokens.text(of: start..<name) + " " : ""
+            guard let app = resolver.application(wholeNamed: subject), resolver.tiedApplications(for: subject).isEmpty else { break }
+            // Recognizers write "terminal": the session is told that it is a name.
+            let order = before + subject.prefix(1).uppercased() + subject.dropFirst() + " " + tokens.text(of: end..<(side + 1))
+            result.append(Self(segment: LiveSpeechSegment(text: order), application: app,
                                start: start, end: side + 1, isLeft: lefts.contains(words[side])))
             start = side + 1
             while start < words.count, LiveSpeechSegmenter.connectors.contains(words[start]) { start += 1 }
@@ -43,7 +44,7 @@ struct SpokenWindow {
     }
 
     private static let opening = ["abre", "abra", "abrir", "open"]
-    private static let articles = ["o", "a", "os", "as", "meu", "minha", "my", "the", "app", "aplicativo"]
+    private static let articles = ["o", "a", "os", "as", "um", "uma", "do", "da", "meu", "minha", "my", "the", "app", "aplicativo"]
     private static let towards = ["na", "no", "à", "a", "ao", "pra", "para", "do", "da", "lado", "metade", "on", "to", "the"]
     private static let lefts = ["esquerda", "esquerdo", "left"]
     private static let sides = lefts + ["direita", "direito", "right"]
