@@ -96,6 +96,25 @@ struct EarlyRoundTests {
         #expect(session.early.first?.hasPrefix("early round=1 used=yes") == true, "\(session.early)")
     }
 
+    @Test("as the app comes, nothing is asked while an application opens: one call, on the screen that was confirmed", arguments: [true, false])
+    func openedAsItComes(_ byTheWords: Bool) async {
+        let session = makeSession(byTheWords ? ["click @b\ndone\n"] : ["open \"Notas\"\n", "click @b\ndone\n"], opens: notes,
+                                  isWholeRouter: byTheWords, whileOpening: false)
+        await session.observer.onWait { early in
+            // The whole answer is in before the screen is handed out: with the switch on, it is asked on it.
+            if !byTheWords { #expect(await waitUntil { session.log.lines.contains { $0.hasPrefix("call ") && $0.contains("round=0 ") } }) }
+            for _ in 0..<200 {
+                early(.screen(reading(second, 2, of: notes)))
+                await Task.yield()
+            }
+            return reading(second, 3, of: notes)
+        }
+        await session.run(byTheWords ? "abre as Notas e clica em Confirmar" : "abre os detalhes e organiza o que aparecer")
+        #expect(session.early.isEmpty, "\(session.early)")
+        #expect(session.writer.requests.count == (byTheWords ? 1 : 2))
+        #expect(await session.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["open", "click"])
+    }
+
     @Test("the text is written with no round: nothing is asked ahead of it", arguments: ["abre as Notas e escreve um poema", "open Notes and write a poem"])
     func writtenDirectly(_ request: String) async {
         let session = makeSession(["Rosas são vermelhas"], opens: notes, isWholeRouter: true)
@@ -386,7 +405,7 @@ struct EarlyRoundTests {
 
     /// `time`: what the limits of the loop run on; the real clock when there is none.
     private func makeSession(_ answers: [String?], sound: SwitchedSound? = nil, time: ManualTimeSource? = nil, opens app: AppRef? = nil,
-                             isWholeRouter: Bool = false) -> Session {
+                             isWholeRouter: Bool = false, whileOpening: Bool = true) -> Session {
         let writer = ScriptedWriter(answers), overlay = LoopFakeOverlay()
         let executor = FakeStepExecutor(customHandler: app.map { app in { @Sendable step in
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
@@ -402,6 +421,8 @@ struct EarlyRoundTests {
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60),
                                                    firstTextBeforeNewTry: .seconds(60))
         engine.onPlannerCall = { log.append("call " + $0.logLine) }
+        var configuration = SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false)
+        if whileOpening { configuration.asksWhileOpening = true }
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
@@ -409,9 +430,7 @@ struct EarlyRoundTests {
                 gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(),
                 overlay: overlay, journal: ActionJournal(), eventBus: EventBus(), userActivity: activity,
                 diagnostics: log.append, mediaPlayback: sound),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20),
-                                                           reopenListeningOnAsk: false),
-            timeSource: time?.source ?? .continuous)
+            configuration: configuration, timeSource: time?.source ?? .continuous)
         return Session(coordinator: coordinator, observer: observer, writer: writer, executor: executor, overlay: overlay,
                        log: log)
     }
