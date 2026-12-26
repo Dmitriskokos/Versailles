@@ -44,11 +44,14 @@ public protocol InputDriver: Sendable {
     /// Every access returns a new independent broadcast stream, so multiple interruption watchers
     /// can subscribe without competing for the same events.
     var userActivity: AsyncStream<UserInputEvent> { get }
+    /// Why nothing may act on the screen now, nil when it may: asked before each step.
+    var outOfReach: ScreenOutOfReach? { get }
 }
 
 public extension InputDriver {
     /// Drivers that cannot tell: nothing is assumed about the pointer or the screens.
     func pointerSurroundings() async -> PointerSurroundings { PointerSurroundings() }
+    var outOfReach: ScreenOutOfReach? { nil }
 }
 
 /// Opens, activates and inspects applications.

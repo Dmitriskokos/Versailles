@@ -25,7 +25,7 @@ final class LinuxVoiceSession: Sendable {
         var isFollowed = false
         var lastOpening: Task<Bool, Never>?
         var limit = Duration.seconds(10)
-        var test: (any AudioInput)?
+        var test: (any AudioInput & AnyObject)?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -130,7 +130,7 @@ final class LinuxVoiceSession: Sendable {
     }
 
     /// False: nobody is there to see that the microphone is open.
-    func testBegins(with microphone: any AudioInput) -> Bool {
+    func testBegins(with microphone: any AudioInput & AnyObject) -> Bool {
         state.withLock {
             guard !$0.isAway else { return false }
             $0.test = microphone
@@ -138,11 +138,14 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    /// False: the screen locked meanwhile, and what it heard is nobody's.
-    func testEnded() -> Bool {
+    /// Nobody closed it since: not the lock, nor the person, nor another test in its place.
+    func isTest(_ microphone: any AudioInput & AnyObject) -> Bool { state.withLock { $0.test === microphone } }
+    func testEnded(_ microphone: any AudioInput & AnyObject) { state.withLock { if $0.test === microphone { $0.test = nil } } }
+    /// For the person to close it.
+    func takeTest() -> (any AudioInput)? {
         state.withLock {
             defer { $0.test = nil }
-            return $0.test != nil
+            return $0.test
         }
     }
 }
@@ -515,9 +518,12 @@ extension WindowsSessionAssembly {
 
     /// The model chosen for this computer. With none in use, it leaves the memory.
     func parakeetInUse() -> WindowsParakeet? {
-        let folder = voiceModels.inUse.flatMap(voiceModels.folder(of:))
+        let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
         return stateLock.withLock {
-            if parakeet?.folder != folder { parakeet = folder.map { WindowsParakeet(folder: $0) } }
+            if parakeet?.folder != folder {
+                // Settings then offers to download it again.
+                parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
+            }
             return parakeet
         }
     }

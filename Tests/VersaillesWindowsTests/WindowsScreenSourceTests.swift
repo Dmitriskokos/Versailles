@@ -302,13 +302,17 @@ struct WindowsScreenSourceTests {
     // MARK: When there is no screen to picture
 
     @Test func whatIsOverTheScreen() {
-        func reason(locked: Bool = false, _ desktop: String? = "Default", front: String? = "Exemplo") -> ScreenOutOfReach? {
-            .reason(isLocked: locked, desktop: desktop, front: front)
+        func reason(_ desktop: String? = "Default", front: String? = "Exemplo",
+                    program: String? = nil) -> ScreenOutOfReach? {
+            .reason(desktop: desktop, frontProgram: program, frontClass: front)
         }
         #expect(reason() == nil && reason(front: nil) == nil && reason("") == nil)
         #expect(reason(nil) == .systemWindow && reason("Winlogon") == .systemWindow)
-        #expect(reason(locked: true, nil) == .locked && reason("Screen-saver") == .locked)
+        #expect(reason("Screen-saver") == .locked)
         #expect(reason(front: "Credential Dialog Xaml Host") == .systemWindow)
+        for program in ["consent", "CredentialUIBroker", "LogonUI", "LockApp", "CONSENT"] {
+            #expect(reason(program: program) == .systemWindow, "\(program)")
+        }
     }
 
     @Test(arguments: ScreenOutOfReach.allCases)
@@ -372,7 +376,8 @@ struct WindowsScreenSourceTests {
     /// On a desktop the person can see, nothing is in the way.
     @Test(.enabled(if: hasScreen)) func aDesktopInReachHasNoReason() {
         #expect(ScreenOutOfReach.now() == nil)
-        #expect(versailles_win_is_locked() == 0)
+        #expect(versailles_win_session_locked() != 1, "not knowing is an answer too: the desktop decides")
+        #expect(versailles_win_desktop_locked() == 0)
     }
 
     // MARK: What is painted over

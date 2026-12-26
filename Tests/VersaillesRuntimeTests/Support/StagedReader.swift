@@ -17,6 +17,18 @@ final class StagedReader: AccessibilityReader, @unchecked Sendable {
         var target: ElementSigns?
         var value = "0"
         var isPage = true
+        /// What the page adds to the time of a whole reading.
+        var pageCost = Duration.zero
+        /// What else the window shows.
+        var others: [ScreenElement] = []
+        /// Whether the window has something in it yet.
+        var isFilled = true
+        /// The reading ran out of time before the end of the window.
+        var isCutShort = false
+        var pageFingerprint: UInt64?
+        /// The whole window cannot be read, as while it gives its place to another.
+        var isUnreadable = false
+        var announces = true
     }
 
     static let questionCost = Duration.milliseconds(2)
@@ -27,6 +39,7 @@ final class StagedReader: AccessibilityReader, @unchecked Sendable {
     private var scene: Scene
     private var listeners: [UUID: (app: AppRef?, AsyncStream<AccessibilityChange>.Continuation)] = [:]
     private var questions = 0
+    private var trees = 0
 
     init(_ scene: Scene, clock: any ObservationClock) { (self.scene, self.clock) = (scene, clock) }
 
@@ -34,9 +47,11 @@ final class StagedReader: AccessibilityReader, @unchecked Sendable {
     /// How many applications are listened to, and how many questions were asked so far.
     var listenerCount: Int { lock.withLock { listeners.count } }
     var questionCount: Int { lock.withLock { questions } }
+    /// How many times the whole window was read.
+    var treeCount: Int { lock.withLock { trees } }
     func change(_ body: @Sendable (inout Scene) -> Void) { lock.withLock { body(&scene) } }
-    func announce(_ kind: AccessibilityChange.Kind) {
-        let (all, app) = lock.withLock { (Array(listeners.values), scene.front) }
+    func announce(_ kind: AccessibilityChange.Kind, from other: AppRef? = nil) {
+        let (all, app) = lock.withLock { (Array(listeners.values), other ?? scene.front) }
         for (wanted, continuation) in all where wanted == nil || wanted?.pid == app?.pid {
             continuation.yield(AccessibilityChange(kind: kind, app: app, at: Date()))
         }
@@ -51,15 +66,22 @@ final class StagedReader: AccessibilityReader, @unchecked Sendable {
 
     func frontmostApplication() async throws -> AppRef? { now.front }
     func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
-        let scene = try await ask(query.maxDepth == 0 ? Self.questionCost : Self.treeCost)
+        let stops = query.stopsAtPage && now.isPage
+        let scene = try await ask(query.maxDepth == 0 || stops ? Self.questionCost : Self.treeCost + now.pageCost)
         guard let front = scene.front else { throw VersaillesError.unsupported("nobody in front") }
+        if query.maxDepth > 0 {
+            if scene.isUnreadable { throw VersaillesError.unsupported("no window to read") }
+            if !stops { lock.withLock { trees += 1 } }
+        }
         var elements: [ScreenElement] = []
         if let window = scene.window {
             elements.append(ScreenElement(id: ElementID(rawValue: "w"), role: .window, rawRole: "AXWindow", title: scene.title,
                                           frame: window, app: front))
-            if query.maxDepth > 0 {
+            if query.maxDepth > 0, scene.isFilled {
                 elements.append(ScreenElement(id: ElementID(rawValue: "page"), role: .group, rawRole: scene.isPage ? "AXWebArea" : "AXGroup",
                                               frame: window, app: front))
+            }
+            if query.maxDepth > 0, scene.isFilled, !stops {
                 elements.append(ScreenElement(id: ElementID(rawValue: "link"), role: .link, rawRole: "AXLink", title: "Vídeo",
                                               frame: Rect(x: 40, y: 80, width: 200, height: 30), actions: ["AXPress"], app: front))
                 elements.append(ScreenElement(id: ElementID(rawValue: "text"), role: .staticText, rawRole: "AXStaticText",
@@ -67,9 +89,11 @@ final class StagedReader: AccessibilityReader, @unchecked Sendable {
             }
         }
         if let focus = scene.focus { elements.append(focus) }
+        if query.maxDepth > 0 { elements += scene.others }
         var snapshot = AccessibilitySnapshot(app: front, windowTitle: scene.window == nil ? nil : scene.title, elements: elements,
                                              capturedAt: Date(), focusedElement: scene.focus?.id)
         snapshot.windowIdentity = scene.identity
+        (snapshot.truncated, snapshot.pageFingerprint) = (scene.isCutShort || stops, scene.pageFingerprint)
         return snapshot
     }
     func focusedElementNow(in app: AppRef) async throws -> ScreenElement? {
@@ -82,7 +106,7 @@ final class StagedReader: AccessibilityReader, @unchecked Sendable {
             return [scene.page, scene.target]
         }
     }
-    func observesChanges(of app: AppRef) -> Bool? { true }
+    func observesChanges(of app: AppRef) -> Bool? { now.announces }
     func changes(for app: AppRef?) -> AsyncStream<AccessibilityChange> {
         AsyncStream { continuation in
             let id = UUID()

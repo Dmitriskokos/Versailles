@@ -53,7 +53,8 @@ enum {
 
 typedef void (*versailles_win_presence_callback)(int signal, void* context);
 void versailles_win_keys_set_presence_callback(versailles_win_presence_callback callback, void* context);
-// Queries the current session state: locked (0/1) and active on screen (0/1). Returns 1 when read.
+// Queries the current session state: locked (-1 unknown, 0 unlocked, 1 locked) and active on screen (0/1).
+// Returns 1 when the session query answered.
 int versailles_win_session_facts(int* out_locked, int* out_on_screen);
 // Last reported laptop lid state: 1 = closed, 0 = open, -1 = unknown (no lid or not yet reported).
 int versailles_win_lid_closed(void);
