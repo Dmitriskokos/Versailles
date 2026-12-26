@@ -107,6 +107,7 @@ export class Cursor {
         // Of a click before: the ring goes to its end, and the arrow stays.
         this._isLeaving = false;
         this._arrow.remove_transition('translation-y');
+        this._arrow.translation_y = 0;
         this._caret.show();
         if (!isStill()) animate(this._caret, 'opacity', [255, Math.round(255 * BLINK.to)], BLINK.ms, {repeats: true});
     }
@@ -136,7 +137,10 @@ export class Cursor {
         }
     }
 
-    _float() { animate(this._arrow, 'translation-y', [0, FLOAT.by], FLOAT.ms, {repeats: true}); }
+    _float() {
+        // Typing can start during the trip. The trip still lands, but the arrow stays beside the caret.
+        if (!this._caret.visible) animate(this._arrow, 'translation-y', [0, FLOAT.by], FLOAT.ms, {repeats: true});
+    }
 
     _put(x, y) { this._sprite.set_position(x - SIDE / 2, y - SIDE / 2); }
 
