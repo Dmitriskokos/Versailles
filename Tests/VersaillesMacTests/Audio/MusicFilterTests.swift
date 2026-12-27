@@ -425,6 +425,22 @@ struct MusicFilterTests {
         #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "with no time gone by")
     }
 
+    /// Talk that asks for nothing is told by the sound alone, and the question it may answer asks again.
+    @Test func wordsToldByTheSoundAloneLeaveNoSoundEither() async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let answer = times([800, 300])
+        lane.close()
+        #expect(filter.whoSaidBySound("sim", at: answer, from: .request) == .room)
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "with no time gone by")
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == .room)
+        filter.forget()
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == nil)
+    }
+
     /// "Sim, pode apagar" over a video is measured as it is written, and once more for the question it answers, maybe with the microphone
     /// closed by then.
     @Test("the same words have one answer, however often it is asked and with their sound gone", arguments: [
