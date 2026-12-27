@@ -41,6 +41,7 @@ extension WindowsSettings {
                          word: Shared.ask(locale: locale))]
             }
         } + [
+            .note(Shared.sectionFooter(locale: locale)),
             .group(Shared.blockedTitle(locale: locale)),
             .row(Shared.blockedDetails(locale: locale), Shared.blockedFooter(locale: locale)),
         ]

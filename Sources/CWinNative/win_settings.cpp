@@ -43,6 +43,7 @@ constexpr int kWidth = 864, kHeight = 554, kMinWidth = 760, kMinHeight = 520;
 constexpr int kSide = 24;      // from the window's edge to the panels
 constexpr int kPad = 12;       // inside a panel, and between two controls
 constexpr int kRing = 4;       // around a control, for the mark of the keyboard focus
+constexpr int kChipHigh = 28, kChipCross = 27; // a word of a list; the cross at its end, with the space after it
 constexpr int kBar = 14;       // where the scroll bar is, inside the window's edge
 constexpr int kTabsTop = 20, kTabsHeight = 38, kPageTop = 78;
 constexpr int kSwitchWide = 38, kSwitchHigh = 23;
@@ -81,9 +82,12 @@ struct Item {
     int width = 0;             // of a field; how much, of a progress; how many lines, of what is tall
     bool on = false, enabled = true;
     bool story = false, footer = false, leftSide = false;
-    std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, bare, or the card before it goes on: joined, or parted by a line
+    std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, bare, or the card before it goes on: joined, parted by a line, or inline
     bool lead = false;  // a switch before the words of its row
     bool shared = false; // in a card of many rows: the words under a title, and what the row has
+    bool needsText = false; // a button that is off while there is nothing in the field before it
+    bool centered = false; // a field with what is typed in its middle
+    bool dim = false;   // the words of a field that is off
     bool inRow = false; // the state of a provider, as heavy as its name
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
@@ -211,7 +215,11 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             continue;
         }
         Item item{Kind::Note, field(1)};
-        if (kind == L"note") item = {Kind::Note, L"", field(1)};
+        if (kind == L"note") {
+            item = {Kind::Note, L"", field(1)};
+            const auto before = std::find_if(items.rbegin(), items.rend(), [](const Item& other) { return other.kind == Kind::Switch; });
+            if (field(2) == L"switch" && before != items.rend()) before->help = sentences(before->help, field(1));
+        }
         else if (kind == L"switch") {
             item.kind = Kind::Switch;
             item.text = rowTitle.empty() ? rowDetail : rowTitle;
@@ -239,6 +247,8 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             item.detail = field(4);
             item.help = sentences(rowDetail, item.detail);
             if (kind == L"text" && !field(5).empty()) item.text = field(5);
+            item.enabled = kind != L"text" || field(6).empty();
+            item.centered = kind == L"text" && !items.empty() && items.back().kind == Kind::Detail && items.size() > 1 && items[items.size() - 2].surface == L"inline";
         } else if (kind == L"secret") {
             item.kind = Kind::Secret;
             item.text = rowTitle;
@@ -252,7 +262,9 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             item.look = kind == L"button" ? field(3) : L"main";
             item.value = kind == L"button" ? L"" : field(3);
             item.enabled = kind != L"button" || field(4).empty();
+            item.needsText = kind == L"button" && field(4) == L"typed";
             item.badge = field(5);
+            item.on = kind == L"button" && field(6) == L"1";
             item.help = rowTitle.empty() ? rowDetail : rowTitle;
             item.wide = kind == L"recorder" && field(4) == L"wide";
         } else if (kind == L"status") {
@@ -370,7 +382,7 @@ Theme themeNow(bool light) {
             c(0x142449), c(0xffffff), c(0xffffff, 0.047), c(0xd2d2d2)};
 }
 
-enum Face { Body, Strong, Small, Badge, Big, Icon, SmallIcon, Hero, StepTitle, NarrowTitle, WelcomeBody, StoryBody, Key, SmallKey, Action, Mini, Notice, Count, Faces };
+enum Face { Body, Strong, Small, Badge, Big, Icon, SmallIcon, Hero, StepTitle, NarrowTitle, WelcomeBody, StoryBody, Key, SmallKey, Action, Mini, Notice, Count, Heading, Faces };
 constexpr struct { int size, weight; const wchar_t *name, *older; } kFaces[Faces] = {
     {14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI"},
     {14, FW_SEMIBOLD, L"Segoe UI Variable Text Semibold", L"Segoe UI Semibold"},
@@ -390,6 +402,7 @@ constexpr struct { int size, weight; const wchar_t *name, *older; } kFaces[Faces
     {11, FW_BOLD, L"Segoe UI Variable Small Bold", L"Segoe UI Bold"},
     {12, FW_SEMIBOLD, L"Segoe UI Variable Small Semibold", L"Segoe UI Semibold"},
     {31, FW_SEMIBOLD, L"Segoe UI Variable Display Semibold", L"Segoe UI Semibold"},
+    {14, FW_BOLD, L"Segoe UI Variable Text Bold", L"Segoe UI Bold"}, // the title of a section, a row or a card: Semibold puts a quarter less ink there than the Mac
 };
 
 // ---------------------------------------------------------------------------
@@ -403,7 +416,7 @@ struct Panel : RECT { bool open = false, line = false, capsule = false, shared =
 // A row being dragged by its handle: until it ends, the page draws a picture of each row, and the controls are out of sight.
 struct Drag {
     HWND grip = nullptr;  // where the mouse went down
-    bool active = false, settling = false, told = false;
+    bool active = false, settling = false, placed = false; // let go; at its place
     int start = 0;        // where the mouse was, on the page
     size_t from = 0, to = 0;
     double at = 0;        // how far the row is from its place
@@ -483,7 +496,8 @@ bool isIcon(const Item& item) { return item.kind == Kind::Button && item.look ==
 bool sameTabs(const Item& x, const Item& y) { return x.kind == Kind::Tab && y.kind == Kind::Tab && x.id == y.id && x.aside == y.aside; }
 bool isAdd(const Item& item) { return isIcon(item) && item.badge == L"\uE710"; }
 bool isMinus(const Item& item) { return isIcon(item) && item.badge == L"\uE738"; }
-bool goesOn(const Item& row) { return row.kind == Kind::Title && (row.surface == L"joined" || row.surface == L"parted"); }
+bool isChip(const Item& item) { return item.kind == Kind::Button && item.look == L"chip"; }
+bool goesOn(const Item& row) { return row.kind == Kind::Title && (row.surface == L"joined" || row.surface == L"parted" || row.surface == L"inline"); }
 // In the footer of the setup: what takes the person on, and what takes them back.
 bool isPrimary(const Item& item) { return g->setupMode && item.footer && item.look == L"main" && item.id != L"welcome.close"; }
 bool isBack(const Item& item) { return g->setupMode && item.footer && item.id == L"welcome.back"; }
@@ -593,21 +607,23 @@ void drawWave(Graphics& canvas, const RECT& r, double level) {
 
 // Our own drawings in the dark disc of the Mac, as wide and as thick as the ones it has there.
 enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice };
-void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1) {
+// `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker.
+void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1, bool heads = false) {
     const Theme& t = g->theme;
     const RectF whole = exact(r);
     const REAL u = whole.Width / 28;
+    const bool ringed = !heads || t.highContrast;
     RectF ring = whole;
-    ring.Inflate(-u * 0.4f, -u * 0.4f);
+    if (ringed) ring.Inflate(-u * 0.4f, -u * 0.4f);
     Gdiplus::SolidBrush fill(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength));
     canvas.FillEllipse(&fill, ring);
     Gdiplus::LinearGradientBrush prism(whole, dobra::rgb(0x65c8f0, strength), dobra::rgb(0x3b3fd0, strength), Gdiplus::LinearGradientModeHorizontal);
     Gdiplus::SolidBrush plain(t.text);
     Gdiplus::Pen edge(t.highContrast ? static_cast<Gdiplus::Brush*>(&plain) : &prism, u * 0.8f);
-    canvas.DrawEllipse(&edge, ring);
+    if (ringed) canvas.DrawEllipse(&edge, ring);
 
-    const Color ink = t.highContrast ? t.text : dobra::rgb(0xc9ecf8, strength), wash = t.highContrast ? t.window : dobra::rgb(0xc9ecf8, 0.28 * strength);
-    Gdiplus::Pen pen(ink, u * 1.4f);
+    const Color ink = t.highContrast ? t.text : dobra::rgb(heads ? 0x65f3ff : 0xc9ecf8, strength), wash = t.highContrast ? t.window : dobra::rgb(0xc9ecf8, 0.28 * strength);
+    Gdiplus::Pen pen(ink, u * (heads ? 2.1f : 1.4f));
     pen.SetStartCap(Gdiplus::LineCapRound);
     pen.SetEndCap(Gdiplus::LineCapRound);
     pen.SetLineJoin(Gdiplus::LineJoinRound);
@@ -654,12 +670,14 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1)
         return;
     }
     case Glyph::Words: // a letter and the cursor after it
-        line(7.6, 19, 11, 9.4); line(11, 9.4, 14.4, 19); line(8.9, 15.6, 13.1, 15.6);
-        line(18.6, 8.6, 18.6, 19.6); line(17, 8, 20.2, 8); line(17, 20.2, 20.2, 20.2);
+        line(6.8, 19, 10.6, 9.2); line(10.6, 9.2, 14.4, 19); line(8.4, 15.9, 12.8, 15.9);
+        pen.SetWidth(u * 1.4f);
+        line(19.4, 7.4, 19.4, 21); line(17.6, 6.9, 21.2, 6.9); line(17.6, 21.5, 21.2, 21.5);
         return;
     case Glyph::Voice: {
-        const double tall[] = {3, 7, 11, 5.5, 9, 3.6};
-        for (int i = 0; i < 6; ++i) line(7.2 + i * 2.7, 14 - tall[i] / 2, 7.2 + i * 2.7, 14 + tall[i] / 2);
+        const double tall[] = {3, 7, 11, 5.5, 9, 3.6}, more = heads ? 1.25 : 1;
+        if (heads) pen.SetWidth(u * 1.8f);
+        for (int i = 0; i < 6; ++i) line(7.2 + i * 2.7, 14 - tall[i] * more / 2, 7.2 + i * 2.7, 14 + tall[i] * more / 2);
         return;
     }
     case Glyph::Paste:
@@ -692,8 +710,12 @@ bool isChosen(const RECT& panel) {
 }
 
 void drawDrag(HDC dc, int left, int top);
+// The setup has two columns, side by side: the height alone does not say it. A control at the end of a row goes out of it with its focus mark.
+bool isWithin(const RECT& r, const RECT& first, const RECT& last) {
+    return r.top >= first.top && r.bottom <= last.bottom && r.left >= first.left - s(kRing) && r.right <= first.right + s(kRing);
+}
 // Where the rows are that a handle puts in order, while one of them is dragged.
-bool isDragged(const RECT& r) { return g->drag.active && r.top >= g->drag.rows.front().top && r.bottom <= g->drag.rows.back().bottom; }
+bool isDragged(const RECT& r) { return g->drag.active && isWithin(r, g->drag.rows.front(), g->drag.rows.back()); }
 
 // What is behind the controls of the page, from the point `left`, `top` of it.
 void drawPage(HDC dc, int left, int top) {
@@ -956,6 +978,37 @@ bool isOpen(const Item& item) {
     return false;
 }
 
+// A word of a list, with the cross that takes it away. As on the Mac, a still light goes through it.
+void drawChip(HDC dc, const Item& item, const RECT& r, bool hover) {
+    const Theme& t = g->theme;
+    const bool here = GetFocus() == item.window, marked = here || item.on;
+    const auto share = [&](double strength) { return Color(static_cast<BYTE>(255 * strength), t.accent.GetR(), t.accent.GetG(), t.accent.GetB()); };
+    {
+        Graphics canvas(dc);
+        smooth(canvas);
+        const double round = kChipHigh / 2.0;
+        if (!t.highContrast) {
+            const RectF whole = exact(r);
+            Gdiplus::GraphicsPath shape;
+            dobra::roundRect(shape, whole, whole.Height / 2);
+            RectF around = whole;
+            around.Inflate(0, 1);
+            Gdiplus::LinearGradientBrush light(around, dobra::rgb(0xffffff, t.light ? 0.95 : 0.15), dobra::rgb(0xffffff, t.light ? 0.55 : 0.06),
+                                               Gdiplus::LinearGradientModeVertical);
+            canvas.FillPath(&light, &shape);
+        }
+        const Color inside = t.highContrast ? t.window : marked ? share(0.16) : hover ? share(0.06) : Color(0, 0, 0, 0);
+        box(canvas, r, round, inside, marked ? t.accent : t.highContrast ? t.border : dobra::rgb(t.light ? 0x000000 : 0xffffff, 0.13), here ? 2 : 1);
+        const REAL x = r.right - f(15), y = (r.top + r.bottom) / 2.0f;
+        Gdiplus::Pen cross(t.highContrast ? t.text : Color(hover ? 230 : 153, t.text.GetR(), t.text.GetG(), t.text.GetB()), f(1.5));
+        cross.SetStartCap(Gdiplus::LineCapRound);
+        cross.SetEndCap(Gdiplus::LineCapRound);
+        canvas.DrawLine(&cross, x - f(2.9), y - f(2.9), x + f(2.9), y + f(2.9));
+        canvas.DrawLine(&cross, x - f(2.9), y + f(2.9), x + f(2.9), y - f(2.9));
+    }
+    write(dc, item.badge, {r.left + s(12), r.top, r.right - s(2 + kChipCross) + 1, r.bottom}, Notice, t.text);
+}
+
 // The field that is clicked to press another shortcut.
 void drawRecorder(HDC dc, const Item& item, const RECT& r, const RECT& face, bool hover) {
     const Theme& t = g->theme;
@@ -1033,15 +1086,15 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         if (!item.mark.empty()) {
             Graphics canvas(dc);
             smooth(canvas);
-            drawDisc(canvas, {r.left, (r.top + r.bottom - s(22)) / 2, r.left + s(22), (r.top + r.bottom - s(22)) / 2 + s(22)}, glyphOf(item.mark));
-            words.left += s(28);
+            drawDisc(canvas, {r.left, (r.top + r.bottom - s(24)) / 2, r.left + s(24), (r.top + r.bottom - s(24)) / 2 + s(24)}, glyphOf(item.mark), 1, true);
+            words.left += s(31);
         }
-        write(dc, item.text, words, Strong, t.text);
+        write(dc, item.text, words, Heading, t.text);
         return;
     }
-    case Kind::Title: write(dc, item.text, r, item.wide ? Notice : Strong, t.text, kWrapped); return;
+    case Kind::Title: write(dc, item.text, r, item.surface == L"inline" ? Body : item.wide ? Notice : Heading, item.dim ? t.off : t.text, kWrapped); return;
     case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small,
-                             item.wide && isOpen(item) ? t.text : item.wide || item.shared || isOpen(item) || !(&item)[-1].mark.empty() ? t.soft : t.text2, kWrapped); return;
+                             item.dim ? t.off : item.wide && isOpen(item) ? t.text : item.wide || item.shared || isOpen(item) || !(&item)[-1].mark.empty() ? t.soft : t.text2, kWrapped); return;
     case Kind::Note: write(dc, item.text, r, Small, isProviders() || g->setupMode ? t.soft : t.text2, kWrapped); return;
     case Kind::Tab: drawChoice(item.window, dc, r, item.on, item.shared); return;
     case Kind::Handle: { // each half draws its part of the six dots
@@ -1162,10 +1215,10 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             }
             words.right -= s(28 + kPad);
         }
-        const SIZE title = measure(item.text, Strong);
+        const SIZE title = measure(item.text, Heading);
         const SIZE detail = measure(item.detail, Small, words.right - words.left);
         words.top = middle - (title.cy + detail.cy) / 2;
-        write(dc, item.text, {words.left, words.top, words.right, words.top + title.cy}, Strong, t.text);
+        write(dc, item.text, {words.left, words.top, words.right, words.top + title.cy}, Heading, t.text);
         if (!item.badge.empty()) {
             const SIZE badge = measure(item.badge, Badge);
             const int x = words.left + title.cx + s(8), y = words.top + (title.cy - s(16)) / 2 + 1;
@@ -1182,6 +1235,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
     }
     case Kind::Button: case Kind::Recorder: {
         const RECT face = inset(r, s(kRing));
+        if (isChip(item)) { drawChip(dc, item, r, hover); return; }
         if (item.wide) { drawRecorder(dc, item, r, face, hover); return; }
         const bool main = item.look == L"main" && item.enabled, link = item.look == L"link";
         const bool down = SendMessageW(item.window, BM_GETSTATE, 0, 0) & BST_PUSHED;
@@ -1338,7 +1392,7 @@ HBITMAP lookOf(RECT row, double by) {
     HGDIOBJ old = SelectObject(dc, look);
     drawPage(dc, row.left, row.top);
     for (const Item& item : items) {
-        if (!item.window || item.at.top < row.top || item.at.bottom > row.bottom || !(GetWindowLongPtrW(item.window, GWL_STYLE) & WS_VISIBLE)) continue;
+        if (!item.window || !isWithin(item.at, row, row) || !(GetWindowLongPtrW(item.window, GWL_STYLE) & WS_VISIBLE)) continue;
         const RECT whole{0, 0, item.at.right - item.at.left, item.at.bottom - item.at.top};
         if (whole.right <= 0 || whole.bottom <= 0) continue;
         HBITMAP one = CreateCompatibleBitmap(screen, whole.right, whole.bottom);
@@ -1369,7 +1423,7 @@ void liftRows() {
     for (const Item& item : g->items()) {
         if (item.kind != Kind::Handle || item.look != L"up") continue;
         for (const Panel& panel : g->panels) {
-            if (!panel.line || item.at.top < panel.top || item.at.bottom > panel.bottom) continue;
+            if (!panel.line || !isWithin(item.at, panel, panel)) continue;
             if (item.window == drag.grip || (&item)[1].window == drag.grip) from = drag.rows.size();
             drag.rows.push_back(panel);
         }
@@ -1406,12 +1460,17 @@ void dragTo(int by) {
     redrawRows();
 }
 
-// The order goes to who saves it once. Then the rows wait, as they were left, for the description that has it.
+// The order goes to who saves it once, as soon as the row is let go: closing the window while it goes to its place does not lose it. Then the rows
+// wait, as they were left, for the description that has it.
 void tellOrder() {
     Drag& drag = g->drag;
-    if (drag.told || !drag.settling || drag.to == drag.from) return;
-    drag.told = true;
+    if (drag.to == drag.from) return;
     if (const Item* grip = itemOf(drag.grip)) tell(grip->id, std::to_wstring(static_cast<int>(drag.to) - static_cast<int>(drag.from)));
+}
+
+// What an update waits for has ended. Posted, because the control is still in the middle of it.
+void resume() {
+    if (!g->waiting.empty()) PostMessageW(g->main, WM_APP, 0, 0);
 }
 
 // The controls come back. `place` puts them where they go.
@@ -1420,13 +1479,14 @@ void dropRows() {
     KillTimer(g->page, kDragTimer);
     for (HBITMAP look : g->drag.looks) DeleteObject(look);
     g->drag = {};
+    resume();
 }
 
 // Every 15 ms, until all is in its place.
 void moveRows() {
     Drag& drag = g->drag;
     if (!drag.active) { KillTimer(g->page, kDragTimer); return; }
-    if (drag.told) { dropRows(); place(); return; } // nobody answered
+    if (drag.placed) { dropRows(); place(); return; } // nobody answered
     const double part = isAnimated() ? 0.3 : 1;
     bool moved = false;
     const auto near0 = [&](double& now, double wanted) {
@@ -1441,8 +1501,9 @@ void moveRows() {
     if (moved) { redrawRows(); return; }
     if (!drag.settling) return;
     if (drag.to == drag.from) { dropRows(); place(); return; }
+    drag.placed = true;
     SetTimer(g->page, kDragTimer, 1500, nullptr);
-    tellOrder();
+    resume();
 }
 
 void letGo(bool there) {
@@ -1451,6 +1512,7 @@ void letGo(bool there) {
     if (drag.settling) return;
     if (!there) drag.to = drag.from;
     drag.settling = true;
+    tellOrder();
 }
 
 void drawDrag(HDC dc, int left, int top) {
@@ -1523,6 +1585,7 @@ int widthOf(const Item& item, int room) {
     switch (item.kind) {
     case Kind::Switch: return s(kSwitchWide) + (item.word.empty() ? 0 : s(9) + measure(item.word, Body).cx + 1);
     case Kind::Button: case Kind::Recorder: {
+        if (isChip(item)) return measure(item.badge, Notice).cx + s(12 + 2 + kChipCross) + 1;
         if (isIcon(item)) return s(isAdd(item) ? 52 : isMinus(item) ? 28 : 32);
         if (isBack(item)) return s(46);
         if (isPrimary(item)) return (std::max)(s(144), static_cast<int>(measure(item.text, Action).cx) + s(24 + 13 + 20 + 24));
@@ -1680,7 +1743,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             beginRow();
             const int room = wide - 2 - s(kPad * 3 + 18) - (!item.look.empty() ? s(kSampleWide + kPad) : onPage(L"actions") ? s(28 + kPad) : 0);
             const int height = (std::max)(item.look.empty() ? s(49) : s(70),
-                                          static_cast<int>(measure(item.text, Strong).cy + measure(item.detail, Small, room).cy) + s(isDense() ? 14 : 22));
+                                          static_cast<int>(measure(item.text, Heading).cy + measure(item.detail, Small, room).cy) + s(isDense() ? 14 : 22));
             item.at = {left + 1, y, right - 1, y + height};
             y += height;
             break;
@@ -1719,10 +1782,43 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 capsules.push_back(rule);
                 y = rule.bottom + s(kPad);
             } else {
-                y += s(std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return control.kind == Kind::Tab; }) ? kPad : 9);
+                y += s(item.surface == L"inline" ? 6 : std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return control.kind == Kind::Tab; }) ? kPad : 9);
             }
             const size_t drawn = capsules.size();
             for (size_t k = first; k < end; ++k) items[k].shared = shared;
+            const bool chips = shared && first < end && isChip(items[first]);
+            item.dim = detail.dim = false;
+            detail.shared = shared;
+            if (chips || item.surface == L"inline") { // from the left, one after the other
+                const int from = left + s(kPad), to = right - s(kPad);
+                int x = from;
+                item.at = detail.at = {x, y, x, y};
+                if (chips) {
+                    for (size_t k = first; k < end; ++k) {
+                        const int width = (std::min)(widthOf(items[k], wide), to - from);
+                        if (x > from && x + width > to) { x = from; y += s(kChipHigh + 6); }
+                        items[k].at = {x, y, x + width, y + s(kChipHigh)};
+                        x += width + s(6);
+                    }
+                    y += s(kChipHigh);
+                } else {
+                    const auto inLine = [&](Item& one, const SIZE& size) {
+                        one.at = {x, y + (s(32) - size.cy) / 2, x + size.cx, y + (s(32) - size.cy) / 2 + size.cy};
+                        x += size.cx + s(8);
+                    };
+                    const SIZE title = measure(item.text, Body), after = measure(detail.text, Small);
+                    inLine(item, {title.cx + s(2), title.cy});
+                    for (size_t k = first; k < end; ++k) {
+                        inLine(items[k], {s(items[k].width), s(32)});
+                        if (!items[k].enabled) item.dim = detail.dim = true;
+                    }
+                    inLine(detail, {after.cx + s(2), after.cy});
+                    y += s(32);
+                }
+                if (!hasNext) y += s(kPad) - 1;
+                i = end - 1;
+                break;
+            }
             for (size_t k = first; k < end; ++k) items[k].inRow = items[k].kind == Kind::Status && item.surface == L"line" && isProviders();
             detail.wide = bare && before && item.text.empty(); // the words of the switch
             if (bare && item.text.empty() && !progress && !before && !grip) { // everything from the left, one after the other
@@ -1767,7 +1863,6 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             // In such a card, words that would have a switch before them or two buttons beside them have a line of their own.
             const bool apart = shared && !detail.text.empty() && !item.text.empty()
                 && (before || std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1);
-            detail.shared = shared;
             for (size_t k = end; k-- > first;) {
                 Item& control = items[k];
                 if (&control == before) { tallest = (std::max)(tallest, s(kSwitchHigh)); continue; }
@@ -1777,7 +1872,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     while (begins > first && sameTabs(items[begins - 1], control)) --begins;
                     int around = 0;
                     const int asks = capsuleWidth(items, begins, k, wide, around);
-                    if (edge - asks - s(kPad) < x + (std::min)(static_cast<int>(measure(item.text, Strong).cx), wide / 2)) {
+                    if (edge - asks - s(kPad) < x + (std::min)(static_cast<int>(measure(item.text, Heading).cx), wide / 2)) {
                         under = &items[begins];
                     } else {
                         capsules.push_back(capsule(begins, k, edge - asks, 0, asks, around));
@@ -1798,14 +1893,14 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 tallest = (std::max)(tallest, height);
             }
             // A state and the buttons that leave the words no room go below them.
-            const int asked = (std::max)(measure(item.text, Strong).cx, apart ? 0 : measure(detail.text, Small).cx);
+            const int asked = (std::max)(measure(item.text, Heading).cx, apart ? 0 : measure(detail.text, Small).cx);
             const bool lower = !item.text.empty() && edge - x < (std::min)(s(170), asked) && std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1;
             if (lower) {
                 edge = right - inner;
                 tallest = before ? s(kSwitchHigh) : grip ? s(44) : 0;
             }
             const int room = (std::max)(1, edge - x); // the words keep the same margin on the right as on the left
-            const SIZE title = measure(item.text, notice ? Notice : Strong, room), below = measure(detail.text, detail.wide ? Body : Small, apart ? right - left - 2 * inner : room);
+            const SIZE title = measure(item.text, notice ? Notice : Heading, room), below = measure(detail.text, detail.wide ? Body : Small, apart ? right - left - 2 * inner : room);
             Item* field = isHere(end) && items[end].wide && items[end].kind == Kind::Recorder ? &items[end] : nullptr;
             const bool wave = progress && progress->kind == Kind::Level && g->setupMode;
             const int text = title.cy + (apart ? 0 : below.cy) + (wave ? s(66) : progress ? s(11) : 0);
@@ -2285,11 +2380,6 @@ bool ordinaryKeyCurrentlyDown() {
     return false;
 }
 
-// What an update waits for has ended. Posted, because the control is still in the middle of it.
-void resume() {
-    if (!g->waiting.empty()) PostMessageW(g->main, WM_APP, 0, 0);
-}
-
 // The keys pressed while a shortcut is recorded. They reach nothing else.
 bool recording(HWND window, UINT message, WPARAM key, LPARAM how, LRESULT& answer) {
     answer = 0;
@@ -2330,12 +2420,45 @@ bool recording(HWND window, UINT message, WPARAM key, LPARAM how, LRESULT& answe
     }
 }
 
+// The words of a list are one stop for Tab: the one that had the keyboard last. A click on the word only chooses it: the cross takes it away, and so do
+// the keys that erase, and Enter and Space, which are also what a screen reader does.
+bool chipHeard(const Item& chip, UINT message, WPARAM w, LPARAM l) {
+    switch (message) {
+    case WM_SETFOCUS:
+        for (const Item& other : g->items()) {
+            if (!isChip(other) || !other.window) continue;
+            const LONG_PTR style = GetWindowLongPtrW(other.window, GWL_STYLE);
+            SetWindowLongPtrW(other.window, GWL_STYLE, &other == &chip ? style | WS_TABSTOP : style & ~static_cast<LONG_PTR>(WS_TABSTOP));
+        }
+        return false;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+        RECT r;
+        GetClientRect(chip.window, &r);
+        if (GET_X_LPARAM(l) >= r.right - s(kChipCross)) return false;
+        SetFocus(chip.window);
+        return true;
+    }
+    case BM_CLICK: {
+        const std::wstring id = chip.id;
+        SetFocus(chip.window);
+        tell(id);
+        return true;
+    }
+    case WM_KEYDOWN:
+        if (w != VK_DELETE && w != VK_BACK) return false;
+        tell(chip.id);
+        return true;
+    default: return false;
+    }
+}
+
 LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR isTab) {
     if (!g) return DefSubclassProc(window, message, w, l);
     if (message == WM_CAPTURECHANGED) resume();
     LRESULT answer;
     if (recording(window, message, w, l, answer)) return answer;
     if (const Item* item = itemOf(window); item && item->kind == Kind::Handle && gripped(window, *item, message, w, l, answer)) return answer;
+    if (const Item* item = itemOf(window); item && isChip(*item) && chipHeard(*item, message, w, l)) return 0;
     const auto isList = [&] { const Item* item = itemOf(window); return item && item->kind == Kind::List; };
     switch (message) {
     case WM_PAINT: case WM_PRINTCLIENT:
@@ -2535,15 +2658,15 @@ void create(Item& item, bool startsOptions) {
         item.window = make(L"BUTTON", item.text, BS_PUSHBUTTON | (item.look == L"up" ? stop : 0), parent, controlProc);
         break;
     case Kind::Button: case Kind::Recorder:
-        item.window = make(L"BUTTON", item.text, BS_PUSHBUTTON | stop, parent, controlProc);
-        if (isIcon(item) || isBack(item)) tip(item);
+        item.window = make(L"BUTTON", item.text, BS_PUSHBUTTON | (isChip(item) && !startsOptions ? 0 : stop), parent, controlProc);
+        if (isIcon(item) || isBack(item) || isChip(item)) tip(item);
         break;
     case Kind::List:
         item.window = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | stop, parent, controlProc);
         fill(item);
         break;
     case Kind::Text: case Kind::Secret:
-        item.window = make(L"EDIT", item.value, ES_AUTOHSCROLL | (item.kind == Kind::Secret ? ES_PASSWORD : 0) | stop, parent, fieldProc);
+        item.window = make(L"EDIT", item.value, ES_AUTOHSCROLL | (item.kind == Kind::Secret ? ES_PASSWORD : 0) | (item.centered ? ES_CENTER : 0) | stop, parent, fieldProc);
         item.empty = item.value.empty();
         break;
     case Kind::Search: item.window = make(L"EDIT", L"", ES_AUTOHSCROLL | stop, parent, fieldProc); break;
@@ -2590,10 +2713,35 @@ void removeControls() {
     }
 }
 
+// The field a button takes its text from: the one before it.
+const Item* fieldOf(const Item& adder) {
+    const std::vector<Item>& items = g->items();
+    const Item* field = nullptr;
+    for (const Item& item : items) {
+        if (&item == &adder) return field;
+        if (item.kind == Kind::Text) field = &item;
+    }
+    return nullptr;
+}
+
+// On while there is something to take.
+void turnAdders() {
+    for (Item& item : g->items()) {
+        if (!item.needsText || !item.window) continue;
+        const Item* field = fieldOf(item);
+        const std::wstring typed = field && field->window ? textOf(field->window) : L"";
+        const bool on = field && field->enabled && std::any_of(typed.begin(), typed.end(), [](wchar_t c) { return !std::iswspace(c); });
+        if (on == item.enabled) continue;
+        item.enabled = on;
+        EnableWindow(item.window, on);
+    }
+}
+
 void createControls() {
     std::vector<Item>& items = g->items();
     for (size_t i = 0; i < items.size(); ++i) if (items[i].kind == Kind::Found) sift(items, i, L"");
     for (size_t i = 0; i < items.size(); ++i) create(items[i], !i || items[i - 1].kind != items[i].kind || (items[i].kind == Kind::Tab && !sameTabs(items[i - 1], items[i])));
+    turnAdders();
     place();
 }
 
@@ -2645,6 +2793,16 @@ HWND successor(const Item& gone, const std::vector<Item>& before) {
         return nullptr;
     };
     if (const HWND same = usable(gone)) return same;
+    if (isChip(gone)) { // the next one takes its place, so Delete can be pressed again
+        size_t at = 0;
+        for (const Item& old : before) if (isChip(old)) { if (isSame(old, gone)) break; ++at; }
+        HWND chip = nullptr;
+        for (const Item& item : g->items()) if (isChip(item) && (!chip || at-- > 0)) chip = item.window;
+        if (chip) return chip;
+    }
+    if (gone.needsText) { // it took what was typed: Tab was on its way from the field to what comes after
+        for (const Item& item : g->items()) if (isSame(gone, item)) if (const HWND after = GetNextDlgTabItem(g->main, item.window, FALSE)) return after;
+    }
     HWND next = nullptr;
     if (isButton(gone) && !gone.help.empty()) {
         const auto last = std::find_if(before.rbegin(), before.rend(), [&](const Item& old) { return isButton(old) && old.help == gone.help; });
@@ -2704,6 +2862,7 @@ void refresh(std::vector<Item>& items, std::vector<Item>& next) {
             break;
         }
         now.empty = item.empty; // of the text it has by now
+        if (now.needsText) now.enabled = item.enabled; // what is typed says it
         if (now.enabled != item.enabled) EnableWindow(item.window, now.enabled);
         if (now.help != item.help) setName(item.window, HelpText_Property_GUID, now.help);
         if (now.detail != item.detail && isField(item)) InvalidateRect(item.window, nullptr, TRUE);
@@ -2876,7 +3035,6 @@ void syncMode(bool nextSetup, std::vector<Page>& pages) {
 
 void receive(const std::string& description, const std::wstring& section) {
     g->waiting.clear(); // this one is newer
-    tellOrder();
     dropRows();
     const std::vector<Fields> lines = linesOf(description);
     std::vector<Page> pages = pagesOf(lines);
@@ -2968,6 +3126,7 @@ void heard(HWND control, UINT code) {
         InvalidateRect(control, nullptr, TRUE);
     }
     if (code == EN_CHANGE && isTall(item->kind)) fitBar(control);
+    if (code == EN_CHANGE && item->kind == Kind::Text) turnAdders();
     if (g->ours) return;
     switch (item->kind) {
     case Kind::Switch:
@@ -2986,7 +3145,13 @@ void heard(HWND control, UINT code) {
         cardsChanged();
         tell(item->id, item->value);
         return;
-    case Kind::Button: if (code == BN_CLICKED) tell(item->id); return;
+    case Kind::Button:
+        if (code != BN_CLICKED) return;
+        if (item->needsText) { // the keyboard goes back to the field, for the next one
+            if (const Item* field = fieldOf(*item)) { commit(const_cast<Item&>(*field)); SetFocus(field->window); }
+        }
+        tell(item->id);
+        return;
     case Kind::Recorder:
         if (code != BN_CLICKED) return;
         if (g->recorder) return stopRecording();
@@ -3117,7 +3282,12 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
         SetBkColor(reinterpret_cast<HDC>(w), g->theme.field.ToCOLORREF());
         return reinterpret_cast<LRESULT>(g->fieldBrush);
-    case WM_CTLCOLORSTATIC: // text that is only to read: the words of the page are drawn by us and do not ask
+    case WM_CTLCOLORSTATIC: // text that is only to read, or a field that is off: the words of the page are drawn by us and do not ask
+        if (const Item* item = itemOf(reinterpret_cast<HWND>(l)); item && item->shared) {
+            SetTextColor(reinterpret_cast<HDC>(w), g->theme.off.ToCOLORREF());
+            SetBkColor(reinterpret_cast<HDC>(w), g->theme.panel.ToCOLORREF());
+            return reinterpret_cast<LRESULT>(g->panelBrush);
+        }
         SetTextColor(reinterpret_cast<HDC>(w), g->theme.text.ToCOLORREF());
         SetBkColor(reinterpret_cast<HDC>(w), g->theme.key.ToCOLORREF());
         return reinterpret_cast<LRESULT>(g->keyBrush);
@@ -3343,7 +3513,9 @@ void update(const std::string& description) {
     // Until a click ends, or a list closes, the control has to be the same one, or what is being done with it is lost.
     const HWND held = GetCapture();
     const auto isOpen = [](const Item& item) { return item.kind == Kind::List && SendMessageW(item.window, CB_GETDROPPEDSTATE, 0, 0); };
-    if ((held && (IsChild(g->page, held) || itemOf(held))) || std::any_of(g->items().begin(), g->items().end(), isOpen)) g->waiting = description;
+    // And a row that was let go gets to its place first.
+    const bool goes = g->drag.settling && !g->drag.placed;
+    if (goes || (held && (IsChild(g->page, held) || itemOf(held))) || std::any_of(g->items().begin(), g->items().end(), isOpen)) g->waiting = description;
     else receive(description, L"");
 }
 

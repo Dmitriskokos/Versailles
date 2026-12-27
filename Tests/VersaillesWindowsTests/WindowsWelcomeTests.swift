@@ -337,6 +337,10 @@ import WinSDK
         // Browser history on by default; failure log off by default (Decision 5)
         #expect(lines.contains(.toggle("welcome.history", true, side: .left)))
         #expect(lines.contains(.toggle("welcome.failureLog", false, side: .left)))
+        for id in ["welcome.history", "welcome.failureLog"] { // what is agreed to is said with the switch
+            let place = try #require(lines.firstIndex { $0.id == id })
+            if case .note(_, explains: true) = lines[place + 1] {} else { Issue.record("\(id) has no words") }
+        }
         #expect(await logStore.isEnabled == false)
 
         await bench.take("welcome.history\t0", "welcome.failureLog\t1")

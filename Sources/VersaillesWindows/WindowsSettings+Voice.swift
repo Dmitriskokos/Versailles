@@ -90,7 +90,8 @@ struct WindowsPersonalWordsEditor: Equatable, Sendable {
         let count: Int
     }
 
-    static let shownAtFirst = 12
+    /// About five lines of them, as on the Mac.
+    static let shownAtFirst = 24
 
     var draft = ""
     private(set) var repeated: Set<String> = []
@@ -319,7 +320,7 @@ extension WindowsSettings {
             wake.sensitivity = sensitivity
         case "followUp.enabled": wake.followUpEnabled = value == "1"
         case "followUp.seconds":
-            guard let seconds = Int(value) else { return }
+            guard let seconds = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
             wake.setFollowUpSeconds(seconds)
         default: return
         }
@@ -628,19 +629,22 @@ extension WindowsSettings {
             .tabs("wake.sensitivity", value: wake.sensitivity.rawValue,
                   WakeSensitivity.allCases.map { .init(value: $0.rawValue, title: WakeSettingsText.sensitivity($0, preferredLanguages: languages)) }),
         ] + wakeTestLines(wake) + [
-            .row(text("Continuar ouvindo depois do pedido", "Keep listening after a request"),
-                 text("Fale de novo sem usar o atalho. Só com a voz neste computador.",
-                      "Speak again without using the shortcut. Only with the voice on this computer."), on: .parted),
+            // The Mac's words, all true here too: what is said right after may go with the screen to the text model (`mayGoOn`), and a click on
+            // the open microphone ends it. That a voice over the internet does not go on is only of this system.
+            .row(WakeSettingsText.followUpToggle(preferredLanguages: languages),
+                 text("Só com a voz neste computador. ", "Only with the voice on this computer. ")
+                     + WakeSettingsText.followUpExplanation(seconds: wake.followUpSeconds, preferredLanguages: languages), on: .parted),
             .toggle("followUp.enabled", wake.followUpEnabled, side: .left),
-            .list("followUp.seconds", value: String(wake.followUpSeconds), width: 140,
-                  Set([15, 30, 60, 120, 300, wake.followUpSeconds]).sorted().map { .init(value: String($0), title: time($0)) }),
+            .row(WakeSettingsText.followUpSeconds(preferredLanguages: languages),
+                 "\(WakeSettings.followUpSecondsRange.lowerBound)–\(WakeSettings.followUpSecondsRange.upperBound)", on: .inline),
+            .text("followUp.seconds", value: String(wake.followUpSeconds), width: 66, enabled: wake.followUpEnabled),
         ]
     }
 
     private var personalWordsLines: [SettingsLine] {
         let list = PersonalWords.load(from: defaults)
         let isFull = list.words.count >= PersonalWords.maximumCount
-        let placeholder = list.isEmpty
+        let placeholder = isFull ? text("Lista cheia", "The list is full") : list.isEmpty
             ? text("Escreva a primeira palavra", "Type the first word")
             : text("Outra palavra", "Another word")
         var lines: [SettingsLine] = [
@@ -648,13 +652,9 @@ extension WindowsSettings {
             .row("", text("Nomes que o Versailles costuma ouvir errado, como GitHub ou um sobrenome. Valem na voz deste computador e na pela internet.",
                       "Names Versailles tends to mishear, like GitHub or a surname. Used by voice on this computer and over the internet.")),
         ]
-        if isFull {
-            lines.append(.status(.plain, text("Lista cheia", "The list is full")))
-        } else {
-            lines.append(.row("", on: .joined))
-            lines.append(.text("words", value: hearing.words.draft, width: 200, hint: placeholder))
-            lines.append(.button("words.add", text("Adicionar", "Add")))
-        }
+        lines += [.row("", on: .joined),
+                  .text("words", value: isFull ? "" : hearing.words.draft, width: 200, hint: placeholder, enabled: !isFull),
+                  .adder("words.add", text("Adicionar", "Add"))]
         if isFull {
             lines += [.row("", on: .joined), .status(.plain, personalWordsFullMessage(refused: hearing.words.refusal?.count ?? 0))]
         } else if let refusal = hearing.words.refusal {
@@ -663,12 +663,9 @@ extension WindowsSettings {
         if !hearing.words.repeated.isEmpty {
             lines += [.row("", on: .joined), .status(.plain, personalWordsRepeatedMessage(hearing.words.repeated))]
         }
-        for word in hearing.words.shown(in: list) {
-            let detail = hearing.words.repeated.contains(word) ? text("Já está na lista.", "Already on the list.") : ""
-            lines += [
-                .row(word, detail, on: .joined),
-                .icon("words.remove:\(word)", text("Remover “\(word)”", "Remove “\(word)”"), .minus),
-            ]
+        if !list.isEmpty { lines.append(.row("", on: .joined)) }
+        lines += hearing.words.shown(in: list).map { word in
+            .chip("words.remove:\(word)", word: word, name: text("Remover “\(word)”", "Remove “\(word)”"), lit: hearing.words.repeated.contains(word))
         }
         if list.words.count > WindowsPersonalWordsEditor.shownAtFirst {
             let title = hearing.words.showsAll
@@ -714,14 +711,6 @@ extension WindowsSettings {
             return text("\(word) já está na lista.", "\(word) is already in the list.")
         }
         return text("\(repeated.count) já estavam na lista.", "\(repeated.count) were already in the list.")
-    }
-
-    private func time(_ seconds: Int) -> String {
-        switch seconds {
-        case 60: text("1 minuto", "1 minute")
-        case let seconds where seconds.isMultiple(of: 60): text("\(seconds / 60) minutos", "\(seconds / 60) minutes")
-        default: text("\(seconds) segundos", "\(seconds) seconds")
-        }
     }
 
     static let voiceLicense = URL(string: "https://creativecommons.org/licenses/by/4.0/")!
