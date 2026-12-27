@@ -877,8 +877,9 @@ public struct ActionExecutor: Sendable {
     /// with the keyboard. Waits until it is in front with a window and names a focused element, which need not be a
     /// text field (a calculator's display); never longer than `windowWait`. Both are asked of the application.
     /// `withFocus`: false when only the window is needed, to be put in a place. Some never name a focused element (an Electron page), and all
-    /// of the wait went by with the window there.
+    /// of the wait went by with the window there. On Linux the shell knows of it first, and it is waited for there (`WindowPlace.isMovedByTheSystem`).
     private func awaitWindow(of app: AppRef, withFocus: Bool) async throws {
+        if system == .linux, !withFocus { return }
         let started = ContinuousClock.now
         for _ in 0..<Self.windowChecks where ContinuousClock.now - started < Self.windowWait {
             if let front = try? await accessibility.frontmostApplication(), front.pid == app.pid,

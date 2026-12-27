@@ -9,6 +9,7 @@ import VersaillesCore
 ///
 /// A yes is worth the same whoever says it and whatever it approves, a payment or a deletion for good included. What is asked of it:
 /// - all of it approves (`ConfirmationMatcher`): "sim, mas não" refuses;
+/// - it was heard as it was said: a cough read louder may be any word (`Transcript.wasRaised`). A no counts all the same;
 /// - it began with its question on the screen, and since then no refusal stands and nothing heard is still to be read (`WordsOnTheirWay`);
 /// - nothing of this computer and nobody on a call was to be heard meanwhile, or the voice was measured to be in the room. The name and
 ///   the shortcut are no such proof: a video says the name, and the microphone of the shortcut hears the video too.
@@ -56,14 +57,15 @@ enum AnswerGate {
         var call = Sign.unknown
         /// What the words were measured to be, against what this computer played.
         var voice: MeasuredVoice?
+        /// It came in too low, and was only understood once read louder.
+        var wasRaised = false
     }
 
     static func decide(_ answer: Answer, to question: Question) -> Verdict {
-        switch ConfirmationMatcher.classify(answer.words, to: question.act, expectedTerms: question.terms) {
-        case .reject: return .refuses
-        case .nonAuthorizingAffirmative, .bargeIn: return .asksAgain(.notTheWords)
-        case .approve: break
-        }
+        let reading = ConfirmationMatcher.classify(answer.words, to: question.act, expectedTerms: question.terms)
+        if reading == .reject { return .refuses }
+        if answer.wasRaised { return .asksAgain(.tooLow) }
+        guard reading == .approve else { return .asksAgain(.notTheWords) }
         // "Confirma?" may be said to somebody else in the room.
         if answer.origin == .openMicrophone, !ConfirmationMatcher.isAnswerAlone(answer.words, to: question.act) { return .asksAgain(.notTheWords) }
         if answer.voice == .loudspeaker { return .asksAgain(.loudspeaker) }
@@ -146,7 +148,7 @@ extension AnswerGate.Answer {
     init(_ transcript: Transcript, during span: SpeechSpan) {
         self.init(words: transcript.text, origin: transcript.origin, span: span)
         signs = [transcript.conversation.map { $0 == .silence ? .no : .yes }, transcript.soundWhileSaid.map { .init($0) }].compactMap(\.self)
-        voice = transcript.measured
+        (voice, wasRaised) = (transcript.measured, transcript.wasRaised)
     }
 }
 

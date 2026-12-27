@@ -141,8 +141,7 @@ enum OwnProcessAccessibility {
     /// The on-screen windows, front to back, from the window server. Owner pid, bounds and alpha are
     /// available without the Screen Recording permission; window titles, which need it, are not read.
     static func onScreenWindowsFrontToBack() -> [WindowInfo]? {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        guard let list = WindowList.onScreen() else {
             return nil
         }
         return list.compactMap { entry in
@@ -164,7 +163,7 @@ enum OwnProcessAccessibility {
     }
 
     /// The visible windows of this process, from AppKit, converted to global top-left points. Used only
-    /// when the window-server list is unavailable, so a hit test never waits on the main thread otherwise.
+    /// when the window-server list is unavailable.
     ///
     /// - Parameter clickableOnly: leaves out windows that let the mouse through, such as the drawn cursor.
     @MainActor
