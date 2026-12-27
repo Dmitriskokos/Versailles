@@ -224,7 +224,9 @@ public final class MicrophoneTail: @unchecked Sendable {
     }
 
     /// What was heard since the press, or just before it, by the microphone that is open.
-    func sinceThePress() -> [Heard] { withState { state in state.line.compactMap { $0.since(state.begins) } } }
+    func sinceThePress() -> (from: UInt64, heard: [Heard]) {
+        withState { state in (state.begins, state.line.compactMap { $0.since(state.begins) }) }
+    }
     /// Nothing heard after this was said with the shortcut held; nil while it is down.
     var endOfThePress: UInt64? { releasedAt.map(end(ofAReleaseAt:)) }
     private func end(ofAReleaseAt moment: UInt64) -> UInt64 { moment + UInt64((Self.afterTheRelease + latency()) / .nanoseconds(1)) }

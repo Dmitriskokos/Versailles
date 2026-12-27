@@ -109,9 +109,8 @@ public actor SharedMicrophone {
                 }
                 heldFollows = heldFollows || tail.goesOn(with: .request)
                 let heard = tail.take(chunk, level: level, from: .request, keeps: keeps, isRead: listener != nil)
-                if listener != .requests {
-                    held.hear(heldFollows ? [MicrophoneTail.Heard(chunk: chunk, level: level, microphone: .request)] : heard)
-                }
+                // Also what an open conversation hears, until the session changes over to who holds the shortcut.
+                held.hear(heldFollows ? [MicrophoneTail.Heard(chunk: chunk, level: level, microphone: .request)] : heard)
                 if givesItsOwn { output?.yield(chunk) } else { give(heard) }
             }
         }

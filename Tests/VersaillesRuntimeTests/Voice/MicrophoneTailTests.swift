@@ -765,6 +765,26 @@ struct HeldSpeechTests {
         #expect(device.opens == ["open", "close"])
     }
 
+    /// "Ativar escuta" listens already, or hears the reply being read, until the session changes over to the shortcut.
+    @Test func whatTheOpenConversationHearsAfterThePressIsKeptToo() async throws {
+        let conversation = Ear(try await shared.requests.start(configuration))
+        speak(0, 400)
+        #expect(await eventually { conversation.heard == all(0, 400) })
+        await press(at: 400)
+        speak(400, 700)
+        #expect(await isKept(until: 700))
+        await shared.requests.stop()
+        #expect(await eventually { conversation.isOver })
+        speak(700, 900)
+        #expect(await isKept(until: 900))
+        let request = try await listenInTurn()
+        speak(900, 1_000)
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(400, 1_000))
+        #expect(device.opens == ["open", "close"])
+    }
+
     /// Let go before its turn: the microphone closes, and what comes later opens none to hand it over.
     @Test func letGoItWaitsWithTheMicrophoneClosed() async throws {
         await press(at: 0)

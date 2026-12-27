@@ -13,6 +13,8 @@ final class HeldSpeech: @unchecked Sendable {
 
     private struct State {
         var pieces: [MicrophoneTail.Heard] = []
+        /// Just before the press. What still arrives from before that was said to somebody else.
+        var from: UInt64 = 0
         /// Up to where it was heard.
         var until: UInt64 = 0
         /// Nothing heard after this was said with the shortcut held.
@@ -27,10 +29,10 @@ final class HeldSpeech: @unchecked Sendable {
     private var isLost = false
 
     /// `before`: what was heard since the press, or just before it. Read with nothing else being heard.
-    func begin(_ before: () -> [MicrophoneTail.Heard]) {
+    func begin(_ before: () -> (from: UInt64, heard: [MicrophoneTail.Heard])) {
         lock.withLock {
-            let pieces = before()
-            (state, isLost) = (State(pieces: pieces, until: pieces.last?.end ?? 0), false)
+            let (from, pieces) = before()
+            (state, isLost) = (State(pieces: pieces, from: from, until: pieces.last?.end ?? 0), false)
         }
     }
 
@@ -50,7 +52,7 @@ final class HeldSpeech: @unchecked Sendable {
     func hear(_ heard: [MicrophoneTail.Heard]) {
         lock.withLock {
             guard var now = state else { return }
-            for piece in heard where piece.end > now.until {
+            for piece in heard.compactMap({ $0.since(now.from) }) where piece.end > now.until {
                 if let last = now.pieces.last, last.chunk.format != piece.chunk.format { now.pieces = [] }
                 now.pieces.append(piece)
                 now.until = piece.end
