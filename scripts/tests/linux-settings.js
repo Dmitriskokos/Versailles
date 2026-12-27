@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
+import {keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -107,6 +108,17 @@ check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 
 draw(`window\tExample\npage\tshortcut\tShortcut\ngroup\tShortcut\nkeys\tCtrl\tAlt\tSpace\n${close}`, 'shortcut');
 const drawnKeys = settings.keycaps;
 check(Gtk.test_accessible_has_role(drawnKeys, Gtk.AccessibleRole.IMG) && Gtk.test_accessible_has_property(drawnKeys, Gtk.AccessibleProperty.LABEL), 'The keys have a name');
+// Three keys are as large as the two of the Mac, and in the column of a step as large as it lets them be.
+const three = ['Ctrl', 'Alt', 'Espaço'], inStep = keysIn(424, three);
+check(keysIn(drawnKeys.get_width(), three).scale === 1, `The keys have the whole page: ${drawnKeys.get_width()}`);
+check(inStep.widths.join() === '88,88,210' && inStep.whole * inStep.scale === 400, 'The keys fill the column of a step');
+
+// The word of what is asked before is of a middle weight, and the words of a theme start where the Mac's do.
+draw(`window\tExample\npage\task\tAsk\nrow\tSend\tA message\nswitch\task\t1\t\tFirst ask me\noption\ttheme\tdark\t1\tNight\tAlways\t\tdark\tHearing\n${close}`, 'ask');
+const askBefore = words.find(one => one.label === 'First ask me');
+check(askBefore.get_pango_context().get_font_description().get_weight() === 500, 'What is asked before has the weight of the Mac');
+const pick = place(named('themedark')), card = place(named('themedark').get_ancestor(Gtk.ListBox));
+check(pick.get_x() - card.get_x() === 14 && bounds('Night').get_x() - pick.get_x() - pick.get_width() === 16, 'The circle of a theme and its words stand where the Mac has them');
 
 // What the program says while a row is in the hand waits for it to be let go.
 const rowsOf = detail => `window\tExample\npage\torder\tOrder\nrow\tAlpha\t${detail}\t\tline\nhandle\torder:a\tUp\tDown\nrow\tBeta\tTwo\t\tline\nhandle\torder:b\tUp\tDown\n${close}`;

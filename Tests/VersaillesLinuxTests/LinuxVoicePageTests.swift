@@ -27,8 +27,8 @@ import VersaillesTestSupport
         #expect(ids.isSuperset(of: ["wake.enabled", "voice.micTest", "sound.lowers", "followUp.enabled"]))
         // Of the local mode, the words of the person and the memory.
         let (here, elsewhere) = language == "pt-BR"
-            ? (["A voz pela internet também fica desligada.", "Só valem na voz pela internet.", "após 5 minutos"], ["escolhidas à parte", "Valem na voz deste computador", "60 segundos"])
-            : (["Voice over the internet is off too.", "Only the voice over the internet uses them.", "after 5 minutes"], ["chosen separately", "Used by voice on this computer", "60 seconds"])
+            ? (["A voz pela internet também fica desligada.", "Só valem na voz pela internet.", "após 5 minutos", "recomendado para o seu PC"], ["escolhidas à parte", "Valem na voz deste computador", "60 segundos", "recomendado para este computador"])
+            : (["Voice over the internet is off too.", "Only the voice over the internet uses them.", "after 5 minutes", "recommended for your PC"], ["chosen separately", "Used by voice on this computer", "60 seconds", "recommended for this computer"])
         for words in here { #expect(said.contains(words), "\(words)") }
         for words in elsewhere { #expect(!said.contains(words), "\(words)") }
     }

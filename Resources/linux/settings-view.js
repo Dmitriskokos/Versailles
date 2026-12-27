@@ -1042,7 +1042,7 @@ export class Settings {
         check.connect('notify::active', show);
         show(check);
         this.known(check, row.id + row.value);
-        const content = new Gtk.Box({spacing: isTheme ? 14 : 12});
+        const content = new Gtk.Box({spacing: isTheme ? 16 : 12});
         content.append(choice);
         content.append(this.words(row, 'detail', isTheme || isDrawn ? 3 : 1));
         if (isTheme) content.append(themePreview(THEMES[row.sample] ?? row.sample, row.word));
