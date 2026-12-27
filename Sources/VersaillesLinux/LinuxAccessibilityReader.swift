@@ -491,6 +491,9 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         return look
     }
 
+    func watch() async -> AccessibilityBus.Watch? { await bus.watch() }
+    func processesWithPasswords(in watch: AccessibilityBus.Watch) async -> Set<Int32> { await bus.processesWithPasswords(in: watch) }
+
     /// More is running than there are processors for: everything takes longer.
     static var isBusy: Bool {
         let told = (try? String(contentsOfFile: "/proc/stat", encoding: .utf8))?.split(separator: "\n").first { $0.hasPrefix("procs_running ") }

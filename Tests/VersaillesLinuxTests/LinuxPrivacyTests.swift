@@ -128,6 +128,38 @@ struct LinuxPrivacyTests {
         }
     }
 
+    @Test("What came and went between two readings is known by what its program told of it")
+    func cameAndWent() {
+        func object(_ name: String) -> Accessible { Accessible(program: ":1.7", path: name) }
+        func value(_ name: String) -> BusValue { .list([.text(":1.7"), .text(name)]) }
+        let watch = AccessibilityBus.Watch()
+        func hear(_ member: String, of path: String = "/box", _ values: BusValue...) {
+            watch.hear(.init(sender: ":1.7", path: path, interface: "", member: member, values: .list(values)))
+        }
+        hear("AddAccessible", .list([value("/field"), value("/root"), value("/box"), .number(0), .number(0), .list([]), .text(""), .number(40), .text(""), .list([])]))
+        #expect(watch.told.roles == [object("/field"): AccessibleKind.passwordText] && watch.told.came.isEmpty, "known now, and there since before")
+        hear("ChildrenChanged", .text("add"), .number(0), .number(0), value("/field"))
+        hear("ChildrenChanged", .text("remove/system"), .number(0), .number(0), value("/field"))
+        hear("ChildrenChanged", .text("remove"), .number(0), .number(0), value("/other"))
+        hear("StateChanged", of: "/shown", .text("showing"), .number(1))
+        hear("StateChanged", of: "/hidden", .text("visible"), .number(0))
+        hear("StateChanged", of: "/focused", .text("focused"), .number(1))
+        #expect(watch.told.came == [object("/field"), object("/shown")] && watch.told.went == [object("/field"), object("/other"), object("/hidden")])
+        #expect(watch.told.closed.isEmpty, "the field is known, and had nothing inside")
+        func told(_ name: String, holding count: Double) -> BusValue {
+            .list([value(name), value("/root"), value("/box"), .number(0), .number(count), .list([]), .text(""), .number(39), .text(""), .list([])])
+        }
+        hear("AddAccessible", told("/holder", holding: 1))
+        hear("AddAccessible", told("/label", holding: 0))
+        for name in ["/holder", "/label", "/unknown"] {
+            hear("ChildrenChanged", .text("add"), .number(0), .number(0), value(name))
+            if name != "/unknown" { hear("ChildrenChanged", .text("remove"), .number(0), .number(0), value(name)) }
+        }
+        #expect(watch.told.closed == [object("/holder")], "what is inside it is told to nobody")
+        hear("ChildrenChanged", .text("remove"), .number(0), .number(0), value("/unknown"))
+        #expect(watch.told.closed == [object("/holder"), object("/unknown")])
+    }
+
     @Test("Only a window with the size the shell gives is taken for it, and all the ones that may be it")
     func alike() throws {
         let shell = try window(1)
