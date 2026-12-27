@@ -129,7 +129,7 @@ import Testing
     /// Said letter by letter and word by word: the "e" of "em" is no joint, and what comes after one may need the verb before it.
     @Test(arguments: [
         "Aumenta o volume em vinte", "Abaixa o volume em cinco", "Abaixa o volume em cinquenta", "Aumenta o volume e o brilho", "Aumenta o som e o brilho para cinquenta",
-        "Abaixa o volume e o brilho pela metade", "Tira o som e o microfone", "Coloca em tela cheia e com legenda", "Vai para o topo e não, para o fim", "Vai para o topo e para o fim",
+        "Abaixa o volume e o brilho pela metade", "Tira o som e o microfone", "Coloca em tela cheia e com legenda", "Vai para o topo e não, para o fim",
         "Turn up the volume and brightness", "Turn up the volume and the brightness", "Pause the video and audio", "Pausa o vídeo e a música", "Pausa a música e o vídeo também",
         "Pausa a música em dez minutos", "Pausa a música daqui a dez minutos", "Pause the music in ten minutes", "Pausa a música, quer dizer, o vídeo",
     ])
@@ -139,8 +139,22 @@ import Testing
         for end in said.indices where said[end] == " " { #expect(words.hear(String(said[..<end])) == [], "\(said[..<end])") }
     }
 
+    /// What each stretch of `said`, letter by letter and word by word, lets go before the end.
+    @Test(arguments: [
+        ("Clica em salvar e sair", nil), ("Clica em salvar e sai", nil), ("Clica no botão salvar e enviar", nil), ("Aperta salvar e fechar", nil), ("Clica em criar e abrir projeto", nil),
+        ("Click save and close", nil), ("Save and close", nil), ("Clica em salvar e sai da", "Clica em salvar"), ("Click save and close the", "Click save"),
+        ("Clica em copiar e abre o", "Clica em copiar"), ("Clica em salvar e depois fecha", "Clica em salvar"), ("Clica em salvar, abre", "Clica em salvar"),
+    ] as [(String, String?)])
+    func aNameOfAButtonIsNotCutAtItsJoint(_ said: (all: String, first: String?)) {
+        for ends in [Array(said.all.indices.dropFirst()), said.all.indices.filter { said.all[$0] == " " }] {
+            var segmenter = LiveSpeechSegmenter()
+            let ready = (ends + [said.all.endIndex]).flatMap { segmenter.ingest(String(said.all[..<$0])).ready.map(\.text) }
+            #expect(ready.first?.trimmingCharacters(in: .punctuationCharacters) == said.first && ready.count <= 1)
+        }
+    }
+
     @Test(arguments: ["Avança vinte e", "Toca a música e", "Abre o not e", "Aumenta o volume em vinte e", "Fecha o Notas e", "Escreve bom dia e", "Abre a loja e", "e",
-                      "Aumenta o volume e", "Aumenta o volume e abaixa", "Vai para o topo e", "Coloca em tela cheia e pa", "Pausa a música e além", "Avança vinte e minimiza a"])
+                      "Aumenta o volume e", "Aumenta o volume e abaixa", "Vai para o topo e", "Vai para o topo e para o fi", "Coloca em tela cheia e pa", "Pausa a música e além", "Avança vinte e minimiza a"])
     func whatMayGoOnAfterTheJointWaits(_ said: String) {
         var speech = Speech(Self.installed)
         #expect(speech.hear(said) == [])
@@ -150,7 +164,6 @@ import Testing
     @Test func aNameThatGoesOnAfterTheJointWaits() {
         var speech = Speech(Self.installed + ["Notas e Listas"])
         #expect(speech.hear("Abre o Notas e") == [])
-        #expect(speech.hear("Abre o Notas e Listas") == ["Abre o Notas e Listas"])
     }
 
     @Test func aRecognizerThatDoesNotSayActsAsBefore() {

@@ -150,6 +150,8 @@ public struct LiveSpeechSegmenter: Sendable {
     static let objectVerbs: Set<String> = [
         "toca", "toque", "play", "abre", "abra", "abrir", "open", "mostra", "mostre", "show",
     ]
+    /// Verbs whose object may be the name of a button. "Toca" plays.
+    private static let buttonVerbs = RequestIntent.pressVerbs.subtracting(ActionVerbs.forms(["tocar"]))
     /// Imperatives (not infinitives) that may start a clause with no connector before them.
     static let bareImperatives: Set<String> = actionVerbs.subtracting(["abrir", "criar", "rolar"])
         .union(["pare", "stop", "halt", "cancela", "cancele", "cancel"])
@@ -229,10 +231,12 @@ public struct LiveSpeechSegmenter: Sendable {
             || Self.startsRepeat(words, at: clauseStart)
         let bareAllowed = Self.shortObjectVerbs.contains(verb) || opensWithCommand
         let minimumLength = opensWithCommand ? 1 : 2
+        let pressesAButton = Self.buttonVerbs.contains(verb)
         var index = clauseStart + 1
         while index < words.count {
             let word = words[index]
-            if Self.connectors.contains(word), let verbIndex = verbIndex(in: words, after: index, clauseStart: clauseStart) {
+            if Self.connectors.contains(word), let verbIndex = verbIndex(in: words, after: index, clauseStart: clauseStart),
+               !((pressesAButton || index == clauseStart + 1 && !opensWithCommand) && Self.mayEndAName(words, at: verbIndex)) {
                 return (index, verbIndex)
             }
             if Self.opensClause(words, at: index, clauseStart: clauseStart), tokens[index - 1].punctuationAfter,
@@ -255,6 +259,11 @@ public struct LiveSpeechSegmenter: Sendable {
             index += 1
         }
         return nil
+    }
+
+    /// "Clica em salvar e sair", "save and close": one button, until something comes after the second verb. A stop is never a name.
+    private static func mayEndAName(_ words: [String], at verb: Int) -> Bool {
+        ["e", "and"].contains(words[verb - 1]) && !stopVerbs.contains(words[verb]) && (verb == words.count - 1 || SearchSites.isInfinitive(words[verb]))
     }
 
     /// "Pode cancelar abre o Safari", "chega de rolar, aumenta o volume": what is said to stop ends where an order begins,
