@@ -1383,23 +1383,6 @@ public struct CommandGrammar: Sendable {
     /// The most words typed as they are; more may be something to write.
     static let longestDictation = 12
 
-    /// Whether `normalized` says its words go to a named program ("… no Mousepad", "… in the Notes"),
-    /// by a place preposition followed by a name the catalog knows — tied names included, so an
-    /// ambiguous request is never typed into whatever is in front.
-    private static func TextPlaceDefinesDestination(normalized: String, isPlace: (String) -> Bool) -> Bool {
-        let words = normalized.split(separator: " ").map(String.init)
-        let prepositions: Set<String> = ["em", "no", "na", "nos", "nas", "num", "numa", "in", "into", "on", "to"]
-        for start in words.indices where prepositions.contains(words[start]) {
-            var index = start + 1
-            while index < words.count, ["o", "a", "os", "as", "um", "uma", "the", "an"].contains(words[index]) { index += 1 }
-            guard index < words.count else { continue }
-            for end in stride(from: min(words.count, index + 4), through: index + 1, by: -1) {
-                if isPlace(words[index..<end].joined(separator: " ")) { return true }
-            }
-        }
-        return false
-    }
-
     /// `front`: the name of the application in front, which is one whether or not it is installed.
     private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
         let typeVerbs: Set<String> = ["digita", "digite", "escreve", "escreva", "type", "write"]
@@ -1424,10 +1407,6 @@ public struct CommandGrammar: Sendable {
         // "Pra ela que eu chego tarde", "isso do lado do total": what to write, and never the text. "Bom dia no Notas" goes somewhere,
         // and this grammar does not aim.
         if dictated == .told { return .noMatch(.openEndedTask) }
-        // "Escreve bom dia no Mousepad" names where the words go: never the literal phrase in the field
-        // in front, whatever stands there now. The named place is the new-item route's job; without one
-        // (tied names included) the request goes on, never into the front application.
-        if system == .linux, !isPlaced, Self.TextPlaceDefinesDestination(normalized: normalized, isPlace: isPlace) { return .noMatch(.openEndedTask) }
         // Long composed text ("escreve um e-mail para o chefe...") -> planner (§5).
         if let originalTail = originalRemainder {
             // The remainder still carries the type verb ("digita olá mundo"):
