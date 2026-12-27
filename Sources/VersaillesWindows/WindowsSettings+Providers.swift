@@ -21,6 +21,8 @@ struct ProviderPageState {
         var loadingModels = false
         var modelCatalog: [String]?
         var modelListError: String?
+        /// With the login of QuebraGalho: the person asked to paste a key, and the account did not have the model that was chosen.
+        var manual = false, modelReplaced = false
         var feedback: Feedback?
 
         var hasUnsavedChanges: Bool { !key.isEmpty || entry != original }
@@ -44,6 +46,8 @@ struct ProviderPageState {
         var modelCatalog: [String]?
         var modelListError: String?
         var saving = false
+        /// As in `EditState`, for each use.
+        var manual = false, modelReplaced: Set<SharedKeyService.Use> = []
         var feedback: Feedback?
 
         var draftKey: Secret? {
@@ -165,6 +169,7 @@ extension WindowsSettings {
         case "provider.new.ownKey":
             editNew {
                 let another = !($0.shared?.ownKey ?? false)
+                if another { $0.manual = true }
                 $0.shared?.useAnotherKey(another)
             }
         case "provider.new.models":
@@ -192,6 +197,8 @@ extension WindowsSettings {
         default:
             if let action = id.dropPrefix("provider.chatgpt.") {
                 await takeChatGPT(action)
+            } else if let action = id.dropPrefix("provider.quebragalho.") {
+                await takeQuebraGalho(action)
             } else if let suffix = id.dropPrefix("provider.edit:") {
                 await openProviderEditor(ProviderID(rawValue: suffix))
             } else if let suffix = id.dropPrefix("provider.move:") {
@@ -217,6 +224,7 @@ extension WindowsSettings {
                 return .elsewhere
             }
         }
+        await leaveQuebraGalho()
         return .shown
     }
 
@@ -231,9 +239,10 @@ extension WindowsSettings {
         cancelProviderTask()
         provider.mode = .list
         provider.notice = nil
+        await leaveQuebraGalho()
     }
 
-    private var editing: ProviderEditing {
+    var editing: ProviderEditing {
         ProviderEditing(configuration: provider.configuration, issues: provider.issues, secrets: secrets, transport: transport)
     }
 
@@ -310,7 +319,7 @@ extension WindowsSettings {
         return (false, problem)
     }
 
-    private func hasSavedKey(for entry: ConfiguredProvider) async -> Bool {
+    func hasSavedKey(for entry: ConfiguredProvider) async -> Bool {
         guard let ref = entry.secretRef,
               entry.type != .chatGPTSubscription,
               entry.type != .claudeCodeSubscription else { return false }
@@ -436,6 +445,11 @@ extension WindowsSettings {
         provider.mode = .edit(.init(original: entry, entry: entry, hasSavedKey: saved))
         if entry.type == .claudeCodeSubscription { provider.claudeState = await outside.claudeState() }
         await loadChatGPT()
+        await loadQuebraGalho()
+        if usesQuebraGalhoLogin(entry) {
+            next = quebraGalho.connected ? "provider.edit.model" : "provider.quebragalho.signIn"
+            return
+        }
         next = entry.secretRef != nil && entry.type != .chatGPTSubscription && entry.type != .claudeCodeSubscription
             ? "provider.edit.key" : "provider.edit.model"
     }
@@ -479,6 +493,7 @@ extension WindowsSettings {
                 var shared = SharedKeyForm(service, uses: missing, in: editing)
                 if await shared.hasSavedKey(in: editing) { shared.savedKeyWasFound() }
                 provider.mode = .addKind(.init(kind: kind, shared: shared))
+                await loadQuebraGalho()
                 return
             }
         }
@@ -508,11 +523,7 @@ extension WindowsSettings {
     }
 
     private func turnOnDecision(of service: SharedKeyService) async {
-        if let error = await turnOn(.decision, of: service) {
-            provider.notice = .init(tone: .bad, message: error)
-        } else {
-            provider.notice = .init(tone: .ok, message: text("Configurações do provedor salvas.", "Provider settings saved."))
-        }
+        provider.notice = await turnOn(.decision, of: service)
     }
 
     /// Saves the other use of this entry's shared key, with a model the account has.
@@ -520,23 +531,33 @@ extension WindowsSettings {
         guard case let .edit(state) = provider.mode,
               let service = state.entry.sharedKeyService,
               let use = SharedKeyService.Use.allCases.first(where: { $0.group == state.entry.functionGroup }) else { return }
-        let error = await turnOn(use.other, of: service, withKeyOf: state.original)
+        let feedback = await turnOn(use.other, of: service, withKeyOf: state.original)
         if case var .edit(current) = provider.mode, current.original.id == state.entry.id {
-            current.feedback = .init(tone: error == nil ? .ok : .bad,
-                                     message: error ?? text("Configurações do provedor salvas.", "Provider settings saved."))
+            current.feedback = feedback
             provider.mode = .edit(current)
         }
     }
 
-    /// The entry of one use of a shared key, saved with the key already kept. Nil error message on success.
-    private func turnOn(_ use: SharedKeyService.Use, of service: SharedKeyService, withKeyOf chosen: ConfiguredProvider? = nil) async -> String? {
+    /// The entry of one use of a shared key, saved with the key already kept.
+    private func turnOn(
+        _ use: SharedKeyService.Use, of service: SharedKeyService, withKeyOf chosen: ConfiguredProvider? = nil
+    ) async -> ProviderPageState.Feedback {
         do {
-            let entry = try await editing.working(use, of: service, withKeyOf: chosen)
-            return await saveEntries([entry], key: nil)
+            var entry = try await editing.working(use, of: service, withKeyOf: chosen)
+            var saved = text("Configurações do provedor salvas.", "Provider settings saved.")
+            if usesQuebraGalhoLogin(entry), quebraGalho.connected {
+                guard let name = quebraGalho.selection(for: entry) else {
+                    return .init(tone: .bad, message: text("Não há modelo disponível para este uso.", "No model is available for this use."))
+                }
+                if name != entry.model { saved = text("Modelo disponível selecionado: \(name).", "Selected available model: \(name).") }
+                entry.model = name
+            }
+            let error = await saveEntries([entry], key: nil)
+            return .init(tone: error == nil ? .ok : .bad, message: error ?? saved)
         } catch let error as UnsuitableModel {
-            return error.message(preferredLanguages: languages)
+            return .init(tone: .bad, message: error.message(preferredLanguages: languages))
         } catch {
-            return notSaved
+            return .init(tone: .bad, message: notSaved)
         }
     }
 
@@ -594,7 +615,7 @@ extension WindowsSettings {
 
     private func submitEdit(_ operation: EditOperation) async {
         guard case var .edit(state) = provider.mode, !state.testing else { return }
-        guard !provider.isUnreadable else { return }
+        guard !provider.isUnreadable, !usesQuebraGalhoLogin(state.entry) || canConnect(state) else { return }
 
         state.entry.model = state.entry.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !state.entry.model.isEmpty else {
@@ -689,6 +710,7 @@ extension WindowsSettings {
             guard !Task.isCancelled else { return }
             provider.activeTask = nil
             recordConnectionReport(report, entry: entry)
+            if !paid, report.httpStatus == 401 { await quebraGalhoRefused(entry) }
             if case var .edit(current) = provider.mode, current.original.id == entry.id {
                 current.testing = false
                 current.feedback = .init(tone: report.isSuccess ? .ok : .bad, message: report.messagePtBR)
@@ -833,7 +855,7 @@ extension WindowsSettings {
         guard !provider.isUnreadable else { return }
 
         if var shared = state.shared {
-            guard shared.canSave else {
+            guard canSave(state, shared) else {
                 state.feedback = .init(tone: .bad, message: text("Escolha ao menos um uso e preencha o modelo e a chave antes de salvar.",
                                                                  "Choose at least one use and fill in the model and key before saving."))
                 provider.mode = .addKind(state)
@@ -867,7 +889,7 @@ extension WindowsSettings {
                 }
             }
             let orderedUses = shared.uses.filter { shared.chosen.contains($0) }
-            let entries = orderedUses.map { shared.entry(for: $0, in: editing) }
+            let entries = orderedUses.map { entry(for: $0, of: shared) }
             if let error = await saveEntries(entries, key: secret) {
                 state.shared = shared
                 state.feedback = .init(tone: .bad, message: error)
@@ -921,7 +943,7 @@ extension WindowsSettings {
 
     /// Saves `entries` into `providers.json` without removing any other provider, and stores `key` in the Credential Manager.
     /// Returns a plain-language error message on failure, or `nil` on success.
-    private func saveEntries(_ entries: [ConfiguredProvider], key: Secret?) async -> String? {
+    func saveEntries(_ entries: [ConfiguredProvider], key: Secret?) async -> String? {
         let fitted: [ConfiguredProvider]
         do {
             fitted = try await editing.fitted(entries, key: key)
@@ -1012,6 +1034,8 @@ extension WindowsSettings {
                             "Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
             }
         }
+
+        if key != nil, secretRefs.contains(SharedKeyService.quebraGalho.secretRef) { await quebraGalhoKeyPasted() }
 
         // Invalidate stored connection records for changed providers or changed key owners.
         let beforeMap = Dictionary((before?.providers ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1216,7 +1240,8 @@ extension WindowsSettings {
         lines.append(.toggle("provider.edit.enabled", entry.enabled))
         if entry.type == .chatGPTSubscription { lines += chatGPTLines(main: false) }
         // Without the account there is nothing to list or to test.
-        let canConnect = entry.type != .chatGPTSubscription || chatGPT.isConnected
+        let canConnect = canConnect(state)
+        let hasLogin = usesQuebraGalhoLogin(entry), signedIn = hasLogin && quebraGalho.connected
 
         if entry.type == .claudeCodeSubscription {
             lines += claudeStateLines(active: entry.enabled && provider.claudeState != .riskNotAccepted, noticeID: "provider.edit.claudeNotice")
@@ -1232,14 +1257,15 @@ extension WindowsSettings {
             lines.append(.row(text("Endereço da API", "API address"), url.absoluteString))
         }
 
+        if hasLogin { lines += quebraGalhoLines(manual: state.manual, main: !canConnect) }
         if entry.secretRef != nil, entry.type != .chatGPTSubscription, entry.type != .claudeCodeSubscription {
-            lines += [
+            if !hasLogin || state.manual { lines += [
                 .row(text("Chave de API", "API key"),
                      text("Fica guardada no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
                           "Kept in the Windows Credential Manager. Leave blank to keep the current one.")),
                 .secret("provider.edit.key", typed: !state.key.isEmpty, hint: keyHint),
-            ]
-            if let page = ProviderKeyPage.url(for: entry) {
+            ] }
+            if !hasLogin || state.manual, let page = ProviderKeyPage.url(for: entry) {
                 lines += [
                     .row(text("Onde pegar a chave", "Where to get a key"), page.absoluteString),
                     .button("provider.keyPage:\(entry.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link),
@@ -1291,13 +1317,15 @@ extension WindowsSettings {
                 .list("provider.edit.claudeModel", value: entry.model, width: 200,
                       ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
             ]
+        } else if signedIn {
+            lines += quebraGalhoModelLines("provider.edit.model", text("Modelo", "Model"), entry: entry, replaced: state.modelReplaced)
         } else {
             lines += [
                 .row(text("Modelo", "Model"), state.loadingModels ? text("Carregando modelos…", "Loading models…") : ""),
                 .text("provider.edit.model", value: entry.model, width: 260, hint: text("Nome do modelo", "Model name")),
             ]
         }
-        if canList {
+        if canList, !signedIn {
             lines.append(.button("provider.edit.models",
                                  state.loadingModels ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models"),
                                  enabled: canConnect && !state.loadingModels && !state.testing))
@@ -1336,7 +1364,7 @@ extension WindowsSettings {
                 enabled: canConnect && entry.enabled && !state.testing
             ))
         }
-        lines.append(.button("provider.edit.save", text("Salvar", "Save"), .main, enabled: !state.testing))
+        lines.append(.button("provider.edit.save", text("Salvar", "Save"), .main, enabled: !state.testing && (!hasLogin || canConnect)))
         if entry.type == .claudeCodeSubscription {
             lines.append(.note(text("O teste usa o limite do seu plano.", "The test counts toward your plan's usage limit.")))
         }
@@ -1394,7 +1422,11 @@ extension WindowsSettings {
         if let shared = state.shared {
             lines.append(.note(text("Uma chave só pode servir para decidir e para escrever.",
                                     "One key can be used for both deciding and writing.")))
-            for use in shared.uses {
+            let hasLogin = shared.service == .quebraGalho, signedIn = hasLogin && quebraGalho.connected, goesOn = canConfigure(state, shared)
+            if hasLogin { lines += quebraGalhoLines(manual: state.manual, main: !goesOn) }
+            // With a login the key comes first: what it is for is asked once there is one.
+            if hasLogin, !signedIn, goesOn { lines += sharedKeyLines(shared, preset: state.kind.preset) }
+            for use in shared.uses where goesOn {
                 lines += [
                     .row(use.switchTitle(preferredLanguages: languages)),
                     .toggle("provider.new.use:\(use.keyName)", shared.chosen.contains(use)),
@@ -1407,31 +1439,14 @@ extension WindowsSettings {
                           OpenCodePlan.allCases.map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
                 ]
             }
-            if shared.needsKey {
-                lines += [
-                    .row(text("Chave de API", "API key"),
-                         text("A chave só vai para \(shared.service.host). Fica guardada no Gerenciador de Credenciais do Windows.",
-                              "The key only goes to \(shared.service.host). Kept in the Windows Credential Manager.")),
-                    .secret("provider.new.key", typed: !shared.key.isEmpty, hint: text("Cole sua chave de API", "Paste your API key")),
-                ]
-                if shared.keySaved {
-                    lines.append(.button("provider.new.ownKey", text("Usar a chave salva", "Use saved key"), .link))
-                }
-            } else {
-                lines += [
-                    .row(text("Chave de API", "API key"),
-                         text("Já existe uma chave salva do \(shared.service.displayName).", "A \(shared.service.displayName) key is already saved.")),
-                    .button("provider.new.ownKey", text("Usar outra chave", "Use another key"), .link),
-                ]
-            }
-            if let preset = state.kind.preset, let page = ProviderKeyPage.url(for: preset) {
-                lines += [
-                    .row(text("Onde pegar a chave", "Where to get a key"), page.absoluteString),
-                    .button("provider.keyPage:\(preset.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link),
-                ]
-            }
-            for use in shared.uses where shared.chosen.contains(use) {
+            if !hasLogin { lines += sharedKeyLines(shared, preset: state.kind.preset) }
+            for use in shared.uses where goesOn && shared.chosen.contains(use) {
                 let title = use == .decision ? text("Modelo para decidir", "Model for deciding") : text("Modelo para escrever", "Model for writing")
+                if signedIn {
+                    lines += quebraGalhoModelLines("provider.new.model:\(use.keyName)", title, entry: entry(for: use, of: shared),
+                                                   replaced: state.modelReplaced.contains(use))
+                    continue
+                }
                 let isLoading = state.loadingModels && state.listingUse == use
                 lines += [
                     .row(title, isLoading ? text("Carregando modelos…", "Loading models…") : ""),
@@ -1456,13 +1471,16 @@ extension WindowsSettings {
             if let listError = state.modelListError {
                 lines += [.row(""), .status(.bad, listError)]
             }
-            lines.append(.row(""))
+            if goesOn || state.feedback != nil { lines.append(.row("")) }
             if let feedback = state.feedback { lines.append(.status(feedback.tone, feedback.message)) }
             if shared.service == .openCode {
                 lines.append(.button("provider.new.testKey", text("Testar chave", "Test Key"),
                                      enabled: !(shared.needsKey && shared.key.isEmpty) && !state.saving))
             }
-            lines.append(.button("provider.new.save", text("Salvar provedor", "Save Provider"), .main, enabled: shared.canSave && !state.saving))
+            if goesOn {
+                lines.append(.button("provider.new.save", text("Salvar provedor", "Save Provider"), .main,
+                                     enabled: canSave(state, shared) && !state.saving))
+            }
             return lines
         }
 
@@ -1531,6 +1549,34 @@ extension WindowsSettings {
         if let feedback = state.feedback { lines.append(.status(feedback.tone, feedback.message)) }
         lines.append(.button("provider.new.save", text("Salvar provedor", "Save Provider"),
                              state.kind != .chatGPT || chatGPT.isConnected ? .main : .plain, enabled: !state.saving))
+        return lines
+    }
+
+    private func sharedKeyLines(_ shared: SharedKeyForm, preset: ConfiguredProvider?) -> [SettingsLine] {
+        var lines: [SettingsLine] = []
+        if shared.needsKey {
+            lines += [
+                .row(text("Chave de API", "API key"),
+                     text("A chave só vai para \(shared.service.host). Fica guardada no Gerenciador de Credenciais do Windows.",
+                          "The key only goes to \(shared.service.host). Kept in the Windows Credential Manager.")),
+                .secret("provider.new.key", typed: !shared.key.isEmpty, hint: text("Cole sua chave de API", "Paste your API key")),
+            ]
+            if shared.keySaved {
+                lines.append(.button("provider.new.ownKey", text("Usar a chave salva", "Use saved key"), .link))
+            }
+        } else {
+            lines += [
+                .row(text("Chave de API", "API key"),
+                     text("Já existe uma chave salva do \(shared.service.displayName).", "A \(shared.service.displayName) key is already saved.")),
+                .button("provider.new.ownKey", text("Usar outra chave", "Use another key"), .link),
+            ]
+        }
+        if let preset, let page = ProviderKeyPage.url(for: preset) {
+            lines += [
+                .row(text("Onde pegar a chave", "Where to get a key"), page.absoluteString),
+                .button("provider.keyPage:\(preset.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link),
+            ]
+        }
         return lines
     }
 
