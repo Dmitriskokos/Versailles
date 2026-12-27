@@ -11766,7 +11766,7 @@ public actor SessionCoordinator {
                 // Said before the network goes: the voice may itself come from the internet. With a cable it does not go.
                 if !on {
                     do {
-                        if try await dependencies.controls.isWiFiOn() == true, try await !dependencies.controls.keepsInternetWithoutWiFi() {
+                        if try await dependencies.controls.isWiFiOn() == true, await !dependencies.controls.keepsInternetWithoutWiFi() {
                             var warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
                                                   "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
                             if await !dependencies.controls.hearsWithoutNetwork() {

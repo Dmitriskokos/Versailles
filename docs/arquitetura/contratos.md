@@ -453,8 +453,9 @@ chave do GNOME, e não pede senha: o que o sistema recusar é `failed`. Uma chav
 
 Antes de desligar, a sessão pergunta duas coisas: se o Wi-Fi está ligado (`isWiFiOn`) e se o computador segue na
 internet sem ele (`keepsInternetWithoutWiFi`; no Linux, um cabo conectado em que o NetworkManager vê a internet
-inteira). Com o cabo não há aviso. Se uma das duas leituras não responde, nada é desligado. No Linux, um serviço que
-para de responder tem uns 3 s antes de o pedido virar `unanswered`.
+inteira, e só com a checagem de conectividade dele ligada). Com o cabo não há aviso. Se a leitura do Wi-Fi não
+responde ou é recusada, nada é desligado; na dúvida sobre o cabo, o aviso é dito. No Linux, um serviço que para de
+responder tem uns 3 s antes de o pedido virar `unanswered`, e uma escrita sem resposta só vale se a leitura a mostrar.
 
 Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
 `OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado

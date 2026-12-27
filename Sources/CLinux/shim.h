@@ -69,11 +69,17 @@ static inline int versailles_extension_turn_on(const char *extension) {
     return done;
 }
 
-// Nothing came back over D-Bus: the call ran out of time, or the other side is gone. Anything else is an answer, a refusal too.
-static inline int versailles_is_no_answer(const GError *error) {
-    return g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CLOSED)
+// Why a call over D-Bus gave nothing. 0: the program, the object or the property is not there. 1: nothing came back, the call ran out
+// of time or the other side is gone. 2: it is there and would not say.
+static inline int versailles_bus_failure(const GError *error) {
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CLOSED)
         || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT)
-        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT);
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT)) return 1;
+    // A property nobody declared is "invalid arguments" to GLib.
+    return g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_OBJECT)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_PROPERTY)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS) ? 0 : 2;
 }
 
 // Light or dark, where the desktop keeps it. NULL when it has no such choice.

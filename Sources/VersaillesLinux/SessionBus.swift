@@ -251,11 +251,11 @@ final class SessionBus: @unchecked Sendable {
         try? ask(destination, path, interface, method, arguments)
     }
 
-    /// Nothing came from the other program in its second.
-    struct NoAnswer: Error {}
+    /// What leaves unknown how things are: nothing came from the other program in its second, or it would not say.
+    enum NoAnswer: Error { case silent, refused }
 
-    /// ``callNow`` that tells silence apart: nil when the answer is a no (no such program, object or property, or a refusal),
-    /// and ``NoAnswer`` when nothing came.
+    /// ``callNow`` that tells the failures apart: nil only when what was asked about is not there (no such program, object or
+    /// property), and ``NoAnswer`` otherwise.
     func ask(_ destination: String, _ path: String, _ interface: String, _ method: String,
              _ arguments: [BusArgument]) throws(NoAnswer) -> BusValue? {
         guard let connection else { return nil }
@@ -263,8 +263,11 @@ final class SessionBus: @unchecked Sendable {
         guard let answer = g_dbus_connection_call_sync(
             connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), 1000, nil, &error) else {
             defer { g_clear_error(&error) }
-            if let error, versailles_is_no_answer(error) != 0 { throw NoAnswer() }
-            return nil
+            switch error.map({ versailles_bus_failure($0) }) {
+            case 1: throw .silent
+            case 2: throw .refused
+            default: return nil
+            }
         }
         defer { g_variant_unref(answer) }
         return BusValue(answer)
