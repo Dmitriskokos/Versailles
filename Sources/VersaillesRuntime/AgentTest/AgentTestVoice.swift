@@ -124,6 +124,8 @@ public struct AgentTestVoiceTimeline: Sendable {
 
     public var routed: Bool { !routes.isEmpty }
 
+    public var unserved: String? { nil }
+
     public mutating func heard(_ text: String, isFinal: Bool, atMs: Int) {
         transcripts.append(.init(atMs: atMs, isFinal: isFinal, text: text))
     }
