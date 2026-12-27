@@ -205,6 +205,7 @@ struct WindowsAccessibilityStreamTests {
         defer { browser.close() }
         let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
         browser.showItsPage()
+        #expect(coverOnceRead(of: window, isBrowser: true) == [], "the page is read before the notice comes")
         browser.showNotice(in: window, size: 100)
         #expect(passwordRects(of: window, isBrowser: true) == [whole])
     }
@@ -217,7 +218,7 @@ struct WindowsAccessibilityStreamTests {
         #expect(coverOnceRead(of: window, isBrowser: true) == [])
         let other = try #require(browser.openAnotherWindow(.resizable)), whole = try #require(wholeWindowRect(other))
         browser.showNotice(in: other)
-        let cover = try #require(passwordRects(of: other, isBrowser: true))
+        let cover = try #require(coverOnceRead(of: other, isBrowser: true))
         #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight")
         #expect(cover.contains { $0.contains(Point(x: whole.minX + 1, y: whole.minY + 1)) }, "the rest is covered")
     }

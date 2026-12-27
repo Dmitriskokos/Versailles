@@ -228,18 +228,20 @@ DWORD pageProcess(HWND window) {
     return pid;
 }
 
-// Whether the tree under `root` has a page with something in it.
-bool hasPage(IUIAutomation* uia, IUIAutomationElement* root) {
+// The page with something in it in the tree under `root`, when there is one.
+bool hasPage(IUIAutomation* uia, IUIAutomationElement* root, ComPtr<IUIAutomationElement>& found) {
     VARIANT document;
     document.vt = VT_I4;
     document.lVal = UIA_DocumentControlTypeId;
     ComPtr<IUIAutomationCondition> isDocument;
     ComPtr<IUIAutomationTreeWalker> walker;
     ComPtr<IUIAutomationElement> page, inside;
-    return SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, document, isDocument.out()))
+    const bool isThere = SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, document, isDocument.out()))
         && SUCCEEDED(uia->get_ControlViewWalker(walker.out())) && walker
         && SUCCEEDED(root->FindFirst(TreeScope_Descendants, isDocument.get(), page.out())) && page
         && SUCCEEDED(walker->GetFirstChildElement(page.get(), inside.out())) && inside;
+    if (isThere) found = std::move(page);
+    return isThere;
 }
 
 // Whether a window holds a page of its own: one the person can resize, or one as large as its monitor, which is what is
@@ -256,13 +258,14 @@ bool holdsOwnPage(HWND window) {
 
 // Whether the page of a browser window has been read. A window with a page of its own is asked for it: another window of
 // the program says nothing about it. The rest go by what the program showed. One with no browser in it has none to wait for.
-bool isPageRead(IUIAutomation* uia, IUIAutomationElement* root, HWND window) {
+// `page`: the one found in the window, when it was asked for.
+bool isPageRead(IUIAutomation* uia, IUIAutomationElement* root, HWND window, ComPtr<IUIAutomationElement>& page) {
     const DWORD pid = pageProcess(window);
     if (pid == 0) return true;
-    if (holdsOwnPage(window)) return hasPage(uia, root);
+    if (holdsOwnPage(window)) return hasPage(uia, root, page);
     std::lock_guard<std::mutex> lock(pagesMutex);
-    const auto page = pages.find(pid);
-    return page != pages.end() && page->second.isHere;
+    const auto shown = pages.find(pid);
+    return shown != pages.end() && shown->second.isHere;
 }
 
 // A dialog of a page or of its program.
@@ -341,18 +344,25 @@ bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, s
     VARIANT value;
     value.vt = VT_I4;
     value.lVal = UIA_DocumentControlTypeId;
-    if (isPageRead(uia, root, window)) {
+    ComPtr<IUIAutomationElement> page;
+    if (isPageRead(uia, root, window, page)) {
         ComPtr<IUIAutomationCondition> isDocument;
         ComPtr<IUIAutomationTreeWalker> walker;
-        ComPtr<IUIAutomationElement> page;
-        if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, value, isDocument.out()))
-            || FAILED(uia->get_ControlViewWalker(walker.out())) || !walker
-            || FAILED(root->FindFirst(TreeScope_Descendants, isDocument.get(), page.out()))) return false;
-        if (!page) return true; // a menu or a bubble
+        if (FAILED(uia->get_ControlViewWalker(walker.out())) || !walker) return false;
+        if (!page) {
+            if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, value, isDocument.out()))
+                || FAILED(root->FindFirst(TreeScope_Descendants, isDocument.get(), page.out()))) return false;
+            if (!page) return true; // a menu or a bubble
+        }
         int left = 100;
         const int only = readsOnlyNotices(walker.get(), page.get(), notices, left);
         if (only < 0) return false;
-        if (only == 0 || notices.empty()) return true;
+        if (only == 0) return true;
+        if (notices.empty()) {
+            // A page with nothing at all in it left since it was found, as when another one is on its way.
+            ComPtr<IUIAutomationElement> inside;
+            return SUCCEEDED(walker->GetFirstChildElement(page.get(), inside.out())) && inside;
+        }
         if (FAILED(page->get_CurrentBoundingRectangle(&area))) return false;
     } else {
         // No page: a notice of the browser itself may be all that there is to see.
@@ -377,6 +387,7 @@ bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, s
             notices.push_back(at);
         }
     }
+    if (IsRectEmpty(&area)) return false;
     covers.push_back(area);
     for (const RECT& notice : notices) {
         // One as large as what it is over does not say where the notice itself is.
