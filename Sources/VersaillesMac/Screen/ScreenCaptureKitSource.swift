@@ -350,8 +350,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
 enum PasswordManagerWindows {
     /// Whether one is on the screen now, of a process not in `leftOut`. Names and owners need no permission.
     static func areOnScreen(besides leftOut: Set<pid_t>) -> Bool {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return true }
+        guard let windows = WindowList.onScreen() else { return true }
         var owners: [pid_t: String] = [:]
         for window in windows {
             guard let owner = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }

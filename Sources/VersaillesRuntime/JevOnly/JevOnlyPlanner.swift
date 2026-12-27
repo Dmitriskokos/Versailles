@@ -316,8 +316,7 @@ public actor JevOnlyPlanner {
             } catch let reason as ScreenOutOfReach {
                 throw reason
             } catch {
-                let problem: SpokenMessages.DecisionProblem = OpenCodeRefusal(error).map { .openCode($0) }
-                    ?? ((error as? VersaillesError) == .timeout ? .timedOut : .failed)
+                let problem = SpokenMessages.DecisionProblem(failure: error)
                 return finish(
                     [.control(.cannot(SpokenMessages.decisionUnavailable(problem, preferredLanguages: preferredLanguages)))],
                     .failed, options: options.count, build: buildDuration, decision: callStarted.duration(to: clock.now)
