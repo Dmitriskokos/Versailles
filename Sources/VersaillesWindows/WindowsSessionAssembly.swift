@@ -212,7 +212,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     /// Nobody is at the computer any more: forget the conversation, close the microphone, and stop any active action.
     private func personBecameAbsent() {
-        recentRequest.conversation.forget()
+        recentRequest.conversation.personLeft()
         Task { [weak self] in
             guard let self else { return }
             await self.handlePersonLeft()
@@ -222,11 +222,18 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Closes listening and interrupts any running action when the session locks, sleeps, or switches user.
     /// Screen readings still ask `ScreenOutOfReach` whether the screen can be seen.
     public func handlePersonLeft() async {
-        recentRequest.conversation.forget()
+        recentRequest.conversation.personLeft()
         await stopMicrophoneTest()
         await voice.microphone.stop()
         await listening.closeIfUnused()
-        await currentSession()?.interrupt(for: ScreenOutOfReach.now() ?? .locked)
+        let absences = await MainActor.run { activePresence?.absences ?? [] }
+        await currentSession()?.interrupt(for: Self.reasonForLeaving(absences: absences, screen: ScreenOutOfReach.now()))
+    }
+
+    /// Locked only when Windows announced the lock or the screen reads as locked. A display that went off, a sleep or a
+    /// session disconnected without one is not called a lock.
+    static func reasonForLeaving(absences: Set<SessionPresence.Absence>, screen: ScreenOutOfReach?) -> ScreenOutOfReach? {
+        absences.contains(.locked) || screen == .locked ? .locked : nil
     }
 
     /// Reloads `ProvidersConfiguration` and rebuilds the running session so

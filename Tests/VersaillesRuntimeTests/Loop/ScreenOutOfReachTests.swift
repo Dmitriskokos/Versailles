@@ -153,8 +153,9 @@ struct ScreenOutOfReachTests {
         await coordinator.stop()
     }
 
-    @Test(arguments: ScreenOutOfReach.allCases)
-    func whatStopsWhenThePersonLeavesSaysWhy(_ reason: ScreenOutOfReach) async {
+    /// `nil`: gone, with no lock that is known.
+    @Test(arguments: ScreenOutOfReach.allCases.map(Optional.some) + [nil])
+    func whatStopsWhenThePersonLeavesSaysWhy(_ reason: ScreenOutOfReach?) async {
         let overlay = LoopFakeOverlay()
         let coordinator = SessionCoordinator(dependencies: .init(
             router: FakeTurnRouter { _, _ in .local(steps: [], spokenReply: nil) }, gate: FakeStepGate { _, _ in .allow },
@@ -162,7 +163,49 @@ struct ScreenOutOfReachTests {
             observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
         await coordinator.beginListening()
         await coordinator.interrupt(for: reason)
-        #expect(await overlay.states.last { $0.0 == .interrupted }?.1 == reason.message())
+        #expect(await overlay.states.last { $0.0 == .interrupted }?.1 == (reason?.message() ?? ScreenOutOfReach.awayMessage()))
+        await coordinator.stop()
+    }
+
+    /// A failure has no turn behind it, and stays as the state until the next request.
+    @Test func aRequestDroppedAfterAFailureLeavesNothingOnTheScreen() async {
+        let overlay = LoopFakeOverlay(), present = PortableLock(initialState: true)
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: FakeTurnRouter { _, _ in throw VersaillesError.unsupported("sem caminho") }, gate: FakeStepGate { _, _ in .allow },
+            executor: FakeStepExecutor { ActionExecutionResult(step: $0, outcome: .success, duration: .zero) },
+            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+            confirmPresent: { present.withLock { $0 } }))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("aperta a tecla"))
+        #expect(await coordinator.state == .error)
+        let hidden = await overlay.hideCount
+        present.withLock { $0 = false }
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("aperta de novo"))
+        #expect(await overlay.hideCount == hidden + 1)
+        await coordinator.stop()
+    }
+
+    enum Leaving: CaseIterable { case never, whileAsking, afterTheQuestion }
+
+    /// The model asked before the person left: a "yes" on coming back takes nothing up again.
+    @Test(arguments: Leaving.allCases)
+    func theModelsQuestionDoesNotOutlastThePerson(_ leaving: Leaving) async {
+        let rounds = PlannerCalls(answers: [[.control(.ask("Clico em Salvar?"))]]), recent = RecentRequest()
+        let router = FakeTurnRouter(
+            routeHandler: { transcript, context in
+                if leaving == .whileAsking, rounds.calls.isEmpty { recent.conversation.personLeft() }
+                return .planner(stream: rounds.next(transcript, context))
+            },
+            continueHandler: { transcript, context in rounds.next(transcript, context) })
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: router, gate: FakeStepGate { _, _ in .allow },
+            executor: FakeStepExecutor { ActionExecutionResult(step: $0, outcome: .success, duration: .zero) },
+            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
+            recentRequest: recent),
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(1), reopenListeningOnAsk: false))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("termina o documento"))
+        if leaving == .afterTheQuestion { recent.conversation.personLeft() }
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("sim"))
+        #expect(rounds.calls.contains { $0.note?.contains("Clico em Salvar?") == true } == (leaving == .never))
         await coordinator.stop()
     }
 
