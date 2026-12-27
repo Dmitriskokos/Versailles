@@ -1283,7 +1283,7 @@ extension SettingsLine {
         #expect(try await bench.key("provider.meu-servidor.apiKey") == "meu-segredo-1234")
 
         // Add QuebraGalho for both decision and writing with one key.
-        await bench.take("provider.add\t", "provider.addKind:quebraGalho\t",
+        await bench.take("provider.add\t", "provider.addKind:quebraGalho\t", "provider.quebragalho.useKey\t",
                          "provider.new.key\tqg-segredo-5678", "provider.new.save\t")
         let all = try bench.store.load().providers
         #expect(all.contains { $0.id.rawValue == "jev" } && all.contains { $0.id.rawValue == "anthropic" })
