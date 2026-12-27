@@ -56,13 +56,25 @@ struct AnswerAloneTests {
         }
     }
 
-    @Test("what was said before a silence is another sentence")
-    func afterASilence() {
-        #expect(answer("ela vem amanhã confirmar") == nil)
-        #expect(answer("ela vem amanhã confirmar", pauses: [3]) == "confirmar")
+    @Test("a pause does not turn the end of a sentence into an answer", arguments: [
+        ("ela vem amanhã", "confirmar"), ("que filme bom", "pode"), ("ela não disse", "sim"), ("I did not say", "yes"),
+        ("eu não vou dizer", "sim"), ("eu não", "confirmo"), ("não é para", "pode apagar"), ("I won't", "approve"),
+        ("nunca", "confirma"), ("I did not say", "Versailles yes"), ("eu não disse", "eu confirmo"),
+    ])
+    func afterASilence(prefix: String, end: String) {
+        let text = prefix + " " + end
+        for pause in 1...prefix.split(separator: " ").count {
+            if let heard = answer(text, pauses: [pause]) {
+                #expect(ConfirmationMatcher.classify(heard, expectedTerms: ["apagar"]) != .approve)
+            }
+        }
         #expect(answer("confirmar presença", pauses: [1]) == nil)
-        #expect(answer("que filme bom pode") == nil)
-        #expect(answer("que filme bom pode", pauses: [3]) == "pode")
+    }
+
+    @Test("hesitation leaves a whole answer intact", arguments: ["hum", "é", "ah", "então", "tá", "well", "uh", "ok"])
+    func hesitation(_ word: String) {
+        #expect(answer(word + " sim", pauses: [1]) == "sim")
+        #expect(answer(word + " approve", pauses: [1]) == "approve")
     }
 
     @Test("the question read aloud and heard back is not what the person says after it", arguments: [
@@ -342,15 +354,35 @@ struct AnswerListeningTests {
         }
     }
 
-    @Test("a silence between the words is told by when they were said", arguments: [(UInt64(400), false), (1_500, true)])
-    func silenceByTheWordTimes(milliseconds: UInt64, answers: Bool) async throws {
+    @Test("an answer stays with its sentence across partials and finals", .timeLimit(.minutes(1)), arguments: [
+        "eu não disse sim", "eu não vou dizer sim", "I did not say yes", "eu não confirmo", "não é para pode apagar",
+        "I won't approve", "nunca confirma", "eu vou confirmar", "I did not say Versailles yes",
+    ])
+    func sameSentence(_ text: String) async throws {
+        let parts = text.split(separator: " ")
         let bench = try await Bench()
-        await bench.listener.expectAnswer(ExpectedAnswer())
         bench.time.advance(by: .seconds(20))
-        let first = Bench.host(.seconds(15))
-        let vou = first + 300_000_000, confirmar = vou + milliseconds * 1_000_000
-        await bench.say("eu vou confirmar", wordTimes: [first, vou, confirmar, confirmar + 2_000_000_000])
-        await bench.settle(expecting: answers ? 1 : 0)
+        for gap in Array(stride(from: 200, through: 2_500, by: 100)) + [999] {
+            for cut in 1..<parts.count {
+                let first = parts.prefix(cut).joined(separator: " "), last = parts.dropFirst(cut).joined(separator: " ")
+                let starts = parts.indices.map { i in 250 * i + (i < cut ? 0 : gap - 250) }
+                for partial in [false, true] {
+                    for split in [false, true] {
+                        await bench.listener.expectAnswer(ExpectedAnswer(id: UUID()))
+                        let times = (starts + [starts.last! + 400]).map { Bench.host(bench.time.elapsed + .milliseconds(500 + $0)) }
+                        bench.time.advance(by: .seconds(6))
+                        let prefix = Array(times.prefix(cut)) + [times[cut - 1] + 150_000_000]
+                        if partial { await bench.say(first, wordTimes: prefix) }
+                        if split { await bench.say(first, isFinal: true, wordTimes: prefix) }
+                        await bench.say(split ? last : text, isFinal: true, wordTimes: split ? Array(times.dropFirst(cut)) : times)
+                    }
+                }
+            }
+        }
         await bench.close()
+        #expect(!bench.heard.values.isEmpty)
+        for case let .answer(answer) in bench.heard.values {
+            #expect(ConfirmationMatcher.classify(answer.words, expectedTerms: ["apagar"]) != .approve)
+        }
     }
 }

@@ -67,11 +67,12 @@ struct AnswersInAnyOrderTests {
             let said = pieces.indices.dropFirst(before), last = pieces.count - 1
             let refuses = said.contains { pieces[$0] == .no && isAlone[$0] && ($0 == last || isAlone[$0 + 1]) }
             let isAgainst = said.contains { [.no, .half].contains(pieces[$0]) && isAlone[$0] }
-            let approves = !said.contains { [.no, .half].contains(pieces[$0]) } && pieces[last] == .yes && hasPause[last]
+            let approves = said.allSatisfy { pieces[$0] == .yes && hasPause[$0] }
+            let incomplete = said.contains { pieces[$0] == .other }
             let verdict = await Self.verdict(on: text, at: times + [time], askedAt: askedAt)
             let story = "seed \(seed): “\(text)”, \(times), asked at \(askedAt)"
             if refuses { #expect(verdict == .refuses, "\(story)") }
-            if approves { #expect(verdict == .approves, "\(story)") } else if isAgainst { #expect(verdict != .approves, "\(story)") }
+            if approves { #expect(verdict == .approves, "\(story)") } else if isAgainst || incomplete { #expect(verdict != .approves, "\(story)") }
             tally.update { $0[refuses ? "refused" : approves ? "approved" : "neither", default: 0] += 1 }
         }
         print("Answers in any order: \(tally.value)")

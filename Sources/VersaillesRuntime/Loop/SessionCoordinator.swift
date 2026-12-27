@@ -8514,7 +8514,8 @@ public actor SessionCoordinator {
         case .reject: diagnose("confirmation answer ignored reason=saidBeforeTheQuestion")
         case .nonAuthorizingAffirmative: await setAside(.notTheWords, pending.id)
         case .bargeIn:
-            guard answer.isByName, pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
+            guard answer.isByName else { return await setAside(.notTheWords, pending.id) }
+            guard pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
             let measured = await measure(answer.words, answer.wordTimes)
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             // "Versailles, não, o da Débora": the question about hers is asked as after the same words with the shortcut held.

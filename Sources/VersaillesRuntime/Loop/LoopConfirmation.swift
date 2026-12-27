@@ -16,17 +16,11 @@ public enum ConfirmationUtteranceClassification: Hashable, Sendable {
 /// Classifies the words said to a question, by the words alone: who said them, when, and over what is asked by `AnswerGate`.
 public enum ConfirmationMatcher: Sendable {
     /// Any of them approves any question, a deletion for good included: where nothing played, a "sim" is enough.
-    private static let approvalPhrases: Set<String> = {
-        var phrases: Set<String> = [
-            "sim", "pode", "pode sim", "sim pode", "confirma", "confirmo", "confirmado", "confirmar", "pode confirmar", "sim confirmar", "sim confirma",
-            "sim confirmo", "aprovo", "aprovado", "autorizo", "autorizado", "yes", "yes confirm", "confirm", "confirmed", "approve", "approved",
-            "allow", "allowed", "go ahead", "proceed",
-        ]
-        #if os(Windows)
-        phrases.formUnion(["confirmo sim", "eu confirmo", "sim eu confirmo"])
-        #endif
-        return phrases
-    }()
+    private static let approvalPhrases: Set<String> = [
+        "sim", "pode", "pode sim", "sim pode", "confirma", "confirmo", "confirmado", "confirmar", "pode confirmar", "sim confirmar", "sim confirma",
+        "sim confirmo", "aprovo", "aprovado", "autorizo", "autorizado", "yes", "yes confirm", "confirm", "confirmed", "approve", "approved",
+        "allow", "allowed", "go ahead", "proceed", "eu confirmo", "confirmo sim", "sim eu confirmo",
+    ]
 
     private static let rejectionPhrases: Set<String> = [
         "nao", "nao pode", "cancela", "cancelar", "cancele", "recuso", "recusar",
@@ -171,7 +165,15 @@ public enum ConfirmationMatcher: Sendable {
             }
             return " "
         }
-        let words = String(cleaned).split(whereSeparator: \.isWhitespace)
+        var words = String(cleaned).split(whereSeparator: \.isWhitespace)[...]
+        // A longer clause can qualify the permission or contain a refusal.
+        let courtesies: Set<Substring> = ["please", "obrigado", "obrigada", "thanks"]
+        while let first = words.first, courtesies.contains(first) || words.starts(with: ["por", "favor"]) {
+            words = words.dropFirst(first == "por" ? 2 : 1)
+        }
+        while let last = words.last, courtesies.contains(last) || words.suffix(2) == ["por", "favor"] {
+            words = words.dropLast(last == "favor" ? 2 : 1)
+        }
         #if os(Windows)
         // "Confirmo, confirmo": said again by who was not heard.
         return words.reduce(into: [Substring]()) { said, word in if said.last != word { said.append(word) } }.joined(separator: " ")

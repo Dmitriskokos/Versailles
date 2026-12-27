@@ -184,9 +184,23 @@ enum RequestStopSpotter {
         of text: String, isFinal: Bool, names: WakePhraseDetector?, pauses: Set<Int> = [], question: ExpectedAnswer? = nil, before: Int = 0
     ) -> ContinuousCommandSpotter.Reading {
         let called = names?.wordsAfterTheLastName(in: text, pauses: pauses)
-        func byName(_ answer: String) -> ContinuousCommandSpotter.Reading {
-            let count = WakeText.tokens(in: text).count - WakeText.tokens(in: answer).count
-            return .answer(.init(words: answer, isByName: true, first: max(0, count - 1)), isOver: isFinal)
+        func answer(_ heard: ContinuousCommandSpotter.HeardAnswer) -> ContinuousCommandSpotter.Reading {
+            guard let question, heard.first > before, !ConfirmationMatcher.isRefusal(heard.words) else { return .answer(heard, isOver: isFinal) }
+            let tokens = WakeText.tokens(in: text)
+            let starts = [before] + pauses.filter { $0 > before && $0 < heard.first }.sorted()
+            let parts = zip(starts, starts.dropFirst() + [heard.first])
+            if !parts.allSatisfy({ start, end in
+                let part = String(text[tokens[start].range.lowerBound..<tokens[end].range.lowerBound])
+                return leadsToAnAnswer(part, names: nil, question: question)
+            }) {
+                // Keep the whole sentence for the gate. The last word alone could mean the opposite.
+                return .answer(.init(words: String(text[tokens[before].range.lowerBound...]), isByName: false, first: before), isOver: isFinal)
+            }
+            return .answer(heard, isOver: isFinal)
+        }
+        func byName(_ words: String) -> ContinuousCommandSpotter.Reading {
+            let count = WakeText.tokens(in: text).count - WakeText.tokens(in: words).count
+            return answer(.init(words: words, isByName: true, first: max(0, count - 1)))
         }
         let reading = reading(of: text, isFinal: isFinal, isAsked: question != nil)
         // "Cancela isso" ends the whole request, and not only what is asked.
@@ -199,7 +213,7 @@ enum RequestStopSpotter {
         if question != nil, reading == .nothing, let no = refusal(in: text, pauses: pauses, after: before) { return .answer(no, isOver: isFinal) }
         if let called, answers(called) { return byName(called) }
         guard let question else { return reading }
-        if let answer = answerAlone(in: text, pauses: pauses, question: question), answers(answer.words) { return .answer(answer, isOver: isFinal) }
+        if let heard = answerAlone(in: text, pauses: pauses, question: question), answers(heard.words) { return answer(heard) }
         // "Versailles, não, o da Débora": with the question on the screen, nobody else hears who asked by name.
         if reading == .nothing, let called, question.act?.isCorrected(by: called) == true { return byName(called) }
         return reading
@@ -243,6 +257,7 @@ enum RequestStopSpotter {
     }
 
     private static let openers: Set<String> = ["sim", "yes", "ok"]
+    private static let answerFiller: Set<String> = ["hum", "hmm", "hm", "e", "eh", "ah", "entao", "ta", "well", "uh"]
     private static let negations: Set<String> = [
         "nao", "nem", "nunca", "jamais", "sem", "not", "no", "never", "don", "dont", "don't", "without",
     ]
@@ -251,7 +266,9 @@ enum RequestStopSpotter {
     static func leadsToAnAnswer(_ text: String, names: WakePhraseDetector?, question: ExpectedAnswer?) -> Bool {
         let words = WakeText.tokens(in: text).map(\.normalized)
         let aloud = question?.aloud.map { WakeText.tokens(in: $0).map(\.normalized) } ?? []
-        return words.allSatisfy(openers.contains) || isRead(words, from: aloud) || ConfirmationMatcher.isAnswerAlone(text, to: question?.act)
+        guard !ConfirmationMatcher.isRefusal(text) else { return false }
+        return words.allSatisfy { openers.contains($0) || answerFiller.contains($0) } || isRead(words, from: aloud)
+            || ConfirmationMatcher.isAnswerAlone(text, to: question?.act)
             || names?.wordsAfterTheName(in: "\(text), sim") == "sim"
     }
 
@@ -451,6 +468,8 @@ public actor StopOnlyListener: StopOnlyListening {
     private var sentenceEnd: UInt64?
     /// Whether the current text is such a sentence.
     private var isSentence = false
+    /// A recognizer may close the text in the middle of an answer. Keep its prefix for the next final of this question only.
+    private var previousSentence: String?
     /// Runs out when the word after "role para" does not come.
     private var unfinishedTask: Task<Void, Never>?
     /// What it becomes when that time runs out.
@@ -538,6 +557,9 @@ public actor StopOnlyListener: StopOnlyListening {
     public func expectAnswer(_ question: ExpectedAnswer?) async {
         // Clicked, or out of time: a "confirmar" still being said was for it.
         if self.question != nil { onCommand?() }
+        previousSentence = nil
+        sentenceEnd = nil
+        isSentence = false
         (self.question, askedAt) = (question, clock.now())
         listenForTheEnd()
         // What waited for its next word was about the question before.
@@ -626,6 +648,7 @@ public actor StopOnlyListener: StopOnlyListening {
         times = nil
         pauses = []
         cutAt = nil
+        previousSentence = nil
         sentenceEnd = nil
         wordsStart = WordsStart()
         listenForTheEnd()
@@ -778,6 +801,10 @@ public actor StopOnlyListener: StopOnlyListening {
             RequestStopSpotter.reading(of: transcript.text, isFinal: transcript.isFinal, names: names, pauses: pauses, question: question, before: before)
         }
         let heard = reading(question)
+        if case let .answer(answer, _) = heard, !ConfirmationMatcher.isRefusal(answer.words) { isSentence = false }
+        if let previousSentence, question != nil, case let .answer(answer, over) = heard, !ConfirmationMatcher.isRefusal(answer.words) {
+            return .answer(.init(words: previousSentence + " " + transcript.text, isByName: false, first: 0), isOver: over)
+        }
         guard activity == .request else { return heard }
         switch heard {
         case let .answer(answer, isOver) where isEarly(answer): return stopOnly(answer, isOver: isOver)
@@ -887,6 +914,7 @@ public actor StopOnlyListener: StopOnlyListening {
     /// The next text starts from nothing.
     private func textEnded() {
         sentenceEnd = isSentence ? times?.last : nil
+        previousSentence = question != nil && isSentence ? words.joined(separator: " ") : nil
         words = []
         arrivals = []
         times = nil
