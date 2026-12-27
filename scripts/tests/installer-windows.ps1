@@ -99,6 +99,7 @@ public static class Win {
     }
     public static int Id(IntPtr control) { return GetDlgCtrlID(control); }
     public static bool IsOn(IntPtr control) { return IsWindowEnabled(control); }
+    public static void Click(IntPtr button) { PostMessageW(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
     public static void Press(IntPtr button) { PostMessageW(GetParent(button), 0x0111, (IntPtr)(GetDlgCtrlID(button) & 0xFFFF), button); }
     public static void Choose(IntPtr taskDialog, int id) { PostMessageW(taskDialog, 0x0466, (IntPtr)id, IntPtr.Zero); }
     public static void Close(string kind) { PostMessageW(FindWindowW(kind, null), 0x0010, IntPtr.Zero, IntPtr.Zero); }
@@ -149,6 +150,20 @@ function Wait-ForTheApp { [bool](Wait-For { Test-IsOpen }) }
 function Test-ShowsNothing { Start-Sleep -Milliseconds 1500; (Test-IsOpen) -and -not (Get-OnTheScreen) }
 function Close-App { [Win]::Close("VersaillesTray"); if (-not (Wait-For { -not (Get-App) } 10)) { throw "The app did not close." } }
 function Get-StartWithWindows { (Get-ItemProperty $RunKey -ErrorAction SilentlyContinue).Versailles }
+function Switch-StartWithWindows([bool]$enable) {
+    Start-Process $Exe
+    $window = Wait-For { [Win]::Shown("VersaillesSettingsWindow") | Select-Object -First 1 }
+    if (-not $window) { throw "No Settings window" }
+    $general = Wait-For { [Win]::Inside($window, "Button") | Where-Object { [Win]::Text($_) -match "^(General|Geral)$" } | Select-Object -First 1 }
+    if (-not $general) { throw "No General tab" }
+    [Win]::Click($general)
+    $toggle = Wait-For { [Win]::Inside($window, "Button") | Where-Object { [Win]::Text($_) -match "^(Open with the computer|Abrir junto com o computador)$" } | Select-Object -First 1 }
+    if (-not $toggle) { throw "No startup switch" }
+    [Win]::Click($toggle)
+    Check "General sets startup to $enable" (Wait-For {
+        if ($enable) { (Get-StartWithWindows) -eq "`"$Exe`" --quiet" } else { -not (Get-StartWithWindows) }
+    })
+}
 function Test-Key([string]$name) { [bool](cmdkey /list | Select-String -SimpleMatch "target=$name") }
 
 # ---- The screens of the installer
@@ -328,7 +343,7 @@ try {
 
     Say "-- updated with the app open, in silence"
     Remove-Item $Icon
-    Remove-ItemProperty $RunKey Versailles
+    Switch-StartWithWindows $false
     $before = (Get-App).Id; $start = $clock.Elapsed.TotalSeconds
     $code = Install-InSilence 3
     Check "comes back by itself ($code)" ($code -eq 0 -and (Wait-ForTheApp) -and (Get-App).Id -ne $before -and (Get-Version) -eq (Get-SetupVersion 3))
@@ -480,7 +495,8 @@ try {
 
     Say "-- uninstalled by its screens, in the language it was installed in"
     New-Leftovers
-    Set-ItemProperty $RunKey Versailles "`"$Exe`" --quiet"
+    if (-not (Get-App)) { Start-Process $Exe "--quiet"; [void](Wait-ForTheApp) }
+    Switch-StartWithWindows $true
     $before = (Get-App).Id
     Start-Uninstall
     Answer-Dialog 6 "uninstall-sure" | Out-Null
@@ -507,11 +523,14 @@ try {
 
     Say "-- uninstalled in silence"
     foreach ($erases in $false, $true) {
-        Install-InSilence 3 "/reopen=1" | Out-Null
+        Install-InSilence 3 "/TASKS=!autostart" | Out-Null
         New-Settings; New-Leftovers
+        Start-Process $Exe "--quiet"
         [void](Wait-ForTheApp)
+        Switch-StartWithWindows $true
         Start-Uninstall ("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" + $(if ($erases) { " /erase=1" }))
         $gone = Wait-ForUninstall
+        Check "removes startup set in General without the installer task" ($gone -and -not (Get-StartWithWindows))
         $left = @((Test-Path "$Data\Voices\prova\voice.bin"), (Test-Path $Plist), (Test-Key "dev.versailles.secrets/provider.prova"))
         Check "$(if ($erases) { 'deletes the data only when told to' } else { 'keeps the data' })" ($gone -and -not ($left -contains $erases))
     }
