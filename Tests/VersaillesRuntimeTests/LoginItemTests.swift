@@ -45,6 +45,20 @@ struct LoginItemTests {
         #expect(item.detail == original)
     }
 
+    @Test(arguments: [CocoaError.Code.fileWriteNoPermission, .fileWriteOutOfSpace, .fileWriteFileExists])
+    func aWriteThatFailsNeverPromisesStartup(code: CocoaError.Code) {
+        struct Failing: LoginItemSystem {
+            let code: CocoaError.Code
+            func status() -> LoginItem.Status { .off }
+            func setEnabled(_ enabled: Bool) throws { throw CocoaError(code) }
+        }
+        var item = LoginItem(system: Failing(code: code), preferredLanguages: ["pt"])
+        let promise = item.detail
+        item.setEnabled(true)
+        #expect(item.status == .off && item.detail != promise)
+        #expect(item.detail.contains("permissão") == (code == .fileWriteNoPermission))
+    }
+
     @Test func approvalIsNotSuccessOrAWriteFailure() {
         var item = LoginItem(system: System(.requiresApproval), preferredLanguages: ["pt"])
         item.setEnabled(true)

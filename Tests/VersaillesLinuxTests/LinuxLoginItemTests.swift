@@ -54,14 +54,28 @@ struct LinuxLoginItemTests {
         #expect(await !dev.settings.generalPage.contains { $0.id == id })
     }
 
-    @Test func readOnlyDirectoryDoesNotPromiseStartup() throws {
-        let folder = file.deletingLastPathComponent()
+    /// Root writes in a read-only folder, as in CI: whoever gets to write has the entry, whoever does not is told why.
+    @Test func aReadOnlyFolderNeverPromisesWhatWasNotWritten() throws {
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o500])
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o500])
         defer { try? FileManager.default.removeItem(at: config) }
         var item = LoginItem(system: LinuxLoginItem(config: config), preferredLanguages: ["pt"])
         item.setEnabled(true)
+        let isWritten = FileManager.default.fileExists(atPath: file.path)
+        #expect(item.status == (isWritten ? .on : .off))
+        #expect(isWritten || item.detail.contains("permissão"))
+    }
+
+    /// A file where the folder should be stops the write for anyone, root too.
+    @Test func aPathThatIsNotAFolderDoesNotPromiseStartup() throws {
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: config) }
+        try Data().write(to: file.deletingLastPathComponent())
+        var item = LoginItem(system: LinuxLoginItem(config: config), preferredLanguages: ["pt"])
+        let promise = item.detail
+        item.setEnabled(true)
         #expect(item.status == .off)
-        #expect(item.detail.contains("permissão"))
+        #expect(item.detail != promise)
     }
 }
