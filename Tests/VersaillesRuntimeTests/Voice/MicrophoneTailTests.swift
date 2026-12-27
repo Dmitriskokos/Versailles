@@ -460,6 +460,21 @@ struct SharedMicrophoneTests {
         #expect(await eventually { device.opens == ["open", "close"] }, "then nobody needs it")
     }
 
+    /// Both went silent: nothing will ever say that the sound arrived.
+    @Test func itIsNotLeftOpenForASoundThatNeverComes() async throws {
+        tail.keep(true)
+        let waited = Box(Duration.zero)
+        let shared = SharedMicrophone(device, tail: tail, sleep: { limit in waited.update { $0 += limit } })
+        let request = Ear(try await shared.requests.start(configuration))
+        device.hear(0, 80)
+        #expect(await eventually { request.heard == all(0, 80) })
+        tail.opening(.wake)
+        #expect(tail.take(room(480, 560), level: 0.1, from: .wake, keeps: true).isEmpty)
+        await shared.requests.stop(leavingItFor: .nextRequest)
+        #expect(await eventually { device.opens == ["open", "close"] })
+        #expect((.seconds(5)...(.seconds(6))).contains(waited.value), "closed at once, there was nothing to wait for: \(waited.value)")
+    }
+
     @Test func anotherKindOfMicrophoneOpensAnew() async throws {
         let shared = shared()
         _ = Ear(try await shared.commands.start(configuration))
