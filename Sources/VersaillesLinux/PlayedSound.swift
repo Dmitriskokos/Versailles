@@ -3,6 +3,8 @@ import VersaillesCore
 
 /// What this computer plays, taken out of what a microphone hears, and who said the words left in it: the canceller and the
 /// proof of the Mac layer, joined here as its `MusicFilter` joins them there. The blocks come from one thread.
+///
+/// At rest only the last `VoiceEvidence.secondsAtRest` are kept, for a request said together with the name.
 final class PlayedSound: @unchecked Sendable {
     static let block = EchoCanceller.blockSize
 
@@ -17,11 +19,20 @@ final class PlayedSound: @unchecked Sendable {
     /// When each block that is still in it was heard, the oldest first.
     private var inside: [UInt64] = []
 
+    /// Nobody asks about what was heard this many blocks ago when nothing plays any more: 3 s.
+    static let forgottenAfter = 188
+    private let lock = NSLock()
+    /// Guarded by the lock: only the name is waited for, and what was heard has to go.
+    private var isAtRest = false, forgets = false
+    /// Blocks in a row at rest with nothing playing.
+    private var quiet = 0
+
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
     /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker` and `endedAt`:
     /// ``versailles_linux_audio_compared_callback``.
     func take(_ heard: UnsafeBufferPointer<Int16>, reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int,
               endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
+        forgetWhatIsOver(nothingPlays: loudspeaker == 0)
         let samples = heard.map { Float($0) / 32_768 }
         guard loudspeaker != 0 else {
             return (finish().samples + samples, endedAt)
@@ -50,15 +61,49 @@ final class PlayedSound: @unchecked Sendable {
         return (ready.flatMap(\.samples), last)
     }
 
+    /// Whether only the name is waited for. The last words of a request are still asked for a moment after it ends. Any thread.
+    func rests(_ isAtRest: Bool) {
+        lock.withLock { self.isAtRest = isAtRest }
+        evidence.keepsAudio(!isAtRest)
+    }
+
+    /// What was heard until now goes away. Any thread.
+    func forget() {
+        evidence.clear()
+        lock.withLock { forgets = true }
+    }
+
+    /// Only new sound takes the place of the oldest: at rest the last of a film would stay here until something plays again.
+    private func forgetWhatIsOver(nothingPlays: Bool) {
+        let forgets = lock.withLock { () -> Bool in
+            quiet = isAtRest && nothingPlays ? quiet + 1 : 0
+            defer { self.forgets = false }
+            return self.forgets || quiet == Self.forgottenAfter
+        }
+        guard forgets else { return }
+        evidence.clear()
+        // What waits inside was heard before, and its moments would go to the blocks that come next.
+        speech = nil
+        inside = []
+        // Without making one that was never needed.
+        if loudspeaker != 0 { room.forgetTheSound() }
+    }
+
+    /// Who was heard as each word was, by the sound alone. Nil when it does not tell.
+    func voice(at times: [UInt64]?, since began: UInt64? = nil) -> MeasuredVoice? {
+        guard let times, !times.isEmpty, let measured = evidence.reading(ofWordsAt: times, since: began).origin.measured else { return nil }
+        // Of a sound that comes out later than the canceller follows, what is left is all of it.
+        return measured == .silence || evidence.knowsTheDelay(ofWordsAt: times) ? measured : nil
+    }
+
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
     /// of `MusicFilter.whoSaid` in the Mac layer. `began`: when the first word did, for a cough in the pause before it is no proof. Nil when
     /// nobody can tell.
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?) async -> MeasuredVoice? {
         guard let times, !times.isEmpty else { return nil }
+        if let measured = voice(at: times, since: began) { return measured }
         let reading = evidence.reading(ofWordsAt: times, since: began), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
-        // Of a sound that comes out later than the canceller follows, what is left is all of it.
-        if let measured = reading.origin.measured, knowsTheDelay || measured == .silence { return measured }
         let known = knowsTheDelay ? reading.rhythm : nil
         let found = known == nil ? evidence.delay(ofWordsAt: times) : nil
         let late = knowsTheDelay ? 0 : found?.seconds, rhythm = known ?? found?.rhythm

@@ -13,6 +13,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
 import {WayBack} from './back.js';
+import {isOn, place, spot} from './place.js';
 import {Interface, isVirtual} from './ui.js';
 import {Drawings, WindowNews, box, describe} from './windows.js';
 
@@ -27,8 +28,6 @@ export const PROGRAMS = '/usr/lib/versailles/';
 const BACK_SOON_MS = 2000;
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
-// How long a window may take to go where it is put.
-const PLACED_MS = 1000;
 // Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper of both sides, and AltGr.
 const MODIFIERS = new Set([Clutter.KEY_ISO_Level3_Shift, ...Array.from({length: 14}, (_, i) => Clutter.KEY_Shift_L + i)]);
 
@@ -364,20 +363,6 @@ const APPS = () => Shell.AppSystem.get_default();
  *  just typed the request, and then the window stays where it is and a notice says that it is ready. */
 const NOW = () => Math.floor(GLib.get_monotonic_time() / 1000) >>> 0;
 
-/** Where `part` of the screen of a window is: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there. */
-const spot = (window, [x, y, width, height]) => {
-    const area = window.get_work_area_current_monitor();
-    const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
-    const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
-    return [left, top, right - left, bottom - top];
-};
-const isOn = (window, [left, top, width, height]) => {
-    // A terminal keeps to whole letters, and so stays a little smaller.
-    const letter = 40 * global.display.get_monitor_scale(window.get_monitor()), frame = window.get_frame_rect();
-    return Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
-        && Math.abs(frame.width - width) <= letter && Math.abs(frame.height - height) <= letter;
-};
-
 const METHODS = {
     /** Every window, the one in front first, with the screens and the mouse, all at the same instant. */
     Windows() {
@@ -478,35 +463,30 @@ const METHODS = {
 
     /** Puts a window on a part of its own screen: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there, so
      *  that no number falls outside it, whatever the screen and its scale. Without a key: the person may be holding the shortcut to talk,
-     *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. False when the
-     *  window is in full screen, does not go, or needs more room: it is then as it was. `isLeft`, only for `PlaceAgain`: asked before every
-     *  move, and once it says so the window stays as it is by then. */
-    async Place({id, part}, program, isLeft = () => false) {
-        const [x, y, width, height] = Array.isArray(part) && part.length === 4 && part.every(Number.isFinite) ? part : [];
-        if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
+     *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. A window in full
+     *  screen leaves it, a browser's with F11. The answer says why it did not go: "refused", "timeout" or "taken", when the person took
+     *  the window in the hand and nothing more is done to it. On a refusal it is as it was. The steps are in `place.js`. `isLeft`, only
+     *  for `PlaceAgain`: asked before every move, and once it says so the window stays as it is by then, and the answer is "left". */
+    async Place({id, part, byKey}, program, isLeft = () => false) {
         await this._leaveOverview(program, false);
         const window = this._window(id);
-        if (window.is_fullscreen() || isLeft()) return false;
-        const flags = window.get_maximize_flags(), before = window.get_frame_rect();
-        const stays = () => {
-            if (flags) window.set_maximize_flags(flags);
-            else window.move_resize_frame(true, before.x, before.y, before.width, before.height);
-            return false;
-        };
-        // Maximized, no window takes another size.
-        if (flags) window.unmaximize();
-        if (!window.allows_move() || !window.allows_resize()) return stays();
-        const there = spot(window, part), go = () => window.move_resize_frame(true, ...there);
-        go();
-        const began = GLib.get_monotonic_time() / 1000;
-        for (let asked = began, now = began; now < began + PLACED_MS; now = GLib.get_monotonic_time() / 1000) {
-            await later(16);
-            if (isLeft()) return false;
-            if (isOn(this._window(id), there)) return true;
-            // One that was maximized takes its old size first, and that comes after what was asked.
-            if (now - asked >= 100) { asked = now; go(); }
+        // The person may take the window with the mouse while it moves: the loop stops then, and the app is not told it placed it.
+        let grabbed = false;
+        const signal = global.display.connect('grab-op-begin', (_display, taken, _op) => {
+            if (taken === window) grabbed = true;
+        });
+        try {
+            return await place(window, part, {
+                byKey,
+                keys: symbols => METHODS.Keys.call(this, {symbols}, program),
+                taken: () => grabbed,
+                // One that closed meanwhile is no window any more, and asking for it says so.
+                isLeft: () => { this._window(id); return isLeft(); },
+                scale: global.display.get_monitor_scale(window.get_monitor()),
+            });
+        } finally {
+            global.display.disconnect(signal);
         }
-        return stays();
     },
 
     /** Puts back a window that just opened, whose program changed it after it was placed. Only that one: never another that took its place in
@@ -518,11 +498,11 @@ const METHODS = {
         const window = this._window(id);
         const isLeft = () => !this._isOn || this._touched >= since || attempt <= (this._left.get(program) ?? 0)
             || global.display.focus_window !== window || Main.overview.visible || this._systemAsks();
-        if (isLeft()) return 'left';
-        if (isOn(window, spot(window, part))) return 'there';
+        if (window.is_fullscreen() || isLeft()) return 'left';
+        if (isOn(window, spot(window, part), global.display.get_monitor_scale(window.get_monitor()))) return 'there';
         const {x, y, width, height} = window.get_frame_rect();
         if ([x, y, width, height].some((value, i) => value !== seen[i])) return 'changing';
-        return await METHODS.Place.call(this, {id, part}, program, isLeft) ? 'put' : 'left';
+        return await METHODS.Place.call(this, {id, part}, program, isLeft) === true ? 'put' : 'left';
     },
 
     /** The person said to stop, or asked for something else. */

@@ -94,6 +94,10 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
         resolver().resolveExact(name: name)
     }
 
+    public func resolve(bundleID: String) -> InstalledApp? {
+        resolver().resolve(bundleID: bundleID)
+    }
+
     public func resolve(command: String) -> InstalledApp? {
         let app = resolver().resolve(command: command)
         if app == nil { noteMiss() }
@@ -111,6 +115,10 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
 
     public func otherNames(of application: FastPathApplication) -> [String] { resolver().otherNames(of: application) }
 
+    public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        resolver().applications(beginningWith: name, where: isWanted)
+    }
+
     public func isApplicationNameContinued(_ name: String) -> Bool? {
         resolver().isApplicationNameContinued(name)
     }
@@ -121,6 +129,10 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
 
     public func tiedApplications(for name: String) -> [FastPathApplication] {
         resolver().tiedApplications(for: name)
+    }
+
+    public func sameNameApplications(for name: String) -> [FastPathApplication] {
+        resolver().sameNameApplications(for: name)
     }
 
     /// Vocabulary restricted to on-device speech recognition engines.

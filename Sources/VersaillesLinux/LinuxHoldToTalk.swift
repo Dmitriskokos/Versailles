@@ -17,6 +17,8 @@ final class LinuxHoldToTalk: Sendable {
     init(limit: Duration = .seconds(15)) { self.limit = limit }
 
     var isPressed: Bool { queue.withLock { $0.down } }
+    /// Down, or pressed while what the keys did before still ends.
+    var pressWaits: Bool { queue.withLock { $0.down || $0.waiting.contains { $0.0 == .pressed } } }
     func isHeard() { queue.withLock { $0.down = false } }
 
     /// Keep the original capture time even when the previous tap is still closing.

@@ -136,8 +136,11 @@ final class VoiceEvidence: @unchecked Sendable {
         var followsSilence: Bool
         /// On the clock of the chunks sent out; nil until it goes out.
         var end: Double?
+        /// Its sound was here and is gone: what is left of the others does not answer for it.
+        var isGone = false
 
         mutating func forget() {
+            isGone = isGone || !rest.isEmpty || !left.isEmpty
             rest = []
             isKnown = false
             left = []
@@ -267,6 +270,7 @@ final class VoiceEvidence: @unchecked Sendable {
         guard let words = part(from: Double(earliest), to: Double(latest)),
               let first = all[words.lowerBound].end, first - Self.nanosPerBlock <= Double(earliest) + Self.gapAllowed,
               let last = all[words.upperBound - 1].end, last >= Double(latest) - Self.gapAllowed,
+              !all[words].contains(where: \.isGone),
               Double(all[words].count { $0.left.isEmpty }) <= Self.missingAllowed * Double(words.count),
               var wide = part(from: Double(earliest) - lead * 1e9, to: Double(latest) + trail * 1e9) else { return nil }
         if needsTheLead {
@@ -309,6 +313,7 @@ final class VoiceEvidence: @unchecked Sendable {
         guard Double(words.count { $0.rest.isEmpty }) <= Self.missingAllowed * Double(words.count),
               Double(missing) <= Self.missingAllowed * Double(Self.longestDelay) else { return nil }
         let size = Self.size * Self.longer, start = Self.longestDelay * Self.block
+        guard !words.contains(where: \.isGone) else { return nil }
         var rest = [Float](repeating: 0, count: size), reference = rest
         for index in words.indices where !all[index].rest.isEmpty {
             let place = start + (index - first) * Self.block
@@ -395,7 +400,9 @@ final class VoiceEvidence: @unchecked Sendable {
         let from = max(0, (words.first?.start ?? 0) - Self.lead)
         let to = min(max((words.last?.start ?? 0) + Self.trail, from + Self.stretch), all.count)
         let missing = all[from..<to].count { !$0.isKnown }
-        guard Double(missing) <= Self.missingAllowed * Double(to - from), isWhole(from..<to) else { return .unknown }
+        guard Double(missing) <= Self.missingAllowed * Double(to - from), isWhole(from..<to),
+              // With the reference before them too: a voice of the loudspeaker in what is gone would go unseen.
+              !all[max(0, from - Self.past)..<to].contains(where: \.isGone) else { return .unknown }
 
         var starts = [from]
         while let last = starts.last, last + Self.stretch < to {

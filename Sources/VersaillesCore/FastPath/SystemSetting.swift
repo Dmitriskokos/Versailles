@@ -77,8 +77,8 @@ package enum SystemSetting: Sendable, Equatable {
     private static let darkNames = [["modo", "escuro"], ["tema", "escuro"], ["dark", "mode"], ["dark", "theme"]]
     private static let lightNames = [["modo", "claro"], ["tema", "claro"], ["light", "mode"], ["light", "theme"]]
     /// What may follow without changing whose setting it is.
-    private static let ofThisComputer: [[String]] = ["mac", "computador", "sistema", "windows", "pc"].flatMap { [["do", $0], ["no", $0]] }
-        + ["mac", "computer", "system", "windows", "pc"].flatMap { [["on", $0], ["on", "my", $0], ["on", "the", $0]] }
+    private static let ofThisComputer: [[String]] = ["mac", "computador", "sistema", "windows", "linux", "ubuntu", "pc"].flatMap { [["do", $0], ["no", $0]] }
+        + ["mac", "computer", "system", "windows", "linux", "ubuntu", "pc"].flatMap { [["on", $0], ["on", "my", $0], ["on", "the", $0]] }
 
     private static func toggle(_ words: ArraySlice<String>) -> Self? {
         // "turn the Wi-Fi off" is "turn off the Wi-Fi".

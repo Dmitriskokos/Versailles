@@ -272,8 +272,9 @@ struct ShellChannelTests {
     func everyProgramIsAnswered() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let program = Process(), output = Pipe()
-        program.executableURL = URL(fileURLWithPath: "/usr/bin/gjs")
-        program.arguments = ["-m", root.appendingPathComponent("scripts/tests/linux-channel.js").path]
+        // With a limit, for every program it starts too: one that dies half way would hold the output, and the suite, open.
+        program.executableURL = URL(fileURLWithPath: "/usr/bin/timeout")
+        program.arguments = ["-k", "5", "60", "/usr/bin/gjs", "-m", root.appendingPathComponent("scripts/tests/linux-channel.js").path]
         (program.standardOutput, program.standardError) = (output, output)
         try program.run()
         let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)

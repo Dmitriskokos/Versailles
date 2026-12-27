@@ -1,0 +1,1 @@
+../../VersaillesMac/AppShell/SecondReader.swift

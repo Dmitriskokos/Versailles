@@ -4,10 +4,13 @@ import Foundation
 public struct FastPathApplication: Hashable, Sendable {
     public var displayName: String
     public var bundleID: String
+    /// An editor of text by its own declaration, for one that no table knows (`ItemApplications`). Only Linux says it.
+    public var writesText: Bool
 
-    public init(displayName: String, bundleID: String) {
+    public init(displayName: String, bundleID: String, writesText: Bool = false) {
         self.displayName = displayName
         self.bundleID = bundleID
+        self.writesText = writesText
     }
 }
 
@@ -15,6 +18,9 @@ public struct FastPathApplication: Hashable, Sendable {
 public protocol FastPathApplicationResolving: Sendable {
     func resolveApplication(named name: String) -> FastPathApplication?
     func resolveExactApplication(named name: String) -> FastPathApplication?
+    /// The installed application whose bundle identifier is `bundleID`, answered by identity alone: never by
+    /// a name that happens to read the same. Nil when the catalog does not know that identifier.
+    func resolveApplication(bundleID: String) -> FastPathApplication?
     func hasApplicationAlias(_ normalizedName: String) -> Bool
     /// Installed applications whose names sound like `name` without being it, the most probable first (the
     /// closest by pronunciation, then the best installed). The first one is opened when `name` matches no app
@@ -29,6 +35,9 @@ public protocol FastPathApplicationResolving: Sendable {
     /// ("System" for "System Settings" and "System Information"). Empty when one app (or none) answers. The
     /// person is asked which one is meant instead of the app being picked for them.
     func tiedApplications(for name: String) -> [FastPathApplication]
+    /// Every installed application with exactly this spoken name, including names that the general matcher would settle.
+    /// Used only where choosing one of equal names could write in the wrong editor.
+    func sameNameApplications(for name: String) -> [FastPathApplication]
     /// The system's default web browser, for "abre o navegador"; nil when the platform does not say. "The browser"
     /// is the one the person chose for the system, not whichever browser a model thinks of first (L8, 21/12/2026:
     /// Safari opened while Ardia was the default).
@@ -55,13 +64,18 @@ public protocol FastPathApplicationResolving: Sendable {
     func application(wholeNamed name: String) -> FastPathApplication?
     /// The names `application` answers to besides the one it shows ("Sticky Notes" for "Notas Autoadesivas").
     func otherNames(of application: FastPathApplication) -> [String]
+    /// The installed applications `isWanted` with a name that is `name` or begins with it, in whole words ("Editor de Texto" for
+    /// "editor"): those shown by such a name, and with none, those that only also answer to one.
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication]
 }
 
 public extension FastPathApplicationResolving {
+    func resolveApplication(bundleID: String) -> FastPathApplication? { nil }
     func hasApplicationAlias(_ normalizedName: String) -> Bool { false }
     func similarApplications(to name: String) -> [FastPathApplication] { [] }
     func isApplicationNameContinued(_ name: String) -> Bool? { nil }
     func tiedApplications(for name: String) -> [FastPathApplication] { [] }
+    func sameNameApplications(for name: String) -> [FastPathApplication] { [] }
     func defaultBrowser() -> FastPathApplication? { nil }
     func defaultMailApplication() -> FastPathApplication? { nil }
     func knownSite(named name: String) -> URL? { nil }
@@ -71,6 +85,7 @@ public extension FastPathApplicationResolving {
     func isBrowserInFront() -> Bool? { frontBundleID().map { KnownApplications.isBrowser($0) } }
     func application(wholeNamed name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func otherNames(of application: FastPathApplication) -> [String] { [] }
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] { [] }
 }
 
 /// `base`, plus the system's default web browser and the sites its history knows, which only the platform can read.
@@ -133,10 +148,17 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func resolveExactApplication(named name: String) -> FastPathApplication? {
         base.resolveExactApplication(named: name)
     }
+    public func resolveApplication(bundleID: String) -> FastPathApplication? {
+        base.resolveApplication(bundleID: bundleID)
+    }
     public func hasApplicationAlias(_ normalizedName: String) -> Bool { base.hasApplicationAlias(normalizedName) }
     public func similarApplications(to name: String) -> [FastPathApplication] { base.similarApplications(to: name) }
     public func isApplicationNameContinued(_ name: String) -> Bool? { base.isApplicationNameContinued(name) }
     public func tiedApplications(for name: String) -> [FastPathApplication] { base.tiedApplications(for: name) }
+    public func sameNameApplications(for name: String) -> [FastPathApplication] { base.sameNameApplications(for: name) }
     public func application(wholeNamed name: String) -> FastPathApplication? { base.application(wholeNamed: name) }
     public func otherNames(of application: FastPathApplication) -> [String] { base.otherNames(of: application) }
+    public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        base.applications(beginningWith: name, where: isWanted)
+    }
 }

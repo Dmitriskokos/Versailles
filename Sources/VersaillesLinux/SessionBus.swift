@@ -248,8 +248,27 @@ final class SessionBus: @unchecked Sendable {
 
     /// Asks and waits here for the answer.
     func callNow(_ destination: String, _ path: String, _ interface: String, _ method: String, _ arguments: [BusArgument]) -> BusValue? {
-        guard let connection, let answer = g_dbus_connection_call_sync(
-            connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), 1000, nil, nil) else { return nil }
+        try? ask(destination, path, interface, method, arguments)
+    }
+
+    /// What leaves unknown how things are: nothing came from the other program in its second, or it would not say.
+    enum NoAnswer: Error { case silent, refused }
+
+    /// ``callNow`` that tells the failures apart: nil only when what was asked about is not there (no such program, object or
+    /// property), and ``NoAnswer`` otherwise.
+    func ask(_ destination: String, _ path: String, _ interface: String, _ method: String,
+             _ arguments: [BusArgument]) throws(NoAnswer) -> BusValue? {
+        guard let connection else { return nil }
+        var error: UnsafeMutablePointer<GError>?
+        guard let answer = g_dbus_connection_call_sync(
+            connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), 1000, nil, &error) else {
+            defer { g_clear_error(&error) }
+            switch error.map({ versailles_bus_failure($0) }) {
+            case 1: throw .silent
+            case 2: throw .refused
+            default: return nil
+            }
+        }
         defer { g_variant_unref(answer) }
         return BusValue(answer)
     }

@@ -37,15 +37,16 @@ struct ShortcutPageRuleTests {
         preview.set("K", down: true)
         preview.set("K", down: false)
         #expect(preview.down == ["K"])
-        // The wait has not begun yet. Read from a second earlier, it is a second long.
-        clock.time -= 1
+        // Once the wait has begun, the main thread stays busy for longer than it lasts, as on a loaded machine: the
+        // reset then comes after the sleep has ended and before the release has run.
         let before = clock.asked
         await waitWhile { clock.asked == before }
+        usleep(200_000)
         preview.reset()
         #expect(preview.down.isEmpty)
         var asked = clock.asked
-        try await Task.sleep(for: .milliseconds(1_500))
-        #expect(clock.asked == asked, "the pending release was cancelled")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(clock.asked == asked, "the pending release does nothing once reset")
 
         // A key is held: its release is followed, which Command keeps from the window.
         preview.receive(down)

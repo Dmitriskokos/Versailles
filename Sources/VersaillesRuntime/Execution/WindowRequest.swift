@@ -298,6 +298,7 @@ extension WindowPlace {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
+        if mayPress, await menu.lastPlacementFailure() == .taken { return nil }
         guard let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self) else { return nil }
         guard !Task.isCancelled else { return isThere }
         let isKept = await menu.keepWindow(of: app, at: self, isThere: isThere)

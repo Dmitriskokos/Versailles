@@ -6,6 +6,7 @@ public protocol InstalledAppResolving: FastPathApplicationResolving {
     func resolve(command: String) -> InstalledApp?
     func resolve(name: String) -> InstalledApp?
     func resolveExact(name: String) -> InstalledApp?
+    func resolve(bundleID: String) -> InstalledApp?
     func hasApplicationAlias(_ normalizedName: String) -> Bool
 }
 
@@ -18,8 +19,12 @@ public extension InstalledAppResolving {
         resolveExact(name: name).map(Self.application)
     }
 
-    private static func application(_ app: InstalledApp) -> FastPathApplication {
-        FastPathApplication(displayName: app.displayName, bundleID: app.bundleID)
+    func resolveApplication(bundleID: String) -> FastPathApplication? {
+        resolve(bundleID: bundleID).map(Self.application)
+    }
+
+    fileprivate static func application(_ app: InstalledApp) -> FastPathApplication {
+        FastPathApplication(displayName: app.displayName, bundleID: app.bundleID, writesText: app.writesText)
     }
 }
 
@@ -43,26 +48,39 @@ public struct InstalledAppResolver: InstalledAppResolving {
         matcher.matchExact(name)
     }
 
+    public func resolve(bundleID: String) -> InstalledApp? {
+        matcher.matchBundleID(bundleID)
+    }
+
     public func hasApplicationAlias(_ normalizedName: String) -> Bool {
         matcher.hasAlias(normalizedName)
     }
 
     public func application(wholeNamed name: String) -> FastPathApplication? {
-        matcher.matchWhole(name).map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+        matcher.matchWhole(name).map(Self.application)
     }
 
     public func otherNames(of application: FastPathApplication) -> [String] { matcher.otherNames(of: application.bundleID) }
+
+    public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        matcher.apps(beginningWith: name) { isWanted(FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID)) }
+            .map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+    }
 
     public func isApplicationNameContinued(_ name: String) -> Bool? {
         matcher.isNameContinued(name)
     }
 
     public func tiedApplications(for name: String) -> [FastPathApplication] {
-        matcher.tiedApps(for: name).map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+        matcher.tiedApps(for: name).map(Self.application)
+    }
+
+    public func sameNameApplications(for name: String) -> [FastPathApplication] {
+        matcher.sameNameApps(for: name).map(Self.application)
     }
 
     public func similarApplications(to name: String) -> [FastPathApplication] {
-        matcher.similarApps(to: name).map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+        matcher.similarApps(to: name).map(Self.application)
     }
 
     public func resolve(command: String) -> InstalledApp? {

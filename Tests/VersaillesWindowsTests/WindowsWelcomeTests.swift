@@ -853,8 +853,22 @@ extension WindowsPillTests {
         // Move pointer well outside the centered window: programmatic initial focus must NOT hold it open.
         let outX: Int32 = rect.left > 10 ? 0 : rect.right + 10
         let outY: Int32 = rect.top > 10 ? 0 : rect.bottom + 10
+        // What the answer is made of, said only when it is not the one expected.
+        func seen() -> String {
+            var at = POINT(), now = RECT(), info = GUITHREADINFO()
+            GetCursorPos(&at)
+            GetWindowRect(window, &now)
+            info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+            GetGUIThreadInfo(GetWindowThreadProcessId(window, nil), &info)
+            var name = [WCHAR](repeating: 0, count: 64)
+            let length = GetClassNameW(info.hwndFocus, &name, 64)
+            let under = WindowFromPoint(at)
+            return "pointer at \(at.x),\(at.y), sent to \(outX),\(outY); window \(now.left),\(now.top) to \(now.right),\(now.bottom); "
+                + "under the pointer: the window \(under == window), a child of it \(IsChild(window, under)); "
+                + "focus on \(String(decoding: name.prefix(Int(length)), as: UTF16.self))"
+        }
         SetCursorPos(outX, outY)
-        #expect(versailles_win_settings_held_by_person() == 0)
+        #expect(versailles_win_settings_held_by_person() == 0, "\(seen())")
 
         // Pointer over the window holds it open.
         SetCursorPos((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
@@ -862,7 +876,7 @@ extension WindowsPillTests {
 
         // Pointer leaves again: not held.
         SetCursorPos(outX, outY)
-        #expect(versailles_win_settings_held_by_person() == 0)
+        #expect(versailles_win_settings_held_by_person() == 0, "\(seen())")
 
         // Person moves keyboard focus onto the Close button via Tab: held.
         var info = GUITHREADINFO()

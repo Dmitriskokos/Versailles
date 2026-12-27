@@ -67,6 +67,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     private var currentHint: String?
     /// What the held shortcut hears, in the place of the hint.
     private var answerWords: String?
+    /// When the answer on the screen will have been read, as the extension counts it.
+    private var answerIsRead: ContinuousClock.Instant?
 
     public init(host: WindowsUIHost? = nil, headless: Bool = false, onStop: (@Sendable () -> Void)? = nil) {
         self.host = host
@@ -200,6 +202,7 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func showAnswer(_ text: String, isComplete: Bool) async {
+        lock.withLock { answerIsRead = .now + (isComplete ? .milliseconds(min(max(text.count * 60, 6_000), 60_000)) : .seconds(60)) }
         host?.overlayAnswer(Self.asCalledHere(text), isComplete: isComplete)
     }
 
@@ -211,6 +214,8 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     public func hide() async {
         host?.overlayHide()
     }
+
+    var hasAnAnswer: Bool { lock.withLock { answerIsRead.map { .now < $0 } == true } }
 
     /// The microphone still open after a request, under what the pill shows (`LinuxUIHost.overlayOpenMicrophone`).
     public func showOpenMicrophone(remaining: Int, total: Int, face: OpenWindowHearing.Face = .ready, ofTheSession: Bool = false) {
