@@ -157,6 +157,7 @@ struct EndOfAPaymentTests {
     @Test func whatIsSentFarFromTheTotal() async {
         #expect(await Self.answers(Self.screen("Enviar", ["Total: R$ 172,80", "Visa •••• 4242"], at: 600)) == [true, true, true])
         #expect(await !Self.answers(Self.screen("Enviar", ["Fone R$ 172,80", "Visa •••• 4242"], at: 600))[0])
+        #expect(await Self.answers(Self.screen("Enviar", ["R$ 172,80", "Visa •••• 4242"], at: 600))[0], "an amount by itself")
     }
 
     /// What is typed in a field is of the person, and is no card of the page.
@@ -452,7 +453,7 @@ struct EndOfAPaymentTests {
     }
 
     @Test(arguments: [
-        ("Continuar", ["Total: R$ 90,00", "Pix com 10% de desconto", "Forma de pagamento: 5% no Pix"]), ("Continuar", ["Total: R$ 90,00", "Pagamento em até 10x no cartão"]), ("Continuar", ["Total: R$ 90,00", "Pagamento: pago com Pix"]),
+        ("Continuar", ["Total: R$ 90,00", "Pix com 10% de desconto", "Forma de pagamento: 5% no Pix"]), ("Continuar", ["Total: R$ 90,00", "Pagamento: 10x no cartão"]), ("Continuar", ["Total: R$ 90,00", "Pagamento: pago com Pix"]),
         ("Continuar", ["Ao continuar, você concorda.", "pagamento em até 10x"]),
     ]) func itDoesNotAskBeside(_ name: String, _ texts: [String]) async {
         #expect(await !Self.answers(Self.screen(name, texts))[0])
@@ -464,6 +465,8 @@ struct EndOfAPaymentTests {
         #expect(await Self.answers(screen(charge))[0])
         #expect(await !Self.answers(screen(PostScreens.text("two", "a cobrança no cartão da loja", at: 20, 300)))[0], "far from it")
         #expect(await !Self.answers(screen(Node(id: "ad", role: .other, raw: "AXWebArea", label: "Anúncio", frame: Rect(x: 0, y: 650, width: 500, height: 40), kids: [charge])))[0], "of another page")
+        let ad = Node(id: "ad", role: .other, raw: "AXWebArea", label: "Anúncio", frame: Rect(x: 0, y: 600, width: 500, height: 40), kids: [PostScreens.text("offer", "Veja também", at: 20, 625)])
+        #expect(await Self.answers(Self.screen("Continuar", [], [ad, PostScreens.text("two", "você será cobrado agora", at: 20, 650)]))[0], "right after another page")
     }
 
     /// The part out of sight may hold the rest of a payment that is half seen. "Continuar" is on every page with a card.
@@ -492,9 +495,6 @@ struct EndOfAPaymentTests {
             #expect(await LastStepOfAPurchaseTests.pays(screen, "aperta o enter", .fastPath) == asks, "\(name) \(role)")
         }
     }
-
-    /// Of "Comprar" cut short may be left a word that says nothing else.
-    @Test func aNameCutInAWordThatJoins() async { #expect(await Self.answers(Self.screen("Com…", [], [], .checkout))[0]) }
 
     /// The page is read once for all its buttons.
     @Test func aPageWithManyButtonsIsReadOnce() async {

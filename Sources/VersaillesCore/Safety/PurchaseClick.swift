@@ -149,7 +149,7 @@ enum PurchaseClick {
         // The line of a list, a picture or a text is what is bought, and a tab only shows what is in it. Some draw the last button as one of them.
         let isDrawn = [.group, .image, .staticText, .cell, .row].contains(element.role)
             && parts(of: element).contains { $0.count <= 3 && opening(of: $0).first.map(finishing.union(submitting).union(paying).union(buying).contains) == true && contacts.union(confirming).union(messages).isDisjoint(with: $0) }
-        guard isDrawn || [.button, .link, .menuItem, .other].contains(element.role), !RiskClassifier.isTab(target) else { return .leads }
+        guard isDrawn || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
         // The product in the summary of the order.
         if element.role == .link, place.isPriced { return .leads }
         var written = [element.title, element.label].compactMap { $0.map(ShortcutHint.removed) }.filter { !$0.isEmpty }
@@ -160,7 +160,7 @@ enum PurchaseClick {
             if signs.isEmpty { return .unknown }
             return signs.allSatisfy(harmless.contains) ? .leads : signs.allSatisfy(arrows.contains) ? .goesOn : signs.allSatisfy(ticks.contains) ? .agrees : .unknown
         }
-        let all = written.flatMap { parts(in: uncut($0)) }
+        let all = written.flatMap { parts(in: $0) }
         if all.contains(where: isATrial) { return .isATrial }
         // "Order history" and "Book details" are names of what was bought.
         func buys(_ order: ArraySlice<String>) -> Bool {
@@ -208,17 +208,6 @@ enum PurchaseClick {
         guard ["para", "pra", "ao", "a", "to"].contains(first) else { return false }
         let there = rest.filter { !between.contains($0) && !["ao", "de", "do", "da", "of"].contains($0) && !$0.allSatisfy(\.isNumber) && !leading.contains($0) }
         return !there.isEmpty && there.allSatisfy { choices.subtracting(objects).contains($0) || ["pagamento", "payment", "checkout", "revisao", "review", "carrinho", "cart"].contains($0) }
-    }
-
-    /// `name` without the word that "…" cuts, unless what is left of it is a word: "Comp…", "Ver detalhes do ped…". What was joined to it goes too.
-    private static func uncut(_ name: String) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasSuffix("…") || trimmed.hasSuffix("...") else { return name }
-        let kept = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: " .…"))
-        guard let last = words(kept).last, !looking.union(choosing).union(goingOn).union(choices).union(lastSteps).contains(last) else { return kept }
-        let before = kept.split(separator: " ").dropLast()
-        // "Continuar e pa…" may do anything.
-        return before.last.map { joining.contains(SafetyTextAnalysis.normalized(String($0))) } == true ? "" : before.joined(separator: " ")
     }
 
     private static let harmless: Set<Character> = ["+", "-", "−", "–", "—", "←", "‹", "«", "<", "◀", "◄", "×", "✕", "✖", "⋯", "⋮", "≡", "☰", "▲", "▼", "▴", "▾", "⌄", "⌃", "˅", "˄", "★", "☆", "♡", "♥", "🔍", "🔎", "🏠", ".", "·", "•", "?", "#", "/", "|"]

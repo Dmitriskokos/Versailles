@@ -41,7 +41,7 @@ public struct PaymentReading: Sendable {
         }
     }
 
-    private var signs: [Sign] = [], sentences: [Sentence] = [], warnings = Warnings(), places: [ElementID: Int] = [:], pages: [Int] = [], parents: [Int: Int] = [:], ends: [Int] = [], pieced: [Int: String] = [:]
+    private var signs: [Sign] = [], sentences: [Sentence] = [], warnings = Warnings(), places: [ElementID: Int] = [:], pages: [Int] = [], parents: [Int: Int] = [:], ends: [Int] = []
     private let isPage: Bool
     /// The program around the page, and what was read again around the button.
     private static let outside = -1, around = -2
@@ -63,8 +63,7 @@ public struct PaymentReading: Sendable {
             pages.append(open.last?.page ?? Self.outside)
             if places[element.id] == nil { places[element.id] = index }
         }
-        pieced = Self.pieced(elements)
-        read(elements, pieced: pieced) { [pages] in pages[$0] }
+        read(elements, pieced: Self.pieced(elements)) { [pages] in pages[$0] }
         read(again, pieced: Self.pieced(again)) { _ in Self.around }
     }
 
@@ -82,7 +81,7 @@ public struct PaymentReading: Sendable {
         let isReady = has(.card, .chosen)
         let words = sentences.indices.filter { mine.contains(sentences[$0].index, of: sentences[$0].page) && Self.isNear(sentences[$0].frame, button.frame) }.map { warnings.word(of: sentences[$0], at: $0) }
         if words.contains(.warning) || (isPaidHere || isReady) && words.contains(.terms) { return .charges }
-        if says == .isATrial, isReady || sentences.contains(where: { mine.contains($0.index, of: $0.page) && $0.texts.contains(where: PaidFollow.sells) }) || pieced.contains(where: { mine.contains($0.key, of: pages[$0.key]) && PaidFollow.sells($0.value) }) { return .charges }
+        if says == .isATrial, isReady || sentences.contains(where: { mine.contains($0.index, of: $0.page) && $0.texts.contains(where: PaidFollow.sells) }) { return .charges }
         if says == .buys, isReady { return .charges }
         // "Aceitar" under "Usamos cookies", over the page of a product. In an e-mail with a receipt, "Arquivar" is about the e-mail.
         if PurchaseClick.accepts(button), isBeside(.cookies) { return .no }
@@ -213,7 +212,7 @@ public struct PaymentReading: Sendable {
     }
 
     /// What each text says, and those that go on from the ones before them as one: "Ao continuar, você autoriza", "a cobrança". A link may be in the
-    /// middle of a sentence; a full stop, a capital letter, a control and a gap end it.
+    /// middle of a sentence; a capital letter, a control and a gap end it.
     private static func sentences(_ elements: [ScreenElement], page: (Int) -> Int) -> [Sentence] {
         var found: [Sentence] = [], goesOn = false, last = 0
         for (index, element) in elements.enumerated() where !isAField(element) {
@@ -224,7 +223,7 @@ public struct PaymentReading: Sendable {
                 found[found.count - 1].texts[0] += " " + text
                 found[found.count - 1].frame = joined(found[found.count - 1].frame, element.frame)
             } else { found.append(Sentence(texts: texts, index: index, page: page(index), frame: element.frame)) }
-            (goesOn, last) = (isText && !text.trimmingCharacters(in: .whitespaces).hasSuffix("."), index)
+            (goesOn, last) = (isText, index)
         }
         return found
     }
@@ -342,7 +341,7 @@ public struct PaymentReading: Sendable {
     /// "Forma de pagamento: Pix", "Pagamento: boleto", "Boleto selecionado". "À vista no Pix" and "10x no cartão" sell, and choose nothing.
     private static func namesWhatPays(_ said: Said) -> Bool {
         if paysOnDelivery(said) { return true }
-        guard isNamed(said), !isPaid(said), !isOffered(said), !said.text.contains("%") else { return false }
+        guard isNamed(said), !isOffered(said), !said.text.contains("%") else { return false }
         return saysPayment(said) || !chosen.isDisjoint(with: said.words) || said.words.count <= 4 && ["pagamento", "payment"].contains(where: said.words.contains)
     }
     private static let chosen: Set<String> = ["selecionado", "selecionada", "escolhido", "escolhida", "selected", "chosen", "escolheu", "selecionou", "chose"]

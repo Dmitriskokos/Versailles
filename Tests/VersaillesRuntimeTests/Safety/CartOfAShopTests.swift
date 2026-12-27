@@ -93,6 +93,7 @@ struct CartOfAShopTests {
     @Test(arguments: [["Pagamento na entrega", "Dinheiro"], ["Pagamento na entrega", "Maquininha"], ["Pagar com", "Pix"], ["Pagamento", "Pix"], ["Forma de pagamento", "Dinheiro"], ["Visa", "••••", "4242"]]) func whatPaysInPiecesAsks(_ way: [String]) async {
         for name in ["Fechar pedido", "Finalizar compra"] {
             #expect(await Self.answers(Self.cart(name, way + ["Total: R$ 52,00"], title: "Sacola", url: "https://loja.example/sacola")) == [true, true, true], "\(name)")
+            #expect(await Self.answers(Self.cart(name, way, title: "Sacola", url: "https://loja.example/sacola")) == [true, true, true], "\(name), with no total read")
         }
     }
     /// The steps of the purchase, over the cart.

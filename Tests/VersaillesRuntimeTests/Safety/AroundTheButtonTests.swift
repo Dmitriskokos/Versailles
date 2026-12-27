@@ -222,6 +222,7 @@ struct AroundTheButtonTests {
             }
         }
         #expect(await asked(enter, Self.line(nil)).isEmpty, "the reading is whole")
+        #expect(await asked(enter, Self.cut(Self.line(nil, name: ""))) == ["1/f"], "a field with no name")
         #expect(await asked(enter, Self.cut(Self.line("Convidar"))).isEmpty, "it was found")
         #expect(await asked(enter, Self.cut(Self.line("Comprar"))) == ["1/b"], "it was found, and the card may be beside it")
         #expect(await asked(typing, Self.cut(Self.line(nil))).isEmpty, "nothing is pressed")
