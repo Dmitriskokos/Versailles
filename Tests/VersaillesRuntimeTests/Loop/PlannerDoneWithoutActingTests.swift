@@ -37,8 +37,11 @@ struct PlannerDoneWithoutActingTests {
         await harness.coordinator.stop()
     }
 
-    @Test("An order to open heard as past, answered only done, gets one more look and is done")
-    func openHeardAsPastIsLookedAtAgain() async {
+    @Test("An order to open, answered only done, gets one more look and is done", arguments: [
+        "Abriu o arquivo lista de compras", "Abre o arquivo lista de compras", "Abrir o arquivo lista de compras",
+        "Open the file shopping list", "Abriu o relatório de ontem", "Abreu Safari",
+    ])
+    func openOrderIsLookedAtAgain(heard: String) async {
         // The held key heard "abre" as "abriu" and the model answered only done: the file stayed closed.
         let open = LoopTestFixtures.step(.openApplication(name: "Notas"))
         let router = FakeTurnRouter(
@@ -46,7 +49,7 @@ struct PlannerDoneWithoutActingTests {
             continueHandler: { _, context in context.iteration == 1 ? makePlannedStream([.action(open), .control(.done)]) : nil })
         let harness = LoopTestHarness(router: router)
 
-        await harness.coordinator.runTurn(transcript: held("Abriu o arquivo lista de compras"))
+        await harness.coordinator.runTurn(transcript: held(heard))
         _ = await waitUntil { await harness.coordinator.state == .idle }
 
         #expect(await harness.executor.executedSteps.map(\.id) == [open.id])
@@ -57,7 +60,7 @@ struct PlannerDoneWithoutActingTests {
     }
 
     @Test("Done again with nothing done: no third answer is asked for, and the person hears it")
-    func openHeardAsPastDoneTwice() async {
+    func openOrderDoneTwice() async {
         let router = FakeTurnRouter(
             routeHandler: { _, _ in .planner(stream: makePlannedStream([.control(.done)])) },
             continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
@@ -74,7 +77,10 @@ struct PlannerDoneWithoutActingTests {
         await harness.coordinator.stop()
     }
 
-    @Test("A done on any other words ends at once, as before", arguments: ["Ouais mais c'est bon.", "Abriu o arquivo?", "Abril foi longo"])
+    @Test("A done on any other words ends at once, as before", arguments: [
+        "Ouais mais c'est bon.", "Abriu o arquivo?", "Abre o arquivo?", "Abril foi longo", "Abreu é o sobrenome dela", "Abri o Finder ontem",
+        "Abriu", "Abre o", "Open source is great",
+    ])
     func otherWordsAreNotAskedAgain(heard: String) async {
         let router = FakeTurnRouter(
             routeHandler: { _, _ in .planner(stream: makePlannedStream([.control(.done)])) },

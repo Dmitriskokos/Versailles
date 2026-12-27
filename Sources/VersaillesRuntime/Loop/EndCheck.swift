@@ -87,7 +87,7 @@ enum EndCheck {
 
         /// Whether `doubt` gets a new round: the one of the request, or the one of a part further on than the last one asked for.
         func mayAsk(for doubt: Doubt) -> Bool {
-            if doubt == .openHeardAsPast { return !isSpent && !lookedAgain }
+            if doubt == .openOrderUndone { return !isSpent && !lookedAgain }
             guard case let .partLeft(part) = doubt else { return !isSpent }
             return part.index > partAsked?.index ?? 0
         }
@@ -144,7 +144,7 @@ enum EndCheck {
         /// The note the new round is asked with, in the place of `end`.
         mutating func spend(on doubt: Doubt, of end: PlannedStep) -> String {
             // With nothing done yet, what the model does next is still its first answer, held against the screen as any.
-            if doubt == .openHeardAsPast { lookedAgain = true } else { isSpent = true }
+            if doubt == .openOrderUndone { lookedAgain = true } else { isSpent = true }
             if case let .partLeft(part) = doubt { partAsked = part }
             doubted = end
             return doubt.note(on: system)
@@ -181,8 +181,8 @@ enum EndCheck {
 
     enum Doubt: Equatable, Sendable {
         case nothingCopied, saveStillAsked, nothingChanged, noTimeOnReminder
-        /// `done` with no step taken, on an order to open that was heard as something past.
-        case openHeardAsPast
+        /// `done` with no step taken, on an order to open something.
+        case openOrderUndone
         /// The sum asked for is not what the calculator's display shows.
         case wrongSum(keys: String, sum: String)
         /// Pasted, or typed, with no field to take it.
@@ -202,17 +202,32 @@ enum EndCheck {
         var isReadOnTheScreen: Bool {
             switch self {
             case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder, .wrongSum, .partLeft: true
-            case .nothingCopied, .openHeardAsPast, .unseen, .offered, .offeredMore: false
+            case .nothingCopied, .openOrderUndone, .unseen, .offered, .offeredMore: false
             }
         }
     }
 
-    /// "Abriu o arquivo lista de compras" is how "abre o arquivo…" is often heard, and a model takes it for something
-    /// told. Only for words the person called the assistant for; "abriu o arquivo?" asks.
-    static func isOpenHeardAsPast(_ transcript: Transcript) -> Bool {
-        guard transcript.isDeliberate, !transcript.text.contains("?"),
-              let verb = TextNormalizer.words(TextNormalizer.normalize(transcript.text)).first else { return false }
-        return SpokenImperatives.soundsLikeOpen(verb)
+    private static let openVerbs: Set<String> = ["abre", "abra", "abrir", "open"]
+    /// What starts the name of a thing: "o arquivo…", "the file…".
+    private static let determiners: Set<String> = ["o", "a", "os", "as", "um", "uma", "meu", "minha", "esse", "essa", "este", "esta", "the", "an", "my", "this", "that"]
+
+    /// An order to open something that can be told by name, on which a `done` with nothing done gets one more look: "abre
+    /// o arquivo…", "open the file…", and "abriu o arquivo…", how "abre" is often heard and a model takes for something
+    /// told. Only for words the person called the assistant for. "Abriu o arquivo?" asks; "abri o Finder ontem" and
+    /// "Abreu é o sobrenome dela" tell.
+    static func isOpenOrder(_ transcript: Transcript) -> Bool {
+        guard transcript.isDeliberate, !transcript.text.contains("?") else { return false }
+        let said = transcript.text.split(whereSeparator: \.isWhitespace)
+        let words = said.map { TextNormalizer.words(TextNormalizer.normalize(String($0))).joined(separator: " ") }
+        guard said.count > 1 else { return false }
+        let isHeardAsPast = SpokenImperatives.soundsLikeOpen(words[0])
+        guard isHeardAsPast || openVerbs.contains(words[0]) else { return false }
+        // "Abre o relatório de ontem" asks for that report.
+        if isHeardAsPast, words.indices.dropFirst().contains(where: { ["ontem", "anteontem"].contains(words[$0]) && words[$0 - 1] != "de" }) {
+            return false
+        }
+        // An article and what it names, a name, or an address.
+        return said.count > 2 && determiners.contains(words[1]) || said[1].first?.isUppercase == true || said[1].dropLast().contains(".")
     }
 
     static func doubt(_ end: End, of request: String, seen: Seen) -> Doubt? {
@@ -654,9 +669,9 @@ extension EndCheck.Doubt {
         case .nothingChanged:
             "Your click changed nothing on the screen. A switch may already be as asked: look before pressing it again. Else do what was asked "
                 + "another way."
-        case .openHeardAsPast:
-            "Nothing has been done: your last answer was only done. A first word like \"abriu\" is \"abre\" heard wrong: it is an order "
-                + "to open what follows, not news. Open it. If it is already open in front, or nothing is asked, write only done again."
+        case .openOrderUndone:
+            "Nothing has been done: your last answer was only done. The request is an order to open something: a first word like \"abriu\" "
+                + "is \"abre\" heard wrong, not news. Open it. If it is already open in front, or nothing is asked, write only done again."
         case .noTimeOnReminder:
             "The reminder shows no day or hour on this screen yet. Set what the request says in its date and time controls and see it there. If it "
                 + "is there, write only done."
@@ -700,7 +715,7 @@ extension EndCheck.Doubt {
         case let .wrongSum(_, sum):
             appText("A conta não deu certo: o visor não mostra o resultado de \(sum).",
                     "The sum did not come out: the display does not show the result of \(sum).")
-        case .openHeardAsPast, .unseen, .offered, .offeredMore:
+        case .openOrderUndone, .unseen, .offered, .offeredMore:
             nil
         case let .partLeft(part):
             SpokenMessages.partNotDone(part.text)
@@ -714,7 +729,7 @@ extension EndCheck.Doubt {
         case let .nothingWritten(pasted): pasted ? "nothing-pasted" : "nothing-typed"
         case .saveStillAsked: "save-still-asked"
         case .nothingChanged: "nothing-changed"
-        case .openHeardAsPast: "open-heard-as-past"
+        case .openOrderUndone: "open-order-undone"
         case .noTimeOnReminder: "no-time-on-reminder"
         case .unseen: "unseen"
         case .offered: "offered"

@@ -97,14 +97,15 @@ struct ItemOpeningTests {
         let cut = Self.screen(Self.finder, ["Viagem"], as: .icons, isCut: true), whole = Self.screen(Self.finder, ["Viagem", "Fotos"], as: .icons)
         let run = await turn("abre o arquivo lista de compras", cut: cut, whole: whole)
         #expect(run.clicked.isEmpty)
-        #expect(run.calls == 1)
+        // The model only says done, so it is asked to look once more.
+        #expect(run.calls == 2)
         #expect(run.readings == 1)
     }
 
     @Test(.timeLimit(.minutes(5))) func aWholeScreenIsNotReadAgain() async {
         let screen = Self.screen(Self.finder, ["Viagem"], as: .icons)
         let run = await turn("abre o arquivo lista de compras", cut: screen, whole: screen)
-        #expect(run.calls == 1)
+        #expect(run.calls == 2)
         #expect(run.readings == 0)
     }
 

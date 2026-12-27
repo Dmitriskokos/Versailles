@@ -7147,7 +7147,7 @@ public actor SessionCoordinator {
                     guard canContinueGeneration(generation) else { return .turnOver }
                 }
                 // With no step taken there is nothing on the screen to hold this one against.
-                let found = first == .openHeardAsPast ? first : doubt(.done, ends, worked: worked)
+                let found = first == .openOrderUndone ? first : doubt(.done, ends, worked: worked)
                 if let found, ends.mayAsk(for: found) {
                     diagnose("planner round=\(iteration) done doubted reason=\(found.name); one new round")
                     if case .nothingWritten = found, let step = EndCheck.writing(worked)?.stepID, let at = worked.lastIndex(where: { $0.stepID == step }) {
@@ -7185,7 +7185,9 @@ public actor SessionCoordinator {
                 }
             }
             // Once it plays, only what was asked for after it is left to see.
-            let unopened: EndCheck.Doubt? = executedSteps == 0 && !isUnaddressed && EndCheck.isOpenHeardAsPast(transcript) ? .openHeardAsPast : nil
+            // Not after a question of its own: the second round would be asked without what the person answered.
+            let unopened: EndCheck.Doubt? = executedSteps == 0 && !isUnaddressed && turnConversation == nil && EndCheck.isOpenOrder(transcript)
+                ? .openOrderUndone : nil
             if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
                let first = doubt(.done, ends, worked: worked) ?? unopened, !foundDoneWhileSpeaking && !plays || first.isPartLeft {
                 switch await seeThatItIsDone(first) {
