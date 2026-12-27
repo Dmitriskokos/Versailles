@@ -3,6 +3,7 @@ import Foundation
 import Glibc
 import Synchronization
 import VersaillesCore
+import VersaillesPlatform
 
 /// One window, as the shell tells it. In points of the screen, the same the mouse moves in.
 struct ShellWindow: Decodable, Sendable, Equatable {
@@ -123,7 +124,7 @@ struct ShellState: Decodable, Sendable {
     var front: ShellWindow? { windows.first { $0.focused } ?? windows.first { $0.shown && $0.isMain } }
 
     func whenFree() throws -> Self {
-        guard asking != true else { throw VersaillesError.unsupported("The system is asking the person something") }
+        guard asking != true else { throw ScreenOutOfReach.systemWindow }
         return self
     }
 
@@ -183,7 +184,21 @@ struct GnomeShell: Sendable {
     func copies() -> Int { callNow("Copies", as: Int.self) ?? Int(DispatchTime.now().uptimeNanoseconds) }
 
     /// None while the system asks the person something: that is only for them, and what is behind it waits.
-    func state() async throws -> ShellState { try await call("Windows", as: ShellState.self).whenFree() }
+    /// Nobody answers behind the lock, where the extension is off.
+    func state() async throws -> ShellState {
+        do { return try await call("Windows", as: ShellState.self).whenFree() } catch let error where bus.isOpen {
+            if error is CancellationError || error is ScreenOutOfReach { throw error }
+            throw ScreenOutOfReach.unknownScreen
+        }
+    }
+
+    /// Why nothing on the screen can be seen or touched now, waiting here for the answer. Nil too in a program with no way to the
+    /// extension, which has neither screen nor hands.
+    func outOfReach() -> ScreenOutOfReach? {
+        guard bus.isOpen else { return nil }
+        guard let state = callNow("Windows", as: ShellState.self) else { return .unknownScreen }
+        return state.asking == true ? .systemWindow : nil
+    }
 
     /// What the windows drew around the last picture. Nil from an older extension.
     func drawn() async -> ShellDrawn? { try? await call("Drawn", as: ShellDrawn.self) }

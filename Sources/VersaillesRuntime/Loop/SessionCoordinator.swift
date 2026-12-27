@@ -3184,12 +3184,10 @@ public actor SessionCoordinator {
     /// are over, when a newer request or an interruption cuts them, or after `noticeLimit`.
     private func sayNotice(_ text: String) async {
         let (over, end) = AsyncStream.makeStream(of: Void.self)
-        let voice = dependencies.voice
-        let locale = configuration.defaultLocale
         let speech = Task {
             // Told apart from the voice: one that never answers a cut must not keep the turn.
             await withTaskCancellationHandler {
-                if !Task.isCancelled { try? await voice.speak(text, voice: nil, locale: locale) }
+                if !Task.isCancelled { await say(text) }
                 end.finish()
             } onCancel: {
                 end.finish()
@@ -3258,7 +3256,13 @@ public actor SessionCoordinator {
         turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
         }
-        if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
+        let wentBack: (taken: OpeningTakenBack, stillOpen: String?)?
+        do throws(ScreenOutOfReach) {
+            wentBack = try await openingTakenBack(by: transcript)
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let (taken, stillOpen) = wentBack {
             guard let request = taken.request else {
                 launchDetachedTeardownIfActive(generation: generation)
                 await presentNotice(stillOpen.map { appText("Voltei atrás, mas o app \($0) continua aberto.", "I went back, but \($0) is still open.") }
@@ -3928,7 +3932,12 @@ public actor SessionCoordinator {
     /// Whether the screen in hand can decide `transcript`. False: its page never showed anything, and the turn ended here, told.
     /// `byPicture`: a model decides, and some browsers never give their page: the picture is enough for it.
     private func pageIsRead(for transcript: Transcript, acted: Bool, byPicture: Bool = false, generation: UInt64) async -> Bool {
-        if await isPageRead(for: transcript) { return true }
+        do throws(ScreenOutOfReach) {
+            if try await isPageRead(for: transcript) { return true }
+        } catch {
+            await endHeld(by: error, generation: generation)
+            return false
+        }
         if byPicture {
             await takePictureIfMissing(generation: generation)
             if currentObservation?.image != nil { return true }
@@ -3937,9 +3946,17 @@ public actor SessionCoordinator {
         return false
     }
 
-    private func isPageRead(for transcript: Transcript) async -> Bool {
+    /// A screen out of reach is no page that never came: the request ends saying why.
+    private func isPageRead(for transcript: Transcript) async throws(ScreenOutOfReach) -> Bool {
         guard let screen = currentObservation else { return true }
-        return (try? await pageRead(screen, for: transcript)) != nil
+        do {
+            _ = try await pageRead(screen, for: transcript)
+            return true
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return false
+        }
     }
 
     /// "E menos 200?", "e em Londres?": goes on with what this Mac has just answered, with no screen and no model. False:
@@ -4219,11 +4236,17 @@ public actor SessionCoordinator {
         routingContext.plannerHint = await newItemHint(for: transcript, generation: generation)
         try Task.checkCancellation()
 
-        let route = try await dependencies.router.route(
-            transcript: transcript,
-            context: routingContext,
-            preparedRoute: preparedRoute
-        )
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(
+                transcript: transcript,
+                context: routingContext,
+                preparedRoute: preparedRoute
+            )
+        } catch let reason as ScreenOutOfReach where !(transcript.goesOn == .perhaps && state == .idle) {
+            await endHeld(by: reason, generation: generation)
+            return nil
+        }
         try Task.checkCancellation()
 
         switch route {
@@ -5509,7 +5532,13 @@ public actor SessionCoordinator {
         var rest = transcript
         rest.text = left
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
-        if await isPageRead(for: rest), let steps = await localSteps(for: rest) {
+        let steps: [ActionStep]?
+        do throws(ScreenOutOfReach) {
+            steps = try await isPageRead(for: rest) ? localSteps(for: rest) : nil
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let steps {
             _ = await executeBatchRoute(
                 transcript: rest, steps: steps, spokenReply: nil, turnDeadline: turnDeadline,
                 executedSteps: &executedSteps, mayRedecide: false, generation: generation)
@@ -5520,15 +5549,22 @@ public actor SessionCoordinator {
     }
 
     /// The router's own steps for words that need no model, on the screen in hand; nil when they do.
-    private func localSteps(for transcript: Transcript) async -> [ActionStep]? {
+    private func localSteps(for transcript: Transcript) async throws(ScreenOutOfReach) -> [ActionStep]? {
         guard let local = dependencies.router as? any LeftoverRouting, local.hasLocalPath(transcript) else { return nil }
         let observation = currentObservation
         let context = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation?.snapshot), screenImage: observation?.image,
             history: await currentTurnHistory(), sessionOpen: true, snapshotGeneration: observation?.generation,
             screenImageFrameInPoints: observation?.imageFrameInPoints, observationMetadata: observation?.metadata)
-        guard case let .local(steps, _)? = try? await dependencies.router.route(
-            transcript: transcript, context: context), !steps.isEmpty else { return nil }
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return nil
+        }
+        guard case let .local(steps, _) = route, !steps.isEmpty else { return nil }
         return steps
     }
 
@@ -6504,6 +6540,7 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return }
                 // With no model to tell, they are for nobody here, as they were.
                 if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                if let reason = error as? ScreenOutOfReach { return await endHeld(by: reason, generation: generation) }
                 var message = SpokenMessages.textModelFailure(error, on: system)
                 if TextModelRetry.isLate(error) {
                     if lateRetryRound == replyRound {
@@ -7038,6 +7075,7 @@ public actor SessionCoordinator {
             } catch {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return }
                 if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                if let reason = error as? ScreenOutOfReach { return await endHeld(by: reason, generation: generation) }
                 launchDetachedTeardownIfActive(generation: generation)
                 if replanReason != nil {
                     await presentFailure(appText("Não consegui recuperar o plano depois dessa falha.", "I couldn't recover the plan after that failure."), generation: generation)
@@ -8969,6 +9007,13 @@ public actor SessionCoordinator {
         return .stopTurnInterrupted
     }
 
+    /// A request to a model was held because nobody can see the screen now: the turn ends as one interrupted by that.
+    private func endHeld(by reason: ScreenOutOfReach, generation: UInt64) async {
+        guard canContinueGeneration(generation) else { return }
+        _ = await stopOutOfReach(reason, generation: generation)
+        launchDetachedTeardownIfActive(generation: generation)
+    }
+
     // MARK: - Suspicious page
 
     private func readForSuspiciousPage(_ observation: ObservationUpdate?) {
@@ -9406,13 +9451,11 @@ public actor SessionCoordinator {
         await dependencies.eventBus.publish(.confirmationRequested(request))
 
         let overlay = dependencies.overlay
-        let voice = dependencies.voice
-        let locale = configuration.defaultLocale
 
         // Start confirmation prompt speech without blocking overlay/voice resolution.
         speakingNow = shouldSpeak ? request.summary : nil
         let speechTask: Task<Void, Never>? = shouldSpeak ? Task {
-            try? await voice.speak(request.summary, voice: nil, locale: locale)
+            await say(request.summary)
             await questionWasRead(request.id)
         } : nil
 
@@ -9947,7 +9990,15 @@ public actor SessionCoordinator {
         context.plannerHint = hint
         turnMissingItemNotice = nil
         let screenTextInPrompt = observation.map(observationCarriesScreenText) ?? false
-        guard let stream = try? await dependencies.router.continuePlanner(transcript: transcript, context: context) else {
+        let stream: AsyncThrowingStream<PlannedStep, Error>?
+        do {
+            stream = try await dependencies.router.continuePlanner(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            return await endHeld(by: reason, generation: generation)
+        } catch {
+            stream = nil
+        }
+        guard let stream else {
             launchDetachedTeardownIfActive(generation: generation)
             await presentFailure(SpokenMessages.plannerGaveNoAction(), generation: generation)
             guard canContinueGeneration(generation) else { return }
@@ -10250,6 +10301,10 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopped }
                 if let untyped = error as? UntypedText {
                     await tell(untyped, asked: asked, generation: generation)
+                    return .stopped
+                }
+                if let reason = error as? ScreenOutOfReach {
+                    await endHeld(by: reason, generation: generation)
                     return .stopped
                 }
                 // All that came is typed, and it stays.
@@ -10857,23 +10912,23 @@ public actor SessionCoordinator {
     // MARK: - The rest of a speech whose beginning ran
 
     /// The person changed their mind about what the beginning of this sentence opened: it goes, and what they were in comes back.
-    /// `stillOpen`: the name of an app that could not be closed.
-    private func openingTakenBack(by transcript: Transcript) async -> (taken: OpeningTakenBack, stillOpen: String?)? {
+    /// `stillOpen`: the name of an app that could not be closed. Throws when the screen went out of reach, and then the request ends there.
+    private func openingTakenBack(by transcript: Transcript) async throws(ScreenOutOfReach) -> (taken: OpeningTakenBack, stillOpen: String?)? {
         let before = openingOfThisSentence(transcript)
         openingToTakeBack = nil
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
         // First, and only while what this opened is still in front: closing it here would bring any other.
         if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) {
-            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
-                try? await applications.activate(before)
+            if try await dependencies.observer.isInFront(opening.app) {
+                do { try await applications.activate(before) } catch let reason as ScreenOutOfReach { throw reason } catch {}
             }
         }
         var stillOpen: String?
         // Nobody asked for this one to go: with the person in it since, it stays, and the right one comes over it.
         let theirs = transcript.replacedOpening != nil && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
         if !theirs, let start = opening.launchedSince {
-            do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
+            do { try await applications.quit(opening.app, launchedSince: start) } catch let reason as ScreenOutOfReach { throw reason } catch { stillOpen = opening.app.name }
         }
         diagnoseMark("takenBack")
         return (taken, stillOpen)
@@ -11775,8 +11830,18 @@ public actor SessionCoordinator {
         guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
-        try? await dependencies.voice.speak(trimmed, voice: nil, locale: configuration.defaultLocale)
+        await say(trimmed)
         if speakingNow == trimmed { speakingNow = nil }
+    }
+
+    /// Whatever is read aloud goes through here. Behind the lock no sentence begins, even before the notice of it arrives: anyone
+    /// near would hear it, and its words may go to a service that reads them.
+    private func say(_ text: String) async {
+        if let confirm = dependencies.confirmPresent {
+            guard await confirm() else { return diagnose("speech skipped: session is not present") }
+            guard !Task.isCancelled else { return }
+        }
+        try? await dependencies.voice.speak(text, voice: nil, locale: configuration.defaultLocale)
     }
 
     // speakTerminalReply removed (R6/L-R5-6): it had no callers. The watchdog publishes its

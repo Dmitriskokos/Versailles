@@ -225,7 +225,7 @@ struct LinuxSystemTests {
         #expect(throws: Never.self, "an older extension does not say whether the system asks") { try state.whenFree() }
         var asking = state
         asking.asking = true
-        #expect(throws: VersaillesError.self) { try asking.whenFree() }
+        #expect(throws: ScreenOutOfReach.systemWindow) { try asking.whenFree() }
         var overview = state
         overview.windows[0].focused = false
         #expect(overview.front?.id == 7, "the one on top gets the keyboard back")
@@ -238,7 +238,7 @@ struct LinuxSystemTests {
         // It needs more than half, the shell refused, another program came to the front.
         ("Right", "[0.5,0,0.5,1]", "false", 40, .notPressed), ("Right", "[0.5,0,0.5,1]", nil, 40, .notPressed), ("Right", nil, "true", 41, .notPressed),
     ] as [(String, String?, String?, Int32, MenuCommandOutcome)])
-    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async {
+    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async throws {
         let gnome = FakeShell { method in
             switch method {
             case "Windows": """
@@ -250,7 +250,7 @@ struct LinuxSystemTests {
             }
         }
         let app = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: pid)
-        let done = await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
+        let done = try await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
             titledAnyOf: [title], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
         #expect(done == outcome)
         #expect(gnome.everythingAsked.map(\.method) == (part == nil ? ["Windows"] : ["Windows", "Place"]))
@@ -386,7 +386,7 @@ struct LinuxSystemTests {
         if after != .wasOpenBefore { placed.opened(7) }
         // Before anybody listens: the extension alone knows.
         if after == .touchedBefore { desktop.state.withLock { $0.touched = now() } }
-        #expect(await WindowPlace.right.place(app, by: command) == true)
+        #expect(try await WindowPlace.right.place(app, by: command) == true)
         told()
         switch after {
         case .nothing: break
