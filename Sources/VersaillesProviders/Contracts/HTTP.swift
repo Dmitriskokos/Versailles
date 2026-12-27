@@ -291,7 +291,7 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         #else
         // A session keeps its own connections, so a request on one made for it cannot land on a connection of another.
         let current = live.current
-        let connections = fresh ? HTTPConnections(current.session.configuration) : current
+        let connections = fresh ? current.others() : current
         let urlRequest = makeURLRequest(request)
         return AsyncThrowingStream<Data, Error> { continuation in
             let task = connections.session.dataTask(with: urlRequest)
@@ -376,11 +376,23 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
 /// request ends (task identifiers are per session, so each has a delegate of its own).
 final class HTTPConnections: Sendable {
     let session: URLSession
-    let delegate = HTTPStreamDelegate()
+    let delegate: HTTPStreamDelegate
+    private let configuration: URLSessionConfiguration
 
     init(_ configuration: URLSessionConfiguration) {
+        self.configuration = configuration
+        #if canImport(FoundationNetworking)
+        if let spare = SpareSessions.shared.take(for: configuration) {
+            (session, delegate) = (spare.session, spare.delegate)
+            return
+        }
+        #endif
+        delegate = HTTPStreamDelegate()
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
+
+    /// Others like these, with no connection of theirs.
+    func others() -> HTTPConnections { HTTPConnections(configuration) }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         // Let go before the task exists, the session would refuse to make it.
@@ -389,14 +401,45 @@ final class HTTPConnections: Sendable {
     }
 
     deinit {
-        session.finishTasksAndInvalidate()
         #if canImport(FoundationNetworking)
-        // There, a session that goes away with a connection still open ends the program (Swift 6.4.4: "_MultiHandle deallocated
-        // with non-zero retain count"). It is kept instead: one idle socket for each of these, which are rare.
-        _ = Unmanaged.passRetained(session)
+        SpareSessions.shared.keep(.init(session: session, delegate: delegate, configuration: configuration))
+        #else
+        session.finishTasksAndInvalidate()
         #endif
     }
 }
+
+#if canImport(FoundationNetworking)
+/// Sessions nobody sends on any more, to be used again. On Linux one that goes away with a connection still open ends the
+/// program (Swift 6.4.4: "_MultiHandle deallocated with non-zero retain count"), so none ever goes away, and each keeps a socket.
+///
+/// The first `limit` are kept as they are. From then on the one let go the longest ago is used again: the one whose old
+/// connections are the least likely to be tried, since the system does not use one idle for about two minutes.
+final class SpareSessions: @unchecked Sendable {
+    struct Spare {
+        let session: URLSession
+        let delegate: HTTPStreamDelegate
+        let configuration: URLSessionConfiguration
+    }
+
+    static let shared = SpareSessions()
+    /// Of each configuration: a session cannot change its own.
+    static let limit = 8
+
+    private let lock = NSLock()
+    private var spares: [Spare] = []
+
+    func keep(_ spare: Spare) { lock.withLock { spares.append(spare) } }
+
+    func take(for configuration: URLSessionConfiguration) -> Spare? {
+        lock.withLock {
+            let like = spares.indices.filter { spares[$0].configuration === configuration }
+            guard like.count >= Self.limit, let oldest = like.first else { return nil }
+            return spares.remove(at: oldest)
+        }
+    }
+}
+#endif
 #endif
 
 /// Multiplexes URLSession data-task callbacks into independent async streams.
