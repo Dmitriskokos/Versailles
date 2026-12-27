@@ -27,7 +27,7 @@ public enum ElementIdentity {
     ///
     /// Ids, values, focus and enabled state are not identity: ids are recycled and the rest changes while
     /// the control stays the same. An element without title or label is the exception: its placeholder, its
-    /// help and, for roles that only show content, its value are all that names it.
+    /// help and, for a button or a role showing content, its value are all that names it. A new payment in the help also matters.
     ///
     /// - Parameter approvedValueIsRedacted: `approved` went through the screen observer, which replaces
     ///   private values. Its value then matches a live value that would be redacted to the same text.
@@ -44,11 +44,12 @@ public enum ElementIdentity {
         if normalized(approved.title).isEmpty, normalized(approved.label).isEmpty {
             if normalized(approved.placeholder) != normalized(live.placeholder) { return "placeholder" }
             if normalized(approved.help) != normalized(live.help) { return "help" }
-            if rolesNamedByValue.contains(approved.role),
+            if rolesNamedByValue.contains(approved.role) || approved.role == .button,
                !isSameValue(approved.value, live.value, approvedIsRedacted: approvedValueIsRedacted) {
                 return "value"
             }
         }
+        if approved.role == .button, normalized(approved.help) != normalized(live.help), PurchaseClick.describesPayment(live.help) { return "help" }
         guard isApproximatelySamePosition(approved.frame, live.frame) else { return "position" }
         guard isApproximatelySameSize(approved.frame, live.frame) else { return "size" }
         return nil

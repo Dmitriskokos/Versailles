@@ -124,6 +124,19 @@ public struct PaymentReading: Sendable {
             || !byReturn && (says != .unknown || PurchaseClick.mayPay(pressed) || PurchaseClick.hasNoName(pressed))
     }
 
+    /// A local reading can name the step that "Continue" leads to. Unrelated words do not say where it goes.
+    public func mayFinishCheckout(at target: TargetContext, byReturn: Bool) -> Bool {
+        switch Self.says(at: target, byReturn: byReturn) {
+        case .agrees, .unknown: return true
+        case .goesOn:
+            return !sentences.contains { line in
+                line.page == Self.around && Self.isNear(line.frame, target.element?.frame)
+                    && line.texts.contains { PurchaseClick.choosesDelivery($0) }
+            }
+        default: return false
+        }
+    }
+
     /// Whether what `target` says leaves it to the page. Only then is the page worth reading.
     public static func matters(at target: TargetContext, byReturn: Bool) -> Bool { target.element.map { byReturn || PurchaseClick.says($0, on: target) != .leads } == true }
 

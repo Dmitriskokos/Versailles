@@ -159,6 +159,8 @@ public struct SafetyStepGate: StepGate {
     private let diagnostics: (@Sendable (String) -> Void)?
     /// Reads again what is around one element, when the reading of the screen was cut (`AccessibilityReader.surroundings(of:)`).
     private let readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)?
+    /// How long what is around a button may take to be read again right before the press (`SecondLook`). Past it, the person is asked.
+    private let longestSecondLook: Duration
     /// Whose keys, applications and dialogs the step is judged by.
     private let system: HostSystem
 
@@ -170,11 +172,13 @@ public struct SafetyStepGate: StepGate {
         preferencesStore: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
         diagnostics: (@Sendable (String) -> Void)? = nil,
         readAround: (@Sendable (ScreenElement) async -> AccessibilitySnapshot?)? = nil,
+        longestSecondLook: Duration = .milliseconds(300),
         system: HostSystem = .current
     ) {
         self.system = system
         self.diagnostics = diagnostics
         self.readAround = readAround
+        self.longestSecondLook = longestSecondLook
         self.preferencesStore = preferencesStore
         self.safetyGate = safetyGate
         self.taintTracker = taintTracker
@@ -290,11 +294,38 @@ public struct SafetyStepGate: StepGate {
         }
     }
 
+    /// Whether something is written in a field of the page, other than a search.
+    private static func isFilledIn(_ snapshot: AccessibilitySnapshot) -> Bool {
+        snapshot.elements.contains { [.textField, .textArea, .comboBox].contains($0.role) && !ItemFlow.isEmpty($0) && !SearchFieldTargeting.isSearchField($0) && isInsidePage($0, in: snapshot) }
+    }
+
+    /// Whether the page is a form and not a conversation, whose words have rules of their own.
+    private static func isAForm(_ snapshot: AccessibilitySnapshot, _ flows: Set<SensitiveFlow>) -> Bool {
+        !flows.contains(.messaging) || snapshot.elements.contains { PlainForm.asksForAName($0) || PlainForm.asksForAnEmail($0) }
+    }
+
+    /// Whether the screen is of whoever is called `name`: in its title, in the field of who receives, or on the button.
+    private static func names(_ name: [String], on snapshot: AccessibilitySnapshot, button: ScreenElement?) -> Bool {
+        let places = [snapshot.windowTitle, button?.title, button?.label] + snapshot.elements.filter(PlainForm.isARecipient).map(\.value)
+        return places.contains { $0.map { Set(PlainForm.words($0)).isSuperset(of: name) } == true }
+    }
+
+    /// Whether the screen says the name of any of `people`.
+    private static func mentions(_ people: Set<String>, on snapshot: AccessibilitySnapshot) -> Bool {
+        guard !people.isEmpty else { return false }
+        return ([snapshot.windowTitle] + snapshot.elements.flatMap { [$0.title, $0.label, $0.value] }).contains { $0.map { !people.isDisjoint(with: PlainForm.words($0)) } == true }
+    }
+
     /// Whether what was read of the screen has a card or a price by the month in it. A long profile is never read whole, and is no reason to ask.
-    private static func showsAPayment(_ snapshot: AccessibilitySnapshot?) -> Bool {
-        snapshot?.elements.contains { element in
+    private static func showsAPayment(_ snapshot: AccessibilitySnapshot?, beside button: ScreenElement?) -> Bool {
+        guard let snapshot else { return false }
+        // A shop has prices all over, and its newsletter is free.
+        if let button, PlainForm.isForNews(button, in: snapshot.elements) { return PlainForm.maySell(button, near: nil, page: snapshot.elements, title: snapshot.windowTitle) }
+        // In a form that was filled in, a price anywhere is the price of it.
+        if snapshot.windowTitle.map(PaidFollow.sells) == true || isFilledIn(snapshot) && PlainForm.showsAPrice(snapshot.elements, title: snapshot.windowTitle) { return true }
+        return snapshot.elements.contains { element in
             [element.title, element.label, element.value].contains { $0.map { PaidFollow.sells($0) || SubscriptionButton.isACard($0) } == true }
-        } == true
+        }
     }
 
     /// `target` with what is around it that may decide about `step`: the button its key stands for and, where the person chose not to be
@@ -324,7 +355,7 @@ public struct SafetyStepGate: StepGate {
         // may decide: for the button of a field, whoever speaks.
         let isCut = snapshot.truncated || snapshot.offscreenLeftOut == true
         let isLookingForIt = isCut && maySend && target.returnButton == nil && target.element.map(ComposerNeighborhood.mayHaveAButton) == true
-        var piece = isLookingForIt ? await around(target.element) : nil
+        var piece = isLookingForIt ? await look(around: target.element) : nil
         if let piece { target.returnButton = ComposerNeighborhood.returnButton(for: target, in: piece, charges: charges) }
         if let click = KeyOnAButton.click(for: step, on: target, requestText: nil) { own += reasons(click.step, click.target) }
         let before = KeyOnAButton.clickBeforeTyping(step, on: target)
@@ -333,7 +364,7 @@ public struct SafetyStepGate: StepGate {
 
         target.mayDoMoreThanSend = target.returnButton != nil || Self.sendingMayDoMore(around: target.element, on: snapshot, focused: focused)
         guard isCut, !target.mayDoMoreThanSend else { return target }
-        if !isLookingForIt { piece = await around(target.element) }
+        if !isLookingForIt { piece = await look(around: target.element) }
         // In doubt about something in sight it asks. What is out of sight never comes whole in a heavy page: only what was read of it counts.
         target.mayDoMoreThanSend = snapshot.truncated && piece?.truncated != false
             || piece.map { Self.sendingMayDoMore(around: target.element, on: $0, focused: nil) } == true
@@ -350,16 +381,57 @@ public struct SafetyStepGate: StepGate {
             // The fields of a card are often in a page of their own, that nobody reads.
             guard snapshot.truncated && reading.mayHideAPayment(at: target, byReturn: byReturn) || first == .half && (snapshot.offscreenLeftOut == true || UnreadParts.areWith(target.element, in: snapshot)) else { return false }
         }
-        if let piece = await around(target.element), !piece.truncated {
-            return first == .half || PaymentReading(seen ?? [], again: piece.elements).answer(at: target, byReturn: byReturn) == .charges
+        let checkout = !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking]) && PaymentReading.matters(at: target, byReturn: byReturn)
+        if let piece = await look(around: target.element), !piece.truncated {
+            let nearby = PaymentReading(seen ?? [], again: piece.elements)
+            if first == .half || nearby.answer(at: target, byReturn: byReturn) == .charges { return true }
+            // A complete reading of the neighborhood is still only part of the checkout.
+            return checkout && input.snapshot?.truncated == true && nearby.mayFinishCheckout(at: target, byReturn: byReturn)
         }
-        return first == .half || PaymentReading.isATrial(target) || PaymentReading.matters(at: target, byReturn: byReturn) && !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
+        return first == .half || PaymentReading.isATrial(target) || checkout
     }
 
     private func around(_ element: ScreenElement?) async -> AccessibilitySnapshot? {
         guard let element, let readAround else { return nil }
         return await readAround(element)
     }
+
+    /// What is around `button`, read again now, whole and in time. Nil when it is not, or when the screen was not read whole before.
+    private func secondLook(around button: ScreenElement, after snapshot: AccessibilitySnapshot) async -> AccessibilitySnapshot? {
+        guard !snapshot.truncated, snapshot.offscreenLeftOut != true else { return nil }
+        return Self.whole(await look(around: button), after: snapshot)
+    }
+
+    private func look(around button: ScreenElement?) async -> AccessibilitySnapshot? {
+        let look = await SecondLook.read(within: longestSecondLook) { await around(button) }
+        diagnostics?(look.logLine)
+        return look.piece
+    }
+
+    private static func whole(_ now: AccessibilitySnapshot?, after snapshot: AccessibilitySnapshot) -> AccessibilitySnapshot? {
+        guard let now, !snapshot.truncated, snapshot.offscreenLeftOut != true, !now.truncated, now.offscreenLeftOut != true, [snapshot, now].allSatisfy({ UnreadParts.silentFrames($0.elements).isEmpty }) else { return nil }
+        return now
+    }
+
+    /// The plain form that `button` sends. `now`: what is around it, read again.
+    private static func plainForm(sentBy button: ScreenElement, on snapshot: AccessibilitySnapshot, now: AccessibilitySnapshot?) -> PlainForm? {
+        guard !DialogText.holds(button, in: snapshot), let now = whole(now, after: snapshot), !DialogText.holds(button, in: now) else { return nil }
+        return PlainForm.around(button, near: now.elements, page: snapshot.elements, title: snapshot.windowTitle)
+    }
+
+    /// What `button` shares, attaches or clears, when its window says so, before and now.
+    private func plainReach(of button: ScreenElement, for order: ReachOrder, on snapshot: AccessibilitySnapshot, url: URL?) async -> PlainReach? {
+        let isABrowser = KnownApplications.isBrowser(snapshot.app.bundleID), isItsOwnPage = url?.scheme.map { Self.browserSchemes.contains($0.lowercased()) } == true
+        func reach(_ screen: AccessibilitySnapshot) -> PlainReach.Found? {
+            PlainReach.of(button, for: order, in: DialogText.contents(around: button, in: screen), screen: screen.elements, title: snapshot.windowTitle,
+                          isTheBrowsers: isABrowser && (isItsOwnPage || Self.pages(around: button, in: screen) == 0))
+        }
+        guard let before = reach(snapshot), let now = await secondLook(around: button, after: snapshot), reach(now) == before else { return nil }
+        return before.reach
+    }
+
+    /// Of the pages a browser makes itself, like its settings and its history.
+    private static let browserSchemes: Set<String> = ["chrome", "edge", "brave", "vivaldi", "opera", "arc", "about"]
 
     /// Whether what is around `element` says that sending pays, erases, accepts or lets somebody in, or was not read beside it.
     private static func sendingMayDoMore(around element: ScreenElement?, on snapshot: AccessibilitySnapshot, focused: ScreenElement?) -> Bool {
@@ -557,10 +629,28 @@ public struct SafetyStepGate: StepGate {
         target.surroundings = StepSurroundingsReader.read(
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot, reading: input.reading)
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
-        if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot) }
+        if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot, beside: element) }
         let asksToPay = preferences.asks(before: .payOrBuy)
+        if !asksToPay, step.origin == .planner, input.speaker == .person, let element, let snapshot = input.snapshot,
+           !snapshot.truncated, snapshot.offscreenLeftOut != true,
+           CommandGrammar.stepForward(on: snapshot) == .local([.click(target: .element(element.id), button: .left, count: 1)]) {
+            // A second take on "avança" has to name the very same button as the grammar, not just one with a similar label.
+            switch step.action {
+            case let .click(.element(id), .left, 1): target.isTheForwardStep = id == element.id
+            case let .performElementAction(id, "AXPress"): target.isTheForwardStep = id == element.id
+            default: break
+            }
+        }
         if asksToPay, ChargeNotice.asksToPay(target.dialogText), let snapshot = input.snapshot {
             target.paysOnlyInTheDraft = !ChargeNotice.asksToPay(DialogText.around(element, in: DialogText.withoutTheDraft(in: focusedSnapshotElement, of: snapshot)))
+        }
+        if input.isWebPage, let snapshot = input.snapshot {
+            // Whoever wants to be asked before all that is sent is asked by "Cadastre-se" too, filled in or not.
+            target.isInAFilledForm = preferences.asks(before: .sendOrPublish) || preferences.asksWhenSaidWithoutShortcut && Self.isFilledIn(snapshot)
+            // On a page that already speaks of whoever it is for, "Compartilhar" may share at once instead of asking with whom.
+            if OpeningButton.kind(of: element) == .sharing, Self.mentions(ReachOrder.people(in: input.userRequestText), on: snapshot) { target.surroundings.onlyOpens = false }
+            target.goesToSomebodyNotHere = Self.isAForm(snapshot, input.sensitiveFlows)
+                && (PlainForm.recipient(in: input.userRequestText).map { !Self.names($0, on: snapshot, button: element) } == true || PlainForm.waits(in: input.userRequestText))
         }
         let typesReturn = KeyOnAButton.typesReturn(known.action), isPressed = typesReturn || element.map { KeyOnAButton.presses(known.action, $0) } == true || Self.isAClick(known.action)
         // What the person is writing says nothing of the page.
@@ -573,6 +663,18 @@ public struct SafetyStepGate: StepGate {
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
                                          maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker), reading: reading)
+            // The words that send, share, attach or clear are read against the window itself.
+            if input.speaker == .person, !focusedElementIsSecure, metadata?.secureElementIDs.isEmpty != false, let element {
+                let reasons = RiskClassifier.classify(step: known, context: SafetyContext(target: target, now: .distantPast)).reasons
+                if PlainForm.mayRelease(known, reasons: reasons, button: element, requestText: input.userRequestText) {
+                    let now = await look(around: element)
+                    if !preferences.asks(before: .sendOrPublish) { target.plainForm = Self.plainForm(sentBy: element, on: snapshot, now: now) }
+                    // "Inscrever-se" follows for free, unless it may be paid, or the page was not read whole.
+                    if Self.whole(now, after: snapshot) == nil || PlainForm.maySell(element, near: now?.elements, page: snapshot.elements, title: snapshot.windowTitle) { target.showsAPayment = true }
+                } else if let order = PlainReach.order(for: known, reasons: reasons, requestText: input.userRequestText, asksBefore: Set(ConfirmationCategory.allCases.filter(preferences.asks(before:)))) {
+                    target.plainReach = await plainReach(of: element, for: order, on: snapshot, url: input.url)
+                }
+            }
         }
         // A page that nobody read whole may hold the card.
         if input.isWebPage, let element, let reading, CartPage.matters(for: element), let snapshot = input.snapshot, !snapshot.truncated, snapshot.offscreenLeftOut != true, UnreadParts.silentFrames(snapshot.elements).isEmpty {
@@ -618,7 +720,7 @@ public struct SafetyStepGate: StepGate {
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
         var evaluation = evaluate(input.userRequestText)
-        if evaluation.verdict == .allow, step.origin == .planner, let turnID = input.turnID {
+        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil || safetyContext.target.plainReach != nil, let turnID = input.turnID {
             // Allowed only because the person asked: the words release one action of the kind, not several.
             let unasked = evaluate(nil)
             // Words that only made the address of a link believed released a page to write on, not the sending.

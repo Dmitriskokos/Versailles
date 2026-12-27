@@ -9751,6 +9751,9 @@ public actor SessionCoordinator {
 
         func isTheSame(around there: ScreenElement?, in snapshot: AccessibilitySnapshot, after elapsed: Duration) -> Bool {
             guard let there else { return false }
+            // A relocated button may retain the same title while its only name or its payment instructions change.
+            if let changed = ElementIdentity.mismatch(approved: pressed, live: there, approvedValueIsRedacted: true),
+               changed == "value" || changed == "help" { return false }
             if let words, DialogText.around(there, in: snapshot).map({ DialogText.asksTheSame(words, $0, after: elapsed) }) != true { return false }
             guard let charge else { return true }
             let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }

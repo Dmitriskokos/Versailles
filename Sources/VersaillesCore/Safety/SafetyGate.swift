@@ -55,6 +55,10 @@ public struct SafetyGate: Sendable {
         guard let click = KeyOnAButton.click(for: step, on: context.target, requestText: requestText) else { return itself }
         var clicked = judge(click.step, on: click.target)
         if KeyOnAButton.onlyOpens(itself, clicked, by: step, on: click.target) { return clicked }
+        // In a named field where Return buys nothing, the button beside it takes no payment from the key.
+        if KeyOnAButton.typesReturn(step.action), PurchaseClick.returnBuysNothing(context.target),
+           [context.target.element?.label, context.target.element?.title, context.target.element?.placeholder].contains(where: { $0?.isEmpty == false }),
+           Set(clicked.reasons).isSubset(of: [.payment, .purchase, .submit, .sensitiveFlow, .contaminatedSession]) { return itself }
         // The key waits in a field: the person is asked about the button it presses, and the yes has to be enough for that too.
         let asksOfTheButton = context.target.returnButton != nil && KeyOnAButton.waitsAsAKey(itself)
         if asksOfTheButton, clicked.verdict == .allow { clicked = judge(click.step, on: click.target, asAQuestion: true) }
@@ -186,7 +190,8 @@ public struct SafetyGate: Sendable {
                 asksBefore: asksBefore,
                 strongContamination: strongContamination,
                 requestText: requestText,
-                applicationNameFromUserRequest: applicationNameFromUserRequest
+                applicationNameFromUserRequest: applicationNameFromUserRequest,
+                speaker: speaker
             )
             // The question of "Comprar ou pagar": nothing below takes it back.
             closesAPurchase = verdict == .confirm && asksBefore.contains(.payOrBuy)
@@ -215,7 +220,7 @@ public struct SafetyGate: Sendable {
             }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
-            if verdict == .confirm, !closesAPurchase,
+            if verdict == .confirm, !closesAPurchase, !AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore),
                EverydayActionPolicy.runsWithoutQuestion(step, risk: risk, reasons: reasons, context: context,
                                                         strongContamination: strongContamination,
                                                         requestText: requestText, speaker: speaker) {

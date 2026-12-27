@@ -434,7 +434,7 @@ public struct CommandGrammar: Sendable {
     /// What going forward is on a screen with buttons that go on. The only one there, in view and with nothing else in its
     /// name, gets the same click as when it is asked for by name. Which of two, what "Continuar com Google" is for, and one
     /// the person does not see are for the model. Nil with no such button.
-    private static func stepForward(on screen: AccessibilitySnapshot) -> CommandMatch? {
+    public static func stepForward(on screen: AccessibilitySnapshot) -> CommandMatch? {
         let found = stepsForward(on: screen)
         guard let step = found.first else { return nil }
         guard found.count == 1, onlyGoesOn(step), VisibleWindow(screen).shows(step) else { return .decision(.unresolvedTarget) }

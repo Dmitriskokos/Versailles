@@ -7,11 +7,31 @@ import Foundation
 ///
 /// `RiskClassifier` calls "payment" whatever speaks of money, and that keeps deciding what nobody asked for. This one is about what the
 /// person did ask for: to follow somebody, to look at an order or to cancel an appointment buys nothing.
-enum PurchaseClick {
+public enum PurchaseClick {
+    /// A new instruction in the help of an otherwise unchanged button must be judged before using an earlier approval.
+    public static func describesPayment(_ help: String?) -> Bool {
+        guard let help, !help.isEmpty else { return false }
+        if ChargeNotice.asksToPay(help) || ChargeNotice.speaksOfMoney(help) { return true }
+        let place = Place(isPage: false, isPaidHere: false, isBank: false, isPriced: false, speaksOfMoney: true)
+        return parts(in: help).contains { closes($0, place) }
+    }
+
+    /// Whether Return in this field of a checkout finishes no purchase: it is a search, a coupon, a postal code, a quantity or a
+    /// filter, or a field without a name on a page that shows nothing to pay. A field of the card or of a confirmation is where one pays.
+    static func returnBuysNothing(_ target: TargetContext) -> Bool {
+        guard target.sensitiveFlows == [.checkout], let field = target.element, [.textField, .comboBox].contains(field.role),
+              DialogPurpose.ofReturn(target) != .pay else { return false }
+        if SafetyTextAnalysis.isSearchField(field) { return true }
+        let names = [field.label, field.title, field.placeholder].compactMap { $0 }.flatMap(words)
+        guard payingFields.isDisjoint(with: names) else { return false }
+        return !closingNothing.isDisjoint(with: names) || (names.isEmpty ? !target.tellsItCharges : names.allSatisfy(["codigo", "code"].contains))
+    }
+
     static func mayClose(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
         let target = context.target, own = Set(reasons), takesMoney = !own.isDisjoint(with: [.payment, .purchase])
         guard ConfirmationCategoryPolicy.isClickLike(step.action) else {
             // Return in the search of a shop looks for something. In any other field it may send the form that pays.
+            if case let .press(combo) = step.action, combo.key == "return", returnBuysNothing(target) { return false }
             return (takesMoney || target.tellsItCharges) && !SafetyTextAnalysis.isSearchField(target.element)
         }
         if DialogPurpose.of(step.action, target: target) == .pay { return true }
@@ -21,18 +41,23 @@ enum PurchaseClick {
         // Only the name can decline. A hint can describe the other choice in the dialog.
         let namesOnButton = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
         let primary = namesOnButton.isEmpty ? [element.value].compactMap { $0 } : namesOnButton
-        if !primary.isEmpty, primary.allSatisfy({ givesUp(words(ShortcutHint.removed(from: $0))) }) { return false }
+        if !primary.isEmpty, primary.allSatisfy({ givesUp(ShortcutHint.removed(from: $0)) }) { return false }
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
         // An option to choose and a field to write in, whatever they are called.
         if [.radio, .checkbox, .popUpButton, .textField, .textArea, .comboBox].contains(element.role) { return false }
-        let parts = parts(of: element), isPriced = PaidFollow.price(on: element) != nil || SafetyTextAnalysis.namesAnAmount(element)
+        let parts = parts(of: element), hasPrice = PaidFollow.price(on: element) != nil
+        let isPriced = hasPrice || SafetyTextAnalysis.namesAnAmount(element)
         let place = Place(
             isPage: isAPage(target), isPaidHere: isPaidHere, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
             speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
         if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
-        if parts.contains(where: { closes($0, place) }) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
+        if hasPrice {
+            if orders(in: parts).contains(where: topsUp) { return true }
+            if isStore(target), primary.contains(where: installs) { return true }
+        }
+        if parts.contains(where: { closes($0, place) }) || !own.isDisjoint(with: [.send, .submit, .payment, .purchase]) && sendsAndPays(element, by: reaching) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
             || isPriced && isStore(target) && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
             return isPriced || isPaidHere || !isFree(step, element, reasons: reasons, context: context, requestText: requestText)
@@ -41,6 +66,22 @@ enum PurchaseClick {
         let says = says(element, place, target)
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
+
+    /// Installing again or opening another step does not buy the application.
+    private static func installs(_ name: String) -> Bool {
+        let label = words(name)
+        guard let first = label.first, ["install", "instalar"].contains(first) else { return false }
+        return ["again", "novamente", "next", "proximo", "depois", "later"].allSatisfy { !label.contains($0) }
+            && !label.joined(separator: " ").contains("de novo")
+    }
+
+    /// A command to buy credit, as opposed to a pack of credits in a list.
+    private static func topsUp(_ order: ArraySlice<String>) -> Bool {
+        guard let verb = order.first else { return false }
+        if verb == "top" { return order.dropFirst().first == "up" }
+        return recharging.contains(verb) && !order.contains("pagina")
+    }
+    private static let recharging = ActionVerbs.forms(["recarregar"]).union(["recharge"])
 
     private static func exchangesMoney(_ name: String) -> Bool {
         let text = SafetyTextAnalysis.normalized(name)
@@ -68,6 +109,8 @@ enum PurchaseClick {
         let target = context.target, intent = RequestIntent(requestText)
         // "Assinar" alone also ends a payment: it follows somebody only for whoever asked for that.
         if !PaidFollow.pays(target), !target.showsAPayment, !intent.asksToPay, !texts(of: element).contains(where: { $0.last.map(byTime.contains) == true || !atThePress.isDisjoint(with: $0.dropFirst()) }), ActionVerbs.opens(element, with: .follow) || intent.acts.contains(.pay) { return true }
+        // "Assinar", under "Receba nossas novidades", in a page read whole that sells no subscription.
+        if target.plainForm == .newsletter, !target.showsAPayment, PlainForm.releases(step, reasons: reasons, context: context, requestText: requestText) { return true }
         // Text of the screen is in every request that went to the model.
         if SubscriptionButton.onlyOpensThePlan(step, reasons: reasons.filter { $0 != .contaminatedSession }, context: context, requestText: requestText) { return true }
         if element.role == .link {
@@ -98,9 +141,11 @@ enum PurchaseClick {
     // MARK: What a name says
 
     /// "Cancelar consulta", "Cancel order", "Agora não", with nothing else in it that pays. "Não, continuar sem seguro" goes on.
-    private static func givesUp(_ words: [String]) -> Bool {
-        let rest = words.filter { !atOnce.contains($0) }
+    private static func givesUp(_ name: String) -> Bool {
+        let rest = words(name).filter { !atOnce.contains($0) }
         guard let first = rest.first else { return false }
+        // "Cancel Apple Pay" names a service. In "Cancel and pay" and "No, pay now", pay starts a second order.
+        if rest.contains("pay"), orders(in: parts(in: name)).dropFirst().contains(where: { $0.first == "pay" }) { return false }
         func pays(_ word: String) -> Bool { (paying.contains(word) || buying.contains(word)) && !nouns.contains(word) }
         if ActionVerbs.cancel.contains(first) { return !rest.dropFirst().contains(where: pays) }
         return ["nao", "not", "no"].contains(first) && !rest.contains(where: pays) && goingOn.isDisjoint(with: rest.dropFirst())
@@ -123,14 +168,17 @@ enum PurchaseClick {
         let rest = order.dropFirst()
         if nouns.contains(verb), rest.first.map(kinds.contains) == true { return false }
         if closesAnOrder(order, place) || paysWithIt(order) || starting.contains(verb) && !subscriptions.isDisjoint(with: rest) || hailing.contains(verb) && rest.contains(where: isARide) { return true }
-        // What follows is also said of what costs nothing.
-        guard place.speaksOfMoney, asked.isDisjoint(with: rest) else { return false }
+        guard asked.isDisjoint(with: rest) else { return false }
         let isAName = nouns.contains(verb) && (rest.first?.allSatisfy(\.isNumber) == true || RequestIntent.isNoun(verb, before: rest.first))
+        if buying.contains(verb), !isAName, saysHowToPay(rest) { return true }
+        if verb == "tip", rest.first == "now" { return true }
+        // What follows is also said of what costs nothing.
+        guard place.speaksOfMoney else { return false }
         if place.isPriced, taking.contains(verb) { return true }
         if paying.contains(verb), !isAName { return true }
         if sending.contains(verb), !place.isPaidHere, objects.isDisjoint(with: part), !messages.contains(where: rest.contains) { return RiskClassifier.isMoneyTransferLabel(part.joined(separator: " "), element: nil) }
         if signingUp.contains(verb) { return papers.isDisjoint(with: rest) }
-        if buying.contains(verb), !isAName { return !place.isPage || place.isPaidHere || !atOnce.isDisjoint(with: rest) || saysHowToPay(rest) }
+        if buying.contains(verb), !isAName { return !place.isPage || place.isPaidHere || !atOnce.isDisjoint(with: rest) }
         // "Pedido expresso", "Compra expressa". "Gerenciar compra expressa" only looks.
         return !looking.contains(verb) && !objects.isDisjoint(with: order) && !atThePress.isDisjoint(with: order)
     }
@@ -161,14 +209,15 @@ enum PurchaseClick {
     /// Return in a field sends its form, and nobody knows what that does. In a search, a coupon, a postal code or a box of several lines it is known.
     static func saysOfReturn(in field: ScreenElement) -> Says {
         let names = [field.title, field.label, field.placeholder].compactMap { $0 }.map(words)
-        return ComposerNeighborhood.mayHaveAButton(field) && !names.contains { !discounts.union(["cep", "zip", "postal", "quantidade", "quantity", "qty"]).isDisjoint(with: $0) } ? .unknown : .leads
+        return ComposerNeighborhood.mayHaveAButton(field) && !names.contains { !discounts.union(adjustments).union(["postal"]).isDisjoint(with: $0) } ? .unknown : .leads
     }
 
     private static func says(_ element: ScreenElement, _ place: Place, _ target: TargetContext) -> Says {
         // The line of a list, a picture or a text is what is bought, and a tab only shows what is in it. Some draw the last button as one of them.
         let isDrawn = [.group, .image, .staticText, .cell, .row].contains(element.role)
             && parts(of: element).contains { $0.count <= 3 && opening(of: $0).first.map(finishing.union(submitting).union(paying).union(buying).contains) == true && contacts.union(confirming).union(messages).isDisjoint(with: $0) }
-        guard isDrawn || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
+        let isIcon = element.role == .image && element.actions.contains("AXPress") && hasNoName(element)
+        guard isDrawn || isIcon || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
         if !place.isBank, addsAnExtra(element) { return .adds }
         if place.isBank, isABareExchange(element) { return .exchanges }
         // The product in the summary of the order.
@@ -237,6 +286,12 @@ enum PurchaseClick {
         // "Accept all" agrees too, to more than what it says.
         if ["pronto", "done"].contains(verb) || accepting(verb) && order.dropFirst().allSatisfy(["all", "todos", "todas"].contains) { return .agrees }
         return goesOn(verb) && !following(order) ? .goesOn : .leads
+    }
+
+    static func choosesDelivery(_ text: String) -> Bool {
+        let label = words(text)
+        guard let first = label.first, ["escolha", "escolher", "selecione", "selecionar", "choose", "select"].contains(first) else { return false }
+        return !delivering.isDisjoint(with: label) && label.dropFirst().allSatisfy { choices.contains($0) || between.contains($0) }
     }
 
     /// "Ir para o pagamento", "Continue to shipping", "Continuar sem seguro", "Continuar lendo", "Salvar endereço": where it goes, or what it keeps.
@@ -331,14 +386,35 @@ enum PurchaseClick {
 
     /// "Enviar com pagamento", "Send with payment".
     private static func paysWithIt(_ order: ArraySlice<String>) -> Bool {
-        guard let verb = order.first, sending.contains(verb) || ending.contains(verb) else { return false }
+        guard let verb = order.first, sending.contains(verb) || ending.contains(verb) || reaching.contains(verb) else { return false }
         return zip(order, order.dropFirst()).contains { ["com", "mediante", "with"].contains($0) && ["pagamento", "payment"].contains($1) }
     }
 
     /// "Comprar com Pix", "Buy with Apple Pay".
     private static func saysHowToPay(_ words: ArraySlice<String>) -> Bool {
-        words.contains(where: ["com", "with", "via", "using"].contains) && words.contains { SubscriptionButton.waysToPay.contains($0) || $0 == "pay" }
+        guard let how = words.firstIndex(where: ["com", "with", "via", "using", "usando"].contains) else { return false }
+        return words[(how + 1)...].contains { SubscriptionButton.waysToPay.contains($0) || ["pay", "saldo", "carteira", "balance", "wallet"].contains($0) }
     }
+
+    /// Whether a button does both: "Enviar e pagar", "Pay to reply", "Enviar por R$ 5". "Como pagar" and "How to order" are pages to read.
+    static func sendsAndPays(_ element: ScreenElement) -> Bool { sendsAndPays(element, by: closing.union(reaching).union(ActionVerbs.forms(["continuar", "prosseguir", "avancar"])).union(["continue", "proceed", "go", "ir"])) }
+    /// "Comprar e compartilhar", "Responder e pagar": one press that pays, and sends or shows to others too, as its name says.
+    static func paysAndShares(_ element: ScreenElement) -> Bool {
+        [element.title, element.label].compactMap { $0 }.contains { name in
+            let verbs = name.lowercased().split(separator: /\s(?:e|and|&)\s/).compactMap { RequestIntent.words(SafetyTextAnalysis.normalized(String($0))).first }
+            return verbs.count > 1 && !sharing.isDisjoint(with: verbs) && !spending.isDisjoint(with: verbs)
+        }
+    }
+    private static let sharing = ActionVerbs.forms(["enviar", "publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar"])
+        .union(["send", "post", "publish", "reply", "comment", "share", "forward"])
+    private static func sendsAndPays(_ element: ScreenElement, by both: Set<String>) -> Bool {
+        let texts = texts(of: element)
+        return texts.contains { !both.isDisjoint(with: $0) } && !texts.contains { $0.first.map(["como", "how"].contains) == true }
+            && (texts.contains { !spending.isDisjoint(with: $0) || paysWithIt($0[...]) } || SafetyTextAnalysis.namesAnAmount(element))
+    }
+    private static let reaching = sending.union(ActionVerbs.forms(["publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar", "cadastrar", "inscrever", "registrar"]))
+        .union(["submit", "post", "publish", "reply", "comment", "share", "forward", "register", "sign"])
+    private static let spending = ActionVerbs.forms(["pagar", "comprar"]).union(["pay", "buy", "gorjeta", "gorjetas", "tip"])
 
     /// "Começar teste grátis", "Try Premium free".
     private static func isATrial(_ words: [String]) -> Bool {
@@ -494,6 +570,9 @@ enum PurchaseClick {
     ]
     private static let ofACard: Set<String> = ["final", "terminado", "terminada", "em", "ending", "in", "credito", "credit", "debito", "debit"]
     private static let delivering: Set<String> = ["entrega", "delivery", "shipping", "pickup", "address"]
+    private static let adjustments: Set<String> = ["cupom", "coupon", "cep", "zip", "quantidade", "quantity", "qty"]
+    private static let closingNothing = adjustments.union(["desconto", "discount", "promocional", "promotional", "promo", "postal", "filtro", "filtros", "filter", "filters"])
+    private static let payingFields: Set<String> = ["cartao", "card", "cvv", "cvc", "seguranca", "security", "confirmacao", "confirmation", "verificacao", "verification", "senha", "password", "pin"]
     private static let discounts: Set<String> = ["cupom", "coupon", "codigo", "code", "desconto", "discount", "filtro", "filtros", "filter", "filters"]
     /// What "Confirmar" may be about without paying: who receives it and, in a shop, how it arrives.
     private static let contacts: Set<String> = ["endereco", "address", "email", "telefone", "phone", "todos", "todas", "all", "termos", "terms"]

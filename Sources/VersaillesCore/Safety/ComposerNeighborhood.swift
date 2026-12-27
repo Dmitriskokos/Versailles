@@ -70,9 +70,9 @@ public enum ComposerNeighborhood {
     /// Whether a button to send, comment, publish, pay or submit belongs to `field`, so that Return there may do the same.
     /// It is one that says so in the field's group, or one without words at the end of the field.
     public static func hasSendButton(for field: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
-        let ancestors = Ancestors(snapshot)
+        let ancestors = Ancestors(snapshot), parents = ancestors.parents(of: field)
         return snapshot.elements.contains { element in
-            guard element.id != field.id, element.isEnabled, couldBeSend(element),
+            guard element.id != field.id, element.isEnabled, couldBeSend(element), !isPageOrWindow(element), !parents.contains(element.id),
                   areNeighbors(element, field, ancestors: ancestors) else { return false }
             let label = SafetyTextAnalysis.visibleLabel(element)
             if label.contains(where: { $0.isLetter || $0.isNumber }) {
@@ -127,7 +127,9 @@ public enum ComposerNeighborhood {
                 || reasons == [.possibleDataLoss] && !ConfirmationCategoryPolicy.deletes(.performElementAction(button.id, name: "AXPress"), target: there) { continue }
             return SendingPlace.doesMoreThanSend(button: context) ? button : nil
         }
-        return nil
+        // From the first field of a long form its button is far, and one that sends and pays is worth asking about.
+        guard ancestors.isInsidePage(field) else { return nil }
+        return after.first { $0.role == .button && ancestors.isInsidePage($0) && ancestors.items(around: $0).subtracting(items).allSatisfy(ancestors.isACellOfARow) && PurchaseClick.sendsAndPays($0) }
     }
 
     /// Whether Return in `field` may press a button beside it (`returnButton`). In a box of several lines it is a new line, or sends.
@@ -268,6 +270,12 @@ public enum ComposerNeighborhood {
 
         init(_ snapshot: AccessibilitySnapshot) {
             byID = Dictionary(snapshot.elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        func parents(of field: ScreenElement) -> Set<ElementID> {
+            var parent = field.parent, found: Set<ElementID> = []
+            while let id = parent, found.insert(id).inserted { parent = byID[id]?.parent }
+            return found
         }
 
         /// Whether the two are in one small group; nil when the snapshot does not say.
