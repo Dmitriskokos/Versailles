@@ -402,6 +402,19 @@ enum SafetyTextAnalysis {
             .compactMap { $0.map(ShortcutHint.removed) }.joined(separator: " "))
     }
 
+    /// "R$ 0,00", "$0.00": what costs nothing is no purchase. Beside a trial or a period it may charge later, and the zero stays.
+    static func withoutZeroPrices(_ text: String) -> String {
+        guard text.contains("0"), !chargesLater(text) else { return text }
+        return SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text
+    }
+    private static let zeroPrice = #"(?:(?:r|us|u|a|c|nz|hk|mx)?\$|€|£|¥|\b(?:brl|usd|eur|gbp))\s?0+(?:[.,]0+)*(?![.,]?\d)"#
+        + #"|(?<![\d.,])0+(?:[.,]0+)*\s?(?:(?:€|£|\$)(?!\s?\d)|(?:brl|usd|eur|gbp|reais|real|dolares|dolar|dollars?|euros?)\b)"#
+    static func chargesLater(_ text: String) -> Bool { containsAnyTerm(text, laterCharges) }
+    private static let laterCharges = [
+        "trial", "teste", "experimente", "experimentar", "avaliacao", "depois", "then", "after", "primeiro", "first", "mes", "month", "ano", "year",
+        "assinar", "assine", "assinatura", "subscribe", "subscription", "inscrever", "inscreva", "plano", "plan",
+    ]
+
     /// Whether the label carries an amount of money: "R$ 90,00", "$9.99".
     static func namesAnAmount(_ element: ScreenElement) -> Bool {
         let label = [element.title, element.label].compactMap { $0 }.joined(separator: " ")

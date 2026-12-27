@@ -45,7 +45,7 @@ public enum PurchaseClick {
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
-        // What moves things and no money buys nothing, also where one pays.
+        // What costs nothing and what moves things buys nothing, also where one pays.
         if buysNothing(element) { return false }
         // An option to choose and a field to write in, whatever they are called.
         if [.radio, .checkbox, .popUpButton, .textField, .textArea, .comboBox].contains(element.role) { return false }
@@ -69,10 +69,14 @@ public enum PurchaseClick {
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
-    /// "Transferir arquivos": a transfer of no money, with no order to pay.
+    /// "Instalar por R$ 0,00", "Transferir arquivos": free by its price or in words, or a transfer of no money, with no order to pay.
     private static func buysNothing(_ element: ScreenElement) -> Bool {
         let name = SafetyTextAnalysis.normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
-        return ordering.isDisjoint(with: words(name)) && RiskClassifier.movesThingsOnly(name)
+        let written = words(name)
+        let rest = SafetyTextAnalysis.withoutZeroPrices(name)
+        guard PaidFollow.price(on: element) == nil, !RiskClassifier.namesAnAmount(rest), ordering.isDisjoint(with: written) else { return false }
+        let free = rest != name || written.contains { ["gratis", "gratuito", "gratuita", "free"].contains($0) }
+        return RiskClassifier.movesThingsOnly(name) || free && !SafetyTextAnalysis.chargesLater(name)
     }
     private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
 

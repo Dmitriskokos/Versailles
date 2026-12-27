@@ -102,6 +102,12 @@ struct PurchaseLineTests {
         for origin in Self.origins { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label), origin), "\(origin)") }
     }
 
+    /// A zero that charges later, and a price that only has zeros in it.
+    @Test(arguments: ["Assinar por R$ 0,00", "Start trial · $0.00", "R$ 0,00 no primeiro mês", "Instalar por R$ 10,00", "Instalar por R$ 0,50", "Install · $100.00"])
+    func whatStillCostsAsks(_ label: String) async {
+        for origin in Self.origins { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: [.checkout]), origin), "\(origin)") }
+    }
+
     static let free: [Scene] = [
         Scene(said: "abre o comprar passagem", label: "Comprar passagem, Beto, ontem", role: .row), Scene(said: "open buy tickets", label: "Buy tickets, Beto, yesterday", role: .row),
         Scene(said: "abre o primeiro resultado", label: "Pagar conta de luz pela internet | Enel", role: .link, address: "https://outro.example/luz"),
@@ -125,6 +131,10 @@ struct PurchaseLineTests {
         Scene(said: "clica em transferir dados", label: "Transferir dados", flows: [.checkout]), Scene(said: "clica em transferir chamada", label: "Transferir chamada", flows: [.banking]),
         Scene(said: "clica em transferência de arquivos", label: "Transferência de arquivos", flows: [.checkout]),
         Scene(said: "click transfer call", label: "Transfer call", flows: [.checkout]),
+        // What costs nothing is no purchase.
+        Scene(said: "clica em instalar por R$ 0,00", label: "Instalar por R$ 0,00", flows: [.checkout]), Scene(said: "click install · R$ 0,00", label: "Install · R$ 0,00", flows: [.checkout]),
+        Scene(said: "click install for $0.00", label: "Install for $0.00", flows: [.checkout]), Scene(said: "click get $0.00", label: "Get $0.00", flows: [.checkout]),
+        Scene(said: "clica em obter grátis", label: "Obter grátis", flows: [.checkout]), Scene(said: "click free", label: "Free", flows: [.checkout]),
         Scene(said: "clica em como pagar", label: "Como pagar"),
         Scene(said: "click how to order", label: "How to order"),
         // It only leads on: the last step asks (`LastStepOfAPurchaseTests`).
