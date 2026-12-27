@@ -24,7 +24,11 @@ struct PillMessageWidthTests {
             SpokenMessages.needsDecisionKey(preferredLanguages: language), SpokenMessages.localModeOnly(preferredLanguages: language),
             SpokenMessages.needsTextModel(preferredLanguages: language), SpokenMessages.plannerGaveNoAction(preferredLanguages: language),
             SpokenMessages.decisionUnavailable(.failed, preferredLanguages: language),
+            SpokenMessages.decisionUnavailable(.serverDown, preferredLanguages: language),
             SpokenMessages.textModelFailure(VersaillesError.http(status: 429, bodyPreview: ""), preferredLanguages: language) ?? "",
+            SpokenMessages.textModelFailure(VersaillesError.http(status: 400, bodyPreview: "context_length_exceeded"), preferredLanguages: language) ?? "",
+            SpokenMessages.textModelFailure(VersaillesError.http(status: 400, bodyPreview: "content_policy_violation"), preferredLanguages: language) ?? "",
+            SpokenMessages.textModelFailure(VersaillesError.http(status: 400, bodyPreview: "enforced_spend_limit_reached"), preferredLanguages: language) ?? "",
         ] {
             #expect(!message.isEmpty)
             for controls in [PillControls.dismiss, .retry] {

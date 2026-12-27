@@ -39,7 +39,7 @@ struct SystemWordsTests {
             SpokenMessages.stoppedHalfway(preferredLanguages: languages, on: .windows),
             SpokenMessages.stoppedHalfway(isSpoken: true, preferredLanguages: languages, on: .windows),
         ]
-        let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .localMode, .timedOut, .rateLimited, .refusedKey, .failed]
+        let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .localMode, .timedOut, .rateLimited, .refusedKey, .serverDown, .failed]
             + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
         said += problems.map { SpokenMessages.decisionUnavailable($0, preferredLanguages: languages, on: .windows) }
         said.append(SpokenMessages.reconnectQuebraGalho(preferredLanguages: languages, on: .windows))
@@ -50,6 +50,9 @@ struct SystemWordsTests {
         said += WindowPlace.allCases.map { SpokenMessages.windowNotPlaced($0, preferredLanguages: languages) }
         let failures: [any Error] = [
             VersaillesError.timeout, VersaillesError.http(status: 401, bodyPreview: ""), VersaillesError.http(status: 404, bodyPreview: ""),
+            VersaillesError.http(status: 400, bodyPreview: "context_length_exceeded"),
+            VersaillesError.http(status: 400, bodyPreview: "content_policy_violation"),
+            VersaillesError.http(status: 400, bodyPreview: "enforced_spend_limit_reached"),
             VersaillesError.http(status: 503, bodyPreview: ""), VersaillesError.providerUnavailable("teste"),
             VersaillesError.decoding("teste"), VersaillesError.invalidInput("teste"), ClaudeCodeError.signInRequired,
         ]
