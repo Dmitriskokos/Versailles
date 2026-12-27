@@ -21,9 +21,10 @@ public enum PurchaseClick {
         guard ConfirmationCategoryPolicy.isClickLike(step.action) else {
             // Return in the search of a shop looks for something. In any other field it may send the form that pays.
             if case let .press(combo) = step.action, combo.key == "return", target.sensitiveFlows == [.checkout],
-               target.returnButton == nil, target.dialogText == nil, let field = target.element, field.role == .textField {
+               let field = target.element, field.role == .textField {
                 let names = [field.label, field.title, field.placeholder].compactMap { $0 }.map(words).filter { !$0.isEmpty }
-                if !names.isEmpty, names.allSatisfy({ $0.count == 1 && adjustments.contains($0[0]) }) { return false }
+                let knownAdjustment = adjustments.union(["codigo", "code", "postal", "promocional", "promotional"])
+                if !names.isEmpty, names.contains(where: { $0.allSatisfy(knownAdjustment.contains) }) { return false }
             }
             return (takesMoney || target.tellsItCharges) && !SafetyTextAnalysis.isSearchField(target.element)
         }
