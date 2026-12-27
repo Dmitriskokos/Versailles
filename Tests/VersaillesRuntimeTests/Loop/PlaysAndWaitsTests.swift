@@ -236,7 +236,31 @@ struct PlaysAndGoesOnTests {
         #expect(await harness.overlay.states.filter { $0.0 == .error }.isEmpty)
         // Nothing else to do: the click forgiven does not come back as an error.
         let (done, _, _) = await run(request, first: [Self.click("video"), Self.click("other")], second: [.control(.done)])
-        #expect(await done.overlay.states.filter { $0.0 == .error }.isEmpty)
+        #expect(await done.overlay.states.filter { $0.0 == .error }.map(\.1) == [SpokenMessages.partNotDone(String(rest.dropLast()))])
+    }
+
+    @Test("it plays, and what was asked for after it was not done: asked for once, and then the person is told", arguments: [
+        ("toca Queen e aumenta o volume", "aumenta o volume"), ("play Queen and turn up the volume", "turn up the volume"),
+        ("toca Queen no YouTube, depois aumenta o som", "aumenta o som"), ("play Queen and turn it up", "turn it up"),
+    ])
+    func theVolumeIsLeft(_ request: String, _ left: String) async throws {
+        let louder = PlannedStep.action(LoopTestFixtures.step(.press(try KeyCombo(key: "volume-up")), origin: .planner)), done = PlannedStep.control(.done)
+        let (once, asked, _) = await run(request, first: [Self.click("video"), done], second: [louder, done])
+        #expect(await asked.continuationContexts.count == 1)
+        #expect(await once.executor.executedSteps.map { LoopDiagnostics.verb(of: $0.action) } == ["click", "press"])
+        #expect(await once.overlay.states.filter { $0.0 == .error }.isEmpty)
+        let (told, again, _) = await run(request, first: [Self.click("video"), done], second: [done])
+        #expect(await again.continuationContexts.count == 1)
+        #expect(await told.overlay.states.filter { $0.0 == .error }.map(\.1) == [SpokenMessages.partNotDone(left)])
+        let (whole, never, _) = await run(request, first: [Self.click("video"), louder, done])
+        #expect(await never.continuationContexts.isEmpty)
+        #expect(await whole.overlay.states.filter { $0.0 == .error }.isEmpty)
+    }
+
+    @Test("the volume does not hide that nothing plays")
+    func silenceIsStillSeen() {
+        #expect(PlaybackRequest.asks("toca Queen e aumenta o volume", opened: []) && PlaybackRequest.asks("play Queen and turn up the volume", opened: []))
+        #expect(!PlaybackRequest.asks("aumenta o volume do vídeo", opened: []) && !PlaybackRequest.asks("coloca o vídeo em tela cheia", opened: []))
     }
 
     @Test func onlyOneIsForgiven() async {

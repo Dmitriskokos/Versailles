@@ -29,6 +29,8 @@ enum EndCheck {
         let copiesBefore: Int?
         /// The system the new round is told in: its keys, not the other one's.
         let system: HostSystem
+        /// Whether a name is of an application or a site, for "abre o Safari e o Notas".
+        private let isAPlace: @Sendable (String) -> Bool
         private let goesOn: Bool
         private(set) var isSpent = false
         /// The part the last new round was asked for. The one after it is another thing to do, with a round of its own.
@@ -41,8 +43,10 @@ enum EndCheck {
         private var planned: [Int: AccessibilitySnapshot] = [:]
         private var first: [Int32: AccessibilitySnapshot] = [:]
 
-        init(request: String, copiesBefore: Int?, after earlier: RecentConversation.Exchange? = nil, system: HostSystem = .current) {
+        init(request: String, copiesBefore: Int?, after earlier: RecentConversation.Exchange? = nil, system: HostSystem = .current,
+             isAPlace: @escaping @Sendable (String) -> Bool = { _ in false }) {
             self.request = request
+            self.isAPlace = isAPlace
             self.copiesBefore = copiesBefore
             self.system = system
             goesOn = EndCheck.goesOn(request, after: earlier)
@@ -58,7 +62,7 @@ enum EndCheck {
             EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
                 now: now, worked: worked, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
-                goesOn: goesOn
+                goesOn: goesOn, isAPlace: isAPlace
             ))
         }
 
@@ -115,6 +119,7 @@ enum EndCheck {
         var copied: Bool?
         /// Whether it asks for more of what was just done (`EndCheck.goesOn`).
         var goesOn = false
+        var isAPlace: @Sendable (String) -> Bool = { _ in false }
     }
 
     enum Doubt: Equatable, Sendable {
@@ -168,7 +173,7 @@ enum EndCheck {
             if !savingWords.isDisjoint(with: words), asksToSave(seen.now) { return .saveStillAsked }
             if RequestHints.asksForAReminderInTime(words), !showsTheTime(words, seen) { return .noTimeOnReminder }
             if let part = LaterPart.left(of: request, after: seen.ranAhead + seen.worked, on: seen.now,
-                                         isTold: !asksToBeTold(words) && !leftUntold(request, words, seen)) { return .partLeft(part) }
+                                         isTold: !asksToBeTold(words) && !leftUntold(request, words, seen), isAPlace: seen.isAPlace) { return .partLeft(part) }
             if asksToBeTold(words) || onlyOpenedTheWay(words, seen) || leftUnanswered(words, seen) || leftUntold(request, words, seen) || leftBlank(words, seen)
                 || leftUnwritten(request, seen) { return .unseen }
             return changedNothing(seen) ? .nothingChanged : nil
@@ -596,7 +601,8 @@ extension EndCheck.Doubt {
                 + "nothing the request does not ask for."
         case let .partLeft(part):
             // Its verb alone: the request is above, and what it says to type is told once.
-            "This part of the request is not done yet: the one that begins with \"\(RequestHints.words(part.text).first ?? "")\" (part \(part.index + 1)). This is the "
+            (part.isAfterPlaying ? "What was asked to play is playing. Do not start it again. " : "")
+                + "This part of the request is not done yet: the one that begins with \"\(RequestHints.words(part.text).first ?? "")\" (part \(part.index + 1)). This is the "
                 + "screen as it is now: do that part here, and what comes after it. What <history> shows is done: never open, send, buy or delete it again. "
                 + "What it asks to be told goes in answer. If this screen shows that it cannot be done, or that it is already so, say that in answer."
         }

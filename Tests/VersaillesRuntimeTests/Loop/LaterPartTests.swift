@@ -232,6 +232,57 @@ struct LaterPartTests {
         #expect(LaterPart.left(of: request, after: [act, open], on: Self.store, isTold: false) != nil, "done before the page was there")
     }
 
+    // MARK: More than one thing to open, with one verb
+
+    @Test("The second application of one verb, not opened, is asked for once, and then the person is told", arguments: [
+        ("abre as Notas e o Terminal", "open \"Notas\"", "open \"Terminal\"", "abre o Terminal"), ("abre Notas e Terminal", "open \"Notas\"", "open \"Terminal\"", "abre Terminal"),
+        ("open Notes and Terminal", "open \"Notas\"", "open \"Terminal\"", "open Terminal"), ("open Notes and the Calculator", "open \"Notas\"", "open \"Calculadora\"", "open the Calculator"),
+        ("abre o YouTube e o Gmail", "open-url https://www.youtube.com", "open-url https://mail.google.com", "abre o Gmail"),
+        ("open YouTube and Gmail", "open-url https://www.youtube.com", "open-url https://mail.google.com", "open Gmail"),
+    ])
+    func oneVerb(_ request: String, _ first: String, _ second: String, _ left: String) async {
+        // With an article, the first one is opened before any model is asked, and only the rest is the model's.
+        let opensItself = ["abre as Notas e o Terminal", "open Notes and the Calculator", "abre o YouTube e o Gmail"].contains(request)
+        let start = opensItself ? "" : "\(first)\n"
+        let done = await MacInFront(answers: ["\(start)done", "\(second)\ndone", "done"]).run(request)
+        #expect(done.verbs.count == 2 && done.calls == 2 && done.errors.isEmpty, "\(done.verbs) \(done.calls) \(done.errors)")
+        let told = await MacInFront(answers: ["\(start)done", "done", "done"]).run(request)
+        #expect(told.verbs.count == 1 && told.calls == 2 && told.errors == Self.left(left), "\(told.verbs) \(told.calls) \(told.errors)")
+        for both in ["\(start)\(second)\ndone", "\(second)\n\(start)done"] {
+            let whole = await MacInFront(answers: [both, "done"]).run(request)
+            #expect(whole.verbs.count == 2 && whole.calls == 1 && whole.errors.isEmpty, "\(whole.verbs) \(whole.calls) \(whole.errors)")
+        }
+    }
+
+    @Test("One verb opens more than one thing only when they are known, or have an article of their own", arguments: [
+        ("abre o Safari e o Notas", ["abre o Safari", "abre o Notas"]), ("open Safari, Notes and Mail", ["open Safari", "open Notes", "open Mail"]),
+        ("abre o Safari e a planilha", ["abre o Safari", "abre a planilha"]), ("abre faturas e pagamentos", ["abre faturas e pagamentos"]),
+        ("abre a nota de compras e vendas", ["abre a nota de compras e vendas"]), ("abre Safari e pagamentos", ["abre Safari e pagamentos"]),
+        ("abre Notas e Mail", ["abre Notas e Mail"]), ("open my mail and notes", ["open my mail and notes"]),
+        ("abre o Safari e o Notas e clica em Continuar", ["abre o Safari", "abre o Notas", "clica em Continuar"]),
+    ])
+    func things(_ request: String, _ parts: [String]) {
+        // "Notas e Mail" is here the name of one application.
+        let known: Set<String> = ["safari", "notas", "notes", "mail", "notas e mail"]
+        #expect(LaterPart.parts(of: request) { known.contains($0) }.map(\.text) == parts)
+    }
+
+    @Test("After something to play, what was done since it opened is what counts", arguments: [
+        ("toca Queen e aumenta o volume", ["open-url https://www.youtube.com/results?search_query=Queen", "click @e1"], false),
+        ("toca Queen e aumenta o volume", ["open-url https://www.youtube.com/results?search_query=Queen", "click @e1", "press space"], false),
+        ("toca Queen e aumenta o volume", ["open-url https://www.youtube.com/results?search_query=Queen", "click @e1", "press volume-up"], true),
+        ("play Queen and turn up the volume", ["press volume-up", "open-url https://www.youtube.com/watch?v=abc"], true),
+        ("play Queen and turn it up", ["open-url https://www.youtube.com/watch?v=abc"], false),
+        ("toca Queen e curte o vídeo", ["open-url https://www.youtube.com/watch?v=abc", "click @e2"], true),
+        ("toca Queen e curte o vídeo", ["open-url https://www.youtube.com/results?search_query=Queen", "click @e1"], false),
+        ("play Queen, then open Notes", ["click @e1", "open \"Notas\""], true), ("toca Queen e abre o Notas", ["click @e1"], false),
+    ])
+    func afterPlaying(_ request: String, _ lines: [String], _ isDone: Bool) throws {
+        let worked = try lines.map { RepeatedStepGuard.Worked(action: try #require(Action(line: $0)), scene: StepScene(), changedScreen: true, round: 0) }
+        let left = LaterPart.left(of: request, after: worked, on: Self.store, isTold: false)
+        #expect((left == nil) == isDone && left?.isAfterPlaying != false, "\(String(describing: left))")
+    }
+
     // MARK: The parts
 
     @Test("Only orders are parts, each with the words it was said in", arguments: [
@@ -241,7 +292,9 @@ struct LaterPartTests {
         ("abre a loja e clica em Aceitar se aparecer", ["abre a loja"]), ("abre a loja para a Ana ver", ["abre a loja para a Ana ver"]),
         ("open the shop, sign in and then buy the red one", ["open the shop", "sign in", "buy the red one"]), ("open my mail and notes", ["open my mail and notes"]),
         ("search for the invoice from, like, last week", ["search for the invoice from, like, last week"]), ("por favor, abre a loja", ["abre a loja"]),
-        ("abre a loja e toca em Continuar", ["abre a loja", "toca em Continuar"]), ("abre o YouTube e toca Queen", ["abre o YouTube"]),
+        ("abre a loja e toca em Continuar", ["abre a loja", "toca em Continuar"]), ("abre o YouTube e toca Queen", ["abre o YouTube", "toca Queen"]),
+        ("toca Queen e aumenta o volume", ["toca Queen", "aumenta o volume"]), ("play Queen, then turn it up", ["play Queen", "turn it up"]),
+        ("Toca Vai e Volta", ["Toca Vai"]), ("toca Queen e me avisa quando acabar", ["toca Queen"]),
     ])
     func parts(_ request: String, _ parts: [String]) { #expect(LaterPart.parts(of: request).map(\.text) == parts) }
 }

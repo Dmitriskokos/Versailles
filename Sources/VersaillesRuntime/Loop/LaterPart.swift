@@ -13,20 +13,38 @@ struct LaterPart: Equatable, Sendable {
     let index: Int
     /// Whether it asks for another page, and not for something on this one.
     var opens = false
+    /// Whether something was to play before it: whoever asks for the part asks that it is not started again.
+    var isAfterPlaying = false
 
-    /// The first part that is left, and nil when none is, or when no step led to another page, application or window.
-    static func left(of request: String, after worked: [RepeatedStepGuard.Worked], on now: AccessibilitySnapshot?, isTold: Bool) -> LaterPart? {
-        let parts = parts(of: request), steps = steps(worked)
-        guard parts.count > 1, steps.contains(where: \.leads) else { return nil }
+    /// The first part that is left, and nil when none is, or when no step led to another page, application or window, or was to play something.
+    /// `isAPlace`: whether a name is of an application or a site.
+    static func left(of request: String, after worked: [RepeatedStepGuard.Worked], on now: AccessibilitySnapshot?, isTold: Bool,
+                     isAPlace: (String) -> Bool = { _ in false }) -> LaterPart? {
+        let parts = parts(of: request, isAPlace: isAPlace), steps = steps(worked), playing = parts.firstIndex { $0.kind == .plays }
+        guard parts.count > 1, steps.contains(where: \.leads) || playing != nil && !steps.isEmpty else { return nil }
         let owners = steps.map { step in Set(parts.indices.filter { parts[$0].isNamed(by: step) }) }
         var used = Set<Int>(), from = 0, lastDone = 0, lastAddress: Step?, wrote = false
         for (index, part) in parts.enumerated() {
-            let free = steps.indices.filter { $0 >= from && !used.contains($0) && (owners[$0].isEmpty || owners[$0].contains(index)) && part.fits(steps[$0], isFirst: index == 0) }
+            if part.kind == .plays {
+                // Whether it plays is seen elsewhere (`PlaybackRequest`): here, only what was done since.
+                if let step = start(of: steps, from: from, where: { owners[$0].allSatisfy { $0 <= index } }) {
+                    used.insert(step)
+                    from = step + 1
+                }
+                lastDone = index
+                continue
+            }
+            // The volume, and what is opened by a name or an address, may come in any order.
+            let isAnywhere = part.isOfTheVolume || part.kind == .opens
+            let free = steps.indices.filter {
+                ($0 >= from || isAnywhere && (part.isOfTheVolume || steps[$0].address != nil)) && !used.contains($0)
+                    && (owners[$0].isEmpty || owners[$0].contains(index)) && part.fits(steps[$0], isFirst: index == 0)
+            }
             let named = free.filter { owners[$0].contains(index) }
             // An address and then the link with the same name: both are the way there.
             if let step = (part.kind == .opens ? named.last : named.first) ?? free.first {
                 used.insert(step)
-                if steps[step].leads { from = step + 1 }
+                if steps[step].leads { from = max(from, step + 1) }
                 if steps[step].address != nil { lastAddress = steps[step] }
                 wrote = part.kind == .writes
                 lastDone = index
@@ -38,7 +56,16 @@ struct LaterPart: Equatable, Sendable {
             }
         }
         guard lastDone + 1 < parts.count else { return nil }
-        return LaterPart(text: parts[lastDone + 1].text, index: lastDone + 1, opens: parts[lastDone + 1].kind == .opens)
+        return LaterPart(text: parts[lastDone + 1].text, index: lastDone + 1, opens: parts[lastDone + 1].kind == .opens, isAfterPlaying: playing.map { $0 <= lastDone } == true)
+    }
+
+    /// The step that was to start what plays: the press that opened its page, or the address of it. One that only opened a search is not.
+    private static func start(of steps: [Step], from: Int, where isFree: (Int) -> Bool) -> Int? {
+        let free = steps.indices.filter { $0 >= from && isFree($0) }, presses = free.filter { steps[$0].mayStart }
+        if let opened = presses.last(where: { steps[$0].leads }) { return opened }
+        guard let page = free.last(where: { steps[$0].address != nil && !steps[$0].isAnApplication }) else { return presses.first ?? free.first { steps[$0].isAnApplication } }
+        if case let .openURL(url) = steps[page].action, url.path.count > 1, !PlaybackRequest.onlyLooked(steps[page].action) { return page }
+        return presses.first { $0 > page } ?? page
     }
 
     /// Whether `action` opens once more, in the round asked for this part, the page the request already opened. "Abre a loja numa aba e depois noutra"
@@ -78,6 +105,27 @@ struct LaterPart: Equatable, Sendable {
             case .press, .performElementAction: true
             case let .typeText(text, _): text.last?.isNewline == true
             default: AfterStep.isClick(action)
+            }
+        }
+        var isAnApplication: Bool {
+            switch action {
+            case .openApplication, .activate: true
+            default: false
+            }
+        }
+        var mayStart: Bool {
+            guard address == nil, !isTab else { return false }
+            switch action {
+            case let .press(combo): return combo.modifiers.isEmpty && ["return", "enter", "space", "k"].contains(combo.key)
+            case .typeText: return presses
+            default: return presses && !changesTheVolume
+            }
+        }
+        var changesTheVolume: Bool {
+            switch action {
+            case let .press(combo): combo.key.contains("volume") || combo.modifiers.isEmpty && ["up", "down", "m"].contains(combo.key)
+            case .setValue, .drag, .scroll: true
+            default: !LaterPart.ofTheVolume.isDisjoint(with: LaterPart.words(name ?? ""))
             }
         }
         /// ⌘F finds the button and presses nothing.
@@ -158,7 +206,7 @@ struct LaterPart: Equatable, Sendable {
 
     // MARK: - What was asked
 
-    enum Kind { case opens, presses, writes, tells, other }
+    enum Kind { case opens, presses, writes, tells, plays, other }
 
     struct Part {
         var text: String
@@ -169,11 +217,12 @@ struct LaterPart: Equatable, Sendable {
         fileprivate func fits(_ step: Step, isFirst: Bool) -> Bool {
             // A tab that was not asked for is only where the page goes.
             if step.isTab { return LaterPart.saysTab(words) }
+            if isOfTheVolume { return step.changesTheVolume }
             switch kind {
             case .opens: return step.address != nil || step.presses && !step.writes && (step.leads || !isFirst) || step.writes && LaterPart.searching.contains(words[0])
             case .presses: return step.address == nil && step.presses && !(step.looks && LaterPart.clicking.contains(words[0]))
             case .writes: return step.address == nil && (step.writes || step.presses && hasItsText(step.name ?? ""))
-            case .tells: return false
+            case .tells, .plays: return false
             case .other: return step.address == nil || !isFirst
             }
         }
@@ -216,6 +265,10 @@ struct LaterPart: Equatable, Sendable {
             return Set(LaterPart.words(written)).isSuperset(of: text)
         }
 
+        /// "Aumenta o som", "turn it up". A press on something else says nothing of it.
+        fileprivate var isOfTheVolume: Bool {
+            kind == .other && (!LaterPart.ofTheVolume.isDisjoint(with: words) || words[0] == "turn" && !Set(["up", "down"]).isDisjoint(with: words.suffix(2)))
+        }
         fileprivate var closes: Bool { LaterPart.closing.contains(words[0]) }
         /// Done by the same writing: "escreve bom dia e faz um resumo".
         fileprivate var isOfTheText: Bool { LaterPart.ofTheText.contains(words[0]) }
@@ -223,7 +276,54 @@ struct LaterPart: Equatable, Sendable {
 
     /// The orders of `request`, one after the other. What waits, looks or plays has nothing here to be seen done by, and neither has what is asked only
     /// if something else is so.
-    static func parts(of request: String) -> [Part] {
+    static func parts(of request: String, isAPlace: (String) -> Bool = { _ in false }) -> [Part] {
+        let orders = orders(of: request)
+        guard let playing = orders.firstIndex(where: { PlaybackRequest.asks($0.part.text, opened: []) }) else {
+            return orders.filter { !$0.isOptional }.flatMap { places($0.part, isAPlace: isAPlace) }
+        }
+        // A name may have a verb in it ("Toca Vai e Volta"): only what is known to come after the playing is one more part.
+        var plays = orders[playing].part
+        plays.kind = .plays
+        // "… e curte o vídeo" is no order the Mac takes by itself, and more than a name all the same.
+        let rest = PlaybackRequest.orderAfterPlaying(request).map { Self.orders(of: $0) }
+            ?? (PlaybackRequest.asksOnlyToPlay(request) ? [] : orders[(playing + 1)...].filter { $0.part.words.count > 1 })
+        return orders[..<playing].filter { !$0.isOptional }.map(\.part) + [plays] + rest.filter { !$0.isOptional && onceItEnds.isDisjoint(with: $0.part.words) }.map(\.part)
+    }
+
+    /// "Abre o Safari e o Notas" is two parts when the first is an application or a site, and each of the others is one too or has its own article.
+    /// "Abre faturas e pagamentos" is one, and so is a name with "e" in it.
+    private static func places(_ part: Part, isAPlace: (String) -> Bool) -> [Part] {
+        guard part.kind == .opens, ["abre", "abra", "abrir", "open", "launch"].contains(part.words[0]) else { return [part] }
+        let said = part.text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let verb = said.firstIndex(where: { words($0) == [part.words[0]] }) else { return [part] }
+        var things: [[String]] = [[]]
+        for word in said[(verb + 1)...] {
+            if ["e", "and"].contains(words(word).joined()) { things.append([]) } else { things[things.count - 1].append(word) }
+            if word.hasSuffix(",") { things.append([]) }
+        }
+        things.removeAll(where: \.isEmpty)
+        func bare(_ thing: [String]) -> String { thing.flatMap(words).drop(while: articles.contains).joined(separator: " ") }
+        guard things.count > 1, isAPlace(bare(things[0])), !isAPlace(bare(Array(said[(verb + 1)...]))),
+              things.dropFirst().allSatisfy({ $0.count > 1 && articles.contains(words($0[0]).joined()) || isAPlace(bare($0)) }) else { return [part] }
+        return things.map { thing in
+            let text = ([said[verb]] + thing).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,;:.!?…"))
+            return Part(text: text, words: words(text), kind: .opens)
+        }
+    }
+
+    static func isAPlace(_ name: String, in resolver: (any FastPathApplicationResolving)?) -> Bool {
+        guard !name.isEmpty else { return false }
+        if resolver?.application(wholeNamed: name) != nil || resolver?.resolveExactApplication(named: name) != nil { return true }
+        let now = Date(timeIntervalSince1970: 0)
+        let opened = FastPathEngine(appResolver: resolver).evaluate(
+            transcript: Transcript(id: UUID(), text: "abre " + name, isFinal: true, locale: "", startedAt: now, updatedAt: now, providerID: FastPathEngine.typedProviderID),
+            sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        // "YouTube e o Gmail" opens the first by itself, and leaves the other to the model.
+        guard opened.route == .local, opened.actions.count == 1, case .openURL = opened.actions[0] else { return false }
+        return true
+    }
+
+    private static func orders(of request: String) -> [(part: Part, isOptional: Bool)] {
         let said = request.split(whereSeparator: \.isWhitespace).map(String.init)
         // An address is no word.
         let plain = said.map { word in words(word).count == 1 ? words(word)[0] : "" }
@@ -252,11 +352,12 @@ struct LaterPart: Equatable, Sendable {
             isConditional = false
         }
         return found.compactMap { part in
-            guard !part.isOptional, let kind = kind(plain, at: part.start) ?? nil, conditions.isDisjoint(with: plain[part.start..<part.end]) else { return nil }
+            guard let kind = kind(plain, at: part.start) else { return nil }
             let verb = plain[part.start] == "me" ? part.start + 1 : part.start
             guard verb < part.end else { return nil }
-            return Part(text: said[part.start..<part.end].joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,;:.!?…")),
-                        words: said[verb..<part.end].flatMap(words), kind: kind)
+            return (Part(text: said[part.start..<part.end].joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,;:.!?…")),
+                         words: said[verb..<part.end].flatMap(words), kind: kind ?? .other),
+                    part.isOptional || !conditions.isDisjoint(with: plain[part.start..<part.end]))
         }
     }
 
@@ -304,6 +405,10 @@ struct LaterPart: Equatable, Sendable {
     private static let joints: Set<String> = ["e", "and", "depois", "then", "ai", "entao"]
     private static let leads: Set<String> = joints.union(["agora", "now", "tambem", "also", "ja", "logo", "voce", "you", "por", "favor", "please", "so"])
     private static let conditions: Set<String> = ["se", "if", "caso", "unless"]
+    /// Of a time still to come: nothing to do now.
+    private static let onceItEnds: Set<String> = ["quando", "when", "ate", "until", "depois", "after"]
+    private static let articles: Set<String> = ["o", "a", "os", "as", "the"]
+    fileprivate static let ofTheVolume: Set<String> = ["volume", "som", "sound", "mudo", "mute", "unmute"]
     private static let purpose: Set<String> = ["para", "pra", "to"]
     private static let toPress: Set<String> = ["clicar", "apertar", "pressionar", "click", "press", "tap"]
     private static let searching: Set<String> = [

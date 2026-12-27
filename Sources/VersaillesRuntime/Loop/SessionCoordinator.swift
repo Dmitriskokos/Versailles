@@ -5389,7 +5389,8 @@ public actor SessionCoordinator {
         let mayBeAnswered = transcript.text.contains("?") || StandaloneQuestion.searchWords(transcript.text).isQuestion || LongerSentence.hasAQuestion(transcript.text)
             || LongerSentence.asksForWords(transcript.text) || turnEarlier.last.map { $0.isAboutAnAnswer || $0.asks } == true
         // What the model ends with is held against what was seen: one new round for the whole request.
-        var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system)
+        var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
+                                  isAPlace: { [applicationResolver] in LaterPart.isAPlace($0, in: applicationResolver) })
 
         while let stream = currentStream, !Task.isCancelled, activeTurnGeneration == generation {
             if timeSource.now() >= turnDeadline { return reachTimeLimit(generation: generation) }
@@ -6392,14 +6393,18 @@ public actor SessionCoordinator {
                 }
                 return .goesOn
             }
+            var plays = false
             if sawTerminal, let soundBefore, untoldRefusal == nil, unrecoveredFailure == nil,
                PlaybackRequest.asks(transcript.text, opened: opened) {
+                plays = true
                 switch await seeThatItPlays(soundBefore, executedSteps) {
                 case .goesOn: break
                 case .turnOver: return
                 }
-            } else if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
-                      let first = doubt(.done, ends, worked: worked), !foundDoneWhileSpeaking || first.isPartLeft {
+            }
+            // Once it plays, only what was asked for after it is left to see.
+            if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
+               let first = doubt(.done, ends, worked: worked), !foundDoneWhileSpeaking && !plays || first.isPartLeft {
                 switch await seeThatItIsDone(first) {
                 case .goesOn: break
                 case .turnOver: return
