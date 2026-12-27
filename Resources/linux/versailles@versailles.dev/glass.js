@@ -10,9 +10,11 @@ import {css, surface} from './look.js';
 /** How far the shadows go. */
 const SPREAD = 64;
 
-// GNOME spreads and paints a `box-shadow` otherwise than SwiftUI does a shadow of the same numbers. With these two, the shadow drawn from the
-// numbers of the Mac (`look.js`) measures as on its pictures: a radius of 16 is drawn as a blur of 20, at 82% of its strength.
-const SPREADS = 20 / 32, PAINTS = 0.82;
+// GNOME spreads and paints a `box-shadow` otherwise than SwiftUI does a shadow of the same numbers. With these, the shadow drawn from the
+// numbers of the Mac (`look.js`) measures as on the pictures of its screen: a radius of 16 is drawn as a blur of 20, at this much of its strength.
+const SPREADS = 20 / 32, paints = ({isLight, isGlass}) => isLight ? 0.69 : isGlass ? 0.94 : 0.82;
+/** Of the bar and of its list, whose shadow is this much stronger on the Mac than the one of the pill. */
+export const DEEP = 1.64;
 
 /** While the surface is narrower than its words, they fade out before its edge instead of being cut by it. */
 const Reach = GObject.registerClass(class VersaillesReach extends Shell.GLSLEffect {
@@ -89,11 +91,11 @@ const Refraction = GObject.registerClass(class VersaillesRefraction extends Shel
         `, false);
     }
 
-    place(width, height, radius, light) {
+    place(width, height, radius, light, isShaded) {
         this._names ??= ['size', 'radius', 'range'].map(name => this.get_uniform_location(name));
         this.set_uniform_float(this._names[0], 2, [width, height]);
         this.set_uniform_float(this._names[1], 1, [Math.min(radius, width / 2, height / 2)]);
-        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, 239 / 255] : [54 / 255, 182 / 255]);
+        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, (isShaded ? 197 : 239) / 255] : [54 / 255, 182 / 255]);
         this.queue_repaint();
     }
 });
@@ -119,8 +121,9 @@ function windows() {
 
 export class Glass {
     /** Under everything of `actor`. `most`: how wide and how high it gets. `shadows`: how far each one spreads and falls, when not as the pill's.
-     *  `shape`: how its corners turn (`look.js`). */
-    constructor(actor, most, radius, shadows = null, shape = undefined) {
+     *  `shape`: how its corners turn (`look.js`). `depth`: how strong its shadow is. */
+    constructor(actor, most, radius, {shadows = null, shape = undefined, depth = 1} = {}) {
+        this._depth = depth;
         [this._widest, this._highest] = most;
         this._radius = radius;
         this._distances = shadows;
@@ -152,7 +155,7 @@ export class Glass {
             const [blur, down, colour] = colours.shadows[i], [wide, low] = this._distances?.[i] ?? [blur, down];
             this._falls[i] = low;
             const [r, g, b, a] = colour;
-            shadow.style = `border-radius: ${this._radius}px; box-shadow: 0 ${low}px ${wide * SPREADS}px ${css([r, g, b, a * PAINTS])};`;
+            shadow.style = `border-radius: ${this._radius}px; box-shadow: 0 ${low}px ${wide * SPREADS}px ${css([r, g, b, a * paints(colours) * this._depth])};`;
         });
         this._body.queue_repaint();
         if (this._body.width) this._placeShadows(this._body.width, this._body.height);
@@ -185,7 +188,8 @@ export class Glass {
         }
         this._backdrop.set_size(width, height);
         this._backdrop.get_child_at_index(0).set_position(-x, -y);
-        this._backdrop.get_effect('glass').place(width, height, this._radius, this._colours.isLight);
+        // By day the shadow of the bar is seen through its own glass.
+        this._backdrop.get_effect('glass').place(width, height, this._radius, this._colours.isLight, this._depth > 1 && !this._colours.isGlass);
     }
 
     _placeShadows(width, height) {
