@@ -16,16 +16,22 @@ public enum PurchaseClick {
         return parts(in: help).contains { closes($0, place) }
     }
 
+    /// Whether Return in this field of a checkout finishes no purchase: it is a search, a coupon, a postal code, a quantity or a
+    /// filter, or a field without a name on a page that shows nothing to pay. A field of the card or of a confirmation is where one pays.
+    static func returnBuysNothing(_ target: TargetContext) -> Bool {
+        guard target.sensitiveFlows == [.checkout], let field = target.element, [.textField, .comboBox].contains(field.role),
+              DialogPurpose.ofReturn(target) != .pay else { return false }
+        if SafetyTextAnalysis.isSearchField(field) { return true }
+        let names = [field.label, field.title, field.placeholder].compactMap { $0 }.flatMap(words)
+        guard payingFields.isDisjoint(with: names) else { return false }
+        return !closingNothing.isDisjoint(with: names) || (names.isEmpty ? !target.tellsItCharges : names.allSatisfy(["codigo", "code"].contains))
+    }
+
     static func mayClose(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
         let target = context.target, own = Set(reasons), takesMoney = !own.isDisjoint(with: [.payment, .purchase])
         guard ConfirmationCategoryPolicy.isClickLike(step.action) else {
             // Return in the search of a shop looks for something. In any other field it may send the form that pays.
-            if case let .press(combo) = step.action, combo.key == "return", target.sensitiveFlows == [.checkout],
-               let field = target.element, field.role == .textField {
-                let names = [field.label, field.title, field.placeholder].compactMap { $0 }.map(words).filter { !$0.isEmpty }
-                let knownAdjustment = adjustments.union(["codigo", "code", "postal", "promocional", "promotional"])
-                if !names.isEmpty, names.contains(where: { $0.allSatisfy(knownAdjustment.contains) }) { return false }
-            }
+            if case let .press(combo) = step.action, combo.key == "return", returnBuysNothing(target) { return false }
             return (takesMoney || target.tellsItCharges) && !SafetyTextAnalysis.isSearchField(target.element)
         }
         if DialogPurpose.of(step.action, target: target) == .pay { return true }
@@ -565,6 +571,8 @@ public enum PurchaseClick {
     private static let ofACard: Set<String> = ["final", "terminado", "terminada", "em", "ending", "in", "credito", "credit", "debito", "debit"]
     private static let delivering: Set<String> = ["entrega", "delivery", "shipping", "pickup", "address"]
     private static let adjustments: Set<String> = ["cupom", "coupon", "cep", "zip", "quantidade", "quantity", "qty"]
+    private static let closingNothing = adjustments.union(["desconto", "discount", "promocional", "promotional", "promo", "postal", "filtro", "filtros", "filter", "filters"])
+    private static let payingFields: Set<String> = ["cartao", "card", "cvv", "cvc", "seguranca", "security", "confirmacao", "confirmation", "verificacao", "verification", "senha", "password", "pin"]
     private static let discounts: Set<String> = ["cupom", "coupon", "codigo", "code", "desconto", "discount", "filtro", "filtros", "filter", "filters"]
     /// What "Confirmar" may be about without paying: who receives it and, in a shop, how it arrives.
     private static let contacts: Set<String> = ["endereco", "address", "email", "telefone", "phone", "todos", "todas", "all", "termos", "terms"]

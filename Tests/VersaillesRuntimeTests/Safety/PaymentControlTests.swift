@@ -149,6 +149,35 @@ struct PaymentControlTests {
         }
     }
 
+    /// What Return finishes is told by the field, with a button beside it or not, by either path.
+    @Test func enterInAKnownFieldBesideAButton() async {
+        let bill = [StepScreen.text("sum", "Total R$ 83,60", at: 100, 200), StepScreen.text("way", "Visa •••• 8192", at: 100, 240)]
+        func page(_ name: String, _ near: String, with texts: [StepScreen.Node]) -> AccessibilitySnapshot {
+            var nodes = texts + [StepScreen.line("field", name, "Rosa", at: 100, 280).with { $0.isFocused = true }]
+            if !near.isEmpty { nodes.append(StepScreen.button("near", near, at: 420, 285)) }
+            return StepScreen.page(nodes).snapshot
+        }
+        let known = ["Cupom", "Cupom de desconto", "Código do cupom", "Código promocional", "Promo code", "Digite seu CEP", "CEP de entrega", "ZIP code",
+                     "Quantidade do item", "Buscar"]
+        for near in ["", "Pagar", "Aplicar", "OK"] {
+            for origin in [ActionOrigin.fastPath, .planner] {
+                for name in known {
+                    #expect(await answer(page(name, near, with: bill), said: "aperta enter", on: true, flows: [.checkout], action: .pressing("return"), origin: origin) == .runs,
+                            "\(name) \(near) \(origin)")
+                }
+                for name in ["Nome", "Nome no cartão", "Número do cartão", "Código de confirmação", ""] {
+                    #expect(await answer(page(name, near, with: bill), said: "aperta enter", on: true, flows: [.checkout], action: .pressing("return"), origin: origin) == .pays,
+                            "\(name) \(near) \(origin)")
+                    #expect(await answer(page(name, near, with: bill), said: "aperta enter", on: false, flows: [.checkout], action: .pressing("return"), origin: origin) == .runs,
+                            "\(name) \(near) \(origin), line off")
+                }
+                #expect(await answer(page("", near, with: []), said: "aperta enter", on: true, flows: [.checkout], action: .pressing("return"), origin: origin)
+                            == (near == "Pagar" ? .pays : .runs), "\(near) \(origin), nothing to pay on the page")
+            }
+        }
+        #expect(await answer(page("Cupom", "Pagar", with: bill), said: "leia a página", on: true, flows: [.checkout], action: .pressing("return"), origin: .planner) != .runs)
+    }
+
     @Test func orderingWithACardAndTippingNow() async {
         await check("Pedir com cartão salvo", pays: true)
         await check("Tip now", pays: true)

@@ -188,6 +188,9 @@ public enum ConfirmationCategoryPolicy {
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
         }
+        // Return that the person asked for, in a field where it buys nothing.
+        if category == .payOrBuy, case let .press(combo) = step.action, combo.key == "return", combo.modifiers.isEmpty,
+           context.target.isDictated(combo, by: RequestIntent(requestText)), PurchaseClick.returnBuysNothing(context.target) { return (.allow, true) }
         // What no line asks runs when the person named it.
         if isNamedWithNoLineToAsk(category, step: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.allow, true) }
         let askedByPerson: Bool
@@ -448,10 +451,10 @@ public enum ConfirmationCategoryPolicy {
         if category == .payOrBuy, !asksBefore.contains(category), step.origin == .planner {
             let target = context.target
             if target.isTheForwardStep, intent.asksToStepForward { return true }
-            // The person dictated the key in this field. A dialog or a separate default button can do more than that.
+            // The person dictated the key in this field, and the line of paying is off. A dialog can do more than that.
             if case let .press(combo) = step.action, combo.key == "return", combo.modifiers.isEmpty,
                target.sensitiveFlows == [.checkout], target.element?.role == .textField, target.element?.isFocused == true,
-               target.dialogText == nil, target.returnButton == nil, target.isDictated(combo, by: intent) { return true }
+               target.dialogText == nil, target.isDictated(combo, by: intent) { return true }
         }
         // Return and space alone say nothing of what the window does.
         if case let .press(combo) = step.action { return category == .deletePermanently && !combo.modifiers.isEmpty && context.target.isDictated(combo, by: intent) }
