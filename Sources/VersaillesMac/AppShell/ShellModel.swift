@@ -9,7 +9,8 @@ import VersaillesRuntime
 @MainActor @Observable
 public final class ShellModel {
     let flow: OnboardingFlow
-    let parakeet: ParakeetControl
+    /// Set once, in `init`. A test swaps it to put the card of the voice page in each of its states.
+    @ObservationIgnored var parakeet: ParakeetControl
     /// "Acionar pela voz": what Ajustes changed, and why the listening cannot run.
     public let wake = WakeStatusModel()
     /// The final test of the setup, said with the shortcut held.
