@@ -261,6 +261,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var executor: (any StepExecutor)?
         var applications: (any ApplicationController)?
         var gate: (any StepGate)?
+        var controls: SystemControls?
         /// In front of the app's own.
         var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
         /// In the place of the models and the services that write what is said.
@@ -497,9 +498,11 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             diagnostics: { WindowsTrace.log($0) },
             readAround: { [accessibility] in await accessibility.surroundings(of: $0) }
         )
+        var controls = hooks.controls ?? SystemControls.linux(volume: listeningVolume)
+        controls.hearsWithoutNetwork = { [weak self] in self?.hearsHere == true }
         var dependencies = SessionCoordinator.Dependencies(
             router: hooks.router?(router) ?? router,
-            controls: listeningVolume.controls,
+            controls: controls,
             gate: hooks.gate ?? gate,
             executor: hooks.executor ?? makeExecutor(),
             observer: hooks.observer ?? screenObserver,
@@ -556,7 +559,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             plannerPromptBuilder: PlannerPromptBuilder(configuration: Self.promptConfiguration),
             planParser: StreamingPlanParser(configuration: Self.parserConfiguration),
             jevOnly: jevOnly,
-            settings: [.volume]
+            settings: SystemSettingKind.onThisLinux
         )
         engine.onPlannerCall = { report in WindowsTrace.log(report.logLine) }
         engine.onDecisionCall = { report in WindowsTrace.log(report.logLine) }

@@ -69,6 +69,35 @@ static inline int versailles_extension_turn_on(const char *extension) {
     return done;
 }
 
+// Light or dark, where the desktop keeps it. NULL when it has no such choice.
+static inline GSettings *versailles_appearance(void) {
+    // Asking for settings nobody installed ends the program.
+    GSettingsSchema *schema = g_settings_schema_source_lookup(g_settings_schema_source_get_default(), "org.gnome.desktop.interface", TRUE);
+    if (!schema) return NULL;
+    const gboolean has = g_settings_schema_has_key(schema, "color-scheme");
+    g_settings_schema_unref(schema);
+    return has ? g_settings_new("org.gnome.desktop.interface") : NULL;
+}
+/// 1 dark, 0 light, -1 when there is no such choice.
+static inline int versailles_dark_mode(void) {
+    GSettings *interface = versailles_appearance();
+    if (!interface) return -1;
+    gchar *scheme = g_settings_get_string(interface, "color-scheme");
+    const int dark = g_strcmp0(scheme, "prefer-dark") == 0;
+    g_free(scheme);
+    g_object_unref(interface);
+    return dark;
+}
+/// Light is written as the switch of GNOME writes it. 0 when it cannot be written.
+static inline int versailles_set_dark_mode(int dark) {
+    GSettings *interface = versailles_appearance();
+    if (!interface) return 0;
+    const int done = g_settings_set_string(interface, "color-scheme", dark ? "prefer-dark" : "default");
+    g_settings_sync();
+    g_object_unref(interface);
+    return done;
+}
+
 // The digests and the signatures of the sign-in, by the library the keyring already brings. Whoever comes first gets it ready.
 static inline void versailles_crypto_ready(void) {
     static gsize is_ready = 0;
