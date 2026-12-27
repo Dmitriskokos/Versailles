@@ -1,7 +1,8 @@
-// Where the pill hangs, how its corners turn and where the tags of the bar stand, worked out without a desktop.
+// Where the pill hangs, how its corners turn and what the bar does with its words, worked out without a desktop.
+import Gio from 'gi://Gio';
 import {smooth} from '../../Resources/linux/versailles@versailles.dev/look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from '../../Resources/linux/versailles@versailles.dev/marks.js';
-import {below} from '../../Resources/linux/versailles@versailles.dev/motion.js';
+import {FIELD, below} from '../../Resources/linux/versailles@versailles.dev/motion.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
 // A screen of 1280 under a panel of 32, with the notice of GNOME in the middle of it.
@@ -69,3 +70,8 @@ check([[420 - 42.8, 0], [420, 42.8], [420, 116 - 42.8], [420 - 42.8, 116], [42.8
     .every(([x, y]) => bar.points.some(([a, b]) => Math.hypot(a - x, b - y) < 0.1)), 'It leaves each side where the Mac does');
 check(bar.points.slice(0, -1).every(([x, y], i) => Math.hypot(bar.points[i + 1][0] - x, bar.points[i + 1][1] - y) < 420 - 85), 'It goes round without crossing itself');
 check(drawn(350, 56, 28).arcs.length === 4, 'The pill has no room for them, and is two half circles');
+
+// The Mac's editor is 368 wide, and leaves 2 at each side of the words (`lineFragmentPadding`).
+const [, style] = Gio.File.new_for_uri(import.meta.url).resolve_relative_path('../../../Resources/linux/versailles@versailles.dev/stylesheet.css').load_contents(null);
+const side = Number(new TextDecoder().decode(style).match(/^\.versailles-entry[^{]*\{[^}]*padding: \d+px (\d+)px/m)[1]);
+check(FIELD.width - 2 - 2 * side === 368 - 2 * 2, 'Long words go on in the next line where they do on the Mac');
