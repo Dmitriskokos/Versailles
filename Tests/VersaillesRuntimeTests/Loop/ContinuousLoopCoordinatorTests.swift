@@ -36,9 +36,8 @@ actor FakeStopListener: StopOnlyListening {
         openCount += 1
         locales.append(locale)
         isOpen = true
-        let (stream, continuation) = AsyncStream.makeStream(
-            of: ContinuousVoiceCommand.self, bufferingPolicy: .bufferingNewest(1)
-        )
+        // Nothing that was heard is lost while the session is busy, as with `StopOnlyListener`.
+        let (stream, continuation) = AsyncStream.makeStream(of: ContinuousVoiceCommand.self)
         self.continuation = continuation
         return stream
     }
