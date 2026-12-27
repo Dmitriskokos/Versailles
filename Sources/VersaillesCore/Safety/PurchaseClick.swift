@@ -21,7 +21,7 @@ enum PurchaseClick {
         // Only the name can decline. A hint can describe the other choice in the dialog.
         let namesOnButton = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
         let primary = namesOnButton.isEmpty ? [element.value].compactMap { $0 } : namesOnButton
-        if !primary.isEmpty, primary.allSatisfy({ givesUp(words(ShortcutHint.removed(from: $0))) }) { return false }
+        if !primary.isEmpty, primary.allSatisfy({ givesUp(ShortcutHint.removed(from: $0)) }) { return false }
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
@@ -100,9 +100,11 @@ enum PurchaseClick {
     // MARK: What a name says
 
     /// "Cancelar consulta", "Cancel order", "Agora não", with nothing else in it that pays. "Não, continuar sem seguro" goes on.
-    private static func givesUp(_ words: [String]) -> Bool {
-        let rest = words.filter { !atOnce.contains($0) }
+    private static func givesUp(_ name: String) -> Bool {
+        let rest = words(name).filter { !atOnce.contains($0) }
         guard let first = rest.first else { return false }
+        // "Cancel Apple Pay" names a service. In "Cancel and pay" and "No, pay now", pay starts a second order.
+        if rest.contains("pay"), orders(in: parts(in: name)).dropFirst().contains(where: { $0.first == "pay" }) { return false }
         func pays(_ word: String) -> Bool { (paying.contains(word) || buying.contains(word)) && !nouns.contains(word) }
         if ActionVerbs.cancel.contains(first) { return !rest.dropFirst().contains(where: pays) }
         return ["nao", "not", "no"].contains(first) && !rest.contains(where: pays) && goingOn.isDisjoint(with: rest.dropFirst())
