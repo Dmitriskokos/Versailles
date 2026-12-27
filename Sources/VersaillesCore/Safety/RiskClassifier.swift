@@ -684,7 +684,10 @@ public enum RiskClassifier {
 
         let fullText = SafetyTextAnalysis.elementText(context.target.element)
         // The name of an e-mail, a song or a file is content: a word in it ("enviado", "compra") is no command.
-        let text = ItemName.isName(context.target.element) ? "" : fullText
+        let written = ItemName.isName(context.target.element) ? "" : fullText
+        // Only a transfer of money is a payment: of the other kind, the verb says nothing and the rest of the name is judged as ever.
+        let movesThings = movesThingsOnly(written)
+        let text = movesThings ? SecretPatternMatcher.replacingMatches(pattern: #"\btransf(?:er|ir)\w*"#, in: written, template: " ").text : written
         let settingsText = elementAndWindowText(context)
         let flows = context.target.sensitiveFlows
 
@@ -773,7 +776,7 @@ public enum RiskClassifier {
             // "pedir" as in ordering food or goods.
             "pedir agora", "pedir ja", "peca agora", "peca ja", "pedir de novo", "pedir novamente", "pedir comida",
             "order now", "reorder",
-        ]) || ActionVerbs.opens(context.target.element, with: .pay) || isBareOrderLabel(context.target.element)
+        ]) || !movesThings && ActionVerbs.opens(context.target.element, with: .pay) || isBareOrderLabel(context.target.element)
             || signs(context.target.element) || offersMoney(context.target.element) || cancelsWhatIsBooked(context.target.element) || (paymentFlow && containsAny(text, ["accept", "aceitar", "confirm", "confirmar"])) {
             return (.high, flows.contains(.banking) ? [.payment] : [.payment, .purchase])
         }
@@ -1047,6 +1050,13 @@ public enum RiskClassifier {
 
     /// Whether `text` (normalized) names an amount of money.
     static func namesAnAmount(_ text: String) -> Bool { SecretPatternMatcher.containsMatch(regex: moneyAmountRegex, in: text) }
+
+    /// "Transferir arquivos", "Transferência de dados", "Transfer call".
+    static func movesThingsOnly(_ text: String) -> Bool {
+        let words = RequestIntent.words(text)
+        return !PurchaseClick.moving.isDisjoint(with: words) && !PurchaseClick.moved.isDisjoint(with: words)
+            && !namesAnAmount(text) && !containsAny(text, moneyWords)
+    }
 
     /// Review item N1. An amount makes a button a payment; anything else with a price (a product link, a size or
     /// shipping option) needs a verb that moves money too. A money word always needs such a verb.

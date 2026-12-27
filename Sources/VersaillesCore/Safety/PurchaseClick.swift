@@ -45,6 +45,8 @@ public enum PurchaseClick {
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
+        // What moves things and no money buys nothing, also where one pays.
+        if buysNothing(element) { return false }
         // An option to choose and a field to write in, whatever they are called.
         if [.radio, .checkbox, .popUpButton, .textField, .textArea, .comboBox].contains(element.role) { return false }
         let parts = parts(of: element), hasPrice = PaidFollow.price(on: element) != nil
@@ -66,6 +68,13 @@ public enum PurchaseClick {
         let says = says(element, place, target)
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
+
+    /// "Transferir arquivos": a transfer of no money, with no order to pay.
+    private static func buysNothing(_ element: ScreenElement) -> Bool {
+        let name = SafetyTextAnalysis.normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
+        return ordering.isDisjoint(with: words(name)) && RiskClassifier.movesThingsOnly(name)
+    }
+    private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
 
     /// Installing again or opening another step does not buy the application.
     private static func installs(_ name: String) -> Bool {
@@ -499,8 +508,11 @@ public enum PurchaseClick {
     private static let gestures: Set<String> = ["drag", "hold", "deslizar", "arrastar", "segure", "segurar", "bora"]
     private static let adding = ActionVerbs.forms(["adicionar", "incluir"]).union(["add"])
     private static let extras: Set<String> = ["bagagem", "bagagens", "mala", "malas", "bag", "bags", "baggage", "luggage", "seguro", "protecao", "insurance", "protection", "gorjeta", "gorjetas", "tip"]
-    private static let moving = ActionVerbs.forms(["transferir"]).union(["transfer"])
-    private static let moved: Set<String> = ["arquivo", "arquivos", "foto", "fotos", "dados", "chamada", "ligacao", "file", "files", "photos", "data", "call"]
+    static let moving = ActionVerbs.forms(["transferir"]).union(["transfer", "transfers", "transferencia", "transferencias"])
+    static let moved: Set<String> = [
+        "arquivo", "arquivos", "foto", "fotos", "video", "videos", "dados", "contato", "contatos", "chamada", "chamadas", "ligacao", "ligacoes",
+        "file", "files", "photo", "photos", "data", "contact", "contacts", "call", "calls",
+    ]
     private static let sending = ActionVerbs.forms(["enviar", "mandar"]).union(["send"])
     /// Alone where one pays, they confirm the payment.
     private static let ending = ActionVerbs.forms(["finalizar", "concluir", "completar", "confirmar", "aprovar", "autorizar", "aceitar"])

@@ -96,6 +96,12 @@ struct PurchaseLineTests {
 
     // MARK: What does not
 
+    /// What moves money, asked for by a name that says so.
+    @Test(arguments: ["Transferir", "Transferir dinheiro", "Transferir R$ 50,00", "Transfer money"])
+    func movingMoneyStillAsks(_ label: String) async {
+        for origin in Self.origins { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label), origin), "\(origin)") }
+    }
+
     static let free: [Scene] = [
         Scene(said: "abre o comprar passagem", label: "Comprar passagem, Beto, ontem", role: .row), Scene(said: "open buy tickets", label: "Buy tickets, Beto, yesterday", role: .row),
         Scene(said: "abre o primeiro resultado", label: "Pagar conta de luz pela internet | Enel", role: .link, address: "https://outro.example/luz"),
@@ -113,7 +119,13 @@ struct PurchaseLineTests {
         Scene(said: "clica em ver carrinho", label: "Ver carrinho"), Scene(said: "click view cart", label: "View cart", role: .link),
         Scene(said: "clica em enviar pedido de amizade", label: "Enviar pedido de amizade"), Scene(said: "clica em enviar", label: "Enviar"),
         Scene(said: "clica em transferir arquivos", label: "Transferir arquivos"), Scene(said: "clica em enviar agora", label: "Enviar agora"),
-        Scene(said: "click transfer files", label: "Transfer files"), Scene(said: "clica em como pagar", label: "Como pagar"),
+        Scene(said: "click transfer files", label: "Transfer files"),
+        // Only a transfer of money is a payment, also beside a total.
+        Scene(said: "clica em transferir arquivos", label: "Transferir arquivos", flows: [.checkout]), Scene(said: "clica em transferir fotos", label: "Transferir fotos", flows: [.checkout]),
+        Scene(said: "clica em transferir dados", label: "Transferir dados", flows: [.checkout]), Scene(said: "clica em transferir chamada", label: "Transferir chamada", flows: [.banking]),
+        Scene(said: "clica em transferência de arquivos", label: "Transferência de arquivos", flows: [.checkout]),
+        Scene(said: "click transfer call", label: "Transfer call", flows: [.checkout]),
+        Scene(said: "clica em como pagar", label: "Como pagar"),
         Scene(said: "click how to order", label: "How to order"),
         // It only leads on: the last step asks (`LastStepOfAPurchaseTests`).
         Scene(said: "click order", label: "Order"),
