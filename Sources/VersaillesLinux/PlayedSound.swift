@@ -61,18 +61,19 @@ final class PlayedSound: @unchecked Sendable {
 
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
-    /// of `MusicFilter.whoSaid` in the Mac layer. Nil when nobody can tell.
-    func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
+    /// of `MusicFilter.whoSaid` in the Mac layer. `began`: when the first word did, for a cough in the pause before it is no proof. Nil when
+    /// nobody can tell.
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?) async -> MeasuredVoice? {
         guard let times, let first = times.min() else { return nil }
-        let measured = await measure(words, at: times, read: read)
+        let measured = await measure(words, at: times, since: began, read: read)
         // The canceller has only the usual output: with another one playing, while the words were said or a little before,
         // the sound is no proof of anybody.
         let elsewhere = lock.withLock { elsewhereAt }.map { $0 + Self.elsewhereStays >= first } ?? false
         return elsewhere && (measured == .room || measured == .silence) ? nil : measured
     }
 
-    private func measure(_ words: String, at times: [UInt64], read: ParakeetHearing?) async -> MeasuredVoice? {
-        let reading = evidence.reading(ofWordsAt: times), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
+    private func measure(_ words: String, at times: [UInt64], since began: UInt64?, read: ParakeetHearing?) async -> MeasuredVoice? {
+        let reading = evidence.reading(ofWordsAt: times, since: began), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
         // Of a sound that comes out later than the canceller follows, what is left is all of it.
         if let measured = reading.origin.measured, knowsTheDelay || measured == .silence { return measured }
         let known = knowsTheDelay ? reading.rhythm : nil

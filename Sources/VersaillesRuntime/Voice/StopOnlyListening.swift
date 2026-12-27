@@ -973,13 +973,14 @@ public actor StopOnlyListener: StopOnlyListening {
         let times = times.map { Array($0[answer.first...]) }
         // The voice that the microphone heard begin is that of the first word.
         let voice = answer.first == 0 ? wordsStart.voice : nil
-        if let start = times.map({ Transcript.earliestStart(of: $0, voice: voice) }) ?? voice, let start = instant(start) {
+        let start = times.map { Transcript.earliestStart(of: $0, voice: voice) } ?? voice
+        if let start, let start = instant(start) {
             began = start - Self.wordStartError
             ended = times?.last.map { instant($0) ?? clock.now() }
             isGuessed = false
         }
         var said = SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
-                                wordTimes: times, question: question?.id)
+                                wordTimes: times, earliestStart: start, question: question?.id)
         said.wasRaised = wasRaised
         return (said,
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))

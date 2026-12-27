@@ -98,4 +98,12 @@ public protocol MediaPlaybackProbing: Sendable {
 
 public extension MediaPlaybackProbing {
     func isInACall() async -> Bool? { nil }
+
+    /// The rule of every system. `playing`: whether each program that plays is on a call, nil for one that may be, as a browser that does
+    /// not say what its page is. With no other program at the microphone it is a video, unless a page of a meeting is open
+    /// (`showsAMeeting`), where the person may only be listening. Of what may be a call only what is heard in the room could answer here.
+    /// One in a page nobody knows for a meeting passes for a video: it is sound of this computer all the same, which approves nothing.
+    static func isInACall(_ playing: [Bool?], isMicrophoneFree: () -> Bool, isAudible: () -> Bool?, showsAMeeting: () -> Bool) -> Bool? {
+        playing.contains(true) ? true : playing.contains(nil) && (!isMicrophoneFree() || showsAMeeting()) && isAudible() != false ? nil : false
+    }
 }
