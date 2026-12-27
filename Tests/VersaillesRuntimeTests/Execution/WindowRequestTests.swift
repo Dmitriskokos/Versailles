@@ -427,7 +427,7 @@ struct WindowRequestTests {
     func aTerminalOnEverySystem(_ system: HostSystem, _ id: String, _ name: String) async throws {
         let terminal = AppRef(bundleID: id, name: name, pid: 8)
         try #require(SurfaceClassifier.isShellSurface(app: terminal, on: system))
-        for (line, half) in [(Self.left, WindowHalf.left), (Self.right, .right)] {
+        for (line, half) in [(Self.left, WindowPlace.left), (Self.right, .right)] {
             for goes in [true, false] {
                 let menu = Menu(goes ? .pressed : .notPressed), applications = FakeApplicationController(runningApplications: [terminal])
                 if !goes { applications.refuseCommands() }
