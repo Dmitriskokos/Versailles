@@ -51,12 +51,12 @@ struct PaymentControlTests {
         }
     }
 
-    private func answer(_ snapshot: AccessibilitySnapshot, said: String, on: Bool, flows: Set<SensitiveFlow> = []) async -> Purchase.Answer {
+    private func answer(_ snapshot: AccessibilitySnapshot, said: String, on: Bool, flows: Set<SensitiveFlow> = [], action: Action = .on("go")) async -> Purchase.Answer {
         let before = on ? ConfirmationPreferences.default.asksBefore : Purchase.off
         let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)), system: .mac)
         let context = StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, sensitiveFlows: flows, userRequestText: said,
                                       turnID: UUID(), speaker: .person, isWebPage: !flows.isEmpty)
-        return Purchase.Answer(await gate.evaluate(step: LoopTestFixtures.step(.on("go"), origin: .fastPath), context: context))
+        return Purchase.Answer(await gate.evaluate(step: LoopTestFixtures.step(action, origin: .fastPath), context: context))
     }
 
     @Test func anIconOnTheBill() async {
@@ -106,6 +106,29 @@ struct PaymentControlTests {
             let receipt = lines.contains("Pagamento concluído") || lines.contains("Pagamento aprovado") || lines.contains("Payment completed")
             #expect(await answer(screen, said: "avança", on: true) == (receipt ? .runs : .pays), "\(lines)")
             #expect(await answer(screen, said: "avança", on: false) == .runs, "\(lines)")
+        }
+    }
+
+    @Test func onlyASiblingMaySendTheField() {
+        let field = StepScreen.line("field", "Nome", "Rosa", at: 100, 150)
+        for contents in [[field], [StepScreen.group("form", "AXForm", [field])]] {
+            let page = StepScreen.page(contents).snapshot
+            guard let box = page.elements.first(where: { $0.id.rawValue == "field" }) else { Issue.record("missing field"); return }
+            #expect(!ComposerNeighborhood.hasSendButton(for: box, in: page))
+            let send = StepScreen.page(contents + [StepScreen.button("send", "Enviar", at: 400, 150)]).snapshot
+            #expect(ComposerNeighborhood.hasSendButton(for: box, in: send))
+        }
+    }
+
+    @Test func enterInAFieldOrInASearch() async {
+        for name in ["Nome", "Buscar"] {
+            let page = StepScreen.page([
+                StepScreen.text("sum", "Total R$ 83,60", at: 100, 200), StepScreen.text("way", "Visa •••• 8192", at: 100, 240),
+                StepScreen.line("field", name, "Rosa", at: 100, 280).with { $0.isFocused = true },
+            ]).snapshot
+            let on = await answer(page, said: "pressione a tecla enter", on: true, flows: [.checkout], action: .pressing("return"))
+            #expect(on == (name == "Nome" ? .pays : .runs))
+            #expect(await answer(page, said: "pressione a tecla enter", on: false, flows: [.checkout], action: .pressing("return")) == .runs)
         }
     }
 }
