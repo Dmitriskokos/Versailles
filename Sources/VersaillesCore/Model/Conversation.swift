@@ -43,16 +43,28 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// These words hold what the turn just before already did, because it ran while they were still being said ("pausa a
     /// música", then "… quando acabar"): the request is whole, and that part is not done again.
     public var continuesLastAction = false
+    /// The application opened while these words were being said that is not the one they name: it goes, and only it.
+    public var replacedOpening: AppRef?
     /// The person is still saying the sentence these words are of, and is heard elsewhere: no other microphone opens for them. Never
     /// written down.
     public var isStillBeingSaid = false
     /// Set only by the recognizer, and never written down: the sound it read ends in a voice still going, so the last word may be
     /// a piece of another.
     public var lastWordMayGoOn = false
+    /// Set only by the recognizer, and never written down: the voice came in too low, and its sound was read louder. A cough or a fan may
+    /// be the word then, so these words never approve; a no said this way is still a no.
+    public var wasRaised = false
     /// When each word started, and then when the last one ended, on the clock of `AudioChunk.hostTimeNanos`; nil when the
     /// recognizer does not say. A word's time may have the pause before it. Only good while the audio is fresh: never
     /// written down.
     public var wordTimes: [UInt64]?
+    /// The earliest the first of these words may have been said, by the microphone and not by the recognizer: when it heard the
+    /// voice begin or, for one too low to be told from the room, when it began to hear for these words. On the clock of
+    /// `wordTimes`, and never written down either; nil when nobody says.
+    public var heardSince: UInt64?
+    /// When the microphone heard the voice of these words begin, on the clock of `wordTimes`; nil when it told none from the room.
+    /// Never written down.
+    public var voiceSince: UInt64?
     /// Set only by who measured these words, and never written down. Of somebody near this Mac
     /// (`MeasuredVoice.isSomebodyNear`), they are read as words said in silence, by whoever decides whether they are for the
     /// assistant and by the safety gate. Nil: nobody can tell.
@@ -94,6 +106,25 @@ public struct Transcript: Hashable, Codable, Sendable {
         self.isJudgedRequest = isJudgedRequest
         self.wordTimes = wordTimes
     }
+
+    /// When the first word began, at the earliest, by all that is known (`earliestStart(of:voice:)`), or else since when the microphone
+    /// listened for it. Nil when nobody knows.
+    public var earliestStart: UInt64? {
+        guard let times = wordTimes, !times.isEmpty else { return voiceSince ?? heardSince }
+        return Self.earliestStart(of: times, voice: voiceSince)
+    }
+
+    /// The sooner of when the first word is said to have begun and when the microphone heard a voice. The time of a word may have the
+    /// pause before it: only a voice heard to begin inside the first one, with room to say it before the second, tells that it did.
+    /// Nil when the times go backwards, for then they tell nothing.
+    public static func earliestStart(of times: [UInt64], voice: UInt64?) -> UInt64? {
+        guard let first = times.first, zip(times, times.dropFirst()).allSatisfy({ $0 <= $1 }) else { return nil }
+        guard let voice else { return first }
+        return voice > first && times.count > 1 && voice + shortestWord <= times[1] ? voice : min(first, voice)
+    }
+
+    /// Nothing that answers a question is said in less.
+    private static let shortestWord: UInt64 = 150_000_000
 
     /// The person called the assistant for these words, so they are a request whatever their first word: a deliberate
     /// origin, or a conversation the person opened, with nothing else on this Mac to be heard. Words already judged count too.
@@ -139,7 +170,7 @@ public struct Transcript: Hashable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, text, isFinal, locale, confidence, startedAt, updatedAt, providerID, mentionedApplications, origin
-        case conversation, endsSegment, continuesLastAction, soundWhileSaid, isJudgedRequest
+        case conversation, endsSegment, continuesLastAction, replacedOpening, soundWhileSaid, isJudgedRequest
     }
 
     public init(from decoder: any Decoder) throws {
@@ -155,6 +186,7 @@ public struct Transcript: Hashable, Codable, Sendable {
         mentionedApplications = try container.decodeIfPresent([MentionedApplication].self, forKey: .mentionedApplications) ?? []
         endsSegment = try container.decodeIfPresent(Bool.self, forKey: .endsSegment) ?? false
         continuesLastAction = try container.decodeIfPresent(Bool.self, forKey: .continuesLastAction) ?? false
+        replacedOpening = try container.decodeIfPresent(AppRef.self, forKey: .replacedOpening)
         origin = try container.decodeIfPresent(RequestOrigin.self, forKey: .origin)
             ?? Self.defaultOrigin(providerID: providerID)
         conversation = try container.decodeIfPresent(ConversationSound.self, forKey: .conversation)
@@ -181,6 +213,7 @@ public struct Transcript: Hashable, Codable, Sendable {
         try container.encodeIfPresent(conversation, forKey: .conversation)
         if endsSegment { try container.encode(endsSegment, forKey: .endsSegment) }
         if continuesLastAction { try container.encode(true, forKey: .continuesLastAction) }
+        try container.encodeIfPresent(replacedOpening, forKey: .replacedOpening)
         try container.encodeIfPresent(soundWhileSaid, forKey: .soundWhileSaid)
         if isJudgedRequest { try container.encode(isJudgedRequest, forKey: .isJudgedRequest) }
     }

@@ -91,6 +91,8 @@ public struct WakeActivation: Hashable, Sendable {
     public var wordTimes: [UInt64]?
     /// As `Transcript.measured`.
     public var measured: MeasuredVoice?
+    /// As `Transcript.wasRaised`, of any part of the sentence.
+    public var wasRaised = false
     /// As `Transcript.goesOn`: `perhaps` when the words were judged to be for nobody here and may still go on with the last exchange.
     public var goesOn: GoingOn?
     /// The app showed this utterance as a call and took it back when the name was rewritten.
