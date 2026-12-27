@@ -16,6 +16,8 @@ struct LinuxUpdateInstall: Sendable {
     /// Of the administrator: what the installer writes down.
     var kept = URL(fileURLWithPath: "/var/lib/versailles", isDirectory: true)
     var publicKey = UpdateReleaseSignature.publicKey
+    /// What the system has of the package now, as `dpkg` says it: "installed 0.3.0". Nil when it does not say.
+    var state: @Sendable () -> String? = Self.stateNow
     /// Runs the installer with a file as its input, and gives the code it ended with.
     var run: @Sendable (_ arguments: [String], _ input: FileHandle) async throws -> Int32 = Self.asAdministrator
 
@@ -102,29 +104,48 @@ struct LinuxUpdateInstall: Sendable {
 
     // MARK: Putting it in
 
-    /// `CancellationError`: the person closed the question about the password.
     func putIn(_ version: AppVersionNumber) async throws {
         guard let ready = try readyPackage(), ready.version == version else { throw UpdateRefusal.unreadable }
         let input = try FileHandle(forReadingFrom: ready.file)
         defer { try? input.close() }
         let list = try Data(contentsOf: Self.list(of: ready.file)), signature = try Data(contentsOf: Self.signature(of: ready.file))
-        let refusal: UpdateRefusal
-        // The numbers of `Resources/linux/versailles-install`, and the two of `pkexec`: closed by the person, and not allowed.
-        switch try await run(["install", version.description, list.base64EncodedString(), signature.base64EncodedString()], input) {
-        case 0:
+        let code = try await run(["install", version.description, list.base64EncodedString(), signature.base64EncodedString()], input)
+        if code == 0 {
             try? discardReady()
             return
-        case 126: throw CancellationError()
-        case 13: refusal = .busy
-        case 10: refusal = .brokenSignature
-        case 11: refusal = .wrongDigest
-        case 12: refusal = .wrongVersion
-        case 15: refusal = .putBack
-        case 16: refusal = .swapFailed
-        default: refusal = .notInstalled
         }
+        var refusal = Self.refusal(of: code)
+        // "Nothing changed" is only said after a look: whatever ended it may have come after the exchange.
+        if refusal.mayBeTriedAgain, state() != "installed \(current)" { refusal = .unfinished }
         if !refusal.mayBeTriedAgain { try? discardReady() }
         throw refusal
+    }
+
+    /// The numbers of `Resources/linux/versailles-install`, and the two of `pkexec`: closed by the person, and not allowed.
+    private static func refusal(of code: Int32) -> UpdateRefusal {
+        switch code {
+        case 126: .cancelled
+        case 127: .notAllowed
+        case 10: .brokenSignature
+        case 11: .wrongDigest
+        case 12: .wrongVersion
+        case 13: .busy
+        case 15: .putBack
+        case 16: .unfinished
+        case 17: .noRoom
+        default: .notInstalled
+        }
+    }
+
+    @Sendable static func stateNow() -> String? {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/dpkg-query")
+        process.arguments = ["-W", "-f", "${db:Status-Status} ${Version}", "versailles"]
+        (process.standardOutput, process.standardError) = (output, FileHandle.nullDevice)
+        guard (try? process.run()) != nil else { return nil }
+        let said = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? String(decoding: said, as: UTF8.self) : nil
     }
 
     @Sendable static func asAdministrator(_ arguments: [String], input: FileHandle) async throws -> Int32 {

@@ -59,7 +59,7 @@ public struct UpdateText: Sendable {
     public var openPage: String { say("Abrir a página", "Open the Page") }
     public var cancel: String { say("Cancelar", "Cancel") }
 
-    /// Why a version did not get in, in one sentence: nothing was installed.
+    /// Why a version did not get in, in one sentence, with what is installed now.
     public func refusal(_ refusal: UpdateRefusal) -> String {
         switch refusal {
         case .brokenSignature:
@@ -82,6 +82,19 @@ public struct UpdateText: Sendable {
             say("Outro programa está instalando agora. Tente daqui a pouco.", "Another program is installing right now. Try again shortly.")
         case .notInstalled:
             say("O sistema não instalou a versão nova. Nada mudou.", "The system didn't install the new version. Nothing changed.")
+        case .cancelled:
+            say("Você fechou a janela da senha. Nada mudou, e a versão nova continua pronta.", "You closed the password window. Nothing changed, and the new version is still ready.")
+        case .notAllowed:
+            say("O sistema não autorizou a instalação. Nada mudou.", "The system didn't allow the installation. Nothing changed.")
+        case .noRoom:
+            say("Falta espaço no disco. Nada mudou: libere espaço e tente de novo.", "The disk is full. Nothing changed: free up some space and try again.")
+        case .unfinished:
+            say("A instalação parou no meio. Clique com o botão direito no ícone do Versailles e escolha “Voltar à versão anterior”.",
+                "The installation stopped halfway. Right-click the Versailles icon and choose “Go back to the previous version”.")
+        case .offline:
+            say("Não deu para falar com o GitHub. Veja a sua internet e tente de novo.", "Couldn't reach GitHub. Check your internet and try again.")
+        case .connectionLost:
+            say("A conexão caiu no meio do download. Nada mudou: tente de novo daqui a pouco.", "The connection dropped during the download. Nothing changed: try again shortly.")
         case .putBack:
             say("A versão nova não abriu neste computador. A anterior está de volta.", "The new version didn't open on this computer. The previous one is back.")
         default:

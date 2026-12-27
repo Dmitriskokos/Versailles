@@ -5,7 +5,7 @@ import GLib from 'gi://GLib';
 import System from 'system';
 
 const here = Gio.File.new_for_uri(import.meta.url).get_parent().get_parent().get_parent();
-const {WayBack} = await import(here.resolve_relative_path('Resources/linux/versailles@versailles.dev/back.js').get_uri());
+const {WayBack, previous} = await import(here.resolve_relative_path('Resources/linux/versailles@versailles.dev/back.js').get_uri());
 
 const root = GLib.dir_make_tmp('versailles-back-XXXXXX');
 const programs = `${root}/programs/`, kept = `${root}/kept/`;
@@ -45,7 +45,8 @@ const after = (loaded, openings) => {
 };
 
 write(`${programs}version.txt`, '1.0.1');
-write(`${kept}previous`, '1.0.0');
+const copy = `${kept}previous-1.0.0.deb`;
+write(copy, 'a package');
 check('two openings that fall say nothing', after('1.0.1', [false, false]) === 0);
 check('the third one offers the version before', after('1.0.1', [false, false, false]) === 1);
 check('by its number, and with one button', shown[0].body.includes('1.0.0') && shown[0].title.includes('1.0.1') && shown[0].actions.length === 1
@@ -55,23 +56,40 @@ check('one that opened starts the count over', after('1.0.1', [false, false, tru
 check('nor when the app is used and closed', after('1.0.1', [true, true, true, true]) === 0);
 check('nor before the person logs in again', after('1.0.0', [false, false, false]) === 0);
 check('nor in a copy that no package brought', after(undefined, [false, false, false]) === 0);
-write(`${kept}previous`, 'x; rm');
-check('nor with something else written there', after('1.0.1', [false, false, false]) === 0);
-GLib.unlink(`${kept}previous`);
+GLib.unlink(copy);
 check('nor with nothing to go back to', after('1.0.1', [false, false, false]) === 0);
+GLib.file_set_contents(copy, '');
+check('nor with an empty copy', after('1.0.1', [false, false, false]) === 0);
+GLib.unlink(copy);
+for (const name of ['previous-x; rm.deb', 'previous-1.0.0', 'previous-1.0.2.deb', 'previous-1.0.1.deb', 'refused']) write(`${kept}${name}`, 'a package');
+check('nor with something else there', after('1.0.1', [false, false, false]) === 0);
+check('the copy of the one that is here serves when it went in by half', previous('1.0.1', true, kept) === '1.0.1');
+for (const version of ['0.9.9', '0.10.0', '1.0.0']) write(`${kept}previous-${version}.deb`, 'a package');
+check('of several, the newest', previous('1.0.1', false, kept) === '1.0.0' && previous('1.0.0', false, kept) === '0.10.0');
+check('and none for a version that is not one', previous(null, false, kept) === null && previous('1.0', false, kept) === null);
 
-write(`${kept}previous`, '1.0.0');
 const wait = ms => new Promise(done => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => (done(), GLib.SOURCE_REMOVE)));
-for (const [code, notices, what] of [[0, 1, 'back: it asks for a login'], [126, 0, 'the person gave up: nothing is said'], [15, 1, 'it did not go: the page is told']]) {
-    answers(code);
+const click = async () => {
     after('1.0.1', [false, false, false]);
     const [notice] = shown.splice(0);
-    GLib.unlink(`${root}/asked`);
-    notice.actions[0].act();
-    for (let i = 0; i < 100 && !GLib.file_test(`${root}/asked`, GLib.FileTest.EXISTS); i++) await wait(20);
-    await wait(100);
-    const asked = new TextDecoder().decode(GLib.file_get_contents(`${root}/asked`)[1]).trim();
-    check(what, shown.length === notices && asked === `--disable-internal-agent ${programs}versailles-install back`);
+    return async () => {
+        GLib.unlink(`${root}/asked`);
+        notice.actions[0].act();
+        for (let i = 0; i < 100 && !shown.length; i++) await wait(20);
+        return new TextDecoder().decode(GLib.file_test(`${root}/asked`, GLib.FileTest.EXISTS) ? GLib.file_get_contents(`${root}/asked`)[1] : new Uint8Array()).trim();
+    };
+};
+const told = new Set();
+for (const [code, what] of [[0, 'back: it asks for a login'], [126, 'the person closed the password: it says nothing changed'], [127, 'the system did not allow it'],
+    [13, 'another installer is at work'], [14, 'it did not go: the page is told'], [16, 'it stopped halfway'], [17, 'no room on the disk']]) {
+    answers(code);
+    const asked = await (await click())();
+    check(what, shown.length === 1 && asked === `--disable-internal-agent ${programs}versailles-install back`);
+    told.add(shown[0]?.title + shown[0]?.body);
 }
+check('each end in its own words', told.size === 7);
+const late = await click();
+GLib.unlink(copy);
+check('no password is asked for a copy that went away', await late() === '' && shown.length === 1);
 GLib.spawn_command_line_sync(`rm -rf ${root}`);
 System.exit(failed);

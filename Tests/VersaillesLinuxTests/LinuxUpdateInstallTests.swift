@@ -35,8 +35,11 @@ import VersaillesCore
     /// The system: what it was asked to run, and how it ends.
     private final class System: @unchecked Sendable {
         private let lock = NSLock()
+        private var _state: String? = "installed 0.3.0"
         private var _code: Int32 = 0, _asked: [[String]] = [], _input = Data(), _logins = 0
         var code: Int32 { get { lock.withLock { _code } } set { lock.withLock { _code = newValue } } }
+        /// What `dpkg` says of the package.
+        var state: String? { get { lock.withLock { _state } } set { lock.withLock { _state = newValue } } }
         var asked: [[String]] { lock.withLock { _asked } }
         var input: Data { lock.withLock { _input } }
         var logins: Int { get { lock.withLock { _logins } } set { lock.withLock { _logins = newValue } } }
@@ -57,8 +60,8 @@ import VersaillesCore
 
     enum Release: CaseIterable { case good, signedByAnother, listChanged, packageChanged, unsigned }
 
-    /// What was published, and who the app believes.
-    private func publish(_ release: Release = .good) throws -> (feed: URL, publicKey: [UInt8]) {
+    /// What was published, and who the app believes. `site`: where the files are, when not beside the feed.
+    private func publish(_ release: Release = .good, at site: String? = nil) throws -> (feed: URL, publicKey: [UInt8]) {
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         let package = files.appending(path: name), list = files.appending(path: name + ".sha256"), key = try PassingKey(in: files)
         func write(_ content: String) throws {
@@ -73,7 +76,7 @@ import VersaillesCore
         let feed = files.appending(path: "feed.json")
         try Data("""
         {"tag_name": "v\(next)", "assets": [\(assets.map {
-            #"{"name": "\#($0)", "size": 7, "browser_download_url": "\#(files.appending(path: $0).absoluteString)"}"#
+            #"{"name": "\#($0)", "size": 7, "browser_download_url": "\#((site ?? files.absoluteString + "/") + $0)"}"#
         }.joined(separator: ","))]}
         """.utf8).write(to: feed)
         return (feed, release == .signedByAnother ? UpdateReleaseSignature.publicKey : key.publicKey)
@@ -81,7 +84,7 @@ import VersaillesCore
 
     private func installer(_ publicKey: [UInt8], current: String = "0.3.0") throws -> LinuxUpdateInstall {
         LinuxUpdateInstall(current: try #require(AppVersionNumber(current)), folder: root.appending(path: "Updates"), kept: root.appending(path: "kept"),
-                           publicKey: publicKey, run: { [system] in try system.run($0, $1) })
+                           publicKey: publicKey, state: { [system] in system.state }, run: { [system] in try system.run($0, $1) })
     }
 
     private func model(_ install: LinuxUpdateInstall, _ feed: URL, _ bench: Bench) throws -> (UpdateModel, LinuxUpdates) {
@@ -144,10 +147,10 @@ import VersaillesCore
     }
 
     /// The code the installer ended with, and what is left to the person.
-    @Test(arguments: [(126, nil, true), (127, .notInstalled, true), (13, .busy, true), (14, .notInstalled, true), (1, .notInstalled, true),
-                      (10, .brokenSignature, false), (11, .wrongDigest, false), (12, .wrongVersion, false), (15, .putBack, false),
-                      (16, .swapFailed, false)] as [(Int32, UpdateRefusal?, Bool)])
-    func whatDidNotGoInIsSaidAndMayBeTriedAgain(code: Int32, refusal: UpdateRefusal?, again: Bool) async throws {
+    @Test(arguments: [(126, .cancelled, true), (127, .notAllowed, true), (13, .busy, true), (14, .notInstalled, true), (1, .notInstalled, true),
+                      (17, .noRoom, true), (10, .brokenSignature, false), (11, .wrongDigest, false), (12, .wrongVersion, false),
+                      (15, .putBack, false), (16, .unfinished, false)] as [(Int32, UpdateRefusal, Bool)])
+    func whatDidNotGoInIsSaidAndMayBeTriedAgain(code: Int32, refusal: UpdateRefusal, again: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let bench = try Bench()
         defer { bench.end() }
@@ -163,6 +166,66 @@ import VersaillesCore
         try await clicked(model) { $0 == .installed(next) }
         #expect(model.lastRefusal == nil)
         _ = updates
+    }
+
+    /// Whatever the installer ended with, "nothing changed" is only said when nothing did.
+    @Test(arguments: ["installed 0.3.1", "unpacked 0.3.1", "half-installed 0.3.0", "unpacked 0.3.0", nil], [1, -1, 13, 14, 17, 127] as [Int32])
+    func anExchangeThatStoppedIsNotSaidToHaveChangedNothing(state: String?, code: Int32) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (feed, publicKey) = try publish(), install = try installer(publicKey)
+        let transfer = UpdateTransfer(source: try #require(UpdateSource(localFeed: feed.absoluteString)), publicKey: publicKey)
+        try await install.bring(#require(try await transfer.offer()), from: transfer)
+        (system.state, system.code) = (state, code)
+        await #expect(throws: UpdateRefusal.unfinished) { try await install.putIn(next) }
+        #expect(try install.readyVersion() == nil, "it is not offered as if it could go in again")
+    }
+
+    /// Nobody answers at that port of this computer.
+    @Test func aNetworkThatFallsIsSaidAndItIsBroughtLater() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bench = try Bench()
+        defer { bench.end() }
+        let nowhere = "http://127.0.0.1:1/", (feed, publicKey) = try publish(at: nowhere), install = try installer(publicKey)
+        let (model, updates) = try model(install, feed, bench)
+        await model.look(asked: true)
+        #expect(model.phase == .waiting(next) && model.lastRefusal == .connectionLost)
+        await bench.settings.show(welcome: false)
+        let words = UpdateText(preferredLanguages: ["pt-BR"])
+        #expect(await bench.settings.lines.contains { "\($0)".contains(words.refusal(.connectionLost)) })
+        #expect(await bench.settings.lines.contains(.button("general.updates.look", words.lookNow, .plain)))
+        _ = updates
+        let (lost, _) = try self.model(install, #require(URL(string: nowhere + "feed.json")), bench)
+        await lost.look(asked: false)
+        #expect(lost.phase == .idle && lost.lastRefusal == nil, "nobody asked: nothing is said")
+        await lost.look(asked: true)
+        #expect(lost.phase == .failed && lost.lastRefusal == .offline)
+    }
+
+    @Test func everyRefusalHasItsOwnWordsInBothLanguages() {
+        let all: [UpdateRefusal] = [.cancelled, .notAllowed, .noRoom, .unfinished, .offline, .connectionLost, .busy, .notInstalled, .putBack, .unreadable]
+        for language in ["pt-BR", "en-US"] {
+            let words = UpdateText(preferredLanguages: [language])
+            #expect(Set(all.map(words.refusal)).count == all.count)
+        }
+    }
+
+    /// The version before reads what this one saved, or the way back takes the person's settings away: both files refuse a key or a number
+    /// they do not know. To change one of these, see "Voltar à versão anterior" in `docs/publicar-versao.md`.
+    @Test func whatIsSavedIsWhatTheVersionBeforeReads() {
+        #expect(OnboardingState.currentVersion == 1 && ProvidersConfiguration.currentVersion == 1)
+        #expect(OnboardingStateValidator.rootAllowedKeys == [
+            "version", "locale", "currentStep", "completedSteps", "skippedSteps", "welcomeAcknowledged", "permissionStatuses", "selectedSpeechEngine",
+            "fastPathOnlyMode", "fastPathOnlyUserChoice", "configuredDecisionKeyPresent", "globalShortcut", "demoCompleted", "demoSkipped",
+            "lastConnectionTest", "providerConnectionRecords",
+        ])
+        #expect(ConfigurationValidator.rootAllowedKeys == ["version", "providers"])
+        #expect(ConfigurationValidator.providerAllowedKeys == [
+            "id", "type", "displayName", "capabilities", "priority", "enabled", "baseURL", "model", "secretRef", "limits", "options",
+        ])
+        #expect(ConfigurationValidator.limitsAllowedKeys == ["maxQuestions", "contextTokens", "maxOutputTokens", "timeoutSeconds"])
+        #expect(ConfigurationValidator.allowedOptionKeys == [
+            "httpReferer", "xTitle", "localServer", "apiVersion", "includeStreamUsage", "voice", "responseFormat", "sampleRate", "locales",
+        ])
     }
 
     @Test func aVersionThatDidNotServeIsNotBroughtAgain() async throws {

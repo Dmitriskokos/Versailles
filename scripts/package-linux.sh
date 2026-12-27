@@ -63,7 +63,7 @@ LIB="$STAGE/usr/lib/versailles" SHARE="$STAGE/usr/share"
 SHELL_FOLDER="$SHARE/gnome-shell/extensions/$EXTENSION"
 install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
-install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/NameSound/versailles.f16 "$LIB/"
+install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/way-back.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 # What puts the next version in, as the administrator, and the key it checks it with: the one of the app.
 install -m 755 Resources/linux/versailles-install "$LIB/"
@@ -71,7 +71,7 @@ scripts/update-public-key.sh > "$LIB/update-key.pem"
 install -D -m 644 Resources/linux/dev.versailles.install.policy "$SHARE/polkit-1/actions/dev.versailles.install.policy"
 if [[ -n "$REPORT_URL" ]]; then printf '%s\n' "$REPORT_URL" > "$LIB/report_url.txt"; fi
 install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"
-install -m 644 "Resources/linux/$EXTENSION/look.js" "Resources/linux/$EXTENSION/motion.js" "$LIB/"
+install -m 644 "Resources/linux/$EXTENSION/look.js" "Resources/linux/$EXTENSION/motion.js" "Resources/linux/$EXTENSION/back.js" "$LIB/"
 # GNOME reads the extension only at login: by this the app knows that the one it talks to came in another package.
 sed -i "s/^{\$/{\n  \"version-name\": \"$VERSION\",/" "$SHELL_FOLDER/metadata.json"
 grep -qF "\"version-name\": \"$VERSION\"" "$SHELL_FOLDER/metadata.json" || { echo "package-linux: metadata.json did not take the version" >&2; exit 1; }

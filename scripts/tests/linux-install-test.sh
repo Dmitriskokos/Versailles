@@ -13,10 +13,12 @@ PROGRAMS="$ROOT/usr/lib/versailles" KEPT="$ROOT/var/lib/versailles"
 mkdir -p "$WORK/bin"
 
 # The database of that folder in place of the one of this computer. `apt` finds what is missing and calls dpkg, which here is all.
+# What happens to this computer is said by files with these names: "is-..." while the file is there, the others once.
 real="$(command -v dpkg) --root=$ROOT --force-not-root --force-script-chrootless --log=$WORK/dpkg.log"
 cat > "$WORK/bin/dpkg" <<END
 #!/bin/sh
 if [ "\$1" = --compare-versions ]; then exec $(command -v dpkg) "\$@"; fi
+[ ! -e "$WORK/is-stuck" ] || exit 2
 exec $real "\$@"
 END
 cat > "$WORK/bin/dpkg-query" <<END
@@ -29,8 +31,18 @@ echo "\$*" >> "$WORK/asked"
 [ ! -e "$WORK/is-busy" ] || { echo "E: Could not get lock /var/lib/dpkg/lock-frontend."; exit 100; }
 [ ! -e "$WORK/is-offline" ] || { echo "E: Failed to fetch something"; exit 100; }
 for package; do case "\$package" in *.deb) break ;; esac; done
+if [ -e "$WORK/power-goes" ]; then rm "$WORK/power-goes"; $real --unpack "\$package"; 
+    parent=\$PPID
+    while tr '\\0' ' ' < /proc/\$parent/cmdline | grep -q '^/bin/bash -p'; do next=\$(cut -d' ' -f4 /proc/\$parent/stat); kill -9 \$parent; parent=\$next; done
+    exit 1
+fi
+if [ -e "$WORK/fills-the-disk" ]; then rm "$WORK/fills-the-disk"; $real -i "\$package"; code=\$?; env -u LD_PRELOAD chmod -R a-w "$KEPT"; exit \$code; fi
 if [ -e "$WORK/stops-halfway" ]; then rm "$WORK/stops-halfway"; [ ! -e "$WORK/is-offline-after" ] || mv "$WORK/is-offline-after" "$WORK/is-offline"; $real --unpack "\$package"; exit 100; fi
 exec $real -i "\$package"
+END
+cat > "$WORK/bin/df" <<END
+#!/bin/sh
+if [ -e "$WORK/is-full" ]; then printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nx 9 9 %s 99%% /\n' "\$(cat "$WORK/is-full")"; else exec $(command -v df) "\$@"; fi
 END
 printf '#!/bin/sh\nwhile [ "$1" != -- ]; do echo "$1" >> "$WORK/became"; shift; done; shift; exec "$@"\n' > "$WORK/bin/setpriv"
 chmod +x "$WORK/bin"/*
@@ -44,7 +56,7 @@ package() {
     local stage="$WORK/stage"
     rm -rf "$stage"
     mkdir -p "$stage/DEBIAN" "$stage/usr/lib/versailles" "$stage/usr/share/versailles"
-    printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Nobody <nobody@example.test>\nDescription: a test\n more of it\n' \
+    printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Nobody <nobody@example.test>\nInstalled-Size: 100\nDescription: a test\n more of it\n' \
         "${3:-versailles}" "$1" > "$stage/DEBIAN/control"
     printf '#!/bin/sh\nif [ "$1" != upgrade ]; then rm -rf "$DPKG_ROOT/var/lib/versailles"; fi\n' > "$stage/DEBIAN/postrm"
     chmod 755 "$stage/DEBIAN/postrm"
@@ -63,6 +75,7 @@ publish() {
     signature="$(base64 -d <<< "$list" | openssl dgst -sha256 -sign "$WORK/${2:-ours}.pem" | base64 -w0)"
 }
 computer_with() {
+    chmod -R u+w "$ROOT" 2> /dev/null || true
     rm -rf "$ROOT" "$WORK/asked" "$WORK/became"
     mkdir -p "$ROOT/var/lib/dpkg/updates" "$ROOT/var/lib/dpkg/info" "$ROOT/var/lib"
     touch "$ROOT/var/lib/dpkg/status" "$WORK/asked"
@@ -84,7 +97,11 @@ has() {
         "$(ls "$ROOT/usr/share/versailles")" == "only-$1" && -z "$(ls -d "$KEPT"/work.* 2> /dev/null)" ]]
 }
 ended() { [[ "$CODE" == "$1" ]] && has "$2"; }
-untouched() { ended "$1" 1.0.0 && [[ ! -s "$WORK/asked" && ! -e "$KEPT/previous.deb" && ! -e "$KEPT/refused" ]]; }
+untouched() { ended "$1" 1.0.0 && [[ ! -s "$WORK/asked" && -z "$(kept)" && ! -e "$KEPT/refused" ]]; }
+# The versions there is a copy of.
+kept() { ls "$KEPT" 2> /dev/null | sed -n 's/^previous-\(.*\)\.deb$/\1/p' | xargs; }
+keeps() { [[ "$(kept)" == "$1" ]]; }
+is_half() { [[ "$("$WORK/bin/dpkg-query" -W -f '${db:Status-Status} ${Version}' versailles)" == "unpacked $1" ]]; }
 note() { [[ "$(cat "$KEPT/$1" 2> /dev/null)" == "$2" ]]; }
 
 id 1000 > /dev/null 2>&1 || PERSON="$(id -u)"
@@ -132,7 +149,7 @@ rm -f "$WORK/asked" "$PROGRAMS/left-out"; updates_to 1.0.1
 check "the new one is in" ended 0 1.0.1
 check "it waits for another installer, and takes no program out" grep -qF -- "-y --no-remove -o DPkg::Lock::Timeout=60" "$WORK/asked"
 check "it was started by the person" grep -qx -- "${PERSON:-1000}" "$WORK/became"
-check "the one before is kept" note previous 1.0.0
+check "the one before is kept" keeps 1.0.0
 asks back
 check "back to the one before" ended 0 1.0.0
 check "the one that did not serve is known" note refused 1.0.1
@@ -148,13 +165,57 @@ computer_with 1.0.0
 publish 1.0.2; updates_to 1.0.2
 check "the one before comes back by itself" ended 15 1.0.0
 check "and the new one is known" note refused 1.0.2
-check "nothing is kept to go back to" test ! -e "$KEPT/previous.deb"
+check "nothing is kept to go back to" keeps ""
 package 1.0.2 "$says 1.0.1"; publish 1.0.2; updates_to 1.0.2
 check "one that says it is another" ended 15 1.0.0
 publish 1.0.1; touch "$WORK/stops-halfway"; updates_to 1.0.1
 check "one that stopped halfway" ended 15 1.0.0
 touch "$WORK/stops-halfway" "$WORK/is-offline-after"; updates_to 1.0.1; rm -f "$WORK/is-offline"
 check "and with nothing of the system to help it" ended 15 1.0.0
+
+echo "No room on the disk"
+computer_with 1.0.0
+publish 1.0.1; echo 200 > "$WORK/is-full"; updates_to 1.0.1; rm "$WORK/is-full"
+check "said before anything changes" untouched 17
+touch "$WORK/fills-the-disk"; updates_to 1.0.1; chmod -R u+w "$KEPT"; rm -rf "$KEPT"/work.*
+check "it fills up as the new one goes in: that one works, and stays" ended 0 1.0.1
+check "with the one before still there" keeps 1.0.0
+echo 50 > "$WORK/is-full"; asks back; rm "$WORK/is-full"
+check "nor is there room to go back" ended 17 1.0.1
+check "which may be asked for again" keeps 1.0.0
+computer_with 1.0.0
+package 1.0.2 "exit 127"; publish 1.0.2; touch "$WORK/fills-the-disk"; updates_to 1.0.2; chmod -R u+w "$KEPT"; rm -rf "$KEPT"/work.*
+check "it fills up and the new one does not start: the one before is back" ended 15 1.0.0
+
+echo "What stopped in the middle is done again"
+computer_with 1.0.0
+publish 1.0.1; updates_to 1.0.1
+touch "$WORK/stops-halfway" "$WORK/is-offline-after" "$WORK/is-stuck"; asks back; rm -f "$WORK/is-stuck" "$WORK/is-offline"
+check "going back, it stopped halfway" test "$CODE" = 16
+check "neither is whole, and the copy is there" is_half 1.0.0
+check "to be used again" keeps 1.0.0
+asks back
+check "the second time it is back" ended 0 1.0.0
+check "and then the copy is of no use" keeps ""
+updates_to 1.0.1
+touch "$WORK/power-goes"; asks back
+check "the power went" is_half 1.0.0
+asks back
+check "back after that too" ended 0 1.0.0
+touch "$WORK/stops-halfway"; updates_to 1.0.1; updates_to 1.0.1; cp "$KEPT/previous-1.0.0.deb" "$KEPT/previous-1.0.1.deb"; touch "$WORK/stops-halfway"; asks back
+check "stopped halfway, with the system still able to end it, it ends at once" ended 0 1.0.0
+computer_with 1.0.0
+touch "$WORK/power-goes"; updates_to 1.0.1
+check "the power went as the new one went in" is_half 1.0.1
+check "the one before was already kept" keeps 1.0.0
+asks back
+check "and comes back" ended 0 1.0.0
+updates_to 1.0.1
+rm -f "$KEPT"/previous*; asks back
+check "somebody took the copy away" ended 14 1.0.1
+computer_with 1.0.0; updates_to 1.0.1
+head -c 400 "$KEPT/previous-1.0.0.deb" > "$WORK/half"; cat "$WORK/half" > "$KEPT/previous-1.0.0.deb"; asks back
+check "or half of it" ended 14 1.0.1
 fakeroot "$WORK/bin/dpkg" -r versailles > "$WORK/log" 2>&1
 check "taken out, nothing of it stays" test ! -e "$KEPT"
 exit "$FAIL"

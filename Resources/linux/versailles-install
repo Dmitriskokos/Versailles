@@ -23,16 +23,30 @@ cd /
 LIMIT=$((300 * 1024 * 1024))
 
 # What the app reads in the exit code: `LinuxUpdateInstall.swift` has the same numbers. 126 and 127 are of `pkexec`.
-SIGNATURE=10 DIGEST=11 VERSION=12 BUSY=13 FAILED=14 PUT_BACK=15 STUCK=16
+SIGNATURE=10 DIGEST=11 VERSION=12 BUSY=13 FAILED=14 PUT_BACK=15 STUCK=16 NO_ROOM=17
 refuse() { echo "versailles-install: $2" >&2; exit "$1"; }
 
 state() { dpkg-query -W -f '${db:Status-Status} ${Version}' versailles 2>/dev/null || true; }
 
-# Never takes a program of the person out to make room, and waits a minute for another installer.
+# Never takes a program of the person out to make room, and waits a minute for another installer. What it says is not written
+# anywhere: the disk may be full.
 put_in() {
-    if apt-get install -y --no-remove -o DPkg::Lock::Timeout=60 "${@:2}" "$1" > "$work/log" 2>&1 < /dev/null 9>&-; then return 0; fi
-    if grep -Eqi 'could not get lock|unable to (acquire|lock)' "$work/log"; then return "$BUSY"; fi
+    local said
+    if said="$(apt-get install -y --no-remove -o DPkg::Lock::Timeout=60 "${@:2}" "$1" 2>&1 < /dev/null 9>&-)"; then return 0; fi
+    if grep -Eqi 'could not get lock|unable to (acquire|lock)' <<< "$said"; then return "$BUSY"; fi
     return "$FAILED"
+}
+
+# How much a package takes when it is open, in kilobytes.
+size() { if [[ "$1" =~ ^[0-9]{1,9}$ ]]; then echo "$1"; else echo $((LIMIT / 1024)); fi; }
+
+# dpkg puts the files of a version beside the ones of the other before it takes those out.
+needs_room() {
+    local place free
+    for place in "$KEPT" "$PROGRAMS"; do
+        free="$(df -Pk "$place" | awk 'NR == 2 { print $4 }')"
+        [[ "$free" =~ ^[0-9]+$ ]] && (( free >= $1 )) || refuse "$NO_ROOM" "it takes $1 KB, and there are $free"
+    done
 }
 
 # The package of what is installed now, made again from its files: whoever put it in may have thrown the download away.
@@ -63,13 +77,21 @@ starts() {
     [[ "$said" == "$1" ]]
 }
 
-remember() {
-    printf '%s\n' "$2" > "$work/note"
-    mv -f "$work/note" "$KEPT/$1"
+is_in() { [[ "$(state)" == "installed $1" ]] && starts "$1"; }
+
+# Puts a version that was here before in its place again, whatever is there now. What it needs of the system is here already: with
+# `apt` in trouble too, `dpkg` alone does it.
+restore() {
+    put_in "$1" --allow-downgrades --reinstall || true
+    is_in "$2" || dpkg -i "$1" > /dev/null 2>&1 < /dev/null 9>&- || true
+    is_in "$2"
 }
 
+# A copy that serves. Its version is in its name: there is never one without the other.
+is_whole() { [[ "$(dpkg-deb -f "$1" Version 2>/dev/null)" == "$2" ]] && dpkg-deb --fsys-tarfile "$1" > /dev/null 2>&1; }
+
 install_new() {
-    local version="$1" name digest installed before result=0
+    local version="$1" name digest installed before room copy other result=0
     [[ "$version" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || refuse "$VERSION" "not a version"
     (( ${#2} <= 4096 && ${#3} <= 4096 )) || refuse "$SIGNATURE" "the list is too long"
     { base64 -d <<< "$2" > "$work/list" && base64 -d <<< "$3" > "$work/signature"; } 2>/dev/null || refuse "$SIGNATURE" "not base64"
@@ -84,37 +106,69 @@ install_new() {
     installed="${before#installed }"
     dpkg --compare-versions "$version" gt "$installed" || refuse "$VERSION" "not newer than $installed"
 
-    head -c $((LIMIT + 1)) > "$work/$name"
+    # Twice what is here: the copy of it, and its way back beside what did not serve.
+    room=$((2 * $(size "$(dpkg-query -W -f '${Installed-Size}' versailles)")))
+    needs_room "$room"
+    head -c $((LIMIT + 1)) > "$work/$name" || refuse "$NO_ROOM" "the package does not fit"
     [[ "$(sha256sum < "$work/$name")" == "$digest  -" ]] || refuse "$DIGEST" "the package is not the one of the list"
     [[ "$(dpkg-deb -f "$work/$name" Package)" == versailles && "$(dpkg-deb -f "$work/$name" Version)" == "$version" ]] ||
         refuse "$VERSION" "the package is of something else"
 
+    needs_room $((room + $(size "$(dpkg-deb -f "$work/$name" Installed-Size)")))
+
+    # All that is written is written before anything changes: from here on, a disk that fills up or a power cut finds the way back made.
+    printf '%s\n' "$version" > "$work/refused"
     pack_the_installed "$work/previous.deb"
+    is_whole "$work/previous.deb" "$installed" || refuse "$FAILED" "what is here could not be copied"
+    sync "$work/previous.deb"
+    copy="$KEPT/previous-$installed.deb"
+    mv -f "$work/previous.deb" "$copy"
+
     put_in "$work/$name" || result=$?
-    if (( result != 0 )) && [[ "$(state)" == "$before" ]]; then refuse "$result" "nothing was installed"; fi
-    if (( result != 0 )) || [[ "$(state)" != "installed $version" ]] || ! starts "$version"; then
-        remember refused "$version"
-        # What it needs of the system is here already: with `apt` in trouble too, `dpkg` alone puts it back.
-        put_in "$work/previous.deb" --allow-downgrades --reinstall || dpkg -i "$work/previous.deb" > "$work/log" 2>&1 < /dev/null 9>&- || true
-        [[ "$(state)" == "$before" ]] || refuse "$STUCK" "neither version is whole"
-        refuse "$PUT_BACK" "$version does not start: $installed is back"
+    if (( result != 0 )) && [[ "$(state)" == "$before" ]]; then
+        rm -f "$copy"
+        refuse "$result" "nothing was installed"
     fi
-    mv -f "$work/previous.deb" "$KEPT/previous.deb"
-    remember previous "$installed"
-    rm -f "$KEPT/refused"
+    if (( result == 0 )) && is_in "$version"; then
+        for other in "$KEPT"/previous-*.deb "$KEPT/refused"; do
+            if [[ "$other" != "$copy" ]]; then rm -f "$other" || true; fi
+        done
+        return 0
+    fi
+    rm -f "$work/$name" || true
+    mv -f "$work/refused" "$KEPT/refused" || true
+    restore "$copy" "$installed" || refuse "$STUCK" "neither version is whole"
+    rm -f "$copy" || true
+    refuse "$PUT_BACK" "$version does not start: $installed is back"
 }
 
 put_back() {
-    local before version result=0
-    [[ -f "$KEPT/previous.deb" ]] || refuse "$FAILED" "there is no version to go back to"
+    local before here file name version="" copy="" result=0
     before="$(state)"
-    version="$(dpkg-deb -f "$KEPT/previous.deb" Version)"
-    dpkg --compare-versions "$version" lt "${before##* }" || refuse "$VERSION" "$version is not an older version"
-    put_in "$KEPT/previous.deb" --allow-downgrades || result=$?
-    if (( result != 0 )) && [[ "$(state)" == "$before" ]]; then refuse "$result" "nothing was installed"; fi
-    [[ "$(state)" == "installed $version" ]] || refuse "$STUCK" "neither version is whole"
-    remember refused "${before##* }"
-    rm -f "$KEPT/previous.deb" "$KEPT/previous"
+    here="${before##* }"
+    for file in "$KEPT"/previous-*.deb; do
+        name="${file#"$KEPT/previous-"}"
+        name="${name%.deb}"
+        [[ "$name" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] && dpkg --compare-versions "$name" le "$here" || continue
+        # The copy of what is here is of a time that stopped in the middle. With this one whole, it is of no use.
+        if [[ "$name" == "$here" ]] && is_in "$here"; then
+            rm -f "$file" || true
+        elif [[ -z "$version" ]] || dpkg --compare-versions "$name" gt "$version"; then
+            version="$name" copy="$file"
+        fi
+    done
+    [[ -n "$copy" ]] && is_whole "$copy" "$version" || refuse "$FAILED" "there is no version to go back to"
+    needs_room "$(size "$(dpkg-deb -f "$copy" Installed-Size)")"
+    printf '%s\n' "$here" > "$work/refused"
+
+    put_in "$copy" --allow-downgrades --reinstall || result=$?
+    if (( result == BUSY )) || { (( result != 0 )) && [[ "$before" == "installed "* ]]; }; then
+        if [[ "$(state)" == "$before" ]]; then refuse "$result" "nothing changed"; fi
+    fi
+    # The copy stays until the version is whole and starts: what stopped in the middle is asked for again.
+    is_in "$version" || restore "$copy" "$version" || refuse "$STUCK" "neither version is whole"
+    if [[ "$version" != "$here" ]]; then mv -f "$work/refused" "$KEPT/refused" || true; fi
+    rm -f "$copy" || true
 }
 
 case "${1:-} $#" in
@@ -130,7 +184,7 @@ flock -n 9 || refuse "$BUSY" "it is already installing"
 # Of a time the power went out in the middle.
 rm -rf "$KEPT"/work.*
 work="$(mktemp -d "$KEPT/work.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" 2> /dev/null || true' EXIT
 # The window that asked may be closed, or the app ended: what began goes to its end.
 trap '' HUP PIPE INT TERM
 

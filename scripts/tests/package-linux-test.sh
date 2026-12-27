@@ -47,6 +47,8 @@ check "the extension says which package it came in" python3 -c 'import json, sys
     "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
 check "the installer of the next versions runs, and only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/versailles/versailles-install")" = 755
 check "it checks them with the key of the app" cmp "$WORK/open/usr/lib/versailles/update-key.pem" <("$ROOT/scripts/update-public-key.sh")
+check "the menu of the icon opens the way back, which brings all it needs" test -f "$WORK/open$(sed -n 's/^Exec=.*gjs -m //p' "$WORK/open/usr/share/applications/dev.versailles.Versailles.desktop")" \
+    -a -f "$WORK/open/usr/lib/versailles/back.js"
 check "the system asks for the password every time, and by that installer alone" python3 - "$WORK/open" <<'END'
 import sys, xml.etree.ElementTree as tree
 actions = tree.parse(sys.argv[1] + "/usr/share/polkit-1/actions/dev.versailles.install.policy").findall("action")

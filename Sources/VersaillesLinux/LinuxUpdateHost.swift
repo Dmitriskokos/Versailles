@@ -1,4 +1,5 @@
 import Foundation
+import FoundationNetworking
 import VersaillesCore
 import VersaillesRuntime
 
@@ -36,7 +37,7 @@ extension UpdateModel {
         }
         // Built here, or of a package from before the installer: it only tells.
         var work = Work.unavailable
-        work.offer = { try await transfer.offer() }
+        work.offer = { try await UpdateRefusal.sayingWhy(.offline) { try await transfer.offer() } }
         work = remembering(work, in: .standard)
         return UpdateModel(current: current, canReplace: false, settings: UpdateSettings(), work: work)
     }
@@ -57,11 +58,22 @@ extension UpdateModel {
     }
 }
 
+extension UpdateRefusal {
+    /// A trouble of the network, or of the disk, told as what it is and not as a file that did not check.
+    static func sayingWhy<Result>(_ network: UpdateRefusal, _ work: () async throws -> Result) async throws -> Result {
+        do { return try await work() } catch let error as URLError where error.code != .cancelled {
+            throw network
+        } catch let error as CocoaError where error.code == .fileWriteOutOfSpace {
+            throw UpdateRefusal.noRoom
+        }
+    }
+}
+
 extension UpdateModel.Work {
     static func live(_ install: LinuxUpdateInstall, from transfer: UpdateTransfer) -> Self {
         var work = Self.unavailable
-        work.offer = { try await transfer.offer() }
-        work.bring = { try await install.bring($0, from: transfer) }
+        work.offer = { try await UpdateRefusal.sayingWhy(.offline) { try await transfer.offer() } }
+        work.bring = { offer in try await UpdateRefusal.sayingWhy(.connectionLost) { try await install.bring(offer, from: transfer) } }
         work.ready = { try install.readyVersion() }
         work.discard = { try install.discardReady() }
         work.refused = { install.refused }

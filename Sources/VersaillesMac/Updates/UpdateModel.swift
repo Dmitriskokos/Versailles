@@ -159,7 +159,9 @@ public final class UpdateModel {
         set(.checking)
         let offer: UpdateOffer?
         do { offer = try await work.offer() } catch {
-            return set(asked && !Task.isCancelled ? .failed : before)
+            let isTold = asked && !Task.isCancelled
+            if isTold { lastRefusal = error as? UpdateRefusal ?? lastRefusal }
+            return set(isTold ? .failed : before)
         }
         settings.lastCheck = now()
         lastCheck = settings.lastCheck
@@ -186,6 +188,10 @@ public final class UpdateModel {
             found(version)
         } catch UpdateTransferError.networkNotForThis {
             set(.waiting(version))
+        } catch let refusal as UpdateRefusal where [.connectionLost, .noRoom].contains(refusal) && !Task.isCancelled {
+            // Brought again at the next look, or when the person asks.
+            lastRefusal = refusal
+            set(.waiting(version))
         } catch let refusal as UpdateRefusal {
             lastRefusal = refusal
             log("not brought", refusal)
@@ -210,6 +216,8 @@ public final class UpdateModel {
         phase = next
         switch next {
         case .ready, .upToDate, .installing, .installed: lastRefusal = nil
+        // Of the last look, and not of this one.
+        case .checking where [.offline, .connectionLost, .noRoom].contains(lastRefusal): lastRefusal = nil
         default: break
         }
         // Asked for the version that was ready, not for whatever comes later.
@@ -269,10 +277,6 @@ public final class UpdateModel {
         if work.staysOpen { set(.installing(version)) }
         do {
             try await work.install(version, opensAgain)
-        } catch is CancellationError {
-            // The person closed the question about the password.
-            set(.ready(version))
-            return !opensAgain
         } catch let refusal as UpdateRefusal {
             log("not installed", refusal)
             set(refusal.mayBeTriedAgain ? .ready(version) : .available(version))
