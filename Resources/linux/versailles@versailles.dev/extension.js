@@ -10,6 +10,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
+import {place} from './place.js';
 import {Interface, isVirtual} from './ui.js';
 import {WindowNews, box, describe} from './windows.js';
 
@@ -24,8 +25,6 @@ export const PROGRAMS = '/usr/lib/versailles/';
 const BACK_SOON_MS = 2000;
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
-// How long a window may take to go where it is put.
-const PLACED_MS = 1000;
 // Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper of both sides, and AltGr.
 const MODIFIERS = new Set([Clutter.KEY_ISO_Level3_Shift, ...Array.from({length: 14}, (_, i) => Clutter.KEY_Shift_L + i)]);
 
@@ -363,40 +362,26 @@ const METHODS = {
     /** Puts a window on a part of its own screen: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there, so
      *  that no number falls outside it, whatever the screen and its scale. Without a key: the person may be holding the shortcut to talk,
      *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. A window in full
-     *  screen leaves it. False when the window does not go or needs more room: it is then as it was. */
-    async Place({id, part}, program) {
-        const [x, y, width, height] = Array.isArray(part) && part.length === 4 && part.every(Number.isFinite) ? part : [];
-        if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
+     *  screen leaves it, a browser's with F11. The answer says why it did not go: "refused", "timeout" or "taken", when the person took
+     *  the window in the hand and nothing more is done to it. On a refusal it is as it was. The steps are in `place.js`. */
+    async Place({id, part, byKey}, program) {
         await this._leaveOverview(program, false);
         const window = this._window(id);
-        const full = window.is_fullscreen(), flags = window.get_maximize_flags(), before = window.get_frame_rect();
-        const stays = () => {
-            if (flags) window.set_maximize_flags(flags);
-            else window.move_resize_frame(true, before.x, before.y, before.width, before.height);
-            if (full) window.make_fullscreen();
-            return false;
-        };
-        if (full) window.unmake_fullscreen();
-        // Maximized, no window takes another size.
-        if (flags) window.unmaximize();
-        if (!window.allows_move() || !window.allows_resize()) return stays();
-        const area = window.get_work_area_current_monitor();
-        const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
-        const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
-        const go = () => window.move_resize_frame(true, left, top, right - left, bottom - top);
-        go();
-        // A terminal keeps to whole letters, and so stays a little smaller.
-        const letter = 40 * global.display.get_monitor_scale(window.get_monitor());
-        const began = GLib.get_monotonic_time() / 1000;
-        for (let asked = began, now = began; now < began + PLACED_MS; now = GLib.get_monotonic_time() / 1000) {
-            await later(16);
-            const frame = this._window(id).get_frame_rect();
-            if (Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
-                && Math.abs(frame.width - right + left) <= letter && Math.abs(frame.height - bottom + top) <= letter) return true;
-            // One that was maximized takes its old size first, and that comes after what was asked.
-            if (now - asked >= 100) { asked = now; go(); }
+        // The person may take the window with the mouse while it moves: the loop stops then, and the app is not told it placed it.
+        let grabbed = false;
+        const signal = global.display.connect('grab-op-begin', (_display, taken, _op) => {
+            if (taken === window) grabbed = true;
+        });
+        try {
+            return await place(window, part, {
+                byKey,
+                keys: symbols => METHODS.Keys.call(this, {symbols}, program),
+                taken: () => grabbed,
+                scale: global.display.get_monitor_scale(window.get_monitor()),
+            });
+        } finally {
+            global.display.disconnect(signal);
         }
-        return stays();
     },
 
     /** Brings a program to the front, opening it first when it is not open. The shell gives it the right to come to the front;
