@@ -2135,8 +2135,9 @@ public actor SessionCoordinator {
     @discardableResult
     private func weigh(_ answer: AnswerGate.Answer, _ times: [UInt64]?, for id: UUID) async -> AnswerGate.Verdict? {
         guard let pending = pendingConfirmation, pending.id == id else { return nil }
-        let known = await looked(into: answer, times, for: pending.asked, watchedBy: pending.quiet)
+        // One wait for all: what else was heard is read while the sound and the voice are looked at.
         let words = dependencies.onTheirWay, limit = timeSource.now().advanced(by: Self.longestWait)
+        let known = await looked(into: answer, times, for: pending.asked, watchedBy: pending.quiet)
         while let pending = pendingConfirmation, pending.id == id, pending.continuation != nil {
             var asked = pending.asked
             asked.mayBeRefused = words.hasWords(since: pending.heardBefore)
@@ -2162,8 +2163,8 @@ public actor SessionCoordinator {
         return nil
     }
 
-    /// How long a yes waits for what else was heard. The microphone of the answer may take `StopOnlyListener.unfinishedStopDelay` to know
-    /// that a word was the last.
+    /// How long a yes waits for what else was heard, counted from before the sound is looked at and its voice measured. The microphone of
+    /// the answer may take `StopOnlyListener.unfinishedStopDelay` to know that a word was the last.
     static let longestWait: Duration = .seconds(2)
 
     /// `answer` with what the question heard meanwhile. Its words are compared with what this computer played only when something may have

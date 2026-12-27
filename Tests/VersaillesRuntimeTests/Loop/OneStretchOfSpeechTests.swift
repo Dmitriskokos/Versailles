@@ -456,6 +456,60 @@ struct OneStretchOfSpeechTests {
         await bench.end(turn)
     }
 
+    /// A yes said over sound, whose voice is being measured when this returns.
+    private static func yesBeingMeasured() async throws -> (bench: Bench, turn: Task<Void, Never>, measuring: LoopLatch, yes: Task<Void, Never>) {
+        let bench = Bench(["Excluir permanentemente"]), measuring = LoopLatch()
+        let turn = await bench.ask(.wakePhrase)
+        await opens(bench)
+        bench.time.advance(by: .seconds(1))
+        let yes = try await begin("pode apagar", .openMicrophone, .words, in: bench)
+        bench.time.advance(by: .milliseconds(200))
+        bench.playback.play(true)
+        await bench.isHeard()
+        bench.time.advance(by: .milliseconds(500))
+        (bench.measure.value, bench.measuring.value) = (.room, measuring)
+        let answering = Task { await yes.deliver() }
+        #expect(await measuring.waitUntilEntered())
+        return (bench, turn, measuring, answering)
+    }
+
+    @Test("a yes waits once: for who said it and for the words still on their way, together")
+    func oneWait() async throws {
+        let (bench, turn, measuring, yes) = try await Self.yesBeingMeasured(), latch = LoopLatch()
+        await bench.listener.holdWhatIsHeard(until: latch)
+        await bench.listener.hearAnswer("que horas são", isByName: false)
+        bench.time.advance(by: SessionCoordinator.longestWait - .milliseconds(500))
+        await measuring.open()
+        #expect(await waitUntil { bench.onTheirWay.waitersForTesting > 0 })
+        #expect(await bench.overlay.hints.isEmpty)
+        bench.time.advance(by: .milliseconds(500))
+        #expect(await waitUntil(timeout: .seconds(20)) { await bench.overlay.hints == [Self.line(.heardMore)] }, "the time to measure it is of the same wait")
+        #expect(await bench.executor.executedSteps.isEmpty)
+        await latch.open()
+        bench.time.advance(by: SessionCoordinator.longestWait)
+        await yes.value
+        await bench.end(turn)
+    }
+
+    @Test("a no heard while the voice of a yes is measured wins, read by then or not", arguments: [true, false])
+    func aNoWhileItIsMeasured(isReadByThen: Bool) async throws {
+        let (bench, turn, measuring, yes) = try await Self.yesBeingMeasured(), latch = LoopLatch()
+        let question = try #require(await bench.coordinator.pendingQuestion)
+        if !isReadByThen { await bench.listener.holdWhatIsHeard(until: latch) }
+        await bench.listener.hearAnswer("não", isByName: true)
+        if isReadByThen { #expect(await waitUntil { await !bench.coordinator.isUnanswered(question) }) }
+        await measuring.open()
+        if !isReadByThen {
+            #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.waitersForTesting > 0 })
+            #expect(await bench.coordinator.isUnanswered(question), "nothing is decided with words still to be read")
+        }
+        await latch.open()
+        await yes.value
+        await turn.value
+        #expect(await bench.executor.executedSteps.isEmpty)
+        await bench.end(turn)
+    }
+
     // MARK: How it is said and answered
 
     /// Words that began, to be handed over once they were said.
