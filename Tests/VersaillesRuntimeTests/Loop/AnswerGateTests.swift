@@ -80,7 +80,7 @@ struct AnswerGateTests {
             refusedAt: time == .refusedSince ? moment(19) : time == .refusedBefore ? moment(12) : nil, takesTyping: kind.takesTyping))
     }
 
-    /// 97.200 rows: none may approve with something wrong in it, and none may ask again with nothing wrong.
+    /// 128,520 rows in all: none may approve with something wrong in it, and none may ask again with nothing wrong.
     @Test("the whole table: origin, sound, call, measure, times, kind of question", arguments: origins)
     func theTable(origin: RequestOrigin) {
         var rows = 0, approved = 0, wronglyApproved: [String] = [], wronglyAsked: [String] = []
