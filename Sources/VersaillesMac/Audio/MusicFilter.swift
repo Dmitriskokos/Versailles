@@ -128,6 +128,9 @@ final class MusicFilter: @unchecked Sendable {
 
     // Read from the audio threads.
     private let flagLock = NSLock()
+    /// Who said the last words judged of each microphone, to be told again with their sound gone. The words themselves are not kept. Under
+    /// the lock.
+    private var answers: [Microphone: (times: [UInt64], words: Int, measured: MeasuredVoice)] = [:]
     private var filteringFlag = false
 
     /// Of the microphone of a request and of the one that waits for the name, for ``voiceOrigin(ofWordsAt:from:)``. At rest only
@@ -238,9 +241,13 @@ final class MusicFilter: @unchecked Sendable {
     /// `began`: when the first word did, for what may be heard in the pause before it says nothing of who said it.
     ///
     /// Of a request that is the last question about its words. Those of the window are read again by another recognizer, and
-    /// `WakeController` says when they are ``decided(_:from:)``.
+    /// `WakeController` says when they are ``decided(_:from:)``. The same words asked about again with their sound gone have the answer
+    /// they had: the panel asks for the conversation, and then for the question they answer.
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
+        let said = words.hashValue, known = flagLock.withLock { answers[microphone] }
         let measured = await measured(words, at: times, since: began, from: microphone, comparingWith: player)
+            ?? (times != nil && known?.times == times && known?.words == said ? known?.measured : nil)
+        if let measured, let times { flagLock.withLock { answers[microphone] = (times, said, measured) } }
         if measured != nil, microphone == .request { decided(times, from: microphone) }
         return measured
     }
@@ -369,6 +376,7 @@ final class MusicFilter: @unchecked Sendable {
     /// The person left, the app quits, or the listening was turned off: nothing that was heard is left, and no last words are waited
     /// for. `sparingARequest`: one that listens now, asked for by the shortcut, goes on. Any thread.
     func forget(sparingARequest: Bool = false) {
+        flagLock.withLock { answers = [:] }
         queue.async { [self] in
             let spared = sparingARequest && isOpen(.request)
             for microphone in [Microphone.request, .wake] where microphone == .wake || !spared { forget(microphone) }

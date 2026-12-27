@@ -425,6 +425,31 @@ struct MusicFilterTests {
         #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "with no time gone by")
     }
 
+    /// "Sim, pode apagar" over a video is measured as it is written, and once more for the question it answers, maybe with the microphone
+    /// closed by then.
+    @Test("the same words have one answer, however often it is asked and with their sound gone", arguments: [
+        ("sim, pode apagar", 18 as Float, MeasuredVoice.room), ("sim, pode apagar", 0, .silence), ("thank you", 3, .partly), ("abre a porta", 3, .loudspeaker),
+    ])
+    func oneAnswer(words: String, loudness: Float, measured: MeasuredVoice) async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        for _ in 0..<5 { hear(lane, filter) }
+        mac.givesZeros.value = measured == .silence
+        mac.canceller.voice.value = .init(loudness: loudness, restSwing: 90, referenceSwing: 90, commonSwing: 0)
+        for _ in 0..<40 { hear(lane, filter, gain: measured == .silence ? 0 : 0.5) }
+        let answer = times([1_300, 1_000, 650, 300].suffix(words.split(separator: " ").count + 1))
+        let player = PlayedSpeech { _ in .init(text: "abre a porta", times: [0.9, 1.25, 1.6, 1.95]) }
+        #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == measured)
+        lane.close()
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "the sound is gone")
+        #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == measured)
+        #expect(await filter.whoSaid(words, at: answer.map { $0 + 1_000_000 }, from: .request, comparingWith: player) == nil, "of other words nobody knows")
+        #expect(await filter.whoSaid("não", at: answer, from: .request, comparingWith: player) == nil)
+        filter.forget()
+        #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == nil, "nor of these, with the person gone")
+    }
+
     @Test func whatNobodyCouldTellIsStillAskedAgain() async {
         let (filter, lane) = start()
         await turnOn(filter, lane)
@@ -529,6 +554,26 @@ struct MusicFilterTests {
         filter.forget(sparingARequest: true)
         filter.settle()
         #expect(filter.voiceOrigin(ofWordsAt: asked, from: .request) == .unknown, "it is over, and nobody listens")
+    }
+
+    /// With the listening off and the shortcut's request over, a song that goes on takes nothing's place: nobody captures it.
+    @Test("what this Mac played is gone in three seconds too, with the song still playing", arguments: [true, false])
+    func theSongGoesOn(isTurnedOff: Bool) async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        for _ in 0..<20 { hear(lane, filter) }
+        if isTurnedOff { filter.forget(sparingARequest: true) }
+        lane.close()
+        for _ in 0..<Int(MusicFilter.forgottenAfter / length) + 2 {
+            let begin = mac.time.value
+            mac.advance(length, filter)
+            mac.play(from: begin, seconds: length, filter)
+            filter.look()
+            filter.settle()
+        }
+        let last = ReferenceRing.Position(index: filter.reference.ring.written - 256, epoch: 1)
+        #expect(!filter.isFiltering && filter.reference.ring.coverage(of: last, frames: 256) == .gone)
+        #expect(mac.canceller.forgotten.value > 0 && mac.canceller.resets.value == 0)
     }
 
     @Test func aNewListeningNeverReadsTheOneBefore() async throws {

@@ -171,7 +171,8 @@ final class VoiceEvidence: @unchecked Sendable {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
             }
-            // Half at a time: taking the first one off moves all the others.
+            // The sound goes one block at a time, the numbers half at a time: taking the first one off moves all the others.
+            if blocks.count > Self.capacity { blocks[blocks.count - Self.capacity - 1].forget() }
             if blocks.count >= 2 * Self.capacity { blocks.removeFirst(blocks.count - Self.capacity) }
             blocks.append(Block(rest: reference == nil ? [] : rest, isKnown: isKnown,
                                 left: reference?.left ?? [], right: reference?.right ?? [],

@@ -259,6 +259,19 @@ struct VoiceEvidenceTests {
         #expect(evidence.reading(ofWordsAt: [3_900, 3_912].map(Self.word)) != .unknown)
     }
 
+    /// Every block past them goes away as the next one comes, and not many at a time.
+    @Test("an open microphone keeps the sound of its last seconds and no more", arguments: [1_300, 2_000, 2_499, 2_501])
+    func itKeepsTheLastSecondsOnly(blocks: Int) {
+        let evidence = VoiceEvidence(), sound = [Float](repeating: 0.01, count: Self.block)
+        for index in 0..<blocks {
+            evidence.add(rest: sound, reference: (sound, sound), voice: .init(loudness: 18), isKnown: true)
+            evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
+        }
+        let kept = Int(VoiceEvidence.seconds / 0.016)
+        func isPlayed(_ index: Int) -> Bool { evidence.played(around: [index, index + 12].map(Self.word), lead: 0, trail: 0) != nil }
+        #expect(!isPlayed(blocks - kept - 20) && isPlayed(blocks - kept + 20))
+    }
+
     // MARK: With the canceller
 
     /// Somebody speaks from 4 s to 5 s, in the room or out of the loudspeaker; the room may change just before it.

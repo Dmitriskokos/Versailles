@@ -48,36 +48,54 @@ struct ConversationEndTests {
         Notification.Name("com.apple.screenIsLocked"), NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
         NSApplication.willTerminateNotification,
     ])
-    func leavingForgetsTheSound(name: Notification.Name) {
-        let workspace = NotificationCenter(), distributed = NotificationCenter(), app = NotificationCenter()
-        var forgotten: [Bool] = []
+    func leavingForgetsTheSound(name: Notification.Name) async {
+        let workspace = NotificationCenter(), distributed = NotificationCenter(), app = NotificationCenter(), room = await RoomWithMusic()
         let end = ConversationEnd(of: conversation(), presence: SessionPresence(
             workspace: workspace, distributed: distributed, read: { .init(locked: false, onScreen: true) }), defaults: UserDefaults(),
-            app: app, forgetSound: { forgotten.append($0) })
+            app: app, forgetSound: { room.filter.forget(sparingARequest: $0) })
         end.start()
-        #expect(forgotten.isEmpty)
+        #expect(room.keeps(.wake) && room.keeps(.request) && room.keepsWhatPlayed)
         for center in [workspace, distributed, app] { center.post(name: name, object: nil) }
-        #expect(forgotten == [false], "of a request too")
+        room.filter.settle()
+        #expect(!room.keeps(.wake) && !room.keeps(.request) && !room.keepsWhatPlayed, "of a request too")
     }
 
-    @Test func turningTheCallByVoiceOffForgetsTheSoundOfWhatIsOver() throws {
+    /// Nothing was heard before the app opened: what counts is the next time.
+    @Test func anAppThatOpensWithTheScreenLockedForgetsTheSoundTheNextTime() async {
+        let distributed = NotificationCenter(), room = await RoomWithMusic(), isLocked = Locked(true)
+        let end = ConversationEnd(of: conversation(), presence: SessionPresence(
+            workspace: NotificationCenter(), distributed: distributed, read: { .init(locked: isLocked.value, onScreen: true) }), defaults: UserDefaults(),
+            app: NotificationCenter(), forgetSound: { room.filter.forget(sparingARequest: $0) })
+        end.start()
+        isLocked.value = false
+        distributed.post(name: SessionPresence.screenUnlocked, object: nil)
+        #expect(room.keeps(.wake) && room.keeps(.request))
+        isLocked.value = true
+        distributed.post(name: SessionPresence.screenLocked, object: nil)
+        room.filter.settle()
+        #expect(!room.keeps(.wake) && !room.keeps(.request) && !room.keepsWhatPlayed)
+    }
+
+    @Test func turningTheCallByVoiceOffForgetsTheSoundOfWhatIsOver() async throws {
         let name = "dev.versailles.tests.conversation-end-sound"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         var settings = WakeSettings.load(from: defaults)
         settings.isEnabled = true
         settings.save(to: defaults)
-        var forgotten: [Bool] = []
+        let room = await RoomWithMusic()
         let end = ConversationEnd(of: conversation(), presence: SessionPresence(
             workspace: NotificationCenter(), distributed: NotificationCenter(), read: { .init(locked: false, onScreen: true) }), defaults: defaults,
-            app: NotificationCenter(), forgetSound: { forgotten.append($0) })
+            app: NotificationCenter(), forgetSound: { room.filter.forget(sparingARequest: $0) })
         end.start()
         settings.setFollowUpSeconds(settings.followUpSeconds + 1)
         settings.save(to: defaults)
-        #expect(forgotten.isEmpty)
+        room.filter.settle()
+        #expect(room.keeps(.wake) && room.keeps(.request))
         settings.isEnabled = false
         settings.save(to: defaults)
-        #expect(forgotten == [true], "a request by the shortcut goes on")
+        room.filter.settle()
+        #expect(!room.keeps(.wake) && room.keeps(.request), "a request by the shortcut goes on")
     }
 
     @Test func theOpenWindowTakesWhatGoesOnInSilenceOnly() {

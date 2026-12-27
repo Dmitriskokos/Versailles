@@ -231,7 +231,7 @@ struct WindowsPresenceTests {
     /// The seconds of sound that the microphones leave to judge the last words: gone with whoever leaves, with the listening and with the app.
     @Test("whoever leaves, turns the name off or quits leaves no sound", arguments: ["lock", "turn off", "quit"])
     @MainActor func leavingForgetsTheSound(_ way: String) async {
-        let harness = PresenceHarness(), forgotten = Locked<[Bool]>([])
+        let harness = PresenceHarness(), room = await RoomWithMusic()
         let assembly = WindowsSessionAssembly(
             secrets: InMemorySecretStore(),
             microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices(),
@@ -239,17 +239,20 @@ struct WindowsPresenceTests {
         )
         var hooks = WindowsSessionAssembly.TestHooks()
         hooks.recognizer = WindowsParakeetProvider(hear: { _ in "" }, reserve: nil)
-        hooks.soundForgotten = { spared in forgotten.update { $0.append(spared) } }
+        hooks.soundForgotten = { room.filter.forget(sparingARequest: $0) }
         assembly.use(hooks)
         assembly.applyWakeNow(WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
         await assembly.start()
-        #expect(forgotten.value.isEmpty)
+        room.filter.settle()
+        #expect(room.keeps(.wake) && room.keeps(.request) && room.keepsWhatPlayed)
         switch way {
         case "lock": harness.lock()
         case "turn off": assembly.applyWakeNow(WakeSettings(isEnabled: false, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
         default: await assembly.stop()
         }
-        #expect(forgotten.value.first == (way == "turn off"), "of a request too, unless it goes on without the name")
+        room.filter.settle()
+        #expect(!room.keeps(.wake))
+        #expect(room.keeps(.request) == (way == "turn off"), "of a request too, unless it goes on without the name")
         await assembly.stop()
     }
 
