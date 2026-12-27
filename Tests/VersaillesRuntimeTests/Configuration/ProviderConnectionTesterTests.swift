@@ -102,7 +102,7 @@ struct ProviderConnectionTesterTests {
             #expect(report.isSuccess == false)
             #expect(report.failure == .rejectedKey)
             #expect(report.httpStatus == status)
-            #expect(report.messagePtBR.contains(status == 401 ? appText("Conectar novamente", "Reconnect") : appText("recusada", "rejected")))
+            #expect(report.messagePtBR.contains(status == 401 ? appText("conectar novamente", "reconnect") : appText("recusada", "rejected")))
             try assertReportHasNoKey(report)
         }
     }

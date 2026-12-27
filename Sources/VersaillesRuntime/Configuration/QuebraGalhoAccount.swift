@@ -180,6 +180,13 @@ public final class QuebraGalhoAccount {
         return names.contains(entry.model) ? entry.model : names.first
     }
 
+    /// `entry` with the key of the login, while there is one.
+    public func withLogin(_ entry: ConfiguredProvider) -> ConfiguredProvider {
+        var entry = entry
+        if connected { entry.secretRef = QuebraGalhoSignIn.reference }
+        return entry
+    }
+
     /// Whether the key allows the model of `entry`. Without a list there is nothing to refuse it for.
     public func allows(_ entry: ConfiguredProvider) -> Bool {
         catalog == nil || models(for: entry).contains(entry.model)

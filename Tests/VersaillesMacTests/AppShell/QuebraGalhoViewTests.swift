@@ -49,7 +49,7 @@ struct QuebraGalhoViewTests {
         let harness = try Harness()
         defer { harness.clean() }
         let shell = harness.model
-        await shell.load()
+        try await harness.reachProviders()
         try await harness.add(.quebraGalho)
         try await harness.add(.openCode)
         let others = shell.configuration.providers.filter { $0.sharedKeyService != .quebraGalho }
@@ -97,7 +97,7 @@ struct QuebraGalhoViewTests {
         let harness = try Harness()
         defer { harness.clean() }
         let shell = harness.model
-        await shell.load()
+        try await harness.reachProviders()
         shell.openBrowser = { _ in true }
         try serve(harness)
         shell.quebraGalho.signIn(clock: RecordingClock())
@@ -114,7 +114,7 @@ struct QuebraGalhoViewTests {
         let harness = try Harness()
         defer { harness.clean() }
         let shell = harness.model
-        await shell.load()
+        try await harness.reachProviders()
         try await harness.add(.quebraGalho, [.text])
         shell.openBrowser = { _ in true }
         try serve(harness, interval: 600)

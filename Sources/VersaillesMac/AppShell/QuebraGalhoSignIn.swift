@@ -59,6 +59,7 @@ struct QuebraGalhoPanel: View {
             switch phase {
             case .signedOut, .reconnect, .failed:
                 if case let .failed(reason) = phase { SetupWarning(message: Self.failure(reason)) }
+                if phase == .reconnect { SetupWarning(message: Self.spoken(phase)) }
                 HStack(spacing: 8) {
                     Button(title) { manual = false; act(.start) }.buttonStyle(SetupButtonStyle(prominent: true))
                     if !manual { Button(appText("Usar uma chave", "Use a Key")) { manual = true } }
@@ -102,7 +103,7 @@ struct QuebraGalhoPanel: View {
             appText("Confira este código na página que abriu: \(approval.spokenCode)", "Check this code on the page that opened: \(approval.spokenCode)")
         case let .connected(name): appText("QuebraGalho conectado: \(name).", "QuebraGalho connected: \(name).")
         case .signingOut: appText("Saindo…", "Signing out…")
-        case .reconnect: SpokenMessages.reconnectQuebraGalho()
+        case .reconnect: appText("O acesso ao QuebraGalho terminou.", "QuebraGalho access ended.")
         case let .failed(reason): failure(reason)
         }
     }

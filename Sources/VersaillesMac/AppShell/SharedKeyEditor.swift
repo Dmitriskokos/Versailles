@@ -25,9 +25,8 @@ final class SharedKeyDraft {
     }
 
     func entry(for use: SharedKeyService.Use, model: ShellModel) -> ConfiguredProvider {
-        var entry = form.entry(for: use, in: model.editing)
-        if service == .quebraGalho && model.quebraGalho.connected { entry.secretRef = service.secretRef }
-        return entry
+        let entry = form.entry(for: use, in: model.editing)
+        return service == .quebraGalho ? model.quebraGalho.withLogin(entry) : entry
     }
 
     func lookForSavedKey(model: ShellModel) async {
@@ -120,7 +119,8 @@ struct SharedKeyEditor: View {
             HStack {
                 Text(service.displayName).font(.headline)
                 Spacer()
-                Button(appText("Cancelar", "Cancel"), action: done)
+                // The login has a "Cancel" of its own.
+                Button(service == .quebraGalho ? appText("Voltar", "Back") : appText("Cancelar", "Cancel"), action: done)
             }
             if service == .quebraGalho {
                 QuebraGalhoSignInControl(account: model.quebraGalho, manual: $manual)

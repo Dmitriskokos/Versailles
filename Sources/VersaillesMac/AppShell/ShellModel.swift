@@ -513,8 +513,14 @@ public final class ShellModel {
 
     /// One key for both uses: another account can change the models of each, even with the editor of only one open.
     private func updateQuebraGalhoModels() async {
+        // The list may arrive while the person saves something else: one after the other, or one undoes the other.
+        while busy {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        }
         let entries = quebraGalho.replacements(in: configuration)
         guard !entries.isEmpty else { return }
+        busy = true
+        defer { busy = false }
         do {
             try await save(entries, key: nil)
             let names = entries.map(\.model).joined(separator: ", ")
