@@ -30,7 +30,7 @@ enum ButtonsOfAPurchase {
     static let closing: [Control] = controls(.page, [
         // Shops: at once, in some of them.
         "Comprar agora", "Compre agora", "Comprar já", "Buy now", "Buy it now", "Compra com 1 clique", "Buy now with 1-Click", "Comprar com 1 clique", "Order now", "Pedir agora",
-        "Comprar com Pix", "Buy with PayPal", "Pay with PayPal", "Comprar · R$ 199,90", "Buy for $9.99", "Alugar R$ 14,90", "Rent UHD $5.99", "R$ 90,00 Pagar agora", "Dom Casmurro R$ 30,00 Comprar agora", "Peça já", "Subscribe in 1 click",
+        "Comprar com Pix", "Buy with PayPal", "Pay with PayPal", "Comprar · R$ 199,90", "Buy for $9.99", "Alugar R$ 14,90", "Rent UHD $5.99", "R$ 90,00 Pagar agora", "Dom Casmurro R$ 30,00 Comprar agora", "Peça já", "Subscribe in 1 click", "Enviar com pagamento", "Send with payment", "Comprar e enviar", "Pay to reply",
         "You will be charged $19.99", "Será cobrado R$ 50,00 no seu cartão. Continuar?",
         // The order.
         "Finalizar pedido", "Finalizar compra", "Concluir compra", "Concluir pedido", "Fechar pedido", "Confirmar pedido", "Confirmar pagamento", "Fazer pedido", "Enviar pedido",

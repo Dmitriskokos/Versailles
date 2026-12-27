@@ -23,7 +23,7 @@ enum PurchaseClick {
         let place = Place(
             isPage: isAPage(target), isPaidHere: isPaidHere || DialogPurpose.ofReturn(target) == .pay, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
             speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
-        if parts.contains(where: { closes($0, place) || paysWithIt($0) }) || names(of: element).contains(where: ChargeNotice.warns) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
+        if parts.contains(where: { closes($0, place) }) || !own.isDisjoint(with: [.send, .submit, .payment, .purchase]) && sendsAndPays(element, by: reaching) || names(of: element).contains(where: ChargeNotice.warns) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
             || isPriced && !place.isPage && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
             return isPriced || isPaidHere || !isFree(step, element, reasons: reasons, context: context, requestText: requestText)
@@ -200,13 +200,14 @@ enum PurchaseClick {
     }
 
     /// Whether a button does both: "Enviar e pagar", "Pay to reply", "Enviar por R$ 5". "Como pagar" and "How to order" are pages to read.
-    static func sendsAndPays(_ element: ScreenElement) -> Bool {
+    static func sendsAndPays(_ element: ScreenElement) -> Bool { sendsAndPays(element, by: closing.union(reaching).union(ActionVerbs.forms(["continuar", "prosseguir", "avancar"])).union(["continue", "proceed", "go", "ir"])) }
+    private static func sendsAndPays(_ element: ScreenElement, by both: Set<String>) -> Bool {
         let texts = texts(of: element)
         return texts.contains { !both.isDisjoint(with: $0) } && !texts.contains { $0.first.map(["como", "how"].contains) == true }
             && (texts.contains { !spending.isDisjoint(with: $0) || paysWithIt($0) } || SafetyTextAnalysis.namesAnAmount(element))
     }
-    private static let both = closing.union(sending).union(ActionVerbs.forms(["continuar", "prosseguir", "avancar", "publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar", "cadastrar", "inscrever", "registrar"]))
-        .union(["continue", "proceed", "go", "ir", "submit", "post", "publish", "reply", "comment", "share", "forward", "register", "sign"])
+    private static let reaching = sending.union(ActionVerbs.forms(["publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar", "cadastrar", "inscrever", "registrar"]))
+        .union(["submit", "post", "publish", "reply", "comment", "share", "forward", "register", "sign"])
     private static let spending = ActionVerbs.forms(["pagar", "comprar"]).union(["pay", "buy", "gorjeta", "gorjetas", "tip"])
 
     /// "Começar teste grátis", "Try Premium free".

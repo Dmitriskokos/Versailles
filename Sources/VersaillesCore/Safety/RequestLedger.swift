@@ -22,7 +22,6 @@ public actor RequestLedger {
 
     private var turnID: UUID?
     private var released: [Kind: Int] = [:]
-    private var sentAForm = false
 
     public init() {}
 
@@ -36,11 +35,9 @@ public actor RequestLedger {
         if self.turnID != turnID {
             self.turnID = turnID
             released = [:]
-            sentAForm = false
         }
         if PlainForm.releases(step, reasons: unasked.reasons, context: context, requestText: requestText) {
             // A form and a message are both one thing sent, whichever rule releases them.
-            sentAForm = true
             return released.updateValue(1, forKey: .send) == nil
         }
         guard let category = ConfirmationCategoryPolicy.category(
@@ -48,9 +45,7 @@ public actor RequestLedger {
             let kind = Self.kind(of: step.action, category: category, target: context.target),
             let asked = RequestIntent(requestText).timesAsked(category) else { return true }
         // A site may use the same "Responder" to open the box and to send it.
-        var limit = kind == .openMessage ? asked * 2 : asked
-        // "Envia o formulário e depois avisa a Ana": the form is not the message to her.
-        if kind == .send, sentAForm, PlainForm.firstPart(of: requestText)?.order.isEmpty == false { limit += 1 }
+        let limit = kind == .openMessage ? asked * 2 : asked
         guard released[kind, default: 0] < limit else { return false }
         released[kind, default: 0] += 1
         return true

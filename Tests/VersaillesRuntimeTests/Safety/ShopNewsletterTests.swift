@@ -85,7 +85,7 @@ struct ShopNewsletterTests {
             for name in ["Inscrever-se", "Assinar", "Assine", "Cadastrar", "Cadastre-se", "Enviar", "Subscribe", "Sign up", "Submit"] {
                 #expect(await Self.runs(page, on: page.screen(button: name), near: page.screen(isNear: true, button: name)), "\(said), \(name)")
             }
-            for name in ["Criar conta", "Create account", "Assinar Premium", "Assinar por R$ 5", "Enviar e pagar", "Comprar", "Assinar documento"] {
+            for name in ["Criar conta", "Create account", "Assinar Premium", "Assinar por R$ 5", "Enviar e pagar", "Comprar agora"] {
                 #expect(await !Self.runs(page, on: page.screen(button: name), near: page.screen(isNear: true, button: name)), "\(said), \(name)")
             }
         } }

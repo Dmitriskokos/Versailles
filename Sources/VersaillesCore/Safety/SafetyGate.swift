@@ -209,7 +209,7 @@ public struct SafetyGate: Sendable {
             }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
-            if verdict == .confirm, !closesAPurchase,
+            if verdict == .confirm, !closesAPurchase, !AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore),
                EverydayActionPolicy.runsWithoutQuestion(step, risk: risk, reasons: reasons, context: context,
                                                         strongContamination: strongContamination,
                                                         requestText: requestText, speaker: speaker) {

@@ -445,10 +445,6 @@ public struct SafetyStepGate: StepGate {
         }
 
         let preferences = preferencesStore.load()
-        // "Envia o formulário e depois avisa a Ana": the form goes by the first part, and the message to her by the whole of it.
-        var input = input
-        if input.isWebPage, let snapshot = input.snapshot, let (order, rest) = PlainForm.firstPart(of: input.userRequestText),
-           Self.isAForm(snapshot, input.sensitiveFlows), !rest.contains(where: { $0.count > 2 && Self.names([$0], on: snapshot, button: nil) }) { input.userRequestText = order }
         let place = await safetyContext(for: step, input: input, preferences: preferences)
         return await decide(step, in: place, input: input, taint: taint, preferences: preferences)
     }
@@ -592,7 +588,7 @@ public struct SafetyStepGate: StepGate {
             // Whoever wants to be asked before all that is sent is asked by "Cadastre-se" too, filled in or not.
             target.isInAFilledForm = preferences.asks(before: .sendOrPublish) || preferences.asksWhenSaidWithoutShortcut && Self.isFilledIn(snapshot)
             target.goesToSomebodyNotHere = Self.isAForm(snapshot, input.sensitiveFlows)
-                && PlainForm.recipient(in: input.userRequestText).map { !Self.names($0, on: snapshot, button: element) } == true
+                && (PlainForm.recipient(in: input.userRequestText).map { !Self.names($0, on: snapshot, button: element) } == true || PlainForm.waits(in: input.userRequestText))
         }
         if preferences.asks(before: .payOrBuy), let element, ChargeNotice.matters(for: element) { target.tellsItCharges = await tellsItCharges(element, input: input) }
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
