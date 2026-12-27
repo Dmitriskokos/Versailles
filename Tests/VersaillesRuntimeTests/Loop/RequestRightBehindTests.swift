@@ -144,13 +144,14 @@ struct RequestRightBehindTests {
     /// at its end, and the window placed twice.
     @Test("a turn that placed the window of its app had it there", arguments: [
         (WindowPlace.right, ActionOutcome.success, true), (.topLeft, .success, true), (.right, .failed(reason: "não foi"), false), (nil, .success, false),
-    ] as [(WindowPlace?, ActionOutcome, Bool)])
-    func whetherItWasThere(place: WindowPlace?, outcome: ActionOutcome, isThere: Bool) async throws {
-        let step = LoopTestFixtures.step(try place.map { .press(try #require($0.keys())) } ?? Self.pause, origin: .fastPath)
+    ] as [(WindowPlace?, ActionOutcome, Bool)], HostSystem.allCases)
+    func whetherItWasThere(_ said: (place: WindowPlace?, outcome: ActionOutcome, isThere: Bool), on system: HostSystem) async throws {
+        let (place, outcome, isThere) = said
+        let step = LoopTestFixtures.step(try place.map { .press(try #require($0.keys(on: system))) } ?? Self.pause, origin: .fastPath)
         let harness = LoopTestHarness(observer: FakeObserver(), router: FakeTurnRouter { _, _ in .local(steps: [step], spokenReply: nil) },
                                       executor: FakeStepExecutor { step in
             ActionExecutionResult(step: step, outcome: outcome, duration: .zero, effectApplied: outcome == .success)
-        })
+        }, system: system)
         await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Notas na direita"))
         #expect(await harness.coordinator.lastTurnDid.hasOpened == isThere)
         await harness.coordinator.stop()
