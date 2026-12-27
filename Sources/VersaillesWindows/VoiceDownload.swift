@@ -46,6 +46,20 @@ extension WindowsVoiceModels {
         }
     }
 
+    /// Takes out whatever an earlier version left under this name: a file, a
+    /// link (the link itself; what it points at is never touched) or a folder.
+    /// A file the engine still holds open cannot come out and says so.
+    static func replace(at url: URL) throws {
+        let files = FileManager.default
+        guard (try? files.destinationOfSymbolicLink(atPath: url.path)) != nil
+            || files.fileExists(atPath: url.path) else { return }
+        do {
+            try files.removeItem(at: url)
+        } catch {
+            throw Failure.inUse
+        }
+    }
+
     @concurrent static func installEngine(_ packed: URL, in folder: URL) async throws {
         let files = FileManager.default
         let staging = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -59,7 +73,12 @@ extension WindowsVoiceModels {
         for (name, digest) in WindowsVoiceModel.engineParts {
             let final = folder.appendingPathComponent(name)
             if sha256(final) != digest {
-                try files.moveItem(at: staging.appendingPathComponent(name), to: final)
+                try replace(at: final)
+                do {
+                    try files.moveItem(at: staging.appendingPathComponent(name), to: final)
+                } catch {
+                    throw Failure.inUse
+                }
             }
         }
     }

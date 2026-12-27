@@ -102,7 +102,7 @@ actor WindowsVoiceModels {
         case failed(String, Failure)
     }
 
-    enum Failure: Error { case download, space, engine, removal, damaged }
+    enum Failure: Error { case download, space, engine, removal, damaged, inUse }
 
     enum Command: Equatable {
         case use(String), download(String), remove(String), cancel, off
@@ -420,6 +420,8 @@ extension WindowsVoiceModels.Failure {
                                "Could not remove it. Close Versailles, open it and try again.", preferredLanguages: preferredLanguages)
         case .damaged: appText("Não deu para carregar esta voz. Os arquivos podem estar estragados.",
                                "Could not load this voice. The files may be damaged.", preferredLanguages: preferredLanguages)
+        case .inUse: appText("Um arquivo do motor de voz está aberto. Feche o Versailles, abra de novo e tente outra vez.",
+                             "A voice engine file is open. Close Versailles, open it again and try again.", preferredLanguages: preferredLanguages)
         }
     }
 }
