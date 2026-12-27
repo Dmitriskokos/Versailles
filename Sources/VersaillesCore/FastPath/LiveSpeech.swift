@@ -665,6 +665,10 @@ public struct LiveSpeechCoordinator: Sendable {
     /// before the words and before each poll.
     public var hasRequestRunning = false
 
+    /// A scroll the final puts the other way is undone and done. Off for a request held at a pause (``RequestAtAPause``),
+    /// whose caller makes one request of what is left.
+    var undoesTurnedScrolls = true
+
     /// Something was handed over already, so "pode cancelar" and "chega de rolar" are about it.
     private var hasWork: Bool { hasRequestRunning || acted.contains { $0.stop == nil } }
 
@@ -836,7 +840,7 @@ public struct LiveSpeechCoordinator: Sendable {
             acted.removeSubrange(index...)
         }
         hasDeferred = true
-        return finalTranscript.map { finalRequests(for: $0) }
+        return finalTranscript.map { requests(ofTheFinal: $0) }
     }
 
     private mutating func request(for segment: LiveSpeechSegment, next: LiveSpeechSegment? = nil) -> LiveSpeechRequest {
@@ -1236,10 +1240,19 @@ public struct LiveSpeechCoordinator: Sendable {
             source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now()))
             placed = placeWindows(isOver: true) ?? []
         }
-        return placed + finalRequests(for: transcript)
+        return placed + requests(ofTheFinal: transcript)
     }
 
-    private func finalRequests(for transcript: Transcript) -> [LiveSpeechRequest] {
+    /// What the final asks for, with what has to scroll again ahead of it.
+    private func requests(ofTheFinal transcript: Transcript) -> [LiveSpeechRequest] {
+        var scrolls: [LiveSpeechRequest] = []
+        let rest = finalRequests(for: transcript, scrolls: &scrolls)
+        if case .corrected? = rest.first?.kind { return rest }
+        return scrolls + rest
+    }
+
+    /// `scrolls`: what has to scroll again, for the way the final says, ahead of what is left.
+    private func finalRequests(for transcript: Transcript, scrolls: inout [LiveSpeechRequest]) -> [LiveSpeechRequest] {
         // "pausa" alone, already said as a stop while held: with nothing of the assistant running it is for the
         // player, which only the session can tell, so it gets the final too.
         // Not when it ran as a request while held: a second one could start the player again.
@@ -1264,6 +1277,15 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         var cursor = 0
         var starts: [Int] = []
+        // The words of the final for the way a scroll went, once it ran the other one.
+        var turned: String?
+        // Said twice: once to undo the step the wrong way, once to take the one asked. Every step is the same length.
+        func scrollAgain(_ words: String) {
+            for _ in 0..<2 {
+                scrolls.append(LiveSpeechRequest(kind: .immediate(Self.transcript(Self.canonical(words), like: source)),
+                                                 detail: localizedText("Rolando a página", "Scrolling the page"), clause: .scroll))
+            }
+        }
         for clause in acted {
             while cursor < words.count, LiveSpeechSegmenter.connectors.contains(words[cursor]) { cursor += 1 }
             // The final stops before what already ran: nothing is left to do, and nothing it says contradicts it.
@@ -1273,10 +1295,16 @@ public struct LiveSpeechCoordinator: Sendable {
             let end: Int
             if words[cursor...].starts(with: clause.segment.words) {
                 end = cursor + clause.segment.words.count
+                // "Mais" went the way of the scroll before it.
+                if clause.clause == .scroll, FollowUpRequest.repeats(clause.segment.words), let turned { scrollAgain(turned) }
             } else if let rewritten = rewrittenEnd(of: clause, in: tokens, from: cursor) {
                 // The final is a new transcription of the whole utterance: it may write a clause that already ran
                 // with other words ("abra" for "abre"). Asking for the same thing, it is that clause; go on.
                 end = rewritten
+            } else if undoesTurnedScrolls, let other = otherWay(of: clause, in: tokens, from: cursor) {
+                end = other.end
+                turned = other.words
+                scrollAgain(other.words)
             } else {
                 return [LiveSpeechRequest(
                     kind: .corrected(alreadyActed: clause.segment.text, final: transcript.text),
@@ -1444,6 +1472,19 @@ public struct LiveSpeechCoordinator: Sendable {
             $0 == "don" || WithheldRequestData.negations.contains($0) || LiveSpeechSegmenter.actionVerbs.contains($0)
         }
         return differing.count <= 1 && !isAnotherRequest ? sameLength : nil
+    }
+
+    /// "Rola para baixo" ran and the final says "para cima": where that clause ends in the final, and its words there.
+    private func otherWay(of clause: Acted, in tokens: LiveSpeechTokens, from start: Int) -> (end: Int, words: String)? {
+        guard case let .scroll(_, _, ran)? = clause.action else { return nil }
+        let ends = [LiveSpeechSegmenter.clauseEnd(in: tokens, from: start), min(start + clause.segment.words.count, tokens.words.count)]
+        for end in ends where end > start {
+            let words = tokens.text(of: start..<end)
+            if case let .scroll(_, _, asked)? = classify(words, lastActionLine: clause.lineBefore).action {
+                return asked * ran < 0 ? (end, words) : nil
+            }
+        }
+        return nil
     }
 
     /// What already ran, in the person's terms, then why nothing more runs.
