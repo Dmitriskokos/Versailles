@@ -393,6 +393,14 @@ Saída de som aberta não é som: uma aba esquecida pode abrir a saída a cada m
 - Também é dúvida o que a captura pode não ouvir: quem toca usa o microfone ao mesmo tempo (uma ligação), quem toca é um serviço do sistema e não um app, ou a saída está aberta há mais de 10 s e nunca deu som. Com a tela sendo mantida acesa (um filme), é dúvida desde o começo se a saída ainda não deu som, e depois de 10 s se já deu.
 - `Transcript.wasSaidInSilence` (Core): nada tocava enquanto as palavras foram ditas, ou foi medido que só tocava silêncio. É o que a gramática local lê em "próxima", em "nova janela" e nos pedidos ouvidos errado. Não é o contrário de `soundWhileSaid == true`: `nil` é ninguém ter olhado.
 - `MeasuredVoice.mixed`: até metade das palavras é das que o Mac estava tocando, e alguém pode ter falado junto. Antes era `partly`, que agora é só a dúvida sem palavra tocada: poucas palavras para comparar, ou uma voz que subia e descia com o som. `isInDoubt` vale para as duas: não há prova de quem falou, nem da pessoa nem da caixa de som.
+- Quando o som sozinho não diz quem falou, as palavras do microfone são comparadas com o que o computador tocava no mesmo momento (`PlayedWords.compare`), e só contam como `room` com prova (27/12/2026):
+  - `Comparison.isOverWords`: se alguma palavra tocada foi lida no momento da fala. Sem nenhuma, o trecho é lido outra vez, com um corte mais perto (`PlayedSpeech.closer`), dentro dos mesmos 600 ms. Se a segunda leitura falha, ninguém sabe quem falou.
+  - Se nada foi lido nas duas, a voz ainda precisa não subir e descer com o som (`VoiceEvidence.rhythmOfWhatNobodyRead`).
+  - `Comparison.isMadeUp`: só há palavras que um reconhecedor costuma escrever onde quase não há som ("Thank you.", "Yeah."). É `partly`. "Sim", "não", "yes" e "no" não entram nessa lista.
+  - No começo de um som, quando o cancelador ainda não conhece a sala, só contam cinco palavras ou mais (`VoiceEvidence.wordsAsASoundBegins`): menos do que isso cabe no primeiro segundo do som e pode ter sido lido errado.
+  - Quanto menos sobra da voz depois de tirar o som do computador, menos ela pode seguir o ritmo dele (`VoiceEvidence.weak`, `rhythmOfWhatIsWeak`). Quando quase nada sobra (`hardlyThere`), é dúvida.
+  - O atraso de uma caixa sem fio só é procurado com o som das palavras e o dos 3 s antes delas (`VoiceEvidence.delay`). Sem ele, ninguém sabe quem falou.
+  - Com o atraso da caixa apenas estimado, um ritmo oposto ao do som mostra que a estimativa está errada, e é dúvida.
 
 ### 6.3 Ordem em dúvida, com o alvo aqui (24/12/2026)
 

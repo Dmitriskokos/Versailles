@@ -65,10 +65,25 @@ final class VoiceEvidence: @unchecked Sendable {
     static let rhythmOfWhatPlayed: Float = 0.4
     /// The same for sound that comes out late, which is heard whole: 0.8 or more by itself, less under somebody's voice.
     static let rhythmOfLateSound: Float = 0.7
+    /// The same where what is left is this many decibels under the limit of the first two tests: more of it may be the loudspeaker's.
+    static let rhythmOfWhatIsWeak: Float = 0.35
+    static let weak: Float = -4
+    /// So far under it there is hardly a voice left to have said anything.
+    static let hardlyThere: Float = -11
+    /// The same where nothing could be read of what played: there is nothing to compare the words with. A song leaves less than this.
+    static let rhythmOfWhatNobodyRead: Float = 0.6
+    /// More words than the first second of a sound has: before the canceller knows the room, fewer may all be misread.
+    static let wordsAsASoundBegins = 5
     /// Whether `words` that this Mac did not play are of somebody near, by how much they follow what it played. A rhythm nobody
     /// knows proves nobody, and one word has to follow it less than a sentence does.
-    static func isSomebody(rhythm: Float?, knowsTheDelay: Bool, words: Int) -> Bool {
-        guard let rhythm else { return false }
+    static func isSomebody(rhythm: Float?, margin: Float? = nil, knowsTheDelay: Bool, knowsTheRoom: Bool = true, words: Int,
+                           nothingRead: Bool = false) -> Bool {
+        guard let rhythm, knowsTheRoom || words >= wordsAsASoundBegins else { return false }
+        if knowsTheDelay, let margin, margin < hardlyThere { return false }
+        // A voice goes its own way, not the opposite one: the delay that was found is a wrong one.
+        if !knowsTheDelay, rhythm < -rhythmOfWhatPlayed { return false }
+        if nothingRead { return rhythm < rhythmOfWhatNobodyRead }
+        if knowsTheDelay, let margin, margin < weak { return rhythm < rhythmOfWhatIsWeak }
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
     static let seconds = 20.0
@@ -276,6 +291,12 @@ final class VoiceEvidence: @unchecked Sendable {
         let own = sentOut, all = (before.map { $0.leading(to: own.first) } ?? []) + own
         guard let first = all.firstIndex(where: { ($0.end ?? 0) > Double(earliest) }) else { return nil }
         let words = all[first...].prefix { ($0.end ?? .infinity) - Self.nanosPerBlock < Double(latest) }.prefix(Self.longestDelay)
+        // With a part of the words missing, or of what played before them, a delay may be found in what is left: a wrong one.
+        let earlier = all[max(0, first - Self.longestDelay)...first], silent = earlier.lastIndex(where: \.followsSilence)
+        let missing = earlier[(silent ?? earlier.startIndex)...].count { $0.left.isEmpty && !$0.playsNothing }
+            + (silent == nil ? max(0, Self.longestDelay - earlier.count) : 0)
+        guard Double(words.count { $0.rest.isEmpty }) <= Self.missingAllowed * Double(words.count),
+              Double(missing) <= Self.missingAllowed * Double(Self.longestDelay) else { return nil }
         let size = Self.size * Self.longer, start = Self.longestDelay * Self.block
         var rest = [Float](repeating: 0, count: size), reference = rest
         for index in words.indices where !all[index].rest.isEmpty {

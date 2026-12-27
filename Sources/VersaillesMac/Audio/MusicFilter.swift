@@ -222,7 +222,7 @@ final class MusicFilter: @unchecked Sendable {
     /// writes down what the Mac played at that moment, and the words are compared (``PlayedWords``). Nil: nobody can tell.
     func whoSaid(_ words: String, at times: [UInt64]?, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
         let elsewhere = environment.playsElsewhere(), timed = times?.isEmpty == false
-        let reading = soundReading(ofWordsAt: times, from: microphone, playsElsewhere: elsewhere)
+        var reading = soundReading(ofWordsAt: times, from: microphone, playsElsewhere: elsewhere)
         if let measured = reading.origin.measured {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
             return measured
@@ -231,32 +231,47 @@ final class MusicFilter: @unchecked Sendable {
         // Sound that comes out late looks like nothing the Mac plays now: what it played before is read, at the moment the
         // sound itself shows. With none in it, all that may still be on its way.
         let knowsTheDelay = !elsewhere && evidence.knowsTheDelay(ofWordsAt: times ?? [])
-        let known = knowsTheDelay ? reading.rhythm : nil
-        // The canceller has no rhythm to tell in the first second of a sound either.
-        let found = known == nil ? evidence.delay(ofWordsAt: times ?? [], after: former) : nil
-        let late = knowsTheDelay ? 0 : found?.seconds, rhythm = known ?? found?.rhythm
+        let found = knowsTheDelay ? nil : evidence.delay(ofWordsAt: times ?? [], after: former)
+        // Of a sound the canceller has just started to follow, what it leaves is too little to look for a delay in: a wrong one has
+        // no rhythm of the sound, as somebody's voice has none.
+        let late = knowsTheDelay ? 0 : found?.seconds
+        if !knowsTheDelay { reading.rhythm = found?.rhythm }
         let before = late == nil ? PlayedWords.beforeWhenLate : PlayedWords.before
-        guard let player, let times, let played = evidence.played(
-            around: times.map { $0 - min($0, UInt64((late ?? 0) * 1e9)) }, lead: before + PlayedSpeech.margin, trail: PlayedWords.after,
-            needsTheLead: late == nil, after: former),
-            let spoken = await player.words(in: played.samples, startingAt: played.start + (late ?? 0)),
-            let comparison = PlayedWords.compare(SpokenWord.words(of: words, times: times.map { Double($0) / 1e9 }), played: spoken,
-                                                 before: before)
+        let heard = SpokenWord.words(of: words, times: (times ?? []).map { Double($0) / 1e9 }), started = ContinuousClock.now
+        func played(lead: Double) -> (samples: [Float], start: Double)? {
+            evidence.played(around: (times ?? []).map { $0 - min($0, UInt64((late ?? 0) * 1e9)) }, lead: lead, trail: PlayedWords.after,
+                            needsTheLead: late == nil, after: former)
+        }
+        guard let player, let piece = played(lead: before + PlayedSpeech.margin),
+              var spoken = await player.words(in: piece.samples, startingAt: piece.start + (late ?? 0)),
+              var comparison = PlayedWords.compare(heard, played: spoken, before: before)
         else {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
             return nil
         }
+        // A recognizer may skip a sentence whole. That nothing was read of the moment of the words does not mean that nothing was said
+        // then: it is read again, closer, in what is left of the time.
+        if let late, comparison.origin == .room, !comparison.isMadeUp, !comparison.isOverWords, let closer = played(lead: PlayedSpeech.closer) {
+            guard let more = await player.words(in: closer.samples, startingAt: closer.start + late,
+                                                within: player.limit - started.duration(to: .now)),
+                  let again = PlayedWords.compare(heard, played: (spoken + more).sorted { $0.at.lowerBound < $1.at.lowerBound }, before: before)
+            else {
+                log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
+                return nil
+            }
+            (spoken, comparison) = (spoken + more, again)
+        }
         let measured: MeasuredVoice = switch comparison.origin {
         case .loudspeaker: .loudspeaker
         case .partly: .mixed
-        case .room where comparison.compared < player.wordsForProof && !comparison.isOneClearWord: .partly
-        // Over what has no words, whatever is heard is somebody's. Too few of them may still be sung, or said too low to be read:
-        // the rhythm tells.
-        case .room where spoken.isEmpty && comparison.compared >= player.wordsForProof: .room
+        case .room where comparison.isMadeUp: .partly
         // One word may be the played one written another way ("OK" for "Okay").
-        case .room where comparison.compared < 2 && !comparison.isOneClearWord: .partly
+        case .room where comparison.compared < (spoken.isEmpty ? player.wordsForProof : max(2, player.wordsForProof))
+            && !comparison.isOneClearWord: .partly
+        // What was read may be wrong, and with nothing read there may be a voice nobody could read: the rhythm tells.
         case .room:
-            VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: comparison.compared) ? .room : .partly
+            VoiceEvidence.isSomebody(rhythm: reading.rhythm, margin: reading.margin, knowsTheDelay: knowsTheDelay,
+                                     knowsTheRoom: reading.margin != nil, words: comparison.compared, nothingRead: spoken.isEmpty) ? .room : .partly
         }
         log(reading, origin: measured.rawValue, by: "words compared=\(comparison.compared)", timed: timed)
         // The words may be of what the capture does not have.
