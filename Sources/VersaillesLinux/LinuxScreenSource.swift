@@ -103,6 +103,8 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
             if !isAgain { return try await take(config, isAgain: true) }
             secrets += (state.windows + now.windows).filter { changing.contains($0.pid) }.map(\.frame)
         }
+        // With nobody to tell what came and went, it may have been a password in any of them.
+        if watch == nil { secrets += (Array(before.windows.values) + Array(after.windows.values)).flatMap(\.shown) }
         times.end("came and went")
         // Painted before the second reading, and written down during it.
         let png = await reduced?.value ?? whole
