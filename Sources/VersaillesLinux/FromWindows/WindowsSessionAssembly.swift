@@ -271,6 +271,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var soundForgotten: (@Sendable (_ sparingWhoListens: Bool) -> Void)?
         /// Told when the microphone of the name has to keep all it hears, for the open window, and when it no longer has to.
         var windowSound: (@Sendable (_ isKept: Bool) -> Void)?
+        /// The voice model of this folder.
+        var parakeet: (@Sendable (URL) -> WindowsParakeet)?
         /// What the listening for the name hears with, and its clock.
         var nameMicrophone: (any AudioInput)?
         var clock: (any WakeClock)?
