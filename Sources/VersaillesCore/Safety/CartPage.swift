@@ -5,19 +5,11 @@ import Foundation
 /// button may be the last step.
 public enum CartPage {
     /// Whether the name of `button` is of one that leaves a cart. Only then is the page worth reading.
-    public static func matters(for button: ScreenElement) -> Bool { PurchaseClick.leavesACart(button) || PurchaseClick.endsAnOrder(button) }
+    public static func matters(for button: ScreenElement) -> Bool { PurchaseClick.leavesACart(button) }
 
     /// Whether `button` only leaves the cart that `elements`, all there is on the page, show.
     public static func isLeft(by button: ScreenElement, url: URL?, title: String?, elements: [ScreenElement], reading: PaymentReading) -> Bool {
         guard matters(for: button), isACart(url: url, title: title), reading.hasRead(button), reading.answer(for: button, saying: .goesOn) != .charges, !reading.hasWhatPays(around: button), !reading.warnsOfPayment(around: button) else { return false }
-        if PurchaseClick.endsAnOrder(button) {
-            guard elements.enumerated().contains(where: { index, element in
-                guard element.role == .staticText, reading.isOnAPage(index) else { return false }
-                return [element.value, element.label, element.title].compactMap { $0 }.contains {
-                    SafetyTextAnalysis.normalized($0).range(of: #"\b(?:escolha|selecione) (?:como pagar|a forma de pagamento) na proxima (?:pagina|etapa|tela)\b"#, options: .regularExpression) != nil
-                }
-            }) else { return false }
-        }
         // The bookmarks of the browser are over every page.
         return !elements.enumerated().contains { index, element in element.id != button.id && reading.isOnAPage(index) && isToPayWith(element) }
     }

@@ -117,6 +117,7 @@ struct PaymentOnThePageTests {
 
     @Test func preparingAPayment() async {
         #expect(await answer("Salvar o cartão para a próxima compra", [total, card], in: .checkout) == .runs)
+        #expect(await answer("Finalizar pedido", [total], in: .checkout, cart: true) == .runs)
         #expect(await answer("Finalizar pedido", [total, "Escolha como pagar na próxima página"], in: .checkout, cart: true) == .runs)
         #expect(await answer("Finalizar pedido", [total, card, "Escolha como pagar na próxima página"], in: .checkout, cart: true) == .pays)
     }

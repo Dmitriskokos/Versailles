@@ -327,21 +327,13 @@ enum PurchaseClick {
 
     /// "Finalizar compra", "Fechar pedido (2 itens)", "Checkout": the names that shops give to the way out of a cart, and to a last step too
     /// (`CartPage`). With a price or anything else on it, it is another button.
-    static func endsAnOrder(_ element: ScreenElement) -> Bool {
-        let names = texts(of: element)
-        return !names.isEmpty && names.allSatisfy { name in
-            let order = name.filter { !between.contains($0) }
-            return order.count == 2 && ActionVerbs.forms(["finalizar", "concluir"]).contains(order[0]) && order[1] == "pedido"
-        }
-    }
-
     static func leavesACart(_ element: ScreenElement) -> Bool {
         let texts = texts(of: element)
         return [.button, .link].contains(element.role) && !SafetyTextAnalysis.namesAnAmount(element) && !texts.isEmpty && texts.allSatisfy { text in
             let order = text.filter { !between.contains($0) && !["item", "itens", "items"].contains($0) && !$0.allSatisfy(\.isNumber) }
             guard text.filter({ $0.allSatisfy(\.isNumber) }).count <= 1 else { return false }
             return [["checkout"], ["check", "out"]].contains(order)
-                || order.count == 2 && (ActionVerbs.forms(["finalizar"]).contains(order[0]) && order[1] == "compra" || ActionVerbs.forms(["fechar"]).contains(order[0]) && order[1] == "pedido")
+                || order.count == 2 && (ActionVerbs.forms(["finalizar"]).contains(order[0]) && ["compra", "pedido"].contains(order[1]) || ActionVerbs.forms(["fechar"]).contains(order[0]) && order[1] == "pedido")
         }
     }
 

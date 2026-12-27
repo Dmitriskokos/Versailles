@@ -12,7 +12,7 @@ struct CartOfAShopTests {
     typealias Place = ButtonsOfAPurchase.Place
     private static let off = LastStepOfAPurchaseTests.off
 
-    static let leaving = ["Finalizar compra", "Finalizar a compra", "Finalize sua compra", "Fechar pedido", "Fechar pedido (2 itens)", "Checkout", "Check out"]
+    static let leaving = ["Finalizar pedido", "Finalizar compra", "Finalizar a compra", "Finalize sua compra", "Fechar pedido", "Fechar pedido (2 itens)", "Checkout", "Check out"]
     /// What is on the cart of any shop, none of it to pay with.
     static let ordinary = [
         "Meu carrinho", "Fone Bluetooth", "R$ 159,90", "Total: R$ 172,80", "5% de desconto no Pix", "em até 10x sem juros no cartão de crédito", "Aceitamos Pix, boleto e cartão", "Visa", "Pix", "Boleto",
@@ -122,7 +122,7 @@ struct CartOfAShopTests {
 
     /// Only the names that shops give to the way out of a cart.
     @Test(arguments: [
-        "Pagar", "Pagar agora", "Comprar agora", "Finalizar pedido", "Fechar compra", "Place order", "Confirmar pedido", "Enviar pedido", "Finalizar compra com 1 clique", "Finalizar compra R$ 172,80", "Checkout $59.99", "Finalizar compra e pagar", "Finalizar pagamento",
+        "Pagar", "Pagar agora", "Comprar agora", "Fechar compra", "Place order", "Confirmar pedido", "Enviar pedido", "Finalizar compra com 1 clique", "Finalizar compra R$ 172,80", "Checkout $59.99", "Finalizar compra e pagar", "Finalizar pagamento",
         "Comprar com Pix", "One-tap checkout",
     ]) func anyOtherLastStepAsks(_ name: String) async {
         #expect(await Self.answers(Self.cart(name)) == [true, true, true])
