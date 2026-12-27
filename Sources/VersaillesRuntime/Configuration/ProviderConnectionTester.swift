@@ -872,8 +872,10 @@ public struct ProviderConnectionTester: Sendable {
             failure = .requestRejected
             let reason = Self.serverReason(from: response.body, secret: secret)
             let hint = appText("Confira a chave e o endereço do provedor.", "Check the key and the provider address.")
+            // Many servers already end the reason with punctuation: strip it, or the sentence doubles it.
+            let bare = reason.map { $0.hasSuffix(".") || $0.hasSuffix("!") || $0.hasSuffix("?") ? String($0.dropLast()) : $0 }
             message = appText("O provedor recusou o pedido de teste (\(status))", "The provider rejected the test request (\(status))")
-                + (reason.map { ": \($0). " } ?? ". ") + hint
+                + (bare.map { ": \($0). " } ?? ". ") + hint
         default:
             failure = .serverError
             message = appText("O servidor respondeu de um jeito inesperado (\(status)). Tente de novo em instantes.", "The server responded in an unexpected way (\(status)). Try again in a moment.")

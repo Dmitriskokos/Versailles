@@ -200,6 +200,17 @@ struct JevRealCallTests {
         }
     }
 
+    /// A server reason already ending in punctuation must not double it before the hint.
+    @Test func reasonPunctuationDoesNotDouble() async throws {
+        for (ending, label) in [(".", "dot"), ("!", "bang"), ("?", "question"), ("", "none")] {
+            let body = "{\"detail\":\"Modelo inválido\(ending)\"}"
+            let transport = StubTransport { _ in HTTPResponse(statusCode: 400, body: Data(body.utf8)) }
+            let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
+            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (400): Modelo inválido. Confira a chave e o endereço do provedor.", "The provider rejected the test request (400): Modelo inválido. Check the key and the provider address."), "\(label)")
+            #expect(!report.messagePtBR.contains(".."), "\(label): \(report.messagePtBR)")
+        }
+    }
+
     // MARK: - Per-provider status through the flow
 
     private func makeFlow(
