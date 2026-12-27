@@ -331,6 +331,17 @@ public struct SafetyStepGate: StepGate {
         return target
     }
 
+    /// Whether the screen says that pressing `element` charges. A page that was cut is read again around it, and what still nobody sees may charge
+    /// where one pays.
+    private func tellsItCharges(_ element: ScreenElement, input: SafetyStepGateInput) async -> Bool {
+        if let snapshot = input.snapshot {
+            if ChargeNotice.isGiven(for: element, among: snapshot.elements) { return true }
+            guard snapshot.truncated else { return false }
+        }
+        if let piece = await around(element), !piece.truncated { return ChargeNotice.isGiven(for: element, among: piece.elements) }
+        return ChargeNotice.isDoubted(for: element, wherePaid: !input.sensitiveFlows.isDisjoint(with: [.checkout, .banking]))
+    }
+
     private func around(_ element: ScreenElement?) async -> AccessibilitySnapshot? {
         guard let element, let readAround else { return nil }
         return await readAround(element)
@@ -531,6 +542,7 @@ public struct SafetyStepGate: StepGate {
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot)
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
         if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot) }
+        if preferences.asks(before: .payOrBuy), let element, ChargeNotice.matters(for: element) { target.tellsItCharges = await tellsItCharges(element, input: input) }
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,

@@ -99,6 +99,8 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var leadsToAnotherPage = false
     /// The screen shows a card or what is charged by the month beside a button that follows somebody. Only `PurchaseClick` looks at it.
     public var showsAPayment = false
+    /// The screen says that pressing the target charges, which its own name does not (`ChargeNotice`). Only looked for with "Comprar ou pagar" on.
+    public var tellsItCharges = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.
     public var mayDoMoreThanSend = true
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.

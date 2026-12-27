@@ -167,7 +167,7 @@ public struct SafetyGate: Sendable {
             applicationNameFromUserRequest: applicationNameFromUserRequest,
             injectionContaminates: strongContamination
         )
-        var preferenceChanged = false
+        var preferenceChanged = false, closesAPurchase = false
         if let asksBefore {
             (verdict, preferenceChanged) = ConfirmationCategoryPolicy.adjustedVerdict(
                 verdict,
@@ -181,6 +181,9 @@ public struct SafetyGate: Sendable {
                 requestText: requestText,
                 applicationNameFromUserRequest: applicationNameFromUserRequest
             )
+            // The question of "Comprar ou pagar": nothing below takes it back.
+            closesAPurchase = verdict == .confirm && preferenceChanged && asksBefore.contains(.payOrBuy)
+                && PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText)
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
                ConfirmationCategoryPolicy.isDictatedPersonalData(step, reasons: reasons, requestText: requestText, target: context.target, speaker: speaker) {
@@ -205,7 +208,7 @@ public struct SafetyGate: Sendable {
             }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
-            if verdict == .confirm,
+            if verdict == .confirm, !closesAPurchase,
                EverydayActionPolicy.runsWithoutQuestion(step, risk: risk, reasons: reasons, context: context,
                                                         strongContamination: strongContamination,
                                                         requestText: requestText, speaker: speaker) {
@@ -276,6 +279,8 @@ public struct SafetyGate: Sendable {
             sessionRememberAllowed: sessionRememberAllowed,
             voiceApproval: .needed(for: step, risk: risk, reasons: reasons, context: context, bundleIdentifier: bundleIdentifier)
         )
+        // A voice says yes to it by the name, as to any payment, also when the button does not say that it charges.
+        if closesAPurchase { evaluation.voiceApproval = min(evaluation.voiceApproval, .byName) }
         if verdict == .confirm {
             evaluation.shown = ConfirmationQuestion.shown(for: step.typed, replacing: step.replacement, context: context, reasons: reasons)
         }
