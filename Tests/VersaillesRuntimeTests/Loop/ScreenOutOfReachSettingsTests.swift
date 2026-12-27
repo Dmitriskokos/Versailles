@@ -32,6 +32,7 @@ struct ScreenOutOfReachSettingsTests {
 
         init(reason: ScreenOutOfReach?) {
             executor.unreachable.value = reason
+            let calls = calls
             coordinator = SessionCoordinator(dependencies: .init(
                 router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume, .brightness, .darkMode, .wifi]),
                                       agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
