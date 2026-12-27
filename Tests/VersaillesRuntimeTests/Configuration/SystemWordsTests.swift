@@ -203,6 +203,17 @@ struct SystemWordsTests {
             == "Falta a permissão de Monitoração de Entrada. Ative em Ajustes do Sistema › Privacidade e Segurança.")
     }
 
+    @Test func theRecoverableDeleteNamesEachSystemBinInPortuguese() {
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .mac) == "Mover para o Lixo")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .windows) == "Mover para a Lixeira")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .mac)
+            == "Ex.: mandar um arquivo ou um e-mail para o Lixo.")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .windows)
+            == "Ex.: mandar um arquivo ou um e-mail para a Lixeira.")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .mac) == "Move to Trash")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .windows) == "Move to the Recycle Bin")
+    }
+
     @Test func windowsClaudeSignInRequiredOffersTerminalOrPowerShell() {
         let pt = ClaudeCodeError.signInRequired.message(preferredLanguages: ["pt-BR"], on: .windows)
         let en = ClaudeCodeError.signInRequired.message(preferredLanguages: ["en-US"], on: .windows)
