@@ -42,4 +42,13 @@ struct PaymentOnThePageTests {
         #expect(Answer(await gate.evaluate(step: step, context: changed)) == .pays)
         #expect(Answer(await gate.evaluate(step: step, context: context)) == .runs)
     }
+
+    @Test func theButtonAndTheFormCountBesideTheirHelp() async {
+        for name in ["Pagar", "Comprar agora", "Pay now", "OK", "Concluir"] {
+            for help in ["Cancelar", "Não cobra nada", "Cancel"] {
+                #expect(await answer(name, [total, card], help: help) == .pays, "\(name) \(help)")
+            }
+        }
+        #expect(await answer("Cancelar", [total, card]) == .runs)
+    }
 }

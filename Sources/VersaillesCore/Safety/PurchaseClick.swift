@@ -18,7 +18,10 @@ enum PurchaseClick {
         // A box that asks to pay is as the page where one pays.
         let isInABox = DialogPurpose.ofReturn(target) == .pay && !target.paysOnlyInTheDraft, isPaidHere = isInABox || !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
         guard let element = target.element else { return takesMoney || own.contains(.sensitiveFlow) && isPaidHere }
-        guard !givesUp(texts(of: element)) else { return false }
+        // Only the name can decline. A hint can describe the other choice in the dialog.
+        let namesOnButton = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
+        let primary = namesOnButton.isEmpty ? [element.value].compactMap { $0 } : namesOnButton
+        if !primary.isEmpty, primary.allSatisfy({ givesUp([words(ShortcutHint.removed($0))]) }) { return false }
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
