@@ -571,6 +571,8 @@ public actor SessionCoordinator {
     /// The microphone of an answer that already came, on its way to being closed. The step does not wait for it.
     private var answerMicrophoneClosing: Task<Void, Never>?
     private var isExecutingStep = false
+    /// A step is opening something in a folder macOS asks about (`PermissionWait`).
+    private var isAwaitingPermission = false
     /// The last of what is drawn for a step while it already runs (`drawBehind`).
     private var drawing: Task<Void, Never>?
     private var finishedTurnIDs: Set<UUID> = []
@@ -1422,7 +1424,8 @@ public actor SessionCoordinator {
             return
         }
 
-        guard state == .acting, let source = interruptDetector.consume(event) else { return }
+        // A click or a key while the system asks is the person answering it, not taking over.
+        guard state == .acting, !isAwaitingPermission, let source = interruptDetector.consume(event) else { return }
         await interrupt(source: source)
     }
 
@@ -8211,6 +8214,7 @@ public actor SessionCoordinator {
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
         let wayBack = await wayBack(from: step, context: gateContext)
+        let permission = waitForPermission(on: step.action)
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
@@ -8225,6 +8229,8 @@ public actor SessionCoordinator {
             )
         }
         isExecutingStep = false
+        permission?.cancel()
+        isAwaitingPermission = false
         if !executionResult.hiddenBehind.isEmpty, case .click(.element, _, _) = step.action, let hidden = approvedTarget {
             if let clicked = await clickFromUnder(
                 executionResult.hiddenBehind, step: step, target: hidden, application: gateContext.focusedApp,
@@ -10017,6 +10023,17 @@ public actor SessionCoordinator {
             onlyAnswer: onlyAnswer,
             generation: generation
         )
+    }
+
+    /// For a step that may stop on the system's question: from now the person's hands answer it, and once it takes long
+    /// the pill says what is waited for. Cancelled when the step is over.
+    private func waitForPermission(on action: Action) -> Task<Void, Never>? {
+        guard let folder = PermissionWait.folder(of: action, on: system) else { return nil }
+        isAwaitingPermission = true
+        return Task { [overlay = dependencies.overlay, timeSource] in
+            guard (try? await timeSource.sleep(timeSource.now().advanced(by: PermissionWait.patience))) != nil, !Task.isCancelled else { return }
+            await overlay.show(state: .acting, detail: PermissionWait.notice(folder: folder))
+        }
     }
 
     /// Kept before the step runs.
