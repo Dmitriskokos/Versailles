@@ -289,6 +289,35 @@ struct WindowRequestTests {
         #expect(await executor.forgottenWindows == 1, "no window is moved behind it any more")
     }
 
+    @Test("leaving the opened app does not reactivate the previous one", arguments: [false, true])
+    func doesNotReactivateAfterLeavingOpenedApp(isStarted: Bool) async {
+        let previous = AppRef(bundleID: "com.example.previous", name: "Previous", pid: 6)
+        let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 8)
+        let applications = FakeApplicationController(runningApplications: [previous, Self.front, mail])
+        let ways = WaysBack(opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil, frontBefore: previous))
+        let isBack = await ways.takeBack(with: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            gate: FakeStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(snapshot: AccessibilitySnapshot(app: mail, windowTitle: "", elements: [], capturedAt: Date())),
+            voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), applications: applications))
+        #expect(isBack)
+        #expect(applications.recordedActivatedApplications().isEmpty)
+        #expect(applications.recordedQuitApplications() == (isStarted ? [Self.front] : []))
+    }
+
+    @Test("closing the opened app in front does not reactivate the previous one", arguments: [false, true])
+    func closesWithoutReactivating(isStarted: Bool) async {
+        let previous = AppRef(bundleID: "com.example.previous", name: "Previous", pid: 6)
+        let applications = FakeApplicationController(runningApplications: [previous, Self.front])
+        let ways = WaysBack(opening: .init(app: Self.front, launchedSince: isStarted ? Date() : nil, frontBefore: previous))
+        let isBack = await ways.takeBack(with: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(system: .mac), generator: FakeGeneratorProvider(events: [])), agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+            gate: FakeStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(snapshot: AccessibilitySnapshot(app: Self.front, windowTitle: "", elements: [], capturedAt: Date())),
+            voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(), applications: applications))
+        #expect(isBack)
+        #expect(applications.recordedActivatedApplications() == [previous])
+        #expect(applications.recordedQuitApplications() == (isStarted ? [Self.front] : []))
+    }
+
     /// (the menu's answer, whether the window goes by itself, whether that comes first) and what is tried, in order, each once.
     @Test("The faster way comes first where it is as good, and the other one is left for when it fails", arguments: [
         (MenuCommandOutcome.pressed, true, true, 1, 0, true), (.pressed, false, true, 1, 1, true), (.notPressed, false, true, 1, 1, false),
