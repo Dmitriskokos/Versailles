@@ -307,8 +307,10 @@ public struct SafetyStepGate: StepGate {
     }
 
     /// Whether what was read of the screen has a card or a price by the month in it. A long profile is never read whole, and is no reason to ask.
-    private static func showsAPayment(_ snapshot: AccessibilitySnapshot?) -> Bool {
+    private static func showsAPayment(_ snapshot: AccessibilitySnapshot?, beside button: ScreenElement?) -> Bool {
         guard let snapshot else { return false }
+        // A shop has prices all over, and its newsletter is free.
+        if let button, PlainForm.isForNews(button, in: snapshot.elements) { return PlainForm.maySell(button, near: nil, page: snapshot.elements, title: snapshot.windowTitle) }
         // In a form that was filled in, a price anywhere is the price of it.
         if snapshot.windowTitle.map(PaidFollow.sells) == true || isFilledIn(snapshot) && PlainForm.showsAPrice(snapshot.elements, title: snapshot.windowTitle) { return true }
         return snapshot.elements.contains { element in
@@ -574,7 +576,7 @@ public struct SafetyStepGate: StepGate {
         target.surroundings = StepSurroundingsReader.read(
             known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot)
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
-        if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot) }
+        if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot, beside: element) }
         if input.isWebPage, let snapshot = input.snapshot {
             // Whoever wants to be asked before all that is sent is asked by "Cadastre-se" too, filled in or not.
             target.isInAFilledForm = preferences.asks(before: .sendOrPublish) || preferences.asksWhenSaidWithoutShortcut && Self.isFilledIn(snapshot)
@@ -591,9 +593,8 @@ public struct SafetyStepGate: StepGate {
                 if PlainForm.mayRelease(known, reasons: reasons, button: element, requestText: input.userRequestText) {
                     let now = await look(around: element)
                     if !preferences.asks(before: .sendOrPublish) { target.plainForm = Self.plainForm(sentBy: element, on: snapshot, now: now) }
-                    // "Inscrever-se" follows for free, unless what is around it sells or the page, read whole, has a price.
-                    if Self.whole(now, after: snapshot) == nil || PlainForm.sells((now ?? snapshot).elements) || PlainForm.showsAPrice(snapshot.elements, title: snapshot.windowTitle)
-                        || now.map({ PlainForm.showsAPrice($0.elements, title: nil) }) == true { target.showsAPayment = true }
+                    // "Inscrever-se" follows for free, unless it may be paid, or the page was not read whole.
+                    if Self.whole(now, after: snapshot) == nil || PlainForm.maySell(element, near: now?.elements, page: snapshot.elements, title: snapshot.windowTitle) { target.showsAPayment = true }
                 }
             }
         }

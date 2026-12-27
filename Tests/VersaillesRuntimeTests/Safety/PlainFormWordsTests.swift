@@ -65,20 +65,22 @@ struct PlainFormWordsTests {
             for preferences in [Self.asCome, Self.sendOff] { for origin in [ActionOrigin.planner, .fastPath] { #expect(await !Self.runs(said, on: page(title, button), preferences, origin: origin), "\(said) \(origin)") } }
             #expect(await Self.runs(said, on: page("Assine nossa newsletter", button)))
             // The bar of the site, far from the button, sells what it wants.
-            let whole = StepScreen.page([StepScreen.button("sell", "Assine"), StepScreen.group("form", "AXGroup", page("Newsletter", button).nodes[1].kids)])
+            let whole = StepScreen.page([StepScreen.button("sell", "Assine", at: 0, 2_000), StepScreen.group("form", "AXGroup", page("Newsletter", button).nodes[1].kids)])
             #expect(await Self.runs(said, on: whole, near: page("Newsletter", button)))
         }
     }
 
-    @Test("a price anywhere, or a title that sells, is asked by “Comprar ou pagar”", arguments: ["Premium R$ 20 por mês", "Premium $5 per month", "Taxa: R$ 150,00", "€ 9,90", "20 reais por mês", "4.99 USD"])
-    func priceAnywhere(_ price: String) async {
+    @Test("a price beside it, or a title that sells or charges by the month, is asked by “Comprar ou pagar”", arguments: ["Premium R$ 20 por mês", "Premium $5 per month", "Taxa: R$ 150,00", "€ 9,90", "20 reais por mês", "4.99 USD"])
+    func price(_ price: String) async {
         func page(_ button: String, title: String = "Site", _ others: [Node] = []) -> StepScreen {
             StepScreen.page([StepScreen.text("t", "Newsletter"), StepScreen.line("mail", "E-mail", "bia@example.com"), Self.go(button)] + others).with { $0.title = title }
         }
         for (said, button) in [("me inscreve na newsletter", "Inscrever-se"), ("se inscreve na newsletter", "Inscrever"), ("subscribe to the newsletter", "Subscribe"), ("faz a inscrição", "Inscrever-se"), ("clica em Inscrever-se", "Inscrever-se")] {
             let far = page(button, [StepScreen.group("end", "AXGroup", [StepScreen.text("p", price)])]), named = page(button).with { $0.nodes[1].name = price }
             for origin in [ActionOrigin.planner, .fastPath] {
-                for screen in [page(button, title: price), far, named] { #expect(await !Self.runs(said, on: screen, near: page(button), origin: origin), "\(said) \(origin)") }
+                #expect(await !Self.runs(said, on: far, near: page(button), origin: origin), "\(said) \(origin)")
+                // The title of a page is often what the shop sells there. What is paid every month is not.
+                for screen in [page(button, title: price), named] { #expect(await Self.runs(said, on: screen, near: page(button), origin: origin) != ["mês", "month"].contains { price.contains($0) }, "\(said) \(origin)") }
                 #expect(await !Self.runs(said, on: page(button), near: far, origin: origin) || said.hasPrefix("clica"))
             }
         }

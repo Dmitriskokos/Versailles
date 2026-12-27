@@ -31,6 +31,8 @@ enum PurchaseClick {
         let target = context.target
         // "Assinar" alone also ends a payment: it follows somebody only for whoever asked for that.
         if !PaidFollow.pays(target), !target.showsAPayment, !intent.asksToPay, !texts(of: element).contains(where: { $0.last.map(byTime.contains) == true }), ActionVerbs.opens(element, with: .follow) || intent.acts.contains(.pay) { return true }
+        // "Assinar", under "Receba nossas novidades", in a page read whole that sells no subscription.
+        if target.plainForm == .newsletter, !target.showsAPayment, PlainForm.releases(step, reasons: reasons, context: context, requestText: requestText) { return true }
         // Text of the screen is in every request that went to the model.
         if SubscriptionButton.onlyOpensThePlan(step, reasons: reasons.filter { $0 != .contaminatedSession }, context: context, requestText: requestText) { return true }
         if element.role == .link { return target.leadsToAnotherPage && intent.asksToOpenAResult && !ItemName.isUrgent(element) }
