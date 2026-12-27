@@ -148,6 +148,7 @@ public struct PrivacyRedactor: Sendable {
     public var configuration: PrivacyRedactionConfiguration
     private let knownSecrets: [Secret]
     private let enabledCache = EnabledCategoriesCache()
+    private var isForRecords = false
 
     private static let mandatoryCategories: Set<RedactionCategory> = [
         .paymentCard, .secureFieldValue, .apiKey, .privateKey, .bearerToken, .basicAuth,
@@ -206,10 +207,17 @@ public struct PrivacyRedactor: Sendable {
         }
     }
 
-    private static let forRecords = PrivacyRedactor()
+    private static let forRecords: PrivacyRedactor = {
+        var redactor = PrivacyRedactor()
+        redactor.isForRecords = true
+        return redactor
+    }()
 
     /// `text` as anything the app keeps about a step writes it: the journal and the reports made from it.
-    public static func recorded(_ text: String) -> String { forRecords.redactText(Redactor.redact(text)).text }
+    public static func recorded(_ text: String) -> String {
+        let clean = forRecords.redactText(Redactor.redact(text)).text
+        return SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordRegex, in: clean, template: "$1<redacted>").text
+    }
 
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
     public func redactText(_ text: String) -> RedactedText {
@@ -253,7 +261,9 @@ public struct PrivacyRedactor: Sendable {
 
             let redacted: RedactedText
             if category == .paymentCard {
-                redacted = redactPaymentCards(in: working)
+                redacted = redact(SecretPatternMatcher.paymentCardRanges(in: working, acrossLines: isForRecords), category: category, in: working)
+            } else if category == .governmentID {
+                redacted = redact(SecretPatternMatcher.governmentIDRanges(in: working), category: category, in: working)
             } else if let regex = compiledPattern(for: category) {
                 redacted = redactPattern(regex, category: category, in: working)
             } else {
@@ -387,13 +397,12 @@ public struct PrivacyRedactor: Sendable {
         case .sessionCookie: return SecretPatternMatcher.sessionCookieRegex
         case .apiKey: return SecretPatternMatcher.apiKeyRegex
         case .otp: return SecretPatternMatcher.otpRegex
-        case .governmentID: return SecretPatternMatcher.governmentIDRegex
         case .emailAddress: return SecretPatternMatcher.emailRegex
         case .phoneNumber: return SecretPatternMatcher.phoneNumberRegex
         case .postalAddress: return SecretPatternMatcher.postalAddressRegex
         case .personName: return SecretPatternMatcher.personNameRegex
         case .monetaryAmount: return SecretPatternMatcher.monetaryAmountRegex
-        case .paymentCard, .secureFieldValue, .userDefined: return nil
+        case .paymentCard, .governmentID, .secureFieldValue, .userDefined: return nil
         }
     }
 
@@ -410,17 +419,16 @@ public struct PrivacyRedactor: Sendable {
         )
     }
 
-    private func redactPaymentCards(in text: String) -> RedactedText {
-        let matches = SecretPatternMatcher.paymentCardRanges(in: text)
+    private func redact(_ matches: [NSRange], category: RedactionCategory, in text: String) -> RedactedText {
         guard !matches.isEmpty else { return RedactedText(text: text, report: .empty) }
         var redacted = text
         for match in matches.reversed() {
             guard let range = Range(match, in: redacted) else { continue }
-            redacted.replaceSubrange(range, with: placeholder(for: .paymentCard))
+            redacted.replaceSubrange(range, with: placeholder(for: category))
         }
         return RedactedText(
             text: redacted,
-            report: RedactionReport(replacements: matches.count, categories: [.paymentCard])
+            report: RedactionReport(replacements: matches.count, categories: [category])
         )
     }
 
@@ -560,7 +568,7 @@ private struct RedactionPrefilter {
             case 115: // s
                 if matches(at: index, in: lower, needle: Self.sessionNeedle) { hasSessionWord = true }
                 if matches(at: index, in: lower, needle: Self.sidNeedle) { hasSIDWord = true }
-                if matches(at: index, in: lower, needle: Self.secretNeedle) { hasKeyValueWord = true }
+                if matches(at: index, in: lower, needle: Self.secretNeedle) || matches(at: index, in: lower, needle: Self.senhaNeedle) { hasKeyValueWord = true }
                 if matches(at: index, in: lower, needle: Self.securityNeedle) { hasOTPWord = true }
                 if matches(at: index, in: lower, needle: Self.skDashNeedle) || matches(at: index, in: lower, needle: Self.skUnderscoreNeedle) { hasKeyShapePrefix = true }
             case 99: // c
@@ -625,6 +633,7 @@ private struct RedactionPrefilter {
     private static let accessNeedle = Array("access".utf8)
     private static let authNeedle = Array("auth".utf8)
     private static let secretNeedle = Array("secret".utf8)
+    private static let senhaNeedle = Array("senha".utf8)
     private static let passwordNeedle = Array("password".utf8)
     private static let passwdNeedle = Array("passwd".utf8)
     private static let skDashNeedle = Array("sk-".utf8)

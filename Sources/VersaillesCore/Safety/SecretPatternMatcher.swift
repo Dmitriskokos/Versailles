@@ -22,15 +22,23 @@ public enum SecretPatternMatcher {
     /// that the numbers beside it do not matter. All together it is no fraction of another number ("46.4111111111111111").
     private static let groupedCardRegexes: [NSRegularExpression] = [
         #"(?<!\d[.,])(?=(\d{13,19})"#,
-        #"(?=(\d{4}([ .-])\d{4}\2\d{4}\2\d{4})"#,
-        #"(?=(\d{4}([ .-])\d{4}\2\d{4}\2\d{4}\2\d{3})"#,
-        #"(?=(\d{4}([ .-])\d{6}\2\d{4,5})"#,
-    ].compactMap { groups in
+    ].compactMap(groupedCard) + ["()" + blanks, mark].flatMap { separator in
+        let again = separator == mark ? #"\2"# : blanks
+        return [
+            #"(?=(\d{4}\#(separator)\d{4}\#(again)\d{4}\#(again)\d{4})"#,
+            #"(?=(\d{4}\#(separator)\d{4}\#(again)\d{4}\#(again)\d{4}\#(again)\d{3})"#,
+            #"(?=(\d{4}\#(separator)\d{6}\#(again)\d{4,5})"#,
+        ].compactMap(groupedCard)
+    }
+    /// What may stand between two groups: blanks of any kind, a line break too, or the same mark all through, with or without a space around it.
+    private static let blanks = #"[\s\u00A0\u2007\u2009\u202F]{1,3}"#
+    private static let mark = #"([\s\u00A0]?[.+/_\-\u2010-\u2015\u2212][\s\u00A0]?)"#
+    private static func groupedCard(_ groups: String) -> NSRegularExpression? {
         try? NSRegularExpression(pattern: #"(?<![\p{L}\d_])(?<![\p{L}_][.-])(?=[3-6]|2[2-7])"# + groups + #"(?![\p{L}\d_])(?![.-][\p{L}_]))"#)
     }
     /// Eleven groups of four or more: the key of an invoice, and no card with numbers beside it.
     private static let longCodeRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?<!\d)\d{4}([ .-])\d{4}(?:\1\d{4}){9,}(?!\d)"#
+        pattern: #"(?<!\d)\d{4}(?:(?:"# + blanks + "|" + mark + #")\d{4}){10,}(?!\d)"#
     )
     static let privateKeyRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"#
@@ -48,17 +56,32 @@ public enum SecretPatternMatcher {
         pattern: #"(?i)\bBasic\s+[A-Za-z0-9._~+/=\-]{8,}"#
     )
     static let sessionCookieRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b(?:session[_-]?token|sessionid|sid|cookie)\b\s*[:=]\s*[^\s,;]+"#
+        // In an address the value ends where the next one starts.
+        pattern: #"(?i)(?<=[?&])(?:session[_-]?token|sessionid|sid|cookie)=[^\s&#]+|\b(?:session[_-]?token|sessionid|sid|cookie)\b\s*[:=]\s*[^\s,;]+"#
     )
     static let apiKeyRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)(sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+"#
+        // "Para trocar a senha: abra os Ajustes" is a sentence: on a screen, what comes after the colon has a number in it to be one.
+        pattern: #"(?i)(sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)(?<=[?&])(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|senha)=[^\s&#]+|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+|(?i)\bsenha\b\s*(?:=\s*|:\s*(?=[^\s,;]*\d))[^\s,;]+"#
+    )
+    /// "Password hunter2", as somebody says it or searches for it: a word with a number in it right after. "Senha do wifi" and "password manager" are none.
+    static let saidPasswordRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)\b((?:password|passwd|senha)(?:[\s+]|%20)+)(?=[^\s+&#"]*\d)[^\s+&#"]{4,}"#
     )
     static let otpRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\b(?:otp|2fa|verification code|security code|código(?: de verificação)?|codigo(?: de verificacao)?)\s*(?:is|é|:)?\s*\d{6,8}\b"#
     )
     static let governmentIDRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?<!\d)(?:\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\d{3}-\d{2}-\d{4})(?!\d)"#
+        pattern: #"(?<!\d)(?:\d{3}[.+ \u00A0]?\d{3}[.+ \u00A0]?\d{3}[-+ \u00A0]?\d{2}|\d{3}-\d{2}-\d{4})(?!\d)"#
     )
+
+    /// Written with its marks it is a document whatever its digits. With none, eleven digits are as often a telephone or an order: the last two tell.
+    static func governmentIDRanges(in text: String) -> [NSRange] {
+        guard let regex = governmentIDRegex else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).map(\.range).filter { range in
+            guard let found = Range(range, in: text).map({ text[$0] }) else { return false }
+            return found.contains("-") || PaymentAndIdentityData.isValidCPF(found.filter(\.isNumber))
+        }
+    }
     static let emailRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b"#
     )
@@ -181,12 +204,14 @@ public enum SecretPatternMatcher {
 
     /// `paymentCardMatches`, and the numbers written as a card is that have other numbers beside them ("15 4111 1111 1111 1111"),
     /// from left to right. Beside another number only the usual groups count, and only whole ones: a coordinate, a telephone, a date
-    /// or a piece of a longer number is none.
-    static func paymentCardRanges(in text: String) -> [NSRange] {
+    /// or a piece of a longer number is none. `acrossLines`: also one with a line break or a tab in it, which on a screen are the cells of
+    /// a table.
+    static func paymentCardRanges(in text: String, acrossLines: Bool = false) -> [NSRange] {
         let whole = NSRange(text.startIndex..<text.endIndex, in: text)
         let codes = longCodeRegex?.matches(in: text, range: whole).map(\.range) ?? []
         let grouped = groupedCardRegexes.flatMap { $0.matches(in: text, range: whole) }.map { $0.range(at: 1) }.filter { card in
-            guard let range = Range(card, in: text), isLikelyPaymentCardNumber(String(text[range])) else { return false }
+            guard let range = Range(card, in: text), isLikelyPaymentCardNumber(String(text[range])),
+                  acrossLines || !text[range].contains(where: { $0.isNewline || $0 == "\t" }) else { return false }
             return !codes.contains { NSIntersectionRange($0, card).length > 0 }
         }
         // Two that share digits are one place to cover.

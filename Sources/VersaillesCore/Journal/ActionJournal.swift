@@ -48,6 +48,11 @@ public struct JournalEntry: Identifiable, Hashable, Codable, Sendable, CustomStr
     public var inputLevel: InputLevel?
     /// Application identity returned by the controller; omitted from coded and printed summaries.
     public var openedApplication: AppRef?
+    /// The address that was opened, whole, for "de novo" in the same request. In memory only: no summary, file or model is given it.
+    public private(set) var addressLine: String?
+
+    /// The line for the app's own grammar to go on with.
+    public var lineToGoOnWith: String? { addressLine ?? redactedLine }
 
     private enum CodingKeys: String, CodingKey {
         case id, stepID, origin, risk, redactedLine, outcome, effectApplied
@@ -159,8 +164,10 @@ public struct JournalEntry: Identifiable, Hashable, Codable, Sendable, CustomStr
         undone: Bool = false,
         inputLevel: InputLevel? = nil,
         openedApplication: AppRef? = nil,
+        addressLine: String? = nil,
         scene: StepScene? = nil
     ) {
+        self.addressLine = addressLine
         self.id = id
         self.scene = scene
         self.stepID = stepID
@@ -279,7 +286,8 @@ public actor ActionJournal {
             undoStrategy: strategy,
             undone: false,
             inputLevel: inputLevel,
-            openedApplication: openedApplication
+            openedApplication: openedApplication,
+            addressLine: Self.addressLine(of: step.action)
         )
 
         var payloadByteCount = 0
@@ -387,13 +395,23 @@ public actor ActionJournal {
         }
     }
 
+    private static func addressLine(of action: Action) -> String? {
+        if case .openURL = action { try? action.line } else { nil }
+    }
+
     /// An address is read as it was typed too: what was searched for is written "4111+1111" or "4111%201111" in it.
     private static func cleanLine(_ line: String) -> String {
         let line = PrivacyRedactor.recorded(line)
         guard line.hasPrefix("open-url ") else { return line }
-        let read = asTyped(line)
-        let clean = PrivacyRedactor.recorded(read)
-        return clean == read ? line : clean.components(separatedBy: .newlines).joined(separator: " ")
+        // An address inside another is written so twice ("%2520").
+        var text = line, isClean = true
+        for _ in 0..<4 {
+            let read = asTyped(text)
+            guard read != text else { break }
+            text = PrivacyRedactor.recorded(read)
+            isClean = isClean && text == read
+        }
+        return isClean ? line : text.components(separatedBy: .newlines).joined(separator: " ")
     }
 
     /// Old pages write "é" as "%E9", which is no UTF-8: that letter alone is lost, not the reading.
@@ -523,7 +541,7 @@ public actor ActionJournal {
 
     private static func estimateBytes(for entry: JournalEntry, payloadBytes: Int) -> Int {
         var bytes = 128 // fixed metadata overhead (UUIDs, dates, flags, enums)
-        bytes += entry.redactedLine?.utf8.count ?? 0
+        bytes += (entry.redactedLine?.utf8.count ?? 0) + (entry.addressLine?.utf8.count ?? 0)
         bytes += entry.origin.rawValue.utf8.count
         switch entry.outcome {
         case .success, .cancelled:

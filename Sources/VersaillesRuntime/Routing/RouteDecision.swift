@@ -98,7 +98,7 @@ public struct RouterSessionContext: Hashable, Sendable {
     public init(_ context: RoutingContext) {
         self.init(
             sessionOpen: context.sessionOpen,
-            lastActionLine: context.history.last?.redactedLine ?? context.recentRequestLine,
+            lastActionLine: context.history.last?.lineToGoOnWith ?? context.recentRequestLine,
             actionHistory: context.history,
             snapshotGeneration: context.snapshotGeneration,
             screenImageFrameInPoints: context.screenImageFrameInPoints,

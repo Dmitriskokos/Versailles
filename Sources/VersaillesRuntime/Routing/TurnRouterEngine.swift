@@ -1814,7 +1814,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
     private func evaluate(partial: Transcript, context: RoutingContext) -> FastPathDecision {
         fastPath.evaluate(
             transcript: partial, sessionOpen: context.sessionOpen,
-            snapshot: context.snapshot, lastActionLine: context.history.last?.redactedLine
+            snapshot: context.snapshot, lastActionLine: context.history.last?.lineToGoOnWith
         )
     }
 
