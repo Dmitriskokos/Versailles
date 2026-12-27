@@ -9022,6 +9022,7 @@ public actor SessionCoordinator {
             speaker: currentSpeaker,
             isWebPage: enrichment?.isWebPage ?? false
         )
+        if let observation { context.reading = observation.reading }
         context.frontApplicationWasOpenedByThisRequest = turnOpenedApplication.map {
             Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0)
         } ?? false

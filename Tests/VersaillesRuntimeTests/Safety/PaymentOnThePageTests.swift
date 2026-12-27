@@ -35,6 +35,11 @@ struct PaymentOnThePageTests {
         #expect(!context.reading.hasReadPayment)
         #expect(Answer(await gate.evaluate(step: step, context: context)) == .runs)
         #expect(context.reading.hasReadPayment)
+        var observation = ObservationUpdate(snapshot: screen)
+        let original = observation
+        #expect(observation.reading === original.reading)
+        observation.snapshot.elements.removeLast()
+        #expect(observation.reading !== original.reading)
         var changed = context
         #expect(changed.reading === context.reading)
         changed.snapshot?.elements.append(PostScreens.screen("Loja", [PostScreens.text("pay", card, at: 10, 590)]).elements.last!)

@@ -15,15 +15,16 @@ struct StepSurroundingsReader {
     private let flows: Set<SensitiveFlow>
     private let again: StepReread?
     private let snapshot: AccessibilitySnapshot
-    private let tree: ScreenTree
+    private let reading: GateReading
+    private var tree: ScreenTree { reading.tree(in: snapshot) }
 
     static func read(
         _ step: ActionStep, target: ScreenElement?, focus: ScreenElement?, flows: Set<SensitiveFlow>, again: StepReread?,
-        in snapshot: AccessibilitySnapshot?, reading: GateReading? = nil
+        in snapshot: AccessibilitySnapshot?, reading: GateReading = GateReading()
     ) -> StepSurroundings {
         guard let snapshot, let part = Part(step.action, on: target) else { return StepSurroundings() }
         return StepSurroundingsReader(
-            step: step, target: target, focus: focus, flows: flows, again: again, snapshot: snapshot, tree: reading?.tree(in: snapshot) ?? ScreenTree(snapshot)
+            step: step, target: target, focus: focus, flows: flows, again: again, snapshot: snapshot, reading: reading
         ).read(part)
     }
 

@@ -9,7 +9,10 @@ import VersaillesProviders
 
 /// The snapshot and optional image returned by an `Observer`.
 public struct ObservationUpdate: Sendable {
-    public var snapshot: AccessibilitySnapshot
+    public var snapshot: AccessibilitySnapshot {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var image: ImagePayload?
     public var changeRatio: Double?
     /// Indicates that element references from the previous snapshot should no longer be trusted.
