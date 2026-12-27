@@ -57,11 +57,13 @@ public enum WakeSettingsText {
     }
 
     public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
-        // On Linux no model is asked whether words that sound like no request were for Versailles.
+        // On Linux no model is asked whether the words were for Versailles: what sounds like a request is one.
         if system == .linux {
             return pick(
-                "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. O que não parece um pedido é ignorado.",
-                "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. What does not sound like a request is ignored.",
+                "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
+                    + "Uma frase que pareça um pedido, mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado.",
+                "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
+                    + "A phrase that sounds like a request, even to somebody else, may go with the screen to the text model. The rest is ignored.",
                 preferredLanguages
             )
         }
