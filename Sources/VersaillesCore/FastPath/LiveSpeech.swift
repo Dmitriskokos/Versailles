@@ -1382,8 +1382,10 @@ public struct LiveSpeechCoordinator: Sendable {
                 var tail = transcript
                 tail.text = tokens.text(from: cursor)
                 tail.replacesTheOpening = true
-                return [LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"),
-                                          skippedClauses: starts.count)]
+                var turn = LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"),
+                                             skippedClauses: starts.count)
+                turn.undoesWhatRan = true
+                return [turn]
             } else if starts.count == acted.count - 1, goesToAPageEnd(clause.action),
                       goesToAPageEnd(classify(tokens.text(of: cursor..<LiveSpeechSegmenter.clauseEnd(in: tokens, from: cursor)),
                                               lastActionLine: clause.lineBefore).action) {

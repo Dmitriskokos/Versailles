@@ -200,5 +200,7 @@ struct LiveSpeechApplicationTests {
         guard case let .finalTurn(whole)? = final.first?.kind else { Issue.record("the request stopped: \(final)"); return }
         #expect(whole.text == "Abre o Notas, entra no YouTube e coloca Lumière.")
         #expect(whole.replacesTheOpening)
+        // The app opened by mistake may still be waiting its turn: it leaves the queue (`InvocationLiveSpeech`).
+        #expect(final.first?.undoesWhatRan == true)
     }
 }

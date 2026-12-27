@@ -108,8 +108,9 @@ struct InvocationLiveSpeechTests {
             session = Session(holdingTheFirst: holdingTheFirst)
             live = InvocationLiveSpeech(coordinator: session, speechTime: clock.time, frontmostLimit: .zero, frontmostApplication: { "com.example.Notes" })
             live.host = host
-            let catalog = InstalledAppsCatalog(initialApps: [InstalledApp(displayName: "Notas", bundleID: "com.example.Notes", path: "/Notas")])
-            live.configure((FastPathEngine(appResolver: catalog), { ["Notas"] }, nil))
+            let catalog = InstalledAppsCatalog(initialApps: [InstalledApp(displayName: "Notas", bundleID: "com.example.Notes", path: "/Notas"),
+                                                             InstalledApp(displayName: "Safari", bundleID: "com.example.Safari", path: "/Safari")])
+            live.configure((FastPathEngine(appResolver: catalog), { ["Notas", "Safari"] }, nil))
         }
 
         /// `pause`: the recognizer heard the person stop for a moment.
@@ -198,6 +199,18 @@ struct InvocationLiveSpeechTests {
         await bench.session.letGo()
         await bench.settle()
         #expect(await bench.session.turns == ["abre as notas", "rola pra cima."])
+        #expect(bench.host.corrections.isEmpty)
+    }
+
+    /// The app heard wrong had not opened yet: it never does, and nothing has to be closed.
+    @Test func aWrongAppStillWaitingWhenTheFinalNamesAnotherNeverOpens() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("rola pra baixo, abre o Notas")
+        await bench.session.reached(1)
+        bench.release("Rola pra baixo, abre o Safari.")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["rola pra baixo", "abre o Safari."])
         #expect(bench.host.corrections.isEmpty)
     }
 
