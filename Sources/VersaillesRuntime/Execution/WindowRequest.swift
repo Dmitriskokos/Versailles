@@ -247,8 +247,8 @@ enum WindowRequest {
 
 extension WindowPlace {
     /// As macOS writes them in English and in the Portuguese of Brazil and of Portugal.
-    static let menuTitles = ["Move & Resize", "Mover e Redimensionar"]
-    var itemTitles: [String] {
+    public static let menuTitles = ["Move & Resize", "Mover e Redimensionar"]
+    public var itemTitles: [String] {
         switch self {
         case .left: ["Left", "Esquerda", "À esquerda"]
         case .right: ["Right", "Direita", "À direita"]
@@ -264,14 +264,13 @@ extension WindowPlace {
     /// Puts the window in front of `app` there. The keys are only the name of the step: sent by an application they arrive without the mark of the
     /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the window itself is moved, or
     /// the item of the Window menu is pressed: whichever comes first (`movesWindowsFirst`), the other one is for when it fails. The menu slides the
-    /// window, and moving it does not. False when both failed.
+    /// window, and moving it does not. False when both failed, and nil when the person took the window on its way: it is left to them, and nothing was done.
     /// With a question of the system in front no menu is pressed (`mayPlaceWindow`), and whether the window may still be moved is for `moveWindow` to say.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
-    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
+    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool? {
         let mayPress = await menu.mayPlaceWindow(of: app), movesFirst = await menu.movesWindowsFirst(of: app)
         if movesFirst {
-            // Nil: the person has it, and it is left to them.
-            guard let isThere = await menu.moveWindow(of: app, to: self) else { return true }
+            guard let isThere = await menu.moveWindow(of: app, to: self) else { return nil }
             if isThere {
                 if !Task.isCancelled { _ = await menu.keepWindow(of: app, at: self, isThere: true) }
                 return true
@@ -282,15 +281,17 @@ extension WindowPlace {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
-        guard let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self) else { return true }
+        guard let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self) else { return nil }
         guard !Task.isCancelled else { return isThere }
         let isKept = await menu.keepWindow(of: app, at: self, isThere: isThere)
         return isThere || isKept
     }
 
-    /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too.
-    public func check(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
-        guard await menu.windowRests(at: self, of: app) == false, !Task.isCancelled else { return true }
-        return await menu.moveWindow(of: app, to: self) != false
+    /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too, and nil
+    /// when nobody can tell or the person took it: that is not to have got there, and nothing more is done to it.
+    public func check(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool? {
+        let rests = await menu.windowRests(at: self, of: app)
+        guard rests == false else { return rests }
+        return Task.isCancelled ? nil : await menu.moveWindow(of: app, to: self)
     }
 }

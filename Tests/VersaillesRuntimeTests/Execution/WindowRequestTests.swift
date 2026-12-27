@@ -420,7 +420,7 @@ struct WindowRequestTests {
                 let menu = Menu(outcome, moves: moves, rests: rests)
                 #expect(try await press(line, menu: menu).outcome == .success, "whoever asks next does not wait for the window to stop")
                 #expect(await menu.watched == [place])
-                #expect(await place.check(Self.front, by: menu) == (rests != false || moves))
+                #expect(await place.check(Self.front, by: menu) == (rests == false ? moves : rests), "nobody can tell is not to be there")
                 #expect(await menu.moved == (rests == false ? [place] : []))
             }
         }
@@ -483,14 +483,21 @@ struct WindowRequestTests {
         #expect(await menu.asked.isEmpty)
     }
 
-    @Test("A window that the person took on its way is theirs: no menu, no other try, and nothing told", arguments: [false, true])
+    @Test("A window that the person took on its way is theirs: no menu, no other try, and it is not told as done", arguments: [false, true])
     func takenByThePerson(isFirst: Bool) async throws {
         let menu = Menu(.notPressed, moves: nil, isFirst: isFirst, keeps: true)
-        #expect(try await press(Self.left, menu: menu).outcome == .success)
+        #expect(try await press(Self.left, menu: menu).outcome == .failed(reason: ActionExecutor.windowTakenReason))
         #expect(await menu.moved == [.left])
         #expect(await menu.asked.count == (isFirst ? 0 : 1))
         #expect(await menu.kept.isEmpty)
-        #expect(await WindowPlace.left.check(Self.front, by: Menu(.pressed, moves: nil, rests: false)))
+        #expect(await WindowPlace.left.check(Self.front, by: Menu(.pressed, moves: nil, rests: false)) == nil)
+        guard case let .planned(stream, _) = try await route("põe essa janela na esquerda", menu: menu).decision else { Issue.record("told as done"); return }
+        var told: [PlannedStep] = []
+        for try await step in stream { told.append(step) }
+        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowLeft(), readsScreen: false)))])
+        // What else was asked is still done.
+        guard case let .steps(steps, metrics, _) = try await route("put Lumora on the left and Letters on the right", menu: menu).decision else { Issue.record("not local"); return }
+        #expect(steps.count == 2 && !metrics.pressedMenuItem)
     }
 
     @Test("Without the item the step fails with its reason, and no key is sent")

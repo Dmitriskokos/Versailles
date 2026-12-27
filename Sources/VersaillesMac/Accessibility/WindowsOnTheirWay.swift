@@ -11,7 +11,14 @@ public final class WindowsOnTheirWay: Sendable {
 
     private struct State {
         var looks: [pid_t: Task<Void, Never>] = [:]
+        var requests: [pid_t: Request] = [:]
         var notPlaced: (@Sendable (WindowPlace, _ isBehindAQuestion: Bool) -> Void)?
+    }
+    /// When the window of an application was asked for, and what the person did to it since.
+    struct Request: Sendable {
+        let since = ContinuousClock.now
+        let hands = Hands()
+        var passed: Double { since.duration(to: ContinuousClock.now) / .seconds(1) }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -20,11 +27,26 @@ public final class WindowsOnTheirWay: Sendable {
     /// Told of a window that did not get there in any way, after the request that asked for it.
     public func whenNotPlaced(_ tell: @escaping @Sendable (WindowPlace, _ isBehindAQuestion: Bool) -> Void) { state.withLock { $0.notPlaced = tell } }
 
-    /// `keep`: what is still looked at once it got there.
+    /// A new request for the window of `pid`, in the place of any earlier one.
+    func begin(_ pid: pid_t) {
+        forget(pid)
+        state.withLock { $0.requests[pid] = Request() }
+    }
+
+    /// The one that is going on, or one that begins now.
+    func request(_ pid: pid_t) -> Request {
+        state.withLock { state in
+            let request = state.requests[pid] ?? Request()
+            state.requests[pid] = request
+            return request
+        }
+    }
+
+    /// `keep`: what is still looked at once it got there, and only then.
     func watch(_ app: AppRef, goingTo place: WindowPlace, by menu: any MenuCommandPressing, thenKeep keep: @escaping @Sendable () async -> Bool = { true }) {
         look(at: app.pid, place) {
-            guard await place.check(app, by: menu) else { return false }
-            return Task.isCancelled ? true : await keep()
+            guard let isThere = await place.check(app, by: menu) else { return true }
+            return isThere && !Task.isCancelled ? await keep() : isThere
         }
     }
 

@@ -7968,6 +7968,8 @@ public actor SessionCoordinator {
                     message = SpokenMessages.textNotKept()
                 } else if reason.contains(ExistingTextProtection.unseenTextReason) {
                     message = SpokenMessages.textChangedMeanwhile()
+                } else if reason == ActionExecutor.windowTakenReason {
+                    message = SpokenMessages.windowLeft()
                 } else if let half = ActionExecutor.windowNotPlaced(reason) {
                     message = SpokenMessages.windowNotPlaced(half)
                 }
