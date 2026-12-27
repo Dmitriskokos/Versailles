@@ -67,7 +67,7 @@ private final class PieceReader: ParakeetWindowReading, @unchecked Sendable {
     }
 }
 
-@Suite("A voice too low for the model")
+@Suite("A voice too low for the model", .timeLimit(.minutes(5)))
 struct QuietVoiceTests {
     private static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmFloat32)
 
