@@ -228,7 +228,12 @@ out and in, and only through it the app sees the windows, clicks and types.
   are kept out.
 - **Listening for the name is off by default.** When on, the microphone stays
   open (macOS shows the orange dot; Windows shows a microphone icon on the
-  taskbar) and audio is checked locally until you call. For 25 seconds after a
+  taskbar) and audio is checked locally until you call. While your computer
+  plays something, the last 5 seconds of sound stay in memory, each new moment
+  taking the place of the oldest, to tell your voice from the computer's in what
+  you say together with the name. They go away when you turn listening off, when
+  the screen locks and after use, and never go to a file, the error log or a
+  problem report. For 25 seconds after a
   request, a short phrase without the name, or a longer one (up to 25 words)
   that asks for something or lists items, even one said to somebody else, may go
   to the text provider, with the text of the window in front and no picture, to

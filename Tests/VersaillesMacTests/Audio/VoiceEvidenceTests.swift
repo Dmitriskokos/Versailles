@@ -217,7 +217,8 @@ struct VoiceEvidenceTests {
 
     // MARK: What is kept at rest
 
-    @Test func atRestOnlyTheLastMomentIsKept() {
+    /// The name and the request come in one breath, and are asked about some tenths after the last word.
+    @Test func atRestOnlyTheLastSecondsAreKept() {
         let evidence = VoiceEvidence(keepsAudio: false)
         func hear(_ blocks: Range<Int>) {
             for index in blocks {
@@ -227,15 +228,17 @@ struct VoiceEvidenceTests {
                 evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
             }
         }
-        hear(0..<130)
-        #expect(evidence.reading(ofWordsAt: words) == .unknown)
+        hear(0..<150)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room)
+        for _ in 0..<8 { hear(150..<200) }
+        #expect(evidence.reading(ofWordsAt: words) == .unknown, "a moment later nobody needs it")
         evidence.clear()
         evidence.keepsAudio(true)
         hear(0..<150)
         #expect(evidence.reading(ofWordsAt: words).origin == .room, "the window is open")
         evidence.keepsAudio(false)
         #expect(evidence.reading(ofWordsAt: words).origin == .room, "the last words are asked for after it closes")
-        for _ in 0..<4 { hear(150..<200) }
+        for _ in 0..<8 { hear(150..<200) }
         #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
     }
 

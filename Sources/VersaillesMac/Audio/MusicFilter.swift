@@ -94,6 +94,8 @@ final class MusicFilter: @unchecked Sendable {
     /// Kept on this long with no microphone asking for it: the open window hands over to the request's microphone, and
     /// starting again would lose the first words.
     static let handoverLimit = 2.0
+    /// What a microphone heard is still asked for this long after it closes.
+    static let forgottenAfter = 3.0
     static let startLimit = 3.0
     static let retryDelay = 5.0
     static let failuresAllowed = 3
@@ -124,8 +126,8 @@ final class MusicFilter: @unchecked Sendable {
     private let flagLock = NSLock()
     private var filteringFlag = false
 
-    /// Of the microphone of a request and of the one of the open window, for ``voiceOrigin(ofWordsAt:from:)``. At rest
-    /// only the name counts, whoever says it, and nothing is kept.
+    /// Of the microphone of a request and of the one that waits for the name, for ``voiceOrigin(ofWordsAt:from:)``. At rest only
+    /// the last seconds are kept, for a request said together with the name.
     private let requestEvidence = VoiceEvidence()
     private let windowEvidence = VoiceEvidence(keepsAudio: false)
 
@@ -344,6 +346,10 @@ final class MusicFilter: @unchecked Sendable {
         guard lanes.removeValue(forKey: ObjectIdentifier(lane)) != nil else { return }
         if owner === lane { owner = lanes.values.first }
         reconsider()
+        environment.after(queue, Self.forgottenAfter) { [weak self, microphone = lane.microphone] in
+            guard let self, !lanes.values.contains(where: { $0.microphone == microphone }) else { return }
+            evidence(of: microphone).clear()
+        }
     }
 
     /// Whether this microphone is the one to clean.
