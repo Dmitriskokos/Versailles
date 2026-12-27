@@ -9,7 +9,7 @@ import VersaillesCore
 
     private static func screen(_ items: [Rect?], page: Rect? = page, _ change: (inout AccessibilitySnapshot) -> Void = { _ in }) -> AccessibilitySnapshot {
         func element(_ id: String, _ raw: String, _ frame: Rect?, depth: Int) -> ScreenElement {
-            ScreenElement(id: ElementID(rawValue: id), role: .other, rawRole: raw, frame: frame, depth: depth)
+            ScreenElement(id: ElementID(rawValue: id), role: raw == "AXToolbar" ? .toolbar : .other, rawRole: raw, frame: frame, depth: depth)
         }
         var screen = AccessibilitySnapshot(
             app: AppRef(bundleID: "com.example.browser", name: "Browser", pid: 5),
@@ -134,6 +134,40 @@ import VersaillesCore
         let field = Self.element("home", .textField, "AXTextField", Rect(x: 200, y: 200, width: 300, height: 24), depth: 1, value: "https://site.example")
         #expect(!settings([privacy, field]).isPageUnread)
         #expect(!settings([Self.element("tools", .toolbar, "AXToolbar", Rect(x: 0, y: 20, width: 700, height: 70), depth: 1), field]).isPageUnread)
+    }
+
+    // MARK: - No page to see a video in, known to be unread or not
+
+    /// Whatever Safari has beside its bars in its first reading, there is no page in it.
+    @Test func aWindowWithBarsAndNoPageShowsNone() {
+        let more = Self.element("thing", .button, "AXButton", nil, depth: 4)
+        for focused in [false, true] { #expect(Self.onlyBars("site.example", isFocused: focused, and: [more]).showsNoPage) }
+        #expect(Self.onlyBars(nil).showsNoPage)
+        #expect(!Self.onlyBars("site.example", app: "com.apple.Notes").showsNoPage)
+        var whole = Self.onlyBars("site.example")
+        whole.elements.removeSubrange(4...)
+        #expect(!whole.showsNoPage, "a video in the whole screen has no bars")
+        var flat = Self.onlyBars("site.example")
+        for index in flat.elements.indices { flat.elements[index].depth = 0 }
+        #expect(!flat.showsNoPage)
+    }
+
+    /// The page that was there before the one asked for has nothing in it. One box with no name may be a video whose controls are hidden.
+    @Test func aBlankPageShowsNothingAndOneWithABoxInItDoes() {
+        #expect(Self.screen([]).showsNoPage && Self.screen([nil]).showsNoPage)
+        #expect(!Self.screen([Self.shown]).showsNoPage)
+        #expect(!Self.screen([Self.shown]) { $0.elements[3] = Self.element("box", .group, "AXGroup", Self.shown, depth: 2) }.showsNoPage)
+        #expect(!Self.screen([]) { $0.elements.append(Self.element("floating", .group, "AXGroup", Self.shown, depth: 1, subrole: ScreenElement.floatingPlayerSubrole)) }.showsNoPage)
+        #expect(!Self.screen([]) { $0.elements.removeAll { $0.rawRole == "AXToolbar" } }.showsNoPage, "a video in the whole screen has no bars")
+    }
+
+    /// What Safari gave on a Mac, as it was, with its texts covered: a notice of its own under the bars, and a page still on its way with nothing in it.
+    @Test func safariJustOpenedShowsNoPageUntilItComes() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Fixtures/safari-just-opened.json").standardizedFileURL
+        let read = try JSONDecoder().decode([String: [AccessibilitySnapshot]].self, from: Data(contentsOf: file))
+        #expect(read["usualWindow"]?.map(\.showsNoPage) == [true, false])
+        #expect(read["slowPage"]?.map(\.showsNoPage) == [true, true, true])
+        #expect(read["sideBar"]?.map(\.showsNoPage) == [false, false])
     }
 
     @Test func aBlankPageAndAWindowWithNoneAreRead() {

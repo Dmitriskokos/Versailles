@@ -301,7 +301,25 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     /// of them shows something: what shows counts more than any of these. Never asked of a reading of the controls alone.
     public var isPageUnread: Bool {
         guard KnownApplications.isBrowser(app.bundleID) else { return false }
-        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return hasAnAddressAndOnlyItsBars }
+        guard let pages = whatThePagesHave() else { return hasAnAddressAndOnlyItsBars }
+        return !pages.show && (pages.hasItems || pageLeftOut == true || truncated)
+    }
+
+    /// Whether the window of a browser has its bars and nothing of any page: there is none under them, or only blank ones, with nothing placed inside.
+    /// The page may be on its way, and what is in front was there before it. It may be the history too, or an empty page: this alone tells nobody
+    /// that the page was not read, only that no video is seen, and that there may be one. A window with no bars is a video in the whole screen, which
+    /// may be one box with no name, and a reading with everything at one depth does not tell what is inside the page.
+    public var showsNoPage: Bool {
+        guard KnownApplications.isBrowser(app.bundleID), let first = elements.first, elements.contains(where: { $0.depth != first.depth }),
+              !elements.contains(where: { $0.subrole == ScreenElement.floatingPlayerSubrole }),
+              elements.contains(where: { $0.role == .toolbar || [.textField, .comboBox].contains($0.role) && $0.value?.contains { !$0.isWhitespace } == true })
+        else { return false }
+        return whatThePagesHave()?.show != true
+    }
+
+    /// Nil when there is no page at all.
+    private func whatThePagesHave() -> (hasItems: Bool, show: Bool)? {
+        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return nil }
         let window = Self.sized(elements.first { $0.rawRole == "AXWindow" }?.frame)
         var hasItems = false
         while at < elements.endIndex {
@@ -312,10 +330,10 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
                 defer { at += 1 }
                 guard elements[at].subrole != ScreenElement.floatingPlayerSubrole else { continue }
                 hasItems = true
-                if let frame = Self.sized(elements[at].frame), page == nil || Self.sized(page.flatMap { frame.intersection($0) }) != nil { return false }
+                if let frame = Self.sized(elements[at].frame), page == nil || Self.sized(page.flatMap { frame.intersection($0) }) != nil { return (true, true) }
             }
         }
-        return hasItems || pageLeftOut == true || truncated
+        return (hasItems, false)
     }
 
     /// Safari just opened has no page at all in its first reading, and has it 25 ms later: the window, its bars with the address, and boxes with

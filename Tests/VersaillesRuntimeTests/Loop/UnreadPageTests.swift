@@ -14,6 +14,23 @@ struct UnreadPageTests {
     /// How a system tells that the page has nothing placed.
     enum Way: CaseIterable, Sendable { case noPage, noPlaces, leftOut }
 
+    /// What nobody can tell from a window with no page to come.
+    enum Doubt: CaseIterable, Sendable { case moreThanItsBars, focusedAddress, blank }
+
+    private static func inDoubt(_ way: Doubt) -> AccessibilitySnapshot {
+        var screen = unread(way == .blank ? .leftOut : .noPage)
+        let window = screen.elements[0].id
+        switch way {
+        case .moreThanItsBars:
+            screen.elements.append(ScreenElement(id: ElementID(rawValue: "1/more"), role: .button, rawRole: "AXButton", label: "Mais", actions: ["AXPress"],
+                                                 parent: window, depth: 1, app: PostScreens.app))
+        case .focusedAddress:
+            for index in screen.elements.indices where [.textField, .comboBox].contains(screen.elements[index].role) { screen.elements[index].isFocused = true }
+        case .blank: screen.pageLeftOut = nil
+        }
+        return screen
+    }
+
     private static let video = Rect(x: 280, y: 170, width: 880, height: 500)
 
     private static func page(plays: Bool = false, generation: Int = 1) -> AccessibilitySnapshot {
@@ -51,7 +68,7 @@ struct UnreadPageTests {
 
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
-        _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
+        _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, between: [AccessibilitySnapshot] = [], after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
         answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
     ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
@@ -62,6 +79,7 @@ struct UnreadPageTests {
         let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
             // Only another reading shows the page, never the wait after a step.
             if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), image: image, generation: UInt64(index + 2)) }
+            if index < between.count { return ObservationUpdate(snapshot: between[index], image: image, generation: UInt64(index + 2)) }
             return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
         })
         if picture { await observer.setObservation(ObservationUpdate(snapshot: first, image: image, generation: 1)) }
@@ -159,6 +177,62 @@ struct UnreadPageTests {
         #expect(did.pressed.count == 1 && did.shown.count >= 2 && did.shown.allSatisfy { $0 == false }, "\(did)")
         let never = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(), after: nil, answers: answers, unreadOnceItActed: true)
         #expect(never.pressed.count == 1 && never.shown == [false] && never.told.contains(SpokenMessages.pageNotRead(acted: true)), "\(never)")
+    }
+
+    // MARK: - Nobody knows whether the page came
+
+    /// Safari just opened, in its usual window, and a page that takes a second and a half to come.
+    @Test(arguments: ["toca o vídeo", "play the video", "pausa o vídeo", "pause the video", "abre o vídeo do gato astronauta"], Doubt.allCases)
+    func aVideoWaitsForThePageToCome(said: String, way: Doubt) async {
+        let plays = said.hasPrefix("pau"), before = Self.inDoubt(way)
+        #expect(!before.isPageUnread, "nothing says that it was not read")
+        for after in [0, 20] {
+            let did = await say(said, over: before, then: Self.page(plays: plays, generation: 2), after: after)
+            #expect(did.readings == after + 1 && !did.told.contains(SpokenMessages.pageNotRead()), "\(way) \(did)")
+            if !said.hasPrefix("abre") { #expect(did.pressed == ["control"], "\(way) \(did)") }
+        }
+    }
+
+    /// What Safari gave on a Mac, reading by reading, with its texts covered: in its usual window it has a notice of its own under the bars, and a slow
+    /// page is there with nothing in it before it comes. With the side bar open the page is in the first reading, and nothing is read again.
+    @Test(arguments: [("usualWindow", 1), ("slowPage", 3), ("sideBar", 0)], ["toca o vídeo", "play the video", "pausa o vídeo", "pause the video"])
+    func safariJustOpenedIsReadUntilThePageComes(way: (String, Int), said: String) async throws {
+        let plays = said.hasPrefix("pau"), before = try Self.safari(way.0).prefix(way.1)
+        let page = try Self.safari(way.0 == "sideBar" ? "sideBar" : "usualWindow", button: plays ? "Pausar" : "Reproduzir")[way.0 == "sideBar" ? 0 : 1]
+        let readings = before + [page]
+        let did = await say(said, over: readings[0], then: page, between: Array(readings.dropFirst()))
+        #expect(did.pressed == ["play"] && did.readings == way.1 && !did.told.contains(SpokenMessages.pageNotRead()), "\(way) \(did)")
+    }
+
+    /// `button`: the name that was covered, of the one that plays and pauses.
+    private static func safari(_ way: String, button: String? = nil) throws -> [AccessibilitySnapshot] {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Fixtures/safari-just-opened.json").standardizedFileURL
+        var read = try #require(JSONDecoder().decode([String: [AccessibilitySnapshot]].self, from: Data(contentsOf: file))[way])
+        guard let button else { return read }
+        for screen in read.indices {
+            for index in read[screen].elements.indices where read[screen].elements[index].role == .button && read[screen].elements[index].label == "Xxxxxxxxxx" {
+                (read[screen].elements[index].label, read[screen].elements[index].title) = (button, button)
+                read[screen].elements[index].id = ElementID(rawValue: "1/play")
+            }
+        }
+        return read
+    }
+
+    /// Neither "it is like that already" nor the music application.
+    @Test(arguments: ["toca o vídeo", "play the video", "pausa o vídeo", "pause the video"], Doubt.allCases)
+    func aPageThatNeverComesDecidesNothing(said: String, way: Doubt) async {
+        let did = await say(said, over: Self.inDoubt(way), then: Self.page(), after: nil)
+        #expect(did.pressed.isEmpty && did.told.contains(SpokenMessages.pageNotRead()), "\(way) \(did)")
+        #expect(did.readings <= Int(UnreadPage.ceiling / UnreadPage.rest) + 2, "\(did)")
+    }
+
+    /// What is heard needs no page to be paused, and what is not a video is not looked for.
+    @Test(arguments: Doubt.allCases) func whatNeedsNoVideoDoesNotWait(way: Doubt) async {
+        let screen = Self.inDoubt(way)
+        let paused = await say("pausa o vídeo", over: screen, then: screen, sound: true)
+        #expect(paused.pressed.first == "key" && !paused.told.contains(SpokenMessages.pageNotRead()), "\(paused)")
+        let music = await say("toca a música", over: screen, then: screen)
+        #expect(music.pressed == ["key"] && music.readings == 0, "\(music)")
     }
 
     // MARK: - A page that never shows anything
