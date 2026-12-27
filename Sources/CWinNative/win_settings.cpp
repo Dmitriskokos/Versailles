@@ -456,6 +456,8 @@ struct DrawnKeys {
     std::vector<Key> keys;
     double next = 0;    // when the rule wants to be told of the time
     int pointed = -1;   // the one the mouse holds
+    bool ctrlWaits = false; // a left Ctrl came down, and may be half of AltGr: the next key or the clock says
+    DWORD ctrlAt = 0;
 };
 
 struct Window {
@@ -478,8 +480,9 @@ struct Window {
     bool ownsCom = false;
     Changed changed;
     std::string waiting; // an update that came in the middle of a click or of a choice
+    std::vector<std::function<void()>> asked; // what came while the window was changing, in its order
     HWND focused = nullptr, hovered = nullptr;
-    bool ours = false;         // it is this file that changes the controls, not the person
+    int ours = 0;              // it is this file that changes the controls, not the person: `Ours`
     bool userKeyFocus = false;
     HWND tips = nullptr;       // the names of the buttons without words, for the mouse
     HWND recorder = nullptr;   // while it records
@@ -498,6 +501,54 @@ struct Window {
     }
 };
 Window* g = nullptr;
+
+// While the window changes itself. What the controls say then is not of the person, and what is asked of the window waits for the end: a screen reader
+// has code of its own in this thread, and what it does when a control changes may let the next description in.
+struct Ours {
+    HWND main = g->main;
+    Ours() { ++g->ours; }
+    ~Ours() { if (g && g->main == main && !--g->ours && !g->asked.empty()) PostMessageW(main, WM_APP, 0, 0); }
+    Ours(const Ours&) = delete;
+};
+bool waits(std::function<void()> what) {
+    if (!g || !g->ours) return false;
+    g->asked.push_back(std::move(what));
+    return true;
+}
+unsigned opened = 0; // how many times the app asked for Settings
+
+// While a control is in the middle of something: a click, a choice, the focus. What it says then may change the page or close the window, and Windows
+// goes back into the control after that. So none is destroyed meanwhile: it leaves the page at once, and goes with the next message.
+int within = 0;
+HWND away = nullptr; // where they wait, which nobody sees
+struct Within {
+    Within() { ++within; }
+    ~Within() { if (!--within && away) PostMessageW(away, WM_APP, 0, 0); }
+    Within(const Within&) = delete;
+};
+
+LRESULT CALLBACK awayProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+    if (message == WM_APP && !within) { away = nullptr; DestroyWindow(window); return 0; } // and all that is in it
+    return DefWindowProcW(window, message, w, l);
+}
+
+void discard(HWND control) {
+    if (!within) { DestroyWindow(control); return; }
+    if (GetWindowThreadProcessId(away, nullptr) != GetCurrentThreadId()) {
+        static const bool registered = [] {
+            WNDCLASSW kind{};
+            kind.hInstance = GetModuleHandleW(nullptr);
+            kind.lpfnWndProc = awayProc;
+            kind.lpszClassName = L"VersaillesSettingsAway";
+            return RegisterClassW(&kind) != 0;
+        }();
+        away = registered ? CreateWindowExW(0, L"VersaillesSettingsAway", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr;
+    }
+    ShowWindow(control, SW_HIDE);
+    if (GetFocus() == control) SetFocus(nullptr);
+    if (GetCapture() == control) ReleaseCapture();
+    if (away) SetParent(control, away);
+}
 std::atomic<HWND> levels{nullptr}; // the window, for who tells the level from another thread
 
 int s(int points) { return MulDiv(points, static_cast<int>(g->dpi), 96); }
@@ -510,7 +561,7 @@ RectF exact(const RECT& r) {
 // The app may answer before this comes back, with other items, another page, or by closing the window: no item and nothing of `g` from before is to be
 // used after it, nor after what leaves a field. Who has more to do finds its control again by its `Name`. What is called is a copy: `g` may go meanwhile.
 void tell(const std::wstring& id, const std::wstring& value = L"") {
-    if (const Changed changed = g->changed) changed(utf8FromWide(id + L"\t" + value));
+    if (const Changed changed = g ? g->changed : nullptr) changed(utf8FromWide(id + L"\t" + value));
 }
 
 std::wstring textOf(HWND window) {
@@ -2790,6 +2841,8 @@ void fillFound(const Item& list) {
 
 // Other words were typed in the field at `field`. The mark goes to the first of what was found, which is what Enter chooses.
 void searchAgain(size_t field) {
+    const bool byPerson = !g->ours;
+    const Ours ours;
     std::vector<Item>& items = g->items();
     const std::wstring before = items[field - 1].text;
     const std::vector<size_t> found = items[field + 1].found;
@@ -2801,7 +2854,7 @@ void searchAgain(size_t field) {
     if (items[field - 1].text == before) return;
     setText(items[field - 1].window, items[field - 1].text);
     place();
-    if (!g->ours) NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, items[field - 1].window, OBJID_CLIENT, CHILDID_SELF);
+    if (byPerson) NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, items[field - 1].window, OBJID_CLIENT, CHILDID_SELF);
 }
 
 // The line under the mark, or the first: what Enter and a click choose.
@@ -2812,6 +2865,7 @@ void chooseFound(const Item& list) {
 
 void stopRecording() {
     if (!g->recorder) return;
+    const Ours ours;
     if (const Item* item = itemOf(g->recorder)) setText(item->window, item->text);
     g->recorder = nullptr;
     g->held = g->pressed = g->physicalHeld = g->physicalPressed = 0;
@@ -2914,6 +2968,7 @@ void tellKeys(int what, int key = 0, bool down = false, const std::string& names
 void letKeysGo(bool gone = false) {
     DrawnKeys& drawn = g->drawn;
     if (std::exchange(drawn.pointed, -1) >= 0 && GetCapture() == g->page) ReleaseCapture();
+    drawn.ctrlWaits = false;
     if (drawn.names.empty()) return;
     if (gone) { drawn = {}; KillTimer(g->page, kKeysTimer); tellKeys(VERSAILLES_WIN_DRAWN_KEYS_SHOW); return; }
     std::string names;
@@ -2933,8 +2988,15 @@ bool keysAreHere() {
     return item;
 }
 
+// AltGr is one key, and Windows says it is two: a left Ctrl that nobody pressed, and of the same moment the right Alt. The Alt may not be here yet when
+// the Ctrl comes, so a left Ctrl waits for the next key, or for the next tick of the clock.
+void ctrlIsItself() {
+    if (std::exchange(g->drawn.ctrlWaits, false)) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, VK_LCONTROL, true);
+}
+
 void moveKeys() {
     DrawnKeys& drawn = g->drawn;
+    ctrlIsItself();
     const double now = dobra::seconds();
     if (drawn.next > 0 && now >= drawn.next) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_LATER);
     if (const Item* item = keysOnPage()) InvalidateRect(item->window, nullptr, FALSE);
@@ -2944,19 +3006,22 @@ void moveKeys() {
     if (drawn.next == 0 && !(moving && isAnimated())) KillTimer(g->page, kKeysTimer);
 }
 
-// AltGr is one key, and Windows says it is two: a left Ctrl that nobody pressed, and at the same moment the right Alt.
-bool isCtrlOfAltGr(const MSG& message) {
-    MSG next;
-    return message.wParam == VK_CONTROL && !(message.lParam & (1 << 24))
-        && PeekMessageW(&next, nullptr, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE | PM_QS_INPUT)
-        && (next.message == WM_KEYDOWN || next.message == WM_SYSKEYDOWN) && next.wParam == VK_MENU && next.lParam & (1 << 24) && next.time == message.time;
-}
-
 // Every key that comes to the window, which goes on to where it was going.
 void keyMoved(const MSG& message) {
     const bool down = message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
     if ((!down && message.message != WM_KEYUP && message.message != WM_SYSKEYUP) || (message.hwnd != g->main && !IsChild(g->main, message.hwnd))) return;
-    if ((down && message.lParam & (1 << 30)) || !keysAreHere() || (down && isCtrlOfAltGr(message))) return;
+    if ((down && message.lParam & (1 << 30)) || !keysAreHere()) return;
+    const bool isRight = message.lParam & (1 << 24);
+    if (down && message.wParam == VK_MENU && isRight && message.time == g->drawn.ctrlAt) {
+        if (!std::exchange(g->drawn.ctrlWaits, false)) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, VK_LCONTROL); // it came later than the clock
+    }
+    ctrlIsItself();
+    if (down && message.wParam == VK_CONTROL && !isRight) {
+        g->drawn.ctrlWaits = true;
+        g->drawn.ctrlAt = message.time;
+        SetTimer(g->page, kKeysTimer, 15, nullptr);
+        return;
+    }
     if (!down && message.wParam == VK_SHIFT) { // with both down, Windows tells only of the last one to come up
         for (const int side : {VK_LSHIFT, VK_RSHIFT}) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, side);
         return;
@@ -3065,6 +3130,7 @@ bool chipHeard(const Item& chip, UINT message, WPARAM w, LPARAM l) {
 }
 
 LRESULT CALLBACK controlProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR isTab) {
+    const Within control;
     if (!g) return DefSubclassProc(window, message, w, l);
     if (message == WM_CAPTURECHANGED) resume();
     LRESULT answer;
@@ -3139,6 +3205,7 @@ void boxChanged(const Item& item, bool here) {
 const Item* adderOf(const Item& field);
 
 LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    const Within control;
     const Item* item = g ? itemOf(window) : nullptr;
     if (!item) return DefSubclassProc(window, message, w, l);
     const bool isTallOne = isTall(item->kind);
@@ -3188,6 +3255,7 @@ LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 
 // The list of a search. Letters go on being typed in the field, so the person never has to go back to it.
 LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    const Within control;
     const Item* item = g ? itemOf(window) : nullptr;
     if (!item) return DefSubclassProc(window, message, w, l);
     const HWND field = item[-1].window;
@@ -3328,7 +3396,7 @@ void removeControls() {
     for (Item& item : g->items()) {
         if (!item.window) continue;
         if (g->names) g->names->ClearHwndProps(item.window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, said, 3);
-        DestroyWindow(item.window);
+        discard(item.window);
         item.window = nullptr;
     }
 }
@@ -3514,7 +3582,7 @@ void show(size_t page) {
         page = static_cast<size_t>(there - g->pages.begin());
         if (page >= g->tabs.size()) return; // the answer to what was typed has no such page
     }
-    g->ours = true;
+    const Ours ours;
     if (IsChild(g->page, GetFocus())) SetFocus(g->tabs[page]);
     SendMessageW(g->page, WM_SETREDRAW, FALSE, 0);
     removeControls();
@@ -3525,11 +3593,11 @@ void show(size_t page) {
     for (size_t i = 0; i < g->tabs.size(); ++i) setCheck(g->tabs[i], i == page);
     SendMessageW(g->page, WM_SETREDRAW, TRUE, 0);
     RedrawWindow(g->page, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-    g->ours = false;
 }
 
 // Other controls on the page that is shown: what was being typed, the focus and the scroll go on.
 void rebuild(std::vector<Page>& pages) {
+    const Ours ours;
     struct Typed { Kind kind; std::wstring id, text, told; };
     struct Seen { std::wstring id; LRESULT top, at; };
     std::vector<Seen> seen; // of the lists that are searched
@@ -3543,7 +3611,6 @@ void rebuild(std::vector<Page>& pages) {
         if (isField(item) && (item.kind == Kind::Secret || textOf(item.window) != item.value)) typed.push_back({item.kind, item.id, textOf(item.window), item.value});
     }
     if (isField(focus)) SendMessageW(focused, EM_GETSEL, reinterpret_cast<WPARAM>(&from), reinterpret_cast<LPARAM>(&to));
-    g->ours = true;
     g->userKeyFocus = false;
     SendMessageW(g->page, WM_SETREDRAW, FALSE, 0);
     removeControls();
@@ -3577,7 +3644,6 @@ void rebuild(std::vector<Page>& pages) {
     }
     SendMessageW(g->page, WM_SETREDRAW, TRUE, 0);
     RedrawWindow(g->page, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-    g->ours = false;
     announce(pages[g->shown].items);
 }
 
@@ -3616,7 +3682,7 @@ void syncMode(bool nextSetup, std::vector<Page>& pages) {
     const bool firstLoad = g->pages.empty();
     if (!modeChanged && !firstLoad) return;
 
-    g->ours = true;
+    const Ours ours;
     g->userKeyFocus = false;
     removeControls();
     g->setupMode = nextSetup;
@@ -3651,9 +3717,9 @@ void syncMode(bool nextSetup, std::vector<Page>& pages) {
         if (g->setupProgress) {
             static const GUID said[] = {LiveSetting_Property_GUID};
             if (g->names) g->names->ClearHwndProps(g->setupProgress, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, said, 1);
-            DestroyWindow(std::exchange(g->setupProgress, nullptr));
+            discard(std::exchange(g->setupProgress, nullptr));
         }
-        for (HWND tab : g->tabs) DestroyWindow(tab);
+        for (HWND tab : g->tabs) discard(tab);
         g->tabs.clear();
         g->pages.swap(pages);
         for (const Page& page : g->pages) {
@@ -3664,7 +3730,6 @@ void syncMode(bool nextSetup, std::vector<Page>& pages) {
         placeTabs();
         show(0);
     }
-    g->ours = false;
     RedrawWindow(g->main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
@@ -3677,25 +3742,30 @@ void receive(const std::string& description, const std::wstring& section) {
     std::vector<Page> pages = pagesOf(lines);
     if (pages.empty()) return;
     const Fields window = lines[0][0] == L"window" ? lines[0] : Fields(); // its title, and where to go
-    if (window.size() > 1) setText(g->main, window[1]);
+    if (window.size() > 1) {
+        const Ours ours;
+        setText(g->main, window[1]);
+    }
     const bool nextSetup = pages[0].setup.active;
     if (g->pages.empty() || nextSetup != g->setupMode) {
         syncMode(nextSetup, pages);
     } else if (nextSetup) {
         const bool sameStep = g->pages[0].setup.step == pages[0].setup.step && g->pages[0].setup.storyWidth == pages[0].setup.storyWidth;
         if (sameStep && sameControls(g->items(), pages[0].items)) {
-            g->ours = true;
+            const Ours ours;
             g->pages[0].setup = pages[0].setup;
             refresh(g->items(), pages[0].items);
             pages[0].items = std::move(g->items());
             g->pages.swap(pages);
             updateSetupProgress(true);
-            g->ours = false;
         } else {
-            if (!sameStep) g->scroll = 0;
-            rebuild(pages);
-            SetWindowTextW(g->page, g->pages[0].title.c_str());
-            updateSetupProgress(true);
+            {
+                const Ours ours;
+                if (!sameStep) g->scroll = 0;
+                rebuild(pages);
+                SetWindowTextW(g->page, g->pages[0].title.c_str());
+                updateSetupProgress(true);
+            }
             if (!sameStep) {
                 if (HWND first = fallbackFocus()) SetFocus(first);
                 if (!g) return;
@@ -3712,11 +3782,11 @@ void receive(const std::string& description, const std::wstring& section) {
             if (pages[i].id == section || (section.empty() && pages[i].id == before)) { wanted = i; break; }
         commitAll();
         if (!g || mine != last) return; // what came meanwhile is newer
-        g->ours = true;
+        const Ours ours;
         removeControls();
         g->pages.swap(pages);
         g->shown = wanted;
-        for (HWND tab : g->tabs) DestroyWindow(tab);
+        for (HWND tab : g->tabs) discard(tab);
         g->tabs.clear();
         for (const Page& page : g->pages) {
             g->tabs.push_back(make(L"BUTTON", page.title, WS_VISIBLE | BS_AUTORADIOBUTTON | (g->tabs.empty() ? WS_TABSTOP | WS_GROUP : 0), g->main, controlProc, true));
@@ -3728,11 +3798,10 @@ void receive(const std::string& description, const std::wstring& section) {
         if (hadFocus && wanted < g->tabs.size()) SetFocus(g->tabs[wanted]);
         RedrawWindow(g->main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     } else if (sameControls(g->items(), pages[g->shown].items)) {
-        g->ours = true;
+        const Ours ours;
         refresh(g->items(), pages[g->shown].items);
         pages[g->shown].items = std::move(g->items());
         g->pages.swap(pages);
-        g->ours = false;
     } else {
         rebuild(pages);
     }
@@ -3764,8 +3833,11 @@ void heard(HWND control, UINT code) {
         item->empty = !item->empty;
         InvalidateRect(control, nullptr, TRUE);
     }
-    if (code == EN_CHANGE && isTall(item->kind)) fitBar(control);
-    if (code == EN_CHANGE && item->kind == Kind::Text) turnAdders();
+    if (code == EN_CHANGE) {
+        const Ours ours;
+        if (isTall(item->kind)) fitBar(control);
+        if (item->kind == Kind::Text) turnAdders();
+    }
     if (g->ours) return;
     // In a field that adds to a list, a comma ends the word, as on the Mac. The field is emptied here: the next word may be on its way.
     if (code == EN_CHANGE && item->kind == Kind::Text && adderOf(*item) && textOf(control).find(L',') != std::wstring::npos) {
@@ -3819,7 +3891,10 @@ void heard(HWND control, UINT code) {
                 g->physicalPressed |= bit;
             }
         }
-        setText(control, item->value);
+        {
+            const Ours ours;
+            setText(control, item->value);
+        }
         tell(item->id);
         return;
     case Kind::List:
@@ -3928,8 +4003,8 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_TIMER: if (w == kDragTimer) moveRows(); else if (w == kKeysTimer) moveKeys(); return 0;
     case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_LBUTTONUP: case WM_CAPTURECHANGED:
         return keyPointed(message, l) ? 0 : DefWindowProcW(window, message, w, l);
-    case WM_SIZE: if (!g->ours && !g->pages.empty()) { g->ours = true; place(); g->ours = false; } return 0;
-    case WM_COMMAND: heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0;
+    case WM_SIZE: if (!g->ours && !g->pages.empty()) { const Ours ours; place(); } return 0;
+    case WM_COMMAND: { const Within notice; heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0; }
     case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
         SetTextColor(reinterpret_cast<HDC>(w), g->theme.text.ToCOLORREF());
         SetBkColor(reinterpret_cast<HDC>(w), g->theme.field.ToCOLORREF());
@@ -3999,11 +4074,10 @@ void look() {
 
     for (HWND tab : g->tabs) dress(tab);
     if (!g->pages.empty()) {
-        g->ours = true;
+        const Ours ours;
         for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind, item.look);
         placeTabs();
         place();
-        g->ours = false;
         RedrawWindow(g->main, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     }
     for (HFONT font : before) if (font) DeleteObject(font);
@@ -4024,6 +4098,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_COMMAND: {
+        const Within notice;
         if (LOWORD(w) == IDOK && !l) { enter(); return 0; }
         if (LOWORD(w) == IDCANCEL && !l) { escape(); return 0; }
         if (l) {
@@ -4067,7 +4142,10 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         look();
         return 0;
     }
-    case WM_APP: update(std::exchange(g->waiting, {})); return 0;
+    case WM_APP:
+        for (const auto& what : std::exchange(g->asked, {})) what();
+        if (g) update(std::exchange(g->waiting, {}));
+        return 0;
     case kLevel:
         for (Item& item : g->items()) {
             if (item.kind != Kind::Level || item.width == static_cast<int>(w)) continue;
@@ -4088,23 +4166,27 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_CLOSE: close(); return 0;
     case WM_DESTROY:
         levels = nullptr;
-        g->ours = true;
+        ++g->ours;
         if (g->setupProgress) {
             static const GUID said[] = {LiveSetting_Property_GUID};
             if (g->names) g->names->ClearHwndProps(g->setupProgress, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, said, 1);
             g->setupProgress = nullptr;
         }
         removeControls();
+        for (HWND tab : g->tabs) discard(tab);
+        g->tabs.clear();
         return 0;
     case WM_NCDESTROY: {
         freeLook();
         if (g->names) g->names->Release();
         const bool ownsCom = g->ownsCom;
         const Changed changed = std::move(g->changed);
+        const auto asked = std::move(g->asked);
         delete g;
         g = nullptr;
         if (ownsCom) CoUninitialize();
         if (changed) changed("window.closed\t"); // only now: the app may open another at once
+        for (const auto& what : asked) what(); // and may have asked for it while this one went
         return 0;
     }
     default: break;
@@ -4156,6 +4238,8 @@ void createWindow(bool hidden, HICON icon) {
 } // namespace
 
 void open(const std::string& description, const std::string& section, bool hidden, HICON icon, Changed changed) {
+    if (waits([=] { open(description, section, hidden, icon, changed); })) return;
+    ++opened;
     if (!g) createWindow(hidden, icon);
     if (!g) return;
     g->changed = std::move(changed);
@@ -4171,7 +4255,7 @@ void open(const std::string& description, const std::string& section, bool hidde
 }
 
 void update(const std::string& description) {
-    if (!g || description.empty()) return;
+    if (!g || description.empty() || waits([=] { update(description); })) return;
     // Until a click ends, or a list closes, the control has to be the same one, or what is being done with it is lost.
     const HWND held = GetCapture();
     const auto isOpen = [](const Item& item) { return item.kind == Kind::List && SendMessageW(item.window, CB_GETDROPPEDSTATE, 0, 0); };
@@ -4182,10 +4266,11 @@ void update(const std::string& description) {
 }
 
 void close() {
-    if (!g) return;
+    if (!g || waits([] { close(); })) return;
     const HWND main = g->main;
+    const unsigned before = opened;
     commitAll();
-    if (g && g->main == main) DestroyWindow(main);
+    if (g && g->main == main && opened == before) DestroyWindow(main); // or else what was typed made the app open it again
 }
 
 bool dialogMessage(MSG* message) {

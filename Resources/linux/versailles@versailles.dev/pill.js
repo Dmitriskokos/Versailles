@@ -221,26 +221,33 @@ export class Pill {
 
     // MARK: Under a question
 
-    /** What is wrong with the answer, or what is heard of it. It takes a line of the room of the question, which moves nothing. */
+    /**
+     * What is wrong with the answer, or what is heard of it. It takes a line of the room of the question, which may widen the pill.
+     * True when its buttons moved with the edges, as for `setInvitation`.
+     */
     setHint(text, isHeard) {
         this._hint = text ?? '';
         this._detail.clutter_text.ellipsize = isHeard ? Pango.EllipsizeMode.START : Pango.EllipsizeMode.END;
-        this._resize();
+        return this._resize();
     }
 
     /** How to answer it by voice: only when both fit in a line each. */
     setInvitation(text) {
         this._invitation = text ?? '';
-        this._resize();
+        return this._resize();
     }
 
     /** A question takes the width of the line under it, so that the line is never cut. Other faces have no such line. */
     _resize() {
-        if (!this.isOpen || this._face?.kind !== 'question') return this._lay();
-        const {width, height} = this._measure();
+        if (!this.isOpen || this._face?.kind !== 'question') {
+            this._lay();
+            return false;
+        }
+        const was = this._motion.toWidth, {width, height} = this._measure();
         this._motion = Motion.to(this._motion, now(), width, {height, inPlace: true, reduced: !St.Settings.get().enable_animations});
         this._dress();
         this._go();
+        return width !== was;
     }
 
     scroll(lines) {
@@ -260,6 +267,17 @@ export class Pill {
     offer(isOn) {
         if (isOn) this._bringButtons(0);
         else this._cancelButtons();
+    }
+
+    get hasButtons() { return !!this._areButtonsIn; }
+
+    /** Held, they stay where they are seen and take no press. One that was down is let go of without a click. */
+    hold(isHeld) {
+        for (const name of this._group()) {
+            const button = this._buttons[name];
+            if (isHeld) button.fake_release();
+            button.reactive = !isHeld;
+        }
     }
 
     // MARK: Measures

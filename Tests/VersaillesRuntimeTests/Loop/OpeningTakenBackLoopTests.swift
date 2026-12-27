@@ -96,6 +96,85 @@ struct OpeningTakenBackLoopTests {
                        shown: await overlay.states.compactMap(\.1), isIdle: isIdle)
     }
 
+    /// Two requests of their own in one session, the second `after` the first is done: with the shortcut, or typed.
+    private func askedByItself(
+        _ second: String, first: String = "abre o Contas", locale: String = "pt-BR", between: String? = nil, after: Duration = .seconds(3),
+        wasRunning: Bool = false, touched: UserInputEvent? = nil
+    ) async -> (asked: [String], quit: [AppRef]) {
+        let maps = AppRef(bundleID: "com.example.Mapas", name: "Mapas", pid: 9), time = ManualTimeSource()
+        let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened, maps]), asked = Asked()
+        let session = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
+            router: FakeTurnRouter { transcript, _ in
+                await asked.add(transcript.text)
+                let action: Action? = switch transcript.text {
+                case "abre o Contas", "open Contas": .openApplication(name: "Contas")
+                case "abre o Mapas", "open the Mapas": .openApplication(name: "Mapas")
+                case "rola pra baixo": .scroll(target: .focused, dx: 0, dy: -400)
+                default: nil
+                }
+                return .local(steps: action.map { [LoopTestFixtures.step($0, origin: .fastPath)] } ?? [], spokenReply: nil)
+            },
+            gate: FakeStepGate { _, _ in .allow },
+            executor: FakeStepExecutor { step in
+                var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+                guard case let .openApplication(name) = step.action else { return result }
+                (result.openedApplication, result.openedApplicationWasRunning) = (name == "Mapas" ? maps : Self.opened, wasRunning)
+                return result
+            },
+            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
+            applications: applications), applicationResolver: Installed(), timeSource: time.source)
+        func ask(_ text: String) async {
+            var request = LoopTestFixtures.transcript(text, locale: locale)
+            (request.providerID, request.origin) = (FastPathEngine.typedProviderID, .shortcut)
+            await session.runTurn(transcript: request)
+        }
+        await ask(first)
+        if let between { await ask(between) }
+        if let touched { await session.handleUserInputEvent(touched) }
+        time.advance(by: after)
+        await ask(second)
+        await session.stop()
+        return (await asked.texts, applications.recordedQuitApplications())
+    }
+
+    @Test("asked by itself right after, another app takes the place of the one opened by mistake",
+          arguments: [("abre o Contas", "não, o Mapas", "abre o Mapas", "pt-BR"), ("abre o Contas", "Não, abre o Mapas", "abre o Mapas", "pt-BR"),
+                      ("open Contas", "no, the Mapas", "open the Mapas", "en-US")])
+    func byItself(_ said: (first: String, second: String, asked: String, locale: String)) async {
+        let outcome = await askedByItself(said.second, first: said.first, locale: said.locale)
+        #expect(outcome.asked == [said.first, said.asked])
+        #expect(outcome.quit == [Self.opened])
+    }
+
+    @Test("asked by itself, an app that was open already stays, and the other one opens")
+    func byItselfWasThere() async {
+        let outcome = await askedByItself("não, o Mapas", wasRunning: true)
+        #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
+        #expect(outcome.quit.isEmpty)
+    }
+
+    @Test("asked by itself, an app the person clicked or typed in since stays", arguments: [UserInputEvent.mouseClicked, .keyPressed])
+    func byItselfTouched(_ event: UserInputEvent) async {
+        let outcome = await askedByItself("não, o Mapas", touched: event)
+        #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
+        #expect(outcome.quit.isEmpty)
+    }
+
+    @Test("asked by itself, only another app said as a correction closes anything",
+          arguments: ["o Mapas", "não, deixa pra lá", "não, o Contas", "não, o relatório"])
+    func byItselfNearMiss(second: String) async {
+        let outcome = await askedByItself(second)
+        #expect(outcome.quit.isEmpty)
+        #expect(!outcome.asked.contains("abre o Mapas"))
+    }
+
+    @Test("asked long after, or after something else was done, the first app stays", arguments: [(String?.none, Duration.seconds(11)), ("rola pra baixo", Duration.seconds(3))])
+    func byItselfLater(_ scenario: (between: String?, after: Duration)) async {
+        let outcome = await askedByItself("não, o Mapas", between: scenario.between, after: scenario.after)
+        #expect(outcome.quit.isEmpty)
+        #expect(outcome.asked.last == "não, o Mapas")
+    }
+
     @Test("another app takes its place, and only an app this request launched is closed",
           arguments: [false, true, nil] as [Bool?], [true, false])
     func replaced(wasRunning: Bool?, inPieces: Bool) async {

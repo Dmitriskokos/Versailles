@@ -571,6 +571,8 @@ public actor SessionCoordinator {
     /// The microphone of an answer that already came, on its way to being closed. The step does not wait for it.
     private var answerMicrophoneClosing: Task<Void, Never>?
     private var isExecutingStep = false
+    /// A step is opening something in a folder macOS asks about (`PermissionWait`).
+    private var isAwaitingPermission = false
     /// The last of what is drawn for a step while it already runs (`drawBehind`).
     private var drawing: Task<Void, Never>?
     private var finishedTurnIDs: Set<UUID> = []
@@ -763,6 +765,8 @@ public actor SessionCoordinator {
         /// When the request that launched it began; nil when it was open already.
         var launchedSince: Date?
         var frontBefore: AppRef?
+        /// A request before this one brought it (`openingOfTheRequestBefore`).
+        var isOfTheRequestBefore = false
     }
     private var turnOpening: Opening? {
         if let turnPlaces, turnOpenedApplication.map({ Self.sameApplication($0, turnPlaces.app) }) != false { return turnPlaces }
@@ -1422,7 +1426,8 @@ public actor SessionCoordinator {
             return
         }
 
-        guard state == .acting, let source = interruptDetector.consume(event) else { return }
+        // A click or a key while the system asks is the person answering it, not taking over.
+        guard state == .acting, !isAwaitingPermission, let source = interruptDetector.consume(event) else { return }
         await interrupt(source: source)
     }
 
@@ -3281,6 +3286,7 @@ public actor SessionCoordinator {
         let turnDeadline = timeSource.now().advanced(by: configuration.turnTimeLimit)
         endPhrase()
         var executedSteps = 0
+        defer { keepOpening(after: executedSteps, generation: generation) }
         turnBegan = Date()
         turnOpenedApplication = nil
         turnCopiedIn = nil
@@ -3295,6 +3301,8 @@ public actor SessionCoordinator {
         turnItem = spoken?.item
         turnEmptyField = spoken?.filled
         turnOpenedWhileSpeaking = spoken?.opened
+        // Only the request right before may be taken back. The rest of its own sentence is not another one.
+        if spoken == nil, !transcript.continuesLastAction { dependencies.recentRequest.note(opened: nil, at: timeSource.now()) }
         defer { keepSpokenPart(of: transcript, generation: generation) }
         forgetTheLastTurn(for: transcript, continuedQuestion: continuedQuestion, pausesPlayer: pausesPlayer)
         turnCreatedItemApplication = createdItemApplication ?? turnItem.flatMap { $0.isLost ? nil : $0.application }
@@ -8211,6 +8219,7 @@ public actor SessionCoordinator {
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
         let wayBack = await wayBack(from: step, context: gateContext)
+        let permission = waitForPermission(on: step.action)
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
@@ -8225,6 +8234,8 @@ public actor SessionCoordinator {
             )
         }
         isExecutingStep = false
+        permission?.cancel()
+        isAwaitingPermission = false
         if !executionResult.hiddenBehind.isEmpty, case .click(.element, _, _) = step.action, let hidden = approvedTarget {
             if let clicked = await clickFromUnder(
                 executionResult.hiddenBehind, step: step, target: hidden, application: gateContext.focusedApp,
@@ -10019,6 +10030,17 @@ public actor SessionCoordinator {
         )
     }
 
+    /// For a step that may stop on the system's question: from now the person's hands answer it, and once it takes long
+    /// the pill says what is waited for. Cancelled when the step is over.
+    private func waitForPermission(on action: Action) -> Task<Void, Never>? {
+        guard let folder = PermissionWait.folder(of: action, on: system) else { return nil }
+        isAwaitingPermission = true
+        return Task { [overlay = dependencies.overlay, timeSource] in
+            guard (try? await timeSource.sleep(timeSource.now().advanced(by: PermissionWait.patience))) != nil, !Task.isCancelled else { return }
+            await overlay.show(state: .acting, detail: PermissionWait.notice(folder: folder))
+        }
+    }
+
     /// Kept before the step runs.
     private func wayBack(from step: ActionStep, context: StepGateContext) async -> WaysBack.Step {
         var way = WaysBack.Step(action: step.action, context: context)
@@ -10928,7 +10950,7 @@ public actor SessionCoordinator {
         }
         var stillOpen: String?
         // Nobody asked for this one to go: with the person in it since, it stays, and the right one comes over it.
-        let theirs = transcript.replacedOpening != nil && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
+        let theirs = (transcript.replacedOpening != nil || opening.isOfTheRequestBefore) && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
         if !theirs, let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch let reason as ScreenOutOfReach { throw reason } catch { stillOpen = opening.app.name }
         }
@@ -10941,7 +10963,28 @@ public actor SessionCoordinator {
         if let told = openingToTakeBack, told.request == transcript.id { return told.opening }
         return partOfTheSameSpeech(as: transcript).flatMap { part in
             part.opened.map { Opening(app: $0, launchedSince: part.launched ? part.began : nil, frontBefore: part.frontBefore) }
-        }
+        } ?? openingOfTheRequestBefore(transcript)
+    }
+
+    /// "Abre o Editor", and in a request of its own right after, "não, a Calculadora". Only another app in its place counts here: a
+    /// "deixa pra lá" said by itself closes nothing.
+    private func openingOfTheRequestBefore(_ transcript: Transcript) -> Opening? {
+        guard transcript.isFinal, transcript.replacedOpening == nil, openQuestion == nil, transcript.measured != .loudspeaker,
+              transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker,
+              let last = dependencies.recentRequest.opening(now: timeSource.now()) else { return nil }
+        let opening = Opening(app: last.app, launchedSince: last.launchedSince, frontBefore: last.frontBefore, isOfTheRequestBefore: true)
+        guard case .replaced = takenBack(opening, by: transcript) else { return nil }
+        return opening
+    }
+
+    /// As a turn ends: what it opened may still be taken back by the next request, when opening it is all the turn did.
+    private func keepOpening(after steps: Int, generation: UInt64) {
+        guard activeTurnGeneration == generation, steps > 0 else { return }
+        let isAllOpening = steps == turnLocalSteps.count - turnStepsDoneWhileSpeaking.count
+            && turnLocalSteps.allSatisfy { if case .openApplication = $0 { true } else { false } }
+        let opening = isAllOpening ? turnOpening : nil
+        dependencies.recentRequest.note(
+            opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
     }
 
     private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {

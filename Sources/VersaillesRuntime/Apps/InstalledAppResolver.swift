@@ -62,6 +62,11 @@ public struct InstalledAppResolver: InstalledAppResolving {
 
     public func otherNames(of application: FastPathApplication) -> [String] { matcher.otherNames(of: application.bundleID) }
 
+    public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        matcher.apps(beginningWith: name) { isWanted(FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID)) }
+            .map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+    }
+
     public func isApplicationNameContinued(_ name: String) -> Bool? {
         matcher.isNameContinued(name)
     }
