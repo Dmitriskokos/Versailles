@@ -148,10 +148,11 @@ actor WindowsVoiceModels {
     /// Finishes every removal left by an earlier opening, one after another. Called once when the app opens.
     func finishRemovals() async {
         for model in models where folder(of: model).map(Self.removalIsPending) == true {
+            // One thing at a time, as for what the person asks. What they began meanwhile goes on, and the rest waits for
+            // the next opening.
             guard job == nil else { return }
-            phase = .removing(model.id)
-            moved?()
-            await end(of: model, remove(model))
+            perform(.remove(model.id))
+            await job?.value
         }
     }
 
@@ -284,11 +285,12 @@ actor WindowsVoiceModels {
         for name in libraries where files.fileExists(atPath: folder.appendingPathComponent(name).path) {
             try? files.removeItem(at: folder.appendingPathComponent(name))
         }
-        if (try? files.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? files.removeItem(at: folder) }
         let leftModel = modelAndIndex.filter { files.fileExists(atPath: folder.appendingPathComponent($0).path) }
         let leftLibraries = libraries.filter { files.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        // With only libraries left, the marker stays: the next opening collects them silently. With nothing left it
+        // goes first, or the folder it is in would not be empty.
         if leftModel.isEmpty && leftLibraries.isEmpty { try? files.removeItem(at: folder.appendingPathComponent(removalMarker)) }
-        // With only libraries left, the marker stays: the next opening collects them silently.
+        if (try? files.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? files.removeItem(at: folder) }
         return (leftModel, leftLibraries)
     }
 

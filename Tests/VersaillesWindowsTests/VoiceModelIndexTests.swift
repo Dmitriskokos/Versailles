@@ -257,16 +257,17 @@ import Testing
         #expect(opened(index, in: after) == ["encoder.int8.onnx"])
     }
 
-    /// An old `opened` note was a working index: it keeps the normal two-opening trial.
+    /// An old `opened` note was a working index: it is used as it is, and one made again is on trial as any other.
     @Test func anOldOpenedNoteKeepsTheNormalTrial() throws {
-        let index = try pinned()
+        let index = try pinned(), note = path("encoder.index.txt")
         try putModel()
         _ = opened(index)
-        try Data("engine model opened".utf8).write(to: path("encoder.index.txt"))
-        // The first new opening is interrupted after writing `opening`.
-        let after = try diskWhenTheAppDies(index)
-        #expect(opened(index, in: after) == ["encoder.index.onnx"])
-        let twice = try diskWhenTheAppDies(index, in: after)
+        try Data("engine model opened".utf8).write(to: note)
+        #expect(opened(index) == ["encoder.index.onnx"])
+        #expect(try String(contentsOf: note, encoding: .utf8) == "engine model opened")
+        try FileManager.default.removeItem(at: path("encoder.index.onnx"))
+        // Two openings that end the app: the second one still gets the index, and the third does not.
+        let twice = try diskWhenTheAppDies(index, in: diskWhenTheAppDies(index))
         #expect(opened(index, in: twice) == ["encoder.int8.onnx"])
     }
 

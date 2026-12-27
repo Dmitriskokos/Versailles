@@ -183,7 +183,7 @@ private struct Downloaded: Sendable {
         #expect(FileManager.default.fileExists(atPath: folder.path))
         #expect(try Data(contentsOf: other) == Data("keep".utf8))
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("encoder.int8.onnx").path))
-        #expect(FileManager.default.fileExists(atPath: marker(in: folder).path), "the libraries and the marker remain for the next opening")
+        #expect(!FileManager.default.fileExists(atPath: marker(in: folder).path), "nothing is left for the next opening")
     }
 
     /// A new download takes the folder over, even one that fails before its first byte: a later opening removes nothing.
@@ -200,6 +200,25 @@ private struct Downloaded: Sendable {
         let reopened = WindowsVoiceModels(root: models.root, settings: try #require(models.root).lastPathComponent, models: [.huge])
         await reopened.finishRemovals()
         #expect(try Data(contentsOf: encoder) == Data("new-model".utf8))
+    }
+
+    /// The removal of the opening takes the same turn as the ones the person asks for: nothing is downloaded over it.
+    @Test func nothingIsDownloadedWhileTheOpeningFinishesARemoval() async throws {
+        let model = tiny()
+        let models = try models(installed: [model], of: [model, .huge])
+        let folder = try #require(models.folder(of: model))
+        try Data().write(to: marker(in: folder))
+        let key = WindowsParakeet.folderKey(folder)
+        // A load under way, which the removal waits for.
+        try #require(WindowsParakeet.enterLoad(key: key))
+        let opening = Task { await models.finishRemovals() }
+        await pollWhile { await models.phase != .removing(model.id) }
+        await models.perform(.download(WindowsVoiceModel.huge.id))
+        #expect(await models.phase == .removing(model.id))
+        WindowsParakeet.leaveLoad(key: key)
+        await opening.value
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(await models.phase == .idle)
     }
 
     /// Every pending model is finished, one after another, by the same opening call.

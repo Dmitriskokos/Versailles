@@ -795,13 +795,14 @@ import VersaillesRuntime
                 return nil
             }
         }
+        // Named first: written inside the choice, the compiler cannot tell what it is.
+        let failingCheck: @Sendable () -> Bool = {
+            entered.signal()
+            finish.wait()
+            return false
+        }
         let engine = WindowsParakeet(
-            folder: folder, keepLoaded: { true },
-            verify: duringVerification ? {
-                entered.signal()
-                finish.wait()
-                return false
-            } : nil,
+            folder: folder, keepLoaded: { true }, verify: duringVerification ? failingCheck : nil,
             onLoadFailed: { failures.update { $0 += 1 } }, hooks: hooks
         )
         entered.wait()
