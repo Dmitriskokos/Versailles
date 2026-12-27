@@ -13,6 +13,18 @@ public protocol PageInstructionScanning: Sendable {
     /// What is known of the whole tree of the document `snapshot` shows, read once per document and kept; nil when it
     /// could not be read. A long page is read in parts: the first is waited for, the others are not.
     func pageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan?
+    /// What is known already, waiting for nothing: for a step that only moves over the page.
+    func pageInstructionScanSoFar(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan?
+    /// Waits for the last part of the reading, for a step that may not go on less. A reading that was given up on is begun again. Still
+    /// not whole when the document could not be read to its end.
+    func wholePageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan?
+}
+
+extension PageInstructionScanning {
+    public func pageInstructionScanSoFar(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? { nil }
+    public func wholePageInstructionScan(for snapshot: AccessibilitySnapshot) async -> PageInstructionScan? {
+        await pageInstructionScan(for: snapshot)
+    }
 }
 
 /// What the reading of a document's tree found so far.
@@ -41,6 +53,10 @@ struct PageScanCache {
         var idleParts = 0
         var isStuck: Bool { idleParts > 1 }
         var parts = 1
+        /// Something changed on the screen while it was not whole.
+        var changed = false
+        /// It was read once more for that: a page that never rests is not read forever.
+        var isReadAgain = false
     }
 
     private(set) var order: [ScreenDocument] = []
@@ -62,10 +78,39 @@ struct PageScanCache {
         }
     }
 
+    /// What a reading in parts already passed may be other now.
+    mutating func changed(_ document: ScreenDocument) {
+        guard entries[document]?.latest?.isWhole != true else { return }
+        entries[document]?.changed = true
+    }
+
+    /// The query of the next part. The first one asked for after a change begins the page again, once.
+    mutating func nextQuery(for document: ScreenDocument) -> AccessibilityQuery? {
+        if let entry = entries[document], entry.changed, !entry.isReadAgain {
+            readAgain(document)
+            entries[document]?.isReadAgain = true
+        }
+        return entries[document]?.query
+    }
+
+    /// Begins the reading again, keeping what was found.
+    mutating func readAgain(_ document: ScreenDocument) {
+        entries[document]?.query.sweep = UUID()
+        entries[document]?.idleParts = 0
+        entries[document]?.parts = 1
+    }
+
+    mutating func forget(_ document: ScreenDocument) {
+        entries.removeValue(forKey: document)?.first.cancel()
+        order.removeAll { $0 == document }
+    }
+
     /// Takes in a part of the reading named `sweep`. `counts`: it is one more, and was not cut short for another reading.
     mutating func update(_ document: ScreenDocument, sweep: UUID?, with part: PageInstructionScan, counts: Bool) {
         guard var entry = entries[document], entry.query.sweep == sweep else { return }
         var part = part
+        // The last part of a reading in parts with a change in the middle is not the last: the page is read once more.
+        if entry.changed, !entry.isReadAgain, entry.latest != nil { part.isWhole = false }
         // What was found stays found, whatever the page became since.
         if let before = entry.latest?.assessment, before.probability > part.assessment.probability { part.assessment = before }
         if counts {
