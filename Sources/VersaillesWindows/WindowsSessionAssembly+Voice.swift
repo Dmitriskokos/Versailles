@@ -544,7 +544,7 @@ extension WindowsSessionAssembly {
 
     /// Starts a voice listening turn, of a request that began. False: another request goes on, and nothing opened.
     @discardableResult
-    private func listen(held: Bool = false, conversation: Bool = false) async -> Bool {
+    private func listen(held: Bool = false, conversation: Bool = false, cutsARequest: Bool = false) async -> Bool {
         await ensureSession()
         if let trouble = await whyItCannotHear() {
             // The shortcut and the bar may have opened it ahead.
@@ -556,7 +556,7 @@ extension WindowsSessionAssembly {
         lastVoiceTrouble.forget()
         let isOver = await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation) {
             if held { listening.theHoldIsNext() }
-            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: false) ?? true
+            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest) ?? true
             if held, !isOver { listening.theHoldIsNext(false) }
             return isOver
         }
@@ -716,7 +716,7 @@ extension WindowsSessionAssembly {
             await stopListening()
         } else {
             await requests.begins(opensMicrophone: true)
-            await listen()
+            if await !listen(cutsARequest: true) { missedWords() }
         }
     }
 
