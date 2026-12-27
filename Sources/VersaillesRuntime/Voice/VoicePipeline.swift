@@ -120,6 +120,9 @@ public actor VoicePipeline {
         public var releasedAt: (@Sendable () -> UInt64?)?
         /// How loud the voice of a request said with the shortcut held was, once it became words (``HeldVoiceLevel``).
         public var voiceHeard: (@Sendable (Float) -> Void)?
+        /// Whether a request said with the shortcut held became no words because it came in too low for them. Told before its
+        /// ``VoiceEvent/endpointReached``, and taken back when the microphone opens again.
+        public var voiceWasTooLow: (@Sendable (Bool) -> Void)?
         /// Told of all words before they are handed over. Nil: nobody waits for them.
         public var onTheirWay: WordsOnTheirWay?
 
@@ -132,8 +135,10 @@ public actor VoicePipeline {
             hostTime: (@Sendable () -> UInt64)? = nil,
             releasedAt: (@Sendable () -> UInt64?)? = nil,
             voiceHeard: (@Sendable (Float) -> Void)? = nil,
+            voiceWasTooLow: (@Sendable (Bool) -> Void)? = nil,
             onTheirWay: WordsOnTheirWay? = nil
         ) {
+            self.voiceWasTooLow = voiceWasTooLow
             self.onTheirWay = onTheirWay
             self.voiceHeard = voiceHeard
             self.releasedAt = releasedAt
@@ -313,6 +318,7 @@ public actor VoicePipeline {
 
         self.session = session
         isListening = true
+        dependencies.voiceWasTooLow?(false)
         detector.reset()
         heldVoice = HeldVoiceLevel()
         voiceAtTheRelease = VoiceAtTheRelease()
@@ -888,15 +894,18 @@ public actor VoicePipeline {
             return
         }
         await pending.waitForFinal(timeout: configuration.finalDrainTimeout)
+        var becameWords = false
         for transcript in pending.drainAndResetFinal() {
-            if transcript.isFinal, transcript.text.contains(where: \.isLetter), let level = heldVoice.level {
-                dependencies.voiceHeard?(level)
+            if transcript.isFinal, transcript.text.contains(where: \.isLetter) {
+                becameWords = true
+                if let level = heldVoice.level { dependencies.voiceHeard?(level) }
             }
             publish(transcript)
         }
         pending.areHandedOn()
         // A stop() that crossed the wait already tore listening down and emits nothing more.
         guard listenGeneration == generation, isListening else { return }
+        if !becameWords, let level = heldVoice.level, level < HeldVoiceLevel.low { dependencies.voiceWasTooLow?(true) }
         endRelease()
         listenGeneration &+= 1
         startingListenToken = nil

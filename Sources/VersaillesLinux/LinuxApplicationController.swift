@@ -111,17 +111,17 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
     /// moment after it exists, and is waited for a little; one that stays behind is told as it is.
     private func window(besides before: ShellState, _ isWanted: (ShellWindow) -> Bool) async throws -> ShellWindow? {
         let known = Set(before.windows.map(\.id))
-        var behind = 0
-        for _ in 0..<50 {
-            let windows = try await shell.state().windows.filter { $0.isMain && isWanted($0) }
+        var cameAt: ContinuousClock.Instant?
+        let found = try await shell.firstState(within: .seconds(5)) { state -> ShellWindow? in
+            let windows = state.windows.filter { $0.isMain && isWanted($0) }
             if let window = windows.first(where: \.focused) { return window }
-            if let window = windows.first(where: { !known.contains($0.id) }) {
-                behind += 1
-                if behind > 10 { return window }
-            }
-            try await Task.sleep(for: .milliseconds(100))
+            guard let window = windows.first(where: { !known.contains($0.id) }) else { return nil }
+            let since = cameAt ?? .now
+            cameAt = since
+            return since.duration(to: .now) >= .seconds(1) ? window : nil
         }
-        return nil
+        if let found, !known.contains(found.id) { PlacedWindows.shared.opened(found.id) }
+        return found
     }
 
     private static func check(_ url: URL) throws {
@@ -147,10 +147,7 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
             throw VersaillesError.system(operation: "activateApplication", code: 0)
         }
         try await shell.call("Activate", Number(id: window.id))
-        for _ in 0..<20 {
-            if try await shell.state().front?.pid == app.pid { return }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        if try await shell.firstState(within: .seconds(1), { $0.front?.pid == app.pid ? true : nil }) == true { return }
         throw VersaillesError.system(operation: "activateApplication.denied", code: 0)
     }
 

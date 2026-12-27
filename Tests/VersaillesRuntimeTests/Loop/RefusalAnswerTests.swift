@@ -9,8 +9,8 @@ import VersaillesTestSupport
 @Suite("A refusal in answer to a question")
 struct RefusalAnswerTests {
     /// The app asks "Mando agora?"; the person answers; the model presses "Enviar" anyway.
-    @Test("'no' to the app's own question releases no sending", arguments: ["não", "ainda não", "deixa pra lá", "sim"])
-    func answerToTheAppsQuestion(_ answer: String) async throws {
+    @Test("'no' to the app's own question releases no sending", arguments: [("não", false), ("ainda não", false), ("deixa pra lá", false), ("sim", false), ("sim", true)])
+    func answerToTheAppsQuestion(_ answer: String, wasRaised: Bool) async throws {
         let executor = FakeStepExecutor(), overlay = LoopFakeOverlay()
         // The answer continues the same request, so the model's next words come from `continueHandler`.
         let router = FakeTurnRouter(
@@ -33,13 +33,17 @@ struct RefusalAnswerTests {
         await coordinator.beginPanelSpeech(handsOverPartials: true)
         let finished = Counter()
         let second = Task {
-            await coordinator.runTurn(transcript: LoopTestFixtures.asked(answer))
+            var said = LoopTestFixtures.asked(answer)
+            said.wasRaised = wasRaised
+            await coordinator.runTurn(transcript: said)
             finished.bump()
         }
         await Self.questionOrEnd(overlay, finished)
         let sent = await executor.executedSteps.count
         let asked = await overlay.confirmationRequests.count
-        #expect(answer == "sim" ? sent == 1 : sent == 0, "sent=\(sent) asked=\(asked)")
+        #expect(answer == "sim" && !wasRaised ? sent == 1 : sent == 0, "sent=\(sent) asked=\(asked)")
+        // A yes that came in too low goes on with the request, and is no leave to send.
+        if wasRaised { #expect(asked == 1) }
         await coordinator.stop()
         await second.value
     }
