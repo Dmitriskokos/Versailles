@@ -155,6 +155,12 @@ check(before.get_y() - needs.get_y() - needs.get_height() <= 8 && bounds('One is
 draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare\nlevel\nbutton\ttest\tTest\nrow\tModel\tFast\tvoice\nbutton\tget\tDownload\nrow\t\tSilent\t\tbare\nswitch\tsilent\t1\t\t\tleft', null);
 check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
 
+// What no choice changes is written on the page, with no card, under its lock.
+draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nnote\tPasswords\nnote\tNobody turns it off\n${close}`, 'asking');
+const heading = words.find(w => w.label === 'Always blocked'), blocked = words.find(w => w.label === 'Passwords');
+check(heading.get_prev_sibling() instanceof Gtk.DrawingArea && !heading.get_prev_sibling().has_css_class('mark'), 'The lock is before the title, with no circle');
+check(!blocked.get_ancestor(Gtk.ListBox) && blocked.has_css_class('strong') && words.find(w => w.label === 'Nobody turns it off').has_css_class('caption'), 'What is blocked is in no card, and the smaller words come after it');
+
 // The words of the person and the name are each one card, and what comes after has its own.
 draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames it mishears\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\nrow\tLinear\nbutton\twords.remove:Linear\tRemove\ticon\t\t\uE74D\n`
     + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\nbutton\twake.phrase.add\tMore\nbutton\twake.phrase.restore\tSuggested\nrow\tPhrase 1\ntext\twake.phrase:1\tVersailles\t260\tName\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE74D\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
@@ -162,7 +168,8 @@ const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(n
 check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
 check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
 const minus = place(named('wake.phrase.remove:1').child);
-check(minus.get_width() === minus.get_height(), 'What takes a phrase away is in a circle');
+check(minus.get_width() === 16 && minus.get_height() === 16, 'What takes a phrase away is in a circle, as large as on the Mac');
+check(place(named('wake.phrase:1')).get_height() === 34 && typed.get_height() === 34, `A field is as high as on the Mac, not ${typed.get_height()}`);
 check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:Linear')).get_y(), 'The words are side by side');
 check(!words.some(w => w.label === 'Phrase 1'), 'A phrase is not numbered');
 check(!named('words.add').sensitive, 'There is nothing to add yet');

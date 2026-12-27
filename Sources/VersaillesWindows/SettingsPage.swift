@@ -19,7 +19,7 @@ enum SettingsLine: Equatable, Sendable {
     /// `accent`: a small label in the colour of what is chosen, at the right end of its row.
     enum Tone: String, Sendable { case plain, ok, bad, key, accent }
     /// The drawing in a circle before the words. Only for the eye: the words of the line say the same.
-    enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice }
+    enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice, lock }
     /// What is under a row: its card, only a thin line below it, or nothing.
     enum Surface: String, Sendable { case card = "", line, bare }
     /// The bar with a theme, drawn beside its option.

@@ -83,6 +83,18 @@ import VersaillesPlatform
         for words in wordsOfLinux { #expect(written.contains(words.theirs), "\(words.theirs)") }
     }
 
+    /// As on the Mac: what the choices are for, and what no choice changes, with no card.
+    @Test(arguments: ["pt-BR", "en-US"]) func whatIsAlwaysBlockedIsWrittenOnThePage(_ language: String) async throws {
+        let bench = try Bench(languages: [language])
+        defer { bench.end() }
+        typealias Shared = ConfirmationPreferencesStrings
+        let locale = OnboardingLocale.system(preferredLanguages: [language])
+        #expect(await bench.settings.confirmationsPage.suffix(4) == [
+            .note(Shared.sectionFooter(locale: locale)), .group(Shared.blockedTitle(locale: locale), mark: .lock),
+            .note(Shared.blockedDetails(locale: locale)), .note(Shared.blockedFooter(locale: locale)),
+        ])
+    }
+
     @Test(arguments: ["pt-BR", "en-US"], [
         ("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.",
          "Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again."),

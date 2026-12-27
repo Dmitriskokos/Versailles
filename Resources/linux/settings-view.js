@@ -8,7 +8,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 import {scene} from './settings-scenes.js';
-import {dial, grip, keycaps, mark, ribbonArt, themePreview, tick, wave} from './settings-art.js';
+import {dial, grip, keycaps, mark, minus, padlock, ribbonArt, themePreview, tick, wave} from './settings-art.js';
 import {Rows} from './settings-rows.js';
 
 // `height` is what is under the title bar, the whole window on the Mac. The guide has no title bar and uses all of it.
@@ -815,7 +815,7 @@ export class Settings {
         const isVoiceTest = page.story && rows.some(row => row.controls?.some(c => c.kind === 'level'));
         if (title && !isVoiceTest || beside.length) {
             const header = new Gtk.Box({spacing: 8});
-            if (drawing) header.append(sign(drawing, 24, 1.3, true));
+            if (drawing) header.append(drawing === 'lock' ? padlock() : sign(drawing, 24, 1.3, true));
             header.append(new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true,
                 accessible_role: Gtk.AccessibleRole.HEADING, css_classes: ['heading']}));
             for (const control of beside.filter(Boolean)) header.append(control);
@@ -864,6 +864,7 @@ export class Settings {
                     : new Gtk.Label({label: row.fields[0], wrap: true, xalign: 0, css_classes: isFirst ? ['detail', 'strong'] : ['caption']});
                 if (row.kind === 'alone') line.halign = Gtk.Align.START;
                 group.append(line);
+                if (row.kind === 'note') isFirst = false;
                 continue;
             }
             isFirst = false;
@@ -924,9 +925,7 @@ export class Settings {
             }
             if (kind === 'text') field = control;
             if (fields[0].startsWith('wake.phrase.remove:')) {
-                control.icon_name = 'list-remove-symbolic';
-                // Its circle is around the drawing: as wide as the button it would be an oval.
-                control.child.set({halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER});
+                draws(control, fields[1], minus());
                 control.add_css_class('take-out');
             }
             end.append(control);

@@ -55,6 +55,7 @@
 .versailles.contrast { --paper: white; --ink: black; --strong: black; --soft: black; --edge: rgb(0 0 0 / 50%); --field-edge: black; --switch-edge: rgb(0 0 0 / 60%); }
 .versailles.night.contrast { --paper: black; --ink: white; --strong: white; --soft: white; --edge: rgb(255 255 255 / 50%); --field-edge: white; --switch-edge: rgb(255 255 255 / 60%); }
 /* Where the Mac writes the second line stronger. */
+.versailles .page-confirmations .detail.strong { --secondary: var(--ink); }
 .versailles .page-providers, .versailles .page-permissions, .versailles .page-shortcut, .versailles .strong, .versailles.guide { --secondary: var(--strong); }
 
 .versailles headerbar, .versailles toolbarview > box, .versailles toolbarview > .top-bar, .versailles toolbarview > .bottom-bar { background: transparent; box-shadow: none; }
@@ -128,7 +129,7 @@
 .versailles .chip { min-height: 28px; padding: 0 3px 0 12px; border-radius: var(--capsule); font-size: var(--callout); font-weight: 550; background: var(--button-fill); box-shadow: inset 0 0 0 1px var(--field-edge); }
 .versailles .chip.lit { background: alpha(var(--accent), .16); box-shadow: inset 0 0 0 1px var(--accent); }
 .versailles .chip .command.small { min-width: 24px; -gtk-icon-size: 10px; }
-.versailles .command.take-out image { -gtk-icon-size: 8px; padding: 3px; border-radius: 50%; box-shadow: inset 0 0 0 1.4px var(--soft); color: var(--soft); }
+.versailles .command.take-out { color: var(--soft); }
 .versailles .panel > row.bare, .versailles .panel > row.drawn { --secondary: var(--strong); }
 .panel > row.attention { padding: 5px 8px; border-radius: 8px; background: alpha(var(--warning), .11); box-shadow: none; }
 .panel > row.attention .row-title { font-size: var(--callout); font-weight: 400; }
@@ -248,7 +249,7 @@
 .versailles .recorder:checked { background: #2559b1; color: white; box-shadow: inset 0 0 0 1px var(--accent); }
 .versailles entry, .versailles passwordentry, .versailles searchentry, .versailles .card {
     min-height: 0;
-    padding: 8px 13px;
+    padding: 9px 13px;
     background: transparent;
     border-radius: 12px;
     color: var(--ink);

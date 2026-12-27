@@ -214,6 +214,37 @@ export function tick(side) {
     });
 }
 
+/** What takes a phrase away: a minus in a thin circle, in the colour the style gives it. */
+export function minus() {
+    return picture(16, 16, (cr, width, height, art) => {
+        const {red, green, blue, alpha} = art.get_color();
+        cr.setSourceRGBA(red, green, blue, alpha);
+        cr.translate(width / 2, height / 2);
+        cr.setLineWidth(1.4);
+        cr.arc(0, 0, 7.3, 0, TURN);
+        cr.stroke();
+        cr.setLineCap(Cairo.LineCap.ROUND);
+        stroke(cr, [[-3.2, 0], [3.2, 0]]);
+    });
+}
+
+/** Closed for good: before what no choice changes. It stands on the page, with no circle behind it. */
+export function padlock() {
+    return picture(13, 16, (cr, width, height, art) => {
+        const {red, green, blue, alpha} = art.get_color();
+        cr.setSourceRGBA(red, green, blue, alpha);
+        capsule(cr, 1, 7, 11, 8, 2);
+        cr.fill();
+        cr.setLineWidth(1.7);
+        cr.newPath();
+        cr.moveTo(3.4, 7);
+        cr.lineTo(3.4, 4.6);
+        cr.arc(6.5, 4.6, 3.1, TURN / 2, TURN);
+        cr.lineTo(9.6, 7);
+        cr.stroke();
+    });
+}
+
 /** Six dots: what a row is dragged by. */
 export function grip() {
     return picture(30, 44, (cr, width, height, art) => {
