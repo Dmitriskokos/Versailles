@@ -20,6 +20,7 @@ SavedSettings.check()
 let host = LinuxUIHost(enableShell: true)
 let assembly = WindowsSessionAssembly(uiHost: host, includeConsoleHostsAsOwn: false)
 host.offerTalk { assembly.hearsSpeech }
+host.tag(from: assembly.catalog)
 let settings = WindowsSettings(assembly: assembly, host: host)
 let updates = MainActor.assumeIsolated {
     LinuxUpdates(.live(), settings: settings) { assembly.uiOverlay?.showNotice($0, $1) ?? false }
