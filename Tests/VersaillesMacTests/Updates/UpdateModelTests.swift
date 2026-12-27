@@ -364,6 +364,7 @@ final class UpdateModelTests {
         model.announce = { told.append($0); return true }
         model.openedAtSignIn()
         await model.look(asked: false)
+        try #require(told.isEmpty)
         await pollWhile { !hands.isAwaited }
         hands.pass(UpdateModel.quietAfterSignIn - 1)
         model.settled()
@@ -383,6 +384,7 @@ final class UpdateModelTests {
         model.announce = { told.append($0); return true }
         model.openedAtSignIn()
         await model.look(asked: false)
+        try #require(told.isEmpty)
         await pollWhile { !hands.isAwaited }
         free = false
         model.personUsedTheApp()
@@ -402,6 +404,7 @@ final class UpdateModelTests {
         model.announce = { _ in tries += 1; return room }
         model.openedAtSignIn()
         await model.look(asked: false)
+        try #require(tries == 0)
         await pollWhile { !hands.isAwaited }
         hands.pass(UpdateModel.quietAfterSignIn)
         await pollWhile { tries == 0 || !hands.isAwaited }
