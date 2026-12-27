@@ -445,6 +445,14 @@ public enum ConfirmationCategoryPolicy {
         default: return false
         }
         let intent = RequestIntent(requestText)
+        if category == .payOrBuy, !asksBefore.contains(category), step.origin == .planner {
+            let target = context.target
+            if target.isTheForwardStep, intent.asksToStepForward { return true }
+            // The person dictated the key in this field. A dialog or a separate default button can do more than that.
+            if case let .press(combo) = step.action, combo.key == "return", combo.modifiers.isEmpty,
+               target.sensitiveFlows == [.checkout], target.element?.role == .textField, target.element?.isFocused == true,
+               target.dialogText == nil, target.returnButton == nil, target.isDictated(combo, by: intent) { return true }
+        }
         // Return and space alone say nothing of what the window does.
         if case let .press(combo) = step.action { return category == .deletePermanently && !combo.modifiers.isEmpty && context.target.isDictated(combo, by: intent) }
         guard isClickLike(step.action), let element = context.target.element,

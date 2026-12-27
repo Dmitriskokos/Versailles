@@ -51,12 +51,14 @@ struct PaymentControlTests {
         }
     }
 
-    private func answer(_ snapshot: AccessibilitySnapshot, said: String, on: Bool, flows: Set<SensitiveFlow> = [], action: Action = .on("go")) async -> Purchase.Answer {
+    private func answer(
+        _ snapshot: AccessibilitySnapshot, said: String, on: Bool, flows: Set<SensitiveFlow> = [], action: Action = .on("go"), origin: ActionOrigin = .fastPath
+    ) async -> Purchase.Answer {
         let before = on ? ConfirmationPreferences.default.asksBefore : Purchase.off
         let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)), system: .mac)
-        let context = StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, sensitiveFlows: flows, userRequestText: said,
+        let context = StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, screenTextInPrompt: origin == .planner, sensitiveFlows: flows, userRequestText: said,
                                       turnID: UUID(), speaker: .person, isWebPage: !flows.isEmpty)
-        return Purchase.Answer(await gate.evaluate(step: LoopTestFixtures.step(action, origin: .fastPath), context: context))
+        return Purchase.Answer(await gate.evaluate(step: LoopTestFixtures.step(action, origin: origin), context: context))
     }
 
     @Test func anIconOnTheBill() async {
@@ -109,6 +111,19 @@ struct PaymentControlTests {
         }
     }
 
+    @Test func theSameForwardStepAsTheLocalGrammar() async {
+        let question = StepScreen.text("question", "Pagar R$ 83,60?", at: 100, 120)
+        let next = StepScreen.button("go", "Continuar", at: 100, 160)
+        func sheet(_ buttons: [StepScreen.Node]) -> AccessibilitySnapshot {
+            StepScreen(app: StepScreen.other, title: "Aurora", nodes: [StepScreen.group("sheet", "AXSheet", [question] + buttons)]).snapshot
+        }
+        #expect(await answer(sheet([next]), said: "avança", on: true, origin: .planner) == .pays)
+        #expect(await answer(sheet([next]), said: "avança", on: false, origin: .planner) == .runs)
+        #expect(await answer(sheet([next]), said: "leia a janela", on: false, origin: .planner) != .runs)
+        let two = sheet([next, StepScreen.button("other", "Próximo", at: 200, 160)])
+        #expect(await answer(two, said: "avança", on: false, origin: .planner) != .runs)
+    }
+
     @Test func onlyASiblingMaySendTheField() {
         let field = StepScreen.line("field", "Nome", "Rosa", at: 100, 150)
         for contents in [[field], [StepScreen.group("form", "AXForm", [field])]] {
@@ -121,13 +136,15 @@ struct PaymentControlTests {
     }
 
     @Test func enterInAFieldOrInASearch() async {
-        for name in ["Nome", "Buscar"] {
+        for name in ["Nome", "Buscar", "Cupom", "CEP", "Quantidade", "Código de confirmação"] {
             let page = StepScreen.page([
                 StepScreen.text("sum", "Total R$ 83,60", at: 100, 200), StepScreen.text("way", "Visa •••• 8192", at: 100, 240),
                 StepScreen.line("field", name, "Rosa", at: 100, 280).with { $0.isFocused = true },
             ]).snapshot
             let on = await answer(page, said: "pressione a tecla enter", on: true, flows: [.checkout], action: .pressing("return"))
-            #expect(on == (name == "Nome" ? .pays : .runs))
+            #expect(on == (["Nome", "Código de confirmação"].contains(name) ? .pays : .runs), "\(name)")
+            #expect(await answer(page, said: "aperta enter", on: false, flows: [.checkout], action: .pressing("return"), origin: .planner) == .runs, "\(name)")
+            #expect(await answer(page, said: "leia a página", on: false, flows: [.checkout], action: .pressing("return"), origin: .planner) != .runs, "\(name)")
             #expect(await answer(page, said: "pressione a tecla enter", on: false, flows: [.checkout], action: .pressing("return")) == .runs)
         }
     }

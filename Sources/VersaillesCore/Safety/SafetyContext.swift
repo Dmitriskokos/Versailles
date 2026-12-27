@@ -106,6 +106,8 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var onlyLeavesTheCart = false
     /// The dialog around the target speaks of paying only in what the person is writing there. Only `PurchaseClick` looks at it.
     public var paysOnlyInTheDraft = false
+    /// The grammar independently resolved the same single step forward on this screen.
+    public var isTheForwardStep = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.
     public var mayDoMoreThanSend = true
     /// The plain form that the target sends, by a reading made right before the press. Nil when it is no such form or nobody looked, and

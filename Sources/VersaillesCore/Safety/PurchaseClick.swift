@@ -20,6 +20,11 @@ public enum PurchaseClick {
         let target = context.target, own = Set(reasons), takesMoney = !own.isDisjoint(with: [.payment, .purchase])
         guard ConfirmationCategoryPolicy.isClickLike(step.action) else {
             // Return in the search of a shop looks for something. In any other field it may send the form that pays.
+            if case let .press(combo) = step.action, combo.key == "return", target.sensitiveFlows == [.checkout],
+               !target.tellsItCharges, target.returnButton == nil, target.dialogText == nil, let field = target.element, field.role == .textField {
+                let names = [field.label, field.title, field.placeholder].compactMap { $0 }.map(words).filter { !$0.isEmpty }
+                if !names.isEmpty, names.allSatisfy({ $0.count == 1 && adjustments.contains($0[0]) }) { return false }
+            }
             return (takesMoney || target.tellsItCharges) && !SafetyTextAnalysis.isSearchField(target.element)
         }
         if DialogPurpose.of(step.action, target: target) == .pay { return true }
@@ -197,7 +202,7 @@ public enum PurchaseClick {
     /// Return in a field sends its form, and nobody knows what that does. In a search, a coupon, a postal code or a box of several lines it is known.
     static func saysOfReturn(in field: ScreenElement) -> Says {
         let names = [field.title, field.label, field.placeholder].compactMap { $0 }.map(words)
-        return ComposerNeighborhood.mayHaveAButton(field) && !names.contains { !discounts.union(["cep", "zip", "postal", "quantidade", "quantity", "qty"]).isDisjoint(with: $0) } ? .unknown : .leads
+        return ComposerNeighborhood.mayHaveAButton(field) && !names.contains { !discounts.union(adjustments).union(["postal"]).isDisjoint(with: $0) } ? .unknown : .leads
     }
 
     private static func says(_ element: ScreenElement, _ place: Place, _ target: TargetContext) -> Says {
@@ -558,6 +563,7 @@ public enum PurchaseClick {
     ]
     private static let ofACard: Set<String> = ["final", "terminado", "terminada", "em", "ending", "in", "credito", "credit", "debito", "debit"]
     private static let delivering: Set<String> = ["entrega", "delivery", "shipping", "pickup", "address"]
+    private static let adjustments: Set<String> = ["cupom", "coupon", "cep", "zip", "quantidade", "quantity", "qty"]
     private static let discounts: Set<String> = ["cupom", "coupon", "codigo", "code", "desconto", "discount", "filtro", "filtros", "filter", "filters"]
     /// What "Confirmar" may be about without paying: who receives it and, in a shop, how it arrives.
     private static let contacts: Set<String> = ["endereco", "address", "email", "telefone", "phone", "todos", "todas", "all", "termos", "terms"]

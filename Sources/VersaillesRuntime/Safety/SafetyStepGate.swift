@@ -631,6 +631,16 @@ public struct SafetyStepGate: StepGate {
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
         if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot, beside: element) }
         let asksToPay = preferences.asks(before: .payOrBuy)
+        if !asksToPay, step.origin == .planner, input.speaker == .person, let element, let snapshot = input.snapshot,
+           !snapshot.truncated, snapshot.offscreenLeftOut != true, ChargeNotice.asksToPay(target.dialogText),
+           CommandGrammar.stepForward(on: snapshot) == .local([.click(target: .element(element.id), button: .left, count: 1)]) {
+            // A second take on "avança" has to name the very same button as the grammar, not just one with a similar label.
+            switch step.action {
+            case let .click(.element(id), .left, 1): target.isTheForwardStep = id == element.id
+            case let .performElementAction(id, "AXPress"): target.isTheForwardStep = id == element.id
+            default: break
+            }
+        }
         if asksToPay, ChargeNotice.asksToPay(target.dialogText), let snapshot = input.snapshot {
             target.paysOnlyInTheDraft = !ChargeNotice.asksToPay(DialogText.around(element, in: DialogText.withoutTheDraft(in: focusedSnapshotElement, of: snapshot)))
         }
