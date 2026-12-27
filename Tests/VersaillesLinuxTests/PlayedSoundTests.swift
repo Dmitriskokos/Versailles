@@ -47,6 +47,21 @@ import VersaillesCore
         #expect(await heard(blocks: 380, saidFrom: 380, read: read).who == who)
     }
 
+    /// Some blocks wait inside for the ones after them: they would come out after it, and their moments would go to the next.
+    @Test func nothingHeardBeforeForgettingComesOutAfter() {
+        let sound = PlayedSound()
+        func take(_ index: Int) -> (samples: [Float], endedAt: UInt64) {
+            let samples = index * block..<(index + 1) * block, played = samples.map { FakeMusicMac.music($0) }
+            return samples.map { Int16(0.3 * FakeMusicMac.music($0 - 640) * 32_767) }.withUnsafeBufferPointer {
+                sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, endedAt: moment(index))
+            }
+        }
+        for index in 0..<10 { _ = take(index) }
+        sound.forget()
+        let after = (10..<20).map(take).filter { !$0.samples.isEmpty }
+        #expect(after.first?.endedAt == moment(10))
+    }
+
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {
         let sound = PlayedSound()
         let samples = (0..<block).map { Int16($0) }

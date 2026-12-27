@@ -82,6 +82,9 @@ final class PlayedSound: @unchecked Sendable {
         }
         guard forgets else { return }
         evidence.clear()
+        // What waits inside was heard before, and its moments would go to the blocks that come next.
+        speech = nil
+        inside = []
         // Without making one that was never needed.
         if loudspeaker != 0 { room.forgetTheSound() }
     }
