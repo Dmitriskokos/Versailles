@@ -271,7 +271,12 @@ enum ObservationValuePolicy {
     // MARK: - Snapshot & element classification
 
     static func classify(_ snapshot: AccessibilitySnapshot) -> ObservationValueClassification {
-        let elements = snapshot.elements
+        classify(elements: snapshot.elements)
+    }
+
+    /// Over any collection of them, so that a test can count how many times each one is read: the work has to grow with their number.
+    static func classify<Elements: RandomAccessCollection<ScreenElement>>(elements: Elements) -> ObservationValueClassification
+    where Elements.Index == Int {
         let count = elements.count
         guard count > 0 else {
             return ObservationValueClassification(hiddenElementIDs: [], secureElementIDs: [], nonEditableElementIDs: [])
