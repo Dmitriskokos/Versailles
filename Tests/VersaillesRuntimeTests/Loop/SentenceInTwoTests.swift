@@ -7,7 +7,8 @@ import VersaillesPlatform
 /// A computer with a page in front, where everything a request does is seen: the sound, the tabs, the page, what plays, what is open.
 private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, ApplicationController, @unchecked Sendable {
     struct State: Hashable {
-        var volume = 8, isMuted = false, tab = 2, y = 1_000.0, isPlaying = true
+        /// In quarters of one per cent: a press of the key is 25 of them, and a number said is exact.
+        var volume = 200, isMuted = false, tab = 2, y = 1_000.0, isPlaying = true
         var open: Set<String> = ["com.apple.Safari", "com.apple.finder"], front = "com.apple.Safari"
         /// Whatever else was done, as it was asked.
         var other: [String] = []
@@ -35,6 +36,8 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     private let generation = Box(0)
     /// Which steps of the way back find nothing to press.
     let isStuck = Box(false)
+    /// What the volume was at each time a number was asked for.
+    let levels = Box<[Int]>([])
 
     init(_ state: State, hasPlayer: Bool) { (self.state, self.hasPlayer) = (Box(state), hasPlayer) }
 
@@ -64,8 +67,8 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
             switch step.action {
             case let .press(combo):
                 switch combo.key {
-                case "volume-up": (state.volume, state.isMuted) = (min(16, state.volume + 1), false)
-                case "volume-down": (state.volume, state.isMuted) = (max(0, state.volume - 1), false)
+                case "volume-up": (state.volume, state.isMuted) = (min(400, state.volume + 25), false)
+                case "volume-down": (state.volume, state.isMuted) = (max(0, state.volume - 25), false)
                 case "volume-mute": state.isMuted.toggle()
                 case "media-play-pause": state.isPlaying.toggle()
                 case "tab" where isBrowser: state.tab = (state.tab + (combo.modifiers.contains(.shift) ? 4 : 1)) % 5
@@ -89,11 +92,20 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     }
 
     func level() async -> SoundLevel? {
-        isStuck.value ? nil : SoundLevel(output: "speakers", volume: Float(state.value.volume) / 16, isMuted: state.value.isMuted)
+        isStuck.value ? nil : SoundLevel(output: "speakers", volume: Float(state.value.volume) / 400, isMuted: state.value.isMuted)
     }
     func restore(_ level: SoundLevel) async -> Bool {
-        state.update { ($0.volume, $0.isMuted) = (Int((level.volume * 16).rounded()), level.isMuted) }
+        state.update { ($0.volume, $0.isMuted) = (Int((level.volume * 400).rounded()), level.isMuted) }
         return true
+    }
+    /// "Volume em 50": the exact level, as the app sets it.
+    var controls: SystemControls {
+        SystemControls(setVolume: { [state, levels] percent in
+            levels.update { $0.append(state.value.volume) }
+            let isSo = state.value.volume == percent * 4 && !(state.value.isMuted && percent > 0)
+            state.update { ($0.volume, $0.isMuted) = (percent * 4, percent > 0 ? false : $0.isMuted) }
+            return isSo ? .already : .changed
+        })
     }
     func isAudioPlaying() async -> Bool? { state.value.isPlaying }
     func isAnySoundPlaying() async -> Bool? { state.value.isPlaying }
@@ -189,7 +201,7 @@ private struct Person {
         let fastPath = world.fastPath
         let session = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
-                router: Asking(engine: TurnRouterEngine(fastPath: fastPath), world: world, asked: asked),
+                router: Asking(engine: TurnRouterEngine(fastPath: fastPath, settings: [.volume]), world: world, asked: asked), controls: world.controls,
                 gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(customHandler: { [world] in world.run($0) }),
                 observer: world, voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .approve()), journal: journal, eventBus: EventBus(),
                 diagnostics: { [notes] line in notes.update { $0.append(line) } }, mediaPlayback: world, sound: world, recentRequest: recent, applications: world),
@@ -225,7 +237,7 @@ struct SentenceInTwoTests {
     /// How a computer may be before the sentence. At the ends, as many steps the other way would not go back to where it was.
     private static let beginnings: [(state: World.State, hasPlayer: Bool)] = [
         (World.State(), true),
-        (World.State(volume: 16, isMuted: true, tab: 4, y: 2_900, isPlaying: false, open: ["com.apple.Safari", "com.apple.finder", "com.apple.calculator", "com.apple.systempreferences"]), true),
+        (World.State(volume: 400, isMuted: true, tab: 4, y: 2_900, isPlaying: false, open: ["com.apple.Safari", "com.apple.finder", "com.apple.calculator", "com.apple.systempreferences"]), true),
         (World.State(volume: 0, isMuted: false, tab: 0, y: 100, isPlaying: true, open: ["com.apple.Safari", "com.apple.finder", "com.apple.mail"]), false),
     ]
 
@@ -236,8 +248,8 @@ struct SentenceInTwoTests {
     private static func with(_ start: String, _ rests: [String]) -> [String] { ([""] + rests + anything).map { $0.isEmpty ? start : start + " " + $0 } }
 
     /// The ones that run at the pause, with what they may go on to.
-    static let fromThePause = with("aumenta o volume", ["em 5", "em 1", "em 5 por cento", "para 80", "da televisão", "do Spotify", "da música", "um pouco", "bastante", "mais", "e pausa o vídeo", "aumenta o volume"])
-        + with("abaixa o volume", ["em 2 por cento", "para 20", "da sala", "no máximo", "e muta o som"]) + with("abaixa o som", ["do vídeo", "de fundo"])
+    static let fromThePause = with("aumenta o volume", ["em 5", "em 1", "em 5 por cento", "para 80", "para 80 por cento", "para o máximo", "pra metade", "e deixa em 50", "volume em 50", "da televisão", "do Spotify", "da música", "um pouco", "bastante", "mais", "e pausa o vídeo", "aumenta o volume"])
+        + with("abaixa o volume", ["em 2 por cento", "para 20", "pra 0", "da sala", "no máximo", "e muta o som"]) + with("abaixa o som", ["do vídeo", "de fundo"])
         + with("muta o som", ["do Safari", "das notificações", "por dez minutos", "e abaixa o volume"])
         + with("próxima aba", ["próxima aba", "do Gmail", "à direita", "e fecha essa aba", "e rola pra baixo", "de vendas todo dezembro"])
         + with("aba anterior", ["aba anterior", "a essa", "e volta a página"])
@@ -250,7 +262,7 @@ struct SentenceInTwoTests {
         + with("avança uma página", ["do livro"]) + with("próxima música", ["do álbum", "que ele lançar eu compro"]) + with("música anterior", ["a essa"])
         + with("abre os ajustes", ["do Spotify", "do Safari", "do navegador", "da conta do Google", "de som", "do sistema"])
         + with("abre as configurações", ["do Safari", "de vídeo"]) + with("fecha a janela", ["do Safari"]) + with("fecha o Mail", []) + with("nova aba", ["anônima"])
-        + with("vai pra aba 4", ["do outro monitor"]) + with("vai pra última aba", ["que eu abri"]) + with("continua o vídeo", ["de ontem"])
+        + with("volume em 50", ["da televisão"]) + with("volume para 80", []) + with("coloca o volume em 30", ["por cento"]) + with("vai pra aba 4", ["do outro monitor"]) + with("vai pra última aba", ["que eu abri"]) + with("continua o vídeo", ["de ontem"])
 
     static let inEnglishToo = ["never mind", "no", "cancel", "please", "by 5 percent", "to 80", "on the TV", "in ten minutes", "only if it is saved", "after it finishes", "and open Mail", "and the other one", "of the week"]
         .flatMap { rest in ["turn the volume up", "turn the volume down", "next tab", "previous tab", "open the Downloads folder",
@@ -312,7 +324,7 @@ struct SentenceInTwoTests {
 
     @Test("what has no sure way back waits for the silence", arguments: fromTheSilence)
     func late(sentence: String) async {
-        #expect(cuts(sentence, Person().rules).allSatisfy { !["fecha", "volta", "avança", "próxima", "música", "nova", "vai", "continua"].contains($0.split(separator: " ")[0]) && $0 != "abre os ajustes" },
+        #expect(cuts(sentence, Person().rules).allSatisfy { !["fecha", "volta", "avança", "próxima", "música", "nova", "vai", "continua", "volume", "coloca"].contains($0.split(separator: " ")[0]) && $0 != "abre os ajustes" },
                 "\(cuts(sentence, Person().rules))")
         await check(sentence, locale: "pt-BR")
     }
@@ -346,6 +358,22 @@ struct SentenceInTwoTests {
             #expect(rules.mayRun(beginning) && ["pausa", "rola", "abre"].contains(words[0]) && !beginning.contains("pasta") && !beginning.contains("ajustes"), "\(beginning)")
         }
     }
+
+    /// The key moved it one step, and the number is set from where it was.
+    @Test("a number said after the pause is the level it ends at", arguments: [("aumenta o volume", "para 80", 320), ("aumenta o volume.", "para 80 por cento", 320),
+                                                                              ("abaixa o volume", "para 20", 80), ("aumenta o som", "pra metade", 200)], [200, 400, 0])
+    func toANumber(said: (beginning: String, rest: String, level: Int), before: Int) async {
+        let person = Person(.init(volume: before))
+        let beginning = said.beginning.replacing(".", with: "")
+        #expect(person.rules.mayRun(said.beginning, isCalled: true))
+        await person.say(said.beginning, thenAllOf: beginning + " " + said.rest)
+        #expect(person.world.levels.value == [before] && person.world.state.value.volume == said.level)
+        #expect(person.asked.value.isEmpty && person.notes.value.contains("taken back at a pause=true"))
+    }
+
+    @Test("a number, whole or half said, waits for the silence", arguments: ["volume em", "volume para", "volume em 5", "volume em 50", "volume para 80", "volume 50", "aumenta o volume para", "aumenta o volume para 8",
+                                                                              "aumenta o volume para 80", "coloca o volume em", "coloca o volume em 30", "volume no máximo"])
+    func numbersWait(request: String) { #expect(!Person().rules.mayRun(request, isCalled: true)) }
 
     @Test func whatCouldNotBeTakenBackIsTold() async {
         let person = Person()
