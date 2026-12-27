@@ -2596,8 +2596,8 @@ LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 }
 
 // The font of now, and what each kind of control works out again when the font changes.
-void dress(HWND window, Kind kind = Kind::Note) {
-    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[kind == Kind::Detail ? Small : Body]), FALSE);
+void dress(HWND window, Kind kind = Kind::Note, bool isSmall = false) {
+    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[isSmall ? Badge : kind == Kind::Detail ? Small : Body]), FALSE);
     if (kind == Kind::Text || kind == Kind::Secret || kind == Kind::Search || isTall(kind)) SendMessageW(window, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     if (kind == Kind::Found) SendMessageW(window, LB_SETITEMHEIGHT, 0, s(32));
     if (kind == Kind::Found || isTall(kind)) SetWindowTheme(window, g->theme.light ? L"Explorer" : L"DarkMode_Explorer", nullptr); // its scroll bar
@@ -2688,7 +2688,7 @@ void create(Item& item, bool startsOptions) {
     default: item.window = make(L"STATIC", item.text, SS_LEFT | SS_NOPREFIX | WS_GROUP, parent, controlProc); break;
     }
     if (!item.enabled) EnableWindow(item.window, FALSE);
-    dress(item.window, item.kind);
+    dress(item.window, item.kind, item.kind == Kind::Status && item.look == L"accent");
     if (item.kind == Kind::Found) fillFound(item);
     if (item.kind == Kind::List || item.kind == Kind::Found || isField(item)) setName(item.window, Name_Property_GUID, item.text);
     setName(item.window, HelpText_Property_GUID, item.help);
@@ -3349,7 +3349,7 @@ void look() {
     for (HWND tab : g->tabs) dress(tab);
     if (!g->pages.empty()) {
         g->ours = true;
-        for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind);
+        for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind, item.kind == Kind::Status && item.look == L"accent");
         placeTabs();
         place();
         g->ours = false;
