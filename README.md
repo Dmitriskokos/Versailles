@@ -96,10 +96,11 @@ are not supported.
    It brings a small GNOME extension, which GNOME loads only at login. The setup
    walks you through the rest.
 
-- **Update:** once a day the app checks for a new version and tells you. It does
-  not install it: open the page from Settings › General,
-  download the new `.deb`, install it as in step 3, then log out and in again.
-  Your settings, keys and memory stay.
+- **Update:** once a day the app checks for a new version, downloads it and
+  checks its signature and SHA-256, as on Windows. Click **Install** in
+  Settings › General, type the administrator password in the window of the
+  system, then log out and in again. If the new version fails to start, the
+  previous one comes back. Your settings, keys and memory stay.
 - **Remove:** `sudo apt remove versailles`. Your settings, memory and downloaded
   voices stay in your home folder, and the keys in the system keyring.
 
@@ -243,16 +244,17 @@ out and in, and only through it the app sees the windows, clicks and types.
   nothing about you or your computer, though GitHub sees your IP address, as
   with any site. On Mac, a new version only goes in if it has the same Apple
   signature and was notarized by Apple. On Windows, it only goes in if its
-  signature matches the author's key and the SHA-256 matches. On Linux, the app
-  downloads nothing: it only tells you and opens the page. Turn automatic
-  updates off in Settings › General and the app only checks when you ask.
+  signature matches the author's key and the SHA-256 matches. On Linux it is the
+  same, and the system asks for the administrator password: the app never sees
+  it. Turn automatic updates off in Settings › General and the app only checks
+  when you ask.
 - **Browser history** is read locally (only after initial setup) to open sites
   by name. You can turn this off in Settings › Privacy.
 
 ## Not there yet
 
-- On Linux: any system other than Ubuntu 26.04 with GNOME 50 on Wayland, ARM
-  computers, and installing updates by itself.
+- On Linux: any system other than Ubuntu 26.04 with GNOME 50 on Wayland, and ARM
+  computers.
 - A TV, another device or people talking nearby can still confuse it. It only
   removes sound that comes from the same computer.
 - Not proven on Windows yet: calling it by name, "stop" in the middle of a

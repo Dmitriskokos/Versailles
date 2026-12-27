@@ -45,7 +45,7 @@ var targets: [Target] = [
     ),
     .testTarget(
         name: "VersaillesRuntimeTests",
-        dependencies: ["VersaillesRuntime", "VersaillesTestSupport"],
+        dependencies: ["VersaillesRuntime", "VersaillesTestSupport", "VersaillesTestServer"],
         path: "Tests/VersaillesRuntimeTests"
     ),
 ]
@@ -142,6 +142,7 @@ let shared = sharedVoice + sharedScreen + sharedShell + sharedUpdates
 let sharedTests: [String] = [
     "VersaillesMacTests/AppShell/ChatGPTSignInTests.swift",
     "VersaillesMacTests/AppShell/ConfirmationSettingsTests.swift",
+    "VersaillesMacTests/AppShell/FourLinesSettingsTests.swift",
     "VersaillesMacTests/AppShell/HoldToTalkTests.swift",
     "VersaillesMacTests/AppShell/InvocationLiveSpeechTests.swift",
     "VersaillesMacTests/AppShell/UnwrittenCallCuttingTests.swift",
@@ -219,6 +220,9 @@ targets += [
             .linkedLibrary("winsqlite3"),
             .linkedLibrary("winhttp"),
             .linkedLibrary("wtsapi32"),
+            .linkedLibrary("wbemuuid"),
+            .linkedLibrary("dxva2"),
+            .linkedLibrary("wlanapi"),
             .linkedLibrary("elscore"),
             .linkedLibrary("d3d11"),
             .linkedLibrary("dxgi"),
@@ -296,6 +300,7 @@ let sharedTests: [String] = [
     "VersaillesWindowsTests/UnusedInvocationTests.swift",
     "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
     "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
+    "VersaillesWindowsTests/WindowsQuebraGalhoSettingsTests.swift",
     "VersaillesWindowsTests/WindowsSettingsTests.swift",
     "VersaillesWindowsTests/WindowsVoicePageTests.swift",
 ]
@@ -337,7 +342,7 @@ targets += [
 
 // CI only. A kept build must look at the content of the files, not at their dates: a checkout gives every file a new date.
 if Context.environment["VERSAILLES_KEPT_BUILD"] == "1" {
-    for target in targets {
+    for target in targets where target.type != .system {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-enable-incremental-file-hashing"])]
     }
 }

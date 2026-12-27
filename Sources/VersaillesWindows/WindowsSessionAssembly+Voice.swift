@@ -35,6 +35,8 @@ extension WindowsSessionAssembly {
         let assistantSpeakers: AssistantSpeakers
         /// Lowers the sound of the computer while the person speaks, and gives it back.
         let volume = ListeningVolume()
+        /// A request to the cloud that did not get there, remembered from one session to the next.
+        let network = NetworkLoss()
         let models: WindowsVoiceModels
 
         init(microphone: any AudioInput, models: WindowsVoiceModels) {
@@ -120,6 +122,7 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         let test = stateLock.withLock { self.test }
         dependencies.mediaPlayback = test.playback ?? CoreAudioPlaybackProbe()
+        dependencies.sound = voice.volume
         dependencies.voiceFailureMessage = { [weak self] error in
             guard let self else { return nil }
             guard let trouble = self.voiceTrouble(for: error) else {
@@ -164,6 +167,7 @@ extension WindowsSessionAssembly {
         if let problem = error as? VoiceProblem {
             return problem.message(preferredLanguages: preferredLanguages, on: .windows)
         }
+        if let warning = OfflineSpeechToText.warning(for: error) { return warning }
         if let versailles = error as? VersaillesError {
             switch versailles {
             case .permissionDenied(.microphone):
@@ -212,13 +216,16 @@ extension WindowsSessionAssembly {
         let test = stateLock.withLock { self.test }
         let elsewhere = await registry.speechToTextProvider()
         let local = localSpeechToText(reserve: elsewhere)
-        let speechToText = test.recognizer ?? local?.request ?? (test.hearsOnThisComputer ? nil : elsewhere) ?? UnavailableSpeechToTextProvider()
+        let speechToText = test.recognizer ?? local?.request ?? (test.hearsOnThisComputer ? nil : onItsOwn(elsewhere)) ?? UnavailableSpeechToTextProvider()
         if install { VoiceInTheRoom.compareWords(with: speechToText) }
         // For the test as for the app: whoever may ask the internet hears only the request.
         let onlyHere: (any OnDeviceSpeechRecognizing)? = test.recognizer == nil ? local?.waiting : (test.recognizer as? WindowsParakeetProvider)?.onlyHere
         let here = WindowsParakeetProvider.knows(Self.speechLocale()) ? onlyHere : nil
         let chosenVoice = await registry.textToSpeechProvider()
-        let textToSpeech = test.textToSpeech ?? chosenVoice ?? WindowsTextToSpeechProvider()
+        let withWindowsBehind: (any TextToSpeechProvider)? = chosenVoice.map {
+            OfflineTextToSpeech($0, here: WindowsTextToSpeechProvider(), network: voice.network)
+        }
+        let textToSpeech = test.textToSpeech ?? withWindowsBehind ?? WindowsTextToSpeechProvider()
         let memory = voiceMemory ?? MicrophoneVoiceMemory()
         let called = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
@@ -274,10 +281,15 @@ extension WindowsSessionAssembly {
         if speech == nil {
             let test = stateLock.withLock { self.test }
             let elsewhere = await buildRegistry().speechToTextProvider()
-            speech = test.recognizer ?? localSpeechToText(reserve: elsewhere)?.request ?? (test.hearsOnThisComputer ? nil : elsewhere)
+            speech = test.recognizer ?? localSpeechToText(reserve: elsewhere)?.request ?? (test.hearsOnThisComputer ? nil : onItsOwn(elsewhere))
             if let speech { stateLock.withLock { voiceState.speechToText = speech } }
         }
         await (speech as? any SpeechPrewarming)?.prepareForListening(locale: Self.speechLocale())
+    }
+
+    /// The recognizer from Settings as the only one: with no network nobody is behind it, and the listening says so.
+    private func onItsOwn(_ cloud: (any SpeechToTextProvider)?) -> (any SpeechToTextProvider)? {
+        cloud.map { OfflineSpeechToText($0, here: { nil }, network: voice.network) }
     }
 
     /// The model chosen for this computer, in front of the recognizer from Settings if there is one. With none in use,
@@ -327,13 +339,14 @@ extension WindowsSessionAssembly {
     }
 
     /// One engine for each model folder. The second is kept apart so changing the chosen model never loads the wrong pair.
+    /// Nil for a model that was removed: a session made before that still asks for it, and it would be told as damaged.
     func localEngine(for model: WindowsVoiceModel, second: Bool = true) -> WindowsParakeet? {
-        guard let folder = voiceModels.folder(of: model) else { return nil }
+        guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock { () -> WindowsParakeet in
             let cached = second ? voiceState.secondParakeet : voiceState.parakeet
             let engine = cached.flatMap { $0.folder == folder && !$0.didFailToLoad ? $0 : nil }
                 ?? WindowsParakeet(folder: folder,
-                                   verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+                                   verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder, trusting: true) },
                                    onLoadFailed: { [weak self] in
                                        guard let self else { return }
                                        Task { await self.voiceModels.markDamaged(folder: folder) }

@@ -23,7 +23,7 @@ import VersaillesPlatform
         let lines = await bench.settings.lines
         #expect(lines.contains(.status(.ok, "Concedida")))
         #expect(!lines.contains(.status(.plain, "Nenhum microfone encontrado")))
-        #expect(lines.contains(.row("", "Chip de exemplo · 32 GB · Ubuntu 26.04", on: .bare)))
+        #expect(lines.contains(.row("", "Chip de exemplo · x86_64 · 32 GB · Ubuntu 26.04", on: .bare)))
         #expect(lines.contains(.row("Versailles 9.8.7")))
         microphone.note("the person took it away")
         await bench.settings.take("window.activated\t")
@@ -110,7 +110,7 @@ import VersaillesPlatform
         let locale = OnboardingLocale.system(preferredLanguages: [language])
         #expect(await bench.settings.confirmationsPage.suffix(4) == [
             .note(Shared.sectionFooter(locale: locale)), .group(Shared.blockedTitle(locale: locale), mark: .lock),
-            .note(Shared.blockedDetails(locale: locale)), .note(Shared.blockedFooter(locale: locale)),
+            .row("", Shared.blockedDetails(locale: locale), on: .bare), .note(Shared.blockedFooter(locale: locale)),
         ])
     }
 
