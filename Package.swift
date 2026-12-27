@@ -45,7 +45,7 @@ var targets: [Target] = [
     ),
     .testTarget(
         name: "VersaillesRuntimeTests",
-        dependencies: ["VersaillesRuntime", "VersaillesTestSupport"],
+        dependencies: ["VersaillesRuntime", "VersaillesTestSupport", "VersaillesTestServer"],
         path: "Tests/VersaillesRuntimeTests"
     ),
 ]
@@ -163,6 +163,7 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Speech/Parakeet/LowLastWordTests.swift",
     "VersaillesMacTests/Speech/Parakeet/ParakeetPartialTests.swift",
     "VersaillesMacTests/Speech/Parakeet/ParakeetPauseTests.swift",
+    "VersaillesMacTests/Speech/Parakeet/QuietVoiceTests.swift",
     "VersaillesMacTests/Speech/UtteranceClockTests.swift",
     "VersaillesMacTests/Support/Locked.swift",
     "VersaillesMacTests/Support/SignalPolling.swift",
@@ -300,6 +301,7 @@ let sharedTests: [String] = [
     "VersaillesWindowsTests/UnusedInvocationTests.swift",
     "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
     "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
+    "VersaillesWindowsTests/WindowsQuebraGalhoSettingsTests.swift",
     "VersaillesWindowsTests/WindowsSettingsTests.swift",
     "VersaillesWindowsTests/WindowsVoicePageTests.swift",
 ]

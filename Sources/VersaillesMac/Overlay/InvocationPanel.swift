@@ -590,7 +590,34 @@ enum MentionPillImageRenderer {
     }
 }
 
-private final class MentionNSTextView: NSTextView {
+/// Never scrolls sideways: the field wraps its text, so a horizontal offset can only crop the first glyph.
+private final class MentionClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        rect.origin.x = 0
+        return rect
+    }
+}
+
+final class MentionNSTextView: NSTextView {
+    // Born 375 pt wide in a 368 pt field; clamp so the overflow is never centered.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if size.width > fieldWidth { size.width = fieldWidth }
+        super.setFrameSize(size)
+    }
+
+    // Born 375 pt wide, the scroll view centers it at x=-3.5 and that offset
+    // survives the width clamp, cropping the first glyph. Pin x to the cut.
+    override var frame: NSRect {
+        get { super.frame }
+        set {
+            var rect = newValue
+            rect.origin.x = 0
+            super.frame = rect
+        }
+    }
+
     var placeholderText: String = "" {
         didSet { needsDisplay = true }
     }
@@ -605,9 +632,17 @@ private final class MentionNSTextView: NSTextView {
             .font: font ?? NSFont.systemFont(ofSize: 16),
             .foregroundColor: placeholderColor,
         ]
-        let origin = CGPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
-                             y: textContainerOrigin.y)
-        (placeholderText as NSString).draw(at: origin, withAttributes: attrs)
+        // Plain string drawing uses a baseline origin; the text system lays out
+        // typed glyphs from the line fragment origin. Ask for that same origin
+        // explicitly, using the empty field's fragment converted to view
+        // coordinates, instead of adding a font-metric constant.
+        let fragmentOriginY = (layoutManager?.extraLineFragmentRect.minY ?? 0) + textContainerOrigin.y
+        let point = CGPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
+                            y: fragmentOriginY)
+        let drawingRect = CGRect(x: point.x, y: point.y, width: bounds.width, height: bounds.height)
+        (placeholderText as NSString).draw(with: drawingRect,
+                                           options: [.usesLineFragmentOrigin],
+                                           attributes: attrs)
     }
 
     override func accessibilityValue() -> String? {
@@ -654,6 +689,7 @@ private struct MentionTextEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         // Start at the final width so the clip view never collapses around an empty document.
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: fieldWidth, height: 26))
+        scrollView.contentView = MentionClipView(frame: scrollView.contentView.frame)
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = false
@@ -665,7 +701,7 @@ private struct MentionTextEditor: NSViewRepresentable {
         let layoutManager = NSLayoutManager()
         textStorage.addLayoutManager(layoutManager)
         let textContainer = NSTextContainer(size: NSSize(width: fieldWidth, height: CGFloat.greatestFiniteMagnitude))
-        textContainer.widthTracksTextView = true
+        textContainer.widthTracksTextView = false
         textContainer.lineFragmentPadding = 2
         layoutManager.addTextContainer(textContainer)
 
@@ -677,7 +713,8 @@ private struct MentionTextEditor: NSViewRepresentable {
         textView.allowsUndo = true
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
-        textView.minSize = NSSize(width: fieldWidth, height: 0)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: fieldWidth, height: CGFloat.greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -697,7 +734,10 @@ private struct MentionTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
 
-        let targetWidth = max(fieldWidth, scrollView.contentSize.width)
+        if abs(textView.frame.width - fieldWidth) > 0.5 {
+            textView.setFrameSize(NSSize(width: fieldWidth, height: textView.frame.height))
+        }
+        let targetWidth = min(fieldWidth, max(1, scrollView.contentSize.width < 1 ? fieldWidth : scrollView.contentSize.width))
         if let container = textView.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
             container.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
         }

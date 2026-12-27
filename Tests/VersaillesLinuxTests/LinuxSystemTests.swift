@@ -1,8 +1,9 @@
 import Foundation
+import Synchronization
 import Testing
 import VersaillesCore
 import VersaillesPlatform
-import VersaillesRuntime
+@testable import VersaillesRuntime
 @testable import VersaillesLinux
 
 @Suite("Who may be on a call")
@@ -256,6 +257,193 @@ struct LinuxSystemTests {
         guard let part else { return }
         let asked = gnome.everythingAsked.last?.arguments ?? ""
         #expect(asked.contains("\"part\":\(part)") && asked.contains("\"id\":7"), "\(asked)")
+    }
+
+    /// The gate asks a browser for its address before every other step, and the whole answer of a page that opens took a second.
+    @Test("The page of a browser is not read to move its window, and is for every other step", arguments: [
+        (HostSystem.linux, true, 0), (.linux, false, 1), (.windows, true, 1), (.mac, true, 1),
+    ])
+    func thePageIsNotReadToMoveItsWindow(_ system: HostSystem, _ moves: Bool, _ reads: Int) async throws {
+        let read = OSAllocatedUnfairLock(initialState: 0)
+        let gate = SessionGateEnrichment(readClipboard: { nil }, readPage: { _ in
+            read.withLock { $0 += 1 }
+            return nil
+        }, system: system)
+        let keys = try moves ? #require(CommonCommand.windowRight.keys(on: system).first) : KeyCombo(key: "return")
+        let browser = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 40)
+        let result = await gate.enrichment(for: ActionStep(id: UUID(), action: .press(keys), origin: .fastPath),
+                                           snapshot: AccessibilitySnapshot(app: browser, elements: [], capturedAt: Date()))
+        #expect(result.isWebPage)
+        #expect(read.withLock { $0 } == reads)
+    }
+
+    @Test("A window that came is known as soon as the shell tells of it, or of the keyboard it took", .timeLimit(.minutes(1)), arguments: [
+        ("window", #"{"change":"opened","id":7,"window":{"id":7,"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":true,"x11":false,"shown":true}}"#),
+        ("focus", #"{"id":7,"takesText":false}"#),
+    ])
+    func newsOfAWindow(_ kind: String, _ details: String) async throws {
+        let isOpen = OSAllocatedUnfairLock(initialState: false)
+        let gnome = FakeShell { _ in
+            let window = #"{"id":7,"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":true,"x11":false,"shown":true}"#
+            return #"{"windows":[\#(isOpen.withLock { $0 } ? window : "")],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"#
+        }
+        let shell = GnomeShell(bus: gnome.way)
+        // Asked again by itself only in an hour: the news is what brings the answer.
+        async let front = shell.firstState(within: .seconds(3_600), every: .seconds(3_600)) { $0.front?.id }
+        await gnome.wasAsked("Windows")
+        isOpen.withLock { $0 = true }
+        gnome.tell(kind, details, lasts: .seconds(1))
+        #expect(try await front == 7)
+        #expect(gnome.everythingAsked.count == 2)
+        // With no news it is asked for all the same, until there is no time left.
+        var times = 0
+        #expect(try await shell.firstState(within: .seconds(60), every: .milliseconds(1)) { _ in
+            times += 1
+            return times == 3 ? true : nil
+        } == true)
+        #expect(try await shell.firstState(within: .zero) { _ in Bool?.none } == nil)
+    }
+
+    /// The windows of one program and what the extension does to them (`PlaceAgain` of `extension.js`), for where each one is at the end.
+    private final class Desktop: Sendable {
+        struct State: Sendable {
+            var frames = [7: Desktop.opened, 8: Desktop.dialog], front = 7, touched: UInt64 = 0, left: UInt64 = 0, puts = 0
+            /// What happens once the program has asked, right before the window moves.
+            var meanwhile: (@Sendable (inout State) -> Void)?
+        }
+        static let opened = [434, 222, 732, 489], there = [800, 32, 800, 868], dialog = [600, 300, 300, 200]
+        let state = Mutex(State())
+
+        struct Asked: Decodable { var id: Int?, since: UInt64?, attempt: UInt64?, seen: [Int]? }
+        static func describe(_ id: Int, _ state: State) -> String {
+            #"{"id":\#(id),"pid":40,"title":"","kind":\#(id == 8 ? 3 : 0),"app":null,"wmClass":null,"frame":\#(state.frames[id]!),"focused":\#(id == state.front),"x11":false,"shown":true}"#
+        }
+
+        func reply(_ call: FakeShell.Call) -> String? {
+            let asked = try? JSONDecoder().decode(Asked.self, from: Data(call.arguments.utf8))
+            return state.withLock { state in
+                switch call.method {
+                case "Windows":
+                    return #"{"windows":[\#(Self.describe(state.front, state)),\#(Self.describe(15 - state.front, state))],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"#
+                case "Place":
+                    state.frames[asked?.id ?? 0] = Self.there
+                    return "true"
+                case "PlaceAgain":
+                    state.meanwhile?(&state)
+                    guard let id = asked?.id, let since = asked?.since, let attempt = asked?.attempt,
+                          state.front == id, state.touched < since, attempt > state.left else { return #""left""# }
+                    if state.frames[id] == Self.there { return #""there""# }
+                    if state.frames[id] != asked?.seen { return #""changing""# }
+                    state.frames[id] = Self.there
+                    state.puts += 1
+                    return #""put""#
+                case "LeavePlaced":
+                    state.left = asked?.attempt ?? 0
+                    return "null"
+                default: return "null"
+                }
+            }
+        }
+    }
+
+    enum After: CaseIterable {
+        case nothing, ownSize, twiceInARow, notToldYet, againLater, threeTimes, anotherWindow, dialogInFront, dialogMeanwhile, touchedBefore, touched, touchedMeanwhile, stopped,
+             askedAgain, closed, wasOpenBefore
+
+        /// Whether its window is in its place at the end, and how many times it was put back there.
+        var puts: Int {
+            switch self {
+            case .ownSize, .twiceInARow, .notToldYet: 1
+            case .againLater, .threeTimes: 2
+            default: 0
+            }
+        }
+        var isThere: Bool { [.nothing, .ownSize, .twiceInARow, .notToldYet, .againLater, .anotherWindow, .closed].contains(self) }
+    }
+
+    @Test("A window whose program changes it after it was placed ends in its place, and it alone is moved, unless the person has a hand in it",
+          .timeLimit(.minutes(1)), arguments: After.allCases)
+    func keptInItsPlace(_ after: After) async throws {
+        let desktop = Desktop(), gnome = FakeShell(reply: { desktop.reply($0) }, picture: nil)
+        let placed = PlacedWindows(limit: .milliseconds(1_500), rest: .milliseconds(100)), shell = GnomeShell(bus: gnome.way)
+        let command = LinuxWindowCommand(shell: shell, placed: placed), app = AppRef(bundleID: nil, name: "Terminal", pid: 40)
+        @Sendable func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
+        func told(_ id: Int = 7) {
+            gnome.tell("window", #"{"change":"changed","id":\#(id),"window":\#(desktop.state.withLock { Desktop.describe(id, $0) })}"#, lasts: .seconds(5))
+        }
+        func changes(_ id: Int = 7, _ frame: [Int] = [800, 32, 700, 480]) {
+            desktop.state.withLock { $0.frames[id] = frame }
+            told(id)
+        }
+        func click() {
+            desktop.state.withLock { $0.touched = now() }
+            gnome.tell("click", #"{"x":1,"y":1}"#)
+        }
+        func isPutBack(_ times: Int) async throws {
+            while desktop.state.withLock({ $0.puts }) < times { try await Task.sleep(for: .milliseconds(2)) }
+            told()
+        }
+        if after != .wasOpenBefore { placed.opened(7) }
+        // Before anybody listens: the extension alone knows.
+        if after == .touchedBefore { desktop.state.withLock { $0.touched = now() } }
+        #expect(await WindowPlace.right.place(app, by: command) == true)
+        told()
+        switch after {
+        case .nothing: break
+        case .ownSize, .wasOpenBefore, .touchedBefore: changes()
+        case .twiceInARow:
+            changes()
+            try await Task.sleep(for: .milliseconds(20))
+            changes(7, [800, 32, 640, 400])
+        case .notToldYet:
+            desktop.state.withLock {
+                $0.meanwhile = {
+                    $0.frames[7] = [800, 32, 640, 400]
+                    $0.meanwhile = nil
+                }
+            }
+            changes()
+            while desktop.state.withLock({ $0.meanwhile != nil }) { try await Task.sleep(for: .milliseconds(2)) }
+            #expect(desktop.state.withLock { $0.puts } == 0)
+            told()
+        case .againLater, .threeTimes:
+            changes()
+            try await isPutBack(1)
+            changes(7, [800, 32, 640, 400])
+            try await isPutBack(2)
+            if after == .threeTimes { changes() }
+        case .anotherWindow: changes(8, [100, 100, 300, 200])
+        case .dialogInFront:
+            desktop.state.withLock { $0.front = 8 }
+            gnome.tell("focus", #"{"id":8,"takesText":false}"#)
+            changes()
+        case .dialogMeanwhile:
+            desktop.state.withLock { $0.meanwhile = { $0.front = 8 } }
+            changes()
+        case .touched:
+            click()
+            changes()
+        case .touchedMeanwhile:
+            desktop.state.withLock { $0.meanwhile = { $0.touched = now() } }
+            changes()
+        case .stopped:
+            changes()
+            await command.forgetWindows()
+        case .askedAgain:
+            changes()
+            _ = await command.mayPlaceWindow(of: app)
+        case .closed: gnome.tell("window", #"{"change":"closed","id":7}"#)
+        }
+        if [.stopped, .askedAgain].contains(after) {
+            await gnome.wasAsked("LeavePlaced")
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await placed.settled()
+        let end = desktop.state.withLock { $0 }
+        #expect((end.frames[7] == Desktop.there) == after.isThere, "\(end.frames)")
+        #expect(end.frames[8] == (after == .anotherWindow ? [100, 100, 300, 200] : Desktop.dialog), "another window is never moved")
+        #expect(end.puts == after.puts)
+        #expect(gnome.everythingAsked.filter { $0.method == "Place" }.count == 1)
     }
 
     @Test("A setting just saved is there, whoever else asks for the name of the person at the same time", .timeLimit(.minutes(1)))
