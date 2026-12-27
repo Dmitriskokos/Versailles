@@ -407,6 +407,35 @@ function sendWhenDone(control, id, first, words = control) {
     const focus = new Gtk.EventControllerFocus();
     focus.connect('leave', () => { if (typing?.field === field) finishTyping(); });
     control.add_controller(focus);
+    // It was emptied by this window: there is nothing to say of that.
+    control.versaillesForgets = () => {
+        field.said = '';
+        if (typing?.field === field) typing = null;
+    };
+}
+
+/** A field of a list, with the button `adder` beside it: a comma ends a word as Enter does, and Backspace with nothing written takes the last one. */
+function takesMany(field, adder) {
+    // All that is there goes, as on the Mac: many words may be pasted at once. It is emptied here, for the next word may be on its way.
+    field.connect('changed', one => {
+        if (!one.text.includes(',')) return;
+        finishTyping();
+        one.text = '';
+        one.versaillesForgets();
+    });
+    let isHeld = false;
+    const keys = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
+    keys.connect('key-pressed', ({widget: one}, key) => {
+        if (key !== Gdk.KEY_BackSpace) return false;
+        // Only a new press: held to erase what is written, it must not go on into the list.
+        const isNew = !isHeld;
+        isHeld = true;
+        if (one.text || !isNew) return false;
+        say(adder, 'newest');
+        return true;
+    });
+    keys.connect('key-released', (_keys, key) => { if (key === Gdk.KEY_BackSpace) isHeld = false; });
+    field.add_controller(keys);
 }
 
 export class Settings {
@@ -989,7 +1018,10 @@ export class Settings {
             // There is nothing to add before something is written.
             const adds = field && controls.some(({kind, fields}) => kind === 'button' && fields[3] === 'typed');
             if (field) field.hexpand = true;
-            if (adds) field.connect('changed', allowNext);
+            if (adds) {
+                field.connect('changed', allowNext);
+                takesMany(field, controls.find(({kind}) => kind === 'button').fields[0]);
+            }
             say();
             if (end.get_first_child()) part.append(end);
             if (adds) allowNext(field);

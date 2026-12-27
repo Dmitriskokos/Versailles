@@ -232,6 +232,8 @@ check(!named('words.add').sensitive, 'There is nothing to add yet');
 named('words').text = 'Notion';
 check(named('words.add').sensitive, 'What was written can be added');
 named('words').emit('activate');
+named('words').text = 'GitHub, Figma,';
+check(!named('words').text && !named('words.add').sensitive, 'A comma ends the word, and the field is ready for the next one');
 
 // The shortcut in use is said by the keys, and at the end of the title.
 const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
