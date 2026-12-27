@@ -468,7 +468,11 @@ public enum SpokenMessages: Sendable {
     /// Only the documented 400 causes get their own sentence; anything else keeps the model setting.
     private static func textRequestRefusal(in body: String) -> TextRequestRefusal {
         let text = body.lowercased()
-        if text.contains("spend limit") || text.contains("enforced_spend_limit_reached") {
+        let spendMarkers = [
+            "spend limit", "enforced_spend_limit_reached",
+            "specified api usage limits", "specified workspace api usage limits",
+        ]
+        if spendMarkers.contains(where: text.contains) {
             return .spendLimit
         }
         let largeMarkers = [

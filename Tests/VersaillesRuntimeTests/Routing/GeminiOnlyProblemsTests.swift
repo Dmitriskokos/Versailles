@@ -156,6 +156,9 @@ struct GeminiOnlyProblemsTests {
     @Test(arguments: [
         "You have reached your organization spend limit",
         #"{"error":{"details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+        // A limit the person set in the Claude console comes as a 400, told apart only by these words.
+        #"{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits."}}"#,
+        #"{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits."}}"#,
     ])
     func aSpendLimitUsesTheExistingLimitSentence(_ body: String) {
         let error = VersaillesError.http(status: 400, bodyPreview: body)
