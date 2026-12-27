@@ -10,6 +10,7 @@ let help = """
     versailles-linux <command>
 
       probe [--app <name>]         what the program in front (or another) shows, as Versailles reads it
+            [--times <n>]          only how long each of n readings in a row takes, as large as the ones of a request
       windows                      the programs with a window
       screenshot <file> [--png]    the picture a provider would receive, password fields painted over
                  [--times <n>]     n of them in a row, <file>-1.jpg and on, as small as a request sends them, with the time of each part
@@ -56,6 +57,15 @@ func main() async throws {
         if let name = option("--app", in: &arguments) {
             app = try await LinuxApplicationController().runningApplications().first { $0.name.lowercased() == name.lowercased() || $0.bundleID?.lowercased() == name.lowercased() }
             if app == nil { throw Refused(words: "No window of \(name)") }
+        }
+        if let times = option("--times", in: &arguments).flatMap(Int.init) {
+            for _ in 0..<times {
+                let began = ContinuousClock.now
+                let snapshot = try await reader.snapshot(AccessibilityQuery(app: app, maxElements: 500, maxDepth: 32, interactiveOnly: false, includeOffscreen: false, maxShownInPage: 1500))
+                print("reading ms=\(Int(began.duration(to: .now) / .milliseconds(1))) elements=\(snapshot.elements.count)")
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            return
         }
         let began = ContinuousClock.now
         let snapshot = try await reader.snapshot(AccessibilityQuery(app: app, maxElements: 1500, maxDepth: 60, interactiveOnly: false, includeOffscreen: false))

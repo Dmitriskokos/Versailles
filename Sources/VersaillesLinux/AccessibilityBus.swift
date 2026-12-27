@@ -173,7 +173,14 @@ final class AccessibilityBus: Sendable {
 
     /// The first half says whether the object matters; the second, what it says.
     /// - Parameter hiddenToo: no leaves what does not show at its states, for the menus of a large program have hundreds.
-    private func outline(_ object: Accessible, parent: Int?, depth: Int, hiddenToo: Bool = true) async -> AccessibleNode? {
+    private func outline(_ object: Accessible, parent: Int?, depth: Int, hiddenToo: Bool = true, listed: AccessibleListing.Item? = nil) async -> AccessibleNode? {
+        if let listed {
+            var node = AccessibleNode(object: object, role: listed.role, states: listed.states, parent: parent, depth: depth)
+            node.interfaces = listed.interfaces
+            node.extents = await extents(of: object)
+            if let size = node.extents?.size, size.width < 0 || size.height < 0 { node.extents = nil }
+            return node
+        }
         guard let states = await states(of: object) else { return nil }
         guard hiddenToo || states.contains(.showing) else { return AccessibleNode(object: object, role: 0, states: states, parent: parent, depth: depth) }
         async let extents = states.contains(.showing) ? placed(object) : extents(of: object)
@@ -203,24 +210,28 @@ final class AccessibilityBus: Sendable {
     static func isYetToBePlaced(_ extents: Rect?) -> Bool { extents?.size.width == -1 }
 
     /// - Parameter wholeText: of a field just written into; a long document is otherwise read up to a point.
-    private func filled(_ outline: AccessibleNode, wholeText: Bool = false) async -> AccessibleNode {
+    private func filled(_ outline: AccessibleNode, wholeText: Bool = false, listed: AccessibleListing.Item? = nil) async -> AccessibleNode {
         let object = outline.object
         let isField = Self.fields.contains(outline.role) || outline.states.contains(.editable)
-        async let name = name(of: object)
-        async let description = property(object, Interface.accessible, "Description")?.text
+        async let said: (name: String, description: String) = if let listed { (listed.name, listed.description) } else { await words(of: object) }
         async let actions = outline.offers(Interface.action) ? actions(of: object) : []
         async let range = outline.offers(Interface.value) && AccessibleKind.withRange.contains(outline.role) ? range(of: object) : nil
         // What is in a password field is not asked for, not even to be thrown away.
         async let text = outline.isSecret ? nil : words(of: outline, isField: isField, wholeText: wholeText)
         async let placeholder = isField ? placeholder(of: object) : nil
         var node = outline
-        node.name = await name
-        node.description = await description ?? ""
+        (node.name, node.description) = await said
         node.actions = await actions
         node.range = await range
         node.text = await text
         node.placeholder = await placeholder
         return node
+    }
+
+    private func words(of object: Accessible) async -> (name: String, description: String) {
+        async let name = name(of: object)
+        async let description = property(object, Interface.accessible, "Description")?.text
+        return await (name, description ?? "")
     }
 
     private static let fields: Set<Int> = [11, 52, 60, 61, 76, 77, 79, 94, 96]
@@ -258,9 +269,10 @@ final class AccessibilityBus: Sendable {
     /// - Parameter isEnlarged: some screen shows everything larger; see `scale(ofPage:in:)`.
     /// - Parameter onlyPlaces: neither what the elements say nor the cells of the long lists and of the sheets.
     /// - Parameter pastItsEdges: what says that it shows is read wherever it says that it is.
+    /// - Parameter listing: of a program that gives one, not to ask again what it says.
     func tree(from root: Accessible, maxElements: Int, maxInPage: Int? = nil, maxDepth: Int, includeOffscreen: Bool, isEnlarged: Bool,
-              onlyPlaces: Bool = false, pastItsEdges: Bool = false) async -> Tree {
-        guard let first = await outline(root, parent: nil, depth: 0) else { return Tree() }
+              onlyPlaces: Bool = false, pastItsEdges: Bool = false, listing: AccessibleListing? = nil) async -> Tree {
+        guard let first = await outline(root, parent: nil, depth: 0, listed: listing?.items[root]) else { return Tree() }
         var tree = Tree()
         // The scale of the page each is in, nil outside of pages.
         var nodes = [first], pages: [Double?] = [first.role == AccessibleKind.webDocument ? 1 : nil], level = [0]
@@ -268,14 +280,17 @@ final class AccessibilityBus: Sendable {
         let area = pastItsEdges ? nil : first.extents
         while !level.isEmpty, nodes[level[0]].depth < maxDepth {
             var next: [Int] = []
-            let families = await together(level) { [nodes] in ($0, await self.contents(of: nodes[$0], in: area, withCells: !onlyPlaces)) }
+            let families = await together(level) { [nodes] index -> (Int, [Accessible]?) in
+                if let listing { return (index, listing.children[nodes[index].object] ?? []) }
+                return (index, await self.contents(of: nodes[index], in: area, withCells: !onlyPlaces))
+            }
             tree.unread = tree.unread || families.contains { $0.1 == nil }
             let asked = families.flatMap { parent, children in (children ?? []).map { (parent, $0) } }
             let depth = nodes[level[0]].depth + 1
             for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
-                let read = await together(part) { await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen) }
+                let read = await together(part) { await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen, listed: listing?.items[$0.1]) }
                 tree.unread = tree.unread || read.contains { $0 == nil }
                 for case var node? in read {
                     let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
@@ -299,7 +314,7 @@ final class AccessibilityBus: Sendable {
         }
         // The last level was not asked what it holds.
         tree.unread = tree.unread || tree.truncated || !level.isEmpty
-        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0) })
+        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0, listed: listing?.items[$0.object]) })
         return tree
     }
 
@@ -543,12 +558,15 @@ final class AccessibilityBus: Sendable {
     }
 
     /// What a few questions tell of the passwords in a window of GTK 4. Of the other programs, some leave things out of the list.
-    private func verdict(on window: Accessible, toolkit: String) async -> AccessibleListing.Verdict {
-        guard toolkit == "GTK" else { return .unsure(passwords: [], unread: []) }
+    private func verdict(on window: Accessible, toolkit: String) async -> (verdict: AccessibleListing.Verdict, whole: AccessibleListing?) {
+        guard toolkit == "GTK" else { return (.unsure(passwords: [], unread: []), nil) }
         let cache = Accessible(program: window.program, path: "/org/a11y/atspi/cache")
         return await AccessibleListing.verdict(on: window, list: { try? await ask(cache, "org.a11y.atspi.Cache", "GetItems", timeout: .seconds(2)) },
                                                children: { await together($0) { ($0, await self.childrenTold(by: $0)) } })
     }
+
+    /// All that a window of GTK 4 has, in a few questions. Nil when that is not known: it is then read object by object.
+    func listing(of window: Accessible) async -> AccessibleListing? { await verdict(on: window, toolkit: await toolkit(of: window)).whole }
 
     func process(of object: Accessible) async -> Int32? {
         guard let bus = try? await connection.bus() else { return nil }
@@ -902,7 +920,7 @@ final class AccessibilityBus: Sendable {
         var passwords: [Accessible] = [], unread: [Accessible] = []
         // Where a password is matters as soon as the picture is taken: with one there, no question goes before the ones about its place.
         if await !connection.secretive.contains(window) {
-            switch await verdict(on: window, toolkit: toolkit) {
+            switch await verdict(on: window, toolkit: toolkit).verdict {
             case .clear: return []
             case .lost: return nil
             case let .unsure(had, untold): (passwords, unread) = (had, untold)

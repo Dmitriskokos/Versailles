@@ -7,11 +7,16 @@ struct AccessibleListing: Sendable {
     struct Item: Sendable {
         var parent: Accessible?
         var childCount: Int
+        var interfaces: Set<String>
+        var name: String
         var role: Int
+        var description: String
         var states: AccessibleStates
     }
 
     private(set) var items: [Accessible: Item] = [:]
+    /// What each object with something inside answered when asked.
+    private(set) var children: [Accessible: [Accessible]] = [:]
 
     /// Each as `(itself, program, parent, place in the parent, how many children, interfaces, name, role, description, states)`. Nil when it
     /// says two things of the same object, and for what is not a list.
@@ -19,7 +24,8 @@ struct AccessibleListing: Sendable {
         guard case let .list(lines)? = answer?[0] else { return nil }
         for told in lines {
             guard told.list.count == 10, let object = Accessible(told[0]), let count = told[4]?.whole, let role = told[7]?.whole else { continue }
-            let item = Item(parent: Accessible(told[2]), childCount: count, role: role, states: AccessibleStates(told[9]))
+            let item = Item(parent: Accessible(told[2]), childCount: count, interfaces: Set((told[5]?.list ?? []).compactMap(\.text)),
+                            name: told[6]?.text ?? "", role: role, description: told[8]?.text ?? "", states: AccessibleStates(told[9]))
             guard items.updateValue(item, forKey: object) == nil else { return nil }
         }
     }
@@ -33,12 +39,14 @@ struct AccessibleListing: Sendable {
         case unsure(passwords: [Accessible], unread: [Accessible])
     }
 
+    /// - Returns: also the listing itself when it has all that is in the window, password or not.
+    ///
     /// The first list says whom to ask what they hold, and what they name that is not in it is asked at once. While they answer the program
     /// goes on, and may move a field or turn one into a password: the list is asked for again after all of them answered, and has to agree
     /// with them and to have all they named. What it has that nobody was asked about yet is asked too, until there is no more.
     static func verdict(on window: Accessible, list: () async -> BusValue?,
-                        children: ([Accessible]) async -> [(Accessible, [Accessible]?)]) async -> Verdict {
-        guard let first = AccessibleListing(await list()) else { return .unsure(passwords: [], unread: []) }
+                        children: ([Accessible]) async -> [(Accessible, [Accessible]?)]) async -> (verdict: Verdict, whole: AccessibleListing?) {
+        guard let first = AccessibleListing(await list()) else { return (.unsure(passwords: [], unread: []), nil) }
         let pages = [AccessibleKind.webDocument, AccessibleKind.webFrame]
         var last = first, told: [Accessible: [Accessible]] = [:], secret: Set<Accessible> = first.passwords, untold = first.holders(under: window)
         var round = 0, shrank = false
@@ -48,7 +56,7 @@ struct AccessibleListing: Sendable {
             for _ in 0..<60 where !untold.isEmpty {
                 var named: Set<Accessible> = []
                 for (holder, inside) in await children(untold) {
-                    guard let inside else { return .lost }
+                    guard let inside else { return (.lost, nil) }
                     told[holder] = inside
                     shrank = shrank || inside.count < last.items[holder]?.childCount ?? 0
                     named.formUnion(inside)
@@ -59,14 +67,14 @@ struct AccessibleListing: Sendable {
             // Of all of them, for one that held a password may have gone before the one that held it answered.
             guard let next = AccessibleListing(await list()), !secret.union(told.values.joined()).contains(where: {
                 $0.program == window.program && next.items[$0]?.states.contains(.defunct) != false
-            }) else { return .lost }
+            }) else { return (.lost, nil) }
             last = next
             secret.formUnion(last.passwords)
             // What was only hidden is still in the list, as if it showed: with a password there, it may be what a box no longer has.
-            if shrank, !secret.isEmpty { return .lost }
+            if shrank, !secret.isEmpty { return (.lost, nil) }
 
-            var isKnown = secret.isEmpty && !last.items.values.contains { pages.contains($0.role) }
-            var showsSomething = false, passwords: [Accessible] = [], unread: [Accessible] = [], pending = [window], seen: Set<Accessible> = []
+            let isRisky = !secret.isEmpty || last.items.values.contains { pages.contains($0.role) }
+            var isKnown = true, showsSomething = false, passwords: [Accessible] = [], unread: [Accessible] = [], pending = [window], seen: Set<Accessible> = []
             while let object = pending.popLast() {
                 guard seen.insert(object).inserted else { isKnown = false; continue }
                 if secret.contains(object) { passwords.append(object) }
@@ -78,7 +86,11 @@ struct AccessibleListing: Sendable {
             }
             untold = unread.filter { last.items[$0] != nil }
             // Only what keeps growing gets this far.
-            if untold.isEmpty || round == 8 { return isKnown && showsSomething ? .clear : .unsure(passwords: passwords, unread: unread) }
+            if untold.isEmpty || round == 8 {
+                last.children = told
+                isKnown = isKnown && showsSomething
+                return (isKnown && !isRisky ? .clear : .unsure(passwords: passwords, unread: unread), isKnown ? last : nil)
+            }
         }
     }
 
