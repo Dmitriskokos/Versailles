@@ -15,4 +15,5 @@ timeout "${1:-120}" dbus-run-session -- bash -c '
     export VERSAILLES_SOUND_SERVER_PID=$!
     trap "kill $(jobs -p | tr "\n" " ")" EXIT
     for _ in $(seq 50); do pactl info > /dev/null 2>&1 && break; sleep 0.1; done
-    swift test --skip-build --filter "$1"' "$folder" "${2:-CaptureOnASoundServerTests}"
+    # One at a time: they share the server, and a session of the app gives the output its volume back under the test of another.
+    swift test --skip-build --no-parallel --filter "$1"' "$folder" "${2:-CaptureOnASoundServerTests}"
