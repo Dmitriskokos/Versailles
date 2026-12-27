@@ -506,6 +506,8 @@ Fora desses lugares, não pergunta o que só leva adiante: produto com preço no
 
 O que a linha não pergunta segue exatamente como se ela estivesse desligada: a pergunta de quem fala sem o atalho e a do passo que ninguém pediu continuam iguais.
 
+**Com a linha desligada, dizer o que se aperta é pedir** (27/12/2026). Com “Comprar ou pagar” ou “Apagar para sempre” desligada (e, na de pagar, também ligada quando o controle não é o último passo), não pergunta quando a pessoa disse o nome do botão, mesmo sem o preço ou o “para sempre” do fim (“clica em pagar” em “Pagar R$ 120,00”, “clica em apagar” em “Apagar para sempre”; “clica em comprar” não é “Comprar agora com 1 clique”), as teclas que apagam, ou, só com a linha desligada, pediu para seguir um perfil que cobra num botão que segue (“segue esse perfil” em “Seguir por 9,90/mês”). Pedir para seguir não é assinar nem comprar: “Inscrever-se”, “Assinar” e “Seguir e comprar” continuam perguntando. O botão que envia e paga é das duas linhas: só deixa de perguntar com “Comprar ou pagar” desligada e sem a pergunta de enviar. “Ok”, “sim” e “continuar” não nomeiam botão nenhum, e Return ou espaço também não: numa janela que pergunta se apaga ou se paga, continuam perguntando. Quem falou, o texto da tela que dá ordens, o sinal de injeção e o passo de origem não confiável não mudam.
+
 As categorias continuam separadas por dentro do SafetyGate. Nada aqui libera um bloqueio absoluto (seção 5), um passo de origem não confiável ou vindo de texto da tela, um sinal de injeção, nem um passo cujo motivo fica fora das categorias. Um pedido com o atalho, dito pela pessoa, não pergunta antes de enviar quando "Enviar ou publicar" está no padrão.
 
 ### 6.15 Formulário simples (26/12/2026)
