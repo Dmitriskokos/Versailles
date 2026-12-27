@@ -48,6 +48,11 @@ public final class UpdateModel {
         var staysOpen = false
     }
 
+    /// An app that came up with the session keeps quiet this long, or until the person first uses it.
+    public static let quietAfterSignIn: TimeInterval = 10 * 60
+    /// After the quiet, a notice with no room for it is tried this many more times, this far apart.
+    private static let tries = 12, between: TimeInterval = 10
+
     public private(set) var phase = Phase.idle
     /// The person asked for the restart while something was going on.
     public private(set) var restartsWhenFree = false
@@ -74,6 +79,10 @@ public final class UpdateModel {
     private let settings: UpdateSettings
     private let work: Work
     private let now: () -> Date
+    private let pause: @MainActor (TimeInterval) async -> Void
+    @ObservationIgnored private var quietUntil: Date?
+    /// Comes back to a notice the quiet held.
+    @ObservationIgnored private var telling: Task<Void, Never>?
     @ObservationIgnored let schedule = UpdateSchedule()
     @ObservationIgnored private var checking: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -82,8 +91,10 @@ public final class UpdateModel {
     @ObservationIgnored private var powerOff: AnyObject?
 
     init(current: AppVersionNumber?, canReplace: Bool, settings: UpdateSettings, work: Work,
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init,
+         pause: @escaping @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         (self.current, self.canReplace, self.settings, self.work, self.now) = (current, canReplace, settings, work, now)
+        self.pause = pause
         automatic = settings.automatic
         lastCheck = settings.lastCheck
         updatedTo = settings.updatedTo
@@ -106,6 +117,18 @@ public final class UpdateModel {
         }
         arrange()
     }
+
+    /// Nothing is announced over the person signing in.
+    public func openedAtSignIn() { quietUntil = now().addingTimeInterval(Self.quietAfterSignIn) }
+
+    /// Ends the quiet. A notice it held comes after what the person is starting.
+    public func personUsedTheApp() {
+        guard quietLeft > 0 else { return }
+        quietUntil = nil
+        if telling != nil { tellLater(after: Self.between) }
+    }
+
+    private var quietLeft: TimeInterval { max(0, quietUntil?.timeIntervalSince(now()) ?? 0) }
 
     public func setAutomatic(_ on: Bool) {
         settings.automatic = on
@@ -229,15 +252,37 @@ public final class UpdateModel {
         if told { settled() }
     }
 
+    private var untold: AppVersionNumber? {
+        switch phase {
+        case let .ready(version), let .available(version): settings.announced == version ? nil : version
+        default: nil
+        }
+    }
+
     /// One notice for each version, when there is room for it.
     private func tellOnce() {
-        let version: AppVersionNumber
-        switch phase {
-        case let .ready(v), let .available(v): version = v
-        default: return
+        guard automatic, let version = untold else { return }
+        guard quietLeft == 0 else {
+            if telling == nil { tellLater(after: quietLeft) }
+            return
         }
-        guard automatic, settings.announced != version, isFree(), announce(UpdateText().notice(phase)) else { return }
+        guard isFree(), announce(UpdateText().notice(phase)) else { return }
         settings.announced = version
+    }
+
+    /// Once the quiet is over, and a few times more while there is no room; then the end of a request asks, as always.
+    private func tellLater(after first: TimeInterval) {
+        telling?.cancel()
+        telling = Task { [weak self, pause] in
+            var wait = first
+            for _ in 0...Self.tries {
+                await pause(wait)
+                guard !Task.isCancelled, let self, self.untold != nil else { break }
+                self.tellOnce()
+                wait = max(Self.between, self.quietLeft)
+            }
+            if !Task.isCancelled { self?.telling = nil }
+        }
     }
 
     // MARK: Putting it in

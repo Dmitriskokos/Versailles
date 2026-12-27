@@ -356,7 +356,7 @@ extension AXMenuCommand {
             mayPress: { !Task.isCancelled && !SystemQuestion.isInFront(of: pid) },
             press: {
                 ShortcutTrace.log("window left place=\(place.rawValue): the menu puts it back")
-                return await place.press(app, by: self)
+                return (try? await place.press(app, by: self)) == true
             },
             // As `WindowPlace.check`, of this window.
             settle: { window in

@@ -39,11 +39,16 @@ public enum PlayedWords {
 
     public struct Comparison: Hashable, Sendable {
         public var origin: Origin
-        /// Words of the request that were looked for.
+        /// Words of the request that were looked for and prove something: next to others, what a recognizer makes up does not count.
         public var compared: Int
         /// One word was heard, and it is proof by itself: long, and like nothing that was played. A short one ("ok", "yeah",
         /// "não") is what a recognizer makes up, or writes in another way.
         public var isOneClearWord = false
+        /// They are only what a recognizer writes where hardly anything is heard: nobody asks for anything with "Thank you." or
+        /// "Yeah." alone.
+        public var isMadeUp = false
+        /// Something played was read of the moment they were said. A reading that missed it says nothing about them.
+        public var isOverWords = false
     }
 
     /// Seconds a played word may have started before and after the heard one. The echo is up to 0.3 s late, and each reading
@@ -57,6 +62,8 @@ public enum PlayedWords {
     /// One word alone is clear from this many letters on, and farther than this from every word played, at any moment.
     static let lettersOfAClearWord = 5
     static let farFromAll = 0.35
+    /// A played word that started this long before the first one heard may still be going on.
+    static let goingOn = 0.3
 
     /// Nil when nothing was heard to compare.
     public static func compare(_ heard: [SpokenWord], played: [SpokenWord], before: Double = before) -> Comparison? {
@@ -75,8 +82,13 @@ public enum PlayedWords {
                 return other + 1 < played.count && isAlike(word.text, candidate + played[other + 1].text)
             }
         }
-        return Comparison(origin: found == 0 ? .room : found * 2 > content.count ? .loudspeaker : .partly, compared: content.count,
-                          isOneClearWord: heard.count == 1 && isClear(heard[0].text, over: played.map(\.text)))
+        let moment = heard.map(\.at.lowerBound).min()! - goingOn...heard.map(\.at.upperBound).max()! + after
+        // "Thank you. Sim." is a noise and one word.
+        let said = heard.filter { !madeUp.contains($0.text) }
+        return Comparison(origin: found == 0 ? .room : found * 2 > content.count ? .loudspeaker : .partly,
+                          compared: said.isEmpty ? content.count : content.count { !madeUp.contains(heard[$0].text) },
+                          isOneClearWord: said.count == 1 && isClear(said[0].text, over: played.map(\.text)),
+                          isMadeUp: said.isEmpty, isOverWords: played.contains { moment.overlaps($0.at) })
     }
 
     private static func isClear(_ word: String, over played: [String]) -> Bool {
@@ -114,6 +126,12 @@ public enum PlayedWords {
         }
         return joined
     }
+
+    /// What recognizers write of noise. Never an answer: "sim", "não", "yes" and "no" are not here.
+    private static let madeUp: Set<String> = [
+        "thank", "thanks", "you", "yeah", "yep", "ok", "okay", "oh", "ah", "uh", "um", "hum", "hm", "hmm", "mm", "mmhmm", "huh", "bye", "ha",
+        "well", "so", "obrigado", "obrigada",
+    ]
 
     /// Words any sentence has: having them in common says nothing.
     private static let small: Set<String> = [

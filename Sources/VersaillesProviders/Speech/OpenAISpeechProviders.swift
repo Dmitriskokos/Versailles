@@ -21,6 +21,11 @@ public struct OpenAISpeechConfiguration: Sendable {
     public var sttLocales: [String]
     /// Optional recognition hint (`prompt` field) passed to OpenAI-compatible transcriptions.
     public var sttPrompt: String?
+    /// How long the cloud may stay quiet before a synthesis request is given up on. An idle limit, not a total
+    /// one, on every client (`URLSession.timeoutInterval`; in `WindowsHTTPSession` the timer restarts at each
+    /// event): a reply that keeps arriving is never cut by it. A transcription has its own,
+    /// ``transcriptionTimeout(audio:)``.
+    public var requestTimeout: Duration
 
     public init(
         baseURL: URL = URL(string: "https://api.openai.com") ?? URL(fileURLWithPath: "/"),
@@ -31,7 +36,8 @@ public struct OpenAISpeechConfiguration: Sendable {
         ttsResponseFormat: String = "pcm",
         ttsSampleRate: Int = 24_000,
         sttLocales: [String] = ["pt-BR", "en-US"],
-        sttPrompt: String? = nil
+        sttPrompt: String? = nil,
+        requestTimeout: Duration = .seconds(30)
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -42,6 +48,17 @@ public struct OpenAISpeechConfiguration: Sendable {
         self.ttsSampleRate = ttsSampleRate
         self.sttLocales = sttLocales
         self.sttPrompt = sttPrompt
+        self.requestTimeout = requestTimeout > .zero ? requestTimeout : .seconds(30)
+    }
+
+    /// How long the cloud may stay quiet about a transcription, for every provider that sends one.
+    ///
+    /// 60 s is what every voice request had before (`URLSession`'s own), so nothing that answers today is cut:
+    /// a short phrase sent to a server still loading its model included. Then one second per second of sound:
+    /// a server sends nothing until it is done, and a slow one at home takes about as long as the speech.
+    /// A cloud that is not there at all does not wait for this: it shows no sign of life in a few seconds.
+    static func transcriptionTimeout(audio: Duration) -> Duration {
+        .seconds(60) + audio
     }
 
     /// Builds a configuration from a frozen ``ProviderConfig`` plus its secret.
@@ -239,6 +256,17 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
         return Array(chunks[start...])
     }
 
+    /// How long the audio being sent is, summed over the chunks actually uploaded.
+    static func audioDuration(of chunks: [AudioChunk]) -> Duration {
+        chunks.reduce(.zero) { total, chunk in
+            let bytesPerSample = chunk.format.encoding == .pcmInt16 ? 2 : 4
+            let frames = chunk.data.count / (bytesPerSample * max(1, chunk.format.channelCount))
+            let rate = chunk.format.sampleRate
+            guard rate.isFinite, rate >= 1 else { return total }
+            return total + .nanoseconds(Int64((Double(frames) / rate * 1e9).rounded()))
+        }
+    }
+
     /// Uploads the buffered utterance and only returns after yielding the
     /// final transcript to `transcripts` (or returning cleanly with no final
     /// when no audio was buffered or the server returned empty text) —
@@ -265,7 +293,9 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
         guard let wav = WAVEncoder.wav(from: heard) else {
             throw VersaillesError.invalidInput("No audio to transcribe")
         }
-        let request = try configuration.opperTranscriptionURL.map { try opperRequest(url: $0, wav: wav) } ?? uploadRequest(wav: wav)
+        let timeout = OpenAISpeechConfiguration.transcriptionTimeout(
+            audio: Self.audioDuration(of: heard))
+        let request = try configuration.opperTranscriptionURL.map { try opperRequest(url: $0, wav: wav, timeout: timeout) } ?? uploadRequest(wav: wav, timeout: timeout)
 
         let response: HTTPResponse
         do {
@@ -294,7 +324,7 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
         ))
     }
 
-    private func opperRequest(url: URL, wav: Data) throws -> HTTPRequest {
+    private func opperRequest(url: URL, wav: Data, timeout: Duration) throws -> HTTPRequest {
         var payload = [
             "model": configuration.sttModel,
             "audio": "data:audio/wav;base64," + wav.base64EncodedString(),
@@ -305,10 +335,10 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
         }
         var headers = configuration.authorizationHeader()
         headers["Content-Type"] = "application/json"
-        return HTTPRequest(url: url, method: "POST", headers: headers, body: try JSONSerialization.data(withJSONObject: payload))
+        return HTTPRequest(url: url, method: "POST", headers: headers, body: try JSONSerialization.data(withJSONObject: payload), timeout: timeout)
     }
 
-    private func uploadRequest(wav: Data) -> HTTPRequest {
+    private func uploadRequest(wav: Data, timeout: Duration) -> HTTPRequest {
         let boundary = MultipartFormData.makeBoundary()
         var parts: [MultipartFormData.Part] = [
             MultipartFormData.Part(name: "file", value: wav, filename: "audio.wav", contentType: "audio/wav"),
@@ -325,7 +355,8 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
             url: configuration.appendingPath("v1/audio/transcriptions"),
             method: "POST",
             headers: headers,
-            body: MultipartFormData.body(parts: parts, boundary: boundary)
+            body: MultipartFormData.body(parts: parts, boundary: boundary),
+            timeout: timeout
         )
     }
 
@@ -423,7 +454,8 @@ public final class OpenAISpeechTextToSpeechProvider: TextToSpeechProvider, Reach
                 url: configuration.appendingPath("v1/audio/speech"),
                 method: "POST",
                 headers: headers,
-                body: body
+                body: body,
+                timeout: configuration.requestTimeout
             )
             let task = Task {
                 do {

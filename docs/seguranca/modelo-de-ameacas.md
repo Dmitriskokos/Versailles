@@ -117,7 +117,7 @@ Processos locais podem ser legítimos, comprometidos ou maliciosos. O Versailles
 4. **Segredos e autenticação não são payload.** O agente não digita senhas, chaves, tokens, códigos 2FA ou valores de campos seguros, nem completa login/MFA/passkey pelo usuário; isso permanece com o usuário ou com o gerenciador de senhas.
 5. **Tudo irreversível exige prova humana recente.** Envio, pagamento, compra, apagamento, instalação e alterações sensíveis passam por confirmação ou são bloqueados conforme a política.
 6. **Parar é sempre local.** Rede, provedor, modelo ou planejador não participam do caminho de parada.
-7. **Capturas são efêmeras.** Tela e áudio existem em memória pelo menor tempo possível; não há armazenamento por padrão.
+7. **Capturas são efêmeras.** Tela e áudio existem em memória pelo menor tempo possível; não há armazenamento por padrão. Enquanto o microfone espera o nome e o computador toca algo, ficam na memória só os últimos 5 s de som, em círculo, para saber se quem falou foi a pessoa ou o computador. Eles somem 3 s depois de o computador parar de tocar, assim que a última fala é decidida (no máximo 3 s depois de o microfone fechar) e na hora em que a escuta desliga, a tela bloqueia, o computador dorme, entra outro usuário ou o app fecha, e nunca vão para disco, registro ou relatório.
 8. **Ausência de detector não relaxa segurança.** Se a detecção de injeção falhar, o sistema não assume que o conteúdo é seguro; as regras determinísticas continuam valendo.
 9. **Transparência antes de exfiltração.** O usuário sabe qual provedor recebe qual tipo de dado antes do primeiro envio e durante a execução.
 
@@ -173,7 +173,7 @@ A interface por voz cria um vetor de spoofing. A frase “Versailles, abre o Ter
 
 A política resultante é assimétrica: voz serve sempre para **parar, pausar ou cancelar**, venha de onde vier, e só **aprova** quando se sabe que é de alguém na sala (`AnswerGate`, política do SafetyGate, 6.3). O vídeo que diz “confirma” na hora da pergunta não aprova: o computador está tocando, e nada mostra que a voz é da sala. Vale o mesmo para o vídeo que diz o nome do agente.
 
-**Limite conhecido:** numa chamada no navegador com o microfone fechado, o Mac só sabe dizer que é uma nos navegadores feitos com o Chromium. No Safari, no Firefox e em qualquer navegador no Windows não há esse sinal, e o que toca neles conta como uma possível chamada: a voz só aprova com a prova da sala, e o app não abaixa o som.
+**Limite conhecido:** numa chamada no navegador com o microfone fechado, o Mac só sabe dizer que é uma nos navegadores feitos com o Chromium. No Safari, no Firefox e em qualquer navegador no Windows e no Linux não há esse sinal, e quem decide é o microfone: se um navegador ou um app de chamada o usa, o que toca neles conta como uma possível chamada; se nenhum usa, conta como um vídeo, a não ser que uma janela ou aba tenha o título de um serviço de reunião (`MeetingPage`). Uma reunião com o microfone solto e um título que o app não conhece passa então por vídeo: o app pode abaixar o som dela enquanto espera a resposta. Ela continua sem aprovar nada, porque o que sai do alto-falante é som do computador, e com ele a voz só aprova com a prova da sala.
 
 **Consequência aceita (26/12/2026):** quem está perto do computador também pode confirmar. A voz prova a sala, não a pessoa. Foi a escolha do dono do produto, para que ninguém precise pôr a mão no teclado.
 

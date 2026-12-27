@@ -8,12 +8,15 @@ public enum SavedSettings {
     /// Once the app began, what the person wants of the conversation is always written. Not there, it could not be read.
     private static let areChecked = OSAllocatedUnfairLock(initialState: false)
 
-    /// Before anything reads or saves a setting.
-    public static func check() {
+    static var configFolder: URL {
         let environment = ProcessInfo.processInfo.environment
         let chosen = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-        let folder = chosen ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
-        check(folder.appendingPathComponent(ProcessInfo.processInfo.processName + ".plist"), .standard)
+        return chosen ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+    }
+
+    /// Before anything reads or saves a setting.
+    public static func check() {
+        check(configFolder.appendingPathComponent(ProcessInfo.processInfo.processName + ".plist"), .standard)
         areChecked.withLock { $0 = true }
     }
 
