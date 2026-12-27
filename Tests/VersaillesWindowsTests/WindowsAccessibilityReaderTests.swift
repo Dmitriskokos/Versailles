@@ -55,8 +55,12 @@ private final class SlowPage: @unchecked Sendable {
                         let page = FindWindowExW(window, nil, wideString("RICHEDIT50W"), nil)
                         if page != nil, wide == 0 { DestroyWindow(FindWindowExW(page, nil, wideString("BUTTON"), nil)) }
                         let size = Int32(long)
-                        let notice = CreateWindowExW(0, wideString("#32770"), nil, DWORD(WS_CHILD | WS_VISIBLE), (100 - size) / 2, (100 - size) / 2,
-                                                     size, size, page ?? window, nil, GetModuleHandleW(nil), nil)
+                        // A window of its own over the page, as a browser's notice is: told apart from it, never inside it.
+                        var at = RECT()
+                        GetWindowRect(page ?? window, &at)
+                        let notice = CreateWindowExW(0, wideString("#32770"), nil, DWORD(WS_POPUP | WS_VISIBLE),
+                                                     at.left + (100 - size) / 2, at.top + (100 - size) / 2,
+                                                     size, size, window, nil, GetModuleHandleW(nil), nil)
                         _ = CreateWindowExW(0, wideString("BUTTON"), nil, DWORD(WS_CHILD | WS_VISIBLE), 0, 0, 10, 10,
                                             notice, nil, GetModuleHandleW(nil), nil)
                     } else if message == UINT(WM_APP + 3) {
@@ -94,7 +98,7 @@ private final class SlowPage: @unchecked Sendable {
     /// What else a browser opens: a window of its own, one in full screen, which has no frame, and a menu, which has one.
     enum Another: Int { case resizable, fullScreen, menu }
 
-    /// A notice `size` wide and tall in the middle of a window, over its page when it has one.
+    /// A notice `size` wide and tall in the middle of a window, over its page when it has one: a window of its own.
     func showNotice(in window: HWND?, keepingThePage: Bool = false, size: Int = 40) {
         SendMessageW(window, UINT(WM_APP + 2), WPARAM(keepingThePage ? 1 : 0), LPARAM(size))
     }
