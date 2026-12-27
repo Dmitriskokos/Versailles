@@ -117,15 +117,29 @@ import VersaillesTestSupport
     }
 
     /// A session made before a voice was removed goes on asking for it: opened again, it would be told as damaged.
-    @Test(arguments: [true, false]) func aVoiceThatWasRemovedIsNotOpened(_ isInUse: Bool) throws {
+    @Test func aVoiceThatWasRemovedIsNotOpened() throws {
         let bench = try Bench()
         defer { bench.end() }
         let assembly = assembly(bench)
-        func opened() -> WindowsParakeet? { isInUse ? assembly.parakeetInUse() : assembly.otherParakeet(.parakeet) }
-        #expect(opened() == nil)
+        #expect(assembly.parakeetInUse() == nil)
         // Asked once: where the voice is kept loaded, the one that opened may already have found that these files are none, and dropped them.
         try bench.voice.pretendToHave(.parakeet)
-        #expect(opened() != nil)
+        #expect(assembly.parakeetInUse() != nil)
+    }
+
+    /// Two of them in the memory only made each request wait: the second reading never came in time.
+    @Test(arguments: [WindowsVoiceModel.parakeet, .fluidPro]) func ofTwoVoicesOnlyTheChosenOneIsOpened(_ chosen: WindowsVoiceModel) async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let assembly = assembly(bench), other: WindowsVoiceModel = chosen.id == WindowsVoiceModel.parakeet.id ? .fluidPro : .parakeet
+        for model in [chosen, other] { try bench.voice.pretendToHave(model) }
+        await bench.voice.perform(.use(other.id))
+        weak let before = assembly.parakeetInUse()
+        #expect(before?.folder == bench.voice.folder(of: other))
+        await bench.voice.perform(.use(chosen.id))
+        let engine = try #require(assembly.parakeetInUse())
+        #expect(engine.folder == bench.voice.folder(of: chosen) && before == nil)
+        #expect(assembly.parakeetInUse() === engine)
     }
 }
 
