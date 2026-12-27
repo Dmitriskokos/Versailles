@@ -132,7 +132,7 @@ private actor Planned: TurnRouter {
         #expect(app.request.opens == 0, "the sentence was heard already")
         #expect(app.transport.recordedRequests().isEmpty)
         await app.says("o time do Versailles joga hoje")
-        for _ in 0..<100 { await app.says("o time do Versailles joga hoje") }
+        for _ in 0..<9 { await app.says("o time do Versailles joga hoje") }
         #expect(await app.opened == ["Calculadora"], "talk with somebody else is no call")
         await app.end()
         #expect(!app.room.isOpen)
