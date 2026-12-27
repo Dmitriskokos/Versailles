@@ -58,6 +58,7 @@ export class ReadingTime {
 export class Answer {
     /** @param {Clutter.Actor} parent the pill @param {() => void} copy the person asked for all of it */
     constructor(parent, copy) {
+        this._pill = parent;
         this.isOn = false;
         this.movingUntil = 0;
         this._text = new Clutter.Text({line_wrap: false, single_line_mode: false});
@@ -198,7 +199,8 @@ export class Answer {
         return {width: 2 * Math.ceil(Math.max(NARROWEST, LEFT + this._widest + RIGHT) / 2), height: shown + CAPSULE - LINE};
     }
 
-    _typeset(text, width = -1) { return typeset(this._sheet, text, SIZE, Pango.Weight.MEDIUM, width); }
+    /** By the pill: what is not on the screen yet still has the letters of the last one it was on. */
+    _typeset(text, width = -1) { return typeset(this._pill, text, SIZE, Pango.Weight.MEDIUM, width); }
 
     _font() {
         const font = this._sheet.get_theme_node().get_font().copy();
