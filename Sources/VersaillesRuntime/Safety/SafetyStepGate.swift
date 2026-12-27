@@ -737,6 +737,11 @@ public struct SafetyStepGate: StepGate {
         if evaluation.verdict != .allow {
             diagnostics?(SafetyLogFormatter.decisionLine(for: evaluation, step: step, element: safetyContext.target.element))
         }
+        // With "Comprar ou pagar" off, who asked only to follow is told that it is paid, as on the path with no model.
+        if evaluation.verdict == .confirm, input.speaker == .person, !preferences.asks(before: .payOrBuy), let element = safetyContext.target.element,
+           PaidFollow.chargesWhoOnlyAskedToFollow(safetyContext.target, requestText: input.userRequestText) {
+            return .block(reason: redactor.redactText(SpokenMessages.itemCharges(element)).text)
+        }
         switch evaluation.verdict {
         case .allow:
             return .allow

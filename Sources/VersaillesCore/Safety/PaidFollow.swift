@@ -22,10 +22,11 @@ public enum PaidFollow {
     /// Whether `element` says that it follows somebody, for free or not.
     public static func mayFollow(_ element: ScreenElement?) -> Bool { element.map(isToFollow) == true }
 
-    /// "Seguir por 9,90/mês": it follows, at a price. "Inscrever-se", "Assinar" and "Seguir e comprar" are other things.
-    static func isAPaidFollow(_ element: ScreenElement) -> Bool {
-        price(on: element) != nil && [element.title, element.label].contains { $0.flatMap(firstWord).map(followingOnly.contains) == true }
-            && !texts(of: element).contains { SecretPatternMatcher.containsMatch(regex: anotherVerb, in: SafetyTextAnalysis.normalized($0)) }
+    /// "Segue esse perfil" asks to follow, not to pay: whether `target` follows or subscribes at a price for who asked no more.
+    public static func chargesWhoOnlyAskedToFollow(_ target: TargetContext, requestText: String?) -> Bool {
+        let intent = RequestIntent(requestText)
+        guard let element = target.element, intent.asksToFollow, !intent.asksToPay else { return false }
+        return isAPaidSubscription(target) || isToFollow(element) && charges(element)
     }
     static let followingOnly: Set<String> = ["seguir", "siga", "segue", "follow"]
 

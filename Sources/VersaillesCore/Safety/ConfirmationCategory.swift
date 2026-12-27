@@ -432,8 +432,8 @@ public enum ConfirmationCategoryPolicy {
         return committing.isEmpty ? names : committing
     }
 
-    /// Whether no line of Ajustes asks and the person named what is done: the button by its name, which may lack its price, the keys, or
-    /// following a profile that charges. A button that sends and pays is of two lines, and both have to let it go.
+    /// Whether no line of Ajustes asks and the person named what is done: the button by its name, which may lack its price, or the keys.
+    /// A button that sends and pays is of two lines, and both have to let it go.
     private static func isNamedWithNoLineToAsk(
         _ category: ConfirmationCategory, step: ActionStep, context: SafetyContext, requestText: String?, asksBefore: Set<ConfirmationCategory>
     ) -> Bool {
@@ -460,7 +460,6 @@ public enum ConfirmationCategoryPolicy {
         if case let .press(combo) = step.action { return category == .deletePermanently && !combo.modifiers.isEmpty && context.target.isDictated(combo, by: intent) }
         guard isClickLike(step.action), let element = context.target.element,
               !DialogPurpose.agreeing.isSuperset(of: RequestIntent.words(SafetyTextAnalysis.visibleLabel(element))) else { return false }
-        if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidFollow(element), intent.asksToFollow { return true }
         if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidSubscription(context.target), intent.asksToSubscribe { return true }
         var names = committingNames(of: step, category: category, context: context)
         // "Clica em responder" on "Responder e pagar": with both lines off, what it does first names it.
