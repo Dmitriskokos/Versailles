@@ -153,8 +153,12 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
 
     /// Waits for `turn` while what is said with the shortcut still counts. False: it no longer does, or was too long to keep.
     func waits(for turn: @escaping @Sendable () async -> Void) async -> Bool {
-        let task = Task { await turn() }
-        lock.withLock { waiting = task }
+        // Together: a key that comes as `turn` begins finds it already.
+        let task = lock.withLock {
+            let task = Task { await turn() }
+            waiting = task
+            return task
+        }
         _ = goesOnWaiting()
         await task.value
         return lock.withLock {

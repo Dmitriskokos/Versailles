@@ -574,7 +574,7 @@ public actor SessionCoordinator {
     /// The stop-only microphone open for a request made without holding the shortcut, and the turn it serves.
     private var requestStop: (generation: UInt64, transcript: Transcript, activity: StopListeningActivity, task: Task<Void, Never>)?
     /// Who waits in ``whenTheRequestEnds()``.
-    private var nextInLine = 0
+    private(set) var nextInLine = 0
     /// What the assistant is saying aloud now, so a stop word of its own is not taken for the person's.
     private var speakingNow: String?
     /// A reply is being read aloud, and nothing is asked: whoever calls now wants to speak, as after it ended.

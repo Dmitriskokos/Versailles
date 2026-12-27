@@ -157,6 +157,70 @@ import WinSDK
         #expect(bench.acted() == [.open, .cancel])
     }
 
+    /// `turn` comes when the request before ends.
+    private func waiting(_ bench: Bench, during keys: () -> Void, turnComes: Bool = true) async -> Bool {
+        let (turn, comes) = AsyncStream<Void>.makeStream(), (asked, ask) = AsyncStream<Void>.makeStream()
+        bench.shortcut(.pressed, at: 0)
+        await bench.device.isListenedTo()
+        let waits = Task {
+            await bench.hold.waits {
+                ask.finish()
+                for await _ in turn {}
+            }
+        }
+        for await _ in asked {}
+        keys()
+        if turnComes { comes.finish() }
+        return await waits.value
+    }
+
+    @Test func whatIsSaidWhileTheRequestBeforeEndsIsKeptWhole() async throws {
+        let bench = Bench(), said = (1...40).map(Int16.init)
+        #expect(await waiting(bench, during: {
+            bench.say(said)
+            bench.shortcut(.released, at: 400)
+            #expect(bench.toldToWait == 1, "the pill says it was heard")
+        }))
+        // Whoever else listened meanwhile cut the line.
+        bench.microphone.theHoldIsNext()
+        #expect(try await bench.heard() == said)
+        bench.hold.opened()
+        #expect(bench.acted() == [.open, .end(.talk)])
+    }
+
+    @Test("a tap, another key, a closed bar and a question end the wait at once", arguments: ["tap", "another key", "closed", "question"])
+    func whatIsNotSaidWaitsForNothing(_ why: String) async throws {
+        let bench = Bench()
+        #expect(await !waiting(bench, during: {
+            switch why {
+            case "tap": bench.shortcut(.released, at: 200)
+            case "another key": bench.shortcut(.cancelled, at: 700)
+            case "closed": bench.hold.closed()
+            default: bench.hold.stopsWaiting()
+            }
+        }, turnComes: false))
+        #expect(bench.toldToWait == 0)
+        #expect(bench.hold.isSpeaking == (why == "question"), "only then the person is told: they still speak")
+    }
+
+    /// Nothing is heard any more by then: the microphone may be closed.
+    @Test func whatIsHandedOverLaterIsNotShownAsListening() async throws {
+        let pill = FakeOverlay()
+        let assembly = WindowsSessionAssembly(overlay: pill, secrets: InMemorySecretStore(),
+                                              microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices())
+        let shown = assembly.overlayWhileSpeaking()
+        assembly.tail.beginAtThePress()
+        assembly.listening.holdBegins()
+        assembly.tail.endAtTheRelease()
+        assembly.listening.holdEnds()
+        assembly.listening.theHoldIsNext()
+        await shown.show(state: .listening, detail: nil)
+        #expect(pill.recordedStates().isEmpty)
+        assembly.listening.dropTheHold()
+        await shown.show(state: .listening, detail: nil)
+        #expect(pill.recordedStates().map(\.state) == [.listening])
+    }
+
     /// With a request under way, or no voice, the press keeps its old meaning, once the shortcut comes up.
     @Test func whereNothingCanBeSaidNoMicrophoneOpens() async throws {
         let bench = Bench(.init(canHold: false))

@@ -38,6 +38,8 @@ final class HeldSpeech: @unchecked Sendable {
     func drop() { lock.withLock { (state, isLost) = (nil, false) } }
     func isNext() { lock.withLock { state?.isNext = true } }
 
+    /// The next who listens to the requests hears only what was said before.
+    var isOver: Bool { lock.withLock { state.map { $0.isNext && $0.ends != nil } ?? false } }
     /// It was too long to keep.
     var wasLost: Bool { lock.withLock { isLost } }
     var until: UInt64? { lock.withLock { state?.until } }

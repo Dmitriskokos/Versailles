@@ -205,6 +205,17 @@ struct OnlyTheRequestLeavesTests {
         #expect(voice.listensFor == .request(held: true))
         #expect(microphone.asked.withLock { $0 } == [false, true, true])
     }
+
+    /// "Ativar escuta" went back to off by itself, and what was said to it reached nobody.
+    @Test("a conversation asked for while another request goes on listens after that one")
+    func aConversationBehindAnotherRequest() async throws {
+        let voice = CalledVoiceIO(Microphone())
+        await voice.press(conversation: true) { false }
+        #expect(voice.isConversing)
+        // Only the conversation is kept: another request that is refused leaves nothing behind.
+        await voice.press { false }
+        #expect(!voice.isConversing)
+    }
 }
 
 /// The time of the recorded room, for the listening that waits in it.
