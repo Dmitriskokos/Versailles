@@ -74,7 +74,10 @@ final class ShortcutKeyPreview {
         release = nil
         guard let next = row.nextRelease else { return }
         release = Task { [weak self, now] in
-            do { try await Task.sleep(for: .seconds(max(0, next - now()))) } catch { return }
+            // A cancelled release still runs when it had not begun, or when its sleep had already ended.
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .seconds(max(0, next - now())))
+            guard !Task.isCancelled else { return }
             self?.row.advance(to: now())
             self?.refresh()
         }
