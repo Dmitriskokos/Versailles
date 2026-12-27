@@ -148,12 +148,19 @@ final class AppComposition {
         microphone: microphone, speakers: EngineAudioOutput(), overlay: HumanOverlay(base: HeldSpeechOverlay(base: overlay,
             answerTakesThePlace: { [weak self] in self?.invocation?.answerTakesThePlace() ?? false },
             absorb: { [weak self] state, detail in self?.invocation?.absorbSessionState(state, detail: detail) ?? false })),
-        controls: listeningVolume.controls,
+        controls: systemControls(),
         installedApplications: installedApplications,
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume)
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume,
+        sound: listeningVolume)
+
+    private func systemControls() -> SystemControls {
+        var controls = SystemControls.mac(volume: listeningVolume)
+        controls.hearsWithoutNetwork = { [weak self] in await self?.model.hearsWithoutNetwork() ?? true }
+        return controls
+    }
 
     /// A recording needs no permission for the stop-only microphone; the device asks the system as usual.
     private static func stopMicrophoneRule(recorded: Bool) -> (@Sendable () -> Bool)? {
@@ -227,7 +234,7 @@ final class AppComposition {
         self.secretStore = secrets
         self.httpTransport = transport
         self.usesTestKeys = usesTestKeys
-        WindowsOnTheirWay.shared.whenNotPlaced { [weak self] place in Task { @MainActor in self?.windowNotPlaced(place) } }
+        WindowsOnTheirWay.shared.whenNotPlaced { [weak self] place, isBehindAQuestion in Task { @MainActor in self?.windowNotPlaced(place, isBehindAQuestion) } }
     }
 
     /// The session journal's sanitized entries, oldest first.
@@ -446,6 +453,8 @@ final class AppComposition {
             return HeardVoice.opensOrClosesByName($0, fastPath: local, locale: WakeSettings.recognizerLocale())
         }
         controller.isItsTargetHere = isItsTargetHere
+        controller.isAnswerToTheLastRequest = { [weak self] in self?.lastTurnDid?.isAnswered(by: $0) == true }
+        controller.takeBackTheLastRequest = { [weak self] in await self?.lastTurnDid?.takeBack() ?? false }
         controller.measure = { await VoiceInTheRoom.measure(inTheWindow: $0) }
         controller.measureBySound = { VoiceInTheRoom.measureBySound(inTheWindow: $0) }
         // Measured: only the local model writes the whole request then. Apple's writes half of it, and half a request done is
@@ -973,8 +982,8 @@ final class AppComposition {
     }
 
     /// A window went nowhere, found out behind the request that asked for it. With another one open the pill is of that one, and the notice is left.
-    private func windowNotPlaced(_ place: WindowPlace) {
-        let message = SpokenMessages.windowNotPlaced(place)
+    private func windowNotPlaced(_ place: WindowPlace, _ isBehindAQuestion: Bool) {
+        let message = isBehindAQuestion ? ScreenOutOfReach.systemWindow.message() : SpokenMessages.windowNotPlaced(place)
         model.notice = message
         if !invoking { showFailurePill(message) }
     }

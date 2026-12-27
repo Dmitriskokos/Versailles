@@ -21,9 +21,9 @@ private final class FakeOutputs: SoundOutput {
 
     func currentOutput() -> String? { state.withLock { $0.current } }
     func isMuted(_ output: String) -> Bool { state.withLock { $0.muted } }
-    func unmute(_ output: String) -> Bool {
+    func setMuted(_ isMuted: Bool, of output: String) -> Bool {
         state.withLock {
-            if !$0.ignoresWrites { $0.muted = false }
+            if !$0.ignoresWrites { $0.muted = isMuted }
             return true
         }
     }
@@ -505,6 +505,76 @@ private final class FakeOutputs: SoundOutput {
         await volume.settled()
         #expect(outputs.speakers == 0.3 && outputs.volume(of: "screen") == 0.8)
         #expect(written.withLock { $0.isEmpty })
+    }
+
+    // MARK: Taken back
+
+    @Test("the sound goes back to where it was, at an end of the scale and muted too", arguments: [Float(1), 0.5, 0], [true, false])
+    func goesBack(before: Float, isMuted: Bool) async throws {
+        outputs.change { ($0.volumes["speakers"], $0.muted) = (before, isMuted) }
+        let volume = make(), level = try #require(await volume.level())
+        outputs.change { ($0.volumes["speakers"], $0.muted) = (0.7, false) }
+        let left = try #require(await volume.level())
+        #expect(await volume.restore(level, from: left))
+        #expect(near(outputs.speakers, before) && outputs.isMuted("speakers") == isMuted)
+    }
+
+    /// They moved it after the request did: neither the volume nor the mute goes back.
+    @Test("what the person chose since stays", arguments: [(Float(0.3), false), (0.7, true), (0.3, true)])
+    func whatThePersonChoseStays(volume chosen: Float, isMuted: Bool) async throws {
+        let volume = make(), level = try #require(await volume.level())
+        outputs.change { $0.volumes["speakers"] = 0.7 }
+        let left = try #require(await volume.level())
+        outputs.change { ($0.volumes["speakers"], $0.muted) = (chosen, isMuted) }
+        #expect(!(await volume.restore(level, from: left)))
+        #expect(near(outputs.speakers, chosen) && outputs.isMuted("speakers") == isMuted)
+    }
+
+    /// Nobody chose the volume this put it at while they spoke.
+    @Test func whatWasLoweredToHearIsNotTheLevel() async throws {
+        let volume = make()
+        volume.listeningBegan()
+        await volume.settled()
+        #expect(near(outputs.speakers, 0.1))
+        #expect(near(try #require(await volume.level()).volume, 0.5))
+        #expect(near(outputs.speakers, 0.5))
+    }
+
+    /// The request before is still being looked at as the question comes.
+    @Test("looked at under a question, the sound is what comes back after it, and the silence stays")
+    func lookedAtUnderAQuestion() async throws {
+        let volume = make(), question = UUID()
+        #expect(await volume.silence(for: question) == .silent)
+        #expect(near(try #require(await volume.level()).volume, 0.5))
+        #expect(outputs.speakers == 0)
+        #expect(await volume.silence(for: question) == .silent)
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.5)
+    }
+
+    /// The question had put it at zero: that is neither where the request left it nor the choice of anybody.
+    @Test("taken back under a question, it goes to where it was before the request, unless the person moved it", arguments: [nil, Float(0.3)])
+    func takenBackUnderAQuestion(chosen: Float?) async throws {
+        let volume = make(), question = UUID(), before = try #require(await volume.level())
+        outputs.change { $0.volumes["speakers"] = 0.7 }
+        #expect(await volume.silence(for: question) == .silent)
+        let left = try #require(await volume.level())
+        if let chosen { outputs.change { $0.volumes["speakers"] = chosen } }
+        #expect(await volume.restore(before, from: left) == (chosen == nil))
+        #expect(near(outputs.speakers, chosen ?? 0.5))
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(near(outputs.speakers, chosen ?? 0.5))
+        #expect(written.withLock { $0.isEmpty })
+    }
+
+    /// The headphones were taken off: the loudspeakers never had that level.
+    @Test func anOutputThatIsGoneTakesNothing() async throws {
+        let volume = make(), level = try #require(await volume.level())
+        outputs.change { ($0.current, $0.volumes, $0.muted) = ("others", ["others": 0.3], false) }
+        #expect(!(await volume.restore(level, from: level)))
+        #expect(near(outputs.volume(of: "others"), 0.3))
     }
 
     // MARK: What is worn
