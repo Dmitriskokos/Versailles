@@ -18,7 +18,7 @@ struct BareResumeTests {
     @Test("one that plays already is left alone", arguments: VideoBrowser.all)
     func leftAlone(browser: VideoBrowser) async {
         let did = await VideoSession.say("continua", .init(browser: browser, second: 60, plays: true))
-        #expect(did.done.isEmpty && did.plays && did.shown.contains(SpokenMessages.alreadyPlaying()), "\(did)")
+        #expect(did.done.isEmpty && did.plays && did.errors.isEmpty && did.lines.contains { $0.contains("actions=[answer]") }, "\(did)")
     }
 
     private static let blank = AccessibilitySnapshot(
