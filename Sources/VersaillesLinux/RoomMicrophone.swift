@@ -19,6 +19,7 @@ final class RoomMicrophone: @unchecked Sendable {
         var latency: @Sendable (Handle) -> Int64 = { versailles_win_audio_input_latency($0) }
         var isMuted: @Sendable (Handle) -> Bool = { versailles_linux_audio_input_is_muted($0) != 0 }
         var stop: @Sendable (Handle) -> Void = { versailles_win_audio_input_stop($0) }
+        var now: @Sendable () -> UInt64 = { WindowsAudioInput.hostTimeNanos() }
         var after: @Sendable (_ seconds: Double, _ work: @escaping @Sendable () -> Void) -> Void = {
             DispatchQueue.global().asyncAfter(deadline: .now() + $0, execute: $1)
         }
@@ -119,6 +120,8 @@ final class RoomMicrophone: @unchecked Sendable {
     private var opening: Opening?
     private var openings: [Handle: Opening] = [:]
     private var handles = 0
+    /// Who said the last words judged. The words themselves are not kept.
+    private var answer: (times: [UInt64], words: Int, measured: MeasuredVoice)?
 
     init(_ device: Device = Device()) { self.device = device }
 
@@ -135,12 +138,16 @@ final class RoomMicrophone: @unchecked Sendable {
     var keepsSound: Bool { lock.withLock { opening?.leavesNothing == false } }
 
     /// ``PlayedSound/whoSaid(_:at:read:)`` of the last one that opened. An answer is the last question about these words; with nil
-    /// they may be asked about again.
+    /// they may be asked about again. The same words with their sound gone have the answer they had: whoever listens asks, and then the
+    /// question they answer.
     func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
-        guard let opening = lock.withLock({ opening?.leavesNothing == false ? opening : nil }) else { return nil }
-        let measured = await opening.played.whoSaid(words, at: times, read: read)
-        if measured != nil, let last = times?.max() {
+        let said = words.hashValue, (opening, answer) = lock.withLock { (opening?.leavesNothing == false ? opening : nil, answer) }
+        let known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
+        guard let opening else { return known }
+        let measured = await opening.played.whoSaid(words, at: times, read: read) ?? known
+        if let measured, let times, let last = times.max() {
             lock.withLock {
+                self.answer = (times, said, measured)
                 opening.judged = max(opening.judged, last)
                 forgetIfJudged(opening)
             }
@@ -152,6 +159,7 @@ final class RoomMicrophone: @unchecked Sendable {
     /// still listens goes on, and is judged as always.
     func forgetSound(sparingWhoListens: Bool = false) {
         lock.withLock {
+            answer = nil
             guard let opening else { return }
             guard opening.handle != nil else { return self.opening = nil }
             guard !sparingWhoListens else { return }
@@ -224,7 +232,7 @@ final class RoomMicrophone: @unchecked Sendable {
     /// What was heard until now still reaches who listened, and nothing once this returns. The last one to go closes the
     /// microphone, and waits for its thread.
     func stop(_ handle: Handle) {
-        let now = WindowsAudioInput.hostTimeNanos()
+        let now = device.now()
         let (opening, last) = lock.withLock { () -> (Opening?, Handle?) in
             guard let opening = openings.removeValue(forKey: handle) else { return (nil, nil) }
             guard !openings.values.contains(where: { $0 === opening }) else { return (opening, nil) }
