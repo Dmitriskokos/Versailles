@@ -177,6 +177,7 @@ public struct RequestAtAPause: Sendable {
 
     private func coordinator() -> LiveSpeechCoordinator {
         var live = LiveSpeechCoordinator(fastPath: fastPath, applicationNames: applicationNames, createsAfterPause: false)
+        live.closesAWrongOpening = false
         live.undoesTurnedScrolls = false
         return live
     }
