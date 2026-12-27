@@ -132,10 +132,12 @@ public enum SpokenMessages: Sendable {
         case timedOut
         case rateLimited
         case refusedKey, reconnectQuebraGalho
+        /// The service answered with a server error (5xx): down right now, not a bad key.
+        case serverDown
         case openCode(OpenCodeRefusal)
         case failed
 
-        /// What a failed decision call means for the person: a limit and a refused key have their own sentence.
+        /// What a failed decision call means for the person: a limit, a refused key and a down service have their own sentence.
         init(failure error: Error) {
             if QuebraGalhoAPI.rejected(error) { self = .reconnectQuebraGalho; return }
             if let refusal = OpenCodeRefusal(error) {
@@ -145,6 +147,7 @@ public enum SpokenMessages: Sendable {
             switch error as? VersaillesError {
             case .http(429, _): self = .rateLimited
             case .http(401, _), .http(403, _): self = .refusedKey
+            case let .http(status, _) where (500...599).contains(status): self = .serverDown
             default: self = .failed
             }
         }
@@ -236,6 +239,10 @@ public enum SpokenMessages: Sendable {
                 : "The decision model hit its usage limit. Wait a minute and try again; if it keeps happening, today's limit may be used up."
         case .reconnectQuebraGalho:
             return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system)
+        case .serverDown:
+            return portuguese
+                ? "O modelo de decisão está fora do ar agora (o serviço respondeu com erro). Tente de novo em instantes."
+                : "The decision model is down right now (the service answered with an error). Try again in a moment."
         case .refusedKey:
             return portuguese
                 ? "O modelo de decisão recusou a chave. Confira a chave em \(providersPage(system))."
@@ -401,6 +408,10 @@ public enum SpokenMessages: Sendable {
             return pt
                 ? "O modelo de texto recusou a chave. Confira a chave em \(providersPage(system))."
                 : "The text model refused the key. Check the key in Settings › Providers."
+        case .http(400, _):
+            return pt
+                ? "O provedor recusou o pedido. Confira o modelo em \(providersPage(system))."
+                : "The provider refused the request. Check the model in Settings › Providers."
         case .http(402, _):
             return pt
                 ? "O modelo de texto recusou o pedido por falta de créditos ou de plano. Confira a sua conta do provedor."

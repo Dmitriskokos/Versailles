@@ -91,6 +91,36 @@ struct GeminiOnlyProblemsTests {
         #expect(Set(sentences).count == 3)
     }
 
+    /// A down decision service (5xx) is told as down, like the text model's sentence:
+    /// never "check the key". One test per status, pt and en.
+    @Test(arguments: [500, 502, 503, 504])
+    func aDecisionServiceThatIsDownSaysSoForEachServerStatus(_ status: Int) {
+        let problem = SpokenMessages.DecisionProblem(failure: VersaillesError.http(status: status, bodyPreview: ""))
+        #expect(problem != .failed)
+        let pt = SpokenMessages.decisionUnavailable(problem, preferredLanguages: ["pt-BR"])
+        let en = SpokenMessages.decisionUnavailable(problem, preferredLanguages: ["en-US"])
+        #expect(pt.contains("fora do ar"))
+        #expect(!pt.contains("chave"))
+        #expect(en.contains("is down right now"))
+        #expect(!en.contains("key"))
+    }
+
+    /// A refused text request (400) has its own sentence, pointing at the model setting:
+    /// the generic "service did not answer as expected" is never said for it.
+    @Test(arguments: [["pt-BR"], ["en-US"]])
+    func aRefusedTextRequest400SaysToCheckTheModel(_ languages: [String]) {
+        let said = SpokenMessages.textModelFailure(
+            VersaillesError.http(status: 400, bodyPreview: ""), preferredLanguages: languages)
+        #expect(said != nil)
+        if languages == ["pt-BR"] {
+            #expect(said?.contains("recusou o pedido") == true)
+            #expect(said?.contains("modelo") == true)
+        } else {
+            #expect(said?.contains("refused the request") == true)
+            #expect(said?.contains("model") == true)
+        }
+    }
+
     private let screen = AccessibilitySnapshot(
         app: AppRef(bundleID: "dev.test.ardia", name: "Ardia", pid: 4_242),
         elements: [ScreenElement(id: ElementID(rawValue: "e1"), role: .button, rawRole: "AXButton", label: "Enviar")],
