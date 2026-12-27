@@ -263,6 +263,9 @@ extension WindowsSettings {
         case "sound.lowers": defaults.set(on, forKey: ListeningVolume.enabledKey)
         case "sound.reduceNoise": VoiceInputSettings(reduceNoise: on).save(to: defaults)
         case "words": addPersonalWords(value)
+        case "words.add" where value == "newest": // Backspace in the empty field
+            guard let newest = PersonalWords.load(from: defaults).words.last else { return .quiet }
+            removePersonalWord(newest)
         case "words.add":
             guard !hearing.words.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .quiet }
             addPersonalWords(hearing.words.draft)

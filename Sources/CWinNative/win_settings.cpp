@@ -2534,6 +2534,8 @@ void boxChanged(const Item& item, bool here) {
     InvalidateRect(g->page, &edge, FALSE);
 }
 
+const Item* adderOf(const Item& field);
+
 LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     const Item* item = g ? itemOf(window) : nullptr;
     if (!item) return DefSubclassProc(window, message, w, l);
@@ -2549,6 +2551,12 @@ LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
         if (!isTallOne || !(GetWindowLongPtrW(window, GWL_STYLE) & WS_VSCROLL)) return SendMessageW(g->page, message, w, l);
         break;
     case WM_KEYDOWN: // from the field to its list
+        // Only a new press: holding Backspace to erase the text must not go on into the list.
+        if (const Item* adder = w == VK_BACK && !(l & (1 << 30)) && !GetWindowTextLengthW(window) ? adderOf(*item) : nullptr) {
+            commit(const_cast<Item&>(*item));
+            tell(adder->id, L"newest");
+            return 0;
+        }
         if (item->kind != Kind::Search || (w != VK_DOWN && w != VK_UP)) break;
         if (const Item& list = item[1]; !list.found.empty()) {
             const LRESULT at = SendMessageW(list.window, LB_GETCURSEL, 0, 0), last = static_cast<LRESULT>(list.found.size()) - 1;
@@ -2732,6 +2740,12 @@ const Item* fieldOf(const Item& adder) {
         if (&item == &adder) return field;
         if (item.kind == Kind::Text) field = &item;
     }
+    return nullptr;
+}
+
+// The button that adds what is typed in this field.
+const Item* adderOf(const Item& field) {
+    for (const Item& item : g->items()) if (item.needsText && fieldOf(item) == &field) return &item;
     return nullptr;
 }
 
@@ -3139,6 +3153,13 @@ void heard(HWND control, UINT code) {
     if (code == EN_CHANGE && isTall(item->kind)) fitBar(control);
     if (code == EN_CHANGE && item->kind == Kind::Text) turnAdders();
     if (g->ours) return;
+    // In a field that adds to a list, a comma ends the word, as on the Mac. The field is emptied here: the next word may be on its way.
+    if (code == EN_CHANGE && item->kind == Kind::Text && adderOf(*item) && textOf(control).find(L',') != std::wstring::npos) {
+        commit(*item);
+        item->value.clear();
+        SetWindowTextW(control, L"");
+        return;
+    }
     switch (item->kind) {
     case Kind::Switch:
         if (code != BN_CLICKED) return;

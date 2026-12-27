@@ -588,6 +588,38 @@ extension WindowsPillTests {
         #expect(try settings.focused == settings.button("Remover outra"))
     }
 
+    @Test func aCommaEndsTheWordAndTheNextOneMayAlreadyBeOnItsWay() throws {
+        let settings = HiddenSettings(words(["um"]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0]
+        settings.enter(field)
+        settings.type("dois,", in: field)
+        #expect(settings.heard() == ["new=dois,"] && settings.text(field).isEmpty)
+        settings.type("tr", in: field)
+        settings.update(words(["dois", "um"]))
+        #expect(settings.text(settings.fields[0]) == "tr" && settings.focused == settings.fields[0] && settings.heard().isEmpty)
+        // A number is not a list.
+        settings.type("1,5", in: settings.fields[1])
+        #expect(settings.text(settings.fields[1]) == "1,5" && settings.heard().isEmpty)
+    }
+
+    @Test func onlyANewPressOfBackspaceInTheEmptyFieldAsksForTheNewestWord() throws {
+        let settings = HiddenSettings(words(["dois", "um"]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0]
+        settings.enter(field)
+        settings.type("a", in: field)
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard().isEmpty, "it erases what is typed")
+        settings.type("", in: field)
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1 | 1 << 30)
+        #expect(settings.heard().isEmpty, "still held")
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard() == ["new.add=newest"] && settings.focused == field)
+        SendMessageW(settings.fields[1], UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard().isEmpty)
+    }
+
     @Test func theWordsOfAListAreOneStopForTabAndTheKeysThatEraseTakeThemAway() throws {
         let settings = HiddenSettings(words(["um", "dois", "três"]))
         defer { settings.host.stop() }
