@@ -39,7 +39,7 @@ enum PurchaseClick {
         }
         // Where one pays, a name that nobody knows may be the one that does. In a box that asks to pay, so may "Pronto".
         let says = says(element, place, target)
-        return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .goesOn, .agrees].contains(says)
+        return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
     private static func exchangesMoney(_ name: String) -> Bool {
@@ -141,6 +141,8 @@ enum PurchaseClick {
         case leads
         /// "Adicionar seguro", "Add bag": one more line in the order, which only a warning beside it turns into a charge.
         case adds
+        /// "Trocar" alone at a bank: the exchange itself where two amounts are beside it, and else another account or card.
+        case exchanges
         /// "Continuar", "Próximo", an arrow: the next step, whatever it is.
         case goesOn
         /// "OK", "Sim", "Pronto": yes to what the screen says.
@@ -168,6 +170,7 @@ enum PurchaseClick {
             && parts(of: element).contains { $0.count <= 3 && opening(of: $0).first.map(finishing.union(submitting).union(paying).union(buying).contains) == true && contacts.union(confirming).union(messages).isDisjoint(with: $0) }
         guard isDrawn || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
         if !place.isBank, addsAnExtra(element) { return .adds }
+        if place.isBank, isABareExchange(element) { return .exchanges }
         // The product in the summary of the order.
         if element.role == .link, place.isPriced { return .leads }
         var written = [element.title, element.label].compactMap { $0.map(ShortcutHint.removed) }.filter { !$0.isEmpty }
@@ -205,6 +208,11 @@ enum PurchaseClick {
 
     private static func orders(in parts: [[String]]) -> [ArraySlice<String>] {
         parts.flatMap { $0.split(whereSeparator: joining.contains).map { opening(of: Array($0)) } }.filter { !$0.isEmpty }
+    }
+
+    private static func isABareExchange(_ element: ScreenElement) -> Bool {
+        let found = orders(in: parts(of: element))
+        return found.count == 1 && found[0].first.map(ActionVerbs.forms(["trocar"]).union(["exchange"]).contains) == true && found[0].dropFirst().allSatisfy(atOnce.contains)
     }
 
     /// Only that order: "Adicionar seguro e pagar" also pays, and "Add to bag" puts in the cart.
@@ -247,6 +255,8 @@ enum PurchaseClick {
         guard let verb = order.first else { return true }
         let rest = order.dropFirst()
         if isATrial(Array(order)) || SendingPlace.signs(Array(order)) { return false }
+        // "Pix agora" sends it.
+        if ["pix", "ted"].contains(verb), rest.contains(where: ["agora", "ja", "now"].contains) { return false }
         let looks = looking.contains(verb), chooses = choosing.contains(verb)
         // "Continuar com PayPal", "Google Pay", "Continue to pay".
         if !looks, !chooses, !wallets.isDisjoint(with: order) || rest.contains(where: { paying.contains($0) && !nouns.contains($0) || $0 == "pay" }) { return false }

@@ -304,4 +304,13 @@ struct LastStepOfAPurchaseTests {
             }
         }
     }
+
+    @Test(arguments: ["Trocar", "Trocar agora"]) func anExchangeAtABankAsks(_ name: String) async {
+        #expect(await Self.at(name, .bank, [("Você paga R$ 500,00", 100), ("Você recebe US$ 98,00", 60)]) == .pays)
+        #expect(await Self.at(name, .bank, [("Conta corrente", 60)]) == .runs)
+    }
+
+    @Test func aPixAtOnceAsks() async {
+        #expect(await Self.at("Pix agora", .bank, [("Valor: R$ 500,00", 100), ("Para: João da Silva", 60)]) == .pays)
+    }
 }
