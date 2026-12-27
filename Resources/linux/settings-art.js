@@ -3,6 +3,8 @@
 import Adw from 'gi://Adw?version=1';
 import Cairo from 'cairo';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
@@ -495,76 +497,112 @@ export function gleam(x, y, nx, ny, depth) {
     return Math.min(1, lip * (0.31 + shine * 0.67) + bevel * shine * 0.26);
 }
 
-/** Behind `child`, all over the window. */
-export function guideGlass(child) {
-    const area = new Gtk.DrawingArea({accessible_role: Gtk.AccessibleRole.PRESENTATION}), style = Adw.StyleManager.get_default();
-    for (const change of ['notify::dark', 'notify::high-contrast']) style.connect(change, () => area.queue_draw());
-    area.set_draw_func((one, cr, width, height) => {
-        const night = style.dark, window = one.get_root(), {rim} = GUIDE;
-        // All of the screen has no rim, and who asks for more contrast gets the plain paper of the window.
-        if (style.high_contrast || window.maximized || window.fullscreened) {
-            cr.$dispose();
-            return;
-        }
-        const r = GUIDE.radius;
-        // What the words are over, and the system's glass, which the veil leaves in sight only at the edge.
-        const [ground, glass] = night ? [[25, 34, 38], [68, 72, 74]] : [[247, 252, 255], [236, 241, 243]];
-        const whole = depth => box(cr, depth, depth, width - 2 * depth, height - 2 * depth, Math.max(0, r - depth));
-        const put = ([red, green, blue], alpha) => cr.setSourceRGBA(red / 255, green / 255, blue / 255, alpha);
-        whole(0);
+/** `night`: dark. In the size of the window, on what its words are over. */
+function drawGlass(cr, width, height, night) {
+    const {radius: r, rim} = GUIDE;
+    // What the words are over, and the system's glass, which the veil leaves in sight only at the edge.
+    const [ground, glass] = night ? [[25, 34, 38], [68, 72, 74]] : [[247, 252, 255], [236, 241, 243]];
+    const whole = depth => box(cr, depth, depth, width - 2 * depth, height - 2 * depth, Math.max(0, r - depth));
+    const put = ([red, green, blue], alpha) => cr.setSourceRGBA(red / 255, green / 255, blue / 255, alpha);
+    whole(0);
+    cr.clip();
+    put(ground, 1);
+    cr.paint();
+    for (let i = 0; i < GUIDE.folds; i++) {
+        const y = height * (0.24 + i * 0.25), light = new Cairo.LinearGradient(0, y, width, y);
+        for (const [at, red, green, blue, alpha] of [[0, 0x59, 0x92, 0x98, 0.09], [0.5, 0x59, 0x92, 0x98, 0], [0.5, 255, 255, 255, 0], [1, 255, 255, 255, 0.055]])
+            light.addColorStopRGBA(at, red / 255, green / 255, blue / 255, alpha);
+        cr.moveTo(0, y);
+        cr.curveTo(width * 0.48, y + height * 0.45, width * 0.62, y - height * 0.56, width, y - height * 0.3);
+        cr.lineTo(width, height);
+        cr.lineTo(0, height);
+        cr.closePath();
+        cr.setSource(light);
+        cr.fill();
+    }
+    // From the edge in, each layer takes the place of what the one before left inside it. One next to the other, they would show their joints.
+    const layers = (x, y, across, down, light) => {
+        cr.save();
+        cr.rectangle(x, y, across, down);
         cr.clip();
-        put(ground, 1);
-        cr.paint();
-        for (let i = 0; i < GUIDE.folds; i++) {
-            const y = height * (0.24 + i * 0.25), light = new Cairo.LinearGradient(0, y, width, y);
-            for (const [at, red, green, blue, alpha] of [[0, 0x59, 0x92, 0x98, 0.09], [0.5, 0x59, 0x92, 0x98, 0], [0.5, 255, 255, 255, 0], [1, 255, 255, 255, 0.055]])
-                light.addColorStopRGBA(at, red / 255, green / 255, blue / 255, alpha);
-            cr.moveTo(0, y);
-            cr.curveTo(width * 0.48, y + height * 0.45, width * 0.62, y - height * 0.56, width, y - height * 0.3);
-            cr.lineTo(width, height);
-            cr.lineTo(0, height);
-            cr.closePath();
-            cr.setSource(light);
+        cr.pushGroup();
+        cr.setOperator(Cairo.Operator.SOURCE);
+        for (let depth = 0; depth <= rim; depth += 0.5) {
+            whole(depth);
+            light(depth + 0.25);
             cr.fill();
         }
-        const STEP = 0.5, PIECES = 32;
-        for (let depth = STEP / 2; depth < rim; depth += STEP) {
-            cr.setLineWidth(STEP * 1.1);
-            whole(depth);
-            put(glass, GUIDE.seen * (1 - smoothstep(-7, 15, depth)));
-            cr.strokePreserve();
-            put([8, 26, 36], 0.16 * Math.exp(-Math.abs(6 - depth) * 0.55));
-            cr.stroke();
-            const shine = (x, y, nx, ny) => gleam(x, y, nx, ny, depth);
-            // Along each side it changes little by little, and round a corner with where the edge looks to.
-            for (const [x1, y1, x2, y2, nx, ny] of [[r, depth, width - r, depth, 0, -1], [r, height - depth, width - r, height - depth, 0, 1],
-                [depth, r, depth, height - r, -1, 0], [width - depth, r, width - depth, height - r, 1, 0]]) {
-                const along = new Cairo.LinearGradient(x1, y1, x2, y2);
-                for (let i = 0; i <= 24; i++) along.addColorStopRGBA(i / 24, 0.96, 1, 1, shine(x1 + (x2 - x1) * i / 24, y1 + (y2 - y1) * i / 24, nx, ny));
-                cr.moveTo(x1, y1);
-                cr.lineTo(x2, y2);
-                cr.setSource(along);
-                cr.stroke();
-            }
-            for (const [cx, cy, turn] of [[width - r, r, -1], [width - r, height - r, 0], [r, height - r, 1], [r, r, 2]]) {
-                for (let i = 0; i < PIECES; i++) {
-                    const from = (turn + i / PIECES) * Math.PI / 2, to = from + Math.PI / 2 / PIECES, middle = (from + to) / 2, [nx, ny] = [Math.cos(middle), Math.sin(middle)];
-                    cr.newPath();
-                    cr.arc(cx, cy, Math.max(0.1, r - depth), from, to);
-                    cr.setSourceRGBA(0.96, 1, 1, shine(cx + nx * (r - depth), cy + ny * (r - depth), nx, ny));
-                    cr.stroke();
-                }
-            }
+        cr.popGroupToSource();
+        cr.paint();
+        cr.restore();
+    };
+    layers(0, 0, width, height, depth => put(glass, GUIDE.seen * (1 - smoothstep(-7, 15, depth))));
+    layers(0, 0, width, height, depth => put([8, 26, 36], 0.16 * Math.exp(-Math.abs(6 - depth) * 0.55)));
+    /** What comes back from `(x1, y1)` to `(x2, y2)`. `at`: where a part of the way is, and where the edge looks to there. */
+    const shine = (x1, y1, x2, y2, depth, at) => {
+        const along = new Cairo.LinearGradient(x1, y1, x2, y2), length = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+        for (let i = 0; i <= 24; i++) {
+            const [x, y, nx, ny] = at(i / 24);
+            along.addColorStopRGBA(((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / length, 0.96, 1, 1, gleam(x, y, nx, ny, depth));
         }
-        const edge = new Cairo.LinearGradient(0, 0, width, height), ink = night ? 1 : 0;
-        [[1, 0.83], [1, 0.12], [ink, 0.12], [1, 0.57]].forEach(([tone, alpha], i) => edge.addColorStopRGBA(i / 3, tone, tone, tone, alpha));
-        whole(0.6);
-        cr.setSource(edge);
-        cr.setLineWidth(1.2);
-        cr.stroke();
-        cr.$dispose();
-    });
-    const all = new Gtk.Overlay({child: area});
+        cr.setSource(along);
+    };
+    // Along each side it changes little by little, and round a corner with where the edge looks to.
+    for (const [x, y, across, down, nx, ny] of [[r, 0, width - 2 * r, r, 0, -1], [r, height - r, width - 2 * r, r, 0, 1], [0, r, r, height - 2 * r, -1, 0], [width - r, r, r, height - 2 * r, 1, 0]]) {
+        layers(x, y, across, down, depth => {
+            const [x1, y1, x2, y2] = nx ? [nx < 0 ? depth : width - depth, r, nx < 0 ? depth : width - depth, height - r] : [r, ny < 0 ? depth : height - depth, width - r, ny < 0 ? depth : height - depth];
+            shine(x1, y1, x2, y2, depth, part => [x1 + (x2 - x1) * part, y1 + (y2 - y1) * part, nx, ny]);
+        });
+    }
+    for (const [x, y, turn] of [[width - r, 0, -1], [width - r, height - r, 0], [0, height - r, 1], [0, 0, 2]]) {
+        layers(x, y, r, r, depth => {
+            const [cx, cy] = [x ? x : r, y ? y : r], at = part => {
+                const [nx, ny] = [Math.cos((turn + part) * Math.PI / 2), Math.sin((turn + part) * Math.PI / 2)];
+                return [cx + nx * (r - depth), cy + ny * (r - depth), nx, ny];
+            }, [x1, y1] = at(0), [x2, y2] = at(1);
+            shine(x1, y1, x2, y2, depth, at);
+        });
+    }
+    const edge = new Cairo.LinearGradient(0, 0, width, height), ink = night ? 1 : 0;
+    [[1, 0.83], [1, 0.12], [ink, 0.12], [1, 0.57]].forEach(([tone, alpha], i) => edge.addColorStopRGBA(i / 3, tone, tone, tone, alpha));
+    whole(0.6);
+    cr.setSource(edge);
+    cr.setLineWidth(1.2);
+    cr.stroke();
+}
+
+// Under the wave of the voice the desktop goes over a drawing again and again. Drawn once for each size, scale and theme, and one picture from then
+// on, the glass costs nothing that can be measured.
+const Glass = GObject.registerClass(class VersaillesGuideGlass extends Gtk.Widget {
+    vfunc_snapshot(snapshot) {
+        const [width, height] = [this.get_width(), this.get_height()], native = this.get_native(), {dark, high_contrast: hasContrast} = Adw.StyleManager.get_default();
+        // All of the screen has no rim, and who asks for more contrast gets the plain paper of the window.
+        if (!width || !height || hasContrast || native.maximized || native.fullscreened) return;
+        const scale = native.get_surface().get_scale(), of = [width, height, scale, dark].join();
+        if (this.of !== of) {
+            const all = new Graphene.Rect().init(0, 0, width, height), strokes = new Gtk.Snapshot();
+            strokes.scale(scale, scale);
+            const cr = strokes.append_cairo(all);
+            drawGlass(cr, width, height, dark);
+            cr.$dispose();
+            this.picture = native.get_renderer().render_texture(strokes.to_node(), new Graphene.Rect().init(0, 0, Math.ceil(width * scale), Math.ceil(height * scale)));
+            this.of = of;
+        }
+        snapshot.append_texture(this.picture, new Graphene.Rect().init(0, 0, Math.ceil(width * scale) / scale, Math.ceil(height * scale) / scale));
+    }
+
+    /** Out of sight it keeps nothing. */
+    vfunc_unmap() {
+        this.of = this.picture = null;
+        super.vfunc_unmap();
+    }
+});
+
+/** Behind `child`, all over the window. */
+export function guideGlass(child) {
+    const glass = new Glass({accessible_role: Gtk.AccessibleRole.PRESENTATION, can_target: false}), style = Adw.StyleManager.get_default();
+    for (const change of ['notify::dark', 'notify::high-contrast']) style.connect(change, () => glass.queue_draw());
+    const all = new Gtk.Overlay({child: glass});
     all.add_overlay(child);
     all.set_measure_overlay(child, true);
     return all;
