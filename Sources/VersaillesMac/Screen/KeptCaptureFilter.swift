@@ -25,13 +25,15 @@ struct CaptureSurroundings: Equatable, Sendable {
 /// front is in it, and there is no other window a kept filter could show by mistake. What can go wrong is one that must
 /// be left out and that the filter does not know. Each time, before the picture and after it, every such window on screen
 /// has to be one the filter was made with, on the same displays; otherwise the windows are listed again.
-/// How long the system may take to list the windows for a filter before
-/// the picture is given up. Listings take 70 to 190 ms (see above); the
-/// shareable-content query behind a first filter on a slow Mac is measured
-/// in hundreds of milliseconds cold. Ten seconds matches the picture
-/// deadline: it leaves a slow Mac its time without letting a silent system
-/// hold the request forever.
-let makeTimeout: Duration = .seconds(10)
+
+/// How long one whole picture may take, listing included, from the moment
+/// it is asked for. The worst normal picture is a listing (70 to 190 ms)
+/// plus the image (196 to 330 ms) — and, when a window came in between,
+/// again listing and image: about half a second in all, and a cold first
+/// listing on a slow Mac in the hundreds of milliseconds. Five seconds
+/// leaves that slow picture ten times its time, and never lets a silent
+/// system hold the request longer than that.
+let captureTimeout: Duration = .seconds(5)
 
 final class KeptCaptureFilter<Filter>: @unchecked Sendable {
     /// Made once and only read after.
@@ -66,7 +68,7 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
     init(
         surroundings: @escaping @Sendable (CaptureFilterRequest) -> CaptureSurroundings?,
         make: @escaping @Sendable (CaptureFilterRequest) async throws -> Made,
-        timeout: Duration = makeTimeout,
+        timeout: Duration = captureTimeout,
         clock: any Clock<Duration> = SuspendingClock()
     ) {
         self.surroundings = surroundings
@@ -75,16 +77,18 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
         self.clock = clock
     }
 
-
-
     /// Runs `capture` with a filter that is good before and after it.
-    func capture<Image>(_ request: CaptureFilterRequest, _ capture: (Filter) async throws -> Image) async throws -> Image {
+    func capture<Image>(_ request: CaptureFilterRequest, deadline: Deadline? = nil, _ capture: (Filter) async throws -> Image) async throws -> Image {
+        // One deadline for the whole picture, counted from here unless the
+        // caller opened it: every listing and image below waits only for
+        // the time that is left.
+        let deadline = deadline ?? Deadline(clock: clock, budget: timeout)
         // With no list of the windows, nobody can tell what would be in the picture.
         guard let now = surroundings(request) else { throw Self.unseen }
         // One being made is waited for only when the one kept is no longer good.
         var good = usable(for: request, in: now)
         if good == nil {
-            _ = try await renewed(for: request)
+            _ = try await renewed(for: request, deadline: deadline)
             good = usable(for: request, in: surroundings(request))
         }
         if let good {
@@ -101,7 +105,7 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
         }
         // A window came while the picture was taken, or the filter failed: listed again, once.
         filterState.withValue { $0.kept = nil }
-        let made = try await renewed(for: request)
+        let made = try await renewed(for: request, deadline: deadline)
         let image = try await capture(made.filter)
         // The same can happen during this one, and nobody looks at it again: better no picture than a password in it. A
         // new window of a process the filter leaves out is not in the picture.
@@ -113,15 +117,18 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
 
     /// Makes the filter again, behind, when the one kept is no longer good.
     func renewIfNeeded(for request: CaptureFilterRequest) async {
-        if usable(for: request, in: surroundings(request)) == nil { _ = try? await renewed(for: request) }
+        if usable(for: request, in: surroundings(request)) == nil {
+            _ = try? await renewed(for: request, deadline: Deadline(clock: clock, budget: timeout))
+        }
     }
 
     /// Lists the windows; whoever asks while they are being listed gets the same answer.
-    /// A make past `timeout` is abandoned, never kept: the caller gives up the
-    /// picture (a timeout is an ordinary failure) and the next one starts
-    /// from a fresh listing. While the abandoned make is still out, no new
-    /// call is started.
-    private func renewed(for request: CaptureFilterRequest) async throws -> Made {
+    /// A make past the caller's deadline is abandoned, never kept: the caller
+    /// gives up the picture (a timeout is an ordinary failure) and the next
+    /// one starts from a fresh listing. While the abandoned make is still
+    /// out, no new call is started.
+    private func renewed(for request: CaptureFilterRequest, deadline: Deadline) async throws -> Made {
+        if deadline.spent { throw FinalizeTimeout() }
         if filterState.read({ $0.stuckID != nil }) { throw FinalizeTimeout() }
         let (id, task) = filterState.withValue { state -> (UUID, Task<Made, any Error>) in
             if let current = state.current, current.request == request { return (current.id, current.task) }
@@ -148,7 +155,7 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
             return (id, task)
         }
         do {
-            return try await withTimeout(timeout, clock: clock) { try await task.value }
+            return try await withTimeout(deadline.remaining(), clock: deadline.clock) { try await task.value }
         } catch is FinalizeTimeout {
             // Abandon it: forget the make and mark its id. The timeout path
             // only marks a make that was still current, so a make that

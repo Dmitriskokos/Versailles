@@ -13,12 +13,15 @@ import VersaillesPlatform
 /// is interpreted as an output pixel budget, and `ScreenFrame.scale` is the effective pixels-per-point
 /// scale of the encoded image after that budget is applied.
 public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
-    /// How long the system may take to take one picture before it is given
-    /// up. A normal listing takes 70 to 190 ms and most screenshots measure
-    /// 196 to 330 ms; a cold first query on a slow Mac is measured in
-    /// hundreds of milliseconds. Ten seconds leaves a slow Mac its time
-    /// without letting one silent system hold the request forever.
-    static let imageTimeout: Duration = .seconds(10)
+    /// How long the system may take for one whole picture before it is
+    /// given up, listing included, counted from when the picture is asked
+    /// for. The worst normal picture is a listing (70 to 190 ms) plus the
+    /// image (196 to 330 ms) — and, when a window came in between, again
+    /// listing and image: about half a second in all, with a cold first
+    /// listing on a slow Mac in the hundreds of milliseconds. Five seconds
+    /// leaves that slow picture ten times its time, and never lets a silent
+    /// system hold the request longer than that.
+    static let captureTimeout: Duration = .seconds(5)
     private struct State {
         var activity: CaptureActivity = .active
         var sessions: [UUID: ScreenStreamSession] = [:]
@@ -36,8 +39,8 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
 
     private let clock: any Clock<Duration>
     /// One screenshot call at a time: a picture the system never answers
-    /// for is given up at `imageTimeout`, and until it comes back no second
-    /// screenshot is started on top of it.
+    /// for is given up when the picture's deadline expires, and until it
+    /// comes back no second screenshot is started on top of it.
     private let imageSlot = TimeoutCallSlot()
 
     public init(clock: any Clock<Duration> = SuspendingClock()) {
@@ -50,7 +53,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
                 display: display, content: content, excludeOwnWindows: request.excludeOwnWindows)
             let windows = content.windows.filter { $0.owningApplication.map { leftOut.contains($0.processID) } ?? false }
             return .init(filter: OneShot(display: display, filter: filter), windows: Set(windows.map(\.windowID)), processes: leftOut)
-        }, timeout: Self.imageTimeout, clock: clock)
+        }, timeout: Self.captureTimeout, clock: clock)
     }
 
     public var isCaptureAllowed: Bool { CGPreflightScreenCaptureAccess() }
@@ -65,7 +68,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     }
 
     public func displays() async throws -> [DisplayInfo] {
-        let content = try await shareableContent(timeout: Self.imageTimeout)
+        let content = try await shareableContent(timeout: Self.captureTimeout)
         let mainDisplayID = CGMainDisplayID()
         return content.displays.compactMap { display in
             guard let frame = displayFrameInPoints(for: display) else { return nil }
@@ -85,10 +88,14 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     public func capture(_ config: CaptureConfiguration) async throws -> ScreenFrame {
         try validate(config)
         guard CGPreflightScreenCaptureAccess() else { throw VersaillesError.permissionDenied(.screenRecording) }
-        return try await oneShots.capture(Self.request(config)) { try await capture(config, with: $0) }
+        // One deadline for the whole picture, counted from here: the
+        // listing inside `oneShots` and the image below share it, so the
+        // picture as a whole never waits longer than `captureTimeout`.
+        let deadline = Deadline(clock: clock, budget: Self.captureTimeout)
+        return try await oneShots.capture(Self.request(config), deadline: deadline) { try await capture(config, with: $0, deadline: deadline) }
     }
 
-    private func capture(_ config: CaptureConfiguration, with shot: OneShot) async throws -> ScreenFrame {
+    private func capture(_ config: CaptureConfiguration, with shot: OneShot, deadline: Deadline) async throws -> ScreenFrame {
         let (display, filter) = (shot.display, shot.filter)
         guard let frameInPoints = displayFrameInPoints(for: display) else {
             throw VersaillesError.unsupported("The selected display has invalid geometry")
@@ -102,7 +109,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
             fps: fpsValue(for: currentActivity(), config: config),
             showsCursor: config.showsCursor
         )
-        let image = try await captureImage(contentFilter: filter, configuration: configuration)
+        let image = try await captureImage(contentFilter: filter, configuration: configuration, deadline: deadline)
         return try oneShotProcessor.makeOneShotFrame(
             image: image,
             display: DisplayID(rawValue: display.displayID),
@@ -189,7 +196,9 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
         emitter: ScreenStreamEmitter
     ) async throws -> ScreenStreamSession {
         try validate(config)
-        let content = try await Self.shareableContent()
+        // The stream's listing waits under the same deadline as a picture:
+        // a system that never answers must not hold the stream silent.
+        let content = try await shareableContent(timeout: Self.captureTimeout)
         let display = try Self.selectDisplay(from: content, requested: config.display)
         guard let frameInPoints = displayFrameInPoints(for: display) else {
             throw VersaillesError.unsupported("The selected display has invalid geometry")
@@ -208,7 +217,8 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
             frameInPoints: frameInPoints,
             processor: ScreenFrameProcessor(ids: ids),
             emitter: emitter,
-            showsPasswordManager: { PasswordManagerWindows.areOnScreen(besides: leftOut) }
+            showsPasswordManager: { PasswordManagerWindows.areOnScreen(besides: leftOut) },
+            clock: clock
         )
     }
 
@@ -355,14 +365,14 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
         return CMTime(value: 1_000, timescale: CMTimeScale((clamped * 1_000).rounded()))
     }
 
-    private func captureImage(contentFilter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> CGImage {
+    private func captureImage(contentFilter: SCContentFilter, configuration: SCStreamConfiguration, deadline: Deadline) async throws -> CGImage {
         // Past the deadline the caller goes on with no picture, exactly as
         // when the picture fails; an image that arrives late is dropped by
         // the gate and never reaches anyone.
         struct FilterBox: @unchecked Sendable { let value: SCContentFilter }
         struct ConfigurationBox: @unchecked Sendable { let value: SCStreamConfiguration }
         let filter = FilterBox(value: contentFilter), config = ConfigurationBox(value: configuration)
-        return try await imageSlot.run(timeout: Self.imageTimeout, clock: clock) {
+        return try await imageSlot.run(timeout: deadline.remaining(), clock: deadline.clock) {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CGImage, any Error>) in
                 SCScreenshotManager.captureImage(contentFilter: filter.value, configuration: config.value) { image, error in
                     if let error {
@@ -563,6 +573,11 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
     private let processor: ScreenFrameProcessor
     private let emitter: ScreenStreamEmitter
     private let showsPasswordManager: @Sendable () -> Bool
+    /// The clock every start/stop wait below reads, and the deadline each
+    /// is given: a stream a silent system never answers still fails to
+    /// start (and `stop()` still unwinds) instead of holding the caller.
+    private let clock: any Clock<Duration>
+    private let captureTimeout: Duration
     private let state = MacLockedState(State())
     private let sampleQueue: DispatchQueue
 
@@ -574,7 +589,9 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
         frameInPoints: Rect,
         processor: ScreenFrameProcessor,
         emitter: ScreenStreamEmitter,
-        showsPasswordManager: @escaping @Sendable () -> Bool = { false }
+        showsPasswordManager: @escaping @Sendable () -> Bool = { false },
+        clock: any Clock<Duration> = SuspendingClock(),
+        captureTimeout: Duration = ScreenCaptureKitSource.captureTimeout
     ) {
         self.filter = filter
         self.outputSize = outputSize
@@ -584,6 +601,8 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
         self.processor = processor
         self.emitter = emitter
         self.showsPasswordManager = showsPasswordManager
+        self.clock = clock
+        self.captureTimeout = captureTimeout
         self.sampleQueue = DispatchQueue(label: "versailles.screen.\(UUID().uuidString)")
     }
 
@@ -629,7 +648,7 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
         }
 
         do {
-            try await Self.startCapture(stream)
+            try await startCapture(stream)
         } catch {
             let mapped = ScreenCaptureErrorMapper.map(error)
             clearFailedStart(stream: stream, error: mapped, isCancellation: error is CancellationError)
@@ -693,7 +712,7 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
                     try? stream.removeStreamOutput(output, type: .screen)
                 }
                 if let stream {
-                    try? await Self.stopCapture(stream)
+                    try? await stopCapture(stream)
                 }
                 emitter.finishForStop()
                 return
@@ -786,25 +805,37 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
         return configuration
     }
 
-    private static func startCapture(_ stream: SCStream) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            stream.startCapture { error in
-                if let error {
-                    continuation.resume(throwing: ScreenCaptureErrorMapper.map(error))
-                } else {
-                    continuation.resume()
+    /// The stream's start and stop, each under the picture deadline: a
+    /// system that never calls back fails the start (and `stop()` unwinds)
+    /// instead of holding the caller forever. `waitForStartCompletion`
+    /// waits on the start above, so its deadline is this one.
+    private func startCapture(_ stream: SCStream) async throws {
+        struct StreamBox: @unchecked Sendable { let value: SCStream }
+        let boxed = StreamBox(value: stream)
+        try await withTimeout(captureTimeout, clock: clock) {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                boxed.value.startCapture { error in
+                    if let error {
+                        continuation.resume(throwing: ScreenCaptureErrorMapper.map(error))
+                    } else {
+                        continuation.resume()
+                    }
                 }
             }
         }
     }
 
-    private static func stopCapture(_ stream: SCStream) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            stream.stopCapture { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
+    private func stopCapture(_ stream: SCStream) async throws {
+        struct StreamBox: @unchecked Sendable { let value: SCStream }
+        let boxed = StreamBox(value: stream)
+        try await withTimeout(captureTimeout, clock: clock) {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                boxed.value.stopCapture { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume()
+                    }
                 }
             }
         }

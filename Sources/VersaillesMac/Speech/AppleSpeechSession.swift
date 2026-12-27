@@ -607,11 +607,39 @@ func withTimeout<T: Sendable>(
 }
 
 
+
+/// One deadline for a whole wait, counted from when it is opened: each
+/// step is given only the time that is left, so the steps together never
+/// take longer than the budget. The budget opens once, here, on the
+/// injected clock; the steps measure what is left of it.
+struct Deadline: Sendable {
+    let clock: any Clock<Duration>
+    private let remainingNow: @Sendable () -> Duration
+
+    init(clock: any Clock<Duration>, budget: Duration) {
+        self.clock = clock
+        // `duration(to:)` needs the clock's own instant type, which an
+        // existential hides; open the existential once here and sample
+        // the elapsed time inside.
+        func opened<C: Clock<Duration>>(_ clock: C, budget: Duration) -> @Sendable () -> Duration {
+            let start = clock.now
+            return { budget - start.duration(to: clock.now) }
+        }
+        remainingNow = opened(clock, budget: budget)
+    }
+
+    /// Time left, never negative. Zero or less means the budget is spent.
+    func remaining() -> Duration { max(remainingNow(), .zero) }
+    var spent: Bool { remainingNow() <= .zero }
+}
+
 /// Gives one system call a deadline and a seat belt: past the deadline the
 /// caller is released with `FinalizeTimeout`, and while that abandoned call
 /// has not come back no other call starts through this slot. One abandoned
 /// call holds one thread; failed calls must never pile up behind it. The
 /// slot is cleared by the abandoned call itself when it finally returns.
+/// Cancellation never marks the slot: the caller moved on, and the next
+/// call must start at once even though the cancelled one has not answered.
 final class TimeoutCallSlot: @unchecked Sendable {
     private let stuckToken = MacLockedState<UUID?>(nil)
 
@@ -624,11 +652,12 @@ final class TimeoutCallSlot: @unchecked Sendable {
         do {
             return try await withTimeout(timeout, clock: clock) { try await task.value }
         } catch is FinalizeTimeout {
+            // Only the deadline marks the call as stuck. A cancellation is
+            // the person moving on, not a silent system: the next call
+            // starts at once and the cancelled one is left to finish (or
+            // not) on its own thread, never counted against the next.
             abandon(task: task)
             throw FinalizeTimeout()
-        } catch is CancellationError {
-            abandon(task: task)
-            throw CancellationError()
         }
     }
 
