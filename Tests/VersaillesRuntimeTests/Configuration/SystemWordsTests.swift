@@ -205,6 +205,16 @@ struct SystemWordsTests {
             == "Local mode only runs simple commands. Turn it off in Settings › Providers › Decision.")
     }
 
+    @Test(arguments: [
+        (HostSystem.mac, "em Ajustes do Sistema, Privacidade e Segurança.", "in System Settings, Privacy & Security."),
+        (.windows, "em Configurações do Windows, Privacidade e segurança, Microfone.", "in Windows Settings, Privacy & security, Microphone."),
+        (.linux, "em Configurações, Som, Dispositivo de entrada.", "in Settings, Sound, Input Device."),
+    ])
+    func theListeningSaysWhereTheMicrophoneIsInEachSystem(_ system: HostSystem, _ portuguese: String, _ english: String) {
+        #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["pt-BR"], on: system).hasSuffix(portuguese))
+        #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["en-US"], on: system).hasSuffix(english))
+    }
+
     @Test func microphonePermissionNamesTheMicrophonePageAndLowercaseWordInBothSystems() {
         #expect(VoiceProblem.permissionMissing(.microphone).message(preferredLanguages: ["pt-BR"], on: .windows)
             == "Falta a permissão de microfone. Ative em Configurações do Windows › Privacidade e segurança › Microfone.")
