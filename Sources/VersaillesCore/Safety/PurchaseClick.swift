@@ -127,14 +127,16 @@ enum PurchaseClick {
         let rest = order.dropFirst()
         if nouns.contains(verb), rest.first.map(kinds.contains) == true { return false }
         if closesAnOrder(order, place) || paysWithIt(order) || starting.contains(verb) && !subscriptions.isDisjoint(with: rest) || hailing.contains(verb) && rest.contains(where: isARide) { return true }
-        // What follows is also said of what costs nothing.
-        guard place.speaksOfMoney, asked.isDisjoint(with: rest) else { return false }
+        guard asked.isDisjoint(with: rest) else { return false }
         let isAName = nouns.contains(verb) && (rest.first?.allSatisfy(\.isNumber) == true || RequestIntent.isNoun(verb, before: rest.first))
+        if buying.contains(verb), !isAName, saysHowToPay(rest) { return true }
+        // What follows is also said of what costs nothing.
+        guard place.speaksOfMoney else { return false }
         if place.isPriced, taking.contains(verb) { return true }
         if paying.contains(verb), !isAName { return true }
         if sending.contains(verb), !place.isPaidHere, objects.isDisjoint(with: part), !messages.contains(where: rest.contains) { return RiskClassifier.isMoneyTransferLabel(part.joined(separator: " "), element: nil) }
         if signingUp.contains(verb) { return papers.isDisjoint(with: rest) }
-        if buying.contains(verb), !isAName { return !place.isPage || place.isPaidHere || !atOnce.isDisjoint(with: rest) || saysHowToPay(rest) }
+        if buying.contains(verb), !isAName { return !place.isPage || place.isPaidHere || !atOnce.isDisjoint(with: rest) }
         // "Pedido expresso", "Compra expressa". "Gerenciar compra expressa" only looks.
         return !looking.contains(verb) && !objects.isDisjoint(with: order) && !atThePress.isDisjoint(with: order)
     }
@@ -341,7 +343,8 @@ enum PurchaseClick {
 
     /// "Comprar com Pix", "Buy with Apple Pay".
     private static func saysHowToPay(_ words: ArraySlice<String>) -> Bool {
-        words.contains(where: ["com", "with", "via", "using"].contains) && words.contains { SubscriptionButton.waysToPay.contains($0) || $0 == "pay" }
+        guard let how = words.firstIndex(where: ["com", "with", "via", "using", "usando"].contains) else { return false }
+        return words[(how + 1)...].contains { SubscriptionButton.waysToPay.contains($0) || ["pay", "saldo", "carteira", "balance", "wallet"].contains($0) }
     }
 
     /// Whether a button does both: "Enviar e pagar", "Pay to reply", "Enviar por R$ 5". "Como pagar" and "How to order" are pages to read.

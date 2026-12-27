@@ -32,4 +32,13 @@ struct PaymentControlTests {
             }
         }
     }
+
+    @Test func orderingWithStoredFunds() async {
+        for name in ["Comprar com saldo", "Reservar com saldo", "Doar com a carteira", "Buy with wallet", "Buy using balance", "Order with wallet"] {
+            await check(name, pays: true)
+        }
+        for name in ["Usar saldo", "Use wallet", "Comprar carteira de couro", "Buy wallet with strap"] {
+            await check(name, pays: false)
+        }
+    }
 }
