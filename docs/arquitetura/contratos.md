@@ -279,6 +279,7 @@ Configuração e registro:
   - `frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error>`, com o portão de mudança: só emite quando `changeRatio` passa do limiar;
   - `setActivity(_ level: CaptureActivity) async`, com `.idle` (fps mínimo: o stream continua vivo a cerca de 0,2 fps e não pausa; quem quer zero trabalho chama `stop()`) e `.active` (fps alto, por exemplo 12).
   - `CaptureConfiguration`: `display: DisplayID?`, `maxDimension: Int`, `format: .jpeg(quality) | .png`, `idleFPS`, `activeFPS`, `changeThreshold`, `excludeOwnWindows: Bool`, `showsCursor: Bool`.
+  - Janela de navegador no Windows (27/12/2026): fica coberta na foto até a página dela ser lida. Quando da página só se lê um aviso, ou o Windows diz que um aviso é modal, a janela inteira é coberta e só o aviso fica à mostra. Limite aceito: a página que deixa de se mostrar à leitura sem que o aviso seja dito modal, e que ainda mostra alguma coisa fora dele (um único link que seja), conta como lida.
 - `AccessibilityReader` (ler e agir via AX, com um único dono na plataforma porque compartilha o cache de handles):
   - `frontmostApplication() async throws -> AppRef?`;
   - `frontmostResolution() async throws -> FrontmostResolution` (aditivo, 19/12/2026), com `.external(AppRef)`, `.ownProcess(AppRef)` e `.unknown`. Há uma implementação padrão no protocolo, que traduz `nil` de `frontmostApplication()` como `.unknown`;
@@ -345,7 +346,7 @@ Configuração e registro:
   - `setSecret(_ secret: Secret, for ref: SecretRef) async throws`;
   - `removeSecret(for ref: SecretRef) async throws`.
   - Implementação portável incluída: `EnvironmentSecretStore`, com o mapa de `SecretRef` para variável de ambiente (`provider.jev.apiKey` → `VERSAILLES_TYPESAFE_API_KEY`, `provider.gemini.apiKey` → `VERSAILLES_GEMINI_API_KEY`, `provider.openrouter.apiKey` → `VERSAILLES_OPENROUTER_API_KEY`, `provider.quebragalho.apiKey` → `VERSAILLES_QUEBRAGALHO_API_KEY`, `provider.opencode.apiKey` → `VERSAILLES_OPENCODE_API_KEY`, `provider.openai.apiKey` → `OPENAI_API_KEY`, `provider.anthropic.apiKey` → `ANTHROPIC_API_KEY`). Os quatro nomes antigos de TypeSafe, Gemini, OpenRouter e QuebraGalho sem prefixo não são lidos. Escrever nele lança `unsupported`.
-- `QuebraGalhoAccount` mantém o estado do login em `VersaillesRuntime`. Cada interface fornece o navegador, o cofre, a versão e a família do computador. Ao abrir a página, chame `load()`; ao fechar o editor ou a janela, `cancel()`. `open` responde se o navegador abriu. O login pertence ao serviço e cada uso consulta o mesmo catálogo com `models(for:)`. Quando `modelsLoaded` avisar, salve `replacements(in:)`: são as entradas dos dois usos cujo modelo a conta não libera, já com o primeiro liberado. Na abertura, use `ConfigurationStore.loadIfPresent(migratingKeysIn:)` para migrar a chave antes de gravar as referências. Uma chave que receba 401 num comando não é enviada de novo enquanto o app estiver aberto, e `load()` passa a pedir o login. O teste em Ajustes ainda a envia e, se ela funcionar, os comandos voltam a usá-la.
+- `QuebraGalhoAccount` mantém o estado do login em `VersaillesRuntime`. `state` traz tudo o que a página mostra, como valor. Quem não pode observar o objeto usa `stateChanged` e guarda uma cópia, como faz o Windows. Cada interface fornece o navegador, o cofre, a versão e a família do computador. Ao abrir a página, chame `load()`; ao fechar o editor ou a janela, `cancel()`. `open` responde se o navegador abriu. O login pertence ao serviço e cada uso consulta o mesmo catálogo com `state.models(for:)`. Quando `modelsLoaded` avisar, salve `state.replacements(in:)`: são as entradas dos dois usos cujo modelo a conta não libera, já com o primeiro liberado. Na abertura, use `ConfigurationStore.loadIfPresent(migratingKeysIn:)` para migrar a chave antes de gravar as referências. Uma chave que receba 401 num comando não é enviada de novo enquanto o app estiver aberto, e `load()` passa a pedir o login. O teste em Ajustes ainda a envia e, se ela funcionar, os comandos voltam a usá-la.
 - `HardwareProfileProvider`:
   - `current() async -> HardwareInfo`.
   - `HardwareInfo`: `chip: String`, `architecture: String`, `physicalMemoryBytes: UInt64`, `performanceCores: Int?`, `efficiencyCores: Int?`, `hasNeuralEngine: Bool`, `osName: String`, `osVersion: OperatingSystemVersion` ou equivalente portátil.
@@ -378,7 +379,17 @@ Configuração e registro:
 
 Saída de som aberta não é som: uma aba esquecida pode abrir a saída a cada minuto e não tocar nada.
 
-- `MediaPlaybackProbing.isAnySoundPlaying()` diz se há algo que se possa ouvir. É `false` com a saída em uso muda ou no volume zero, quando o aparelho diz isso com certeza, e enquanto a captura do som do Mac ouve só silêncio. Sem captura e sem essa certeza, vale a saída aberta.
+- `MediaPlaybackProbing.isAnySoundPlaying()` diz se há algo que se possa ouvir. É `false` quando todas as saídas em que algo toca estão mudas, no volume zero ou no ouvido da pessoa, e o aparelho diz isso com certeza, e enquanto a captura do som do Mac ouve só silêncio. Uma saída muda não responde pelas outras. Sem captura e sem essa certeza, vale a saída aberta. `nil`, quando o sistema não diz, conta como som tocando.
+- `MediaPlaybackProbing.isInACall()` diz se o que toca é uma chamada: um app que toca com o microfone aberto, ou um app de chamada que está numa. No Mac, um app de chamada só aberto, que segura a saída sem estar em ligação, não é chamada: ele está numa quando alguma parte dele usa o microfone ou quando ele pede ao Mac para não dormir. No Mac, um navegador feito com o Chromium está numa chamada quando diz ao sistema que tem uma página ligada a alguém (“WebRTC has active PeerConnections”), mesmo com o microfone fechado. O Safari e o Firefox não dizem, e no Windows nenhum navegador diz: enquanto se ouve algo deles, a resposta é `nil`. Sem saber, conta como chamada, menos para o atalho segurado quando não se sabe de som nenhum (política do SafetyGate, 6.3). Nela, só a voz provada na sala aprova uma pergunta. É perguntado antes do som e também sem som. `nil`, quando o sistema não sabe dizer, conta como chamada, e é o que vale para um sistema que ainda não o implementa.
+- `ExpectedAnswer.id` e `SpokenAnswer.question` (Runtime, 26/12/2026): a pergunta que estava na tela quando a fala começou. Quem ouve a resposta devolve o `id` que recebeu; uma resposta sem ele, ou com o de outra pergunta, não aprova nada.
+- `Transcript.heardSince` e `Transcript.earliestStart` (Core, 26/12/2026): quando a fala pode ter começado, no relógio de `wordTimes`. `heardSince` é o que o `VoicePipeline` percebeu pelo som (a voz, ou o primeiro áudio, se nenhuma se destacou), para o reconhecedor que não diz o tempo das palavras. `voiceSince` (27/12/2026) é só a voz. `earliestStart` é o mais cedo entre a primeira palavra e a voz, e `nil` quando os horários andam para trás. Não é gravado.
+- `SpokenAnswer.isGuessed` (Runtime, 26/12/2026): ninguém sabe quando a resposta começou, e `began` é uma conta pela hora em que foi escrita. Não aprova nada.
+- `AnswerGate.decide(_:to:)` (Runtime, 27/12/2026): a única função que aprova uma pergunta por voz ou por texto. É pura: `SpeechSpan` traz o trecho da fala, `QuietWatch.during(_:)` o que se ouviu nele. Política do SafetyGate, 6.3.
+- `WordsOnTheirWay` (Runtime, 27/12/2026): um só para o app inteiro, dado aos microfones (`VoicePipeline`, `StopOnlyListener`), a quem ouve chamar pelo nome e à sessão. `came` antes de entregar as palavras, `isRead` depois de anotada a recusa que houver nelas. O “sim” só vale sem nada pendente desde que a pergunta apareceu, e um “não” de pé conta como pendente. No limite (`SessionCoordinator.longestWait`) a pergunta é feita de novo (`AnswerSetAside.heardMore`): só vale o que vier depois. Quem escreve palavras novas para a sessão tem de avisar aqui. Quem segura um texto digitado antes de `runTurn` chama `isComing(_:)` antes.
+- `Overlay.requestConfirmation(_:onScreen:)` (27/12/2026): o overlay avisa quando a pergunta já pode ser lida. Antes disso nenhuma resposta vale. O padrão avisa na hora.
+- `SessionCoordinator.heard(_:)` (Runtime, 26/12/2026): quem lê um microfone conta cada fala na hora em que chega, antes da fila (`AsyncStream.telling`), para a recusa não esperar pelo “sim” que ainda é conferido. Uma recusa inteira fecha a pergunta ali; o resto segue o caminho de sempre.
+- `SoundSilencing.silence(for:)` pode ser pedido de novo pela mesma pergunta, quando se volta a ouvir som: a saída nova também é calada, e a que a pessoa aumentou fica como ela deixou (`impossible`).
+- No Windows, uma saída que não diz o que toca nela vale pelo nível de som que sai dela, e não apaga o que as outras dizem. Sem nem isso, ninguém sabe.
 - `MeasuredVoice.silence`: a captura cobriu a fala inteira e os 3 s antes dela, e tudo o que ouviu ficou abaixo de −80 dBFS. Antes de a captura começar, vale ter visto todas as saídas fechadas. Na caixa interna do Mac basta olhar desde esse instante: o que tocou antes já acabou. Um som de até 1 s, que já acabou e pega no máximo um terço da voz das palavras, não muda isso. O começo da captura, que ninguém ouviu, pode pegar até metade, se durou no máximo 0,6 s e depois dele só veio silêncio. Cada palavra conta com no máximo 0,5 s de voz, porque o tempo dela pode trazer a pausa de antes e o silêncio de depois. Na dúvida não há medida, e vale como som tocando.
 - Também é dúvida o que a captura pode não ouvir: quem toca usa o microfone ao mesmo tempo (uma ligação), quem toca é um serviço do sistema e não um app, ou a saída está aberta há mais de 10 s e nunca deu som. Com a tela sendo mantida acesa (um filme), é dúvida desde o começo se a saída ainda não deu som, e depois de 10 s se já deu.
 - `Transcript.wasSaidInSilence` (Core): nada tocava enquanto as palavras foram ditas, ou foi medido que só tocava silêncio. É o que a gramática local lê em "próxima", em "nova janela" e nos pedidos ouvidos errado. Não é o contrário de `soundWhileSaid == true`: `nil` é ninguém ter olhado.
@@ -422,9 +433,26 @@ desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha o
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
 (`showWiFiSettings`). Nada nesse caminho usa a rede.
 
-Sem rede, a voz de nuvem não ouve nem fala: o Mac passa a usar o reconhecimento do próprio aparelho (Apple ou
-Parakeet, o que estiver pronto). Se nenhum estiver, `SystemControls.hearsWithoutNetwork` é falso e o aviso diz
-para religar pelo menu do Wi-Fi.
+Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
+`OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
+ainda pode ser lido aqui, e a voz nunca muda no meio. `NetworkLoss` lembra por 10 s que a rede caiu, para uma rede que
+oscila não trocar de voz a cada frase; depois disso, a frase seguinte volta para a voz escolhida. Ele só olha a rede
+quando há uma frase ou uma resposta, sem vigiar nada parado. Desistir de uma frase (Esc, escuta fechada) é
+`VersaillesError.cancelled`, nunca queda de rede.
+
+Com a rede ligada que não responde, quando o aparelho pode ouvir ou falar, a nuvem tem 4 s
+(`OfflineSpeechToText.patience`) sem sinal de vida; passado isso, o aparelho lê o mesmo áudio inteiro, ou fala a mesma
+resposta, e o que a nuvem mandar depois é jogado fora. Uma resposta que já começou na nuvem segue nela. Sinal de vida é a
+transcrição, o primeiro som, ou a resposta a um HEAD sem chave ao endereço do serviço (`HTTPTransport.answers(_:)`, o
+mesmo pedido do aquecimento; `ReachableSpeechProvider` no provedor). A pergunta é repetida a cada 4 s, porque o serviço
+pode responder e emudecer logo depois: um que só demora continua esperado, com o prazo de antes. Sem voz no aparelho, o prazo é o de antes. Se a voz do aparelho falha, a nuvem ainda é tentada antes de a
+escuta fechar.
+
+Se nada no aparelho ouve e a nuvem não responde, a escuta
+fecha com `OfflineSpeechToText.nobodyHears` e a pílula mostra `warning(for:)`; `SystemControls.hearsWithoutNetwork` é
+falso, e o aviso de desligar o Wi-Fi diz para religar pelo menu. No Mac a voz do aparelho é Apple ou Parakeet, o que
+estiver pronto. No Windows, o Parakeet instalado já ouve primeiro; sem ele, a escuta fecha com o aviso, e a resposta é
+lida pela voz do Windows.
 
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
 (privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
