@@ -262,6 +262,56 @@ struct AnswerToItsOwnQuestionTests {
         await bench.end(turn)
     }
 
+    @Test("a no written or said under the question before, and that comes late, says nothing to this one, and its own no does",
+          arguments: [RequestOrigin.openMicrophone, .wakePhrase, .shortcut, .typed], ["Enviar", "Excluir permanentemente"])
+    func aLateNo(origin: RequestOrigin, label: String) async throws {
+        for (isNumbered, isTold) in [(true, false), (true, true), (false, false), (false, true)] where isNumbered || origin != .typed {
+            let bench = Bench([label, "Excluir permanentemente"]), turn = await bench.ask(), coordinator = bench.coordinator
+            let first = try #require(await coordinator.pendingQuestion)
+            var no = bench.said("não", origin)
+            if isNumbered { coordinator.isComing(no) }
+            bench.time.advance(by: .milliseconds(400))
+            // The recognizer says when, or whoever keeps count does.
+            if !isNumbered { no.wordTimes = [no.heardSince!, bench.now] }
+            await coordinator.resolveConfirmation(id: first, approved: true)
+            await bench.asked(2)
+            let second = try #require(await coordinator.pendingQuestion)
+            if isTold {
+                await coordinator.heard(no)
+                bench.onTheirWay.isRead(no)
+            }
+            await coordinator.handleTranscript(no)
+            #expect(await coordinator.isUnanswered(second), "numbered \(isNumbered), told \(isTold)")
+            await coordinator.handleTranscript(bench.said("não", origin))
+            await turn.value
+            #expect(await bench.executor.executedSteps.count == 1)
+            await bench.end(turn)
+        }
+    }
+
+    @Test("what a question out of time leaves of a request is done, with the shortcut or without it, and never what it asked", arguments: [
+        ("sim, digita a palavra não", 1), ("sim, abre o Notas e digita não", 1), ("sim, não esquece de abrir o Safari", 1),
+        ("yes, type the word never", 1), ("pode apagar, e depois pode fechar", 1), ("pode apagar, e abre o Safari", 1),
+        ("sim", 0), ("pode apagar", 0), ("não", 0), ("sim, mas não", 0),
+    ])
+    func afterItsTime(words: String, requests: Int) async throws {
+        for isHeld in [false, true] {
+            let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask(), coordinator = bench.coordinator
+            let question = try #require(await coordinator.pendingQuestion)
+            bench.time.advance(by: .seconds(12))
+            if isHeld { #expect(await coordinator.beginHeldAnswer(for: question) == question) }
+            let late = bench.said(words, .shortcut, conversation: nil)
+            bench.time.advance(by: .seconds(4))
+            await turn.value
+            #expect(await coordinator.questionExpired(question))
+            if isHeld { #expect(await coordinator.answer(late, to: question) == (requests == 0 ? .expired : .request)) }
+            if !isHeld || requests > 0 { await coordinator.handleTranscript(late) }
+            #expect(await waitUntil { await bench.router.routedTranscripts.count == 1 + requests })
+            #expect(await bench.executor.executedSteps.isEmpty)
+            await bench.end(turn)
+        }
+    }
+
     // MARK: Its whole length
 
     enum Mark: CaseIterable { case conversation, sound, measured }

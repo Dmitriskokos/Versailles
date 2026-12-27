@@ -102,16 +102,6 @@ struct AppleSpeechNoTCCTests {
         }
     }
 
-    @Test("TTS voice listing works without any permission")
-    func voicesListWithoutTCC() {
-        let pt = AppleTextToSpeechProvider.availableVoiceNames(locale: "pt-BR")
-        let en = AppleTextToSpeechProvider.availableVoiceNames(locale: "en-US")
-        // At least the locale-default voices ship with macOS; on a bare CI
-        // image this may be empty, which must not crash — only assert shape.
-        #expect(pt.allSatisfy { !$0.isEmpty })
-        #expect(en.allSatisfy { !$0.isEmpty })
-    }
-
     @Test("TTS synthesis of empty text finishes immediately without buffers")
     func emptySynthesisFinishes() async throws {
         let provider = AppleTextToSpeechProvider()

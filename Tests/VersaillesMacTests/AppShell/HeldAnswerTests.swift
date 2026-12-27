@@ -305,6 +305,9 @@ struct HeldAnswerTests {
         #expect(first.origin == .shortcut && both.origin == .shortcut && both.text == "não. pode mandar")
         #expect(both.earliestStart == (times == nil ? 100 : 101))
         #expect(both.wordTimes == times.map { _ in [101, 102, 901, 902] })
+        var low = said("sim", 100)
+        low.wasRaised = true
+        #expect(!both.wasRaised && HeldAnswer.whole(said("pode", 900), after: low).wasRaised && HeldAnswer.whole(low, after: first).wasRaised)
     }
 
     @Test("the invitation to answer by voice is for its own question, whichever of the two comes first")

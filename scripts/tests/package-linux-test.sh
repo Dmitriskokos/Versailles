@@ -50,6 +50,7 @@ check "it checks them with the key of the app" cmp "$WORK/open/usr/lib/versaille
 check "the menu of the icon opens the way back, which brings all it needs" test -f "$WORK/open$(sed -n 's/^Exec=.*gjs -m //p' "$WORK/open/usr/share/applications/dev.versailles.Versailles.desktop")" \
     -a -f "$WORK/open/usr/lib/versailles/back.js"
 check "the face of the window comes with its license" test -f "$WORK/open/usr/lib/versailles/AdwaitaSans-Regular.ttf" -a -f "$WORK/open/usr/share/doc/versailles/AdwaitaSans-OFL.txt"
+check "the pill finds the face where the package puts it" test -f "$WORK/open/usr/lib/versailles/$(sed -n 's/.*{PROGRAMS}\([A-Za-z-]*\.ttf\).*/\1/p' "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/extension.js")"
 check "the system asks for the password every time, and by that installer alone" python3 - "$WORK/open" <<'END'
 import sys, xml.etree.ElementTree as tree
 actions = tree.parse(sys.argv[1] + "/usr/share/polkit-1/actions/dev.versailles.install.policy").findall("action")
