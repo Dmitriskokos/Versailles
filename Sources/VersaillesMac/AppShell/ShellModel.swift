@@ -532,7 +532,7 @@ public final class ShellModel {
             notice = appText("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: \(names).",
                              "QuebraGalho doesn't allow the model that was chosen. Now in use: \(names).")
         } catch {
-            notice = appText("Não foi possível salvar os modelos do QuebraGalho.", "Couldn’t save the QuebraGalho models.")
+            notice = appText("Não foi possível salvar os modelos do QuebraGalho. Tente de novo.", "Couldn’t save the QuebraGalho models. Try again.")
         }
     }
 
@@ -545,7 +545,7 @@ public final class ShellModel {
         await refreshConnectionStatuses()
         await inspectProviders()
         do { try await flow.persist() }
-        catch { notice = appText("Não foi possível atualizar a conexão do QuebraGalho.", "Couldn’t update the QuebraGalho connection.") }
+        catch { notice = appText("Não foi possível atualizar a conexão do QuebraGalho. Tente de novo.", "Couldn’t update the QuebraGalho connection. Try again.") }
     }
 
     private func chatGPTAccountChanged() async {
@@ -556,7 +556,7 @@ public final class ShellModel {
         await refreshConnectionStatuses()
         await inspectProviders()
         do { try await flow.persist() }
-        catch { notice = appText("Não foi possível atualizar o estado da conexão do ChatGPT.", "Couldn't update the ChatGPT connection status.") }
+        catch { notice = appText("Não foi possível atualizar o estado da conexão do ChatGPT. Tente de novo.", "Couldn't update the ChatGPT connection status. Try again.") }
     }
 
     func availableModels(_ entry: ConfiguredProvider, key: Secret?) async -> [String] {

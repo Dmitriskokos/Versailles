@@ -11,11 +11,44 @@ struct ParakeetReading: Sendable {
     var text: String
     var confidence: Double?
     var wordMarks: [Int] = []
+    /// The sound was too low, and was read louder (`QuietVoice`).
+    var wasRaised = false
 
     /// A shorter sound goes in with silence after it: alone, a quiet half second comes back as "Yeah.".
     static func filledToOneSecond(_ samples: [Float], sampleRate: Int = 16_000) -> [Float] {
         samples + Array(repeating: 0, count: max(0, sampleRate - samples.count))
     }
+}
+
+/// A voice too low for the model, which loses what is quiet in a sound: the same voice, louder, is read right.
+///
+/// Measured 26/12/2026 with the model of Windows and Linux (Parakeet v3 int8), on 48 short requests in two languages from 5% down to 0.2% of
+/// the full scale, with and without the noise of a room: read right 283 times of 576 as they came, and 344 like this.
+enum QuietVoice {
+    /// A voice below this is raised to `ordinary`. Above it, the sound goes in as it came.
+    static let limit: Float = 0.03
+    static let ordinary: Float = 0.1
+    /// Raised, a cough or a fan may pass for a word too: what the model is less sure of than this was nobody talking.
+    static let surest = 0.7
+
+    /// How much louder a sound is read: its voice at `ordinary`, and nothing in it past the full scale. Nil when it goes in as it came: it
+    /// is loud enough, is no sound at all, or has a click that leaves no room.
+    static func gain(_ samples: [Float]) -> Float? {
+        var levels = ParakeetSpeechLevels(fixedLevel: 0)
+        levels.append(samples)
+        guard levels.voice > 0, levels.voice < limit else { return nil }
+        let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+        let gain = min(ordinary / levels.voice, 1 / peak)
+        return gain > 1 ? gain : nil
+    }
+
+    static func raised(_ samples: [Float], by gain: Float?) -> [Float] {
+        guard let gain else { return samples }
+        return samples.map { max(-1, min(1, $0 * gain)) }
+    }
+
+    /// Of a sound read louder. A model that does not say how sure it is heard nobody.
+    static func isVoice(_ reading: ParakeetReading) -> Bool { (reading.confidence ?? 0) >= surest }
 }
 
 /// What a press that did not become speech left of the voice model (logged as `voice model not needed … action=`).
@@ -191,10 +224,20 @@ struct ParakeetPartialPolicy: Sendable {
 final class ParakeetProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: (any Sendable)?
+    private var raised = false
 
     var kept: (any Sendable)? {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
+    }
+
+    /// What is read from here on is read louder, or as it came. A voice only turns out louder than it seemed: what was read louder until
+    /// then is forgotten, and read again as the rest.
+    func isRead(louder: Bool) {
+        lock.withLock {
+            if raised, !louder { stored = nil }
+            raised = louder
+        }
     }
 }
 
@@ -236,6 +279,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     private let format: AudioFormat
     private let providerID: String
     private let inference: any ParakeetTranscribing
+    private let raisesAQuietVoice: Bool
     /// The same reader, when it keeps the windows it read.
     private let windowed: (any ParakeetWindowReading)?
     private let words: PersonalWords
@@ -273,6 +317,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     private var transcribingPause = false
     /// The confidence of the last partial published, for when its words go out again.
     private var lastPartialConfidence: Double?
+    private var lastPartialWasRaised = false
     /// The last partial published said the person paused, and nothing since said they went on.
     private var pauseIsPublished = false
     /// The words of the last partial, and how much audio had been read when they first came out like that.
@@ -287,8 +332,10 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     nonisolated var transcripts: AsyncThrowingStream<Transcript, Error> { pair.stream }
 
     init(locale: String, format: AudioFormat, providerID: String, inference: any ParakeetTranscribing,
-         partials: ParakeetPartialPolicy? = nil, words: PersonalWords = PersonalWords(), clock: any Clock<Duration> = ContinuousClock()) {
+         partials: ParakeetPartialPolicy? = nil, words: PersonalWords = PersonalWords(), raisesAQuietVoice: Bool = false,
+         clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
+        self.raisesAQuietVoice = raisesAQuietVoice
         self.locale = locale
         self.format = format
         self.providerID = providerID
@@ -331,7 +378,10 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             samplesBeforeNextAhead = samples.count + ParakeetPartialPolicy.samples(partials.interval)
             return
         }
-        let start = samples.count, window = Array(samples[range]), progress = progress
+        let gain = gain(of: samples, progress: progress)
+        // What was read louder is forgotten: the next chunk starts over, from the first window.
+        guard windowed.nextWindow(after: progress) == range else { return }
+        let start = samples.count, window = QuietVoice.raised(Array(samples[range]), by: gain), progress = progress
         aheadTask = Task { [clock, words] in
             // One that fails is read by the final, which says so if it fails too.
             let took = await clock.measure { try? await windowed.readAhead(window, words: words, progress: progress) }
@@ -350,8 +400,24 @@ actor ParakeetSpeechSession: SpeechToTextSession {
 
     /// Partials and the final with the same words, or what was acted on early would not be what was asked.
     private nonisolated func read(_ samples: [Float], progress: ParakeetProgress) async throws -> ParakeetReading {
-        if let windowed { return try await windowed.read(samples, words: words, progress: progress) }
-        return words.isEmpty ? try await inference.read(samples) : try await inference.read(samples, words: words)
+        let gain = gain(of: samples, progress: progress), heard = QuietVoice.raised(samples, by: gain)
+        var reading = if let windowed {
+            try await windowed.read(heard, words: words, progress: progress)
+        } else {
+            words.isEmpty ? try await inference.read(heard) : try await inference.read(heard, words: words)
+        }
+        guard gain != nil else { return reading }
+        guard QuietVoice.isVoice(reading) else { return ParakeetReading(text: "", wasRaised: true) }
+        reading.wasRaised = true
+        return reading
+    }
+
+    /// By all of the sound so far, so that a window is as loud as the ones around it.
+    private nonisolated func gain(of samples: [Float], progress: ParakeetProgress) -> Float? {
+        guard raisesAQuietVoice else { return nil }
+        let gain = QuietVoice.gain(samples)
+        progress.isRead(louder: gain != nil)
+        return gain
     }
 
     /// Re-transcribes the utterance so far when the person paused after new speech, or when enough new speech arrived.
@@ -384,10 +450,8 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         let snapshot = samples
         let id = utteranceID
         partialTask = Task { [clock, progress] in
-            var result: (text: String, confidence: Double?)?
-            let took = await clock.measure {
-                result = (try? await self.read(snapshot, progress: progress)).map { ($0.text, $0.confidence) }
-            }
+            var result: ParakeetReading?
+            let took = await clock.measure { result = try? await self.read(snapshot, progress: progress) }
             self.partialFinished(result, id: id, took: took)
         }
     }
@@ -418,7 +482,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             || still >= ParakeetPartialPolicy.samples(partials.standingPause) && SpokenSentence.isComplete(text)
     }
 
-    private func partialFinished(_ result: (text: String, confidence: Double?)?, id: UUID, took: Duration) {
+    private func partialFinished(_ result: ParakeetReading?, id: UUID, took: Duration) {
         partialTask = nil
         let atPause = transcribingPause
         transcribingPause = false
@@ -441,7 +505,8 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             if !text.isEmpty, ends || (text != lastPartialText && !sameWords) {
                 lastPartialText = text
                 pauseIsInTheWords = still || !silent
-                publishPartial(text, confidence: result.confidence, endsSegment: ends, isCut: !ends && partials?.marksCutWords == true)
+                publishPartial(text, confidence: result.confidence, wasRaised: result.wasRaised, endsSegment: ends,
+                               isCut: !ends && partials?.marksCutWords == true)
             }
         }
         startPartialIfDue()
@@ -455,17 +520,19 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         // From the first time only: beats that keep coming back with no word are one long pause.
         if !soundCameBack { standingSince = samples.count }
         soundCameBack = true
-        publishPartial(lastPartialText, confidence: lastPartialConfidence, endsSegment: false)
+        publishPartial(lastPartialText, confidence: lastPartialConfidence, wasRaised: lastPartialWasRaised, endsSegment: false)
     }
 
-    private func publishPartial(_ text: String, confidence: Double?, endsSegment: Bool, isCut: Bool = false) {
+    private func publishPartial(_ text: String, confidence: Double?, wasRaised: Bool, endsSegment: Bool, isCut: Bool = false) {
         pauseIsPublished = endsSegment
         lastPartialConfidence = confidence
+        lastPartialWasRaised = wasRaised
         var partial = Transcript(
             id: utteranceID, text: text, isFinal: false, locale: locale, confidence: confidence,
             startedAt: startedAt, updatedAt: Date(), providerID: providerID, endsSegment: endsSegment
         )
         partial.lastWordMayGoOn = isCut
+        partial.wasRaised = wasRaised
         pair.continuation.yield(partial)
     }
 
@@ -525,11 +592,13 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         do {
             let result = try await task.value
             guard !cancelled else { return }
-            pair.continuation.yield(Transcript(
+            var final = Transcript(
                 id: id, text: result.text, isFinal: true, locale: locale,
                 confidence: result.confidence, startedAt: started, updatedAt: Date(), providerID: providerID,
                 wordTimes: heardAt.times(ofSamples: result.wordMarks)
-            ))
+            )
+            final.wasRaised = result.wasRaised
+            pair.continuation.yield(final)
         } catch {
             // `cancel()` already closed the stream; finishing a cancelled session is not an error.
             if cancelled { return }

@@ -180,7 +180,7 @@ export default class Versailles extends Extension {
             this._ui = new Interface((kind, details, life) => {
                 if (kind === 'stop') this._letGo(program);
                 return program.tell(kind, details, life);
-            }, event => this._isOwnInput(event), () => this._updateWatch(), this.path, options);
+            }, event => this._isOwnInput(event), () => this._updateWatch(), this.path, `${PROGRAMS}AdwaitaSans-Regular.ttf`, options);
         }
     }
 
