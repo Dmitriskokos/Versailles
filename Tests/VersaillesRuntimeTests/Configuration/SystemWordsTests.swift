@@ -39,7 +39,7 @@ struct SystemWordsTests {
             SpokenMessages.stoppedHalfway(preferredLanguages: languages, on: .windows),
             SpokenMessages.stoppedHalfway(isSpoken: true, preferredLanguages: languages, on: .windows),
         ]
-        let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .unreadableKey(.keychainUnavailable(code: 1312)), .localMode, .timedOut, .rateLimited, .refusedKey, .failed]
+        let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .unreadableKey(.keychainUnavailable(code: 1312)), .localMode, .timedOut, .rateLimited, .refusedKey, .serverDown, .failed]
             + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
         said += problems.map { SpokenMessages.decisionUnavailable($0, preferredLanguages: languages, on: .windows) }
         said.append(SpokenMessages.reconnectQuebraGalho(preferredLanguages: languages, on: .windows))
@@ -50,6 +50,9 @@ struct SystemWordsTests {
         said += WindowPlace.allCases.map { SpokenMessages.windowNotPlaced($0, preferredLanguages: languages) }
         let failures: [any Error] = [
             VersaillesError.timeout, VersaillesError.http(status: 401, bodyPreview: ""), VersaillesError.http(status: 404, bodyPreview: ""),
+            VersaillesError.http(status: 400, bodyPreview: "context_length_exceeded"),
+            VersaillesError.http(status: 400, bodyPreview: "content_policy_violation"),
+            VersaillesError.http(status: 400, bodyPreview: "enforced_spend_limit_reached"),
             VersaillesError.http(status: 503, bodyPreview: ""), VersaillesError.providerUnavailable("teste"),
             VersaillesError.decoding("teste"), VersaillesError.invalidInput("teste"), ClaudeCodeError.signInRequired,
         ]
@@ -192,6 +195,16 @@ struct SystemWordsTests {
         #expect(DecisionKeyHelp.text(.key, preferredLanguages: ["en-US"], on: system).contains("“\(english)”"))
     }
 
+    @Test func a404DoesNotClaimTheModelDoesNotExist() {
+        let notFound = VersaillesError.http(status: 404, bodyPreview: "")
+        let pt = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .mac)
+        let en = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["en-US"], on: .mac)
+        #expect(pt == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Ajustes › Provedores.")
+        #expect(en == "The provider couldn't find that model or address. Check both in Settings › Providers.")
+        #expect(SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .windows)
+            == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Configurações › Provedores.")
+    }
+
     @Test func windowsLocalModeOnlyDoesNotSendToTheDecisionGroup() {
         let pt = SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .windows)
         let en = SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .windows)
@@ -215,6 +228,29 @@ struct SystemWordsTests {
         #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["en-US"], on: system).hasSuffix(english))
     }
 
+    @Test(arguments: WakeUnavailability.allCases) func whyLinuxDoesNotListenNamesNoOtherSystem(_ reason: WakeUnavailability) {
+        for languages in [["pt-BR"], ["en-US"]] {
+            let shown = [
+                WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .linux),
+                WakeSettingsText.notListening(reason, preferredLanguages: languages, on: .linux),
+                WakeSettingsText.notListeningDetail(reason, preferredLanguages: languages, on: .linux),
+            ]
+            for text in shown {
+                #expect(!["Windows", "Mac", "macOS", "Apple"].contains { text.contains($0) }, "\(text)")
+            }
+        }
+    }
+
+    @Test(arguments: [
+        (HostSystem.mac, "falta permitir o microfone", "precisa do macOS 26"),
+        (.windows, "falta permitir o microfone", "precisa de um Windows mais novo"),
+        (.linux, "falta um microfone", "precisa de um sistema mais novo"),
+    ])
+    func theMenuSaysWhyInTheWordsOfEachSystem(_ system: HostSystem, _ microphone: String, _ newer: String) {
+        #expect(WakeSettingsText.notListening(.microphonePermission, preferredLanguages: ["pt-BR"], on: system) == "Não estou ouvindo: " + microphone)
+        #expect(WakeSettingsText.notListening(.requiresNewerSystem, preferredLanguages: ["pt-BR"], on: system) == "Não estou ouvindo: " + newer)
+    }
+
     @Test func microphonePermissionNamesTheMicrophonePageAndLowercaseWordInBothSystems() {
         #expect(VoiceProblem.permissionMissing(.microphone).message(preferredLanguages: ["pt-BR"], on: .windows)
             == "Falta a permissão de microfone. Ative em Configurações do Windows › Privacidade e segurança › Microfone.")
@@ -226,6 +262,17 @@ struct SystemWordsTests {
             == "Microphone permission is off. Turn it on in System Settings › Privacy & Security › Microphone.")
         #expect(VoiceProblem.permissionMissing(.inputMonitoring).message(preferredLanguages: ["pt-BR"], on: .mac)
             == "Falta a permissão de Monitoração de Entrada. Ative em Ajustes do Sistema › Privacidade e Segurança.")
+    }
+
+    @Test func theRecoverableDeleteNamesEachSystemBinInPortuguese() {
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .mac) == "Mover para o Lixo")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .windows) == "Mover para a Lixeira")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .mac)
+            == "Ex.: mandar um arquivo ou um e-mail para o Lixo.")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .windows)
+            == "Ex.: mandar um arquivo ou um e-mail para a Lixeira.")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .mac) == "Move to Trash")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .windows) == "Move to the Recycle Bin")
     }
 
     @Test func windowsClaudeSignInRequiredOffersTerminalOrPowerShell() {

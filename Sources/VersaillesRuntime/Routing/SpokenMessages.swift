@@ -134,10 +134,12 @@ public enum SpokenMessages: Sendable {
         case timedOut
         case rateLimited
         case refusedKey, reconnectQuebraGalho
+        /// The service answered with a server error (5xx): down right now, not a bad key.
+        case serverDown
         case openCode(OpenCodeRefusal)
         case failed
 
-        /// What a failed decision call means for the person: a limit and a refused key have their own sentence.
+        /// What a failed decision call means for the person: a limit, a refused key and a down service have their own sentence.
         init(failure error: Error) {
             if QuebraGalhoAPI.rejected(error) { self = .reconnectQuebraGalho; return }
             if let refusal = OpenCodeRefusal(error) {
@@ -145,11 +147,21 @@ public enum SpokenMessages: Sendable {
                 return
             }
             switch error as? VersaillesError {
+            case .timeout: self = .timedOut
             case .http(429, _): self = .rateLimited
             case .http(401, _), .http(403, _): self = .refusedKey
+            case let .http(status, _) where (500...599).contains(status): self = .serverDown
             default: self = .failed
             }
         }
+    }
+
+    /// The browser never told what its page shows (`UnreadPage`). `acted`: something was done, and only the proof is missing.
+    static func pageNotRead(acted: Bool = false, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        acted ? appText("Fiz a minha parte, mas não consegui ler a página para conferir.", "I did my part, but I couldn't read the page to check.",
+                        preferredLanguages: preferredLanguages)
+            : appText("Não consegui ler a página. Tente de novo em um instante.", "I couldn't read the page. Try again in a moment.",
+                      preferredLanguages: preferredLanguages)
     }
 
     /// A request with several steps, or text to write, and no text model to plan it.
@@ -253,6 +265,10 @@ public enum SpokenMessages: Sendable {
                 : "The decision model hit its usage limit. Wait a minute and try again; if it keeps happening, today's limit may be used up."
         case .reconnectQuebraGalho:
             return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system)
+        case .serverDown:
+            return portuguese
+                ? "O modelo de decisão está fora do ar agora. Tente de novo em instantes."
+                : "The decision model is down right now. Try again in a moment."
         case .refusedKey:
             return portuguese
                 ? "O modelo de decisão recusou a chave. Confira a chave em \(providersPage(system))."
@@ -308,6 +324,12 @@ public enum SpokenMessages: Sendable {
         isPortuguese(preferredLanguages) ? "Não entendi o pedido. Tente de novo." : "I didn't understand the request. Try again."
     }
 
+    /// Somebody spoke too low, or too far, for any words to come of it.
+    public static func voiceTooLow(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Sua voz chegou baixa demais. Fale mais perto do microfone."
+            : "Your voice came in too low. Speak closer to the microphone."
+    }
+
     /// Neither the end of the speech nor its words came in ``InvocationConfiguration/speechLimit``.
     public static func transcriptionSilent(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "A transcrição não respondeu. Tente de novo." : "Transcription didn't respond. Try again."
@@ -340,6 +362,15 @@ public enum SpokenMessages: Sendable {
         return isPortuguese(preferredLanguages)
             ? "Não entendi o pedido “\(shown)”. Não fiz nada."
             : "I didn't understand the request “\(shown)”. I did nothing."
+    }
+
+    /// The request ended with `part` of it not done. What is never typed for the person is not shown back either.
+    static func partNotDone(_ part: String) -> String {
+        guard !WithheldRequestData.isNamed(in: Set(RequestHints.words(part))) else {
+            return appText("Não terminei: faltou a última parte do pedido.", "I did not finish: the last part of the request is still to be done.")
+        }
+        let shown = shortened(AnswerText.withoutPasswords(part), maxCharacters: 60)
+        return appText("Não terminei: faltou “\(shown)”.", "I did not finish: “\(shown)” is still to be done.")
     }
 
     /// OpenCode answered, and what is missing is in the person's account.
@@ -412,14 +443,33 @@ public enum SpokenMessages: Sendable {
             return pt
                 ? "O modelo de texto recusou a chave. Confira a chave em \(providersPage(system))."
                 : "The text model refused the key. Check the key in Settings › Providers."
+        case let .http(400, body):
+            switch Self.textRequestRefusal(in: body) {
+            case .tooLarge:
+                return pt
+                    ? "O pedido ficou grande demais para o modelo de texto. Tente um pedido menor."
+                    : "The request was too long for the text model. Try a shorter one."
+            case .content:
+                return pt
+                    ? "O modelo de texto não aceitou esse conteúdo."
+                    : "The text model did not accept this content."
+            case .spendLimit:
+                return pt
+                    ? "O modelo de texto atingiu o limite. Espere um minuto; se continuar, tente amanhã ou use outro modelo."
+                    : "The text model hit its limit. Wait a minute; if it keeps happening, try tomorrow or use another model."
+            case .model:
+                return pt
+                    ? "O modelo de texto recusou o pedido. Confira o modelo em \(providersPage(system))."
+                    : "The text model refused the request. Check the model in Settings › Providers."
+            }
         case .http(402, _):
             return pt
                 ? "O modelo de texto recusou o pedido por falta de créditos ou de plano. Confira a sua conta do provedor."
                 : "The text model refused the request for lack of credits or plan. Check your provider account."
         case .http(404, _):
             return pt
-                ? "O modelo de texto escolhido não existe para essa chave. Confira o nome do modelo em \(providersPage(system))."
-                : "The chosen text model does not exist for this key. Check the model name in Settings › Providers."
+                ? "O provedor não achou esse modelo nem esse endereço. Confira os dois em \(providersPage(system))."
+                : "The provider couldn't find that model or address. Check both in Settings › Providers."
         case .http(429, _):
             return pt
                 ? "O modelo de texto atingiu o limite. Espere um minuto; se continuar, tente amanhã ou use outro modelo."
@@ -444,6 +494,37 @@ public enum SpokenMessages: Sendable {
         case .http, .cancelled, .unsupported, .missingCapability, .permissionDenied, .system, .elementNotFound:
             return nil
         }
+    }
+
+    private enum TextRequestRefusal {
+        case tooLarge, content, spendLimit, model
+    }
+
+    /// Only the documented 400 causes get their own sentence; anything else keeps the model setting.
+    private static func textRequestRefusal(in body: String) -> TextRequestRefusal {
+        let text = body.lowercased()
+        let spendMarkers = [
+            "spend limit", "enforced_spend_limit_reached",
+            "specified api usage limits", "specified workspace api usage limits",
+        ]
+        if spendMarkers.contains(where: text.contains) {
+            return .spendLimit
+        }
+        let largeMarkers = [
+            "context_length_exceeded", "prompt is too long", "maximum context length",
+            "maximum allowed number of bytes", "request_too_large", "image data too large",
+        ]
+        if largeMarkers.contains(where: text.contains) {
+            return .tooLarge
+        }
+        let contentMarkers = [
+            "content_policy_violation", "content_filter", "safety system", "safety filter",
+            "blocked by safety", "moderation",
+        ]
+        if contentMarkers.contains(where: text.contains) {
+            return .content
+        }
+        return .model
     }
 
     private static func modelDown(_ portuguese: Bool, _ system: HostSystem) -> String {
@@ -849,10 +930,41 @@ public enum SpokenMessages: Sendable {
         }
     }
 
+    /// The participle agrees with the item's article, as `ItemRequest.item(named:…)` writes it.
+    static func itemParticiple(_ action: ItemRequest.Action, item: String) -> (word: String, isFeminine: Bool) {
+        let isFeminine = item.hasPrefix("a ")
+        let stem = action == .save ? "salv" : "curtid"
+        return (stem + (isFeminine ? "a" : "o"), isFeminine)
+    }
+
     /// The same, when part of the page was not read: only what other people see is in doubt then (`ItemButtonFinder.mayBeAnother`).
+    /// It keeps the item in view, so the person can judge whether there may be another one.
     static func itemSeenAlreadySo(_ request: ItemRequest, _ item: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        if isPortuguese(preferredLanguages) { return "Você \(request.undoes ? "não" : "já") repostou \(item). Pode haver outro." }
-        return "\(request.undoes ? "You haven't reposted" : "You already reposted") \(item). There may be another one."
+        let pt = isPortuguese(preferredLanguages)
+        let headed = { (sentence: String) in
+            guard let first = sentence.first, first.isLetter else { return sentence }
+            return first.uppercased() + sentence.dropFirst()
+        }
+        let participle = itemParticiple(request.action, item: item)
+        let said: String = switch (request.action, request.undoes) {
+        case (.like, false): pt ? "\(headed(item)) já está \(participle.word)." : "\(headed(item)) is already liked."
+        case (.like, true): pt ? "\(headed(item)) não está \(participle.word)." : "\(headed(item)) isn't liked."
+        case (.save, false): pt ? "\(headed(item)) já está \(participle.word)." : "\(headed(item)) is already saved."
+        case (.save, true): pt ? "\(headed(item)) não está nos itens salvos." : "\(headed(item)) isn't in your saved items."
+        case (.repost, false): pt ? "Você já repostou \(item)." : "You already reposted \(item)."
+        case (.repost, true): pt ? "Você não repostou \(item)." : "You haven't reposted \(item)."
+        case (.comment, _): pt ? "Você já comentou \(item)." : "You already commented on \(item)."
+        case (.follow, false): pt ? "Você já segue \(item)." : "You already follow \(item)."
+        case (.follow, true): pt ? "Você não segue \(item)." : "You don't follow \(item)."
+        }
+        let doubt = pt ? (participle.isFeminine ? "Pode haver outra." : "Pode haver outro.") : "There may be another one."
+        return said + " " + doubt
+    }
+
+    /// The page's name as the half-read doubt shows it: one line, at most 40 characters.
+    static func shownItem(named name: String, isPerson: Bool, for request: ItemRequest, portuguese: Bool) -> String {
+        let oneLine = name.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return request.item(named: shortened(oneLine, maxCharacters: 40), isPerson: isPerson, portuguese: portuguese)
     }
 
     /// Several items fit as well: nothing is pressed until the person says which.

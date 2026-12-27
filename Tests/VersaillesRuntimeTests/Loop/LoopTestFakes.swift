@@ -826,6 +826,7 @@ struct LoopTestHarness {
         recentRequest: RecentRequest = RecentRequest(),
         gateContextEnrichmentProvider: (any StepGateContextEnrichmentProvider)? = nil,
         clipboardChanges: (@Sendable () -> Int)? = nil,
+        frontWaiter: (any FrontApplicationWaiting)? = nil,
         system: HostSystem = .mac,
         journal: ActionJournal = ActionJournal()
     ) {
@@ -857,6 +858,7 @@ struct LoopTestHarness {
                 userActivity: activityStream,
                 gateContextEnrichmentProvider: gateContextEnrichmentProvider,
                 diagnostics: diagnostics,
+                frontWaiter: frontWaiter,
                 newItemMenuProbe: newItemMenuProbe,
                 mediaPlayback: mediaPlayback,
                 recentRequest: recentRequest,

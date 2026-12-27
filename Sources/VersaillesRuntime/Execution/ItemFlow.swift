@@ -257,7 +257,7 @@ extension SpokenMessages {
         guard isPortuguese(preferredLanguages) else {
             return "\(named) \(request.undoes ? "wasn't" : "was already") \(request.action == .save ? "saved" : "liked")."
         }
-        return "\(named) \(request.undoes ? "não" : "já") estava \(request.action == .save ? "salv" : "curtid")\(item.hasPrefix("a ") ? "a" : "o")."
+        return "\(named) \(request.undoes ? "não" : "já") estava \(itemParticiple(request.action, item: item).word)."
     }
 
     /// "Desfiz no de Davi Rocha.", or that it could not be done. `wrong` is empty when it has no name.
@@ -297,9 +297,12 @@ extension TurnRouterEngine {
             return .steps([step], metrics: metrics, route: .local)
         case let .alreadyDone(item):
             report(.alreadyDone)
-            let name = request.item(named: item.name, isPerson: item.isPerson, portuguese: SpokenMessages.isPortuguese())
             // Of a page read halfway, the one meant may be another, by the same person: whose this one is tells.
             let isInDoubt = context.chosenItem == nil && finder.mayBeAnother(request, pointer: context.pointer)
+            let portuguese = SpokenMessages.isPortuguese()
+            let name = isInDoubt
+                ? SpokenMessages.shownItem(named: item.name, isPerson: item.isPerson, for: request, portuguese: portuguese)
+                : request.item(named: item.name, isPerson: item.isPerson, portuguese: portuguese)
             let said = PlannerAnswer(text: isInDoubt ? SpokenMessages.itemSeenAlreadySo(request, name) : SpokenMessages.itemAlreadySo(request, name), readsScreen: false)
             return .planned(Self.stream(of: [.control(.answer(said))]), metrics: metrics)
         case let .several(items):
