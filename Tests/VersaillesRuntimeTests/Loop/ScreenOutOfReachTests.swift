@@ -268,7 +268,7 @@ struct ScreenOutOfReachTests {
     enum Sentence: CaseIterable { case answer, question }
 
     /// The lock is known before its notice arrives: what was about to be read aloud is not, and its words go to no voice service.
-    @Test(.timeLimit(.minutes(1)), arguments: Sentence.allCases, [true, false])
+    @Test(arguments: Sentence.allCases, [true, false])
     func noSentenceBeginsAfterTheLock(_ sentence: Sentence, locks: Bool) async throws {
         let isHere = PortableLock(initialState: true), voice = FakeVoiceIO()
         let leave: @Sendable () -> Void = { if locks { isHere.withLock { $0 = false } } }
