@@ -95,7 +95,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     private static func isACallApp(path: String) -> Bool { callApps.contains(executableStem(ofPath: path.lowercased())) }
 
     /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound. Nor is what comes out of a
-    /// muted output, or of one with the volume at zero, as the app leaves it under a question: the microphone does not hear it.
+    /// muted output, or of one with the volume at zero, as the app leaves it under a question, or of headphones: the microphone does not hear it.
     public static func anotherProcessIsAudible() -> Bool? { processes(capturing: false, audibleOnly: true, inTheRoom: true).map { !$0.isEmpty } }
 
     /// The same wherever the sound comes out.
