@@ -160,7 +160,7 @@ actor CountingHands: StepExecutor {
             assembly.test = .init(reading: reading, observer: EditorInFront(), executor: hands)
             await assembly.setSilentMode(reading == nil)
             await assembly.start()
-            assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
+            await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
         }
 
         /// `ms` after the press.

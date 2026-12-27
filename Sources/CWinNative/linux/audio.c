@@ -189,7 +189,7 @@ static void on_sink(pa_context *context, const pa_sink_info *info, int end, void
     output->found = 1;
 }
 
-char *versailles_win_output_to_lower(void) {
+char *versailles_win_default_output(int for_listening) {
     Server server = {0};
     if (!enter(&server)) return NULL;
     Defaults defaults = {0};
@@ -197,7 +197,18 @@ char *versailles_win_output_to_lower(void) {
     finish(&server, pa_context_get_server_info(server.context, on_server, &defaults));
     if (defaults.sink[0]) finish(&server, pa_context_get_sink_info_by_name(server.context, defaults.sink, on_sink, &output));
     leave(&server);
-    return output.found && !output.muted && !output.headphones ? strdup(defaults.sink) : NULL;
+    // With no output at all the sound server puts one of its own that nobody hears: a named level is not for it.
+    const int serves = for_listening ? !output.muted && !output.headphones : strcmp(defaults.sink, "auto_null") != 0;
+    return output.found && serves ? strdup(defaults.sink) : NULL;
+}
+
+int versailles_win_output_muted(const char *name) {
+    Server server = {0};
+    if (!name || !enter(&server)) return 0;
+    Output output = {0};
+    finish(&server, pa_context_get_sink_info_by_name(server.context, name, on_sink, &output));
+    leave(&server);
+    return output.found && output.muted;
 }
 
 float versailles_win_output_volume(const char *name) {
@@ -223,6 +234,15 @@ int versailles_win_set_output_volume(const char *name, float level) {
     // All its channels together: the balance between left and right stays.
     if (output.found && pa_cvolume_scale(&output.volume, (pa_volume_t)lroundf(level * PA_VOLUME_NORM)))
         finish(&server, pa_context_set_sink_volume_by_name(server.context, name, &output.volume, on_done, &done));
+    leave(&server);
+    return done;
+}
+
+int versailles_win_unmute_output(const char *name) {
+    Server server = {0};
+    if (!name || !enter(&server)) return 0;
+    int done = 0;
+    finish(&server, pa_context_set_sink_mute_by_name(server.context, name, 0, on_done, &done));
     leave(&server);
     return done;
 }

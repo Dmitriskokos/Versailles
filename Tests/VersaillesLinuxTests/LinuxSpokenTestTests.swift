@@ -64,7 +64,7 @@ private struct SetupTest {
         }
         await assembly.setSilentMode(true)
         await assembly.start()
-        assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.gnome.Calculator", path: "/usr/bin/true")])
+        await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.gnome.Calculator", path: "/usr/bin/true")])
         for model in WindowsVoiceModel.all { try bench.voice.pretendToHave(model) }
         await bench.settings.start()
         await bench.settings.show(welcome: true)

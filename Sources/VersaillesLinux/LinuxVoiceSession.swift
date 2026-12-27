@@ -132,7 +132,7 @@ final class LinuxVoiceSession: Sendable {
     /// The request of the press that has its turn began, or will not.
     func pressIsTaken() { state.withLock { if !$0.isTaken { ($0.isTaken, $0.waiting) = (true, $0.waiting - 1) } } }
     /// Somebody already speaks to a press whose request is still to begin: the end of the one before it leaves that sound alone.
-    var pressWaits: Bool { hold.isPressed || state.withLock { $0.waiting > 0 } }
+    var pressWaits: Bool { hold.pressWaits || state.withLock { $0.waiting > 0 } }
     /// How long a microphone may be on its way: the key of a service or the speakers may never answer.
     func opensWithin(_ limit: Duration) { state.withLock { $0.limit = limit } }
     var isOpening: Bool { state.withLock { $0.opening > 0 } }
