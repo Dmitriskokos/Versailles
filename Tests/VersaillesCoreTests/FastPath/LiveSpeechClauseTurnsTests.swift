@@ -220,8 +220,8 @@ struct LiveSpeechClauseTurnsTests {
         var (coordinator, advance) = makeCoordinator()
         _ = speak(["rola pra baixo, take me to X, rola"], into: &coordinator, advance: advance)
         #expect(coordinator.actedCount == 2)
-        // Another side is scrolled again (`LiveSpeechTurnedScrollTests`); the end of the page is another request.
-        let final = coordinator.ingest(transcript("rola até o fim, take me to X", final: true))
+        // A scroll alone that went the other way is taken back (`LiveSpeechTurnedScrollTests`), not with more run after it.
+        let final = coordinator.ingest(transcript("rola pra cima, take me to X", final: true))
         guard case let .corrected(acted, _)? = final.first?.kind else { Issue.record("not corrected: \(final)"); return }
         #expect(acted == "rola pra baixo")
     }

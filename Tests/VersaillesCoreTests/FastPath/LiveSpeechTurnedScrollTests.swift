@@ -48,16 +48,43 @@ struct LiveSpeechTurnedScrollTests {
     }
 
     @Test(arguments: [
-        (["rola para baixo"], "Rola para cima.", 1), (["rola para cima"], "Rola para baixo.", -1),
-        (["desce"], "Sobe.", 1), (["scroll down"], "Scroll up.", 1), (["scroll up"], "Scroll down.", -1),
+        (["rola para baixo"], "Rola para cima.", 1), (["desce"], "Sobe.", 1), (["scroll down"], "Scroll up.", 1),
+        (["rola para baixo"], "Rola para cima, por favor.", 1),
         (["rola para baixo", "rola para baixo, mais"], "Rola para cima, mais.", 2),
+        // "Mais" goes the way of the scroll right before it, not of one further back that was turned.
+        (["desce", "desce, desce", "desce, desce, mais"], "Sobe, desce, mais.", -1),
     ])
     func theFinalSideIsWhereThePageGoes(partials: [String], final: String, expected: Int) {
         var (coordinator, ran) = said(partials)
-        #expect(steps(ran) == (expected > 0 ? -ran.count : ran.count), "\(ran.map(\.detail))")
+        #expect(steps(ran) == -ran.count, "\(ran.map(\.detail))")
         let result = coordinator.ingest(transcript(final, final: true))
         #expect(steps(ran + result) == expected, "\(result.map(\.kind))")
         #expect(result.last?.kind == .finalHandled, "\(result.map(\.kind))")
+    }
+
+    private func isStopped(_ partials: [String], _ final: String, sourceLocation: SourceLocation = #_sourceLocation) {
+        var (coordinator, _) = said(partials)
+        let result = coordinator.ingest(transcript(final, final: true))
+        guard case .corrected? = result.first?.kind, result.count == 1 else {
+            Issue.record("not stopped: \(result.map(\.kind))", sourceLocation: sourceLocation)
+            return
+        }
+    }
+
+    /// The other program is in front already: the way back would roll its page.
+    @Test func nothingIsTakenBackOnceSomethingElseRan() {
+        isStopped(["desce", "desce e abre o Safari"], "Sobe e abre o Safari.")
+    }
+
+    /// At the top of a page the scroll up moved nothing, and two down would end a step too far.
+    @Test(arguments: [("rola para cima", "Rola para baixo."), ("sobe", "Desce."), ("scroll up", "Scroll down.")])
+    func aScrollUpIsNotTakenBack(partial: String, final: String) {
+        isStopped([partial], final)
+    }
+
+    @Test(arguments: ["Sobe o volume.", "Sobe não.", "Sobe, não.", "Sobe a música."])
+    func wordsThatOnlyBeginAsTheOtherScrollRollNothing(final: String) {
+        isStopped(["desce"], final)
     }
 
     @Test func theRestOfTheSentenceIsKept() {

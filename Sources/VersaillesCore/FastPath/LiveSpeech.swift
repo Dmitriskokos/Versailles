@@ -396,6 +396,8 @@ public struct LiveSpeechRequest: Hashable, Sendable {
     public var application: FastPathApplication?
     /// For a final turn: clauses already done while the person spoke and left out of it.
     public var skippedClauses: Int
+    /// Of a final that takes back what was handed over: what of it still waits in the queue was never done.
+    public var undoesWhatRan = false
 
     public init(kind: Kind, detail: String, clause: LiveSpeechClauseKind = .other,
                 application: FastPathApplication? = nil, skippedClauses: Int = 0) {
@@ -1339,9 +1341,16 @@ public struct LiveSpeechCoordinator: Sendable {
         // Said twice: once to undo the step the wrong way, once to take the one asked. Every step is the same length.
         func scrollAgain(_ words: String) {
             for _ in 0..<2 {
-                scrolls.append(LiveSpeechRequest(kind: .immediate(Self.transcript(Self.canonical(words), like: source)),
-                                                 detail: localizedText("Rolando a página", "Scrolling the page"), clause: .scroll))
+                var again = LiveSpeechRequest(kind: .immediate(Self.transcript(Self.canonical(words), like: source)),
+                                              detail: localizedText("Rolando a página", "Scrolling the page"), clause: .scroll)
+                again.undoesWhatRan = true
+                scrolls.append(again)
             }
+        }
+        // "Mais" went the way of the scroll right before it, so it goes again with a turned one, and only with that one.
+        func follow(_ clause: Acted) {
+            guard clause.clause == .scroll else { return }
+            if !FollowUpRequest.repeats(clause.segment.words) { turned = nil } else if let turned { scrollAgain(turned) }
         }
         for clause in acted {
             while cursor < words.count, LiveSpeechSegmenter.connectors.contains(words[cursor]) { cursor += 1 }
@@ -1352,13 +1361,15 @@ public struct LiveSpeechCoordinator: Sendable {
             let end: Int
             if words[cursor...].starts(with: clause.segment.words) {
                 end = cursor + clause.segment.words.count
-                // "Mais" went the way of the scroll before it.
-                if clause.clause == .scroll, FollowUpRequest.repeats(clause.segment.words), let turned { scrollAgain(turned) }
+                follow(clause)
             } else if let rewritten = rewrittenEnd(of: clause, in: tokens, from: cursor) {
                 // The final is a new transcription of the whole utterance: it may write a clause that already ran
                 // with other words ("abra" for "abre"). Asking for the same thing, it is that clause; go on.
                 end = rewritten
-            } else if undoesTurnedScrolls, let other = otherWay(of: clause, in: tokens, from: cursor) {
+                follow(clause)
+            } else if undoesTurnedScrolls, acted[starts.count...].allSatisfy({ $0.clause == .scroll }),
+                      let other = otherWay(of: clause, in: tokens, from: cursor,
+                                           next: starts.count + 1 < acted.count ? acted[starts.count + 1].segment.words : nil) {
                 end = other.end
                 turned = other.words
                 scrollAgain(other.words)
@@ -1540,14 +1551,20 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     /// "Rola para baixo" ran and the final says "para cima": where that clause ends in the final, and its words there.
-    private func otherWay(of clause: Acted, in tokens: LiveSpeechTokens, from start: Int) -> (end: Int, words: String)? {
-        guard case let .scroll(_, _, ran)? = clause.action else { return nil }
+    ///
+    /// Only a scroll down is taken back. A page is often at its top, where the one up moved nothing and two down would
+    /// go a step too far: there the person is told instead. `next`: the words of the clause that ran after this one.
+    private func otherWay(of clause: Acted, in tokens: LiveSpeechTokens, from start: Int, next: [String]?) -> (end: Int, words: String)? {
+        guard case let .scroll(_, _, ran)? = clause.action, ran < 0 else { return nil }
         let ends = [LiveSpeechSegmenter.clauseEnd(in: tokens, from: start), min(start + clause.segment.words.count, tokens.words.count)]
         for end in ends where end > start {
             let words = tokens.text(of: start..<end)
-            if case let .scroll(_, _, asked)? = classify(words, lastActionLine: clause.lineBefore).action {
-                return asked * ran < 0 ? (end, words) : nil
-            }
+            guard case let .scroll(_, _, asked)? = classify(words, lastActionLine: clause.lineBefore).action else { continue }
+            // "Sobe o volume" and "sobe não" are not that scroll: after it comes nothing, or something of its own.
+            let after = Array(tokens.words[end...].drop(while: LiveSpeechSegmenter.connectors.contains))
+            let endsThere = after.allSatisfy(Self.softWords.contains) || LiveSpeechSegmenter.actionVerbs.contains(after[0])
+                || next.map(after.starts(with:)) == true
+            return asked * ran < 0 && endsThere ? (end, words) : nil
         }
         return nil
     }
