@@ -5771,6 +5771,7 @@ public actor SessionCoordinator {
             || LongerSentence.asksForWords(transcript.text) || turnEarlier.last.map { $0.isAboutAnAnswer || $0.asks } == true
         // What the model ends with is held against what was seen: one new round for the whole request.
         var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
+                                  isAPlace: { [applicationResolver] in LaterPart.isAPlace($0, in: applicationResolver) },
                                   locale: transcript.locale)
         var clocksForgiven = false
 
@@ -6006,6 +6007,7 @@ public actor SessionCoordinator {
 
                     case let .action(step) where wasDoneWhileSpeaking(step):
                         foundDoneWhileSpeaking = true
+                        ends.ranAhead(step.action)
                         continue
 
                     case let .action(step) where excuse(in: step, for: transcript.text) != nil:
@@ -6138,7 +6140,9 @@ public actor SessionCoordinator {
                             step.action, scene: scene(of: step.action, on: currentObservation),
                             focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
                             request: transcript.text
-                        ) {
+                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
+                                          element: Self.elementReferences(in: step.action).first,
+                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
@@ -6268,6 +6272,8 @@ public actor SessionCoordinator {
                                 // An address it was let open is the one of what was asked for.
                                 if case .openURL = step.action, here?.isOn == true { isOpen = true } else if isTheAct, lastStepChangedScreen { isOpen = true }
                             }
+                            // Also after a wait: the page may have come only then.
+                            if !worked.isEmpty, LaterPart.leads(from: screenBeforeLastActed, to: currentObservation?.snapshot) { worked[worked.count - 1].leads = true }
                             if let copiesBeforeStep, onlyAnswer == nil, await !wasCopied(since: copiesBeforeStep) {
                                 // The rest of the answer would paste, somewhere else, what was in the clipboard before.
                                 guard canContinueGeneration(generation) else { return .turnOver }
@@ -6771,7 +6777,7 @@ public actor SessionCoordinator {
                     guard canContinueGeneration(generation) else { return .turnOver }
                 }
                 let found = doubt(.done, ends, worked: worked)
-                if let found, !ends.isSpent {
+                if let found, ends.mayAsk(for: found) {
                     diagnose("planner round=\(iteration) done doubted reason=\(found.name); one new round")
                     if case .nothingWritten = found, let step = EndCheck.writing(worked)?.stepID, let at = worked.lastIndex(where: { $0.stepID == step }) {
                         // It may be tried again, in the right place this time.
@@ -6790,14 +6796,18 @@ public actor SessionCoordinator {
             // "Done" over a page that was not read yet says nothing of the page.
             if sawTerminal, onlyAnswer == nil, soundBefore == nil || !PlaybackRequest.asks(transcript.text, opened: opened), untoldRefusal == nil, unrecoveredFailure == nil,
                await !pageIsRead(for: transcript, acted: !worked.isEmpty, generation: generation) { return }
+            var plays = false
             if sawTerminal, let soundBefore, untoldRefusal == nil, unrecoveredFailure == nil,
                PlaybackRequest.asks(transcript.text, opened: opened) {
+                plays = true
                 switch await seeThatItPlays(soundBefore, executedSteps) {
                 case .goesOn: break
                 case .turnOver: return
                 }
-            } else if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil, !foundDoneWhileSpeaking,
-                      let first = doubt(.done, ends, worked: worked) {
+            }
+            // Once it plays, only what was asked for after it is left to see.
+            if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
+               let first = doubt(.done, ends, worked: worked), !foundDoneWhileSpeaking && !plays || first.isPartLeft {
                 switch await seeThatItIsDone(first) {
                 case .goesOn: break
                 case .turnOver: return
