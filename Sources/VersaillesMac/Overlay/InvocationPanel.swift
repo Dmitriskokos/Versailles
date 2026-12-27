@@ -600,6 +600,14 @@ private final class MentionClipView: NSClipView {
 }
 
 private final class MentionNSTextView: NSTextView {
+    // AppKit inflates the document past the visible width at birth (375 pt in a 368 pt
+    // field); clamp every resize so the text system can never center the overflow.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if size.width > fieldWidth { size.width = fieldWidth }
+        super.setFrameSize(size)
+    }
+
     var placeholderText: String = "" {
         didSet { needsDisplay = true }
     }
@@ -663,13 +671,13 @@ private struct MentionTextEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         // Start at the final width so the clip view never collapses around an empty document.
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: fieldWidth, height: 26))
+        scrollView.contentView = MentionClipView(frame: scrollView.contentView.frame)
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
-        scrollView.contentView = MentionClipView(frame: scrollView.contentView.frame)
 
         let textStorage = NSTextStorage()
         let layoutManager = NSLayoutManager()
@@ -687,7 +695,8 @@ private struct MentionTextEditor: NSViewRepresentable {
         textView.allowsUndo = true
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
-        textView.minSize = NSSize(width: fieldWidth, height: 0)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: fieldWidth, height: CGFloat.greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -707,7 +716,10 @@ private struct MentionTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
 
-        let targetWidth = min(fieldWidth, max(1, scrollView.contentSize.width))
+        if abs(textView.frame.width - fieldWidth) > 0.5 {
+            textView.setFrameSize(NSSize(width: fieldWidth, height: textView.frame.height))
+        }
+        let targetWidth = min(fieldWidth, max(1, scrollView.contentSize.width < 1 ? fieldWidth : scrollView.contentSize.width))
         if let container = textView.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
             container.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
         }

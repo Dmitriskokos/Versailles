@@ -22,16 +22,16 @@ struct InvocationFieldGeometryTests {
         ])
     }
 
-    private func expectNoSidewaysScroll(_ label: String, _ text: NSTextView, checkDocumentWidth: Bool = true) {
+    private func expectNoSidewaysScroll(_ label: String, _ text: NSTextView) {
         guard let scroll = text.enclosingScrollView else {
             Issue.record("\(label): no scroll view")
             return
         }
         let clip = scroll.contentView
-        if checkDocumentWidth {
-            #expect(text.frame.width <= scroll.contentSize.width + 0.5,
-                    "\(label): document \(text.frame.width) wider than visible \(scroll.contentSize.width)")
-        }
+        #expect(!scroll.drawsBackground, "\(label): scroll view draws a background")
+        #expect(!clip.drawsBackground, "\(label): clip view draws a background")
+        #expect(text.frame.width <= scroll.contentSize.width + 0.5,
+                "\(label): document \(text.frame.width) wider than visible \(scroll.contentSize.width)")
         #expect(abs(clip.bounds.origin.x) <= 0.5,
                 "\(label): clip scrolled sideways by \(clip.bounds.origin.x)")
     }
@@ -45,7 +45,7 @@ struct InvocationFieldGeometryTests {
         window.show(onKey: {}, onCancel: {})
         try? await Task.sleep(for: .milliseconds(900))
         let text = try #require(textView(in: window.panelForTesting.contentView))
-        expectNoSidewaysScroll("empty", text, checkDocumentWidth: false)
+        expectNoSidewaysScroll("empty", text)
 
         text.insertText("abre", replacementRange: text.selectedRange())
         try? await Task.sleep(for: .milliseconds(300))
