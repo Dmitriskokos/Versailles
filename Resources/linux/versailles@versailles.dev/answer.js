@@ -61,6 +61,7 @@ export class Answer {
         this.isOn = false;
         this.movingUntil = 0;
         this._text = new Clutter.Text({line_wrap: false, single_line_mode: false});
+        this._text.connect('resource-scale-changed', () => this._ink());
         this._lines = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
         this._lines.add_child(this._text);
         this._scroll = new St.ScrollView({hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.EXTERNAL, child: this._lines});
@@ -253,7 +254,8 @@ export class Answer {
             look.end_index = to;
             looks.insert(look);
         };
-        put(Pango.attr_line_height_new_absolute(LINE * Pango.SCALE), 0, bytes(this._text.text));
+        // The shell enlarges the letters for the screen by itself, but not a height given in pixels: at 200% the lines went one over the other.
+        put(Pango.attr_line_height_new_absolute(LINE * this._text.get_resource_scale() * Pango.SCALE), 0, bytes(this._text.text));
         let start = 0;
         this._isInked = true;
         for (const {end, at} of this._arrivals) {
