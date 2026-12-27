@@ -282,6 +282,17 @@ private actor Planned: TurnRouter {
         await app.end()
     }
 
+    /// Only once its microphone closed is there nothing of it to keep.
+    @Test func turningTheNameOffForgetsWhatItHeard() async throws {
+        let app = try await App()
+        let forgotten = OSAllocatedUnfairLock(initialState: [[Bool]]())
+        app.assembly.test.soundForgotten = { [room = app.room] spared in forgotten.withLock { $0.append([spared, room.isOpen]) } }
+        app.assembly.applyWake(WakeSettings(isEnabled: false, phrases: ["Versailles"]))
+        for _ in 0..<500 where forgotten.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(forgotten.withLock { $0 } == [[true, false]], "who still listens is spared, and the name no longer does")
+        await app.end()
+    }
+
     @Test func turnedOffItHearsNothing() async throws {
         let app = try await App()
         app.assembly.applyWake(WakeSettings(isEnabled: false, phrases: ["Versailles"]))
