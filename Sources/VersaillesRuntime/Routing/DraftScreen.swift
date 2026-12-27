@@ -82,14 +82,27 @@ enum DraftScreen {
         return texts
     }
 
-    /// "0:42", "Ends in 12 s", "Saved 1 min ago", "40%": what counts by itself. A bare number is not one: it may be what
-    /// names the page.
+    /// "0:42", "Ends in 12 s", "Saved 1 min ago", "40%": what counts by itself. So do a count ("3 de 10", "3/10",
+    /// "3 of 10") and progress ("faltam 2", "2 restantes"): they change on their own, and replanning on each change
+    /// costs a round for nothing. A bare number is not one: it may be what names the page or asks the question
+    /// ("Apagar 3 arquivos?"), and a price is not one either.
+    ///
+    /// The order matters: a count is folded before a unit ("3 de 10 minutos" reads "# minutos", not "3 de #"), and
+    /// progress after a unit, so "faltam 3 dias" keeps "faltam" and folds only "3 dias".
     static func withoutClocks(_ text: String) -> String {
         guard text.utf8.contains(where: { (48...57).contains($0) }) else { return text }
-        return text.replacing(clock, with: "#")
+        return text.replacing(counting, with: "#").replacing(clock, with: "#").replacing(progress, with: "#")
     }
+
+    /// A count of one thing over another: "3 de 10", "3/10", "3 of 10".
+    private nonisolated(unsafe) static let counting = /\b\d+\s*(?:de|of|\/)\s*\d+\b/.ignoresCase()
 
     private nonisolated(unsafe) static let clock =
         /\b\d+(?::\d{2})+\b|\b\d+(?:[.,]\d+)?\s?(?:%|(?:ms|s|seg|segs|segundos?|sec|secs|seconds?|m|min|mins|minutos?|minutes?|h|hrs?|horas?|hours?|d|dias?|days?)\b)/
+        .ignoresCase()
+
+    /// Progress said in words with a number: "faltam 2", "2 restantes", "2 left".
+    private nonisolated(unsafe) static let progress =
+        /\b(?:faltam|restam|faltando|restando|left|remaining)\s+\d+\b|\b\d+\s+(?:restantes?|left|remaining)\b/
         .ignoresCase()
 }

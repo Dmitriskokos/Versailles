@@ -141,6 +141,44 @@ struct TargetIdentityTests {
                 "the number is part of what any other button's line says")
     }
 
+    /// A step button that MOVED between one press and the next is not the same button: the line grew and the "+" went
+    /// from x=300 to x=340. It must stop and look again, even though only the number on the line changed.
+    @Test func aStepButtonThatMovedIsNotKept() {
+        func form(_ adults: String, _ children: String, plusX: Double) -> AccessibilitySnapshot {
+            Self.screen([("Adultos", adults, 100.0), ("Crianças", children, 200.0)].enumerated().flatMap { index, line in
+                [Self.element("l\(index)", .staticText, "AXStaticText", value: line.0, y: line.2),
+                 Self.element("n\(index)", .staticText, "AXStaticText", value: line.1, x: 200, y: line.2),
+                 Self.element("b\(index)", .button, "AXButton", label: "+", x: plusX, y: line.2)]
+            })
+        }
+        #expect(Self.carried("b0", from: form("1", "0", plusX: 300), to: form("2", "0", plusX: 300)) != nil,
+                "same place, only the number changed: the step button keeps the click")
+        #expect(Self.carried("b0", from: form("1", "0", plusX: 300), to: form("2", "0", plusX: 340)) == nil,
+                "the button moved: stop and look again")
+    }
+
+    /// Counting and progress read like a clock: "3 de 10" becoming "4 de 10" is the same dialog, and so is
+    /// "faltam 3 arquivos" becoming "faltam 2 arquivos". But a number that IS the question ("Apagar 3 arquivos?"
+    /// becoming "Apagar 30 arquivos?") or a price that changed is a real change and must not be forgiven.
+    @Test("Counting and progress are forgiven; the number that is the question is not", arguments: [
+        ("Enviando 3 de 10", "Enviando 4 de 10", true),
+        ("Enviando 3/10", "Enviando 4/10", true),
+        ("Sending 3 of 10", "Sending 4 of 10", true),
+        ("faltam 3 arquivos", "faltam 2 arquivos", true),
+        ("Apagar 3 arquivos?", "Apagar 30 arquivos?", false),
+        ("Total R$ 40,00", "Total R$ 90,00", false),
+    ])
+    func countingIsForgivenButTheQuestionNumberIsNot(was: String, now: String, same: Bool) {
+        func ask(_ line: String) -> AccessibilitySnapshot {
+            var box = Self.element("d", .group, "AXGroup", y: 100, width: 600, height: 300)
+            box.subrole = "AXApplicationDialog"
+            return Self.screen([box,
+                                Self.element("t", .staticText, "AXStaticText", value: line, y: 120, width: 400, parent: "d", depth: 2),
+                                Self.element("b", .button, "AXButton", label: "Cancelar", y: 350, parent: "d", depth: 2)])
+        }
+        #expect((Self.carried("b", from: ask(was), to: ask(now)) != nil) == same, "'\(was)' -> '\(now)'")
+    }
+
     @Test func aTextALinkAndACellWithoutANameAreTheirValue() {
         for (role, raw) in [(ElementRole.staticText, "AXStaticText"), (.link, "AXLink"), (.cell, "AXCell")] {
             func people(_ first: String, _ second: String) -> AccessibilitySnapshot {
@@ -207,6 +245,11 @@ struct TargetIdentityTests {
         // Numbered again after one left: the number is of the place.
         ([["Passageiro 1"], ["Passageiro 2"], ["Passageiro 3"]], [["Passageiro 1"], ["Passageiro 2"]], false),
         ([["Pedido 1001"], ["Pedido 1002"]], [["Pedido 1002"], ["Pedido 1003"]], false),
+        // A count or progress moves on its own: forgiven like a clock, once the first cut was seen.
+        ([["Ana", "3 de 10"], ["Bruno", "online"]], [["Ana", "4 de 10"], ["Bruno", "online"]], true),
+        ([["Ana", "faltam 3 arquivos"], ["Bruno", "online"]], [["Ana", "faltam 2 arquivos"], ["Bruno", "online"]], true),
+        // But a number that names the item is not a count: it still tells another item.
+        ([["Ana", "Pedido 3"], ["Bruno", "online"]], [["Ana", "Pedido 30"], ["Bruno", "online"]], false),
     ] as [([[String]], [[String]], Bool)])
     func aRowIsKnownByATextOnlyItHas(before: [[String]], after: [[String]], same: Bool) {
         #expect((Self.carried("b0", from: Self.rows(before), to: Self.rows(after), clocksForgiven: true) != nil) == same)
