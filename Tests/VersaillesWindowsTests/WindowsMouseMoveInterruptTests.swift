@@ -110,8 +110,9 @@ struct WindowsMouseMoveInterruptTests {
         return (assembly, dir)
     }
 
+    /// However long a busy machine takes: only the time limit of the test ends a wait for what never comes.
     private func waitUntil(_ condition: @escaping @Sendable () async -> Bool) async -> Bool {
-        for _ in 0..<250 {
+        while !Task.isCancelled {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -267,12 +268,13 @@ struct WindowsMouseMoveInterruptTests {
 
     // MARK: - WindowsSessionAssembly integration (headless)
 
-    @Test("real mouse movement interrupts an active Windows session while tremor, zero-move, and own moves do not", .timeLimit(.minutes(1)))
+    @Test("real mouse movement interrupts an active Windows session while tremor, zero-move, and own moves do not", .timeLimit(.minutes(5)))
     func sessionInterruptsOnRealMoveAndIgnoresNoise() async throws {
         let (assembly, dir) = try makeAssembly()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let waitStep = ActionStep(id: UUID(), action: .wait(milliseconds: 5_000), origin: .fastPath)
+        // An hour: only the interruption ends it, so it is still under way whenever the moves arrive.
+        let waitStep = ActionStep(id: UUID(), action: .wait(milliseconds: 3_600_000), origin: .fastPath)
         let secondStep = ActionStep(id: UUID(), action: .wait(milliseconds: 50), origin: .fastPath)
         var hooks = WindowsSessionAssembly.TestHooks()
         hooks.router = MouseTestRouter(steps: [waitStep, secondStep])
@@ -299,19 +301,23 @@ struct WindowsMouseMoveInterruptTests {
         #expect(acting)
 
         var filter = makeFilter(at: (300, 300))
-        func feed(_ x: Int32, _ y: Int32, flags: UInt32 = 0, extra: UInt = 0, at ms: Int64) {
+        @discardableResult
+        func feed(_ x: Int32, _ y: Int32, flags: UInt32 = 0, extra: UInt = 0, at ms: Int64) -> Int32 {
             let kind = versailles_win_hooks_classify_mouse(&filter, Self.move, x, y, flags, extra, ms, 96)
             if kind >= 0 {
                 assembly.input.hub.deliver(kind: Int(kind), x: Double(x), y: Double(y), timestampMs: ms)
             }
+            return kind
         }
 
         // Own app move, zero-displacement WM_MOUSEMOVE, and optical tremor must not interrupt.
-        feed(700, 450, flags: Self.injected, extra: Self.tag, at: 100)
-        feed(700, 450, at: 150)
-        feed(701, 451, at: 200)
-        feed(702, 449, at: 250)
-        try? await Task.sleep(for: .milliseconds(80))
+        let noise = [
+            feed(700, 450, flags: Self.injected, extra: Self.tag, at: 100),
+            feed(700, 450, at: 150),
+            feed(701, 451, at: 200),
+            feed(702, 449, at: 250),
+        ]
+        #expect(noise == [-1, -1, -1, -1])
         #expect(await assembly.currentSession()?.state == .acting)
 
         // Real user move past the deadzone interrupts with .userMouse and prevents the second step.
@@ -448,7 +454,7 @@ extension WindowsPillTests {
 
     @Test("a multi-step request stops on screen when the mouse moves",
           .enabled(if: hasDesktop, "there is no desktop to touch"),
-          .timeLimit(.minutes(1)))
+          .timeLimit(.minutes(5)))
     func multiStepRequestStopsOnScreenWhenMouseMoves() async throws {
         var saved = POINT()
         GetCursorPos(&saved)
@@ -458,7 +464,7 @@ extension WindowsPillTests {
         defer { host.stop() }
         let p1 = Point(x: 280, y: 280), p3 = Point(x: 620, y: 390)
         let stepA = ActionStep(id: UUID(), action: .moveMouse(to: p1), origin: .fastPath)
-        let stepB = ActionStep(id: UUID(), action: .wait(milliseconds: 5_000), origin: .fastPath)
+        let stepB = ActionStep(id: UUID(), action: .wait(milliseconds: 3_600_000), origin: .fastPath)
         let stepC = ActionStep(id: UUID(), action: .moveMouse(to: p3), origin: .fastPath)
         let (assembly, dir) = try makeOnScreenAssembly(host: host, steps: [stepA, stepB, stepC])
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -477,11 +483,8 @@ extension WindowsPillTests {
 
         let stopTask = Task { await assembly.submitText("executa passos") }
         var stepBStarted = false
-        for _ in 0..<250 {
-            if collected.withLock({ $0.contains { if case .stepProposed(stepB) = $0 { true } else { false } } }) {
-                stepBStarted = true
-                break
-            }
+        while !stepBStarted, !Task.isCancelled {
+            stepBStarted = collected.withLock { $0.contains { if case .stepProposed(stepB) = $0 { true } else { false } } }
             try? await Task.sleep(for: .milliseconds(20))
         }
         #expect(stepBStarted)

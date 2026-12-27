@@ -624,6 +624,9 @@ public actor SessionCoordinator {
     private var voiceMonitorTask: Task<Void, Never>?
     private var voiceErrorMonitorTask: Task<Void, Never>?
     private var activityMonitorTask: Task<Void, Never>?
+    /// The turn that has acted and may act again: a thought between two of its actions is still the app at work, and the
+    /// person's hand stops it there too. Cleared once the turn only tells them something.
+    private var workingGeneration: UInt64?
     private var warmUpTask: Task<Void, Never>?
     /// The read behind a request that already ended (`verifyBehind`).
     private var verification: Task<ObservationUpdate?, Never>?
@@ -1452,7 +1455,8 @@ public actor SessionCoordinator {
         }
 
         // A click or a key while the system asks is the person answering it, not taking over.
-        guard state == .acting, !isAwaitingPermission, let source = interruptDetector.consume(event) else { return }
+        let atWork = state == .acting || state == .thinking && workingGeneration == activeTurnGeneration
+        guard atWork, !isAwaitingPermission, let source = interruptDetector.consume(event) else { return }
         await interrupt(source: source)
     }
 
@@ -12110,6 +12114,7 @@ public actor SessionCoordinator {
         if let expectedGeneration, activeTurnGeneration != expectedGeneration {
             return
         }
+        if newState == .acting { workingGeneration = activeTurnGeneration }
         guard state != newState else {
             return
         }
@@ -12234,6 +12239,7 @@ public actor SessionCoordinator {
         let text = AnswerText.visible(answer.text, isComplete: isComplete)
         await drawing?.value
         guard !text.isEmpty, canContinueGeneration(generation) else { return nil }
+        workingGeneration = nil
         await dependencies.overlay.showAnswer(text, isComplete: isComplete)
         return text
     }
@@ -12355,6 +12361,7 @@ public actor SessionCoordinator {
     private func speakReply(_ text: String, generation: UInt64) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, activeTurnGeneration == generation else { return }
+        workingGeneration = nil
         await dependencies.eventBus.publish(.assistantSpeech(trimmed))
         // Nor over the person, whose microphone would hear it.
         guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
