@@ -151,6 +151,76 @@ struct ConfirmationHintTests {
         }
     }
 
+    /// Every line that goes under a question, with the shortcut the Mac starts with.
+    nonisolated private static let everyLine = [("pt-BR", "sim", "Option+Espaço"), ("en-US", "yes", "Option+Space")]
+        .flatMap { language, words, shortcut in
+            AnswerSetAside.allCases.map { $0.line(saying: words, shortcut: shortcut, preferredLanguages: [language]) } + [
+                SpokenMessages.howToConfirm(shortcut: nil, saying: words, preferredLanguages: [language]),
+                SpokenMessages.answerByVoice(saying: words, preferredLanguages: [language]),
+                SpokenMessages.answerWithTheShortcut(shortcut, saying: words, preferredLanguages: [language]),
+            ]
+        }
+
+    /// How far the line under the question goes, and how tall its letters are.
+    private func lineInk(_ rep: NSBitmapImageRep, width: CGFloat) -> (right: CGFloat, height: CGFloat) {
+        let scale = CGFloat(rep.pixelsWide) / width
+        var right = 0, top = rep.pixelsHigh, bottom = 0
+        for y in Int(21 * scale)..<rep.pixelsHigh {
+            for x in 0..<Int((width - 205) * scale) where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 0) > 0.3 {
+                right = max(right, x)
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        return (CGFloat(right) / scale, CGFloat(max(0, bottom - top)) / scale)
+    }
+
+    @Test("the line under a question is whole, at its own size, in the pill as wide as it makes it", arguments: [
+        "Enviar?", "Posso apagar?", "Apagar o arquivo?", "Apagar a pasta Documentos e os 1.200 arquivos que tem dentro?",
+    ])
+    func theWholeLine(question: String) throws {
+        for line in Self.everyLine {
+            let pill = DobraLayout.questionWidth(question, line: line, least: AgentState.awaitingConfirmation.pillWidth)
+            #expect(pill <= 640)
+            // The buttons take the pill less its mark, as `installButtons` places them.
+            let shown = lineInk(try render(line, question: question, width: pill - 68), width: pill - 68)
+            let free = lineInk(try render(line, question: question, width: 900), width: 900)
+            #expect(abs(shown.right - free.right) <= 1 && abs(shown.height - free.height) <= 1, "cut under “\(question)”: \(line)")
+        }
+    }
+
+    @Test("a line that arrives with the question on the screen widens the pill to it, keeping its buttons",
+          DesktopSession.screen, .timeLimit(.minutes(5)))
+    func thePillGrowsWithTheLine() async throws {
+        func needed(_ line: String) -> CGFloat {
+            ceil((line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 278
+        }
+        let invitation = "Diga “sim” ou “cancelar”", hint = "Clique no botão ou segure Option+Espaço e diga “sim”"
+        let overlay = NotchOverlay(reduceMotion: { false })
+        let question = ConfirmationRequest(id: UUID(), summary: "Enviar?", risk: .medium,
+                                           step: ActionStep(id: UUID(), action: .wait(milliseconds: 1), origin: .planner),
+                                           expiresAt: .distantFuture)
+        let asking = Task { await overlay.requestConfirmation(question) }
+        await waitWhile(every: .milliseconds(10)) { !overlay.isAsking }
+        #expect(overlay.presentedWidth == 360)
+        // Before the buttons are there.
+        await overlay.inviteSpokenAnswer(invitation, to: question.id)
+        #expect((overlay.presentedWidth ?? 0) >= needed(invitation))
+        await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth == nil }
+        await overlay.showConfirmationHint(hint)
+        let grown = try #require(overlay.presentedWidth)
+        #expect(grown >= needed(hint))
+        #expect(overlay.presentedButtonsWidth != nil, "the buttons stay")
+        let token = try #require(overlay.presentedToken)
+        overlay.press(true, token: token)
+        #expect(overlay.isAsking, "a confirm that was on its way when the pill grew answers nothing")
+        await overlay.showConfirmationHint("Para isto, clique no botão")
+        #expect(overlay.presentedWidth == grown)
+        await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth != grown - 68 }
+        overlay.press(false, token: token)
+        #expect(await asking.value == false)
+    }
+
     @Test func theOverlaysInFrontPassItOn() async {
         final class Base: Overlay, @unchecked Sendable {
             var hints: [String] = []
