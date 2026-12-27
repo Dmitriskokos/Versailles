@@ -5797,9 +5797,9 @@ public actor SessionCoordinator {
                             shouldReplan = true
                             return .goesOn
                         }
-                        if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey, !observationIsPartial,
-                           currentObservation?.snapshot.isPageUnread == true,
-                           UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()) {
+                        if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey,
+                           UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()),
+                           await isFrontPageUnread(generation: generation) {
                             // Never run and never in the journal: it would play something else.
                             diagnose("step refused action=press reason=pageNotRead\(playKeyRefused ? " again; turn finished" : "; one new round")")
                             guard !playKeyRefused else {
@@ -6677,6 +6677,12 @@ public actor SessionCoordinator {
         launchDetachedTeardownIfActive(generation: generation)
         await emitTiming(stage: .turnFinished, detail: "done")
         await transition(to: .idle, detail: nil, expectedGeneration: generation)
+    }
+
+    /// Whether the page in front shows nothing. A reading of only a part of the screen does not tell: it is read whole first.
+    private func isFrontPageUnread(generation: UInt64) async -> Bool {
+        if observationIsPartial { _ = await readScreenAnew(generation: generation) }
+        return currentObservation?.snapshot.isPageUnread == true
     }
 
     /// Reads the screen again, now. `currentObservation()` answers with what was last read while it is recent, so

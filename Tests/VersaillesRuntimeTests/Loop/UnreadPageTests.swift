@@ -200,6 +200,14 @@ struct UnreadPageTests {
         #expect(did.told.contains(SpokenMessages.pageNotRead()), "\(did)")
     }
 
+    /// However the video is asked for, and after the browser was only just opened, with a part of its screen read.
+    @Test(arguments: ["assiste o vídeo", "quero assistir o vídeo", "entra no youtube e toca o vídeo do gato", "abre o youtube e toca o vídeo"])
+    func norHoweverTheVideoIsAskedFor(said: String) async {
+        let never = Self.unread(.noPage)
+        let did = await say(said, over: never, then: never, answers: [[Self.key], [Self.key], [Self.key]], picture: true)
+        #expect(!did.pressed.contains("key"), "\(did)")
+    }
+
     /// Told that the key was not pressed, it presses what it sees.
     @Test func itStillActsOnThePlayerOfThePicture() async {
         let never = Self.unread(.noPage)
@@ -218,6 +226,9 @@ struct UnreadPageTests {
     @Test(arguments: [
         ("toca o vídeo", false, true), ("toca o vídeo", true, true), ("play the video", nil, true), ("dá play", false, true), ("pausa o vídeo", false, true),
         ("pause the video", nil, true), ("pause the video", true, false), ("toca a música", false, false), ("pausa a música", nil, false), ("toca Queen", false, false),
+        ("assiste o vídeo", false, true), ("quero assistir o vídeo", false, true), ("entra no youtube e toca o vídeo do gato", false, true),
+        ("open youtube and play the cat video", nil, true), ("abre o youtube e pausa o vídeo", true, false), ("abre o youtube e pausa o vídeo", false, true),
+        ("toca a playlist", false, false), ("continua o episódio", false, false), ("play the playlist", nil, false), ("toca o vídeo da playlist", false, true),
     ] as [(String, Bool?, Bool)])
     func whenTheKeyIsRefused(said: String, sound: Bool?, isRefused: Bool) {
         #expect(UnreadPage.refusesThePlayKey(for: LoopTestFixtures.transcript(said), audioPlaying: sound) == isRefused)
