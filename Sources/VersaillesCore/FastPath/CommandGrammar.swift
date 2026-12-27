@@ -399,7 +399,7 @@ public struct CommandGrammar: Sendable {
     // MARK: - navigation
 
     private static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
-    private static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
+    static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
     private static let nextWords: Set<String> = ["proximo", "proxima", "seguinte", "next"]
     private static let steps: Set<String> = ["passo", "etapa", "pergunta", "questao", "step", "stage", "question"]
 
@@ -418,7 +418,7 @@ public struct CommandGrammar: Sendable {
     /// none does: its "next" is another video, which nobody asked for. Where there is something to fill in, the form's own
     /// step counts as a link that only says "Próximo" and as a button out of sight too: going forward in the browser
     /// instead may lose what was filled in.
-    static func stepsForward(on screen: AccessibilitySnapshot) -> [ScreenElement] {
+    private static func stepsForward(on screen: AccessibilitySnapshot) -> [ScreenElement] {
         let window = VisibleWindow(screen)
         let isBrowser = KnownApplications.isBrowser(screen.app.bundleID)
         func isOfThePage(_ element: ScreenElement) -> Bool {

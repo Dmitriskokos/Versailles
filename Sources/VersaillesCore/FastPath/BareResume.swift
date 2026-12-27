@@ -8,8 +8,12 @@ public extension FastPathEngine {
         return ["continua", "continue", "toca"].contains(words[0]) || words[0] == "resume" && transcript.locale.hasPrefix("en")
     }
 
-    /// A button that goes on with a form or a flow is on the screen: the same word asks for it.
+    /// A button that goes on with a form or a flow is on the screen: the same word may ask for it.
     func seesAButtonThatGoesOn(on screen: AccessibilitySnapshot) -> Bool {
-        !CommandGrammar.stepsForward(on: screen).isEmpty
+        screen.elements.contains { element in
+            element.role == .button && [element.title, element.label].contains { name in
+                name.flatMap { TextNormalizer.words(TextNormalizer.normalize($0)).first }.map(CommandGrammar.goingOn.contains) == true
+            }
+        }
     }
 }

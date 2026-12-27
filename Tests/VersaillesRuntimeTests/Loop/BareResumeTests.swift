@@ -58,6 +58,24 @@ struct BareResumeTests {
         #expect(did.keys.isEmpty && did.said == SpokenMessages.nothingToResume(), "\(did)")
     }
 
+    /// With no video in sight, a button that plays or goes on may be what the word asks for.
+    @Test(arguments: [("continua", "Reproduzir"), ("continue", "Continue"), ("toca", "Play")])
+    func aButtonOfTheScreenIsLeftToTheModel(text: String, button: String) async throws {
+        var screen = Self.blank
+        screen.elements.append(ScreenElement(id: ElementID(rawValue: "button"), role: .button, rawRole: "AXButton", label: button,
+                                             frame: Rect(x: 10, y: 140, width: 80, height: 30), actions: ["AXPress"], depth: 2))
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+        context.playKeyWasPressed = true
+        let decision = try await TurnRouterEngine().route(
+            transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
+        if case .steps = decision { Issue.record("\(text) was decided with \(button) there") }
+        if case let .planned(stream, _) = decision {
+            for try await step in stream {
+                if case let .control(.answer(answer)) = step { #expect(answer.text != SpokenMessages.nothingToResume(), "\(text)") }
+            }
+        }
+    }
+
     /// The whole loop: "pausa a música" presses the key, and "continua" after it presses it again, and only then.
     @Test func afterTheSoundWasPaused() async {
         let key = [ScreenIntentResolver.mediaKey]

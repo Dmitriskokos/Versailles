@@ -4,38 +4,41 @@ import VersaillesPlatform
 import VersaillesProviders
 
 extension TurnRouterEngine {
-    /// "Continua" said alone: the stopped player in front plays, or the sound a request just paused. With neither, the person is told: the
-    /// play key goes to any player of the system, and with none it opens the music application. Nil when the words are of something else.
+    /// "Continua" said alone: the stopped video in front plays, or the sound this Mac paused. With neither, the person is told: the play key
+    /// goes to any player of the system, and with none it opens the music application. Nil when the words may be of something else.
     func resumeDecision(
         _ transcript: Transcript, on snapshot: AccessibilitySnapshot?, context: RouterSessionContext, metrics initial: RoutingMetrics
     ) -> RouteDecision? {
         let grammar = FastPathEngine()
         guard grammar.saysResumeAlone(transcript), let snapshot,
               // Of a text just written, which the model goes on with.
-              !context.earlier.contains(where: { $0.text != nil }), !grammar.seesAButtonThatGoesOn(on: snapshot) else { return nil }
+              !context.earlier.contains(where: { $0.text != nil }) else { return nil }
+        let hasAVideo = PlayerControls.player(in: snapshot) != nil
+        // With no video, a button that plays or goes on may be what is meant: that is for the model.
+        if !hasAVideo, grammar.seesAButtonThatGoesOn(on: snapshot)
+            || !ScreenIntentResolver.buttons(in: snapshot.elements, named: ScreenControlVocabulary.play).isEmpty { return nil }
         func answer(_ text: String) -> RouteDecision {
             .planned(Self.stream(of: [.control(.answer(PlannerAnswer(text: text, readsScreen: false)))]), metrics: initial)
         }
-        let resolved = ScreenIntentResolver(on: plannerPromptBuilder.configuration.system)
-            .resolve(.media(.play), on: snapshot, audioPlaying: context.audioPlaying)
-        switch resolved {
-        case .alreadyDone:
-            return answer(SpokenMessages.alreadyPlaying())
-        case let .actions(actions):
-            guard actions != [ScreenIntentResolver.mediaKey]
-                    || context.audioPlaying == false && context.playKeyWasPressed else {
-                return answer(SpokenMessages.nothingToResume())
-            }
-            let steps = actions.map { action in
+        func local(_ actions: [Action]) -> RouteDecision {
+            .steps(actions.map { action in
                 var step = ActionStep(id: UUID(), action: action, origin: .fastPath,
                                       provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration))
                 step.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.play), on: snapshot)
                 return step
-            }
-            return .steps(steps, metrics: initial, route: .local)
+            }, metrics: initial, route: .local)
+        }
+        switch ScreenIntentResolver(on: plannerPromptBuilder.configuration.system)
+            .resolve(.media(.play), on: snapshot, audioPlaying: context.audioPlaying) {
+        case .alreadyDone:
+            return answer(SpokenMessages.alreadyPlaying())
+        case let .actions(actions) where actions != [ScreenIntentResolver.mediaKey]:
+            return local(actions)
+        case .actions where context.audioPlaying == false && context.playKeyWasPressed:
+            return local([ScreenIntentResolver.mediaKey])
         default:
-            // Two players that are stopped: which one is for the model.
-            return nil
+            // A video that shows no button to play it, or two that are stopped, is for the model.
+            return hasAVideo ? nil : answer(SpokenMessages.nothingToResume())
         }
     }
 }
