@@ -29,10 +29,12 @@ struct BareResumeTests {
                                  depth: 2)],
         capturedAt: Date(timeIntervalSince1970: 0))
 
-    private func route(_ text: String, after line: String?, sound: Bool?) async throws -> (keys: [Action], said: String?) {
+    private func route(_ text: String, pressed: Bool, sound: Bool?) async throws -> (keys: [Action], said: String?) {
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
+        context.playKeyWasPressed = pressed
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil,
-            context: RouterSessionContext(sessionOpen: true, lastActionLine: line, audioPlaying: sound), speculated: nil)
+            context: context, speculated: nil)
         switch decision {
         case let .steps(steps, _, _): return (steps.map(\.action), nil)
         case let .planned(stream, _):
@@ -46,13 +48,46 @@ struct BareResumeTests {
 
     @Test(arguments: ["continua", "toca"])
     func theSoundARequestPausedPlaysAgain(text: String) async throws {
-        let did = try await route(text, after: ScreenIntentResolver.mediaKey.line, sound: false)
+        let did = try await route(text, pressed: true, sound: false)
         #expect(did.keys == [ScreenIntentResolver.mediaKey])
     }
 
-    @Test(arguments: [(nil, false), ("press media-play-pause", nil), ("scroll focused 0 -400", false)] as [(String?, Bool?)])
-    func withNothingKnownToBePausedThePersonIsTold(line: String?, sound: Bool?) async throws {
-        let did = try await route("continua", after: line, sound: sound)
+    @Test(arguments: [(false, false), (true, nil), (false, nil)] as [(Bool, Bool?)])
+    func withNothingKnownToBePausedThePersonIsTold(pressed: Bool, sound: Bool?) async throws {
+        let did = try await route("continua", pressed: pressed, sound: sound)
         #expect(did.keys.isEmpty && did.said == SpokenMessages.nothingToResume(), "\(did)")
+    }
+
+    /// The whole loop: "pausa a música" presses the key, and "continua" after it presses it again, and only then.
+    @Test func afterTheSoundWasPaused() async {
+        let key = [ScreenIntentResolver.mediaKey]
+        for (first, sound) in [("pausa a música", true), ("aumenta o volume", false)] {
+            let pressed = await Self.said([first, "continua"], sound: sound)
+            #expect(pressed.filter { key.contains($0) }.count == (sound ? 2 : 0), "\(first) \(pressed)")
+        }
+    }
+
+    private actor Speakers: MediaPlaybackProbing {
+        var playing: Bool
+        init(_ playing: Bool) { self.playing = playing }
+        func toggle() { playing.toggle() }
+        func isAudioPlaying() -> Bool? { playing }
+        func isAnySoundPlaying() -> Bool? { playing }
+    }
+
+    private static func said(_ texts: [String], sound: Bool) async -> [Action] {
+        let engine = TurnRouterEngine(), speakers = Speakers(sound)
+        let harness = LoopTestHarness(
+            observer: FakeObserver(snapshot: blank),
+            router: FakeTurnRouter(routeHandler: { try await engine.route(transcript: $0, context: $1) }),
+            executor: FakeStepExecutor(customHandler: { step in
+                if step.action == ScreenIntentResolver.mediaKey { await speakers.toggle() }
+                return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+            }),
+            mediaPlayback: speakers)
+        for text in texts { await harness.coordinator.runTurn(transcript: LoopTestFixtures.asked(text)) }
+        let pressed = await harness.executor.executedSteps.map(\.action)
+        await harness.coordinator.stop()
+        return pressed
     }
 }

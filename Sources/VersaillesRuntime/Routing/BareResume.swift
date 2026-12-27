@@ -1,3 +1,4 @@
+import Foundation
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
@@ -22,7 +23,7 @@ extension TurnRouterEngine {
             return answer(SpokenMessages.alreadyPlaying())
         case let .actions(actions):
             guard actions != [ScreenIntentResolver.mediaKey]
-                    || context.audioPlaying == false && context.lastActionLine == ScreenIntentResolver.mediaKey.line else {
+                    || context.audioPlaying == false && context.playKeyWasPressed else {
                 return answer(SpokenMessages.nothingToResume())
             }
             let steps = actions.map { action in

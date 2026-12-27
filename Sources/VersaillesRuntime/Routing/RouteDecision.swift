@@ -68,6 +68,8 @@ public struct RouterSessionContext: Hashable, Sendable {
     var writesInAnItem = false
     /// `RoutingContext.plannerHint`.
     var plannerHint: String?
+    /// `RoutingContext.playKeyWasPressed`.
+    var playKeyWasPressed = false
 
     public init(
         sessionOpen: Bool,
@@ -116,6 +118,7 @@ public struct RouterSessionContext: Hashable, Sendable {
         chosenName = context.chosenName
         writesInAnItem = context.writesInAnItem
         plannerHint = context.plannerHint
+        playKeyWasPressed = context.playKeyWasPressed
     }
 }
 

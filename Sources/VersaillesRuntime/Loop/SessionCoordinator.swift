@@ -4161,6 +4161,10 @@ public actor SessionCoordinator {
         if PlayerControls.playsOrPauses(transcript) {
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
         }
+        if FastPathEngine().saysResumeAlone(transcript) {
+            let key = try? ScreenIntentResolver.mediaKey.line
+            routingContext.playKeyWasPressed = await dependencies.journal.entries().contains { $0.redactedLine == key && $0.outcome == .success }
+        }
         turnPointer = await pointerForItem()
         routingContext.pointer = turnPointer
         routingContext.chosenItem = turnChosenItem
