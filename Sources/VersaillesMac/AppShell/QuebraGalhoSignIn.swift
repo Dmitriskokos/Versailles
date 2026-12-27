@@ -133,7 +133,6 @@ struct QuebraGalhoModelPicker: View {
     let account: QuebraGalhoAccount
     let entry: ConfiguredProvider
     @Binding var name: String
-    @State private var replaced = false
 
     var body: some View {
         let models = account.state.models(for: entry)
@@ -141,11 +140,6 @@ struct QuebraGalhoModelPicker: View {
             if !models.isEmpty {
                 Picker(appText("Modelo", "Model"), selection: $name) {
                     ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
-                }
-                if replaced {
-                    Text(appText("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
-                                 "The previous model is unavailable. We selected the first one allowed."))
-                        .font(.caption).foregroundStyle(Color.setupSecondary)
                 }
             } else if account.catalog != nil {
                 SetupWarning(message: appText("Esta chave não libera modelos para este uso.", "This key allows no models for this use."))
@@ -158,7 +152,6 @@ struct QuebraGalhoModelPicker: View {
         .onChange(of: models, initial: true) { _, _ in
             if let choice = account.state.selection(for: entry), choice != name {
                 name = choice
-                replaced = true
             }
         }
     }
