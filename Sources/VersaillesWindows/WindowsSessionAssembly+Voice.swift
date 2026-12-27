@@ -142,6 +142,10 @@ extension WindowsSessionAssembly {
             if let measured = test.measured { return measured }
             return await VoiceInTheRoom.measure(words, at: times, from: began)
         }
+        dependencies.peekVoice = { words, times, began in
+            if let measured = test.measured { return measured }
+            return await VoiceInTheRoom.peek(words, at: times, from: began)
+        }
         // The same microphone as the request, only for "para", the answer to a question, and a long scroll.
         // Recognition stays on this computer: a cloud recognizer cannot serve `StopOnlyListener`. As on the Mac,
         // it opens only when the person already allowed the real microphone; a recording is always there.

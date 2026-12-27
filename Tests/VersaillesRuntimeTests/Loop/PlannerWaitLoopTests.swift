@@ -149,6 +149,8 @@ struct PlannerWaitLoopTests {
 
         #expect(await errorMessages(harness).isEmpty)
         #expect(try Self.waitsOnTheRealClock() == [
+            // Bounds how long a fast command waits to know whether this computer said it; a verdict that is in does not wait.
+            "ComputerVerdict.swift: try? await Task.sleep(for: limit)",
             // Listens for sound while a question waits for its answer: beside the loop, never between two actions.
             "QuietWatch.swift: while !Task.isCancelled, last.map({ now() < $0 }) ?? true, await self?.look() != nil { try? await Task.sleep(for: interval) }",
             // Bounds how long the whole page is read; a reading that is done does not wait for it.

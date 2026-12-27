@@ -13,7 +13,11 @@ struct AnswerByVoiceTests {
         private let lock = NSLock()
         private var playing: Bool? = false, asked = 0
         private var call: Bool?
+        private var tells = true
         init(call: Bool? = false) { self.call = call }
+        /// A system that never tells, as macOS before 14.2.
+        func neverSays() { lock.withLock { tells = false } }
+        var saysWhatPlays: Bool { lock.withLock { tells } }
         /// The system stops saying what plays, and whether it is a call.
         func goesDark() { lock.withLock { (playing, call) = (nil, nil) } }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
@@ -375,6 +379,7 @@ struct AnswerByVoiceTests {
     @Test("where the system does not say what plays, the pill says so, and the name is no proof", arguments: ["Enviar", "Fechar documento"])
     func nobodyCanTell(label: String) async {
         let bench = Bench([label], silencing: .impossible, call: nil)
+        bench.playback.neverSays()
         bench.playback.play(nil)
         let turn = await bench.ask()
         await bench.listening()
@@ -394,6 +399,7 @@ struct AnswerByVoiceTests {
     func aCallNobodyCanTell(sound: Bool?, label: String) async throws {
         let bench = Bench([label], shortcut: "Fn+Control", silencing: .impossible, call: nil), line = Bench.line(.onlyWithTheShortcut, shortcut: "Fn+Control")
         #expect(line.contains("Fn+Control") && line.contains(Bench.yes))
+        bench.playback.neverSays()
         bench.playback.play(sound)
         let turn = await bench.ask()
         await bench.listening()
@@ -411,8 +417,8 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
     }
 
-    /// Nothing is particular to an old macOS: this one said that all was quiet, until it said no more.
-    @Test("a system that stops saying what plays is as one that never did", arguments: [true, false])
+    /// A reading that fails is not a system that never tells: asked again it may be known, and the button is always there.
+    @Test("a reading that stops coming approves nothing, with the shortcut or without it", arguments: [true, false])
     func theReadingFails(held: Bool) async throws {
         let bench = Bench(["Excluir permanentemente"], shortcut: "Fn+Control", silencing: .silent)
         let turn = await bench.ask()
@@ -423,13 +429,12 @@ struct AnswerByVoiceTests {
         bench.time.advance(by: .seconds(3))
         if held {
             try await bench.hold("sim")
-            #expect(await bench.runs())
         } else {
             await bench.say("sim")
             await bench.settle()
-            #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.onlyWithTheShortcut, shortcut: "Fn+Control")] })
-            await bench.staysAsking()
         }
+        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.cannotTell, shortcut: "Fn+Control")] })
+        await bench.staysAsking()
         #expect(bench.silencer?.log == [])
         await bench.end(turn)
     }

@@ -116,11 +116,11 @@ final class PlayedSound: @unchecked Sendable {
 
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
-    /// of `MusicFilter.whoSaid` in the Mac layer. `began`: when the first word did, for a cough in the pause before it is no proof. Nil when
+    /// of `MusicFilter.whoSaid` in the Mac layer, and with `forTheShortcut` of `MusicFilter.peek`. `began`: when the first word did, for a cough in the pause before it is no proof. Nil when
     /// nobody can tell.
-    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?) async -> MeasuredVoice? {
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?, forTheShortcut: Bool = false) async -> MeasuredVoice? {
         guard let times, let first = times.min() else { return nil }
-        return proven(await measure(words, at: times, since: began, read: read), from: first)
+        return proven(await measure(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut), from: first)
     }
 
     /// `measured`, or nil when it takes the sound for proof of somebody and cannot: the canceller has only the usual output, and
@@ -130,7 +130,7 @@ final class PlayedSound: @unchecked Sendable {
         return elsewhere && (measured == .room || measured == .silence) ? nil : measured
     }
 
-    private func measure(_ words: String, at times: [UInt64], since began: UInt64?, read: ParakeetHearing?) async -> MeasuredVoice? {
+    private func measure(_ words: String, at times: [UInt64], since began: UInt64?, read: ParakeetHearing?, forTheShortcut: Bool) async -> MeasuredVoice? {
         if let measured = voice(at: times, since: began) { return measured }
         let reading = evidence.reading(ofWordsAt: times, since: began), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
         let known = knowsTheDelay ? reading.rhythm : nil
@@ -144,8 +144,12 @@ final class PlayedSound: @unchecked Sendable {
             of: said.text, times: said.wordMarks.map { played.start + (late ?? 0) + Double($0) / EchoCanceller.sampleRate })
         guard let comparison = PlayedWords.compare(SpokenWord.words(of: words, times: times.map { Double($0) / 1e9 }), played: spoken,
                                                    before: before) else { return nil }
-        WindowsTrace.log("voice: words compared=\(comparison.compared) origin=\(comparison.origin) rhythm=\(rhythm.map { String(format: "%.2f", $0) } ?? "?")")
+        let delay = knowsTheDelay ? "known" : late.map { String(format: "%.1f", $0) } ?? "unknown"
+        WindowsTrace.log("voice: words compared=\(comparison.compared) found=\(comparison.found)/\(comparison.content) delay=\(delay) origin=\(comparison.origin) "
+            + "margin=\(reading.margin.map { String(format: "%.1f", $0) } ?? "unknown") rhythm=\(rhythm.map { String(format: "%.2f", $0) } ?? "unknown")")
         switch comparison.origin {
+        case .loudspeaker where forTheShortcut && !VoiceEvidence.isSurelyWhatPlayed(
+            comparison, margin: reading.margin, rhythm: rhythm, knowsTheDelay: knowsTheDelay): return .mixed
         case .loudspeaker: return .loudspeaker
         case .partly: return .mixed
         case .room:

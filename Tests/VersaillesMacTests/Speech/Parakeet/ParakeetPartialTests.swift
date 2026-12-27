@@ -92,6 +92,30 @@ struct ParakeetPartialTests {
         #expect(await transcriber.calls == [16_000, 32_000, 40_000])
     }
 
+    private struct Marked: ParakeetTranscribing {
+        func transcribe(_ samples: [Float]) async throws -> (text: String, confidence: Double?) { ("sem hora", nil) }
+        func read(_ samples: [Float]) async throws -> ParakeetReading {
+            ParakeetReading(text: "abre as notas", confidence: 0.9, wordMarks: [0, samples.count])
+        }
+    }
+
+    /// Whose they are is told by when they were heard, and a command of the shortcut may run before the final.
+    @Test("a partial says when its words were heard, as the final does", .timeLimit(.minutes(5)))
+    func partialTimes() async throws {
+        let session = ParakeetSpeechSession(locale: "pt-BR", format: format, providerID: "parakeet-local", inference: Marked(),
+                                            partials: .standard, clock: RecordingClock())
+        var published = session.transcripts.makeAsyncIterator()
+        for index in 1...10 {
+            var said = chunk(loud: index > 5)
+            said.hostTimeNanos = 1_000_000_000 + UInt64(index) * 100_000_000
+            try await session.append(said)
+        }
+        let partial = try #require(try await published.next())
+        await session.cancel()
+        #expect(!partial.isFinal)
+        #expect(partial.wordTimes == [1_000_000_000, 2_000_000_000])
+    }
+
     @Test(.timeLimit(.minutes(5))) func silenceCostsNoTranscription() async throws {
         let transcriber = CountingTranscriber()
         let session = session(transcriber)

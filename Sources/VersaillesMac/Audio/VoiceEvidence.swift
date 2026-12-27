@@ -86,6 +86,17 @@ final class VoiceEvidence: @unchecked Sendable {
         if knowsTheDelay, let margin, margin < weak { return rhythm < rhythmOfWhatIsWeak }
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
+    /// The doubt the other way round, for a request made with the shortcut held: whoever holds the key is nearly always who speaks,
+    /// and refusing them costs far more than letting a sentence of a video by. So the delay and the room have to be known, every word
+    /// with a meaning, two at least, among the played ones, and what is left far under a voice and with the rhythm of the sound.
+    /// Where a person was heard over a video, one or another of these was missing.
+    static func isSurelyWhatPlayed(_ comparison: PlayedWords.Comparison, margin: Float?, rhythm: Float?, knowsTheDelay: Bool) -> Bool {
+        guard knowsTheDelay, let margin, let rhythm else { return false }
+        return comparison.content >= 2 && comparison.found == comparison.content
+            && margin <= farUnderAVoice && rhythm >= rhythmOfWhatSurelyPlayed
+    }
+    static let farUnderAVoice: Float = -9
+    static let rhythmOfWhatSurelyPlayed: Float = 0.8
     static let seconds = 20.0
     /// For the name and a request in one breath. With 4 s hardly any long one could be judged, and more than this changes nothing.
     static let secondsAtRest = 5.0

@@ -110,6 +110,9 @@ public protocol PlayerTelling: Sendable {
 
 /// Whether the machine is playing sound that is not the assistant's.
 public protocol MediaPlaybackProbing: Sendable {
+    /// False only where the system never tells what plays, as macOS before 14.2. Everywhere else a nil below is a reading that did not
+    /// come, which proves nothing: not even that there was nothing to read.
+    var saysWhatPlays: Bool { get }
     /// Whether there is something to pause, the sign asked for before the system's play/pause key, which toggles: calls
     /// and games do not count. Nil when the system cannot say.
     func isAudioPlaying() async -> Bool?
@@ -123,6 +126,7 @@ public protocol MediaPlaybackProbing: Sendable {
 }
 
 public extension MediaPlaybackProbing {
+    var saysWhatPlays: Bool { true }
     func isInACall() async -> Bool? { nil }
 
     /// The rule of every system. `playing`: whether each program that plays is on a call, nil for one that may be, as a browser that does

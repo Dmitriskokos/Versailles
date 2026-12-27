@@ -160,6 +160,8 @@ public actor SessionCoordinator {
         /// (`Transcript.wordTimes`) and by when the first one began (`Transcript.earliestStart`), which also tells what question they
         /// answer. Only asked of words nobody measured yet. Nil: nobody can tell.
         public var measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)?
+        /// ``measureVoice`` of words that may still be asked about: nothing of their sound is let go. Of the microphone of the shortcut.
+        public var peekVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)?
         /// Now, on the clock of `Transcript.wordTimes`: when the words of an answer began. Nil: nobody can tell.
         public var hostTime: (@Sendable () -> UInt64)?
         /// Asked once, when the model says that words in doubt (`Transcript.goesOn`) are for the assistant, before anything of
@@ -201,6 +203,7 @@ public actor SessionCoordinator {
             sound: (any SoundLevelKeeping)? = nil,
             recentRequest: RecentRequest = RecentRequest(),
             measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
+            peekVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
             hostTime: (@Sendable () -> UInt64)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
             openApplications: (any OpenApplicationsListing)? = nil,
@@ -218,6 +221,7 @@ public actor SessionCoordinator {
             self.applications = applications
             self.recentRequest = recentRequest
             self.measureVoice = measureVoice
+            self.peekVoice = peekVoice
             self.hostTime = hostTime
             self.mayTakeWordsInDoubt = mayTakeWordsInDoubt
             self.clipboardChanges = clipboardChanges
@@ -591,6 +595,12 @@ public actor SessionCoordinator {
     /// segment that bumps the generation, so a concurrent duplicate interrupt observes the
     /// marker before the first interrupt reaches any `await` and publishes exactly once.
     private var lastInterruptedGeneration: UInt64?
+    /// Stops of a request so far: one that came while words were measured drops them.
+    private var interruptions = 0
+    /// What says whose the last final of the shortcut was, so that its sound is read once however many ask.
+    private var measuredFinal: (id: UUID, text: String, verdict: ComputerVerdict)?
+    /// Of a command that went on before all of its verdict came.
+    private var questionsHeld: (request: UUID, verdict: ComputerVerdict)?
     /// Monotonic token stamped on every detached terminal cleanup (L-R4-2). A delayed cleanup
     /// from an expired turn carries an old token and can never touch coordinator state owned by
     /// a newer turn; its only effects are on the injected observer/voice. Bumped whenever a
@@ -1346,6 +1356,7 @@ public actor SessionCoordinator {
 
     private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
         endVerification()
+        interruptions &+= 1
         // Ahead of the guards: what placed the window is over by then.
         Task { [executor = dependencies.executor] in await executor.forgetWindows() }
         guard isInterruptibleState || activeTurnTask != nil else { return }
@@ -1805,6 +1816,12 @@ public actor SessionCoordinator {
             return
         }
 
+        // The microphone of the shortcut hears this computer too: what it played is told apart before anything is done with it.
+        var transcript = transcript
+        let stopsBefore = interruptions
+        if await isFromThisComputer(transcript) { transcript.measured = .loudspeaker }
+        guard interruptions == stopsBefore, !hasStopped else { return diagnose("transcript dropped: stopped while its sound was read") }
+
         finalTranscriptsReceived += 1
         ownSpeech = UUID()
         currentMentionedApplications = transcript.mentionedApplications
@@ -2016,6 +2033,9 @@ public actor SessionCoordinator {
         stops: Bool,
         during span: SpeechSpan
     ) async {
+        // Nobody's request. A bare stop is not measured, and stops all the same.
+        if transcript.origin == .shortcut, transcript.measured == .loudspeaker { return await setAsideAsTheComputers() }
+
         // A yes to the model's question goes through the same door. One that does not approve still answers, as words that may have come out
         // of this computer: whatever the request does then is asked about.
         var isProven = true
@@ -2324,6 +2344,39 @@ public actor SessionCoordinator {
     private func measure(_ words: String, _ times: [UInt64]?, _ began: UInt64?) async -> MeasuredVoice? {
         guard let times, !times.isEmpty else { return nil }
         return await dependencies.measureVoice?(words, times, began)
+    }
+
+    /// Whether words said with the shortcut held were measured to come out of this computer.
+    public func isFromThisComputer(_ transcript: Transcript) async -> Bool {
+        guard let verdict = verdict(on: transcript) else { return transcript.measured == .loudspeaker }
+        return await verdict.saysSo()
+    }
+
+    /// Nil when there is nothing to measure: the words are not of the shortcut, or say no times, or only stop the assistant.
+    private func verdict(on transcript: Transcript) -> ComputerVerdict? {
+        if transcript.isFinal, let last = measuredFinal, last.id == transcript.id, last.text == transcript.text { return last.verdict }
+        guard transcript.origin == .shortcut, transcript.measured == nil, let times = transcript.wordTimes, !times.isEmpty,
+              let measure = dependencies.peekVoice, !StopPhrases.stopsTheAssistant(transcript.text) else { return nil }
+        let verdict = ComputerVerdict { [words = transcript.text, began = transcript.earliestStart] in
+            await measure(words, times, began) == .loudspeaker
+        }
+        if transcript.isFinal { measuredFinal = (transcript.id, transcript.text, verdict) }
+        return verdict
+    }
+
+    /// A command of `transcript` went on before all of its verdict came: no question of it is asked before that.
+    public func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) { questionsHeld = (transcript, verdict) }
+
+    /// Words this computer played were held for a request: no order, and no more of them.
+    private func setAsideAsTheComputers() async {
+        diagnose("request set aside reason=loudspeaker")
+        await dependencies.router.cancelSpeculation()
+        // A turn that runs goes on: what the computer said neither takes its place nor changes what the pill says of it.
+        guard activeTurnTask == nil, pendingConfirmation == nil, !hasStopped else { return }
+        activeTurnGeneration &+= 1
+        let generation = activeTurnGeneration
+        await presentNotice(SpokenMessages.thatWasTheComputer(), generation: generation, speak: false)
+        await transition(to: .idle, detail: nil, expectedGeneration: generation)
     }
 
     /// Whether an answer may be the assistant's own voice: the question it reads out has these very words, and it was
@@ -9897,6 +9950,11 @@ public actor SessionCoordinator {
         expectedTerms: [String],
         generation: UInt64
     ) async -> ConfirmationOutcome {
+        // The command that asks went on before the whole verdict of its words: no question of it is asked before that.
+        if let held = questionsHeld, held.request == turnRequest?.transcript.id, await held.verdict.saysSo() {
+            diagnose("confirmation not asked reason=loudspeaker")
+            return .cancelled
+        }
         // M16: whoever confirms reads first what will be left empty ("Não preencho senha nem cartão.").
         var shown = asked
         shown.summary = withheldDataPrefixed(asked.summary)
