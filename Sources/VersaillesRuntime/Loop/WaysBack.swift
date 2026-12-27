@@ -169,12 +169,25 @@ struct WaysBack: Sendable {
         }
         // First, and only while what this opened is still in front: closing it here would bring any other.
         if let before = opening.frontBefore, before.pid != opening.app.pid {
-            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
-                do { try await applications.activate(before) } catch { return false }
-            }
+            do {
+                if try await dependencies.observer.isInFront(opening.app) { try await applications.activate(before) }
+            } catch { return false }
         }
         guard let start = opening.launchedSince else { return true }
         do { try await applications.quit(opening.app, launchedSince: start) } catch { return false }
         return true
+    }
+}
+
+extension Observer {
+    /// Whether `app` is still in front, which one that cannot be read is not. A screen out of reach is no answer: nothing is done behind it.
+    func isInFront(_ app: AppRef) async throws(ScreenOutOfReach) -> Bool {
+        do {
+            return try await readNow().snapshot.app.pid == app.pid
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return false
+        }
     }
 }

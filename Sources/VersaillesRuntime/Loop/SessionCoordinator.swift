@@ -2975,7 +2975,13 @@ public actor SessionCoordinator {
         turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
         }
-        if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
+        let wentBack: (taken: OpeningTakenBack, stillOpen: String?)?
+        do throws(ScreenOutOfReach) {
+            wentBack = try await openingTakenBack(by: transcript)
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let (taken, stillOpen) = wentBack {
             guard let request = taken.request else {
                 launchDetachedTeardownIfActive(generation: generation)
                 await presentNotice(stillOpen.map { appText("Voltei atrás, mas o app \($0) continua aberto.", "I went back, but \($0) is still open.") }
@@ -10483,21 +10489,21 @@ public actor SessionCoordinator {
     // MARK: - The rest of a speech whose beginning ran
 
     /// The person changed their mind about what the beginning of this sentence opened: it goes, and what they were in comes back.
-    /// `stillOpen`: the name of an app that could not be closed.
-    private func openingTakenBack(by transcript: Transcript) async -> (taken: OpeningTakenBack, stillOpen: String?)? {
+    /// `stillOpen`: the name of an app that could not be closed. Throws when the screen went out of reach, and then the request ends there.
+    private func openingTakenBack(by transcript: Transcript) async throws(ScreenOutOfReach) -> (taken: OpeningTakenBack, stillOpen: String?)? {
         let before = openingOfThisSentence(transcript)
         openingToTakeBack = nil
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
         // First, and only while what this opened is still in front: closing it here would bring any other.
         if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) {
-            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
-                try? await applications.activate(before)
+            if try await dependencies.observer.isInFront(opening.app) {
+                do { try await applications.activate(before) } catch let reason as ScreenOutOfReach { throw reason } catch {}
             }
         }
         var stillOpen: String?
         if let start = opening.launchedSince {
-            do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
+            do { try await applications.quit(opening.app, launchedSince: start) } catch let reason as ScreenOutOfReach { throw reason } catch { stillOpen = opening.app.name }
         }
         diagnoseMark("takenBack")
         return (taken, stillOpen)

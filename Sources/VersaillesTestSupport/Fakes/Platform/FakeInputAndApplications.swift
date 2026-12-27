@@ -71,6 +71,7 @@ public final class FakeApplicationController: ApplicationController, @unchecked 
 
     public func quit(_ app: AppRef, launchedSince start: Date) async throws {
         try state.withValue { value in
+            if let reason = value.outOfReach { throw reason }
             if value.refusesCommands { throw VersaillesError.providerUnavailable("\(app.name) stays open") }
             value.quitApplications.append(app)
             value.running.removeAll { $0 == app }
