@@ -902,9 +902,8 @@ public final class InvocationPanelController {
     }
 
     /// No key was held for these words: the microphone was open, and the gate is told what else could be heard.
-    /// `isOver`: they were all said, and what plays by now is no sound of theirs.
-    private func markedAsConversation(_ heard: Transcript, isOver: Bool = false) -> Transcript {
-        if !isOver { noticeSound() }
+    private func markedAsConversation(_ heard: Transcript) -> Transcript {
+        noticeSound()
         if !heard.text.isEmpty { utteranceHasWords = true }
         var transcript = heard
         transcript.origin = .openMicrophone
@@ -915,15 +914,20 @@ public final class InvocationPanelController {
     /// The answer to the question on the screen, or what sounds like a stop, says what it was heard over and what the microphone measured, as a request
     /// does, and whether it had the name.
     func markedAsAnswer(_ heard: Transcript) async -> Transcript {
-        // The question listened the whole time it was there, and knows of what began meanwhile (`QuietWatch`).
-        var answer = markedAsConversation(heard, isOver: true)
+        // Read before anything is waited for: the next sentence has marks of its own.
+        let hadHeardSound = utteranceHeardSound
+        var answer = markedAsConversation(heard)
         utteranceHeardSound = false
         utteranceHasWords = false
         if let words = conversation?.saidByName(heard.text) {
             answer.text = words
             answer.origin = .wakePhrase
         }
-        let isAnAnswer = await (coordinator as? InvocationCoordinatorAdapter)?.session.isAnswer(answer.text) ?? ConfirmationMatcher.isAnswer(answer.text)
+        let session = (coordinator as? InvocationCoordinatorAdapter)?.session
+        let isAnAnswer = await session?.isAnswer(answer.text) ?? ConfirmationMatcher.isAnswer(answer.text)
+        // What plays by now began after the words, or during them: the question knows which, for it listened the whole time (`QuietWatch`).
+        // Of a request that would take its place, nobody else knows.
+        if isAnAnswer, await session?.pendingQuestion != nil { answer.conversation = hadHeardSound ? .playing : .silence }
         // Not the rest: whoever is in the room, talk over sound takes no question's place.
         if answer.conversation == .playing, !StopPhrases.stopsTheAssistant(answer.text), isAnAnswer
             || StopPhrases.isStop(normalized: TextNormalizer.normalize(answer.text), config: .default, isAtWork: true) {

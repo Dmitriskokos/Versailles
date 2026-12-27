@@ -21,11 +21,14 @@ struct HeldAnswerTests {
         var isListeningNow: Bool { starts > stops }
         private let said: String?
         private let fails: Bool, isSlow: Bool
+        private let clock: SessionTime?
 
         /// `said`: what the recognizer has ready when the speech is finished.
         /// `isSlow`: the text comes later, with `write`.
-        init(_ said: String?, fails: Bool = false, isSlow: Bool = false) {
+        /// `clock`: its words say when they began, as those of a microphone left open do.
+        init(_ said: String?, fails: Bool = false, isSlow: Bool = false, clock: SessionTime? = nil) {
             self.isSlow = isSlow
+            self.clock = clock
             self.said = said
             self.fails = fails
             (events, continuation) = AsyncStream.makeStream(of: VoiceEvent.self)
@@ -46,9 +49,10 @@ struct HeldAnswerTests {
         }
         nonisolated func hear(_ text: String, final: Bool = false, pause: Bool = false) {
             let now = Date()
-            continuation.yield(.transcript(Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: now,
-                                                      updatedAt: now, providerID: "test", origin: .openMicrophone,
-                                                      endsSegment: pause)))
+            var heard = Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test",
+                                   origin: .openMicrophone, endsSegment: pause)
+            heard.heardSince = clock?.host
+            continuation.yield(.transcript(heard))
         }
     }
 
@@ -156,13 +160,16 @@ struct HeldAnswerTests {
     /// The session's time, which only the test moves: a loaded machine never lets a question run out by itself.
     private final class SessionTime: @unchecked Sendable {
         private let lock = NSLock()
-        private var time = ContinuousClock.now
+        private let origin = ContinuousClock.now
+        private lazy var time = origin
         var now: ContinuousClock.Instant { lock.withLock { time } }
+        /// The same moment on the clock of `Transcript.heardSince`, which began long before.
+        var host: UInt64 { 1_000_000_000_000 + UInt64(origin.duration(to: now) / .nanoseconds(1)) }
         func pass(_ duration: Duration) { lock.withLock { time = time.advanced(by: duration) } }
         var source: TextModelWaitClock {
             TextModelWaitClock(now: { self.now }, sleep: { deadline in
                 while self.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            })
+            }, leaps: true)
         }
         private var asleep: [UUID: ContinuousClock.Instant] = [:]
         /// Whether somebody's time came and they did not wake up yet.
@@ -201,10 +208,13 @@ struct HeldAnswerTests {
 
     /// Shows nothing and answers nothing: the question is only the session's, with no screen to wait for.
     private struct NoOverlay: Overlay {
+        /// The question it was last given.
+        let asked = SharedID()
         func show(state: AgentState, detail: String?) async {}
         func highlight(_ rect: Rect, style: HighlightStyle) async {}
         func showPointerIntent(at point: Point) async {}
         func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
+            asked.set(request.id)
             for await _ in AsyncStream<Void>(Void.self, { _ in }) {}
             return false
         }
@@ -233,7 +243,7 @@ struct HeldAnswerTests {
         let session: SessionCoordinator
         let controller: InvocationPanelController
         let model = InvocationPanelModel()
-        let overlay = NotchOverlay(reduceMotion: { true })
+        let overlay = NotchOverlay(reduceMotion: { true }), offScreen = NoOverlay()
         let executor = Executor(), router: Router, seen = Seen(), time = SessionTime(), journal = ActionJournal()
 
         init(_ reason: SafetyReason = .send, playing: Bool = false, asks: Bool = true, questions: Int = 1, speaker: SlowToFallSilent? = nil) async {
@@ -241,8 +251,8 @@ struct HeldAnswerTests {
             let pipeline = VoicePipeline(dependencies: .init(audioInput: FakeAudioInput(), speechToText: FakeSpeechToText()))
             session = SessionCoordinator(
                 dependencies: .init(router: router, gate: Gate(reason: reason), executor: executor, observer: Screen(),
-                                    voice: speaker ?? pipeline, overlay: speaker == nil ? overlay : NoOverlay(), journal: journal, eventBus: EventBus(),
-                                    mediaPlayback: Playback(playing: playing)),
+                                    voice: speaker ?? pipeline, overlay: speaker == nil ? overlay : offScreen, journal: journal, eventBus: EventBus(),
+                                    mediaPlayback: Playback(playing: playing), hostTime: { [time] in time.host }),
                 configuration: .init(silentMode: true, reopenListeningOnAsk: false, answerShortcut: "Fn+Control"),
                 applicationResolver: nil, timeSource: time.source)
             let seen = seen
@@ -328,9 +338,9 @@ struct HeldAnswerTests {
         _ = await asking.value
     }
 
-    @Test("pressing cancels nothing; the words appear under the question; releasing runs the step", arguments: [false, true])
-    func holdingAnswers(soundPlaying: Bool) async throws {
-        let bench = await Bench(playing: soundPlaying)
+    @Test("pressing cancels nothing; the words appear under the question; releasing runs the step")
+    func holdingAnswers() async throws {
+        let bench = await Bench()
         let voice = Voice("pode mandar")
         let answer = bench.press(voice)
         await Self.until { bench.seen.lines == [HeldAnswer.speakNow] }
@@ -365,7 +375,7 @@ struct HeldAnswerTests {
         await bench.end()
     }
 
-    @Test("a yes that is not enough, or silence, says how to answer and keeps the question", arguments: ["sim", nil])
+    @Test("what is no whole yes, or silence, says how to answer and keeps the question", arguments: ["ok", nil])
     func notEnough(words: String?) async {
         let bench = await Bench()
         for _ in 0..<2 {
@@ -374,20 +384,20 @@ struct HeldAnswerTests {
             await Self.until { bench.seen.ending != nil }
             #expect(bench.overlay.isAsking && bench.seen.closed == 0)
             #expect(bench.overlay.presentedHint == (words == nil
-                ? SpokenMessages.howToConfirm(shortcut: "Fn+Control", saying: SpokenMessages.isPortuguese() ? "pode mandar" : "yes, send")
+                ? SpokenMessages.howToConfirm(shortcut: "Fn+Control", saying: AnswerGate.words(portuguese: SpokenMessages.isPortuguese()))
                 : Self.notTheWords))
         }
         #expect(await bench.executor.steps == 0)
         await bench.end()
     }
 
-    /// What the pill says to a "sim".
+    /// What the pill says to an "ok".
     private static let notTheWords = AnswerSetAside.notTheWords.line(saying: AnswerGate.words(portuguese: SpokenMessages.isPortuguese()))
 
     @Test("pressing again while the first microphone closes answers too, one microphone at a time")
     func pressingAgain() async {
         let bench = await Bench()
-        let first = Voice("sim"), second = Voice("pode mandar")
+        let first = Voice("ok"), second = Voice("sim")
         let answer = bench.press(first)
         await Self.until { await first.starts == 1 }
         answer.release()
@@ -427,7 +437,7 @@ struct HeldAnswerTests {
         await bench.end()
     }
 
-    @Test("a first answer that is not enough, or has no word, leaves the question to the second", arguments: ["sim", nil])
+    @Test("a first answer that is not enough, or has no word, leaves the question to the second", arguments: ["ok", nil])
     func theSecondOpensAfterTheFirst(words: String?) async {
         let bench = await Bench()
         let first = Voice(nil, isSlow: true), second = Voice("pode mandar")
@@ -455,7 +465,7 @@ struct HeldAnswerTests {
         #expect(next.isBecomingWords, "the first still is")
         let last = bench.press(third, after: next)
         #expect(last.isWaiting)
-        first.write("sim")
+        first.write("ok")
         await Self.until { await third.starts == 1 }
         #expect(await second.starts == 0, "let go before it could open")
         #expect(bench.seen.endings == [.taken, .dropped])
@@ -598,7 +608,7 @@ struct HeldAnswerTests {
         playing: @escaping () -> Bool = { false }, measured: @escaping () -> MeasuredVoice? = { nil }, isRequest: @escaping (String) -> Bool = { _ in true },
         saidByName: @escaping (String) -> String? = { _ in nil }
     ) async -> (InvocationPanelController, Voice) {
-        let voice = Voice(nil)
+        let voice = Voice(nil, clock: bench.time)
         let controller = InvocationPanelController(
             model: InvocationPanelModel(), voice: voice, coordinator: InvocationCoordinatorAdapter(session: bench.session),
             // On the real clock a stalled machine took longer than the microphone's limit: the pill failed, and no words were taken.
@@ -618,17 +628,18 @@ struct HeldAnswerTests {
         return (controller, voice)
     }
 
-    @Test("in a conversation, the button's word or the act said in silence answers, a yes alone does not, and none is a command", arguments: [
-        ("pode fechar", false, nil as MeasuredVoice?, 1), ("confirmar", false, nil, 1), ("sim", false, nil, 0),
+    @Test("in a conversation, any yes said in silence, or measured to be in the room, answers, and none is a command", arguments: [
+        ("pode fechar", false, nil as MeasuredVoice?, 1), ("confirmar", false, nil, 1), ("sim", false, nil, 1),
         ("pode fechar", true, nil, 0), ("confirmar", true, nil, 0), ("confirmar", true, .room, 1),
         // The question heard sound in it: a capture that says otherwise missed it.
         ("confirm", true, .silence, 0),
-        ("sim", true, .room, 0),
+        ("sim", true, .room, 1), ("sim", true, nil, 0),
     ])
     func answeringInAConversation(words: String, playing: Bool, measured: MeasuredVoice?, steps: Int) async {
         let bench = await Bench(.possibleDataLoss, playing: playing, asks: false)
         let (controller, voice) = await conversation(bench, playing: { playing }, measured: { measured })
         #expect(bench.overlay.isAsking)
+        bench.time.pass(.seconds(1))
         voice.hear(words)
         // Longer than a pause: a command said here would be waiting for the question's end by now.
         try? await Task.sleep(for: .milliseconds(900))
@@ -749,7 +760,8 @@ struct HeldAnswerTests {
         let speaker = SlowToFallSilent()
         let bench = await Bench(.possibleDataLoss, asks: false, speaker: speaker)
         let (controller, voice) = await conversation(bench, asks: false, saidByName: { $0.hasPrefix("Versailles, ") ? String($0.dropFirst(12)) : nil })
-        await Self.until { await bench.session.pendingQuestion != nil }
+        await Self.until { bench.offScreen.asked.take() != nil }
+        bench.time.pass(.seconds(1))
         await speaker.hold()
         voice.hear("confirmar", final: true)
         voice.hear(words, final: true)
@@ -820,6 +832,7 @@ struct HeldAnswerTests {
         voice.hear("tela cheia", pause: true)
         await Self.until { bench.overlay.isAsking }
         voice.hear("Tela cheia.", final: true)
+        bench.time.pass(.seconds(1))
         voice.hear("confirmar", final: true)
         await Self.until {
             if await bench.router.requests.count > 1 { return true }
@@ -854,6 +867,7 @@ struct HeldAnswerTests {
         hasSound = true
         voice.hear("tela cheia", final: true)
         // Read only after that one: over sound, it is measured first.
+        voice.hear("confirmar")
         voice.hear("confirmar", final: true)
         await Self.until { answersRead == 1 }
         #expect(controller.waitingClausesForTesting == 1)

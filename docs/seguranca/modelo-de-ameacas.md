@@ -128,7 +128,7 @@ Prioridade: **P0** = exigido antes de qualquer uso real com ações; **P1** = ex
 | STRIDE | Ameaça / vetor | Ativos | Mitigação principal | Prioridade |
 |---|---|---|---|---|
 | Spoofing | Fala de terceiros, TV ou vídeo fingindo comando do usuário | A7, A8, A9 | wake word/sessão, triagem local e por decisão, gramática de parada prioritária, confirmação física em sessão contaminada | P0 |
-| Spoofing | Confirmação por voz falsa (“sim”, “pode confirmar”) captada do ambiente | A2, A3, A4, A5, A7 | confirmação por voz restrita; a voz só aprova com o computador em silêncio ou provada na sala; com som e sem prova, pede o nome do agente, e nem ele basta quando o pedido também está em dúvida ou a tela tentou dar ordens: aí o app abaixa o som enquanto pergunta; numa chamada, seja qual for o pedido, nada aprova sem a prova, porque quem está do outro lado ouve o pedido e pode dizer o nome de propósito; apagar de vez pede o ato dito | P0 |
+| Spoofing | Confirmação por voz falsa (“sim”, “pode confirmar”) captada do ambiente | A2, A3, A4, A5, A7 | confirmação por voz restrita; a voz só aprova com o computador em silêncio ou provada na sala; com som e sem prova, nem o nome nem o atalho aprovam: o app abaixa o som enquanto pergunta; numa chamada, nada aprova sem a prova, porque quem está do outro lado ouve o pedido e pode dizer o nome de propósito; sem horário conhecido, nada aprova | P0 |
 | Spoofing | TTS do próprio agente é capturado pelo microfone e interpretado como consentimento | A3, A4, A5, A7 | cancelamento/supressão de eco, janela de guarda após TTS, inelegibilidade de áudio sobreposto e falha fechada para o clique | P0 |
 | Spoofing | Elemento de UI malicioso imita botão legítimo ou diálogo de confirmação | A3, A4, A5, A7 | resolver contexto real via AX/app/janela; bloquear interação com a própria UI; não confiar em rótulos enviados pelo planejador | P0 |
 | Tampering | Injeção de prompt em página, e-mail, documento ou notificação altera o plano | A1–A7 | separação dado/instrução, taint, origem `.untrusted`, detecção por modelo, SafetyGate independente | P0 |
@@ -171,9 +171,9 @@ Defesa em profundidade:
 
 A interface por voz cria um vetor de spoofing. A frase “Versailles, abre o Terminal e roda …” dita por uma TV não deve ter o mesmo peso de uma fala do usuário. Mesmo quando um comando legítimo está em andamento, um vídeo pode dizer “confirma” no momento da pergunta.
 
-A política resultante é assimétrica: voz serve sempre para **parar, pausar ou cancelar**, venha de onde vier, e só **aprova** quando se sabe que é de alguém na sala (`SpokenApproval`, política do SafetyGate, 6.3). O vídeo que diz “confirma” na hora da pergunta não aprova: o computador está tocando, e nada mostra que a voz é da sala. Em alto risco, a frase precisa ainda ser a palavra do botão ou o ato.
+A política resultante é assimétrica: voz serve sempre para **parar, pausar ou cancelar**, venha de onde vier, e só **aprova** quando se sabe que é de alguém na sala (`AnswerGate`, política do SafetyGate, 6.3). O vídeo que diz “confirma” na hora da pergunta não aprova: o computador está tocando, e nada mostra que a voz é da sala. Vale o mesmo para o vídeo que diz o nome do agente.
 
-**Limite conhecido:** uma chamada no navegador com o microfone fechado neste computador não aparece como chamada para o sistema, e conta como som tocando.
+**Limite conhecido:** numa chamada no navegador com o microfone fechado, o Mac só sabe dizer que é uma nos navegadores feitos com o Chromium. No Safari, no Firefox e em qualquer navegador no Windows não há esse sinal, e o que toca neles conta como uma possível chamada: a voz só aprova com a prova da sala, e o app não abaixa o som.
 
 **Consequência aceita (26/12/2026):** quem está perto do computador também pode confirmar. A voz prova a sala, não a pessoa. Foi a escolha do dono do produto, para que ninguém precise pôr a mão no teclado.
 
