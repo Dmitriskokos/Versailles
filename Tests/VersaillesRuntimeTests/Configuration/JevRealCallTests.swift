@@ -119,7 +119,7 @@ struct JevRealCallTests {
 
         let r400 = await tester.testJevWithRealCall(jev(baseURL: server.url("/bad400")))
         #expect(r400.failure == .requestRejected)
-        #expect(r400.messagePtBR == appText("O provedor recusou o pedido de teste (400): Invalid image request", "The provider rejected the test request (400): Invalid image request"))
+        #expect(r400.messagePtBR == appText("O provedor recusou o pedido de teste (400): Invalid image request. Confira a chave e o endereço do provedor.", "The provider rejected the test request (400): Invalid image request. Check the key and the provider address."))
     }
 
     @Test func status429And503AreTransient() async throws {
@@ -178,7 +178,9 @@ struct JevRealCallTests {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 422, body: Data(body.utf8)) }
         let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
         let reason = try #require(report.messagePtBR.split(separator: ":", maxSplits: 1).last)
-        #expect(reason.trimmingCharacters(in: .whitespaces).count <= ProviderConnectionTester.reasonLimit)
+            .trimmingCharacters(in: .whitespaces)
+        let serverReason = String(reason.split(separator: ". Confira a chave").first ?? "")
+        #expect(serverReason.count <= ProviderConnectionTester.reasonLimit)
         assertNoKey(report)
         #expect(!report.messagePtBR.contains("sk-live"))
 
@@ -194,7 +196,7 @@ struct JevRealCallTests {
         for body in ["", "<html><body>Bad Request</body></html>"] {
             let transport = StubTransport { _ in HTTPResponse(statusCode: 422, body: Data(body.utf8)) }
             let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
-            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (422).", "The provider rejected the test request (422)."))
+            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (422). Confira a chave e o endereço do provedor.", "The provider rejected the test request (422). Check the key and the provider address."))
         }
     }
 

@@ -678,7 +678,7 @@ final class AppComposition {
                 if let voiceTest { await observe(current, events: events, for: voiceTest) }
                 guard let pipeline = await current.invocationVoicePipeline else {
                     ShortcutTrace.log("invocation stopped: session has no voice pipeline", level: .error)
-                    showFailure(appText("Não foi possível preparar a escuta.", "Couldn't get listening ready."), ticket: ticket)
+                    showFailure(appText("Não foi possível preparar a escuta. Tente de novo.", "Couldn't get listening ready. Try again."), ticket: ticket)
                     return
                 }
                 if let activation { await pipeline.expectVoice(like: activation.voiceLevel) }
@@ -1251,7 +1251,7 @@ final class AppComposition {
             await current.stop()
             return succeeded
         } catch {
-            model.notice = appText("Não foi possível concluir o comando digitado.", "Couldn't complete the typed command.")
+            model.notice = appText("Não foi possível concluir o comando digitado. Tente de novo.", "Couldn't complete the typed command. Try again.")
             return false
         }
     }
@@ -1399,7 +1399,7 @@ final class AppComposition {
                 await current.beginListening()
                 switch await watch.value {
                 case .idle: success = await completion.succeeded()
-                case .error: model.notice = appText("Não foi possível concluir o comando de voz.", "Couldn't complete the voice command.")
+                case .error: model.notice = appText("Não foi possível concluir o comando de voz. Tente de novo.", "Couldn't complete the voice command. Try again.")
                 default: break
                 }
             case .text(let text):

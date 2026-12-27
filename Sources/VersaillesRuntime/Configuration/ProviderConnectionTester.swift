@@ -871,7 +871,9 @@ public struct ProviderConnectionTester: Sendable {
             // Not transient: the provider refused this exact request, so retrying cannot help.
             failure = .requestRejected
             let reason = Self.serverReason(from: response.body, secret: secret)
-            message = appText("O provedor recusou o pedido de teste (\(status))", "The provider rejected the test request (\(status))") + (reason.map { ": \($0)" } ?? ".")
+            let hint = appText("Confira a chave e o endereço do provedor.", "Check the key and the provider address.")
+            message = appText("O provedor recusou o pedido de teste (\(status))", "The provider rejected the test request (\(status))")
+                + (reason.map { ": \($0). " } ?? ". ") + hint
         default:
             failure = .serverError
             message = appText("O servidor respondeu de um jeito inesperado (\(status)). Tente de novo em instantes.", "The server responded in an unexpected way (\(status)). Try again in a moment.")
