@@ -294,7 +294,7 @@ bool isEmptyBox(IUIAutomationElement* element) {
 bool carriesText(IUIAutomationElement* element) {
     BSTR name = nullptr;
     const bool read = SUCCEEDED(element->get_CurrentName(&name));
-    const bool anything = !name || SysStringLen(name) == 0 || wcsspn(name, L" \t\r\n") != SysStringLen(name);
+    const bool anything = name && wcsspn(name, L" \t\r\n") != SysStringLen(name);
     SysFreeString(name);
     return read && anything;
 }
@@ -325,39 +325,44 @@ bool findDialogs(IUIAutomation* uia, IUIAutomationElement* root, std::vector<REC
     return true;
 }
 
-// Whether all that is read under `parent` is in notices, which are added to `notices`: how many notices there are,
-// 0 when something else is there, or more than `left` elements would have to be asked, and -1 when the program did not answer.
+// Whether all that is read under `parent` is in notices, which are added to `notices`: how many notices there are
+// with something in sight, 0 when something readable is there, -2 when nothing readable is there at all, and -1 when
+// the program did not answer or more than `left` elements would have to be asked.
 int readsOnlyNotices(IUIAutomationTreeWalker* walker, IUIAutomationElement* parent, std::vector<RECT>& notices, int& left) {
     ComPtr<IUIAutomationElement> child;
     if (FAILED(walker->GetFirstChildElement(parent, child.out()))) return -1;
     int seen = 0;
+    bool anything = false;
     while (child) {
         if (--left < 0) return -1; // not known to be only notices: cover the window whole
         if (isNotice(child.get())) {
             RECT at{};
             if (FAILED(child->get_CurrentBoundingRectangle(&at))) return -1;
-            if (!IsRectEmpty(&at)) { notices.push_back(at); seen++; }
+            if (!IsRectEmpty(&at)) { notices.push_back(at); seen++; anything = true; }
         } else {
             ComPtr<IUIAutomationElement> inside;
             if (FAILED(walker->GetFirstChildElement(child.get(), inside.out()))) return -1;
             if (!inside) {
-                // Nothing under it: only what it carries itself counts, and an empty box carries nothing.
+                // Nothing under it: only what it carries itself counts. A text with words in it is content; an empty
+                // box, and an empty line of a document, carry nothing.
                 CONTROLTYPEID type = 0;
-                if (SUCCEEDED(child->get_CurrentControlType(&type)) && type == UIA_TextControlTypeId && carriesText(child.get())) return 0;
-                if (!isEmptyBox(child.get())) return 0;
+                if (SUCCEEDED(child->get_CurrentControlType(&type)) && type == UIA_TextControlTypeId) {
+                    if (carriesText(child.get())) return 0;
+                } else if (!isEmptyBox(child.get())) return 0;
             }
             if (inside) {
                 const int within = readsOnlyNotices(walker, child.get(), notices, left);
-                if (within < 0) return within;
+                if (within == -1) return within;
                 if (within == 0) return 0;
-                seen += within;
+                if (within == -2) { /* nothing readable under it */ }
+                else { seen += within; anything = true; }
             }
         }
         ComPtr<IUIAutomationElement> next;
         if (FAILED(walker->GetNextSiblingElement(child.get(), next.out()))) return -1;
         child = std::move(next);
     }
-    return seen;
+    return anything ? seen : -2;
 }
 
 // What is left of `areas` outside `hole`.
@@ -400,7 +405,7 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
         if (IsRectEmpty(&over)) return false; // no place for the page: cover the window whole
         int left = 100;
         const int only = readsOnlyNotices(walker.get(), page.get(), notices, left);
-        if (only < 0) return false;
+        if (only == -1) return false;
         if (only == 0) notices.clear();
         else if (notices.empty()) {
             // A page with nothing of its own left in it, as when a notice took its place or another one is on its way:
