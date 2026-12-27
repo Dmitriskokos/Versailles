@@ -63,7 +63,7 @@ LIB="$STAGE/usr/lib/versailles" SHARE="$STAGE/usr/share"
 SHELL_FOLDER="$SHARE/gnome-shell/extensions/$EXTENSION"
 install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
-install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/way-back.js Resources/NameSound/versailles.f16 "$LIB/"
+install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/way-back.js Resources/linux/AdwaitaSans-Regular.ttf Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 # What puts the next version in, as the administrator, and the key it checks it with: the one of the app.
 install -m 755 Resources/linux/versailles-install "$LIB/"
@@ -85,7 +85,7 @@ fi
 install -D -m 644 Resources/AppIcon/AppIcon.svg "$SHARE/icons/hicolor/scalable/apps/$APP.svg"
 install -D -m 644 "Resources/linux/$APP.desktop" "$SHARE/applications/$APP.desktop"
 install -D -m 644 LICENSE "$SHARE/doc/versailles/copyright"
-install -m 644 NOTICE "$SHARE/doc/versailles/NOTICE"
+install -m 644 NOTICE Resources/linux/AdwaitaSans-OFL.txt "$SHARE/doc/versailles/"
 
 # The libraries the programs are linked to, with the versions they need.
 install -d "$OUT/linux/deps/debian"

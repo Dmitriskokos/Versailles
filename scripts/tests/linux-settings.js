@@ -27,6 +27,8 @@ function bounds(text) {
 const voice = bounds('Voice'), general = bounds('General'), version = bounds('Version');
 if (voice.get_y() !== general.get_y() || voice.get_x() >= general.get_x() || general.get_y() >= version.get_y())
     throw new Error('Both sections must sit side by side above the selected page');
+const written = words[0].get_pango_context();
+if (written.load_font(written.get_font_description()).describe().get_family() !== 'Adwaita Sans') throw new Error('The window has the face that comes with it');
 
 /** Draws one description again and says where each word is. */
 function draw(description, page, height = 554) {

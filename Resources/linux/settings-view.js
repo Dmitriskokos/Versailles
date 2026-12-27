@@ -7,6 +7,7 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
+import PangoCairo from 'gi://PangoCairo';
 import {scene} from './settings-scenes.js';
 import {dial, grip, guideGlass, keycaps, mark, minus, padlock, ribbonArt, themePreview, tick, wave} from './settings-art.js';
 import {Rows} from './settings-rows.js';
@@ -1364,7 +1365,9 @@ export class Settings {
 }
 
 export function installStyle() {
-    const style = new Gtk.CssProvider();
-    style.load_from_file(Gio.File.new_for_uri(import.meta.url).get_parent().get_child('settings.css'));
+    const style = new Gtk.CssProvider(), folder = Gio.File.new_for_uri(import.meta.url).get_parent();
+    // The desktop of Ubuntu has another face, and the sizes and weights were matched with the Mac in this one. Only this window has it.
+    PangoCairo.FontMap.get_default().add_font_file(folder.get_child('AdwaitaSans-Regular.ttf').get_path());
+    style.load_from_file(folder.get_child('settings.css'));
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
 }

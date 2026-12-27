@@ -49,6 +49,7 @@ check "the installer of the next versions runs, and only the administrator write
 check "it checks them with the key of the app" cmp "$WORK/open/usr/lib/versailles/update-key.pem" <("$ROOT/scripts/update-public-key.sh")
 check "the menu of the icon opens the way back, which brings all it needs" test -f "$WORK/open$(sed -n 's/^Exec=.*gjs -m //p' "$WORK/open/usr/share/applications/dev.versailles.Versailles.desktop")" \
     -a -f "$WORK/open/usr/lib/versailles/back.js"
+check "the face of the window comes with its license" test -f "$WORK/open/usr/lib/versailles/AdwaitaSans-Regular.ttf" -a -f "$WORK/open/usr/share/doc/versailles/AdwaitaSans-OFL.txt"
 check "the system asks for the password every time, and by that installer alone" python3 - "$WORK/open" <<'END'
 import sys, xml.etree.ElementTree as tree
 actions = tree.parse(sys.argv[1] + "/usr/share/polkit-1/actions/dev.versailles.install.policy").findall("action")
@@ -73,6 +74,10 @@ if gjs -c 'imports.gi.versions.Gtk = "4.0"; imports.gi.versions.Adw = "1"; impor
     cp "$ROOT/scripts/tests/linux-settings.js" "$WORK/open/scripts/tests/"
     check "the window draws its pages from a clone" window_draws "$ROOT"
     check "and from the package" window_draws "$WORK/open"
+    # A computer with one face, and not that of the window.
+    printf '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>%s/fonts</cachedir></fontconfig>\n' "$WORK" > "$WORK/fonts.conf"
+    few_faces() { FONTCONFIG_FILE="$WORK/fonts.conf" "$@"; }
+    check "and where its face is not installed" few_faces window_draws "$WORK/open"
 else
     echo "  SKIP: the window of Settings needs gjs, GTK 4, libadwaita and a display"
 fi

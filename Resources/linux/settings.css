@@ -34,6 +34,8 @@
     --caption: .6962rem;
     background: var(--paper);
     color: var(--ink);
+    /* The one that comes with the window (`installStyle`). */
+    font-family: "Adwaita Sans", sans-serif;
     font-size: var(--body);
     --heavier: 0;
     font-weight: calc(400 + var(--heavier));
