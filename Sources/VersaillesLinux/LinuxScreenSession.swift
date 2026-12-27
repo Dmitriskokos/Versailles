@@ -12,8 +12,9 @@ extension WindowsSessionAssembly {
         dependencies.frontWaiter = LinuxFrontApplicationWaiter()
         dependencies.newItemMenuProbe = LinuxNewItemProbe()
         dependencies.openApplications = LinuxOpenApplications()
+        dependencies.applications = test.applications ?? applications
         dependencies.clipboardChanges = { GnomeShell().copies() }
-        dependencies.mediaPlayback = LinuxMedia()
+        dependencies.mediaPlayback = LinuxMedia(soundPlaying: soundPlaying)
     }
 
     func connectScreen(to engine: inout TurnRouterEngine, over applications: any FastPathApplicationResolving) {
@@ -34,6 +35,7 @@ extension WindowsSessionAssembly {
             textInserter: textInserter,
             pointerGuide: pointerGuide,
             pointerTrail: pointerTrail,
+            menuCommand: LinuxWindowCommand(),
             style: { ActionStyle.load() },
             logSink: StderrLogSink()
         )
