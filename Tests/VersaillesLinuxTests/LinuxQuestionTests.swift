@@ -21,17 +21,21 @@ struct LinuxQuestionTests {
         return question
     }
 
-    private func answer(_ kind: String, to question: ConfirmationRequest) {
-        gnome.tell(kind, #"{"id":"\#(question.id.uuidString)"}"#, lasts: .seconds(60))
+    private func answer(_ kind: String, to question: ConfirmationRequest, at moment: UInt64? = nil) {
+        gnome.tell(kind, #"{"id":"\#(question.id.uuidString)"}"#, lasts: .seconds(60), at: moment)
     }
+
+    private var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
+    /// Now, and never late enough to have read a question asked since `moment`, however long the test itself took to get here.
+    private func tooSoon(since moment: UInt64) -> UInt64 { min(now, moment + 840_000_000) }
 
     private var said: [String] { gnome.everythingAsked.filter { $0.method == "Say" }.map(\.arguments) }
 
     @Test("A yes that comes before the question could be read is none, and after that one is")
     func tooSoon() async throws {
-        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        let before = now, question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
-        answer("approved", to: question)
+        answer("approved", to: question, at: tooSoon(since: before))
         try await Task.sleep(for: .milliseconds(860))
         #expect(overlay.pendingConfirmationCount == 1)
         answer("approved", to: question)
@@ -184,11 +188,11 @@ struct LinuxQuestionTests {
 
     @Test("What was drawn in the place of a question stays when the question ends, and a word typed too soon answers nothing")
     func covered() async throws {
-        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        let before = now, question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
         let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
         host.onAction = { [overlay] in overlay.handleAction($0); heard.yield($0) }
-        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60))
+        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60), at: tooSoon(since: before))
         await overlay.show(state: .acting, detail: "Enviando")
         answer("denied", to: question)
         #expect(await !approved.value)

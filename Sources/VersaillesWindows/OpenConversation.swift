@@ -17,6 +17,8 @@ actor OpenConversation {
         var tellHow: @Sendable () async -> Void = {}
         /// The conversation is over, with nothing listening that would tell it.
         var over: @Sendable () async -> Void = {}
+        /// It rests, and what is still open after its request closes: the conversation and the microphone. Nil: whatever is open.
+        var rest: (@Sendable () async -> Void)?
     }
 
     private let voice: CalledVoiceIO
@@ -78,9 +80,8 @@ actor OpenConversation {
             let (isConversing, ended) = (voice.isConversing, voice.conversationsEnded)
             waiting = Task {
                 guard isConversing else {
-                    voice.endConversation()
-                    if voice.isOpen { await voice.stopListening() }
-                    return
+                    if session.rest == nil { voice.endConversation() }
+                    return await closeAtRest()
                 }
                 await goOn(after: isRead ? reading : pause, inItsPlace: isRead, unlessEndedSince: ended)
             }
@@ -90,17 +91,21 @@ actor OpenConversation {
         }
     }
 
+    private func closeAtRest() async {
+        if let rest = session.rest { await rest() } else if voice.isOpen { await voice.stopListening() }
+    }
+
     /// `inItsPlace`: something is on the pill to be read.
     private func goOn(after wait: Duration, inItsPlace isRead: Bool, unlessEndedSince ended: Int) async {
         guard (try? await Task.sleep(for: wait)) != nil, !Task.isCancelled else { return }
         guard voice.conversationsEnded == ended else {
             // Closed meanwhile by the person, with the session at rest: nothing else tells.
-            if voice.isOpen { await voice.stopListening() }
+            await closeAtRest()
             return await session.over()
         }
         guard session.hearsHere() else {
             voice.endConversation()
-            if voice.isOpen { await voice.stopListening() }
+            await closeAtRest()
             await session.over()
             // A question or an error says by itself what to do now.
             if !isRead { await session.tellHow() }

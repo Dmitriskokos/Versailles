@@ -328,6 +328,32 @@ struct WindowsLiveSpeechTests {
         try await bench.end()
     }
 
+    /// The part before it runs until the final came, and ends before what is left of it is there to run.
+    @Test func aPartThatEndsAsTheFinalComesEndsNothing() async throws {
+        let bench = try await Bench([(1.5, "abre o bloco de notas e")], finals: [Self.twoOrders], gate: .holds)
+        await bench.press()
+        try await bench.reachesTheGate()
+        let live = try #require(bench.voice.live), goesOn = OSAllocatedUnfairLock(initialState: false)
+        await MainActor.run { [gate = bench.gate, voice = bench.voice] in
+            live.endsUtterance = { @MainActor [ends = live.endsUtterance] in
+                // It is told once more when all of the final was taken.
+                live.endsUtterance = ends
+                await ends()
+                gate.letGo()
+                await pollWhile { live.live.queueTask != nil }
+                goesOn.withLock { $0 = live.live.queueTask == nil && voice.isMidRequest }
+            }
+        }
+        bench.clock.goOn(until: .seconds(4.5))
+        try await bench.opens(2)
+        try await bench.settles()
+        #expect(goesOn.withLock { $0 }, "the request is not over: the rest is still to come")
+        #expect(bench.opened == [Self.notepad, Self.painting])
+        await pollWhile { await bench.assembly.requests.isRunning }
+        #expect(await !bench.assembly.requests.isRunning, "and now it is")
+        try await bench.end()
+    }
+
     @Test func aFinalWithNothingNewEndsTheRequest() async throws {
         let bench = try await Bench([(1.5, "abre o bloco de notas e")], finals: ["Abre o bloco de notas."])
         await bench.press()

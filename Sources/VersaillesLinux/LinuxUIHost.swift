@@ -311,6 +311,9 @@ public final class LinuxUIHost: @unchecked Sendable {
         return true
     }
 
+    /// "Ctrl+Alt+Espaço", or nil before anybody took the keys.
+    var shortcutName: String? { lock.withLock { shortcut }?.name }
+
     // MARK: - Settings
 
     /// Opens Settings, or brings it to the front with what was typed in it. `section`: nil keeps the one it shows.

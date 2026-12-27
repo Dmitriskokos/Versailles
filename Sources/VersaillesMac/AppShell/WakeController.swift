@@ -92,6 +92,10 @@ public final class WakeController {
         public var closesMicrophoneFirst: Bool
         /// What the microphones heard last; nil leaves each on its own.
         public var tail: MicrophoneTail?
+        /// Whoever follows the keys told ``tail`` already when the person pressed them: by now they may be talking for a while.
+        public var pressIsTold: @Sendable () -> Bool = { false }
+        /// The same of a press whose request is still to begin, as the one before it ends.
+        public var nextPressIsTold: @Sendable () -> Bool = { false }
         /// A call that already said its request opens the microphone of "pare" 0.25 s later, or is over before: the wake one
         /// waits at most this for either.
         public var bridgeLimit: Duration
@@ -271,7 +275,7 @@ public final class WakeController {
     /// Counted for the pill that waits (`holdsThePill`): it is no longer its own once another call shows.
     private var callsShown = 0
     /// How many sentences are being read again beside the listening (``mentioned(_:)``): each may still be a call.
-    private var readingAgain = 0
+    private(set) var readingAgain = 0
     /// Waits for the assistant's voice to end after a request.
     private var ending: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
@@ -651,7 +655,7 @@ public final class WakeController {
         // A call by voice: the listener said where its words end, and its microphone waits already.
         let call = handovers.takeCall()
         // Sent from the typing field there is no press to speak with, and what the room said before it is nobody's.
-        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil { environment.tail?.beginAtThePress() }
+        if wasTyped, !opensMicrophone { environment.tail?.begin() } else if call == nil, !(opensMicrophone && environment.pressIsTold()) { environment.tail?.beginAtThePress() }
         // Only the name, and the person types: no microphone comes.
         if let call, call.request == nil, !opensMicrophone { handovers.release() }
         guard let listener else { return }
@@ -745,7 +749,7 @@ public final class WakeController {
         let tail = environment.tail
         // Said without a request coming of it (a tap, a hold given up): not one for the window either. Over the typing field
         // the listening is back already, and what it hears is its own.
-        if !madeRequest, requestRunning { tail?.begin() }
+        if !madeRequest, requestRunning, !environment.nextPressIsTold() { tail?.begin() }
         // Over before its microphone came, and in silence: the wake one goes on, and is let go once it does.
         if tail == nil || tail?.isHearingTheAssistant == true || !settings.isActive { handovers.release() }
         ending?.cancel()

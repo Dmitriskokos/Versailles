@@ -21,6 +21,9 @@ extension NativeMicrophone {
     static func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
         await RoomMicrophone.shared.played?.whoSaid(words, at: times, read: read)
     }
+
+    /// The same by the sound alone, at once.
+    static func voice(at times: [UInt64]?) -> MeasuredVoice? { RoomMicrophone.shared.played?.voice(at: times) }
 }
 
 extension WindowsAudioInput {
