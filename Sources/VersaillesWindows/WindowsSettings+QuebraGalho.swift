@@ -234,7 +234,7 @@ extension WindowsSettings {
                 .button("provider.quebragalho.copy", text("Copiar link", "Copy Link")), cancel,
             ]
         case let .connected(name):
-            [.row("", on: .joined), .status(.ok, text("Conectado", "Connected")), .button("provider.quebragalho.signOut", text("Sair", "Sign Out")), .row("", name)]
+            [.row(text("Conectado", "Connected"), name, mark: .check, on: .joined), .button("provider.quebragalho.signOut", text("Sair", "Sign Out"))]
         }
         if let notice = quebraGalho.notice {
             lines += [line, .status(.bad, notice)]

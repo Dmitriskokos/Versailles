@@ -117,7 +117,7 @@ struct WindowsQuebraGalhoSettingsTests {
 
         await bench.signIn()
         lines = await bench.settings.providersPage
-        #expect(lines.contains(.row("", "Versailles · PC com Windows", on: .joined)) && lines.contains(.status(.ok, say("Conectado", "Connected"))))
+        #expect(lines.contains(.row(say("Conectado", "Connected"), "Versailles · PC com Windows", mark: .check, on: .joined)))
         #expect(lines.button("provider.quebragalho.signOut")?.title == say("Sair", "Sign Out"))
         #expect(!lines.contains { $0.id == "provider.new.key" || $0.id == "provider.new.models:text" })
         #expect(lines.list("provider.new.model:text")?.choices == ["writer"] && lines.list("provider.new.model:text")?.value == "writer")
@@ -282,7 +282,7 @@ struct WindowsQuebraGalhoSettingsTests {
         await bench.take("provider.edit:quebragalho\t")
         await pollWhile { await bench.settings.quebraGalho.catalog == nil }
         let lines = await bench.settings.providersPage
-        #expect(lines.contains(.status(.ok, "Conectado")) && lines.list("provider.edit.model")?.value == "writer")
+        #expect(lines.contains { if case .row("Conectado", _, .check, .joined) = $0 { true } else { false } } && lines.list("provider.edit.model")?.value == "writer")
         #expect(!SettingsLine.encode(lines).contains("Selecionamos"))
         #expect(!bench.paths().contains("/start"))
     }
