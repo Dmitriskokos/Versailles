@@ -56,8 +56,16 @@ public enum WakeSettingsText {
         pick("Continuar ouvindo depois do pedido", "Keep listening after a request", preferredLanguages)
     }
 
-    public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        pick(
+    public static func followUpExplanation(seconds: Int, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
+        // On Linux no model is asked whether words that sound like no request were for Versailles.
+        if system == .linux {
+            return pick(
+                "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. O que não parece um pedido é ignorado.",
+                "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. What does not sound like a request is ignored.",
+                preferredLanguages
+            )
+        }
+        return pick(
             "Por \(seconds) segundos depois de cada pedido, fale de novo sem dizer o nome. Clique no microfone para encerrar antes. "
                 + "Uma frase curta dita logo depois, ou uma maior que peça algo ou liste itens, mesmo a outra pessoa, pode ir com a tela ao modelo de texto, que diz se era para o Versailles.",
             "For \(seconds) seconds after each request, speak again without the name. Click the microphone to end it early. "
