@@ -73,8 +73,8 @@ struct Item {
     std::wstring text;   // what it says, or its name for who cannot see it
     std::wstring value;  // the last one both sides know
     std::wstring detail; // the line below, or the hint of an empty field
-    std::wstring look;   // button: plain, main, link, icon; handle: up, down; status: plain, ok, bad, key, accent; option: its sample; scene: calendar/calculator/completion
-    std::wstring badge, word; // beside a switch, its word; an icon is the badge of its button; of the list that is searched, the "of" in "3 of 40" and what says that there is none
+    std::wstring look;   // button: plain, main, link, icon; handle: up, down; status: plain, ok, bad, key, accent, code; option: its sample; scene: calendar/calculator/completion
+    std::wstring badge, word; // beside a switch, its word; an icon is the badge of its button; of the list that is searched, the "of" in "3 of 40" and what says that there is none; of a code, how it is said
     std::wstring help;   // what a screen reader says after the name
     std::vector<std::pair<std::wstring, std::wstring>> choices;
     std::vector<size_t> found; // the choices that are in sight, when there is a search
@@ -256,6 +256,7 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
         } else if (kind == L"status") {
             item = {Kind::Status, L"", field(2)};
             item.look = field(1);
+            item.word = field(3);
         } else if (kind == L"progress") {
             item = {Kind::Progress, L""};
             item.width = _wtoi(field(1).c_str());
@@ -368,7 +369,7 @@ Theme themeNow(bool light) {
             c(0x142449), c(0xffffff), c(0xffffff, 0.047), c(0xd2d2d2)};
 }
 
-enum Face { Body, Strong, Small, Badge, Big, Icon, SmallIcon, Hero, StepTitle, NarrowTitle, WelcomeBody, StoryBody, Key, SmallKey, Action, Mini, Notice, Count, Faces };
+enum Face { Body, Strong, Small, Badge, Big, Icon, SmallIcon, Hero, StepTitle, NarrowTitle, WelcomeBody, StoryBody, Key, SmallKey, Action, Mini, Notice, Count, Code, Faces };
 constexpr struct { int size, weight; const wchar_t *name, *older; } kFaces[Faces] = {
     {14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI"},
     {14, FW_SEMIBOLD, L"Segoe UI Variable Text Semibold", L"Segoe UI Semibold"},
@@ -388,6 +389,7 @@ constexpr struct { int size, weight; const wchar_t *name, *older; } kFaces[Faces
     {11, FW_BOLD, L"Segoe UI Variable Small Bold", L"Segoe UI Bold"},
     {12, FW_SEMIBOLD, L"Segoe UI Variable Small Semibold", L"Segoe UI Semibold"},
     {31, FW_SEMIBOLD, L"Segoe UI Variable Display Semibold", L"Segoe UI Semibold"},
+    {26, FW_SEMIBOLD, L"Cascadia Mono", L"Consolas"}, // each letter as wide as the next: to compare with another screen
 };
 
 // ---------------------------------------------------------------------------
@@ -489,8 +491,8 @@ bool isDense() { return onPage(L"actions") || onPage(L"confirmations"); }
 bool isProviders() { return onPage(L"providers") || (g->setupMode && g->setup().step == 4); }
 bool isPermissions() { return onPage(L"permissions") || (g->setupMode && g->setup().step == 2); }
 // A state with a mark before it. In Permissions the mark is at the start of the row.
-bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"accent" && !isPermissions(); }
-Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : Body; }
+bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"accent" && item.look != L"code" && !isPermissions(); }
+Face faceOf(const Item& status) { return status.look == L"code" ? Code : status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : Body; }
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -1086,6 +1088,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             return;
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
+        if (item.look == L"code") { write(dc, item.text, r, Code, t.text, kWrapped); return; }
         const bool marked = hasMark(item);
         const Color& color = item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
         if (marked) {
@@ -2525,6 +2528,7 @@ void create(Item& item, bool startsOptions) {
     if (item.kind == Kind::Found) fillFound(item);
     if (item.kind == Kind::List || item.kind == Kind::Found || isField(item)) setName(item.window, Name_Property_GUID, item.text);
     setName(item.window, HelpText_Property_GUID, item.help);
+    if (item.kind == Kind::Status && !item.word.empty()) setName(item.window, Name_Property_GUID, item.word);
     if (item.kind == Kind::Status && g->names) {
         VARIANT polite;
         polite.vt = VT_I4;
@@ -2655,6 +2659,7 @@ void refresh(std::vector<Item>& items, std::vector<Item>& next) {
             break;
         default:
             if (!sameText) setText(item.window, now.text);
+            if (item.kind == Kind::Status && now.word != item.word) setName(item.window, Name_Property_GUID, now.word);
             if ((item.kind == Kind::Status && now.look != item.look) || (item.kind == Kind::Ring && now.width != item.width)) InvalidateRect(item.window, nullptr, FALSE);
             break;
         }

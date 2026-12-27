@@ -67,7 +67,7 @@ Fora dos padrões, a tela de adicionar provedor também oferece:
 
 OpenCode e QuebraGalho usam uma chave só para decidir e escrever (`SharedKeyService`): duas entradas, uma por grupo, com a mesma `secretRef`. Uma entrada só reaproveita uma chave guardada quando o host é o mesmo. A lista de modelos mostra só o que serve ao grupo, pelo que a API declara de cada modelo (`ProviderModelInfo.serves`), e num modelo de texto do OpenCode ela também escolhe o formato (`messages` ou `chat-completions`).
 
-No Mac, **Entrar com o QuebraGalho** abre o navegador. Confira o código antes de aprovar. Quem já usa uma chave pode continuar com ela. Para colar uma nova, escolha **Usar uma chave**. Depois do login, o seletor de cada grupo mostra os modelos que a conta permite. Se o modelo salvo ficou de fora, o app troca pelo primeiro liberado para aquele uso e avisa. Isso vale para decisão e texto, mesmo com só um dos editores aberto.
+No Mac e no Windows, **Entrar com o QuebraGalho** abre o navegador. Confira o código antes de aprovar. Quem já usa uma chave pode continuar com ela. Para colar uma nova, escolha **Usar uma chave**. Depois do login, o seletor de cada grupo mostra os modelos que a conta permite. Se o modelo salvo ficou de fora, o app troca pelo primeiro liberado para aquele uso e avisa. Isso vale para decisão e texto, mesmo com só um dos editores aberto.
 
 Ao abrir uma configuração antiga, o Versailles converte a entrada de texto do QuebraGalho para o formato OpenAI. Se havia duas opções de formato, a primeira na ordem de uso define o modelo, a posição e o estado de ativação. A migração só copia a chave antiga se o espaço da chave compartilhada estiver vazio. Se o cofre recusar, a entrada antiga continua valendo e a próxima abertura tenta de novo.
 

@@ -57,6 +57,8 @@ enum SettingsLine: Equatable, Sendable {
     /// `wide`: a field as wide as the card, below the words of its row, with a keyboard in the circle and the `hint` under it.
     case recorder(String, String, recording: String, wide: Bool = false, hint: String = "")
     case status(Tone, String)
+    /// A code to compare with the one on another screen: large, each letter as wide as the next. `spoken`: what a screen reader says for it.
+    case code(String, spoken: String)
     /// The percentage under the words of its row.
     case progress(Int)
     /// How loud it is now, under the words of its row. It moves by `versailles_win_settings_level`, and only for the eye: the words say if it hears.
@@ -106,6 +108,7 @@ enum SettingsLine: Equatable, Sendable {
         case let .icon(id, title, icon, enabled): [["button", id, title, "icon", enabled ? "" : "off", icon.rawValue]]
         case let .recorder(id, title, recording, wide, hint): [["recorder", id, title, recording] + Self.ifAny(wide ? "wide" : "", hint)]
         case let .status(tone, text): [["status", tone.rawValue, text]]
+        case let .code(code, spoken): [["status", "code", code, spoken]]
         case let .progress(percent): [["progress", String(percent)]]
         case .level: [["level"]]
         case let .paragraph(id, value, lines, hint): [["paragraph", id, Self.inOneLine(value), String(lines), hint]]

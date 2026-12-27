@@ -13,6 +13,19 @@ public struct QuebraGalhoSignIn: Sendable {
 
     public enum Failure: Error, Equatable {
         case offline, denied, expired, unavailable, storage, revokeManually
+
+        public func message(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+            func say(_ portuguese: String, _ english: String) -> String { appText(portuguese, english, preferredLanguages: preferredLanguages) }
+            return switch self {
+            case .denied: say("O QuebraGalho não autorizou o acesso.", "QuebraGalho denied access.")
+            case .expired: say("O código venceu.", "The code expired.")
+            case .offline: say("Sem conexão com o QuebraGalho.", "Can’t reach QuebraGalho.")
+            case .unavailable: say("Não foi possível entrar no QuebraGalho.", "Couldn’t sign in to QuebraGalho.")
+            case .storage: say("Não foi possível salvar a chave. Ela foi revogada.", "Couldn’t save the key. It was revoked.")
+            case .revokeManually: say("Não foi possível salvar a chave. Revogue-a no painel do QuebraGalho.",
+                                      "Couldn’t save the key. Revoke it in the QuebraGalho dashboard.")
+            }
+        }
     }
 
     private struct Discovery: Decodable {

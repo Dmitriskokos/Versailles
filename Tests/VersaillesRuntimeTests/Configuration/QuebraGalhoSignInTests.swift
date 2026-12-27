@@ -210,29 +210,29 @@ struct QuebraGalhoSignInTests {
         await account.settle()
         #expect(account.phase == .connected("Versailles · Mac 2"))
         #expect(links.count == 1)
-        #expect(account.models(for: .quebraGalho()) == ["z-first", "a-second"])
-        #expect(account.models(for: .quebraGalhoDecision()) == ["decide"])
-        #expect(account.selection(for: .quebraGalho(model: "a-second")) == "a-second")
-        #expect(account.selection(for: .quebraGalho(model: "missing")) == "z-first")
+        #expect(account.state.models(for: .quebraGalho()) == ["z-first", "a-second"])
+        #expect(account.state.models(for: .quebraGalhoDecision()) == ["decide"])
+        #expect(account.state.selection(for: .quebraGalho(model: "a-second")) == "a-second")
+        #expect(account.state.selection(for: .quebraGalho(model: "missing")) == "z-first")
         let saved = ProvidersConfiguration(providers: [
             .quebraGalho(model: "not-allowed"), .quebraGalhoDecision(model: "old"), .openCode(),
         ])
-        let replacements = account.replacements(in: saved)
+        let replacements = account.state.replacements(in: saved)
         #expect(replacements.map(\.model) == ["z-first", "decide"])
         #expect(replacements.last?.capabilities.contains(.decisionBox) == false)
-        #expect(account.replacements(in: .init(providers: replacements)).isEmpty)
-        #expect(replacements.allSatisfy(account.allows))
+        #expect(account.state.replacements(in: .init(providers: replacements)).isEmpty)
+        #expect(replacements.allSatisfy(account.state.allows))
         var ownKey = ConfiguredProvider.quebraGalho()
         ownKey.secretRef = SecretRef(name: "provider.quebragalho-2.apiKey")
-        #expect(account.withLogin(ownKey).secretRef == ref)
-        #expect(!account.allows(.quebraGalho(model: "not-allowed")))
+        #expect(account.state.withLogin(ownKey).secretRef == ref)
+        #expect(!account.state.allows(.quebraGalho(model: "not-allowed")))
         let request = try #require(await server.requests.last)
         #expect(request.url.absoluteString == "https://api.quebragalho.dev/v1/models")
         #expect(request.headers["Authorization"] == "Bearer " + issued.reveal())
         let reopened = QuebraGalhoAccount(client: client(server), defaults: defaults, open: { _ in Issue.record("Unexpected login"); return true })
         await reopened.load()
         #expect(reopened.phase == .reconnect)
-        #expect(reopened.models(for: .quebraGalho()).isEmpty)
+        #expect(reopened.state.models(for: .quebraGalho()).isEmpty)
     }
 
     @Test func approvalLinkCannotCarryPrivateFields() async {
@@ -272,21 +272,20 @@ struct QuebraGalhoSignInTests {
     // MARK: - What the page shows when something fails
 
     private func account(_ server: DeviceServer, store: (any SecretStore)? = nil, defaults: UserDefaults? = nil,
-                         open: @escaping (URL) -> Bool = { _ in true }) throws -> QuebraGalhoAccount {
+                         open: @escaping @MainActor (URL) -> Bool = { _ in true }) throws -> QuebraGalhoAccount {
         let blank = try #require(UserDefaults(suiteName: "QuebraGalhoSignInTests." + UUID().uuidString))
         return QuebraGalhoAccount(client: client(server, store: store), defaults: defaults ?? blank, open: open)
     }
 
     @Test func aBrowserThatDoesNotOpenLeavesTheCodeAndSaysSo() async throws {
         let server = DeviceServer([discovery, code])
-        var opens = false
-        let account = try account(server, open: { _ in opens })
+        var attempts = 0
+        let account = try account(server, open: { _ in attempts += 1; return attempts > 1 })
         account.signIn(clock: ContinuousClock())
         while account.phase == .starting { await Task.yield() }
         guard case let .waiting(approval) = account.phase else { Issue.record("Expected the code"); return }
         #expect(approval.code == "TEST-ABCD")
         #expect(account.notice?.isEmpty == false)
-        opens = true
         account.reopen()
         #expect(account.notice == nil)
         account.cancel()
@@ -294,6 +293,31 @@ struct QuebraGalhoSignInTests {
         await account.settle()
         #expect(account.phase == .signedOut && account.notice == nil)
         #expect(await server.requests.count == 2)
+    }
+
+    /// A page that cannot observe the account is told of every step, and its copy answers the same.
+    @Test func whoKeepsACopyHearsEveryStep() async throws {
+        let list = response(200, #"{"data":[{"id":"writer","type":"text"}]}"#)
+        let server = DeviceServer([discovery, code, success, list])
+        final class Steps { var all: [QuebraGalhoAccount.State] = []; weak var account: QuebraGalhoAccount? }
+        let steps = Steps()
+        let defaults = try #require(UserDefaults(suiteName: "QuebraGalhoSignInTests." + UUID().uuidString))
+        let account = QuebraGalhoAccount(client: client(server), defaults: defaults, open: { _ in false }, languages: ["en-US"],
+                                         stateChanged: { if let now = steps.account?.state { steps.all.append(now) } })
+        steps.account = account
+        account.signIn(clock: clock)
+        await account.settle()
+        let phases = steps.all.map(\.phase).reduce(into: [QuebraGalhoAccount.Phase]()) { if $0.last != $1 { $0.append($1) } }
+        #expect(phases.count == 3 && phases.first == .starting && phases.last == .connected("Versailles · Mac 2"))
+        #expect(steps.all.contains { $0.notice == "The browser didn’t open. Copy the link and open it in your browser." })
+        let copy = try #require(steps.all.last)
+        #expect(copy == account.state && copy.connected && !copy.isIdle)
+        #expect(copy.models(for: .quebraGalho()) == ["writer"] && !copy.allows(.quebraGalho(model: "other")))
+        #expect(copy.replacements(in: .init(providers: [.quebraGalho(model: "other")])).map(\.model) == ["writer"])
+    }
+
+    @Test(arguments: [("pt-BR", "O código venceu."), ("en-US", "The code expired.")]) func aFailureIsSaidInTheLanguageAskedFor(_ language: String, _ words: String) {
+        #expect(QuebraGalhoSignIn.Failure.expired.message(preferredLanguages: [language]) == words)
     }
 
     @Test func aNewTryRightAfterCancellingWorks() async throws {
@@ -306,7 +330,7 @@ struct QuebraGalhoSignInTests {
         #expect(account.phase == .starting)
         await account.settle()
         #expect(account.connected)
-        #expect(account.models(for: .quebraGalho()) == ["writer"])
+        #expect(account.state.models(for: .quebraGalho()) == ["writer"])
         #expect(try await vault.secret(for: ref) == issued)
     }
 
@@ -349,7 +373,7 @@ struct QuebraGalhoSignInTests {
         await locked.load()
         #expect(locked.connected)
         #expect(locked.notice?.isEmpty == false)
-        #expect(locked.allows(.quebraGalho(model: "anything")))
+        #expect(locked.state.allows(.quebraGalho(model: "anything")))
         let empty = try account(DeviceServer([]), store: StubbornVault(), defaults: defaults)
         await empty.load()
         #expect(empty.phase == .reconnect)

@@ -517,7 +517,7 @@ public final class ShellModel {
         while busy {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
         }
-        let entries = quebraGalho.replacements(in: configuration)
+        let entries = quebraGalho.state.replacements(in: configuration)
         guard !entries.isEmpty else { return }
         busy = true
         defer { busy = false }
