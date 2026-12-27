@@ -147,7 +147,10 @@ struct WindowsAccessibilityOwnProcessTests {
 struct WindowsAccessibilityStreamTests {
     /// Its first reading found a window with no page, and its first picture showed the password fields.
     @Test func aBrowserIsWaitedForUntilItShowsItsPage() throws {
-        let browser = SlowPage()
+        // Nine questions, not forty-five: a shallow look takes three and still finds no page, and this one
+        // reading waits for the page on its own. Forty-five asked the fake window for fifteen looks, and on a
+        // busy computer the two-second wait ended before it could answer that many.
+        let browser = SlowPage(questions: 9)
         defer { browser.close() }
         let window = try #require(browser.window)
         // A look at the window alone waits for nothing: it is made many times while a change is awaited.

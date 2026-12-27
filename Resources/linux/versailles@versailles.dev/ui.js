@@ -13,6 +13,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {ReadingTime} from './answer.js';
 import {Bar} from './bar.js';
 import {Cursor, TargetMark} from './cursor.js';
+import {dress} from './letters.js';
 import {palette, symbol} from './look.js';
 import {OpenMicrophone} from './microphone.js';
 import {BAR_WIDTH, below} from './motion.js';
@@ -48,8 +49,9 @@ export class Interface {
      * @param {(event: Clutter.Event) => boolean} isOwnInput whether the program itself did it
      * @param {() => void} keysMoved the keys are to be heard from now on, or not any more (`isShortcutDown` and `wantsEscape`)
      * @param {string} folder of the extension
+     * @param {string} letters the file of their face
      */
-    constructor(tell, isOwnInput, keysMoved, folder, {portuguese, icon}) {
+    constructor(tell, isOwnInput, keysMoved, folder, letters, {portuguese, icon}) {
         this._tell = tell;
         this._isOwnInput = isOwnInput;
         this._keysMoved = keysMoved;
@@ -68,6 +70,7 @@ export class Interface {
         }, isOwnInput);
 
         this._layer = new St.Widget({name: 'versailles', layout_manager: new Clutter.FixedLayout()});
+        dress(this._layer, letters);
         Main.layoutManager.addTopChrome(this._layer);
         this._marks = new St.Widget({layout_manager: new Clutter.FixedLayout()});
         this._layer.add_child(this._marks);
@@ -465,6 +468,9 @@ export class Interface {
         this._draw(ASKING, summary, null);
         this._offerSoon();
     }
+
+    /** The question on the screen waits that long from now, and not until when it was going to. */
+    giveMoreTime(seconds) { if (this._question) this._deadline = GLib.get_monotonic_time() / 1e6 + seconds; }
 
     /** Once it was there to be read. */
     _offerSoon() {
