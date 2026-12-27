@@ -122,6 +122,12 @@ struct InvocationLiveSpeechTests {
             live.hear(words)
         }
 
+        /// The final as the panel hands it over: with the queue still its to change.
+        func release(_ text: String) {
+            let words = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "teste")
+            live.enqueue(live.requests(ofTheFinal: words, isRequest: true))
+        }
+
         /// Everything that was to run ran.
         func settle() async { await live.queueTask?.value }
     }
@@ -183,6 +189,18 @@ struct InvocationLiveSpeechTests {
         await bench.settle()
         #expect(await bench.session.turns == ["take me to X"])
         #expect(bench.host.corrections.count == 1)
+    }
+
+    /// The scroll down never ran: the way back would roll the page up for nothing, twice.
+    @Test func aScrollStillWaitingWhenTheFinalTurnsItIsNeverRun() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("abre as notas, rola pra baixo")
+        await bench.session.reached(1)
+        bench.release("Abre as notas, rola pra cima.")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["abre as notas", "rola pra cima."])
+        #expect(bench.host.corrections.isEmpty)
     }
 
     @Test func whatClosesOrDeletesWaitsForTheWholeSentence() async {
