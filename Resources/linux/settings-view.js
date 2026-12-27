@@ -364,6 +364,27 @@ const secrets = new Map(), searches = new Map();
 const unheard = new Set();
 let typing = null;
 
+function drawnKey(names, key) {
+    const named = Gdk.keyval_name(key) ?? '';
+    const lower = named.toLowerCase();
+    const aliases = (...values) => names.find(name => values.includes(name.toLowerCase()));
+    if (/^(control|ctrl)_/.test(lower)) return {name: aliases('ctrl', 'control'), source: lower.endsWith('_l') ? 'left' : 'right'};
+    if (/^(alt|meta|iso_level3_shift)_/.test(lower)) return {name: aliases('alt'), source: lower.endsWith('_l') ? 'left' : 'right'};
+    if (/^shift_/.test(lower)) return {name: aliases('shift'), source: lower.endsWith('_l') ? 'left' : 'right'};
+    if (/^(super|win|windows)_/.test(lower)) return {name: aliases('super', 'windows'), source: lower.endsWith('_l') ? 'left' : 'right'};
+    const special = {
+        space: ['space', 'espaço'], return: ['enter', 'return'], backspace: ['backspace', 'backspace'],
+        delete: ['delete'], left: ['left', 'seta para a esquerda'], right: ['right', 'seta para a direita'],
+        up: ['up', 'seta para cima'], down: ['down', 'seta para baixo'], page_up: ['page up'], page_down: ['page down'],
+        home: ['home'], end: ['end'], insert: ['insert'], pause: ['pause'],
+    };
+    const wanted = special[lower] ?? (lower.match(/^f(\d+)$/) ? [lower] : null);
+    if (wanted) return {name: aliases(...wanted), source: 'keyboard'};
+    const unicode = Gdk.keyval_to_unicode(key);
+    if (unicode) return {name: aliases(String.fromCodePoint(unicode).toUpperCase()), source: 'keyboard'};
+    return null;
+}
+
 /** Puts a drawing where the words of `button` were. The toolkit goes on taking its name from the words that left, and a screen reader would say none. */
 function draws(button, title, child) {
     button.child = child;
@@ -439,7 +460,21 @@ export class Settings {
         follow(theme, 'dark', 'night', () => theme.dark);
         follow(theme, 'high-contrast', 'contrast', () => theme.high_contrast);
         follow(system, 'gtk-enable-animations', 'motion', () => system.gtk_enable_animations);
-        this.window.connect('notify::is-active', () => { if (this.window.is_active) say('window.activated'); });
+        const keyboard = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
+        keyboard.connect('key-pressed', (_controller, key) => { this.drawnKeyEvent(key, true); return false; });
+        keyboard.connect('key-released', (_controller, key) => { this.drawnKeyEvent(key, false); return false; });
+        this.window.add_controller(keyboard);
+        this.localVisual = new Set();
+        this.recording = false;
+        this.keycapsPage = null;
+        this.window.connect('notify::is-active', () => {
+            if (this.window.is_active) say('window.activated');
+            else {
+                this.localVisual.clear();
+                say('drawn.reset');
+                say('window.deactivated');
+            }
+        });
         // While the pointer is over it, or the keyboard on one of its buttons, the last step of the setup does not leave by itself.
         const pointer = new Gtk.EventControllerMotion();
         this.isHeld = false;
@@ -452,6 +487,7 @@ export class Settings {
         for (const of of ['focus-visible', 'focus-widget']) this.window.connect(`notify::${of}`, look);
         this.window.connect('close-request', () => {
             finishTyping();
+            say('drawn.reset');
             say('window.closed');
             return false;
         });
@@ -470,6 +506,38 @@ export class Settings {
         narrow.connect('unapply', () => resize(false));
         this.window.set_size_request(320, 300);
         this.window.add_breakpoint(narrow);
+    }
+
+    drawnKeyEvent(key, down) {
+        if (this.recording || !this.window.is_active || !this.keycaps || !this.keycapsPage) return;
+        const visible = this.setup.get_visible_child_name() ? this.setup.get_visible_child_name() : this.stack.visible_child_name;
+        if (visible !== this.keycapsPage) return;
+        const event = drawnKey(this.keycaps.names, key);
+        if (!event?.name) return;
+        const token = `${event.source}\t${event.name}`;
+        if (down) {
+            if (this.localVisual.has(token)) return;
+            this.localVisual.add(token);
+        } else if (!this.localVisual.delete(token)) return;
+        say('drawn.key', `${event.name}\t${event.source}\t${down ? '1' : '0'}`);
+    }
+
+    showDrawn(mask) {
+        if (this.keycaps && !this.recording) this.keycaps.setDown(mask >>> 0);
+    }
+
+    activateKeycaps(id) {
+        if (this.keycapsPage === id && this.keycaps) {
+            say('drawn.show', this.keycaps.names.join('\t'));
+        } else {
+            this.clearDrawn();
+        }
+    }
+
+    clearDrawn() {
+        this.localVisual.clear();
+        say('drawn.reset');
+        this.keycaps?.setDown(0);
     }
 
     /** The guide has no title bar: its own header moves the window, and closes it. */
@@ -506,9 +574,11 @@ export class Settings {
         const tab = this.buttons.get(id);
         if (!tab) return;
         const before = this.stack.visible_child_name;
+        if (before && before !== id) this.clearDrawn();
         if (before && before !== id) say('window.section', id);
         this.stack.set_visible_child_full(id, this.stack.get_mapped() ? Gtk.StackTransitionType.ROTATE_LEFT_RIGHT : Gtk.StackTransitionType.NONE);
         if (this.tabs.get_mapped()) this.strip.get_child().scroll_to(tab, null);
+        this.activateKeycaps(id);
     }
 
     show(description, section) {
@@ -545,6 +615,7 @@ export class Settings {
         const now = section || this.stack.visible_child_name || told.pages[0]?.id;
         const tab = this.buttons.get(now);
         if (tab) tab.active = true;
+        this.activateKeycaps(now);
         this.goTo(told.at);
     }
 
@@ -567,6 +638,7 @@ export class Settings {
         this.steps.set_visible_child_full(page.id, isNew || before === page.id ? Gtk.StackTransitionType.NONE : Gtk.StackTransitionType.ROTATE_LEFT_RIGHT);
         this.drawFooter(this.footer, footer);
         this.goTo(at);
+        this.activateKeycaps(page.id);
     }
 
     drawFooter(place, lines) {
@@ -798,6 +870,10 @@ export class Settings {
             // The keys stand alone, large, and the title is what they are called.
             if (control.kind === 'keys') {
                 const keys = this.keycaps = keycaps(control.fields);
+                this.keycapsPage = page.id;
+                keys.names = control.fields;
+                keys.setTell((id, value = '') => say(id, value));
+                say('drawn.show', control.fields.join('\t'));
                 keys.update_property([Gtk.AccessibleProperty.LABEL], [[title, control.fields.join(' + ')].filter(Boolean).join(': ')]);
                 group.append(keys);
                 title = '';
@@ -1092,7 +1168,10 @@ export class Settings {
             if (kind !== 'button' && kind !== 'recorder' && control.tooltip_text === null) control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
             if (kind === 'recorder' && this.keycaps) {
                 const {keycaps: keys} = this;
-                control.connect('notify::active', ({active}) => keys.press(active));
+                control.connect('notify::active', ({active}) => {
+                    this.recording = active;
+                    if (active) this.clearDrawn();
+                });
             }
             if (kind === 'handle') {
                 control.update_property([Gtk.AccessibleProperty.DESCRIPTION], [control.versaillesSays]);

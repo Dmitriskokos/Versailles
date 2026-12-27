@@ -108,6 +108,9 @@ check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 
 draw(`window\tExample\npage\tshortcut\tShortcut\ngroup\tShortcut\nkeys\tCtrl\tAlt\tSpace\n${close}`, 'shortcut');
 const drawnKeys = settings.keycaps;
 check(Gtk.test_accessible_has_role(drawnKeys, Gtk.AccessibleRole.IMG) && Gtk.test_accessible_has_property(drawnKeys, Gtk.AccessibleProperty.LABEL), 'The keys have a name');
+drawnKeys.setDown(0b010);
+check(drawnKeys.downMask === 0b010, 'One key can move without moving its neighbours');
+drawnKeys.setDown(0);
 // Three keys are as large as the two of the Mac, and in the column of a step as large as it lets them be.
 const three = ['Ctrl', 'Alt', 'Espaço'], inStep = keysIn(424, three);
 check(keysIn(drawnKeys.get_width(), three).scale === 1, `The keys have the whole page: ${drawnKeys.get_width()}`);

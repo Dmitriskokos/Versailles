@@ -389,21 +389,72 @@ export function keysIn(room, names) {
 /** The keys of the shortcut, in relief: `ShortcutKeyRow` on the Mac. `press`: while the new ones are being asked for. */
 export function keycaps(names) {
     const HEIGHT = 92, CORNER = 20, TILT = -5;
-    let isDown = false, landed = 1;
+    const keys = names.map(() => ({progress: 0, target: 0, from: 0, started: 0, duration: 0}));
+    let landed = 1, frame = 0, pointer = -1, tell = () => {};
+    const monotonic = () => GLib.get_monotonic_time() / 1_000_000;
+    const reduced = () => !Gtk.Settings.get_default().gtk_enable_animations;
+    const blend = (from, to, amount) => {
+        const out = [0, 0, 0];
+        for (let i = 0; i < 3; i++) out[i] = Math.round((from >> (8 * (2 - i)) & 255) * (1 - amount) + (to >> (8 * (2 - i)) & 255) * amount);
+        return (out[0] << 16) | (out[1] << 8) | out[2];
+    };
+    const drawNow = () => {
+        const now = monotonic();
+        let moving = landed < 1;
+        for (const key of keys) {
+            if (key.progress === key.target) continue;
+            const part = Math.min(1, (now - key.started) / key.duration);
+            const eased = key.target ? 1 - (1 - part) ** 3 : 1 - Math.exp(-10 * part) * Math.cos(10 * part);
+            key.progress = key.from + (key.target - key.from) * eased;
+            if (part >= 1) key.progress = key.target;
+            else moving = true;
+        }
+        return moving;
+    };
+    const animate = () => {
+        if (frame) return;
+        frame = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+            const moving = drawNow();
+            art.queue_draw();
+            if (moving) return GLib.SOURCE_CONTINUE;
+            frame = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+    };
+    const setDown = mask => {
+        const now = monotonic();
+        keys.forEach((key, i) => {
+            const target = mask >> i & 1;
+            if (key.target === target && key.progress === target) return;
+            key.from = key.progress;
+            key.target = target;
+            if (reduced()) key.progress = target;
+            else { key.started = now; key.duration = target ? 90 : 250; }
+        });
+        art.downMask = mask;
+        art.queue_draw();
+        if (!reduced()) animate();
+    };
     const art = picture(200, 156, (cr, width, height, area) => {
-        const {dark} = Adw.StyleManager.get_default(), {gap, widths, whole, scale} = keysIn(width, names);
-        const [top, foot, base] = isDown ? [0x3b6cbf, 0x2559b1, GRAPHITE] : dark ? [0x585f70, 0x373f50, 0x1a1f2a] : [0xfafbff, 0xe1e2e6, 0xa9b5c8];
+        const style = Adw.StyleManager.get_default(), dark = style.dark, contrast = style.high_contrast;
+        const {gap, widths, whole, scale} = keysIn(width, names);
         cr.translate(width / 2, height / 2);
         cr.scale(scale, scale);
         let x = -whole / 2;
         names.forEach((name, i) => {
-            const across = widths[i], drop = isDown ? 8 : -64 * (1 - landed);
+            const across = widths[i];
+            const colour = keys[i].progress;
+            const progress = reduced() ? 0 : colour;
+            const drop = reduced() ? 0 : -64 * (1 - landed) + 8 * progress;
+            const top = blend(dark ? 0x585f70 : 0xfafbff, 0x3b6cbf, colour);
+            const foot = blend(dark ? 0x373f50 : 0xe1e2e6, 0x2559b1, colour);
+            const base = blend(dark ? 0x1a1f2a : 0xa9b5c8, GRAPHITE, colour);
             cr.save();
             cr.translate(x + across / 2, drop);
             cr.rotate(TILT * TURN / 360);
             cr.translate(-across / 2, -HEIGHT / 2);
-            const deep = isDown ? 2 : 10;
-            shadow(cr, 0, 1, across, HEIGHT + deep, CORNER, [0, 0, 0, .12], 5);
+            const deep = 10 - 8 * progress;
+            shadow(cr, 0, 1, across, HEIGHT + deep, [0, 0, 0, dark ? .22 - .10 * progress : .12 - .06 * progress], 5 - 3 * progress);
             capsule(cr, 0, deep, across, HEIGHT, CORNER);
             paint(cr, base);
             cr.fill();
@@ -411,21 +462,63 @@ export function keycaps(names) {
             cr.setSource(fade(new Cairo.LinearGradient(0, HEIGHT * .2, 0, HEIGHT), [top, foot]));
             cr.fill();
             capsule(cr, .5, .5, across - 1, HEIGHT - 1, CORNER - .5);
-            paint(cr, 0xffffff, .38);
-            cr.setLineWidth(1);
+            paint(cr, contrast ? (dark ? 0xffffff : 0x142037) : 0xffffff, contrast ? .9 : .38);
+            cr.setLineWidth(contrast ? 2 : 1);
             cr.stroke();
-            paint(cr, isDown || dark ? 0xffffff : 0x142037);
+            paint(cr, colour > .55 || dark ? 0xffffff : 0x142037);
             write(cr, area, name, [...name].length === 1 ? 34 : 20, 500, across / 2, HEIGHT / 2);
+            if (!reduced() && progress > 0) {
+                paint(cr, dark ? 0x65f3ff : 0x2559b1, progress * .26);
+                capsule(cr, -2, -2, across + 4, HEIGHT + 4, CORNER + 2);
+                cr.setLineWidth(3);
+                cr.stroke();
+            }
             cr.restore();
             x += across + gap;
         });
     });
 
     art.halign = Gtk.Align.FILL;
-    art.press = down => {
-        isDown = down;
-        art.queue_draw();
+    art.can_target = true;
+    art.downMask = 0;
+    art.setDown = setDown;
+    art.setTell = callback => { tell = callback; };
+    const indexAt = (at, y) => {
+        const {gap, widths, whole, scale} = keysIn(art.get_width() || 200, names);
+        if (y < 24 || y > 132) return -1;
+        let x = (at - (art.get_width() || 200) / 2) / scale + whole / 2;
+        for (let i = 0; i < widths.length; i++) {
+            if (x >= 0 && x <= widths[i]) return i;
+            x -= widths[i] + gap;
+        }
+        return -1;
     };
+    const pointerUp = () => {
+        if (pointer < 0) return;
+        tell('drawn.pointer', `${pointer}\t0`);
+        pointer = -1;
+    };
+    const click = new Gtk.GestureClick();
+    click.connect('pressed', (_gesture, _count, x, y) => {
+        const index = indexAt(x, y);
+        if (index < 0) return;
+        pointer = index;
+        tell('drawn.pointer', `${index}\t1`);
+    });
+    click.connect('released', pointerUp);
+    click.connect('cancel', pointerUp);
+    art.add_controller(click);
+    const motion = new Gtk.EventControllerMotion();
+    motion.connect('motion', (_controller, x, y) => {
+        if (pointer >= 0 && indexAt(x, y) !== pointer) pointerUp();
+    });
+    art.add_controller(motion);
+    art.connect('unmap', () => {
+        if (frame) {
+            GLib.source_remove(frame);
+            frame = 0;
+        }
+    });
     springIn(art, .74, 170, value => { landed = value; });
     // It has a name: the keys, which are only drawn.
     art.accessible_role = Gtk.AccessibleRole.IMG;

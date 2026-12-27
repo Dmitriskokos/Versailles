@@ -102,6 +102,12 @@ public final class LinuxUIHost: @unchecked Sendable {
             if action == nil { early.append(message) }
             return action != nil
         }
+        if case let .gesture(gesture) = message.event, let phase = gesture.phase {
+            lock.withLock { settings?.shortcut(phase, at: message.at) }
+        }
+        if case let .presence(absence) = message.event, absence != nil {
+            lock.withLock { settings?.resetDrawnKeys() }
+        }
         if hasWho { answer(message) }
     }
 
@@ -317,7 +323,8 @@ final class LinuxSettingsWindow: @unchecked Sendable {
     struct Message: Encodable {
         struct Question: Encodable { var title: String, body: String, yes: String? }
         struct File: Encodable { var name: String, text: String }
-        var open: String?, section: String?, update: String?, ask: Question?, copy: String?, save: File?, level: Int?, close: Bool?
+        struct Drawn: Encodable { var mask: UInt32 }
+        var open: String?, section: String?, update: String?, ask: Question?, copy: String?, save: File?, level: Int?, close: Bool?, drawn: Drawn?
     }
 
     private let program = Process()
@@ -325,6 +332,10 @@ final class LinuxSettingsWindow: @unchecked Sendable {
     private let lock = NSLock()
     private let changed: @Sendable (String) -> Void
     private var heard = Data(), held = false, isOver = false
+    private var active = false
+    private var drawn = LinuxDrawnKeys()
+    private var release: DispatchWorkItem?
+    private var releaseGeneration = 0
     private var question: CheckedContinuation<Bool, Never>?
 
     /// Beside the program, or where whoever builds it says.
@@ -361,6 +372,44 @@ final class LinuxSettingsWindow: @unchecked Sendable {
 
     var isOpen: Bool { program.isRunning }
     var isHeld: Bool { isOpen && lock.withLock { held } }
+
+    func shortcut(_ phase: ShortcutPhase, at moment: UInt64) {
+        let now = Double(moment) / 1_000_000_000
+        lock.withLock {
+            guard active else { return }
+            drawn.shortcut(phase, at: now)
+            publishDrawnLocked(now: now)
+        }
+    }
+
+    func resetDrawnKeys() {
+        lock.withLock {
+            drawn.reset()
+            publishDrawnLocked(now: Self.now)
+        }
+    }
+
+    private static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
+
+    private func publishDrawnLocked(now: Double) {
+        tell(.init(drawn: .init(mask: drawn.down)))
+        release?.cancel()
+        release = nil
+        releaseGeneration += 1
+        guard let next = drawn.nextRelease else { return }
+        let generation = releaseGeneration
+        let item = DispatchWorkItem { [weak self] in self?.advanceDrawn(at: next, generation: generation) }
+        release = item
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + max(0, next - now), execute: item)
+    }
+
+    private func advanceDrawn(at now: Double, generation: Int) {
+        lock.withLock {
+            guard generation == releaseGeneration else { return }
+            drawn.advance(to: now)
+            publishDrawnLocked(now: now)
+        }
+    }
 
     func tell(_ message: Message) {
         guard var line = try? JSONEncoder().encode(message) else { return }
@@ -403,6 +452,38 @@ final class LinuxSettingsWindow: @unchecked Sendable {
             switch text.prefix(while: { $0 != "\t" }) {
             case "ask": answer(text == "ask\tyes")
             case "held": lock.withLock { held = text == "held\t1" }
+            case "window.activated": lock.withLock { active = true }
+            case "window.deactivated": lock.withLock {
+                active = false
+                drawn.reset()
+                publishDrawnLocked(now: Self.now)
+            }
+            case "drawn.show":
+                lock.withLock {
+                    drawn.show(Array(text.split(separator: "\t").dropFirst()).map(String.init))
+                    publishDrawnLocked(now: Self.now)
+                }
+            case "drawn.reset":
+                lock.withLock {
+                    drawn.reset()
+                    publishDrawnLocked(now: Self.now)
+                }
+            case "drawn.key":
+                let fields = text.split(separator: "\t").map(String.init)
+                if fields.count == 4 {
+                    lock.withLock {
+                        drawn.key(fields[1], source: fields[2], down: fields[3] == "1", at: Self.now)
+                        publishDrawnLocked(now: Self.now)
+                    }
+                }
+            case "drawn.pointer":
+                let fields = text.split(separator: "\t").map(String.init)
+                if fields.count == 3, let index = Int(fields[1]) {
+                    lock.withLock {
+                        drawn.pointer(index, down: fields[2] == "1", at: Self.now)
+                        publishDrawnLocked(now: Self.now)
+                    }
+                }
             default:
                 if text.hasPrefix("window.closed\t") { lock.withLock { isOver = true } }
                 changed(text)
