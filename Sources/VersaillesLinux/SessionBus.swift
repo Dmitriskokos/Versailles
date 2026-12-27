@@ -118,6 +118,20 @@ final class SessionBus: @unchecked Sendable {
             address, GDBusConnectionFlags(rawValue: 1 << 0 | 1 << 3), nil, nil, nil))
     }
 
+    /// What is still to be asked, on the loop, all that came together at once. Asked from any other thread, each question woke the loop, which
+    /// then goes over every one still waiting for an answer: a window took twice as long to read.
+    private let asking = Mutex<[@Sendable () -> Void]>([])
+
+    private func onTheLoop(_ work: @escaping @Sendable () -> Void) {
+        let isFirst = asking.withLock { $0.append(work); return $0.count == 1 }
+        guard isFirst else { return }
+        g_idle_add_full(G_PRIORITY_DEFAULT, { context in
+            let bus = Unmanaged<SessionBus>.fromOpaque(context!).takeRetainedValue()
+            bus.asking.withLock { all in defer { all = [] }; return all }.forEach { $0() }
+            return 0
+        }, Unmanaged.passRetained(self).toOpaque(), nil)
+    }
+
     private final class Waiting: Sendable {
         let answer: CheckedContinuation<BusValue, Error>
         let operation: String
@@ -128,34 +142,36 @@ final class SessionBus: @unchecked Sendable {
     @discardableResult
     func call(_ destination: String, _ path: String, _ interface: String, _ method: String, _ arguments: [BusArgument] = [],
               files: [Int32] = [], timeout: Duration = .seconds(1)) async throws -> BusValue {
-        guard let connection else { throw VersaillesError.unsupported("There is no desktop session here") }
+        guard isOpen else { throw VersaillesError.unsupported("There is no desktop session here") }
         // Programs tell each other's names and paths. With one that is none GLib asks nothing, and the answer would never come.
         guard g_dbus_is_name(destination) != 0, g_variant_is_object_path(path) != 0 else {
             throw VersaillesError.system(operation: "\(interface).\(method)", code: 0)
         }
         return try await withCheckedThrowingContinuation { answer in
-            let waiting = Unmanaged.passRetained(Waiting(answer, "\(interface).\(method)")).toOpaque()
-            let list = files.isEmpty ? nil : g_unix_fd_list_new()
+            nonisolated(unsafe) let waiting = Unmanaged.passRetained(Waiting(answer, "\(interface).\(method)")).toOpaque()
+            nonisolated(unsafe) let list = files.isEmpty ? nil : g_unix_fd_list_new()
             for file in files { g_unix_fd_list_append(list, file, nil) }
             let milliseconds = Int32(timeout.components.seconds * 1000 + timeout.components.attoseconds / 1_000_000_000_000_000)
-            g_dbus_connection_call_with_unix_fd_list(
-                connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), milliseconds, list, nil,
-                { source, result, context in
-                    let waiting = Unmanaged<Waiting>.fromOpaque(context!).takeRetainedValue()
-                    var error: UnsafeMutablePointer<GError>?
-                    let connection = OpaquePointer(source!)
-                    if let value = g_dbus_connection_call_with_unix_fd_list_finish(connection, nil, result, &error) {
-                        let read = BusValue(value)
-                        g_variant_unref(value)
-                        waiting.answer.resume(returning: read)
-                    } else {
-                        // The message may quote what the other program shows: only its number is told.
-                        let code = error?.pointee.code ?? 0
-                        g_clear_error(&error)
-                        waiting.answer.resume(throwing: VersaillesError.system(operation: waiting.operation, code: code))
-                    }
-                }, waiting)
-            if let list { g_object_unref(UnsafeMutableRawPointer(list)) }
+            onTheLoop {
+                g_dbus_connection_call_with_unix_fd_list(
+                    self.connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), milliseconds, list, nil,
+                    { source, result, context in
+                        let waiting = Unmanaged<Waiting>.fromOpaque(context!).takeRetainedValue()
+                        var error: UnsafeMutablePointer<GError>?
+                        let connection = OpaquePointer(source!)
+                        if let value = g_dbus_connection_call_with_unix_fd_list_finish(connection, nil, result, &error) {
+                            let read = BusValue(value)
+                            g_variant_unref(value)
+                            waiting.answer.resume(returning: read)
+                        } else {
+                            // The message may quote what the other program shows: only its number is told.
+                            let code = error?.pointee.code ?? 0
+                            g_clear_error(&error)
+                            waiting.answer.resume(throwing: VersaillesError.system(operation: waiting.operation, code: code))
+                        }
+                    }, waiting)
+                if let list { g_object_unref(UnsafeMutableRawPointer(list)) }
+            }
         }
     }
 
