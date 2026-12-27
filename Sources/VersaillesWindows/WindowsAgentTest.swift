@@ -345,7 +345,7 @@ final class WindowsAgentTestHost: AgentTestHost, AgentTestVoiceSurface {
         await recording.stop()
         if audio.mode == .wake { ShortcutTrace.observe(nil) }
         for line in await audioReport()?.summary ?? [] { WindowsTrace.log(line) }
-        problem = problem ?? (timeline.routed ? nil : "no request was routed")
+        problem = problem ?? (!timeline.routed ? "no request was routed" : audio.mode == .wake ? nil : timeline.unserved)
         return AgentTestTurnOutcome(succeeded: problem == nil, notice: problem)
     }
 
