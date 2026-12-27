@@ -55,6 +55,9 @@ public actor WakeListener {
         var transcriptTask: Task<Void, Never>?
         /// Of the last text it wrote.
         var wordTimes: [UInt64]?
+        var wasRaised = false
+        /// The part of the sentence heard before this one was.
+        var wasRaisedBefore = false
         /// The end of the audio its text is of, on the clock of `AudioChunk.hostTimeNanos`.
         var heardUntil: UInt64 = 0
         var lastText = ""
@@ -90,6 +93,7 @@ public actor WakeListener {
             }
             var whole = last.transcript
             whole.isFinal = true
+            whole.wasRaised = whole.wasRaised || transcript.wasRaised
             return whole
         }
     }
@@ -190,7 +194,7 @@ public actor WakeListener {
         knownVoiceLevel: (@Sendable () -> Float?)? = nil,
         nameSound: (any NameSoundScoring)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil,
         onReport: @escaping @Sendable (WakeListenerReport) -> Void = { _ in }
     ) {
@@ -214,7 +218,9 @@ public actor WakeListener {
         )
         self.runsWhileSaid = mayRunAlready != nil
         self.gate = WakeVoiceGate(configuration: configuration.gate)
-        self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500)))
+        // After a pause the sentence is read again from its first word: until its silence ends it, and the recognizer has stopped.
+        self.preRoll = WakePreRollBuffer(capacity: max(configuration.preRoll, configuration.timings.lookBack + .milliseconds(500),
+                                                       configuration.timings.pauseReach + .milliseconds(1_500)))
     }
 
     // MARK: Public API
@@ -307,9 +313,10 @@ public actor WakeListener {
         await audioOperations?.value
     }
 
-    /// Waits until queued microphone starts and stops finished (for tests and shutdown).
+    /// Waits until queued microphone starts and stops finished, and whether this Mac plays sound is known (for tests and shutdown).
     public func settle() async {
         await audioOperations?.value
+        await soundReading?.value
     }
 
     // MARK: Events
@@ -335,9 +342,11 @@ public actor WakeListener {
         // Of the sentence that was heard: the next recognizer may start before it is handed over.
         let voiceBegan = self.voiceBegan
         let before = recognition?.before
+        let wasRaised = recognition.map { $0.wasRaised || $0.wasRaisedBefore } ?? false
         let pausedSince = gate.pausedSince
         func goOn() {
             guard let words = machine.wordsBefore, let sound else { return }
+            recognition?.wasRaisedBefore = wasRaised
             recognition?.before = (Self.together(before?.sound, sound), Self.times(of: words, before: before?.wordTimes ?? [], endingIn: written, wordTimes) ?? [],
                                    before?.voiceSince ?? voiceSince)
         }
@@ -378,7 +387,7 @@ public actor WakeListener {
                 let ago = (frameHeardAt ?? clock.now) - moment, isTheSame = machine.saysNothingNew("")
                 // From another start, the recognizer may write other words for the same sentence.
                 let heard = machine.isTheRest ? Self.together(ranAtAPause, preRoll.all)
-                    : isTheSame ? preRoll.since(heardBefore.from) : preRoll.last(ago + Self.beforeRise)
+                    : machine.isReadAgain ? preRoll.since(heardBefore.from) : preRoll.last(ago + Self.beforeRise)
                 await startRecognizer(with: heard, voiceAgo: ago)
                 // What was read before is heard, even if nothing more is written.
                 if recognition?.heardUntil == 0 { recognition?.heardUntil = heardBefore.until }
@@ -393,7 +402,7 @@ public actor WakeListener {
                 await cancelRecognizer()
             case .prepareVoiceMode(var call):
                 call.soundWhileSaid = soundSoFar()
-                call.wordTimes = wordTimes
+                (call.wordTimes, call.wasRaised) = (wordTimes, wasRaised)
                 call.voiceSince = voiceSince
                 showsCall = true
                 await handler.prepareVoiceMode(call)
@@ -403,7 +412,7 @@ public actor WakeListener {
             case .openVoiceMode(var activation):
                 showsCall = false
                 activation.soundWhileSaid = await heardSound()
-                activation.wordTimes = wordTimes
+                (activation.wordTimes, activation.wasRaised) = (wordTimes, wasRaised)
                 activation.isUnfinished = isUnfinished
                 activation.voiceSince = voiceSince
                 activation.voiceLevel = voiceHeard.level
@@ -415,13 +424,14 @@ public actor WakeListener {
                 await Task { [handler, activation] in await handler.openVoiceMode(activation) }.value
             case .runWhileSaid(var order):
                 order.soundWhileSaid = soundSoFar()
+                order.wasRaised = wasRaised
                 order.voiceSince = voiceSince
                 order.voiceLevel = voiceHeard.level
                 await handler.runWhileSaid(order)
             case .hearAgain(var mention):
                 guard let sound else { break }
                 mention.soundWhileSaid = await heardSound()
-                mention.wordTimes = wordTimes
+                (mention.wordTimes, mention.wasRaised) = (wordTimes, wasRaised)
                 mention.voiceSince = voiceSince
                 mention.voiceLevel = voiceHeard.level
                 if mention.isByTheSound { mention.voiceBegan = voiceBegan }
@@ -870,6 +880,7 @@ public actor WakeListener {
         let isCatchingUp = machine.saysNothingNew(transcript.text)
         guard recognition?.generation == generation, let transcript = recognition?.whole(transcript, isCatchingUp: isCatchingUp) else { return }
         recognition?.wordTimes = transcript.wordTimes
+        recognition?.wasRaised = transcript.wasRaised
         if let current = recognition, current.lastText != transcript.text {
             recognition?.lastText = transcript.text
             // Once its input is closed, all it writes is of the audio before that.

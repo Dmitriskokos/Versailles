@@ -3,10 +3,16 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
+@testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesWindows
 import WinSDK
+
+extension AgentTestAudioInput {
+    /// How much of the recording there would be by now, had it played in its own time. Heard sooner than that, words have a time that is
+    /// still to come, and those answer no question.
+    var playedByNowMs: Int { room.positionMs(ofHostTime: WindowsAudioInput.hostTimeNanos()) ?? 0 }
+}
 
 /// Time that jumps to whatever is waited for, up to `end`, and there stands still until it is let go.
 final class JumpingClock: AgentTestAudioClock, @unchecked Sendable {
@@ -172,6 +178,8 @@ struct WindowsAgentTestTests {
 
     @Test("the recording is heard as the microphone, up to the request it makes", .timeLimit(.minutes(2)))
     func aRecordingMakesARequest() async throws {
+        let stalls = StallMeter(), clock = ContinuousClock(), began = clock.now
+        defer { stalls.end() }
         let bench = try Bench(), recording = bench.recording(), assembly = bench.assembly(recording)
         defer { bench.end() }
         let (stages, stage) = AsyncStream<LoopTimingEvent>.makeStream()
@@ -192,16 +200,20 @@ struct WindowsAgentTestTests {
             stage.finish()
         }
         defer { timeout.cancel() }
-        var seen: [LoopTimingStage] = []
+        var seen: [LoopTimingStage] = [], times: [String] = []
         var end: LoopTimingEvent?
         for await event in stages {
             seen.append(event.stage)
+            times.append("\(event.stage.rawValue) at \(event.timestamp - began)")
             if event.stage == .turnFinished { end = event; break }
         }
         if end == nil {
             let session = assembly.currentSession()
             let state: AgentState? = await session?.state
             Issue.record("turnFinished did not arrive\(timedOut.withLock { $0 } ? " in 90 s" : ""); stages: \(seen.map(\.rawValue).joined(separator: ", ")); session: \(String(describing: state))")
+            // Said apart, so that the line above comes even when the screen does not answer this. No reading at all is one still under way.
+            let readings = await assembly.detailedObserver.currentGeneration()
+            Issue.record("screen readings finished: \(readings); \(times.joined(separator: ", "))")
         }
         #expect(end?.detail == "answered")
         #expect(heard.withLock { $0 }.count == 1)
@@ -436,10 +448,9 @@ extension WindowsPillTests {
         await recording.stop()
     }
 
-    @Test("a spoken yes in silence approves the question", .timeLimit(.minutes(1)))
-    @MainActor func theQuestionHearsAYes() async throws {
-        // What the pill says to say.
-        try await Self.answerTheQuestion(saying: "confirmar", playing: false, staysAsking: false, approves: true)
+    @Test("a spoken yes in silence approves the question", .timeLimit(.minutes(1)), arguments: ["confirmar", "sim"])
+    @MainActor func theQuestionHearsAYes(_ answer: String) async throws {
+        try await Self.answerTheQuestion(saying: answer, playing: false, staysAsking: false, approves: true)
     }
 
     @Test("a spoken no refuses the question", .timeLimit(.minutes(1)))
@@ -469,6 +480,8 @@ extension WindowsPillTests {
         (hooks.router, hooks.observer, hooks.executor) = (AsksBeforeQuitting(), NotepadInFront(), hands)
         hooks.stopRecognizer = WindowsOnDeviceParakeetProvider(inference: HearsOnly(text: answer))
         hooks.playback = SoundPlaying(playing)
+        // Nothing here is proved to be in the room, whatever this computer plays beside the test.
+        hooks.measured = playing ? .silence : nil
         hooks.silent = true
         assembly.use(hooks)
         await assembly.start()
@@ -487,14 +500,19 @@ extension WindowsPillTests {
         defer { ending.cancel() }
         let saying = Task {
             for step in 1...650 where !Task.isCancelled {
-                clock.goOn(until: .milliseconds(900 + 100 * step))
-                try? await Task.sleep(for: .milliseconds(5))
+                let next = 900 + 100 * step
+                while recording.playedByNowMs < next, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                clock.goOn(until: .milliseconds(next))
             }
         }
         defer { saying.cancel() }
         if staysAsking {
-            // It was heard, and the pill says what does answer.
-            await until { assembly.uiOverlay?.presentedHint == SpokenMessages.howToConfirm(shortcut: nil, saying: nil) }
+            // The pill says what does answer, and goes on saying it once a whole answer was heard.
+            let line = AnswerSetAside.mayBeTheComputer.line(saying: AnswerGate.words(portuguese: SpokenMessages.isPortuguese()))
+            await until { assembly.uiOverlay?.presentedHint == line }
+            let heard = recording.positionMs + 4_000
+            await until { recording.positionMs >= heard }
+            #expect(assembly.uiOverlay?.presentedHint == line)
             #expect(await session.state == .awaitingConfirmation, "a yes over sound must not approve")
             await assembly.interrupt()
         } else {
@@ -556,4 +574,5 @@ struct SoundPlaying: MediaPlaybackProbing {
     init(_ playing: Bool) { self.playing = playing }
     func isAudioPlaying() async -> Bool? { playing }
     func isAnySoundPlaying() async -> Bool? { playing }
+    func isInACall() async -> Bool? { false }
 }

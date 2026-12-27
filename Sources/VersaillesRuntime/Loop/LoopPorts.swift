@@ -633,6 +633,12 @@ public protocol StepExecutor: Sendable {
     ) async -> ActionExecutionResult
     /// Returns once no drawn cursor is left from an earlier step: asked before the safety check of the next one.
     func pointerGone() async
+
+    /// The person said to stop: a window on its way to a place is left where it is (`MenuCommandPressing.forgetWindows`).
+    func forgetWindows() async
+
+    /// Why nothing on the screen can be reached now, or nil: asked before a question that only somebody at it can answer.
+    var outOfReach: ScreenOutOfReach? { get }
     /// The executor draws the trip itself, so the overlay need not draw another pointer.
     var drawsPointer: Bool { get }
     /// Where the pointer is and what the screens show, to choose where a scroll goes.
@@ -723,6 +729,8 @@ public extension StepExecutor {
     }
 
     func pointerGone() async {}
+    func forgetWindows() async {}
+    var outOfReach: ScreenOutOfReach? { nil }
     var drawsPointer: Bool { false }
 
     func pointerSurroundings() async -> PointerSurroundings { PointerSurroundings() }
@@ -744,7 +752,9 @@ public extension StepExecutor {
     func selectAgain(_ before: FieldText, in field: ScreenElement) async {}
 }
 
-extension ActionExecutor: StepExecutor {}
+extension ActionExecutor: StepExecutor {
+    public var outOfReach: ScreenOutOfReach? { input.outOfReach }
+}
 
 /// The microphone opened only to hear a stop phrase, or a change of direction, while a continuous action runs.
 ///
@@ -780,12 +790,14 @@ public enum StopListeningActivity: Hashable, Sendable {
 
 /// The question on the screen, for the microphone that hears its answer.
 public struct ExpectedAnswer: Hashable, Sendable {
+    /// Which question it is: an answer goes back to it, and to no other.
+    public var id: UUID?
     /// What the assistant reads out while the question waits; nil when it says nothing.
     public var aloud: String?
     /// What it asks to do to an item, which said back answers it.
     var act: ItemAct?
 
-    public init(aloud: String? = nil) { self.aloud = aloud }
+    public init(id: UUID? = nil, aloud: String? = nil) { (self.id, self.aloud) = (id, aloud) }
 }
 
 /// An answer to the question on the screen, as the stop-only microphone heard it.
@@ -796,14 +808,29 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var isByName: Bool
     /// The earliest it may have begun, the name included.
     public var began: ContinuousClock.Instant
+    /// Neither the recognizer nor the microphone says when, or what they say cannot be: `began` is only told by when the words were
+    /// written.
+    public var isGuessed: Bool
+    /// When its last word ended; nil when nobody says.
+    public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// As `Transcript.wasRaised`.
+    public var wasRaised = false
+    /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
+    public var question: UUID?
+    /// Whoever takes it says when a refusal in it is noted.
+    public var ticket: WordsOnTheirWay.Ticket?
 
-    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, wordTimes: [UInt64]? = nil) {
+    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
+                wordTimes: [UInt64]? = nil, question: UUID? = nil) {
         self.words = words
         self.isByName = isByName
         self.began = began
+        self.ended = ended
+        self.isGuessed = isGuessed
         self.wordTimes = wordTimes
+        self.question = question
     }
 }
 
@@ -835,9 +862,15 @@ public protocol VoiceIO: Sendable {
     func speak(_ text: String, voice: String?, locale: String) async throws
     /// Stops any in-flight speech playback immediately.
     func stopSpeaking() async
+    /// Whether its microphone is open. A session that takes its words from `events` hears a "pare" and an answer there, and
+    /// needs no other one only while it is.
+    var isListening: Bool { get }
 }
 
 extension VoiceIO {
+    /// For who keeps it open through the whole session.
+    public var isListening: Bool { true }
+
     /// Default error source for conformers that never fail while listening: a stream
     /// that simply never yields, so consumers can subscribe unconditionally.
     public var errors: AsyncStream<VersaillesError> {

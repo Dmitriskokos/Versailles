@@ -77,6 +77,7 @@ public struct SafetyGate: Sendable {
             || context.injectionProbability.map({ !($0 < policy.injectionLogThreshold) }) == true
         if isSuspected || speaker == .loudspeaker {
             context.target.opensAnotherPage = false
+            context.target.leadsToAnotherPage = false
             // Nor is what a thing is called taken for a name because of the application it is in (`ItemName.isTheirs`).
             context.target.element?.app = nil
         }
@@ -272,8 +273,7 @@ public struct SafetyGate: Sendable {
             summary: summary,
             requiresPhysicalConfirmation: requiresPhysicalConfirmation,
             voiceConfirmationAllowed: voiceConfirmationAllowed,
-            sessionRememberAllowed: sessionRememberAllowed,
-            voiceApproval: .needed(for: step, risk: risk, reasons: reasons, context: context, bundleIdentifier: bundleIdentifier)
+            sessionRememberAllowed: sessionRememberAllowed
         )
         if verdict == .confirm {
             evaluation.shown = ConfirmationQuestion.shown(for: step.typed, replacing: step.replacement, context: context, reasons: reasons)

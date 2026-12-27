@@ -337,6 +337,10 @@ import WinSDK
         // Browser history on by default; failure log off by default (Decision 5)
         #expect(lines.contains(.toggle("welcome.history", true, side: .left)))
         #expect(lines.contains(.toggle("welcome.failureLog", false, side: .left)))
+        for id in ["welcome.history", "welcome.failureLog"] { // what is agreed to is said with the switch
+            let place = try #require(lines.firstIndex { $0.id == id })
+            if case .note(_, explains: true) = lines[place + 1] {} else { Issue.record("\(id) has no words") }
+        }
         #expect(await logStore.isEnabled == false)
 
         await bench.take("welcome.history\t0", "welcome.failureLog\t1")
@@ -447,7 +451,15 @@ import WinSDK
         await bench.settings.welcomeState.spokenPrepareTask?.value
         #expect(await bench.settings.welcomeState.spokenPhase == .waiting)
 
-        // First attempt fails: explains why and leaves "Test without speaking" enabled to retry.
+        // The page of the Mac: what to say, the way without speaking, the keys, and what was heard.
+        let page = await bench.settings.lines
+        #expect(page.contains { if case .setup(6, _, _, _, "Teste final", "Segure Ctrl Alt Espaço e diga:", "") = $0 { true } else { false } })
+        #expect(page.contains(.request("“Abre a Calculadora”")) && page.contains(.button("welcome.demo", "Testar sem falar", .quiet)))
+        let keys = try #require(page.firstIndex(of: .keys(["Ctrl", "Alt", "Espaço"])))
+        #expect(page[keys + 1] == .row("Segure o atalho para começar.", "Solte quando terminar de falar.", mark: .microphone, on: .said))
+        #expect(!page.contains { if case .scene = $0 { true } else { false } })
+
+        // First attempt fails: explains why and leaves the button enabled to retry.
         await bench.take("welcome.demo\t")
         await bench.settings.welcomeState.demoTask?.value
         let failedLines = await bench.settings.lines
@@ -466,6 +478,7 @@ import WinSDK
         #expect(footerButton("welcome.next", in: doneLines)?.enabled == true)
         #expect(await bench.settings.welcomeState.noticeTone == .ok)
         #expect(await bench.settings.welcomeState.notice?.contains("Calculadora") == true)
+        #expect(doneLines.contains { if case .scene(.calculator, _, "1") = $0 { true } else { false } } && !doneLines.contains { if case .request = $0 { true } else { false } })
     }
 
     @Test func stepSevenAutoClosesOnlyWithoutScreenReader() async throws {
@@ -626,6 +639,13 @@ extension WindowsPillTests {
         await bench.take("welcome.next\t")
         await bench.settings.welcomeState.spokenPrepareTask?.value
         result.append(("6-demo-spoken", await bench.settings.lines))
+        for (name, phase) in [("listening", .listening(words: "abre a calculadora")), ("understanding", .understanding(words: "abre a calculadora")), ("tapped", .tapped),
+                              ("nothing", .heardNothing(microphone: "Microfone (Dispositivo de Áudio USB de Exemplo)")),
+                              ("other", .heardOther("abre a cortina do quarto"))] as [(String, WindowsSpokenTestPhase)] {
+            await bench.settings.pretendToHear(phase)
+            result.append(("6-demo-\(name)", await bench.settings.lines))
+        }
+        await bench.settings.pretendToHear(.waiting)
         await bench.take("welcome.demo\t")
         await bench.settings.welcomeState.demoTask?.value
         result.append(("6-demo-done", await bench.settings.lines))
@@ -758,6 +778,30 @@ extension WindowsPillTests {
         }
     }
 
+    /// The card under the keys is as tall whatever was heard, so nothing on the page moves while the person speaks. What is said to a screen
+    /// reader is each change, but for the words that come while the microphone is open.
+    @Test func whatWasHeardMovesNothingAndIsSaidOnlyWhenTheMicrophoneIsClosed() async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR"), names = ["6-demo-spoken", "6-demo-listening", "6-demo-understanding", "6-demo-tapped", "6-demo-other"]
+        let phases = try names.map { name in try #require(snapshots.first { $0.name == name }).lines }
+        let settings = HiddenSettings(phases[0])
+        defer { settings.host.stop() }
+        settings.size(864, 554, scale: 96)
+        let still = ["Teste final", "Segure Ctrl Alt Espaço e diga:", "“Abre a Calculadora”", "Ctrl + Alt + Espaço"]
+        func places() throws -> [RECT] { try still.map { word in settings.place(of: try #require(settings.controls("STATIC").first { settings.text($0) == word }, "\(word)")) } }
+        let before = try places()
+        #expect(before[0].bottom <= before[1].top && before[1].bottom <= before[2].top, "one under the other")
+        #expect(before[3].left >= before[0].right, "the keys at the right")
+        for (name, lines) in zip(names, phases).dropFirst() {
+            settings.update(lines)
+            let now = try places()
+            #expect(zip(before, now).allSatisfy { $0.left == $1.left && $0.top == $1.top }, "\(name)")
+            let card = try #require(lines.compactMap { line -> SettingsLine.Surface? in
+                if case let .row(_, _, _, surface) = line, surface == .said || surface == .heard { surface } else { nil }
+            }.first)
+            #expect(card == (["6-demo-listening", "6-demo-understanding"].contains(name) ? .heard : .said), "\(name)")
+        }
+    }
+
     /// The keyboard goes to the first control of a step, which can be below what the window shows.
     @Test func everyStepOpensAtItsTitleAndTheFirstHasNothingToScroll() async throws {
         let snapshots = try await welcomeSnapshots("pt-BR")
@@ -873,4 +917,8 @@ extension WindowsPillTests {
             }
         }
     }
+}
+
+private extension WindowsSettings {
+    func pretendToHear(_ phase: WindowsSpokenTestPhase) { welcomeState.spokenPhase = phase }
 }
