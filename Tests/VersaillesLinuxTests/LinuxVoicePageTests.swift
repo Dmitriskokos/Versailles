@@ -117,13 +117,15 @@ import VersaillesTestSupport
     }
 
     /// A session made before a voice was removed goes on asking for it: opened again, it would be told as damaged.
-    @Test func aVoiceThatWasRemovedIsNotOpened() throws {
+    @Test(arguments: [true, false]) func aVoiceThatWasRemovedIsNotOpened(_ isInUse: Bool) throws {
         let bench = try Bench()
         defer { bench.end() }
         let assembly = assembly(bench)
-        #expect(assembly.otherParakeet(.parakeet) == nil && assembly.parakeetInUse() == nil)
+        func opened() -> WindowsParakeet? { isInUse ? assembly.parakeetInUse() : assembly.otherParakeet(.parakeet) }
+        #expect(opened() == nil)
+        // Asked once: where the voice is kept loaded, the one that opened may already have found that these files are none, and dropped them.
         try bench.voice.pretendToHave(.parakeet)
-        #expect(assembly.otherParakeet(.parakeet) != nil && assembly.parakeetInUse() != nil)
+        #expect(opened() != nil)
     }
 }
 
