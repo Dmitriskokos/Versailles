@@ -1,4 +1,4 @@
-// What a download needs besides Windows' own curl.exe and tar.exe: running them unseen, and the file's SHA-256.
+// SHA-256 and file stamps for downloads.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -9,7 +9,6 @@
 #include <windows.h>
 #include <bcrypt.h>
 
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -23,53 +22,7 @@ std::wstring wide(const char* utf8) {
     return text;
 }
 
-struct Tool {
-    HANDLE job = nullptr;
-    HANDLE process = nullptr;
-    ~Tool() {
-        if (process) CloseHandle(process);
-        if (job) CloseHandle(job); // ends the program if it still runs
-    }
-};
-
 } // namespace
-
-void* versailles_win_tool_start(const char* program_utf8, const char* arguments_utf8, const char* folder_utf8) {
-    wchar_t system[MAX_PATH]{};
-    if (!GetSystemDirectoryW(system, MAX_PATH)) return nullptr;
-    const std::wstring program = std::wstring(system) + L"\\" + wide(program_utf8), folder = wide(folder_utf8);
-    std::wstring line = L"\"" + program + L"\" " + wide(arguments_utf8);
-
-    auto tool = std::make_unique<Tool>();
-    tool->job = CreateJobObjectW(nullptr, nullptr);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!tool->job || !SetInformationJobObject(tool->job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return nullptr;
-
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION started{};
-    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
-                        folder.c_str(), &startup, &started)) return nullptr;
-    tool->process = started.hProcess;
-    const bool held = AssignProcessToJobObject(tool->job, started.hProcess) != 0;
-    if (held) ResumeThread(started.hThread);
-    else TerminateProcess(started.hProcess, 1);
-    CloseHandle(started.hThread);
-    return held ? tool.release() : nullptr;
-}
-
-int versailles_win_tool_wait(void* handle, int wait_ms) {
-    auto* tool = static_cast<Tool*>(handle);
-    if (!tool || WaitForSingleObject(tool->process, static_cast<DWORD>(wait_ms)) != WAIT_OBJECT_0) return -1;
-    DWORD code = 1;
-    GetExitCodeProcess(tool->process, &code);
-    return static_cast<int>(code & 0x7fffffff);
-}
-
-void versailles_win_tool_end(void* handle) {
-    delete static_cast<Tool*>(handle);
-}
 
 int versailles_win_sha256(const char* path_utf8, char hex[65]) {
     HANDLE file = CreateFileW(wide(path_utf8).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);

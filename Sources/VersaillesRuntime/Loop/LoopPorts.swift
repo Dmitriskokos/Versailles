@@ -770,6 +770,8 @@ public protocol StopOnlyListening: Sendable {
     func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand>
     /// A question waits on the screen: until this is nil again, an answer counts without the name before it.
     func expectAnswer(_ question: ExpectedAnswer?) async
+    /// The pill said how to answer the question `id`: what was said until then is no part of the next answer.
+    func hintWasShown(for id: UUID) async
     /// Whether it really hears now. False when the microphone or the recognizer could not open.
     var isListening: Bool { get async }
     /// Closes the microphone and ends the stream. Idempotent, also while `open` is still under way.
@@ -815,6 +817,8 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// As `Transcript.wasRaised`.
+    public var wasRaised = false
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
     public var question: UUID?
     /// Whoever takes it says when a refusal in it is noted.
@@ -834,6 +838,8 @@ public struct SpokenAnswer: Hashable, Sendable {
 
 extension StopOnlyListening {
     public func expectAnswer(_ question: ExpectedAnswer?) async {}
+
+    public func hintWasShown(for id: UUID) async {}
 
     public func close(leavingItFor next: MicrophoneHandover) async { await close() }
 
