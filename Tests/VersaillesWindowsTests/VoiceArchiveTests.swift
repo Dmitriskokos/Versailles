@@ -56,11 +56,13 @@ import Testing
                 if occupied == 0 { try Data("keep".utf8).write(to: there) }
                 if occupied == 1 { try files.createSymbolicLink(at: there, withDestinationURL: target) }
                 if occupied == 2 { try files.createDirectory(at: there, withIntermediateDirectories: false) }
+                // Windows writes the path of a link its own way: what counts is that it still says the same.
+                let destination = occupied == 1 ? try files.destinationOfSymbolicLink(atPath: there.path) : nil
                 #expect(versailles_win_unpack_voice(archive, folder.path, WindowsVoiceModel.engineFolder) == 0)
                 #expect(try Data(contentsOf: target) == Data("keep".utf8))
                 if occupied == 0 { #expect(try Data(contentsOf: there) == Data("keep".utf8)) }
                 if occupied == 1 {
-                    #expect((try? files.destinationOfSymbolicLink(atPath: there.path)) == target.path)
+                    #expect(try files.destinationOfSymbolicLink(atPath: there.path) == destination)
                 }
                 if occupied == 2 {
                     var isFolder: ObjCBool = false
