@@ -442,7 +442,7 @@ struct QuebraGalhoSignInTests {
     /// A success the app cannot use: whatever key came in it is revoked, and nothing is saved.
     @Test(arguments: [
         #"{"access_token":"KEY","api_key":{"name":5}}"#, #"{"access_token":"KEY","interval":"5"}"#, #"{"access_token":"KEY","error":7}"#,
-        #"{"access_token":"KEY","padding":"PADDING"}"#,
+        #"{"access_token":"KEY","error":"strange"}"#, #"{"access_token":"KEY","padding":"PADDING"}"#,
     ], [true, false]) func aSuccessThatCannotBeReadRevokesItsKey(body: String, online: Bool) async throws {
         let text = body.replacingOccurrences(of: "KEY", with: issued.reveal())
             .replacingOccurrences(of: "PADDING", with: String(repeating: "x", count: 70_000))

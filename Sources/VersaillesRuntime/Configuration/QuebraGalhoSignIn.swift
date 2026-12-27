@@ -195,8 +195,9 @@ public struct QuebraGalhoSignIn: Sendable {
             if response.statusCode >= 500 { continue }
             let reply = Self.decode(Reply.self, from: response)
             switch (response.statusCode, reply?.error) {
-            case (200, nil):
-                guard let reply, let value = reply.access_token, value.hasPrefix("qg-sk-"), value.count > 6, Self.isPrintable(value) else {
+            case (200, _):
+                guard let reply, reply.error == nil, let value = reply.access_token, value.hasPrefix("qg-sk-"), value.count > 6,
+                      Self.isPrintable(value) else {
                     // An answer the app cannot use may still carry a key that works, and nobody would hold it.
                     if let body = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
                        let stray = body["access_token"] as? String, Self.isPrintable(stray),
