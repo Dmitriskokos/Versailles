@@ -87,6 +87,21 @@ struct LiveSpeechTurnedScrollTests {
         isStopped(["desce"], final)
     }
 
+    /// A page 2000 high, 400 a step. In its middle the way back ends where asked. At its foot the scroll down moved less than
+    /// a step and is still taken back by a whole one: the app does not read where the page is, and the page ends higher.
+    @Test(arguments: [(1000, 600), (1900, 1200)])
+    func theWayBackIsAWholeStepWhereverThePageIs(start: Int, end: Int) {
+        var (coordinator, ran) = said(["desce"])
+        let result = coordinator.ingest(transcript("Sobe.", final: true))
+        var page = start
+        for request in ran + result {
+            let moved = steps([request]) * -400
+            page = min(2000, max(0, page + moved))
+        }
+        // Asked was one step up from `start`.
+        #expect(page == end, "asked: \(start - 400)")
+    }
+
     @Test func theRestOfTheSentenceIsKept() {
         var (coordinator, ran) = said(["rola para baixo"])
         let result = coordinator.ingest(transcript("Rola para cima e abre o Safari.", final: true))
