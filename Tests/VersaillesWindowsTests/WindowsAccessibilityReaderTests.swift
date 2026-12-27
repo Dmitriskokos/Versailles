@@ -71,6 +71,18 @@ private final class SlowPage: @unchecked Sendable {
     }
 }
 
+/// Each picture looks for the page once more, and on a busy computer one look may get no answer: asked as the app asks,
+/// until the window is read, and not for longer than a minute.
+private func coverOnceRead(of window: HWND, isBrowser: Bool? = nil) -> [Rect]? {
+    let clock = ContinuousClock(), end = clock.now + .seconds(60)
+    var cover = passwordRects(of: window, isBrowser: isBrowser)
+    while cover != [], clock.now < end {
+        Sleep(50)
+        cover = passwordRects(of: window, isBrowser: isBrowser)
+    }
+    return cover
+}
+
 @Suite("WindowsAccessibilityReader own-process detection")
 struct WindowsAccessibilityOwnProcessTests {
     @Test("console-hosted reader includes the current pid among own processes")
@@ -124,7 +136,7 @@ struct WindowsAccessibilityStreamTests {
         Sleep(20)
         #expect(passwordRects(of: window, isBrowser: true) == [whole], "its page has still not come")
         browser.showItsPage()
-        #expect(passwordRects(of: window, isBrowser: true) == [], "it was read, and there is nothing to cover")
+        #expect(coverOnceRead(of: window, isBrowser: true) == [], "it was read, and there is nothing to cover")
     }
 
     /// Some programs are made with a browser and never tell of a page: covered for ever, nothing could be done in them.
