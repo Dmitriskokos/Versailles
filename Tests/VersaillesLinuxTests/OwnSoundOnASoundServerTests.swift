@@ -60,7 +60,7 @@ struct OwnSoundOnASoundServerTests {
         // whenever the canceller does not tell by itself, as on a busy computer.
         let text = usual == "box" && voice == "air" ? "" : "abre janela"
         let read: ParakeetHearing = { _ in ParakeetReading(text: text, wordMarks: text.isEmpty ? [] : [48_000, 52_000, 56_000]) }
-        let who = await RoomMicrophone.shared.played?.whoSaid("sim", at: [start + 150_000_000, start + 650_000_000], read: read)
+        let who = await RoomMicrophone.shared.whoSaid("sim", at: [start + 150_000_000, start + 650_000_000], read: read)
         await input.stop()
         #expect(isProof ? who == .room : who != .room && who != .silence, "\(String(describing: who))")
     }
