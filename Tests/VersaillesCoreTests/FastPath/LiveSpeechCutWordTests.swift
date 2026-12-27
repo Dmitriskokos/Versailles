@@ -52,7 +52,22 @@ import Testing
         #expect(speech.hear(said) == [])
     }
 
-    @Test(arguments: ["Abre o man", "Vai para o topo", "Rola até o fim"])
+    /// While the person speaks only what was said opens: a name that only resembles one waits for the final, which reads
+    /// it as it does any sentence. "Man" is also a word of its own, and so is no application even then.
+    @Test(arguments: [("Abre o man", nil), ("Abre o calcu", "Calculadora")] as [(String, String?)])
+    func aNameThatOnlyResemblesWaitsForTheWholeSentence(_ said: String, opensAtTheEnd: String?) {
+        var speech = Speech(Self.installed)
+        #expect(speech.hear(said, cut: false, paused: true) == [])
+        #expect(speech.hear(said, cut: false, for: LiveSpeechSegmenter.pauseDelay) == [])
+        let final = Transcript(id: UUID(), text: said, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(),
+                               providerID: "parakeet-local")
+        #expect(speech.live.ingest(final).map(\.kind) == [.finalTurn(final)])
+        let decision = FastPathEngine(appResolver: Catalog(names: Self.installed))
+            .evaluate(transcript: final, sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        #expect(decision.actions == opensAtTheEnd.map { [.openApplication(name: $0)] } ?? [])
+    }
+
+    @Test(arguments: ["Vai para o topo", "Rola até o fim"])
     func thePauseEndsTheWord(_ said: String) {
         var speech = Speech(Self.installed)
         #expect(speech.hear(said) == [])
