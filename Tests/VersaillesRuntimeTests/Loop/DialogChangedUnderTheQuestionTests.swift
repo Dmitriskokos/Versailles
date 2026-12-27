@@ -138,4 +138,41 @@ struct DialogChangedUnderTheQuestionTests {
             #expect(told.steps == 1 && told.questions.count == 1, "\(action): \(told)")
         }
     }
+
+    // MARK: A payment on a page
+
+    /// The last step of a payment, with no dialog around it.
+    private static func payment(_ total: String, with means: String, and more: String = "Entrega na sexta") -> StepScreen {
+        StepScreen.page([
+            StepScreen.text("total", "Total: \(total)", at: 100, 200), StepScreen.text("means", means, at: 100, 230), StepScreen.text("more", more, at: 100, 260),
+            StepScreen.button("ok", "Concluir", at: 100, 300).with { $0.isFocused = true },
+        ])
+    }
+
+    @Test("another amount or another means of payment is not what the yes was for", arguments: [
+        payment("R$ 200,00", with: "Visa •••• 4242"), payment("R$ 20,00", with: "Visa •••• 1881"), payment("R$ 20,00", with: "Forma de pagamento: boleto"),
+    ])
+    func anotherPayment(now: StepScreen) async {
+        let asked = Self.payment("R$ 20,00", with: "Visa •••• 4242")
+        for action in Self.agreeing {
+            let first = await answering(action, on: [asked, now])
+            #expect(first.steps == 0 && first.questions.count == 2, "\(action): \(first)")
+            let both = await answering(action, on: [asked, now, now])
+            #expect(both.steps == 1 && both.questions.count == 2, "\(action): \(both)")
+            let again = await answering(action, on: [asked, now, asked])
+            #expect(again.steps == 0 && again.questions.count == 2 && again.notices.contains(SpokenMessages.targetChanged()), "\(action): \(again)")
+        }
+    }
+
+    @Test("the same payment goes with one yes, whatever else changes on the page")
+    func theSamePayment() async {
+        let screens = ["Sua sessão expira em 4:59", "Sua sessão expira em 4:47"].map { Self.payment("R$ 20,00", with: "Visa •••• 4242", and: $0) }
+        let counting = ["4:59", "4:47"].map { Self.payment("R$ 20,00", with: "Forma de pagamento: Pix, expira em \($0)") }
+        for action in Self.agreeing {
+            let told = await answering(action, on: screens, wait: .seconds(12))
+            #expect(told.steps == 1 && told.questions.count == 1, "\(action): \(told)")
+            let timed = await answering(action, on: counting, wait: .seconds(12))
+            #expect(timed.steps == 1 && timed.questions.count == 1, "\(action): \(timed)")
+        }
+    }
 }

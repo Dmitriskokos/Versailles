@@ -237,14 +237,12 @@ public struct SafetyGate: Sendable {
             verdict = .confirm
             preferenceChanged = true
         }
-        // "Concluir" that pays is "Pagar" by another name: the same risk, the same question and the same answers. "Responder" beside a payment
-        // still sends an answer.
+        // "Concluir" that pays is "Pagar" by another name: the same risk and the same question. That it sends something too stays, for what is sent to
+        // be the same when the answer comes. "Responder" beside a payment still sends an answer.
         if verdict == .confirm, closesAPurchase, context.target.tellsItCharges || Set(reasons).isDisjoint(with: [.send, .submit])
-            || context.target.element.flatMap(PurchaseClick.unsaid)?.ends == true {
+            || context.target.element.map(PurchaseClick.mayPay) == true {
             risk = max(risk, .high)
-            if Set(reasons).isDisjoint(with: [.payment, .purchase]) {
-                reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons.filter { ![.send, .submit].contains($0) }
-            }
+            if Set(reasons).isDisjoint(with: [.payment, .purchase]) { reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons }
         }
         let forcePhysicalNoVoice = SafetyTextAnalysis.isDragWithSecureFocus(step.action, target: context.target)
             || (context.target.app == nil

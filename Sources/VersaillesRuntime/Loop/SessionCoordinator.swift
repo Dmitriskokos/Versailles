@@ -2049,7 +2049,7 @@ public actor SessionCoordinator {
         let needed = SpokenApproval.needed(pending.evaluation, voiceAllowed: pending.voiceAllowed)
         guard needed >= .byName else { return await inviteTheShortcut(to: id) }
         let hears: Bool
-        if turnRequest?.transcript.conversation != nil || voiceMonitorTask != nil {
+        if turnRequest?.transcript.conversation != nil || hearsByItself {
             hears = true
         } else if requestStop != nil {
             hears = await dependencies.stopListener?.isListening == true
@@ -7344,7 +7344,7 @@ public actor SessionCoordinator {
             func whereItLands(_ subject: ScreenElement) -> DeletingKeyGuard.Landing? {
                 currentObservation.flatMap {
                     DeletingKeyGuard.takesTextForAnItem(asked: currentRequestText, selectedIn: turnSelectedField, on: $0)
-                        ? nil : DeletingKeyGuard.landing(for: subject, in: $0.snapshot)
+                        ? nil : DeletingKeyGuard.landing(for: subject, in: $0.snapshot, on: system)
                 }
             }
             var landing = if let turnSubject { whereItLands(turnSubject) } else { await landingAsked(of: combo, isFirst: executedSteps == 0) }
@@ -7594,7 +7594,7 @@ public actor SessionCoordinator {
             let sending = question == nil ? askedAboutSending(step, asked, reasons: evaluation?.reasons ?? [], target: approvedTarget, context: gateContext) : nil
             async let hasChanged = watchFields(of: sending)
             // What it deletes is found again by itself, below: the name that a gallery shows over the one chosen is no dialog that answers for it.
-            let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext.snapshot, isSending: sending != nil), askedAt = timeSource.now()
+            let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext.snapshot, isSending: sending != nil, reasons: evaluation?.reasons ?? []), askedAt = timeSource.now()
             // Behind the lock or a permission window, a question is one that nobody sees.
             if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
             let outcome = if let sending, sending.message != nil, sending == approved { ConfirmationOutcome.approved } else {
@@ -7638,7 +7638,7 @@ public actor SessionCoordinator {
                     }
                     guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                     let there = dialog.button(on: whole.snapshot)
-                    let isTheSame = DialogText.around(there, in: whole.snapshot).map { DialogText.asksTheSame(dialog.words, $0, after: askedAt.duration(to: timeSource.now())) } == true
+                    let isTheSame = dialog.isTheSame(around: there, in: whole.snapshot, after: askedAt.duration(to: timeSource.now()))
                     if !isTheSame {
                         diagnose("the dialog asked about changed; judged again")
                         guard !turnDialogChanged else {
@@ -7816,6 +7816,8 @@ public actor SessionCoordinator {
         var marked = ExistingTextProtection.marked(step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard)
         marked.mayBreakTheLine = mayBreakTheLine
         marked.deletedItem = deleted?.proof
+        // Nothing on Windows puts back a window that its application moves as it opens (`MenuCommandPressing.keepWindow`).
+        if system == .mac, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
@@ -8072,7 +8074,7 @@ public actor SessionCoordinator {
     /// the screen was read. An application that does not say leaves the turn's own keys as the proof.
     private func landingAsked(of combo: KeyCombo, isFirst: Bool) async -> DeletingKeyGuard.Landing? {
         guard let landing = currentObservation.flatMap({
-            DeletingKeyGuard.landing(of: combo, asked: currentRequestText, selectedIn: turnSelectedField, isFirst: isFirst, on: $0)
+            DeletingKeyGuard.landing(of: combo, asked: currentRequestText, selectedIn: turnSelectedField, isFirst: isFirst, on: $0, of: system)
         }), await dependencies.executor.isSelected(landing.item) != false else { return nil }
         return landing
     }
@@ -8166,12 +8168,15 @@ public actor SessionCoordinator {
     /// would only make it slower.
     static let requestStopDelay: Duration = .milliseconds(250)
 
+    /// The session reads its own microphone, and it is open: a call by name starts a request with it closed.
+    private var hearsByItself: Bool { voiceMonitorTask != nil && dependencies.voice.isListening }
+
     /// A request made without holding the shortcut (by name, or in the microphone left open) leaves the hands
     /// elsewhere: while it runs, the stop-only microphone of the scroll listens for "pare". It opens beside the turn,
     /// which never waits for it, and closes with it. A session that reads its own microphone already hears the word, and
     /// so does an open conversation, whose microphone this would close; a continuous scroll opens its own.
     private func listenForStop(during transcript: Transcript, generation: UInt64) {
-        guard transcript.origin == .wakePhrase || transcript.origin == .openMicrophone, voiceMonitorTask == nil,
+        guard transcript.origin == .wakePhrase || transcript.origin == .openMicrophone, !hearsByItself,
               transcript.conversation == nil, !transcript.isStillBeingSaid, !ScreenIntent.isContinuousScroll(transcript.text),
               canContinueGeneration(generation) else { return }
         listen(during: .request, of: transcript, generation: generation)
@@ -8181,7 +8186,7 @@ public actor SessionCoordinator {
     /// answer, and closes with the question. Not while another one hears the person, and never for a typed request.
     private func listenForAnswer() {
         guard let (transcript, generation) = turnRequest, transcript.origin == .shortcut, transcript.conversation == nil,
-              pendingConfirmation?.continuation != nil, requestStop == nil, !isAnsweringHeld, !isPanelListening, voiceMonitorTask == nil,
+              pendingConfirmation?.continuation != nil, requestStop == nil, !isAnsweringHeld, !isPanelListening, !hearsByItself,
               canContinueGeneration(generation) else { return }
         listen(during: .question, of: transcript, generation: generation)
     }
@@ -8940,32 +8945,41 @@ public actor SessionCoordinator {
         static func == (one: Self, other: Self) -> Bool { one.question == other.question && one.message == other.message }
     }
 
-    /// The dialog that a press answers, as it was when it was asked about.
+    /// What a press answers, as it was when it was asked about: the words of its dialog, and what the page around it charges, with what.
     private struct DialogAsked {
-        var words: String
+        var words: String?
+        var charge: Set<String>
         var pressed: ScreenElement
 
-        /// The button that was asked about, on another reading: where it was, or the only one of that name in a dialog.
+        func isTheSame(around there: ScreenElement?, in snapshot: AccessibilitySnapshot, after elapsed: Duration) -> Bool {
+            guard let there else { return false }
+            if let words, DialogText.around(there, in: snapshot).map({ DialogText.asksTheSame(words, $0, after: elapsed) }) != true { return false }
+            // A whole reading may see more than the one it was asked on.
+            return charge.isEmpty || charge.isSubset(of: PaymentReading(snapshot.elements).toPay(around: there))
+        }
+
+        /// The button that was asked about, on another reading: where it was, or the only one of that name, in a dialog if it was in one.
         func button(on snapshot: AccessibilitySnapshot) -> ScreenElement? {
             if let same = snapshot.elements.first(where: { ElementIdentity.mismatch(approved: pressed, live: $0, approvedValueIsRedacted: true) == nil }) { return same }
             let alike = snapshot.elements.filter {
-                $0.role == pressed.role && $0.title == pressed.title && $0.label == pressed.label && DialogText.holds($0, in: snapshot)
+                $0.role == pressed.role && $0.title == pressed.title && $0.label == pressed.label && (words == nil || DialogText.holds($0, in: snapshot))
             }
             return alike.count == 1 ? alike[0] : nil
         }
     }
 
-    /// Nil when `step` presses nothing or no dialog is there. An item has its own way to be found again after the yes, and so does a message written
+    /// Nil when `step` presses nothing, or no dialog is there and nothing is charged. An item has its own way to be found again after the yes, and so does a message written
     /// in the dialog, where other words come and go ("Rascunho salvo").
-    private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in snapshot: AccessibilitySnapshot?, isSending: Bool) -> DialogAsked? {
+    private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in snapshot: AccessibilitySnapshot?, isSending: Bool, reasons: [SafetyReason]) -> DialogAsked? {
         switch step.action {
         case .click, .performElementAction, .press: break
         default: return nil
         }
         guard itemStep?.id != step.id, let snapshot,
-              let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }),
-              let words = DialogText.around(pressed, in: snapshot), !(isSending && DialogText.holdsAField(around: pressed, in: snapshot)) else { return nil }
-        return DialogAsked(words: words, pressed: pressed)
+              let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }) else { return nil }
+        let words = isSending && DialogText.holdsAField(around: pressed, in: snapshot) ? nil : DialogText.around(pressed, in: snapshot)
+        let charge = Set(reasons).isDisjoint(with: [.payment, .purchase]) ? [] : PaymentReading(snapshot.elements).toPay(around: pressed)
+        return words == nil && charge.isEmpty ? nil : DialogAsked(words: words, charge: charge, pressed: pressed)
     }
 
     /// The same press on `button`, of a newer reading.
@@ -10455,8 +10469,12 @@ public actor SessionCoordinator {
         openingToTakeBack = nil
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
-        // First, or closing the one in front would bring any other.
-        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
+        // First, and only while what this opened is still in front: closing it here would bring any other.
+        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) {
+            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
+                try? await applications.activate(before)
+            }
+        }
         var stillOpen: String?
         if let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }

@@ -99,7 +99,7 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var leadsToAnotherPage = false
     /// The screen shows a card or what is charged by the month beside a button that follows somebody. Only `PurchaseClick` looks at it.
     public var showsAPayment = false
-    /// The screen says that pressing the target charges, which its own name does not (`ChargeNotice`). Only looked for with "Comprar ou pagar" on.
+    /// The page may charge at the press, and the name of the target does not say otherwise (`PaymentReading`). Only looked for with "Comprar ou pagar" on.
     public var tellsItCharges = false
     /// The target only leaves a cart with nothing on it to pay with (`CartPage`). Only looked for with "Comprar ou pagar" on, and only `PurchaseClick`
     /// looks at it.

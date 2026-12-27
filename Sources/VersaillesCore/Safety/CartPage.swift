@@ -8,17 +8,10 @@ public enum CartPage {
     public static func matters(for button: ScreenElement) -> Bool { PurchaseClick.leavesACart(button) }
 
     /// Whether `button` only leaves the cart that `elements`, all there is on the page, show.
-    public static func isLeft(by button: ScreenElement, url: URL?, title: String?, elements: [ScreenElement]) -> Bool {
-        guard matters(for: button), isACart(url: url, title: title) else { return false }
-        var page: Int?, wasRead = false
-        for element in elements {
-            if let depth = page, element.depth <= depth { page = nil }
-            if page == nil, element.rawRole == "AXWebArea" { page = element.depth }
-            // The bookmarks of the browser are over every page.
-            guard page != nil else { continue }
-            if element.id == button.id { wasRead = true } else if isToPayWith(element) || ChargeNotice.isAWarning(element, beside: button) { return false }
-        }
-        return wasRead
+    public static func isLeft(by button: ScreenElement, url: URL?, title: String?, elements: [ScreenElement], reading: PaymentReading) -> Bool {
+        guard matters(for: button), isACart(url: url, title: title), reading.hasRead(button), reading.answer(for: button, saying: .goesOn) != .charges, !reading.hasWhatPays(around: button) else { return false }
+        // The bookmarks of the browser are over every page.
+        return !elements.enumerated().contains { index, element in element.id != button.id && reading.isOnAPage(index) && isToPayWith(element) }
     }
 
     // MARK: The page
@@ -60,12 +53,12 @@ public enum CartPage {
     /// The end of a card, its field, a wallet, and Pix or a boleto already chosen or there to choose. "5% de desconto no Pix" is of any product.
     private static func isToPayWith(_ element: ScreenElement) -> Bool {
         let texts = [element.title, element.label, element.value, element.placeholder, element.help].compactMap { $0 }
-        if texts.contains(where: { SubscriptionButton.showsACard($0) || SubscriptionButton.isACard($0) || SubscriptionButton.namesACard($0) || ChargeNotice.namesAWallet($0) }) { return true }
+        if texts.contains(where: { SubscriptionButton.showsACard($0) || SubscriptionButton.isACard($0) || SubscriptionButton.namesACard($0) || PaymentReading.namesAWallet($0) }) { return true }
         switch element.role {
         case .textField, .textArea: return PaymentAndIdentityData.isBlockedField(element, flows: [.checkout]) || ConfirmationCategoryPolicy.isPaymentDetail(element)
-        case .radio, .checkbox, .popUpButton, .comboBox, .tab: return texts.contains(where: ChargeNotice.isAWayToPay)
+        case .radio, .checkbox, .popUpButton, .comboBox, .tab: return texts.contains(where: PaymentReading.isAWayToPay)
         case .button: return texts.contains(where: SubscriptionButton.isOnlyAWayToPay)
-        default: return texts.contains(where: ChargeNotice.saysWhatPays)
+        default: return texts.contains(where: PaymentReading.saysWhatPays)
         }
     }
 }
