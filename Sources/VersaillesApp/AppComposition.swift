@@ -153,7 +153,8 @@ final class AppComposition {
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), sound: listeningVolume)
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume,
+        sound: listeningVolume)
 
     private func systemControls() -> SystemControls {
         var controls = SystemControls.mac(volume: listeningVolume)
@@ -678,7 +679,7 @@ final class AppComposition {
                 if let voiceTest { await observe(current, events: events, for: voiceTest) }
                 guard let pipeline = await current.invocationVoicePipeline else {
                     ShortcutTrace.log("invocation stopped: session has no voice pipeline", level: .error)
-                    showFailure(appText("Não foi possível preparar a escuta.", "Couldn't get listening ready."), ticket: ticket)
+                    showFailure(appText("Não foi possível preparar a escuta. Tente de novo.", "Couldn't get listening ready. Try again."), ticket: ticket)
                     return
                 }
                 if let activation { await pipeline.expectVoice(like: activation.voiceLevel) }
@@ -697,7 +698,8 @@ final class AppComposition {
                     let called = CalledVoice(await InvocationVoiceAdapter(pipeline: pipeline), origin: origin,
                                              soundPlaying: activation == nil ? nil : { @Sendable in CoreAudioPlaybackProbe.anotherProcessIsAudible() },
                                              soundBefore: activation?.soundWhileSaid, measure: { await VoiceInTheRoom.measure($0) },
-                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere)
+                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere,
+                                             onTheirWay: assembly.onTheirWay, heard: { [current] in await current.heard($0) })
                     secondHearing.follow(called)
                     voice = called
                 }
@@ -1251,7 +1253,7 @@ final class AppComposition {
             await current.stop()
             return succeeded
         } catch {
-            model.notice = appText("Não foi possível concluir o comando digitado.", "Couldn't complete the typed command.")
+            model.notice = appText("Não foi possível concluir o comando digitado. Tente de novo.", "Couldn't complete the typed command. Try again.")
             return false
         }
     }
@@ -1399,7 +1401,7 @@ final class AppComposition {
                 await current.beginListening()
                 switch await watch.value {
                 case .idle: success = await completion.succeeded()
-                case .error: model.notice = appText("Não foi possível concluir o comando de voz.", "Couldn't complete the voice command.")
+                case .error: model.notice = appText("Não foi possível concluir o comando de voz. Tente de novo.", "Couldn't complete the voice command. Try again.")
                 default: break
                 }
             case .text(let text):

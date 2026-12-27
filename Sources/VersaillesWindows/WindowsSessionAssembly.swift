@@ -34,6 +34,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let journal = ActionJournal()
     let pointerTrail = PointerTrail()
     public let recentRequest = RecentRequest()
+    /// Of every microphone of the app, and of what is typed.
+    let onTheirWay = WordsOnTheirWay()
     public let eventBus = EventBus()
     public let catalog: InstalledAppsCatalog
     public let installedApplicationsMonitor: WindowsInstalledApplicationsMonitor
@@ -160,7 +162,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             finishedVoiceModelRemovals = true
             return true
         }
-        if firstOpening { await finishVoiceModelRemovals() }
+        if firstOpening { await voiceModels.finishRemovals() }
         await ensureSession()
         await MainActor.run { [self] in
             if storedWake == nil { applyWakeNow(WakeSettings.load()) }
@@ -344,7 +346,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             recentRequest: recentRequest,
             mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             confirmPresent: { [weak self] in await self?.confirmSessionPresent() ?? true },
-            keepsMicrophoneOnVoiceStop: { [weak self, weak called] in called?.isConversing == true && self?.hearsHere == true }
+            keepsMicrophoneOnVoiceStop: { [weak self, weak called] in called?.isConversing == true && self?.hearsHere == true },
+            onTheirWay: onTheirWay
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
@@ -393,6 +396,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// addressed to the assistant).
     public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
         guard let (transcript, session) = await typed(text, mentioning: apps) else { return }
+        session.isComing(transcript)
         await requests.begins(opensMicrophone: false)
         await session.runTurn(transcript: transcript)
         await requests.cameBack(goesOn: true)
@@ -419,6 +423,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     /// Immediately interrupts the active turn or listening state.
     public func interrupt() async {
+        stateLock.withLock { voiceState.wasTooLow = false }
         await currentSession()?.interrupt(source: .ui)
         await closeEarlyCall()
         await endTheWindow()

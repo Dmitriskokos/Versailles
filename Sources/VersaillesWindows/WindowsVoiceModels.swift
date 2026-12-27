@@ -102,7 +102,7 @@ actor WindowsVoiceModels {
         case failed(String, Failure)
     }
 
-    enum Failure: Error { case download, space, engine, removal, removalLater, damaged }
+    enum Failure: Error { case download, space, engine, removal, removalLater, damaged, inUse }
 
     enum Command: Equatable {
         case use(String), download(String), remove(String), cancel, off
@@ -136,10 +136,6 @@ actor WindowsVoiceModels {
     /// Until it ends, the session may still hold the model that was put out of use.
     private var lettingGo: Task<Void, Never>?
     private var moved: (@Sendable () -> Void)?
-    #if DEBUG
-    private var toolRunner: (@Sendable (_ program: String, _ arguments: String, _ folder: URL,
-        _ tick: @Sendable () async -> Void) async throws -> Int32)?
-    #endif
 
     /// `settings`: a suite of its own instead of the app's, in tests.
     init(root: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
@@ -158,14 +154,6 @@ actor WindowsVoiceModels {
             await end(of: model, remove(model))
         }
     }
-
-    #if DEBUG
-    /// Test-only replacement for the system tools; production always uses `tool` below.
-    func setToolRunnerForTest(_ runner: (@Sendable (_ program: String, _ arguments: String, _ folder: URL,
-        _ tick: @Sendable () async -> Void) async throws -> Int32)?) {
-        toolRunner = runner
-    }
-    #endif
 
     /// `changed`: another model, or none, is in use from now on; its task ends when nobody holds the one before.
     /// `moved`: `phase` is another one.
@@ -390,11 +378,7 @@ actor WindowsVoiceModels {
         if !WindowsVoiceModel.engineParts.allSatisfy({ Self.sha256(folder.appendingPathComponent($0)) == $1 }) {
             let packed = try await fetch(WindowsVoiceModel.engine, into: folder, done: done, of: model)
             defer { try? FileManager.default.removeItem(at: packed) }
-            let names = WindowsVoiceModel.engineParts.keys.map { "\"\(WindowsVoiceModel.engineFolder)/\($0)\"" }.joined(separator: " ")
-            guard try await tool("tar.exe", "-xf \"\(packed.lastPathComponent)\" --strip-components 2 \(names)", in: folder) == 0,
-                  WindowsVoiceModel.engineParts.allSatisfy({ Self.sha256(folder.appendingPathComponent($0)) == $1 }) else {
-                throw Failure.engine
-            }
+            try await Self.installEngine(packed, in: folder)
         }
         done += WindowsVoiceModel.engine.bytes
         for file in model.files {
@@ -409,14 +393,17 @@ actor WindowsVoiceModels {
     /// The whole file, checked, still under its `.part` name. What an earlier try left goes on from where it stopped.
     private func fetch(_ file: WindowsVoiceModel.File, into folder: URL, done: Int64, of model: WindowsVoiceModel) async throws -> URL {
         let part = folder.appendingPathComponent(file.name + ".part")
-        let arguments = "--fail --silent --location --proto =https --proto-redir =https --ssl-revoke-best-effort --connect-timeout 20 "
-            + "--speed-limit 1000 --speed-time 60 --continue-at - --output \"\(part.lastPathComponent)\" \"\(file.url)\""
         for attempt in 0..<5 {
             if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
             if Self.bytes(at: part) > file.bytes { try? FileManager.default.removeItem(at: part) }
             if Self.bytes(at: part) < file.bytes {
-                _ = try await tool("curl.exe", arguments, in: folder) {
-                    await self.progress((done + Self.bytes(at: part)) * 100 / max(1, model.downloadBytes), of: model)
+                do {
+                    try await Self.resume(file, at: part) {
+                        await self.progress((done + Self.bytes(at: part)) * 100 / max(1, model.downloadBytes), of: model)
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    continue
                 }
             }
             guard Self.bytes(at: part) == file.bytes else { continue }
@@ -431,23 +418,6 @@ actor WindowsVoiceModels {
         guard now != phase else { return }
         phase = now
         moved?()
-    }
-
-    private func tool(_ program: String, _ arguments: String, in folder: URL, tick: @Sendable () async -> Void = {}) async throws -> Int32 {
-        #if DEBUG
-        if let toolRunner { return try await toolRunner(program, arguments, folder, tick) }
-        #endif
-        guard let handle = versailles_win_tool_start(program, arguments, folder.path.replacingOccurrences(of: "/", with: "\\")) else {
-            WindowsTrace.log("voice model: \(program) did not start")
-            throw Failure.download
-        }
-        defer { versailles_win_tool_end(handle) }
-        while true {
-            let code = versailles_win_tool_wait(handle, 0)
-            if code >= 0 { return code }
-            try await Task.sleep(for: .milliseconds(300))
-            await tick()
-        }
     }
 
     static func sha256(_ file: URL) -> String? {
@@ -490,6 +460,8 @@ extension WindowsVoiceModels.Failure {
                                     "Some files are in use. Removal will finish the next time the app opens.", preferredLanguages: preferredLanguages)
         case .damaged: appText("Não deu para carregar esta voz. Os arquivos podem estar estragados.",
                                "Could not load this voice. The files may be damaged.", preferredLanguages: preferredLanguages)
+        case .inUse: appText("Um arquivo do motor de voz está aberto. Feche o Versailles, abra de novo e tente outra vez.",
+                             "A voice engine file is open. Close Versailles, open it again and try again.", preferredLanguages: preferredLanguages)
         }
     }
 }

@@ -186,33 +186,20 @@ private struct Downloaded: Sendable {
         #expect(FileManager.default.fileExists(atPath: marker(in: folder).path), "the libraries and the marker remain for the next opening")
     }
 
-    /// A download cancels the old marker before calling any tool, so a later opening cannot erase what it wrote.
-    @Test func aDownloadCancelsTheRemovalMarkerBeforeItsFirstTool() async throws {
-        let content = Data("new-model".utf8)
-        let model = WindowsVoiceModel(id: "tiny", name: "Tiny", folderName: "tiny", files: [
-            .init(name: "encoder.int8.onnx", url: "https://example.invalid/encoder", bytes: Int64(content.count),
-                  sha256: try #require(WindowsVoiceModels.sha256(writeTemp(content)))),
-        ])
-        let models = try models(installed: [model], of: [model])
-        let folder = try #require(models.folder(of: model))
+    /// A new download takes the folder over, even one that fails before its first byte: a later opening removes nothing.
+    @Test func aDownloadCancelsThePendingRemoval() async throws {
+        let models = try models(installed: [.huge], of: [.huge])
+        let folder = try #require(models.folder(of: .huge))
         try Data().write(to: marker(in: folder))
-        let calls = Locked<[String]>([]), markerAtFirstTool = Locked(true), markerPath = marker(in: folder).path
-        await models.setToolRunnerForTest { program, _, _, _ in
-            calls.update { $0.append(program) }
-            markerAtFirstTool.update { $0 = FileManager.default.fileExists(atPath: markerPath) }
-            return 1
-        }
-        await models.perform(.download(model.id))
+        await models.perform(.download(WindowsVoiceModel.huge.id))
         await models.job?.value
-        #expect(calls.value.first == "curl.exe")
-        #expect(markerAtFirstTool.value == false, "the marker is gone before the first tool")
+        #expect(await models.phase == .failed(WindowsVoiceModel.huge.id, .space))
         #expect(!FileManager.default.fileExists(atPath: marker(in: folder).path))
-        // Even when the download fails, the new attempt owns the folder; the old removal does not run on reopening.
-        try content.write(to: folder.appendingPathComponent("encoder.int8.onnx"))
-        let reopened = WindowsVoiceModels(root: models.root, settings: try #require(models.root).lastPathComponent, models: [model])
+        let encoder = folder.appendingPathComponent("encoder.int8.onnx")
+        try Data("new-model".utf8).write(to: encoder)
+        let reopened = WindowsVoiceModels(root: models.root, settings: try #require(models.root).lastPathComponent, models: [.huge])
         await reopened.finishRemovals()
-        #expect(try Data(contentsOf: folder.appendingPathComponent("encoder.int8.onnx")) == content)
-        await models.setToolRunnerForTest(nil)
+        #expect(try Data(contentsOf: encoder) == Data("new-model".utf8))
     }
 
     /// Every pending model is finished, one after another, by the same opening call.

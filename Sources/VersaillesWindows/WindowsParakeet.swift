@@ -831,7 +831,7 @@ struct WindowsParakeetProvider: SpeechToTextProvider, SpeechPrewarming {
         }
         let inner = ParakeetSpeechSession(
             locale: locale, format: format, providerID: id.rawValue,
-            inference: inference, partials: partials
+            inference: inference, partials: partials, raisesAQuietVoice: true
         )
         let session = ReservedParakeetSession(inner: inner, locale: locale, format: format, reserve: reserve)
         await session.begin()
