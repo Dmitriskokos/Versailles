@@ -62,15 +62,33 @@ public enum SecretPatternMatcher {
     static let apiKeyRegex: NSRegularExpression? = try? NSRegularExpression(
         // "Para trocar a senha: abra os Ajustes" is a sentence: on a screen, what comes after the colon has a number in it to be one.
         pattern: #"(?i)(qg-sk-[A-Za-z0-9_\-]+|sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)(?<=[?&])(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|senha)=[^\s&#]+|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+|(?i)\bsenha\b\s*(?:=\s*|:\s*(?=[^\s,;]*\d))[^\s,;]+"#
+    )
     /// "Password hunter2", as somebody says it or searches for it: a word with a number in it right after. "Senha do wifi" and "password manager" are none.
     static let saidPasswordRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\b((?:password|passwd|senha)(?:[\s+]|%20)+)(?=[^\s+&#"]*\d)[^\s+&#"]{4,}"#
+    )
+    /// Said in words, only as anything written down reads it: "a senha do wifi é 12345678", "my password is hunter2".
+    /// Up to five words and a copula or a mark between the name of the secret and its value; the value need not carry a digit.
+    static let saidPasswordWordsRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)\b((?:password|passwd|senha)(?:(?:[\s+]|%20)+\p{L}+){0,5}(?:[\s+]|%20)*(?:é|is|:=|:|=|%3A|%3D)(?:[\s+]|%20|:=|:|=)*)(?![\s+&#"]*(?:manager|gerenciador))[^\s+&#"]{3,}"#
+    )
+    /// A short code with its word beside it, only as anything written down reads it: "pin 4821", "?pin=4821".
+    /// "Página 4821" and "código postal 01310" carry no word for a code, and stay.
+    static let writtenCodeRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)\b(pin|c(?:ó|o)digo(?:\s+(?:de\s+)?(?:verifica(?:ç|c)(?:ã|a)o|seguran(?:ç|c)a|acesso|confirma(?:ç|c)(?:ã|a)o))?|verification\s+code|security\s+code|code|otp|2fa)\b(?!(?:[ \t]+(?:postal|cep)\b|[ \t]+do[ \t]+produto\b))((?:[ \t]+(?:(?:is|é)[ \t]*)?|[:=][ \t]*))(\d{4,8})\b"#
+    )
+    static let writtenCodeParamRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)(?<=[?&])(pin|code|c(?:ó|o)digo|otp|2fa)=([^\s&#]*?)(\d{4,8})(?![0-9])"#
+    )
+    /// A Pix copy-and-paste, only as anything written down reads it: it opens with its fixed beginning and carries its address.
+    static let pixKeyRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?i)000201[^\n]*?br\.gov\.bcb\.pix[^\n]*"#
     )
     static let otpRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\b(?:otp|2fa|verification code|security code|código(?: de verificação)?|codigo(?: de verificacao)?)\s*(?:is|é|:)?\s*\d{6,8}\b"#
     )
     static let governmentIDRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?<!\d)(?:\d{3}[.+ \u00A0]?\d{3}[.+ \u00A0]?\d{3}[-+ \u00A0]?\d{2}|\d{3}-\d{2}-\d{4})(?!\d)"#
+        pattern: #"(?<!\d)(?:\d{3}[.+ \u00A0]?\d{3}[.+ \u00A0]?\d{3}[-+. \u00A0]?\d{2}|\d{3}-\d{2}-\d{4})(?!\d)"#
     )
 
     /// Written with its marks it is a document whatever its digits. With none, eleven digits are as often a telephone or an order: the last two tell.
@@ -207,8 +225,19 @@ public enum SecretPatternMatcher {
     /// a table.
     static func paymentCardRanges(in text: String, acrossLines: Bool = false) -> [NSRange] {
         let whole = NSRange(text.startIndex..<text.endIndex, in: text)
-        let codes = longCodeRegex?.matches(in: text, range: whole).map(\.range) ?? []
-        let grouped = groupedCardRegexes.flatMap { $0.matches(in: text, range: whole) }.map { $0.range(at: 1) }.filter { card in
+        let spans = cardCandidateSpans(in: text)
+        var codes: [NSRange] = []
+        for span in spans where span.longShape {
+            codes += longCodeRegex?.matches(in: text, range: span.expanded(in: text)).map(\.range)
+                .filter { NSIntersectionRange($0, span.nsRange).length > 0 } ?? []
+        }
+        let grouped = spans.flatMap { span -> [NSRange] in
+            guard span.shape else { return [] }
+            let range = span.expanded(in: text)
+            return groupedCardRegexes.flatMap { $0.matches(in: text, range: range) }
+                .map { $0.range(at: 1) }
+                .filter { NSIntersectionRange($0, span.nsRange).length > 0 }
+        }.filter { card in
             guard let range = Range(card, in: text), isLikelyPaymentCardNumber(String(text[range])),
                   acrossLines || !text[range].contains(where: { $0.isNewline || $0 == "\t" }) else { return false }
             return !codes.contains { NSIntersectionRange($0, card).length > 0 }
@@ -222,6 +251,77 @@ public enum SecretPatternMatcher {
         return (cards + cut).sorted { $0.location < $1.location }.reduce(into: []) { ranges, next in
             if let last = ranges.last, next.location < NSMaxRange(last) { ranges[ranges.count - 1] = NSUnionRange(last, next) } else { ranges.append(next) }
         }
+    }
+
+    /// One pass looking for the stretches the grouped forms could match in: digits joined by at most three signs,
+    /// in the groupings a card is written in. Text with no such stretch never pays for the grouped forms.
+    private struct CardSpan {
+        var nsRange: NSRange
+        var shape: Bool
+        var longShape: Bool
+        func expanded(in text: String) -> NSRange {
+            let whole = NSRange(text.startIndex..<text.endIndex, in: text)
+            let lo = max(0, nsRange.location - 2)
+            return NSRange(location: lo, length: min(whole.length, NSMaxRange(nsRange) + 2) - lo)
+        }
+    }
+
+    private static func cardCandidateSpans(in text: String) -> [CardSpan] {
+        func groupsAreCard(_ sizes: [Int]) -> Bool {
+            if sizes.contains(where: { (13...19).contains($0) }) { return true }
+            guard sizes.count >= 3 else { return false }
+            for i in 0...(sizes.count - 3) {
+                let a = sizes[i], b = sizes[i + 1], c = sizes[i + 2]
+                if a == 4 && b == 6 && (c == 4 || c == 5) { return true }
+                if i + 3 < sizes.count, a == 4 && b == 4 && c == 4, sizes[i + 3] == 4 || sizes[i + 3] == 3 { return true }
+            }
+            return false
+        }
+        func groupsAreLong(_ sizes: [Int]) -> Bool {
+            var run = 0
+            for size in sizes {
+                run = size == 4 ? run + 1 : 0
+                if run >= 11 { return true }
+            }
+            return false
+        }
+        var spans: [CardSpan] = []
+        var start: String.Index?
+        var endAfterDigit: String.Index?
+        var sizes: [Int] = []
+        var group = 0
+        var signs = 0
+        func closeSpan(start: String.Index?, endAfterDigit: String.Index?, sizes: [Int]) -> CardSpan? {
+            guard let start, let endAfterDigit, !sizes.isEmpty else { return nil }
+            let shape = groupsAreCard(sizes)
+            let longShape = groupsAreLong(sizes)
+            guard shape || longShape else { return nil }
+            return CardSpan(nsRange: NSRange(start..<endAfterDigit, in: text), shape: shape, longShape: longShape)
+        }
+        func closeSpan() -> CardSpan? {
+            var all = sizes
+            if group > 0 { all.append(group) }
+            return closeSpan(start: start, endAfterDigit: endAfterDigit, sizes: all)
+        }
+        for index in text.indices {
+            let ch = text[index]
+            if ch.wholeNumberValue != nil, !ch.isLetter {
+                if start == nil { start = index }
+                if signs > 0, group > 0 { sizes.append(group); group = 0 }
+                signs = 0
+                group += 1
+                endAfterDigit = text.index(after: index)
+            } else if !ch.isLetter, ch != "@" {
+                guard start != nil else { continue }
+                signs += 1
+                if signs > 3 { if let span = closeSpan() { spans.append(span) }; start = nil; endAfterDigit = nil; sizes = []; group = 0; signs = 0 }
+            } else {
+                if let span = closeSpan() { spans.append(span) }
+                start = nil; endAfterDigit = nil; sizes = []; group = 0; signs = 0
+            }
+        }
+        if let span = closeSpan() { spans.append(span) }
+        return spans
     }
 
     static func containsMatch(pattern: String, in text: String) -> Bool {

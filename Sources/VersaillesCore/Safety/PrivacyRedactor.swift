@@ -215,8 +215,13 @@ public struct PrivacyRedactor: Sendable {
 
     /// `text` as anything the app keeps about a step writes it: the journal and the reports made from it.
     public static func recorded(_ text: String) -> String {
-        let clean = forRecords.redactText(Redactor.redact(text)).text
-        return SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordRegex, in: clean, template: "$1<redacted>").text
+        var clean = forRecords.redactText(Redactor.redact(text)).text
+        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordRegex, in: clean, template: "$1<redacted>").text
+        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordWordsRegex, in: clean, template: "$1<redacted>").text
+        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.writtenCodeRegex, in: clean, template: "$1$2<redacted>").text
+        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.writtenCodeParamRegex, in: clean, template: "$1=$2<redacted>").text
+        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.pixKeyRegex, in: clean, template: "<redacted>").text
+        return clean
     }
 
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
