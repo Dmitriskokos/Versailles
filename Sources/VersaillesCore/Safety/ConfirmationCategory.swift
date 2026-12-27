@@ -182,7 +182,7 @@ public enum ConfirmationCategoryPolicy {
         case .fastPath where RiskClassifier.isAnItemWithAPrice(step, element: context.target.element):
             // "Segue a Ana", "salva esse": nobody asked for what the button costs.
             askedByPerson = false
-        case .fastPath where !reasons.contains(.contaminatedSession) && DialogPurpose.of(step.action, target: context.target) == nil && !(category == .payOrBuy && (context.target.tellsItCharges || PaidFollow.pays(context.target))):
+        case .fastPath where !reasons.contains(.contaminatedSession) && DialogPurpose.of(step.action, target: context.target) == nil && !(category == .payOrBuy && !asksBefore.contains(category) && isClickLike(step.action) && (context.target.tellsItCharges || PaidFollow.pays(context.target))):
             // The local grammar turned the person's words into this step, in a clean session.
             askedByPerson = true
         case .fastPath, .planner:
