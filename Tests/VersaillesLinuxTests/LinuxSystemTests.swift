@@ -179,12 +179,21 @@ struct LinuxSystemTests {
         #expect(overview.front == nil)
     }
 
-    @Test("A window goes to its half by the shell, with no key: one may be off, or be typed in a terminal", arguments: [
-        ("Left", "[0,0,0.5,1]", "true", 40, .pressed), ("Right", "[0.5,0,0.5,1]", "true", 40, .pressed),
-        // It needs more than half, the shell refused, another program came to the front.
-        ("Right", "[0.5,0,0.5,1]", "false", 40, .notPressed), ("Right", "[0.5,0,0.5,1]", nil, 40, .notPressed), ("Right", nil, "true", 41, .notPressed),
-    ] as [(String, String?, String?, Int32, MenuCommandOutcome)])
-    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async {
+    @Test("A window goes to its place by the shell, with no key: one may be off, or be typed in a terminal", arguments: [
+        ("Left", "[0,0,0.5,1]", "true", 40, .pressed, nil as WindowPlacementFailure?),
+        ("Right", "[0.5,0,0.5,1]", "true", 40, .pressed, nil),
+        ("Top", "[0,0,1,0.5]", "true", 40, .pressed, nil), ("Bottom", "[0,0.5,1,0.5]", "true", 40, .pressed, nil),
+        ("Top Left", "[0,0,0.5,0.5]", "true", 40, .pressed, nil), ("Top Right", "[0.5,0,0.5,0.5]", "true", 40, .pressed, nil),
+        ("Bottom Left", "[0,0.5,0.5,0.5]", "true", 40, .pressed, nil), ("Bottom Right", "[0.5,0.5,0.5,0.5]", "true", 40, .pressed, nil),
+        // It needs more than its place, the shell refused, another program came to the front.
+        ("Right", "[0.5,0,0.5,1]", "false", 40, .notPressed, .refused),
+        ("Right", "[0.5,0,0.5,1]", "\"refused\"", 40, .notPressed, .refused),
+        ("Right", "[0.5,0,0.5,1]", "\"timeout\"", 40, .notPressed, .timedOut),
+        ("Right", "[0.5,0,0.5,1]", "\"taken\"", 40, .notPressed, .taken),
+        ("Right", "[0.5,0,0.5,1]", nil, 40, .notPressed, nil), ("Right", nil, "true", 41, .notPressed, nil),
+    ] as [(String, String?, String?, Int32, MenuCommandOutcome, WindowPlacementFailure?)])
+    func place(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome,
+               _ failure: WindowPlacementFailure?) async {
         let gnome = FakeShell { method in
             switch method {
             case "Windows": """
@@ -196,9 +205,10 @@ struct LinuxSystemTests {
             }
         }
         let app = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: pid)
-        let done = await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
-            titledAnyOf: [title], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
+        let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way))
+        let done = await command.pressMenuItem(titledAnyOf: [title], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
         #expect(done == outcome)
+        #expect(await command.lastPlacementFailure() == failure)
         #expect(gnome.everythingAsked.map(\.method) == (part == nil ? ["Windows"] : ["Windows", "Place"]))
         guard let part else { return }
         let asked = gnome.everythingAsked.last?.arguments ?? ""
@@ -390,6 +400,28 @@ struct LinuxSystemTests {
         #expect(end.frames[8] == (after == .anotherWindow ? [100, 100, 300, 200] : Desktop.dialog), "another window is never moved")
         #expect(end.puts == after.puts)
         #expect(gnome.everythingAsked.filter { $0.method == "Place" }.count == 1)
+    }
+
+    @Test("A browser is asked to leave full screen with F11, and any other program without a key")
+    func placeByKey() async {
+        for (bundle, byKey) in [("chromium", true), ("org.gnome.Ptyxis", false)] {
+            let gnome = FakeShell { method in
+                switch method {
+                case "Windows": """
+                    {"windows":[{"id":7,"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":true,"x11":false,"shown":true}],
+                    "screens":[],"pointer":[0,0],"overview":false,"asking":false}
+                    """
+                case "Place": "true"
+                default: "null"
+                }
+            }
+            let app = AppRef(bundleID: bundle, name: "App", pid: 40)
+            let done = await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
+                titledAnyOf: ["Left"], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
+            #expect(done == .pressed)
+            let asked = gnome.everythingAsked.last?.arguments ?? ""
+            #expect(asked.contains("\"byKey\":\(byKey)"), "\(bundle): \(asked)")
+        }
     }
 
     @Test("A setting just saved is there, whoever else asks for the name of the person at the same time", .timeLimit(.minutes(1)))

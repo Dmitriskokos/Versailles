@@ -647,14 +647,14 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
-           fastPath.system == .mac || fastPath.system == .linux && keys.windowsCommand == nil, let place = WindowPlace(keys) {
+           fastPath.system != .windows, let place = WindowPlace(keys) {
             let isThere = await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true
             if isThere != false {
                 steps.removeFirst()
                 if isThere == nil, steps.isEmpty { missing = SpokenMessages.windowLeft() }
             } else {
-                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place) : ScreenOutOfReach.systemWindow.message()
+                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place, failure: menuCommand.lastPlacementFailure()) : ScreenOutOfReach.systemWindow.message()
             }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
