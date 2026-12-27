@@ -408,8 +408,7 @@ devolve `changed` só depois de reler a saída padrão. Os demais resultados sã
 (já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
 Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
 acima de zero tira o mudo (`setMuted`), e tirar o mudo conta como `changed`.
-O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
-hoje), o pedido segue para o modelo como qualquer outro.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso, o pedido segue para o modelo como qualquer outro.
 
 O brilho usa `press brightness-up`, `brightness-down` (um passo de 1/16) e `brightness-N`. O Mac usa o
 DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tela do notebook. Há telas com dez
@@ -426,7 +425,8 @@ Parakeet, o que estiver pronto). Se nenhum estiver, `SystemControls.hearsWithout
 para religar pelo menu do Wi-Fi.
 
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
-(privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
+(privado, procurado pelo nome), o Windows, o registro, e o Linux, o GSettings
+(`org.gnome.desktop.interface color-scheme`). Escolher um encerra o "Automático" do Mac.
 
 ## 7. VersaillesTestSupport
 
