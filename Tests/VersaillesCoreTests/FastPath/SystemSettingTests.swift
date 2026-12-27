@@ -42,6 +42,8 @@ struct SystemSettingTests {
         ("liga o Wi-Fi", "wifi-on"), ("desliga o Wi-Fi", "wifi-off"), ("turn on Wi-Fi", "wifi-on"), ("turn off Wi-Fi", "wifi-off"),
         ("desliga o wifi do computador, por favor", "wifi-off"), ("turn the Wi-Fi off please", "wifi-off"), ("ative o wifi", "wifi-on"),
         ("enable Wi-Fi", "wifi-on"), ("disable Wi-Fi", "wifi-off"),
+        ("ativa o modo escuro do Linux", "dark-mode-on"), ("desativa o modo escuro no Ubuntu", "dark-mode-off"),
+        ("turn on dark mode on my Ubuntu", "dark-mode-on"),
     ])
     func wholeRequestIsDoneHere(_ text: String, _ key: String) {
         let decision = Self.decide(text)

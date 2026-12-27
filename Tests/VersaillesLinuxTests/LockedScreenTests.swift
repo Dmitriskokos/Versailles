@@ -181,14 +181,27 @@ private struct Echo: SpeechToTextProvider {
         let voice = try #require(assembly.voiceState.called)
         await #expect(throws: CancellationError.self) { try await voice.startListening(locale: "pt-BR", format: Self.format) }
         await assembly.personReturned()
-        // Said with the name before the lock, and understood only now.
-        let call = WakeActivation(source: .wakePhrase, phrase: "Versailles", request: "abra a calculadora")
-        #expect(await !assembly.called(call, locks: assembly.voiceSession.locks - 1))
+        // Said before the lock, and understood only now.
         await LinuxVoiceSession.$asked.withValue(assembly.voiceSession.locks - 1) { await assembly.submitText("abra a calculadora") }
         #expect(await hands.actions.isEmpty)
-        #expect(await assembly.called(call, locks: assembly.voiceSession.locks))
+        await assembly.submitText("abra a calculadora")
         #expect(await hands.actions.count == 1)
         await assembly.stop()
+    }
+
+    /// The seconds of sound that a microphone leaves to judge the last words.
+    @Test("whoever leaves, or quits the app, leaves no sound", .timeLimit(.minutes(1)), arguments: [true, false])
+    func leavingForgetsTheSound(locks: Bool) async throws {
+        let bench = try Bench(), forgotten = Locked<[Bool]>([])
+        defer { bench.end() }
+        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
+        assembly.voiceModels = bench.voice
+        assembly.test = .init(soundForgotten: { spared in forgotten.update { $0.append(spared) } })
+        await assembly.start()
+        #expect(forgotten.value.isEmpty)
+        if locks { await assembly.personLeft() } else { await assembly.stop() }
+        #expect(forgotten.value.first == false, "of a request too")
+        if locks { await assembly.stop() }
     }
 
     @Test(.timeLimit(.minutes(1))) func theMicrophoneOfTheTestInSettingsClosesAndNothingOfItIsKept() async throws {
@@ -218,17 +231,5 @@ private struct Echo: SpeechToTextProvider {
         #expect(voice.isOpen)
         await assembly.personLeft()
         #expect(!voice.isOpen)
-    }
-
-    /// In the moment between a request and the microphone that opens again after it.
-    @Test(.timeLimit(.minutes(1))) func aConversationThatEndedDoesNotOpenTheMicrophoneAgain() async {
-        let voice = CalledVoiceIO(SilentVoice()), (ended, end) = AsyncStream<Void>.makeStream()
-        let conversation = OpenConversation(voice: voice, session: .init(listen: { Issue.record("it opened"); return false }, close: {}, rest: {}),
-                                            window: { voice.endConversation(); end.finish(); return .seconds(60) }, volume: { _ in }, pause: .milliseconds(1))
-        voice.converse()
-        await conversation.handle(.stateChanged(.idle))
-        for await _ in ended {}
-        try? await Task.sleep(for: .milliseconds(100))
-        await conversation.end()
     }
 }

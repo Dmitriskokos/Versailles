@@ -10,8 +10,8 @@ import VersaillesTestSupport
 @Suite struct LinuxVoicePageTests {
     private static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
 
-    private func assembly(_ bench: Bench) -> WindowsSessionAssembly {
-        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(),
+    private func assembly(_ bench: Bench, host: LinuxUIHost? = nil) -> WindowsSessionAssembly {
+        let assembly = WindowsSessionAssembly(uiHost: host, overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(),
                                               configurationStore: bench.store, defaults: bench.defaults)
         assembly.voiceModels = bench.voice
         return assembly
@@ -28,27 +28,40 @@ import VersaillesTestSupport
         await bench.settings.show(welcome: false)
         await bench.take("wake.enabled\t1")
         let lines = await bench.settings.lines, ids = Set(lines.compactMap(\.id)), said = SettingsLine.encode(lines)
-        #expect(ids.isDisjoint(with: ["wake.test", "sound.reduceNoise"]))
+        #expect(ids.isDisjoint(with: ["sound.reduceNoise"]))
         #expect(ids.isSuperset(of: ["wake.enabled", "voice.micTest", "sound.lowers", "followUp.enabled"]))
         // Of the local mode, the words of the person and the memory.
         let (here, elsewhere) = language == "pt-BR"
-            ? (["A voz pela internet também fica desligada.", "Só valem na voz pela internet.", "após 5 minutos", "recomendado para o seu PC", "mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado."], ["escolhidas à parte", "Valem na voz deste computador", "60 segundos sem uso", "que diz se era para o Versailles"])
-            : (["Voice over the internet is off too.", "Only the voice over the internet uses them.", "after 5 minutes", "recommended for your PC", "even to somebody else, may go with the screen to the text model. The rest is ignored."], ["chosen separately", "Used by voice on this computer", "60 seconds idle", "which tells whether it was for Versailles"])
+            ? (["A voz pela internet também fica desligada.", "Só valem na voz pela internet.", "após 5 minutos", "recomendado para o seu PC", "mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado."], ["escolhidas à parte", "Valem na voz deste computador", "volta após 60 segundos sem uso", "recomendado para este computador", "que diz se era para o Versailles"])
+            : (["Voice over the internet is off too.", "Only the voice over the internet uses them.", "after 5 minutes", "recommended for your PC", "even to somebody else, may go with the screen to the text model. The rest is ignored."], ["chosen separately", "Used by voice on this computer", "freed after 60 seconds idle", "recommended for this computer", "which tells whether it was for Versailles"])
         for words in here { #expect(said.contains(words), "\(words)") }
         for words in elsewhere { #expect(!said.contains(words), "\(words)") }
     }
 
-    @Test func theNameWithNoVoiceToHearItSaysWhatIsMissing() async throws {
-        let bench = try Bench(), own = assembly(bench)
+    /// To turn it on asks for the voice that is missing, with somebody here to have asked. No disk has room for this one.
+    @Test func theNameWithNoVoiceToHearItSaysWhyItDidNotCome() async throws {
+        let bench = try Bench(voices: [.huge]), host = LinuxUIHost(), own = assembly(bench, host: host)
         defer { bench.end() }
-        let page = try Bench { $0.wakeTest = { own.wakeTestSnapshot() } }
+        let page = try Bench {
+            $0.wakeTest = { await own.wakeTestSnapshot() }
+            $0.wakeChanged = { settings in Task { await own.applyWake(settings) } }
+        }
         defer { page.end() }
-        let missing = SettingsLine.status(.bad, WakeSettingsText.unavailable(.speechModelNotInstalled, preferredLanguages: ["pt-BR"]))
+        await own.personReturned()
         await page.settings.show(welcome: false)
-        await page.take("wake.enabled\t1", "window.activated\t")
-        #expect(await page.settings.lines.contains(missing))
-        try bench.voice.pretendToHave(.parakeet)
-        #expect(own.wakeTestSnapshot().unavailability == nil)
+        #expect(await !page.settings.lines.contains { $0.id == "wake.retry" }, "the name is off")
+        await page.take("wake.enabled\t1")
+        try await eventually("it did not come") { await own.wakeTestSnapshot().downloadProblem != nil }
+        await page.take("window.activated\t")
+        let snapshot = await own.wakeTestSnapshot(), problem = try #require(snapshot.downloadProblem)
+        #expect(problem == .noSpace)
+        #expect(snapshot.unavailability == .speechModelNotInstalled && !snapshot.canTest)
+        try await eventually("the page says it") {
+            await page.settings.lines.contains(.status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: ["pt-BR"])))
+        }
+        #expect(await page.settings.lines.contains { $0.id == "wake.retry" })
+        await own.stopWake()
+        host.stop()
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func aComputerWithNoMicrophoneIsNotToldToAllowOne(_ language: String) async throws {
@@ -101,6 +114,32 @@ import VersaillesTestSupport
         await bench.settings.show(welcome: false)
         #expect(await bench.settings.lines.contains(.status(.bad, "Não deu para carregar esta voz. Os arquivos podem estar estragados.")))
         #expect(await bench.settings.lines.contains { $0.id == "voice.get:parakeet-v3" })
+    }
+
+    /// A session made before a voice was removed goes on asking for it: opened again, it would be told as damaged.
+    @Test func aVoiceThatWasRemovedIsNotOpened() throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let assembly = assembly(bench)
+        #expect(assembly.parakeetInUse() == nil)
+        // Asked once: where the voice is kept loaded, the one that opened may already have found that these files are none, and dropped them.
+        try bench.voice.pretendToHave(.parakeet)
+        #expect(assembly.parakeetInUse() != nil)
+    }
+
+    /// Two of them in the memory only made each request wait: the second reading never came in time.
+    @Test(arguments: [WindowsVoiceModel.parakeet, .fluidPro]) func ofTwoVoicesOnlyTheChosenOneIsOpened(_ chosen: WindowsVoiceModel) async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let assembly = assembly(bench), other: WindowsVoiceModel = chosen.id == WindowsVoiceModel.parakeet.id ? .fluidPro : .parakeet
+        for model in [chosen, other] { try bench.voice.pretendToHave(model) }
+        await bench.voice.perform(.use(other.id))
+        weak let before = assembly.parakeetInUse()
+        #expect(before?.folder == bench.voice.folder(of: other))
+        await bench.voice.perform(.use(chosen.id))
+        #expect(assembly.parakeetInUse()?.folder == bench.voice.folder(of: chosen))
+        // It may still be finding out that its files are empty.
+        try await eventually("the one before leaves the memory") { before == nil }
     }
 }
 

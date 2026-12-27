@@ -11,8 +11,15 @@ struct DesktopEntry: Equatable, Sendable {
     var otherNames: [String: String] = [:]
     var command: String?
     var categories: Set<String> = []
+    var runsInTerminal = false
     var isShown = true
     var path: String
+
+    /// An editor or a word processor. Not one to program in, nor one that runs in a terminal: what is typed there may be run.
+    var writesText: Bool {
+        !runsInTerminal && !categories.isDisjoint(with: ["TextEditor", "WordProcessor"])
+            && categories.isDisjoint(with: ["Development", "IDE", "TerminalEmulator", "ConsoleOnly"])
+    }
 
     /// The identifier the rest of the app knows it by.
     var identifier: String { Self.identifier(of: id) }
@@ -60,6 +67,7 @@ struct DesktopEntry: Equatable, Sendable {
         command = values["Exec"]
         func list(_ key: String) -> Set<String>? { values[key].map { Set($0.split(separator: ";").map(String.init)) } }
         categories = list("Categories") ?? []
+        runsInTerminal = values["Terminal"] == "true"
         isShown = values["NoDisplay"] != "true" && list("OnlyShowIn")?.contains(desktop) != false && list("NotShowIn")?.contains(desktop) != true
     }
 }

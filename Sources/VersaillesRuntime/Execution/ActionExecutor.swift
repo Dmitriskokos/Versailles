@@ -1176,10 +1176,8 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(asked, into: written, before: field.value, typed: true))
             }
 
-        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`). On Linux the shell does the two
-        // halves that have keys, also in a terminal.
-        case let .press(combo) where (system == .mac || system == .linux && combo.windowsCommand == nil)
-            && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
+        // A place for the window, by the menu of the Mac or the shell of Linux, and never by keys (`WindowPlace.place`).
+        case let .press(combo) where system != .windows && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }

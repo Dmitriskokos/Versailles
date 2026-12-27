@@ -9,16 +9,19 @@ public struct InstalledApp: Hashable, Codable, Sendable {
     /// Other names of the same app (for example the English name on a Portuguese system). They only
     /// widen name matching, so "open Calculator" still finds "Calculadora"; they are never displayed.
     public var alternateNames: [String]
+    /// It declares itself an editor of text (`FastPathApplication.writesText`).
+    public var writesText: Bool
 
-    public init(displayName: String, bundleID: String, path: String, alternateNames: [String] = []) {
+    public init(displayName: String, bundleID: String, path: String, alternateNames: [String] = [], writesText: Bool = false) {
         self.displayName = displayName
         self.bundleID = bundleID
         self.path = path
         self.alternateNames = alternateNames
+        self.writesText = writesText
     }
 
     private enum CodingKeys: String, CodingKey {
-        case displayName, bundleID, path, alternateNames
+        case displayName, bundleID, path, alternateNames, writesText
     }
 
     public init(from decoder: any Decoder) throws {
@@ -27,6 +30,7 @@ public struct InstalledApp: Hashable, Codable, Sendable {
         bundleID = try container.decode(String.self, forKey: .bundleID)
         path = try container.decode(String.self, forKey: .path)
         alternateNames = try container.decodeIfPresent([String].self, forKey: .alternateNames) ?? []
+        writesText = try container.decodeIfPresent(Bool.self, forKey: .writesText) ?? false
     }
 }
 

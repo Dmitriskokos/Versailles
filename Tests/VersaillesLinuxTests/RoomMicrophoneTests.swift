@@ -9,6 +9,11 @@ import VersaillesPlatform
     /// The real microphone, and what it was asked.
     private final class Real: @unchecked Sendable {
         var opened = 0, closed: [Int] = [], isMuted = false
+        /// The clock of the device stands still at it, however long a busy machine takes. A test that waits needs one that goes on.
+        let now = WindowsAudioInput.hostTimeNanos(), standsStill: Bool
+        init(standsStill: Bool = true) { self.standsStill = standsStill }
+        /// What waits, and for how many seconds.
+        var later: [(Double, @Sendable () -> Void)] = []
         /// Told while it closes: what was still on the way.
         var last: Int16?
         private var calls = versailles_linux_audio_calls(), context: UnsafeMutableRawPointer?
@@ -24,13 +29,15 @@ import VersaillesPlatform
                       if let last { hears(last, at: 99) }
                       closed.append(Int(bitPattern: $0))
                       end(VERSAILLES_WIN_AUDIO_ERR_NONE)
-                  })
+                  },
+                  now: { [self] in standsStill ? now : WindowsAudioInput.hostTimeNanos() }, after: { [self] in later.append(($0, $1)) })
         }
 
         func opens() { calls.on_open(context) }
         func hears(_ sample: Int16, at moment: UInt64 = 0, over loudspeaker: Int32 = 0) {
             calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, moment, context)
         }
+        func hears(_ samples: [Int16], over played: [Float], at moment: UInt64) { calls.on_block(samples, played, played, 1, 1, moment, context) }
         func moves() { calls.on_moved(40_000_000, context) }
         func end(_ why: Int) {
             guard let context else { return }
@@ -40,13 +47,18 @@ import VersaillesPlatform
     }
 
     private final class Ear {
+        /// Of the tests that do not look at what was heard: it writes nothing down, for they run at the same time.
+        nonisolated(unsafe) static let deaf = Ear(isDeaf: true)
+        let isDeaf: Bool
+        init(isDeaf: Bool = false) { self.isDeaf = isDeaf }
         var heard: [Int16] = [], moments: [UInt64] = [], errors: [Int32] = []
         var context: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
     }
 
-    private func listen(_ ear: Ear, to room: RoomMicrophone) -> NativeMicrophone.Handle? {
-        room.start(rate: 16_000, channels: 1, onChunk: { samples, count, _, _, _, endedAt, context in
+    private func listen(_ ear: Ear, to room: RoomMicrophone, atRest: Bool = false) -> NativeMicrophone.Handle? {
+        room.start(rate: 16_000, channels: 1, isAtRest: atRest, onChunk: { samples, count, _, _, _, endedAt, context in
             let ear = Unmanaged<Ear>.fromOpaque(context!).takeUnretainedValue()
+            guard !ear.isDeaf else { return }
             for block in stride(from: 0, to: Int(count), by: PlayedSound.block) { ear.heard.append(samples![block]) }
             ear.moments.append(endedAt)
         }, onError: { code, _, context in Unmanaged<Ear>.fromOpaque(context!).takeUnretainedValue().errors.append(code) }, context: ear.context)
@@ -111,7 +123,7 @@ import VersaillesPlatform
 
     /// The name goes on being listened to: the request that ends waits a moment for what it said over a film.
     @Test func whoLeavesTheOthersHearsWhatItSaidUntilThen() async throws {
-        let real = Real(), room = RoomMicrophone(real.device), name = Ear(), request = Ear()
+        let real = Real(standsStill: false), room = RoomMicrophone(real.device), name = Ear(), request = Ear()
         let one = try #require(listen(name, to: room)), other = try #require(listen(request, to: room))
         let now = WindowsAudioInput.hostTimeNanos()
         real.hears(1, at: now, over: 1)
@@ -129,6 +141,172 @@ import VersaillesPlatform
         // The real one closes only after its thread said all it had.
         for await _ in spoken {}
         room.stop(one)
+    }
+
+    /// Two seconds of somebody over what this computer plays, up to `end`: the words of the last one.
+    private func speech(into real: Real, until end: UInt64) -> [UInt64] {
+        let block = PlayedSound.block, blocks = 380
+        for index in 0..<blocks {
+            let samples = index * block..<(index + 1) * block, played = samples.map { FakeMusicMac.music($0) }
+            let voice = samples.map { index < 300 ? 0 : 0.3 * FakeMusicMac.music($0 + 9_000_000) * abs(sin(Float($0) / 2_000)) }
+            real.hears(zip(samples, voice).map { Int16((0.3 * FakeMusicMac.music($0 - 640) + $1) * 32_767) }, over: played,
+                       at: end - UInt64(blocks - 1 - index) * 16_000_000)
+        }
+        return [70, 50, 30].map { end - $0 * 16_000_000 }
+    }
+
+    /// The word that ends the listening is judged right before or right after the microphone closes.
+    @Test("the last words are judged after the microphone closes, and their sound is gone once they are", arguments: [true, false])
+    func forgottenOnceDecided(closesFirst: Bool) async throws {
+        let real = Real(), room = RoomMicrophone(real.device)
+        let one = try #require(listen(Ear.deaf, to: room)), words = speech(into: real, until: real.now)
+        if closesFirst { room.stop(one) }
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+        if !closesFirst {
+            #expect(await room.whoSaid("sim", at: words, read: nil) == .room, "still open, it may be asked again")
+            room.stop(one)
+        }
+        #expect(!room.keepsSound)
+        // Whoever listened asked, and the question it answers asks again.
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+        #expect(await room.whoSaid("não", at: words, read: nil) == nil, "of other words nobody knows")
+        #expect(await room.whoSaid("sim", at: words.map { $0 + 1 }, read: nil) == nil)
+        room.forgetSound(sparingWhoListens: true)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil, "nor of these, with the person gone")
+    }
+
+    @Test func aSentenceDecidedLateLeavesTheLastOneToBeJudged() async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        // It ended 2 s before the microphone closes.
+        let words = speech(into: real, until: real.now - 1_600_000_000)
+        room.stop(one)
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == .room)
+        #expect(room.keepsSound)
+    }
+
+    @Test func whatNobodyAsksAboutIsGoneInThreeSeconds() async throws {
+        let real = Real(), room = RoomMicrophone(real.device)
+        let one = try #require(listen(Ear.deaf, to: room)), words = speech(into: real, until: real.now)
+        room.stop(one)
+        #expect(real.later.map(\.0) == [3] && room.keepsSound)
+        real.later[0].1()
+        #expect(!room.keepsSound)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+        // The limit of one that closed before takes nothing from the next one.
+        room.stop(try #require(listen(Ear.deaf, to: room)))
+        real.later[0].1()
+        #expect(room.keepsSound)
+    }
+
+    @Test("with nobody here any more nothing heard is left, of a microphone that closed or of one still open", arguments: [true, false])
+    func forgottenAtOnce(isOpen: Bool) async throws {
+        let real = Real(), room = RoomMicrophone(real.device)
+        let one = try #require(listen(Ear.deaf, to: room)), now = real.now
+        var words = speech(into: real, until: now)
+        if !isOpen { room.stop(one) }
+        room.forgetSound()
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+        if isOpen {
+            words = speech(into: real, until: now + 6_100_000_000)
+            room.stop(one)
+            #expect(await room.whoSaid("sim", at: words, read: nil) == nil, "it leaves nothing behind either")
+        }
+        #expect(!room.keepsSound && real.later.count == (isOpen ? 0 : 1))
+    }
+
+    /// The person is back before the microphone closed, and somebody listens to it again.
+    @Test func whoListensAfterThatIsJudgedAsAlways() async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        room.forgetSound()
+        let other = try #require(listen(Ear.deaf, to: room))
+        room.stop(one)
+        let words = speech(into: real, until: real.now)
+        room.stop(other)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+    }
+
+    /// What this computer goes on playing after somebody spoke, or silence: up to `end`, for some seconds.
+    private func goesOn(_ real: Real, for seconds: Double, until end: UInt64, plays: Bool = true) {
+        let block = PlayedSound.block, blocks = Int(seconds * 16_000) / block
+        for index in 0..<blocks {
+            let samples = (380 + index) * block..<(381 + index) * block, moment = end - UInt64(blocks - 1 - index) * 16_000_000
+            if plays {
+                real.hears(samples.map { Int16(0.3 * FakeMusicMac.music($0 - 640) * 32_767) }, over: samples.map { FakeMusicMac.music($0) }, at: moment)
+            } else {
+                real.hears(0, at: moment)
+            }
+        }
+    }
+
+    @Test("waiting for the name only the last 5 seconds are kept, and a request has all it heard", arguments: [
+        (true, 2.0, MeasuredVoice.room), (true, 6, nil), (false, 6, .room)
+    ] as [(Bool, Double, MeasuredVoice?)])
+    func atRestOnlyTheLastSecondsAreKept(atRest: Bool, later: Double, who: MeasuredVoice?) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), now = real.now
+        let one = try #require(listen(Ear.deaf, to: room, atRest: atRest)), words = speech(into: real, until: now)
+        goesOn(real, for: later, until: now + UInt64(later * 1e9))
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == who)
+        room.stop(one)
+    }
+
+    /// The name goes on being listened to after a request, or its microphone is still open as one begins.
+    @Test func whatIsKeptIsForWhoeverNeedsMore() async throws {
+        let real = Real(), room = RoomMicrophone(real.device), now = real.now
+        let name = try #require(listen(Ear.deaf, to: room, atRest: true)), request = try #require(listen(Ear.deaf, to: room))
+        let words = speech(into: real, until: now)
+        goesOn(real, for: 6, until: now + 6_000_000_000)
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == .room)
+        room.stop(request)
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == .room, "its last words are still asked about")
+        goesOn(real, for: 3.2, until: now + 9_200_000_000)
+        #expect(await room.whoSaid("fecha a agenda", at: words, read: nil) == nil)
+        room.stop(name)
+    }
+
+    @Test("the last of a film does not stay until something plays again", arguments: [
+        (true, 2.5, MeasuredVoice.room), (true, 3.2, nil), (false, 3.2, .room)
+    ] as [(Bool, Double, MeasuredVoice?)])
+    func atRestSilenceForgetsToo(atRest: Bool, later: Double, who: MeasuredVoice?) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), now = real.now
+        let one = try #require(listen(Ear.deaf, to: room, atRest: atRest)), words = speech(into: real, until: now)
+        goesOn(real, for: later, until: now + UInt64(later * 1e9), plays: false)
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == who)
+        room.stop(one)
+    }
+
+    @Test("while the window is open the microphone of the name keeps all it hears", arguments: [
+        (true, true, MeasuredVoice.room), (false, true, .room), (true, false, nil)
+    ] as [(Bool, Bool, MeasuredVoice?)])
+    func theOpenWindowKeepsWhatItHears(opensBeforeTheMicrophone: Bool, staysOpen: Bool, who: MeasuredVoice?) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), now = real.now
+        if opensBeforeTheMicrophone { room.windowChanged(isOpen: true) }
+        let one = try #require(listen(Ear.deaf, to: room, atRest: true))
+        room.windowChanged(isOpen: true)
+        let words = speech(into: real, until: now)
+        if !staysOpen { room.windowChanged(isOpen: false) }
+        goesOn(real, for: 8, until: now + 8_000_000_000)
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == who)
+        room.stop(one)
+    }
+
+    /// What turning the name off does, once its microphone closed.
+    @Test func theSoundOfAMicrophoneThatClosedGoesAtOnce() throws {
+        let real = Real(), room = RoomMicrophone(real.device)
+        let one = try #require(listen(Ear.deaf, to: room, atRest: true))
+        _ = speech(into: real, until: real.now)
+        room.stop(one)
+        #expect(room.keepsSound)
+        room.forgetSound(sparingWhoListens: true)
+        #expect(!room.keepsSound)
+    }
+
+    @Test func aNewListeningNeverReadsTheOneBefore() async throws {
+        let real = Real(), room = RoomMicrophone(real.device)
+        let one = try #require(listen(Ear.deaf, to: room)), words = speech(into: real, until: real.now)
+        room.stop(one)
+        let other = try #require(listen(Ear.deaf, to: room))
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+        room.stop(other)
     }
 
     @Test func aRequestIsToldThatTheMicrophoneIsMutedAndTheNameWaits() throws {
