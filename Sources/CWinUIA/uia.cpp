@@ -201,7 +201,7 @@ std::unique_lock<std::recursive_mutex> rowsTurn(IUIAutomationElement* window) {
 //
 // False: its page may still come, and what the window shows is not known. The wait is made once, however long the page takes:
 // with `isLooked`, who has to know looks once more each time. A program that has gone on for PAGE_PATIENCE_MS with no page
-// has none to show: some are made with a browser and never tell of it.
+// has none to show: some are made with a browser and never tell of it. A browser always has one (`isPageRead`).
 constexpr ULONGLONG PAGE_WAIT_MS = 2000, PAGE_ASKED_MS = 20000, PAGE_PATIENCE_MS = 10000;
 
 struct AskedPage {
@@ -214,7 +214,8 @@ std::mutex pagesMutex;
 std::unordered_map<DWORD, AskedPage> pages; // by process
 ULONGLONG pagePatience = PAGE_PATIENCE_MS;
 
-bool awaitPage(IUIAutomation* uia, IUIAutomationElement* root, HWND window, bool isLooked) {
+// The program whose page a window shows, or 0 for one with no browser in it.
+DWORD pageProcess(HWND window) {
     DWORD pid = 0;
     const auto look = [](HWND window, LPARAM pid) -> BOOL {
         wchar_t name[20] = L"";
@@ -224,6 +225,20 @@ bool awaitPage(IUIAutomation* uia, IUIAutomationElement* root, HWND window, bool
         return FALSE;
     };
     if (look(window, reinterpret_cast<LPARAM>(&pid))) EnumChildWindows(window, look, reinterpret_cast<LPARAM>(&pid));
+    return pid;
+}
+
+// Whether the page of a window has been read. One with no browser in it has none to wait for.
+bool isPageRead(HWND window) {
+    const DWORD pid = pageProcess(window);
+    if (pid == 0) return true;
+    std::lock_guard<std::mutex> lock(pagesMutex);
+    const auto page = pages.find(pid);
+    return page != pages.end() && page->second.isHere;
+}
+
+bool awaitPage(IUIAutomation* uia, IUIAutomationElement* root, HWND window, bool isLooked) {
+    const DWORD pid = pageProcess(window);
     if (pid == 0) return true;
     const ULONGLONG start = GetTickCount64();
     ULONGLONG wait = PAGE_WAIT_MS;
@@ -2011,7 +2026,7 @@ void versailles_uia_forget_pages(unsigned int patience_ms) {
 // page that did not come yet, a read that fails, or a field with no usable position. Zero is a checked window with no
 // password fields. The three answers differ in what the caller may show: only a complete read may leave the window
 // unpainted.
-int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity) {
+int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, int is_browser) {
     try {
         IUIAutomation* uia = sharedUIA();
         ComPtr<IUIAutomationElement> root;
@@ -2026,6 +2041,7 @@ int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity) {
         // it is reported unchecked and covered whole, without holding the picture up.
         if (!uia || !rects || capacity < 0 || IsHungAppWindow(reinterpret_cast<HWND>(hwnd))
             || !windowElement(uia, hwnd, root, true, &isKnown) || !isKnown
+            || (is_browser && !isPageRead(reinterpret_cast<HWND>(hwnd)))
             || FAILED(uia->CreateCacheRequest(cache.out())) || FAILED(cache->AddProperty(UIA_BoundingRectanglePropertyId))
             || FAILED(uia->CreatePropertyCondition(UIA_IsPasswordPropertyId, yes, isPassword.out()))) return -1;
         const auto turn = rowsTurn(root.get());

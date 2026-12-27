@@ -115,6 +115,18 @@ struct WindowsAccessibilityStreamTests {
         #expect(passwordRects(of: window) == [], "it came, and has no password field")
     }
 
+    /// A page that takes longer than any patience is still one that may show anything.
+    @Test func aBrowserStaysCoveredUntilItsPageIsRead() throws {
+        let browser = SlowPage(questions: .max, patience: 1)
+        defer { browser.close() }
+        let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
+        #expect(passwordRects(of: window, isBrowser: true) == [whole])
+        Sleep(20)
+        #expect(passwordRects(of: window, isBrowser: true) == [whole], "its page has still not come")
+        browser.showItsPage()
+        #expect(passwordRects(of: window, isBrowser: true) == [], "it was read, and there is nothing to cover")
+    }
+
     /// Some programs are made with a browser and never tell of a page: covered for ever, nothing could be done in them.
     @Test func aProgramThatNeverHasAPageIsNotCoveredForEver() throws {
         let program = SlowPage(questions: .max, patience: 1)
