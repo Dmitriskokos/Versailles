@@ -790,6 +790,8 @@ struct HeldSpeechTests {
         speak(0, 300)
         #expect(await isKept(until: 300))
         release(at: 200)
+        // Its last sound never comes, and nobody waits for it for ever.
+        limits.continuation.yield()
         limits.continuation.yield()
         #expect(await eventually { device.opens == ["open", "close"] })
         let answer = Ear(try await shared.requests.start(configuration))
