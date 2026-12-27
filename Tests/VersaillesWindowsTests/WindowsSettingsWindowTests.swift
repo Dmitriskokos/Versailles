@@ -23,6 +23,7 @@ final class HiddenSettings: @unchecked Sendable {
     let host = WindowsUIHost()
     private let lock = NSLock()
     private var changes: [String] = []
+    private var begun = 0, ended = 0
     private var answers: [(change: String, run: @Sendable () -> Void)] = []
 
     init(_ page: [SettingsLine], _ section: SettingsSection? = nil) {
@@ -49,6 +50,8 @@ final class HiddenSettings: @unchecked Sendable {
 
     /// In an answer: the window does what it was asked before the answer ends, as when a dialog is open over it.
     func atOnce(_ ask: (WindowsUIHost) -> Void) {
+        lock.withLock { begun += 1 }
+        defer { lock.withLock { ended += 1 } }
         ask(host)
         var message = MSG()
         while PeekMessageW(&message, nil, UINT(WM_APP) + 1, UINT(WM_APP) + 1, UINT(PM_REMOVE)) { DispatchMessageW(&message) }
@@ -66,9 +69,14 @@ final class HiddenSettings: @unchecked Sendable {
         settle()
     }
 
-    /// Everything asked of the window's thread is done. An answer that gave up took its whole second: ask again.
+    /// Everything asked of the window's thread is done. An answer that gave up took its whole second: ask again. And again when it may have come from
+    /// inside of `atOnce`: what the window was doing goes on after that.
     func settle() {
-        while ContinuousClock().measure({ _ = host.invocationGivesWay() }) >= .seconds(1) {}
+        while true {
+            let before = lock.withLock { (begun, ended) }
+            let took = ContinuousClock().measure { _ = host.invocationGivesWay() }
+            if took < .seconds(1), before.0 == before.1, lock.withLock({ (begun, ended) }) == before { return }
+        }
     }
 
     /// What the window told since the last time, `id=value` each, and `hotkey`. A click gives the focus, and with it the window is the
