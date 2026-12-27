@@ -151,6 +151,7 @@ enum PurchaseClick {
         guard asked.isDisjoint(with: rest) else { return false }
         let isAName = nouns.contains(verb) && (rest.first?.allSatisfy(\.isNumber) == true || RequestIntent.isNoun(verb, before: rest.first))
         if buying.contains(verb), !isAName, saysHowToPay(rest) { return true }
+        if verb == "tip", rest.first == "now" { return true }
         // What follows is also said of what costs nothing.
         guard place.speaksOfMoney else { return false }
         if place.isPriced, taking.contains(verb) { return true }

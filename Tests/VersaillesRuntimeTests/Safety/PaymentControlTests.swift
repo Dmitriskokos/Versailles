@@ -131,4 +131,12 @@ struct PaymentControlTests {
             #expect(await answer(page, said: "pressione a tecla enter", on: false, flows: [.checkout], action: .pressing("return")) == .runs)
         }
     }
+
+    @Test func orderingWithACardAndTippingNow() async {
+        await check("Pedir com cartão salvo", pays: true)
+        await check("Tip now", pays: true)
+        for name in ["Adicionar gorjeta", "Add tip", "Tip options", "Pedir ajuda"] {
+            await check(name, pays: false)
+        }
+    }
 }
