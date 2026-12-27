@@ -108,7 +108,8 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
         })
     }
     func isAudioPlaying() async -> Bool? { state.value.isPlaying }
-    func isAnySoundPlaying() async -> Bool? { state.value.isPlaying }
+    /// Nothing runs at a pause unless the computer is known to be quiet.
+    func isAnySoundPlaying() async -> Bool? { false }
 
     func open(application: String) async throws -> AppRef { Self.ref(application) }
     func open(url: URL) async throws { state.update { $0.other.append(url.absoluteString) } }
@@ -406,6 +407,17 @@ struct SentenceInTwoTests {
         asked.answer = .approve()
         await asked.say("aumenta o volume", thenAllOf: "aumenta o volume da televisão")
         #expect(asked.asked.value.map(\.text) == ["aumenta o volume da televisão"] && asked.world.state.value == World.State())
+    }
+
+    /// A question that comes while the person may still be speaking would hear the rest of the sentence as its answer.
+    @Test("what runs at the pause asks nothing", arguments: [
+        "aumenta o volume", "abaixa o som", "muta o som", "próxima aba", "aba anterior", "abre a pasta downloads", "abre a pasta documentos", "abre a pasta aplicativos", "abre a pasta mesa",
+        "abre a pasta imagens", "abre a pasta músicas", "abre a pasta filmes", "abre os ajustes do sistema", "abre os ajustes de som", "abre os ajustes de bluetooth", "abre os ajustes do teclado",
+        "abre as configurações de data e hora", "abre as configurações de privacidade e segurança",
+    ])
+    func asksNothing(request: String) async {
+        let person = Person(), done = await person.ask(request)
+        #expect(person.rules.mayRun(request, isCalled: true) && !done.isAnswered(by: "sim"))
     }
 
     @Test func whatCouldNotBeTakenBackIsTold() async {
