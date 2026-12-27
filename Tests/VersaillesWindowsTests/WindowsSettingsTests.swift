@@ -1616,6 +1616,22 @@ extension SettingsLine {
         await assembly.stop()
     }
 
+    /// What changes in Settings, as the voice model, builds the session again: the one before leaves memory with its recognizer.
+    @Test(.timeLimit(.minutes(1))) func aSessionReplacedLeavesMemory() async throws {
+        final class Before: @unchecked Sendable { weak var session: SessionCoordinator? }
+        let bench = try Bench(saved: [.quebraGalho()]), before = Before()
+        defer { bench.end() }
+        let assembly = WindowsSessionAssembly(secrets: bench.secrets, configurationStore: bench.store, voicesFolder: folderWithNoVoices())
+        await assembly.start()
+        before.session = assembly.currentSession()
+        #expect(before.session != nil)
+        await assembly.sessionPartsChanged().value
+        // What followed it lets go as it ends.
+        while before.session != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(before.session == nil, "the one before is gone")
+        await assembly.stop()
+    }
+
     /// The shortcut pressed as soon as the app opens: the bar has to open listening, and the session comes meanwhile.
     @Test func aRecognizerIsKnownBeforeTheFirstSession() throws {
         let hears = try Bench(saved: [.openAISpeechToText(enabled: true)]), writes = try Bench(saved: [.quebraGalho()])

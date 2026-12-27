@@ -19,19 +19,41 @@ public final class SoundOfTheName: NameSoundScoring, @unchecked Sendable {
     static let digest = "ecb1ef7e286337cc3f0cd47cfd2880815f6235f5c6d58f0e3f5fdae417ee73da"
 
     private let file: URL
+    private let diagnose: @Sendable (String) -> Void
     private let lock = NSLock()
     private var network: Network?
 
-    init(file: URL) { self.file = file }
+    init(file: URL, diagnose: @escaping @Sendable (String) -> Void = { ShortcutTrace.log($0, category: "wake") }) {
+        (self.file, self.diagnose) = (file, diagnose)
+    }
 
     /// With the weights of the packaged app; nil where they are not, as in one built from the source: only the words count then.
     public static func inTheApp(_ bundle: Bundle = .main) -> SoundOfTheName? {
-        bundle.url(forResource: resource.name, withExtension: resource.type).map(SoundOfTheName.init)
+        found(bundle.url(forResource: resource.name, withExtension: resource.type))
+    }
+
+    /// Nil without the file, and the log says so: the app goes on, and nothing the person sees tells.
+    static func found(_ file: URL?, diagnose: @escaping @Sendable (String) -> Void = { ShortcutTrace.log($0, category: "wake") })
+        -> SoundOfTheName? {
+        guard let file else {
+            diagnose("name sound unavailable reason=missing")
+            return nil
+        }
+        return SoundOfTheName(file: file, diagnose: diagnose)
     }
 
     public func load() -> Bool {
         lock.withLock {
-            if network == nil, let data = try? Data(contentsOf: file), digest(of: data) == Self.digest { network = Network(data) }
+            guard network == nil else { return true }
+            guard let data = try? Data(contentsOf: file) else {
+                diagnose("name sound unavailable reason=missing")
+                return false
+            }
+            guard digest(of: data) == Self.digest else {
+                diagnose("name sound unavailable reason=digest")
+                return false
+            }
+            network = Network(data)
             return network != nil
         }
     }
