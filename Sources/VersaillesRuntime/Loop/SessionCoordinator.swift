@@ -123,6 +123,7 @@ public enum SessionCoordinatorStartError: Error, Hashable, Sendable {
 public actor SessionCoordinator {
     /// All injected ports required by the coordinator.
     public struct Dependencies: Sendable {
+        public var controls: SystemControls
         public var router: any TurnRouter
         public var gate: any StepGate
         public var executor: any StepExecutor
@@ -170,6 +171,7 @@ public actor SessionCoordinator {
 
         public init(
             router: any TurnRouter,
+            controls: SystemControls = .init(),
             gate: any StepGate,
             executor: any StepExecutor,
             observer: any Observer,
@@ -195,6 +197,7 @@ public actor SessionCoordinator {
             keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil
         ) {
             self.router = router
+            self.controls = controls
             self.openApplications = openApplications
             self.applications = applications
             self.recentRequest = recentRequest
@@ -2260,7 +2263,7 @@ public actor SessionCoordinator {
     private func awaitReady(
         for next: Action, after action: Action, result: ActionExecutionResult, generation: UInt64
     ) async -> StepFlowResult? {
-        let brought: AppRef? = if case let .activate(app) = action { app } else { result.openedApplication }
+        let brought: AppRef? = if let opened = result.openedApplication { opened } else if case let .activate(app) = action { app } else { nil }
         guard let app = brought else { return nil }
         let typing = if case .typeText = next { true } else { false }
         let started = ContinuousClock().now
@@ -2273,9 +2276,10 @@ public actor SessionCoordinator {
         }
         var screen: ObservationUpdate?
         // Typing and opening an address are judged on the screen as it is (page instructions, payment fields): it is
-        // read, without the wait. A shortcut is judged on the application, window and focus alone.
+        // read, without the wait. A shortcut is judged on the application, window and focus alone, and so is one that
+        // only moves the window.
         var shortCheck = false
-        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) {
+        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) || Self.onlyMovesTheWindow(next) {
             screen = update
             shortCheck = true
         } else {
@@ -2289,6 +2293,10 @@ public actor SessionCoordinator {
         diagnose("ready next=\(LoopDiagnostics.verb(of: next)) ready=yes read=\(shortCheck ? "no" : "yes") ms=\(milliseconds)")
         await emitTiming(stage: .snapshotUpdated, detail: "ready")
         return screen == nil ? nil : .continueTurn
+    }
+
+    private static func onlyMovesTheWindow(_ action: Action) -> Bool {
+        if case let .press(combo) = action { CommonCommand.onlyMovesTheWindow(combo, on: .current) } else { false }
     }
 
     /// The last step of a local plan went out: the request ends now, and the screen is read behind it. Only a failure
@@ -3723,17 +3731,10 @@ public actor SessionCoordinator {
     ) async throws -> String? {
         try Task.checkCancellation()
         let history = await currentTurnHistory()
-        var observation = observation
+        var observation = observation, preparedRoute = preparedRoute
         turnChosenName = await nameOfTheChosen(for: transcript, on: observation.snapshot)
         if observationLacksPicture {
-            var words = RoutingContext(history: history, sessionOpen: true)
-            (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
-            words.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
-            if PlayerControls.playsOrPauses(transcript) {
-                words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
-            }
-            words.pointer = await pointerForItem()
-            words.chosenItem = turnChosenItem
+            let words = await screenlessContext(for: transcript, history: history)
             // Its controls did not show up: whoever looks for them needs the picture.
             let isLeftToTheModel = await videoWithoutControls(transcript, on: observation.snapshot).video != nil && VideosOnScreen.request(in: transcript)?.act != .play
             let needsNoModel = !isLeftToTheModel && (dependencies.router as? any ScreenlessRouting)?
@@ -3742,6 +3743,17 @@ public actor SessionCoordinator {
                 await takePictureIfMissing(generation: generation)
                 try Task.checkCancellation()
                 observation = currentObservation ?? observation
+            }
+        }
+        // Half a screen does not say that an item is not on it: before a model is asked, it is read once more.
+        if observation.snapshot.truncated, !turnReadItsPageAgain, transcript.goesOn != .perhaps, let router = dependencies.router as? any ScreenlessRouting {
+            let words = await screenlessContext(for: transcript, history: history)
+            if !router.needsNoModel(transcript, on: observation.snapshot, context: words),
+               let again = try? await dependencies.observer.readNow() {
+                try Task.checkCancellation()
+                (observation, currentObservation, preparedRoute) = (again, again, nil)
+                diagnose("half a screen read again before a model cut=\(again.snapshot.truncated)")
+                await dependencies.router.cancelSpeculation()
             }
         }
         await keepWhatIsAlreadySo(transcript, on: observation.snapshot)
@@ -3965,6 +3977,19 @@ public actor SessionCoordinator {
     /// A player is drawn, and starts, within a second or two of the click on its picture.
     private static let looksForAStartedPlayer = 3
 
+    /// What `needsNoModel` is told about the request, beside the screen.
+    private func screenlessContext(for transcript: Transcript, history: [JournalEntry]) async -> RoutingContext {
+        var words = RoutingContext(history: history, sessionOpen: true)
+        (words.chosenName, words.isChosenNameAsked) = (turnChosenName, true)
+        words.openedByThisRequest = turnOpenedApplication ?? turnOpenedWhileSpeaking
+        if PlayerControls.playsOrPauses(transcript) {
+            words.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
+        }
+        words.pointer = await pointerForItem()
+        words.chosenItem = turnChosenItem
+        return words
+    }
+
     /// Returns a reason when the request should be decided again (see `routeAndExecute`). `handsOff`: it already was, and
     /// what is refused once more goes to the text model instead of ending here.
     private func executeBatchRoute(
@@ -4040,8 +4065,8 @@ public actor SessionCoordinator {
         let playerToStop = steps.count == 1 && steps[0].action == ScreenIntentResolver.mediaKey && PlayerControls.playOrPauseOfTheVideo(transcript) == .pause
             ? currentObservation.flatMap { PlayerControls.playerThatSaysNothing(in: $0.snapshot) } : nil
         // A sum typed on the calculator is done when its result comes up on the display.
-        let results = steps.last?.rationale == CalculatorRequest.rationale
-            ? CalculatorRequest.read(transcript.text, locale: transcript.locale)?.results : nil
+        let sum = steps.last?.rationale == CalculatorRequest.rationale ? CalculatorRequest.read(transcript.text, locale: transcript.locale) : nil
+        let results = sum?.results
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
         for (index, step) in steps.enumerated() {
@@ -4101,16 +4126,26 @@ public actor SessionCoordinator {
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return nil
             }
-            let afterwards = playsFromThere || isTheSum ? .reobserve : playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
+            // The Esc before a sum mostly empties a display that already shows "0": a wait for a change goes to its ceiling. Keys
+            // arrive in order, so the sum goes right after. With the result already there, the emptied display is read first.
+            let goesRightToTheSum = results.map { results in
+                index == steps.count - 2 && currentObservation.map { SeenDone.displays(of: results, on: $0.snapshot) == 0 } == true
+            } == true
+            let afterwards = playsFromThere || isTheSum ? .reobserve
+                : goesRightToTheSum || playerToStop != nil || several != nil && index == steps.count - 1 ? .goOn
                 : AfterStep(after: step, next: index + 1 < steps.count ? steps[index + 1] : nil)
+            if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
             var result = await runSingleStep(
                 step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                 screenTextInPrompt: screenTextInPrompt, picture: false, afterwards: afterwards
             )
             // The application changed its window or focus after it looked ready: the executor saw it and sent nothing, and
             // the screen was read again after the whole wait. The step is judged and tried on that one, once.
-            if case .failure(_, _, true, _) = result, index > 0, case .readOnceReady = AfterStep(after: steps[index - 1], next: step) {
+            // So is a sum typed with nothing read after its Esc.
+            let followsAReady = if index > 0, case .readOnceReady = AfterStep(after: steps[index - 1], next: step) { true } else { false }
+            if case .failure(_, _, true, _) = result, isTheSum || followsAReady {
                 diagnose("step again action=\(LoopDiagnostics.verb(of: step.action)) reason=changedAfterReady")
+                if isTheSum, await !staysOnTheCalculator(generation: generation) { return nil }
                 result = await runSingleStep(
                     step, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
                     screenTextInPrompt: screenTextInPrompt, picture: false, afterwards: afterwards
@@ -4169,9 +4204,9 @@ public actor SessionCoordinator {
         }
         if playsFromThere, await !playFromThere(turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-        if let spokenReply, !spokenReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let reply = sum?.told ?? spokenReply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // On the pill as well as spoken: what was done ("Pesquisei no navegador"), never silence.
-            await presentNotice(spokenReply, generation: generation, state: .acting)
+            await presentNotice(reply, generation: generation, state: .acting)
         }
         // L-R7-2 (PROBE 2): `speakReply` above is a suspension point — a watchdog-expired
         // or superseded turn must not launch teardown nor drop the next turn's state.
@@ -4201,7 +4236,7 @@ public actor SessionCoordinator {
             await lookAtTheDisplay()
             guard canContinueGeneration(generation) else { return false }
             // The keys go to whatever is in front, and the person may have gone elsewhere.
-            guard isTheCalculatorInFront() else {
+            guard isTheCalculator(currentObservation?.snapshot.app) else {
                 diagnose("sums stopped reason=\(FocusRefusal.appNotInFront.rawValue) typed=\(typed)")
                 await stopSinceTheyLeft(telling: SeveralSums.stopped(), generation: generation)
                 return false
@@ -4236,9 +4271,19 @@ public actor SessionCoordinator {
         return false
     }
 
-    private func isTheCalculatorInFront() -> Bool {
-        guard let app = currentObservation?.snapshot.app else { return false }
+    private func isTheCalculator(_ app: AppRef?) -> Bool {
+        guard let app else { return false }
         return TurnRouterEngine.isCalculator(app) || app.pid == turnOpenedApplication?.pid
+    }
+
+    /// Keys go to whatever is in front, which the system says with nothing asked of the application. False: the turn ended here.
+    private func staysOnTheCalculator(generation: UInt64) async -> Bool {
+        let front = await dependencies.observer.frontNow()?.snapshot.app ?? currentObservation?.snapshot.app
+        guard canContinueGeneration(generation) else { return false }
+        if isTheCalculator(front) { return true }
+        diagnose("sum not typed reason=\(FocusRefusal.appNotInFront.rawValue)")
+        await stopSinceTheyLeft(generation: generation)
+        return false
     }
 
     private func lookAtTheDisplay() async {
@@ -7042,7 +7087,9 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                 currentObservation = whole
             }
-            if !observationIsGlance { await readWholePageIfNeeded() }
+            // Nor is the whole page read for a window that moves right after its application opens: the next step that acts
+            // on the page has it read then, as it is by that time.
+            if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) { await readWholePageIfNeeded() }
             if stepActsOnSuspiciousPage(step) {
                 return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
             }
@@ -7663,6 +7710,10 @@ public actor SessionCoordinator {
             isExecutingStep = false
             diagnose("step stopped: session is not present")
             return .stopTurnInterrupted
+        }
+        if case let .press(keys) = step.action, let setting = keys.systemSetting {
+            executedSteps += 1
+            return await changeSetting(setting, step: step, generation: generation)
         }
         if reobserveAfter, !SettleListening.mayOpenSomething(step.action, target: resolvedElement) {
             await dependencies.observer.listenBeforeAction()
@@ -11066,6 +11117,37 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return }
         await dependencies.overlay.show(state: shown, detail: message)
         if speak { await speakReply(spoken ?? message, generation: generation) }
+    }
+
+    // The gate has approved this step. A replay or a key from a model still cannot change a setting.
+    private func changeSetting(_ setting: SystemSetting, step: ActionStep, generation: UInt64) async -> StepFlowResult {
+        let start = ContinuousClock.now
+        await dependencies.eventBus.publish(.stepProposed(step))
+        let result: SettingResult
+        if step.origin == .fastPath, let transcript = turnRequest?.transcript,
+           FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions == [step.action],
+           canContinueGeneration(generation) {
+            switch setting {
+            case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            }
+        } else {
+            result = .failed
+        }
+        isExecutingStep = false
+        let outcome: ActionOutcome = result == .changed || result == .already ? .success : .failed(reason: "system setting")
+        await dependencies.eventBus.publish(.stepFinished(step, outcome))
+        await emitTiming(stage: .actionFinished, detail: Self.outcomeDetail(for: outcome))
+        await dependencies.journal.record(step: step, outcome: outcome, duration: start.duration(to: .now), effectApplied: result == .changed)
+        guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
+        switch result {
+        case .changed: return .continueTurn
+        case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
+        case .unavailable:
+            await presentFailure(appText("Essa saída não tem controle de volume.", "This output has no volume control."), generation: generation)
+        case .failed:
+            await presentFailure(appText("Não consegui ajustar o volume.", "I couldn't set the volume."), generation: generation)
+        }
+        return .stopTurnCleanly
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {

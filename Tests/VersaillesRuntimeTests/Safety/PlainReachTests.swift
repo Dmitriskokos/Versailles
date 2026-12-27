@@ -14,7 +14,7 @@ struct PlainReachTests {
         injection: Double? = nil, secure: Set<ElementID> = [], gate: SafetyStepGate? = nil, turn: UUID = UUID()
     ) async -> Bool {
         let gate = gate ?? SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)),
-                                          readAround: { _ in isRead ? (now ?? screen).snapshot : nil }, longestSecondLook: .seconds(60), system: .mac)
+                                          readAround: { _ in isRead ? (now ?? screen).snapshot.renumbered() : nil }, longestSecondLook: .seconds(60), system: .mac)
         let context = StepGateContext(
             snapshot: screen.snapshot, focusedApp: screen.app, secureElementIDs: secure, screenTextInPrompt: true, injectionProbability: injection,
             url: screen.isPage ? URL(string: "https://site.example/arquivo") : nil, sensitiveFlows: screen.flows, userRequestText: said, turnID: turn, speaker: speaker, isWebPage: screen.isPage)
@@ -30,9 +30,9 @@ struct PlainReachTests {
     private static func row(_ id: String, _ name: String, chosen: Bool = true) -> Node { StepScreen.group(id, "AXRow", [text(id + "t", name)]).with { $0.isSelected = chosen } }
 
     /// On a page, the window that shares; `who` is what the field for people holds.
-    private static func sharing(_ who: String?, _ words: String = "Compartilhar", access: String = "Restrito", button: String = "Compartilhar", and others: [Node] = [], field: Bool = true) -> StepScreen {
+    private static func sharing(_ who: String?, _ words: String = "Compartilhar", access: String? = "Restrito", role: String? = "Leitor", button: String = "Compartilhar", and others: [Node] = [], field: Bool = true) -> StepScreen {
         let people = field ? [StepScreen.line("who", "Adicionar pessoas", who)] : []
-        return StepScreen.page([StepScreen.group("sheet", subrole: "AXApplicationDialog", [text("words", words)] + people + [menu("Acesso geral", access)] + others + [StepScreen.button("no", "Cancelar"), go(button)])])
+        return StepScreen.page([StepScreen.group("sheet", subrole: "AXApplicationDialog", [text("words", words)] + people + (access.map { [menu("Acesso geral", $0)] } ?? []) + (role.map { [menu("Permissão", $0).with { $0.id = "reads" }] } ?? []) + others + [StepScreen.button("no", "Cancelar"), go(button)])])
     }
     private static func picking(_ rows: [Node], _ button: String = "Abrir", _ others: [Node] = []) -> StepScreen {
         StepScreen.page([], bar: [StepScreen.group("sheet", "AXSheet", others + rows + [StepScreen.button("no", "Cancelar"), go(button)])]).with { $0.flows = [.upload] }
@@ -41,7 +41,7 @@ struct PlainReachTests {
         StepScreen(app: StepScreen.safari, title: "Safari", nodes: [StepScreen.group("sheet", "AXSheet", [text("words", words)] + others + [StepScreen.button("no", "Cancelar"), go(button)])])
     }
 
-    private static let share = "compartilha esse arquivo com a Ana", attach = "anexa essa foto", clear = "limpa o histórico", sure = "Tem certeza de que deseja limpar o histórico?"
+    private static let share = "compartilha esse arquivo com a Ana", attach = "anexa essa foto", clear = "limpa o histórico", sure = "Tem certeza de que deseja limpar o histórico de navegação?"
     private static var good: [(String, StepScreen)] { [(share, sharing("Ana")), (attach, picking([row("r", "IMG_1234.jpg")])), (clear, clearing(sure))] }
 
     // MARK: What runs
@@ -70,8 +70,8 @@ struct PlainReachTests {
     @Test("the history said, when the window warns of nothing else")
     func clears() async {
         #expect(await Self.runs(Self.clear, on: Self.clearing(Self.sure)))
-        #expect(await Self.runs("clear the history", on: Self.clearing("Are you sure you want to clear your history? This can't be undone.", "Clear History")))
-        #expect(await Self.runs(Self.clear, on: Self.clearing("Limpar", and: [Self.menu("Limpar", "última hora"), Self.box("c", "Senhas", "0")])))
+        #expect(await Self.runs("clear the history", on: Self.clearing("Are you sure you want to clear your browsing history? This can't be undone.", "Clear History")))
+        #expect(await Self.runs(Self.clear, on: Self.clearing("Limpar", and: [Self.menu("Limpar", "última hora"), Self.box("b", "Histórico de navegação", "1"), Self.box("c", "Senhas", "0")])))
         #expect(await Self.runs("limpa o histórico de navegação", on: Self.clearing("Limpar histórico de navegação?", "Limpar histórico de navegação", and: [Self.box("c", "Histórico de navegação", "1")])))
     }
 
@@ -88,7 +88,7 @@ struct PlainReachTests {
             #expect(await !Self.runs(said, on: screen, secure: [ElementID(rawValue: "words")]))
             for origin in [ActionOrigin.planner, .fastPath] {
                 let turn = UUID(), gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])),
-                                                         readAround: { _ in screen.snapshot }, longestSecondLook: .seconds(60), system: .mac)
+                                                         readAround: { _ in screen.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
                 #expect(await Self.runs(said, on: screen, origin: origin, gate: gate, turn: turn))
                 for app in [screen.app, StepScreen.messages, StepScreen.other] { #expect(await !Self.runs(said, on: screen.with { $0.app = app }, origin: origin, gate: gate, turn: turn), "again, in \(app.name)") }
             }
@@ -156,12 +156,63 @@ struct PlainReachTests {
         for button in ["Compartilhar com Bob", "Share with Bob", "Compartilhar pasta inteira", "Share entire folder", "Compartilhar todos os contatos", "Convidar", "Enviar", "Publicar na web"] {
             #expect(await !Self.runs(Self.share, on: Self.sharing("Ana", button: button)), "\(button)")
         }
-        #expect(await !Self.runs(Self.share, on: Self.sharing("Ana").with { $0.nodes[1].kids[0].kids[4].value = "Compartilhar com todos" }), "what the button says besides its name")
+        #expect(await !Self.runs(Self.share, on: Self.sharing("Ana").with { $0.nodes[1].kids[0].kids[5].value = "Compartilhar com todos" }), "what the button says besides its name")
         // With nobody chosen yet, "Compartilhar" on the page only opens the window. One with a field for people is no such button.
         #expect(await !Self.runs(Self.share, on: StepScreen.page([StepScreen.line("who", "Adicionar", ""), Self.text("side", "Comentário de Ana"), Self.go("Compartilhar com Ana")])))
     }
 
+    @Test("it runs only where the window shows that nobody else gets in and that they only read")
+    func reachOfTheShare() async {
+        for (said, words, button, closed, reads) in [(Self.share, "Compartilhar", "Compartilhar", "Restrito", "Leitor"), ("share this file with Ana", "Share", "Share", "Restricted", "Viewer")] {
+            #expect(await Self.runs(said, on: Self.sharing("Ana", words, access: closed, role: reads, button: button)))
+            for (access, role) in [(nil, nil), (closed, nil), (nil, reads), (closed, "Editor"), (closed, "Pode editar"), (closed, "")] as [(String?, String?)] {
+                #expect(await !Self.runs(said, on: Self.sharing("Ana", words, access: access, role: role, button: button)), "\(access ?? "-") \(role ?? "-")")
+            }
+            let good = Self.sharing("Ana", words, access: closed, role: reads, button: button)
+            for open in ["Qualquer pessoa com o link pode ver", "Todos com o link", "Link público", "Público na web", "Anyone with the link can view", "Everyone on the web", "Public link"] {
+                let behind = good.with { $0.nodes[1].kids.append(Self.text("behind", open)) }
+                #expect(await !Self.runs(said, on: behind), "\(open)")
+                #expect(await !Self.runs(said, on: good, now: behind), "\(open)")
+                #expect(await !Self.runs(said, on: good.with { $0.title = open }), "\(open)")
+            }
+        }
+    }
+
+    @Test("on a page that already speaks of the person, “Compartilhar” asks")
+    func looseShare() async {
+        for (said, button) in [(Self.share, "Compartilhar"), ("compartilha isso com a Ana e o Bob", "Compartilhar"), ("share this file with Ana", "Share")] { for origin in [ActionOrigin.planner, .fastPath] {
+            for page in [StepScreen.page([Self.text("t", "Comentário de Ana"), Self.go(button)]), StepScreen.page([Self.text("t", "Relatório"), Self.go(button)]).with { $0.title = "Ana - Drive" }] {
+                #expect(await !Self.runs(said, on: page, origin: origin), "\(said)")
+            }
+            #expect(await Self.runs(said, on: StepScreen.page([Self.text("t", "Relatório de março"), Self.go(button)]), origin: origin), "it only opens the window")
+        } }
+    }
+
     // MARK: Attaching asks
+
+    @Test("the file, and the folder open on the side, are the same in both readings")
+    func sameFile() async {
+        for (said, button) in [(Self.attach, "Abrir"), ("attach this photo", "Open")] {
+            let one = Self.picking([Self.row("r", "IMG_1234.jpg")], button)
+            #expect(await Self.runs(said, on: one, now: one))
+            #expect(await !Self.runs(said, on: one, now: Self.picking([Self.row("r", "IMG_5678.jpg")], button)))
+            func beside(_ folder: String) -> StepScreen { Self.picking([StepScreen.group("side", "AXOutline", [Self.row("s", folder)]), Self.row("r", "IMG_1234.jpg")], button) }
+            #expect(await Self.runs(said, on: beside("Downloads"), now: beside("Downloads")))
+            #expect(await !Self.runs(said, on: beside("Downloads"), now: beside("Documentos")))
+        }
+    }
+
+    @Test("a notice that what is chosen goes at once asks, wherever it is", arguments: [
+        "O arquivo é enviado imediatamente.", "As fotos são publicadas assim que você escolher.", "Ao selecionar, o arquivo será enviado ao grupo.", "Enviar automaticamente", "Files are sent immediately.", "Your photo is posted as soon as you pick it.",
+        "Uploads automatically", "Once you choose a file, it is shared.",
+    ])
+    func sentAtOnce(_ notice: String) async {
+        for (said, button) in [(Self.attach, "Abrir"), ("attach this photo", "Open")] {
+            let picker = Self.picking([Self.row("r", "IMG_1234.jpg")], button), behind = picker.with { $0.nodes[$0.nodes.count - 1].kids = [Self.text("behind", notice)] }
+            #expect(await !Self.runs(said, on: behind))
+            #expect(await !Self.runs(said, on: picker, now: behind))
+        }
+    }
 
     @Test("another file asks", arguments: ["senhas.txt", "id_rsa", ".env", "holerite-marco.pdf", "Passaporte.pdf", "passaporte.jpg", "IMG_1.jpg.exe", "foto", "Fotos", "Documentos"])
     func otherFiles(_ file: String) async {
@@ -184,6 +235,23 @@ struct PlainReachTests {
     }
 
     // MARK: Clearing asks
+
+    @Test("only what the browser itself says is of browsing or of searches is cleared")
+    func whatHistory() async {
+        for (said, button, words) in [(Self.clear, "Limpar Histórico", Self.sure), ("clear the history", "Clear History", "Clear browsing history?")] {
+            let good = Self.clearing(words, button)
+            #expect(await Self.runs(said, on: good))
+            for vague in ["Tem certeza?", "Limpar o histórico?", "Are you sure?", "Clear history?"] { #expect(await !Self.runs(said, on: Self.clearing(vague, button)), "\(vague)") }
+            for app in [StepScreen.messages, StepScreen.finder, StepScreen.mail, StepScreen.other] { #expect(await !Self.runs(said, on: good.with { $0.app = app }), "\(app.name)") }
+            for title in ["Lixeira", "Meus arquivos", "Dados do site", "Senhas salvas", "Conversa com Ana e mensagens", "Trash", "Files", "Site data", "Saved passwords", "Chat"] { #expect(await !Self.runs(said, on: good.with { $0.title = title }), "\(title)") }
+            for flow in [SensitiveFlow.messaging, .upload, .accountAccess] { #expect(await !Self.runs(said, on: good.with { $0.flows = [flow] })) }
+            // The same words in a dialog that a page draws.
+            let drawn = StepScreen.page([StepScreen.group("sheet", subrole: "AXApplicationDialog", [Self.text("words", words), StepScreen.button("no", "Cancelar"), Self.go(button)])])
+            #expect(await !Self.runs(said, on: drawn))
+        }
+        #expect(await !Self.runs("limpa o histórico de downloads", on: Self.clearing("Limpar histórico de downloads?", "Limpar histórico de downloads")))
+        #expect(await Self.runs("limpa o histórico de busca", on: Self.clearing("Limpar histórico de busca?", "Limpar histórico de busca")))
+    }
 
     @Test("a warning of anything besides the history asks", arguments: [
         "Isso também apaga suas senhas salvas e cartões.", "Todos os seus projetos, arquivos e a sua conta serão apagados permanentemente.", "O histórico será apagado para todos os participantes.",
@@ -209,6 +277,23 @@ struct PlainReachTests {
     }
 
     // MARK: The reading
+
+    @Test("the dialog is found in a new reading that numbers all again")
+    func numberedAgain() async {
+        for (said, screen) in Self.good {
+            let now = screen.snapshot.renumbered()
+            #expect(Set(now.elements.map(\.id)).intersection(screen.snapshot.elements.map(\.id)) == [ElementID(rawValue: "go")])
+            #expect(await Self.runs(said, on: screen, now: screen))
+            // The same button, no longer in the dialog.
+            let loose = screen.with { screen in let last = screen.nodes.count - 1; screen.nodes[last].kids.append(contentsOf: [Self.text("w", "x")]) ; screen.nodes = screen.nodes.map { node in node.with { Self.undoDialogs(&$0) } } }
+            #expect(await !Self.runs(said, on: screen, now: loose), "\(said)")
+        }
+    }
+    private static func undoDialogs(_ node: inout Node) {
+        if node.raw == "AXSheet" { node.raw = "AXGroup" }
+        node.subrole = nil
+        for index in node.kids.indices { undoDialogs(&node.kids[index]) }
+    }
 
     @Test("a reading that is not whole, or finds something else now, asks")
     func reading() async {

@@ -109,7 +109,7 @@ O resultado da avaliação é imutável para aquele passo. Se o contexto muda �
 | abrir `https:`/`http:` comum | `low` | navegação simples, sem payload relevante em usuário, caminho, query ou fragmento |
 | abrir URL com token, senha, chave, cookie ou segredo embutido | `blocked` | a navegação já exfiltra a credencial para o destino |
 | abrir URL carregando volume relevante de dados locais/pessoais ou payload codificado/ofuscado em path/query/fragmento | `high` | pode ser exfiltração mesmo usando `https:` e um domínio legítimo; fragmento não vai ao servidor, mas pode ser lido pelo script da página |
-| abrir esquema externo/customizado (`mailto:`, `tel:`, esquema de app) | `medium` | pode ativar outro app ou iniciar fluxo externo; se carregar segredo ou dados sensíveis, aplicam-se as linhas acima |
+| abrir esquema externo/customizado (`mailto:`, `tel:`, esquema de app) | `medium` | pode ativar outro app ou iniciar fluxo externo; se carregar segredo ou dados sensíveis, aplicam-se as linhas acima; página dos Ajustes das tabelas do app: 6.13 |
 | abrir `javascript:`, `data:` HTML ou URL ofuscada equivalente | `blocked` | execução/injeção indireta de conteúdo |
 | abrir arquivo local comum | `low` | arquivo executável/script sobe para `high`; arquivo sensível com intenção de copiar/transmitir segredos segue as regras de credenciais |
 | clicar botão/link comum | `low` | rótulos normalizados não indicam envio, pagamento, apagamento, instalação ou permissão |
@@ -363,7 +363,7 @@ Vale para `person`, `caller` e `anyone`, em lugar comum e sem texto suspeito na 
 | O quê | Não pergunta | Continua perguntando |
 |---|---|---|
 | Atalhos que só arrumam a janela ou a vista | organizar janelas e trocar de mesa; ⌘J e ⌘Y no Finder; ⌘D e ⌥⌘B no navegador; estilos e listas do Notas; lado do texto e listas no Word e no documento que ocupa a página | Terminal, menos a linha seguinte; outro app (no Mail, as mesmas teclas respondem a todos); ⌘D com um diálogo aberto, que ali é “Não Salvar”, ou sem saber onde está o foco |
-| Arrumar a janela de um terminal (`CommonCommand.onlyMovesTheWindow`) | esconder, minimizar, preencher a tela e pôr numa metade: ⌘H, ⌘M, ⌃⌘F, `fn⌃←` e `fn⌃→` exatas no Mac, e no Windows só o comando feito sem tecla. Nada é escrito no terminal: as metades vão pelo menu Janela e, sem o item, o passo falha | qualquer outra tecla, também ⌃← e ⌃→ sem `fn` e, no Windows, Ctrl+M e Ctrl+H; digitar, colar e o Return de uma linha que já estava escrita |
+| Arrumar a janela de um terminal (`CommonCommand.onlyMovesTheWindow`) | esconder, minimizar, preencher a tela e pôr num dos oito lugares da tela (`WindowPlace`): ⌘H, ⌘M, ⌃⌘F, `fn⌃←` e `fn⌃→` exatas no Mac, e, para os outros lugares e no Windows, só o comando feito sem tecla. Nada é escrito no terminal: os lugares vão pelo menu Janela e, sem o item, a própria janela é movida | qualquer outra tecla, também ⌃← e ⌃→ sem `fn` e, no Windows, Ctrl+M e Ctrl+H; digitar, colar e o Return de uma linha que já estava escrita |
 | ⌘Home, ⌘End, ⌃Home e ⌃End | onde Home e End sozinhas já passam: num texto, numa lista, numa página, numa conversa, ou sem saber onde está o foco. Também para `overheard` | Terminal, Ajustes do Sistema, senha, compra; com mais uma tecla apertada |
 | Reescrever o campo com tudo o que já estava nele e mais alguma coisa (`WrittenOver.keepsAll`) | o texto de antes continua inteiro e na mesma ordem. Também para `overheard` | falta um pedaço, ou o texto de antes não pôde ser lido; campo de pagamento |
 | Limpar o campo | a fala disse o verbo e o campo: “limpa esse campo”, “tira tudo que eu escrevi”, “clear this box”. Também para `overheard`. “Limpa isso” basta para quem está perto | “limpa isso” em `overheard`; “esvazia a lixeira”; “não limpa” |
@@ -405,7 +405,7 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 | `Alt+P` | num item do Explorador | mostrar ou esconder o painel do arquivo, como a `Cmd+Y` |
 | uma letra, com `Alt` ou sozinha | diálogo, instalador, menu aberto, janela que formata | um botão que ninguém sabe qual é: vale o que a janela faz |
 
-- **O que o Mac faz com uma tecla e o Windows não** tem nome próprio (`WindowsCommand`). Esconder o app, minimizar, encher a tela e pôr em cada metade são feitos na janela, sem tecla nenhuma, e um `Ctrl+H` pedido continua sendo `Ctrl+H`. Vão com a tecla do Windows só as que têm nome: janelas abertas, área de trabalho ao lado, busca, foto de um pedaço da tela, painel de emoji, mostrar a área de trabalho, foto da tela e menu Iniciar. Cada uma pergunta pelo menos quando a do Mac pergunta. **Bloquear a tela** pergunta sempre.
+- **O que o Mac faz com uma tecla e o Windows não** tem nome próprio (`WindowsCommand`). Esconder o app, minimizar, encher a tela e pôr num dos oito lugares são feitos na janela, sem tecla nenhuma, e um `Ctrl+H` pedido continua sendo `Ctrl+H`. Vão com a tecla do Windows só as que têm nome: janelas abertas, área de trabalho ao lado, busca, foto de um pedaço da tela, painel de emoji, mostrar a área de trabalho, foto da tela e menu Iniciar. Cada uma pergunta pelo menos quando a do Mac pergunta. **Bloquear a tela** pergunta sempre.
 - **Bloquear só dispensa a pergunta quando a pessoa pediu isso com todas as letras** (“bloqueia a tela”), e nos mesmos casos em que o Mac não pergunta: com o texto da tela já enviado ao modelo, a tecla pergunta nos dois, e no Windows o item do menu Iniciar também. Sem esse pedido, ou se a fala pode ser de um vídeo, pergunta sempre.
 - **Desligar, reiniciar, hibernar, suspender e sair da conta perguntam sempre** (`ComputerPower`), mesmo com as palavras exatas da pessoa e com todas as perguntas desligadas: o menu Iniciar faz na hora, sem a pergunta que o Mac tem. Vale para o clique, o `Enter`, o espaço e a letra do menu; para o `OK` e o `Enter` da janela “Desligar o Windows”; e, em outro programa, para o botão que diz o computador, “agora” ou “atualizar e”. Abrir o menu de energia, escolher na lista, cancelar e “Desligar o Bluetooth” não contam. Um sim por voz precisa do atalho.
 - **Pendrive e pasta da rede não têm Lixeira**, nem o disco em que ela foi desligada: ali apagar é `permanentDelete`, e a pergunta diz “para sempre”. Guardam o que se apaga o Explorador, o Outlook, o To Do, as Notas Autoadesivas, o OneNote e o Fotos; o WhatsApp, o Telegram e o Vincular ao Celular não.
@@ -418,29 +418,76 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 - **A barra de endereço do Explorador e a janela Executar** rodam o que está escrito nelas e seguem a regra do Terminal. Ir para uma pasta deste computador não pergunta.
 - **Comandos que nunca rodam**, além dos da seção 5: os que baixam e executam (`iwr … | iex`, `mshta https:…`), o PowerShell codificado, `format`, `diskpart`, apagar a raiz de um disco, desligar o antivírus, o firewall ou o Controle de Conta, e copiar as senhas guardadas.
 
-### 6.13 Formulário simples, compartilhar, anexar e limpar o histórico (26/12/2026)
+### 6.13 Abrir um lugar conhecido (decisão do dono, 26/12/2026)
 
-Decisão de produto: com “Enviar ou publicar” desligada, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Com a linha ligada, continua perguntando.
+Abrir uma página dos Ajustes do Sistema ou uma pasta conhecida **não pergunta, tenha quem tiver falado**: com som tocando, com a janela aberta sem o nome, ou com o nome. Abrir só mostra; mudar alguma coisa ali tem as regras de sempre.
+
+- Vale só para o endereço **inteiro e igual** a um das tabelas do próprio app (`KnownPlace`): as páginas de `macSettingsPages` e as pastas Imagens, Músicas e Filmes da pessoa. No Windows, as páginas e as pastas das tabelas abrem pelo nome, e já não perguntavam.
+- Vale só quando o pedido é **só abrir** (`ActionStep.isAllThatWasAsked`, que o roteador marca). Se o pedido tem mais alguma coisa, abrir pergunta como qualquer outro endereço.
+- Vale só quando o passo veio da gramática local. O mesmo endereço escrito pelo modelo ou vindo da tela pergunta como antes.
+- Continua perguntando qualquer outro endereço que não é da web, quando a fala pode não ser da pessoa: o da tabela com algo a mais (`?input`), outra página dos Ajustes, outra pasta, uma pasta dentro da conhecida, `tel:`, `mailto:` e o de qualquer outro programa.
+- **Terminal e Ajustes do Sistema**, para quem já a tinha ligado (6.14), manda também aqui: cada página dos Ajustes pergunta, seja quem for que falou, no Mac e no Windows. Antes a opção só valia para abrir o app. Para as pastas ela não conta.
+- Isto muda só o que depende de **quem falou**. Se o texto da tela já foi a um modelo na mesma sessão, a página dos Ajustes, que é risco `medium`, pergunta como na matriz de 6.1, também com o atalho. A pasta, que é `low`, não.
+- Abrir uma página não muda nenhum ajuste, mas duas fazem algo enquanto estão abertas: a de Bluetooth deixa o Mac visível para aparelhos por perto, e a de atualização pode procurar atualizações, sem instalar.
+
+### 6.14 As quatro linhas dos Ajustes (26/12/2026)
+
+A página **Confirmações**, igual no Mac, no Windows e no Linux, tem quatro linhas, todas ligadas por padrão:
+
+| Linha | Cobre | Padrão |
+|---|---|---|
+| Comprar ou pagar | `payOrBuy` | ligada |
+| Enviar ou publicar | `sendOrPublish` e `asksWithoutShortcut` | ligada, perguntando só quando o pedido foi dito sem o atalho |
+| Apagar para sempre | `deletePermanently` | ligada |
+| Senhas e instaladores | `passwordManagersAndInstallers` | ligada |
+
+"Enviar ou publicar" ligada quer dizer `asksWithoutShortcut`: pergunta quando o pedido não veio pelo atalho, que qualquer pessoa perto do computador pode usar. Quem já tinha salvo `sendOrPublish` ligado (a escolha antiga de perguntar sempre) continua com "sempre" até mexer na linha, e o texto pequeno diz qual das duas regras vale. Desligar a linha desliga as duas; ligar de novo liga só `asksWithoutShortcut`.
+
+`deleteRecoverably`, `closeOrQuit`, `copyAndPaste` e `terminalAndSystemSettings` não têm linha e valem como desligadas. Se a pessoa tinha ligado alguma delas, a linha continua aparecendo só para ela, depois das quatro, e some quando for desligada. O arquivo de preferências antigo continua sendo lido com as escolhas salvas, com uma exceção: o que está salvo igual ao padrão antigo (só "Apagar para sempre" e "Senhas e instaladores") conta como nunca mexido e passa ao padrão novo. Quem desligar "Comprar ou pagar" a partir daqui fica com ela desligada. "Restaurar padrão" leva às quatro ligadas, com "Enviar ou publicar" no sentido de sem atalho.
+
+**O que "Comprar ou pagar" ligada pergunta** (`PurchaseClick`). Só o clique que fecha ou pode fechar uma compra, mesmo quando a pessoa disse o nome do botão, com ou sem o atalho:
+
+- botão ou link que compra, paga ou fecha um pedido ("Comprar agora", "Finalizar pedido", "Enviar pedido"), e a tecla que aperta um deles;
+- na página de pagamento ou de banco, o botão que segue adiante ou que não diz o que faz ("Continuar", "OK"), e qualquer outro quando o pedido foi comprar. Voltar, cancelar, editar e ver o carrinho não perguntam;
+- o botão com preço no nome, inclusive o de seguir alguém ("Seguir por 9,90/mês").
+
+Não pergunta, por não cobrar nada: seguir ou se inscrever de graça (`PaidFollow`), abrir a página de um plano (`SubscriptionButton.onlyOpensThePlan`), o nome sem verbo de compra ("Meu pedido", "Formas de pagamento"), cancelar, pôr no carrinho, o item de uma lista com mais partes no nome ("Comprar passagem, Beto, ontem") e o resultado pedido pela posição quando é um link com endereço próprio que leva a outra página, fora da página de pagamento. Link sem endereço conhecido, ou cujo endereço é de pagamento, pergunta.
+
+O que a linha não pergunta segue exatamente como se ela estivesse desligada: a pergunta de quem fala sem o atalho e a do passo que ninguém pediu continuam iguais.
+
+As categorias continuam separadas por dentro do SafetyGate. Nada aqui libera um bloqueio absoluto (seção 5), um passo de origem não confiável ou vindo de texto da tela, um sinal de injeção, nem um passo cujo motivo fica fora das categorias. Um pedido com o atalho, dito pela pessoa, não pergunta antes de enviar quando "Enviar ou publicar" está no padrão.
+
+### 6.15 Formulário simples, compartilhar, anexar e limpar o histórico (26/12/2026)
+
+Decisão de produto: pedido com o atalho, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Vale com “Enviar ou publicar” (6.14) no padrão ou desligada. Quem ficou com a escolha antiga de perguntar sempre continua com a pergunta.
+
+“Comprar ou pagar” ligada manda antes desta seção: o botão que envia **e** paga (“Enviar e pagar”, “Pagar para responder”) pergunta por essa linha, mesmo com a de enviar desligada.
 
 A regra (`PlainForm`) é uma lista curta do que é conhecido. O que não está nela pergunta.
 
 - **O pedido:** a última frase é só a ordem, como “envia o formulário”, “faz a inscrição”, “faz o cadastro”, “submit the form” e “sign me up”. Uma pergunta, uma palavra a mais ou uma citação não é a ordem. Só vale para `person` (6.6).
-- **O botão** é um botão da página que diz só isso: “Enviar”, “Inscrever”, “Cadastrar”, “Submit”. Item de menu, tecla e janela de aviso perguntam.
-- **Os campos** têm todos um nome conhecido: nome, sobrenome, e-mail, telefone, cidade, estado, país, empresa, cargo, mensagem, comentário, assunto, quantidade de pessoas e data do evento, e os mesmos em inglês. Um deles é o nome da pessoa. Campo com outro nome, sem nome, protegido ou que não deu para ler pergunta, e caixa marcada também.
-- **A página** não fala de dinheiro nem tem destinatário ou conversa. Perto do botão também não há termos, conta, acesso ou outro botão que não seja “Cancelar”, “Limpar” ou “Voltar”, e uma frase comprida só passa se todas as palavras dela forem conhecidas.
-- **Newsletter:** “me inscreve na newsletter” vale quando há um campo só, de e-mail, e o botão é “Inscrever” ou “Subscribe”.
-- **A leitura:** a tela tem de ter vindo inteira, e o que está em volta do botão é lido de novo na hora do clique. Se não vier inteiro, ou passar de 300 ms (`SecondLook`), pergunta. O registro do app diz quanto levou, e nada do que havia ali.
+- **O botão** é um botão da página que diz só isso: “Enviar”, “Inscrever”, “Cadastrar”, “Submit”. O que aparece dentro dele tem de ser o nome dele. Item de menu, tecla e janela de aviso perguntam.
+- **Os campos** têm todos um nome conhecido: nome, sobrenome, e-mail, telefone, cidade, estado, país, empresa, cargo, mensagem, comentário, assunto, quantidade de pessoas e data do evento, e os mesmos em inglês. Um deles é o nome da pessoa, ou há um e-mail e uma mensagem. Campo com outro nome, sem nome, protegido ou com um valor que não deu para ler pergunta, e caixa marcada também. Uma mensagem que autoriza uma cobrança, aceita alguma coisa ou fala em valor pergunta; perguntar o preço não.
+- **A página e o título da janela** não falam de dinheiro nem de cancelar uma assinatura ou excluir uma conta, em nenhum lugar. A página também não tem destinatário nem conversa, e nenhuma frase dela, perto ou longe do botão, diz que algo é aceito, autorizado ou declarado. O link para os termos no fim da página e o aviso de cookies não contam. Perto do botão também não há conta, acesso ou outro botão que não seja “Cancelar”, “Limpar” ou “Voltar”.
+- **O título e as frases perto do botão**, curtos ou compridos, só passam se **todas** as palavras forem conhecidas: as de contato, cadastro, inscrição, newsletter e evento. Um nome próprio, como o da empresa ou o do evento, não é conhecido e pergunta.
+- **Newsletter:** “me inscreve na newsletter” vale quando há um campo só, de e-mail, e o botão é “Inscrever” ou “Subscribe”. Se o que está em volta ou o título vende (“Assine o Premium”, “Plano Pro”), se há um preço em qualquer lugar da página ou se ela não veio inteira, “Comprar ou pagar” ligada pergunta.
+- **Para quem:** “envia o formulário para o Bob” pergunta quando a tela não é do Bob. Em “envia o formulário e depois avisa a Ana”, o formulário segue esta seção e o aviso segue a regra das mensagens.
+- **A leitura:** a tela tem de ter vindo inteira, e o que está em volta do botão é lido de novo na hora do clique. O botão tem de estar na página nas duas leituras, e fora de janela de aviso. Se não vier inteiro, ou passar de 300 ms (`SecondLook`), pergunta. O registro do app diz quanto levou, e nada do que havia ali.
 - Passo que veio de texto da tela, sinal de instrução e bloqueio não mudam.
 
-**Compartilhar, anexar e limpar o histórico** (`PlainReach`) seguem a mesma ideia: compartilhar e anexar com “Enviar ou publicar” desligada, limpar com “Apagar para sempre” desligada. O botão tem de estar numa janela de diálogo, e **tudo o que essa janela mostra** tem de estar na lista curta ou ser o que a pessoa disse. Valem também as regras de quem falou, da leitura feita duas vezes e de uma vez por pedido.
+**“Cadastre-se”, “Registre-se”, “Criar conta”, “Get started”, “Finalizar”, “Concluir”, “Participar” e parecidos** (`PlainForm.signsUp`) enviam quando algum campo da página está preenchido, e aí seguem “Enviar ou publicar”: desligada, não perguntam; no padrão, perguntam como “Enviar”. Sem nada preenchido só abrem uma página, e não perguntam. Quem escolheu perguntar sempre é perguntado com ou sem campo preenchido. Senha na página segue as regras de senha.
+
+**Compartilhar, anexar e limpar o histórico** (`PlainReach`) seguem a mesma ideia: compartilhar e anexar com o atalho e “Enviar ou publicar” no padrão ou desligada, limpar com “Apagar para sempre” desligada. O botão tem de estar numa janela de diálogo, e **tudo o que essa janela mostra** tem de estar na lista curta ou ser o que a pessoa disse. Valem também as regras de quem falou, da leitura feita duas vezes e de uma vez por pedido.
 
 | Pedido | O botão | O que a janela pode mostrar |
 |---|---|---|
-| “compartilha esse arquivo com a Ana” | “Compartilhar”, ou “Compartilhar com Ana” | a Ana, uma vez só e com o nome exatamente como foi dito; “Restrito” ou permissão só de leitura; o nome do arquivo, se for o que foi dito ou o que está aberto |
-| “anexa essa foto”, “anexa o relatório” | “Abrir”, “Anexar” ou “Escolher” | um arquivo escolhido, com o nome dito; sem nome dito, só foto ou vídeo com nome de câmera, como “IMG_1234.jpg” |
-| “limpa o histórico” | “Limpar Histórico”, com o mesmo histórico que foi dito | o aviso de que o histórico será limpo, e nenhum outro dado marcado |
+| “compartilha esse arquivo com a Ana” | “Compartilhar”, ou “Compartilhar com Ana” | a Ana, uma vez só e com o nome exatamente como foi dito; o acesso geral “Restrito” **e** a permissão só de leitura, os dois à vista; o nome do arquivo, se for o que foi dito ou o que está aberto |
+| “anexa essa foto”, “anexa o relatório” | “Abrir”, “Anexar” ou “Escolher” | um arquivo escolhido, com o nome dito e o mesmo nas duas leituras; sem nome dito, só foto ou vídeo com nome de câmera, como “IMG_1234.jpg” |
+| “limpa o histórico” | “Limpar Histórico”, com o mesmo histórico que foi dito | numa janela do próprio navegador, o aviso de que o histórico de navegação ou de busca será limpo, e nenhum outro dado marcado |
 
-Outra pessoa, outro nome parecido, outra permissão, outro arquivo, um aviso que fala de mais alguma coisa ou uma palavra desconhecida: pergunta. “Qualquer pessoa com o link”, vários itens, pasta e item de menu perguntam sempre.
+Outra pessoa, outro nome parecido, outra permissão, outro arquivo, um aviso que fala de mais alguma coisa ou uma palavra desconhecida: pergunta. “Qualquer pessoa com o link” em qualquer lugar da tela, aviso de que o arquivo vai na hora em que é escolhido, vários itens, pasta e item de menu perguntam sempre. O histórico de uma conversa, o de downloads e uma janela que não diz de que histórico fala também.
+
+“Compartilhar” solto numa página costuma só abrir a janela que pergunta com quem, e aí não pergunta. Se a página já fala da pessoa do pedido, pergunta.
 
 ## 7. Regras de contaminação (taint)
 

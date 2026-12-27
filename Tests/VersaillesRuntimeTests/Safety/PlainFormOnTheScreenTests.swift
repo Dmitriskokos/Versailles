@@ -11,7 +11,7 @@ struct PlainFormOnTheScreenTests {
 
     private static func gate(_ screen: StepScreen, now: StepScreen? = nil, isRead: Bool = true, asks: Set<ConfirmationCategory> = [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers]) -> SafetyStepGate {
         SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)),
-                       readAround: { _ in isRead ? (now ?? screen).snapshot : nil }, longestSecondLook: .seconds(60), system: .mac)
+                       readAround: { _ in isRead ? (now ?? screen).snapshot.renumbered() : nil }, longestSecondLook: .seconds(60), system: .mac)
     }
 
     private static func runs(
@@ -63,16 +63,25 @@ struct PlainFormOnTheScreenTests {
     func newsletter(_ said: String, _ button: String) async {
         let mail = StepScreen.line("mail", "E-mail", "bia@example.com"), title = StepScreen.text("t", "Receba a nossa newsletter")
         #expect(await Self.runs(said, on: StepScreen.page([title, mail, Self.go(button)])))
-        #expect(await !Self.runs(said, on: StepScreen.page([title, mail, StepScreen.line("n", "Nome", "Bia"), Self.go(button)])))
-        for other in ["Cadastrar", "Registrar", "Enviar", "Send", "Sign up", "Assinar", "Register"] {
+        for other in ["Cadastrar", "Registrar", "Enviar", "Send", "Sign up", "Register"] {
             #expect(await !Self.runs(said, on: StepScreen.page([title, mail, Self.go(other)])), "\(other)")
         }
         #expect(await !Self.runs(said, on: StepScreen.page([title, mail, StepScreen.text("p", "R$ 20 por mês"), Self.go(button)])))
-        #expect(await !Self.runs(said, on: StepScreen.page([title, StepScreen.box("m", "Mensagem", "oi"), Self.go(button)])))
         let account = [StepScreen.text("h", "Criar cadastro"), StepScreen.line("n", "Nome"), mail, Self.box("c", "Quero receber a newsletter", "0"), Self.go("Cadastrar")]
         #expect(await !Self.runs(said, on: StepScreen.page(account)))
         let event = [StepScreen.text("h", "Inscrição na corrida"), StepScreen.line("n", "Nome", "Bia"), mail, StepScreen.text("f", "Assine nossa newsletter no rodapé"), Self.go("Registrar")]
         #expect(await !Self.runs(said, on: StepScreen.page(event)))
+    }
+
+    @Test("an e-mail to answer to and a message are a contact form, with no name asked")
+    func noName() async {
+        for (said, mail, text, button) in [(Self.pt, "E-mail", "Mensagem", "Enviar"), ("envia o formulário de contato", "Seu e-mail", "Sua mensagem", "Enviar mensagem"), (Self.en, "Email", "Message", "Submit"), ("send the contact form", "Your email", "Your message", "Send")] {
+            let page = StepScreen.page([StepScreen.text("t", "Contato"), StepScreen.line("mail", mail, "bia@example.com"), StepScreen.box("text", text, "Oi"), Self.go(button)])
+            for flows in [Set<SensitiveFlow>(), [.messaging]] {
+                #expect(await Self.runs(said, on: page.with { $0.flows = flows }), "\(said)")
+                #expect(await !Self.runs("send the form to Bob", on: page.with { $0.flows = flows }))
+            }
+        }
     }
 
     // MARK: Who, when and how often
@@ -99,7 +108,7 @@ struct PlainFormOnTheScreenTests {
     /// Whether each of `screens` is sent without a question, one after the other, in one request.
     private static func sends(_ said: String, _ screens: StepScreen..., origin: ActionOrigin = .planner) async -> [Bool] {
         let shown = Shown(), turn = UUID(), gate = SafetyStepGate(
-            preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), readAround: { _ in await shown.snapshot }, longestSecondLook: .seconds(60), system: .mac)
+            preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), readAround: { _ in await shown.snapshot?.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
         var sent: [Bool] = []
         for screen in screens {
             await shown.show(screen.snapshot)
@@ -203,6 +212,29 @@ struct PlainFormOnTheScreenTests {
                 #expect(await !Self.runs(Self.pt, on: before, gate: Self.gate(before, now: form)))
             }
             #expect(await !Self.runs(Self.pt, on: Self.form(button, [StepScreen.group("frame", "AXWebArea", [])])), "a page inside it that says nothing")
+        }
+    }
+
+    @Test("a value that no reading tells, a button that was not on the page, and a form that is now a dialog ask")
+    func incomplete() async {
+        func with(_ value: String?, _ name: String = "Telefone", _ role: ElementRole = .textField) -> StepScreen { Self.form("Enviar", [StepScreen.line("s", name, value).with { $0.role = role }]) }
+        for said in [Self.pt, Self.en] {
+            #expect(await Self.runs(said, on: with("1234")))
+            #expect(await !Self.runs(said, on: with(nil)))
+            for role in [ElementRole.textArea, .comboBox] { #expect(await !Self.runs(said, on: with(nil, "Mensagem", role))) }
+            #expect(await !Self.runs(said, on: with(nil, "Estado", .popUpButton)))
+            #expect(await !Self.runs(said, on: with("1234"), gate: Self.gate(with("1234"), now: with(nil))))
+            #expect(await !Self.runs(said, on: with(nil), gate: Self.gate(with(nil), now: with("1234"))))
+            // Hidden from the model in the first reading, and read by the gate now.
+            #expect(await Self.runs(said, on: with("<hidden len=4>"), gate: Self.gate(with("<hidden len=4>"), now: with("1234"))))
+            #expect(await !Self.runs(said, on: with("<hidden len=4>")))
+            #expect(await !Self.runs(said, on: with("<hidden len=4>"), gate: Self.gate(with("<hidden len=4>"), now: Self.form("Enviar"))))
+
+            let form = Self.form("Enviar"), outside = form.with { screen in screen.nodes.append(screen.nodes[1].kids.removeLast()) }
+            #expect(await !Self.runs(said, on: outside, gate: Self.gate(outside, now: form)))
+            #expect(await !Self.runs(said, on: form, gate: Self.gate(form, now: outside)))
+            #expect(await !Self.runs(said, on: form, gate: Self.gate(form, now: Self.dialog(form.nodes[1].kids))))
+            #expect(await !Self.runs(said, on: form.with { $0.nodes[1].kids.removeLast() }, gate: Self.gate(form, now: form)))
         }
     }
 

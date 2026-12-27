@@ -127,7 +127,7 @@ public enum SendingPlace {
     /// lets somebody in, or does not say what it confirms. `ignoring`: what counts as sending.
     static func doesMoreThanSend(button context: SafetyContext, ignoring: Set<SafetyReason> = [.send, .submit, .sharing]) -> Bool {
         let target = context.target
-        guard !RiskClassifier.takesSomethingOn(target), !commitsSomebody(target.element) else { return true }
+        guard !RiskClassifier.takesSomethingOn(target), !commitsSomebody(target.element), target.element.map(PurchaseClick.sendsAndPays) != true else { return true }
         let (risk, rest) = RiskClassifier.classifyClickLike(context: context, ignoring: ignoring)
         return !(risk <= .low && rest.isEmpty || rest == [.sensitiveFlow] && target.sensitiveFlows == [.messaging])
     }

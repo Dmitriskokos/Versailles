@@ -24,7 +24,7 @@ public enum PlainReach: Sendable, Hashable {
     static func releases(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> PlainReach? {
         let target = context.target
         guard let reach = target.plainReach, ReachOrder(requestText)?.reach == reach, mayBe(reach, step, reasons: reasons),
-              target.app != nil, target.sensitiveFlows.isSubset(of: [.messaging, .sharing, .upload]),
+              target.app != nil, target.sensitiveFlows.isSubset(of: reach == .clear ? [] : [.messaging, .sharing, .upload]),
               !target.isShellSurface, !target.isSystemSettingsSurface, !target.isPasswordManagerSurface, !target.isSystemSecurityDialog, !target.isOwnConfirmationUI
         else { return nil }
         return reach
@@ -42,19 +42,45 @@ public enum PlainReach: Sendable, Hashable {
 
     // MARK: The window
 
-    /// What `button` does, when all of the window around it is known. `window`: the dialog itself and what is in it; nil when it is in none.
-    public static func of(_ button: ScreenElement, for order: ReachOrder, in window: [ScreenElement]?, title: String?) -> PlainReach? {
+    /// What `button` does, and to which file, so that two readings are of the same thing.
+    public struct Found: Sendable, Hashable {
+        public var reach: PlainReach
+        var chosen: [String] = []
+    }
+
+    /// What `button` does, when all of the window around it is known. `window`: the dialog itself and what is in it, nil when it is in none;
+    /// `screen`: all that was read, with the `title` of its window; `isTheBrowsers`: the dialog is the browser's own, and no page's.
+    public static func of(_ button: ScreenElement, for order: ReachOrder, in window: [ScreenElement]?, screen: [ScreenElement], title: String?, isTheBrowsers: Bool) -> Found? {
         guard let window else { return nil }
         guard let place = window.first(where: { $0.id == button.id }), place.role == .button, PlainForm.names(of: place) == PlainForm.names(of: button),
-              [place.value, place.help].allSatisfy({ $0.map(PlainForm.name).map { $0.isEmpty || PlainForm.names(of: place).contains($0) } ?? true }),
+              PlainForm.saysOnlyItsName(button, in: window),
               !window.contains(where: { [$0.rawRole, $0.subrole].contains("AXSecureTextField") }) else { return nil }
         let around = window.filter { $0.id != button.id }
-        return switch order {
-        case let .share(thing, person): isNamed(button, in: shareButtons.union(withThem(person))) && ShareWindow(person: person).shows(around, thing: thing, title: title) ? .share : nil
-        case let .attach(file): isNamed(button, in: pickButtons) && file.isTheOneChosen(in: around) ? .attach : nil
-        case let .clear(history): isNamed(button, in: history.buttons) && around.allSatisfy({ isPlain($0, clearing: history) }) ? .clear : nil
+        let said = [title].compactMap { $0 } + screen.flatMap(texts)
+        switch order {
+        case let .share(thing, person):
+            guard isNamed(button, in: shareButtons.union(withThem(person))), !said.contains(where: { matches(openToAll, $0) }) else { return nil }
+            return ShareWindow(person: person).shows(around, thing: thing, title: title) ? Found(reach: .share) : nil
+        case let .attach(file):
+            guard isNamed(button, in: pickButtons), !said.contains(where: { matches(sentAtOnce, $0) }) else { return nil }
+            return file.chosen(in: around).map { Found(reach: .attach, chosen: $0) }
+        case let .clear(history):
+            guard isTheBrowsers, isNamed(button, in: history.buttons), title.map({ matches(otherThings, $0) }) != true, around.allSatisfy({ isPlain($0, clearing: history) }),
+                  window.contains(where: { texts($0).contains(where: history.isTold) }) else { return nil }
+            return Found(reach: .clear)
         }
     }
+
+    private static func matches(_ pattern: NSRegularExpression?, _ text: String) -> Bool { SecretPatternMatcher.containsMatch(regex: pattern, in: SafetyTextAnalysis.normalized(text)) }
+    private static func pattern(_ text: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: text) }
+    /// "Qualquer pessoa com o link", "Public on the web".
+    private static let openToAll = pattern(#"\b(qualquer (pessoa|um|usuario)|todos|todo mundo|publico|publica|publicado|any(one|body)|every(one|body)|public|publicly|published)\b.{0,60}\b(link|url|web|internet)\b|\blink (publico|aberto)\b|\b(acesso publico|public access)\b"#)
+    private static let goes = #"\b(envi\w+|mandad\w+|publica\w*|postad\w+|compartilhad\w+|upload\w*|sen(d|ds|t|ding)|post(s|ed)?|publish\w*|shared)\b"#
+    private static let atOnce = #"\b(imediat\w+|automatic\w+|na hora|assim que|logo que|ao (abrir|selecionar|escolher|anexar)|instantly|immediately|right away|as soon as|once you|when you (choose|select|open|attach|pick))\b"#
+    /// "O arquivo é enviado assim que você escolher", "Files are sent immediately".
+    private static let sentAtOnce = pattern("\(goes).{0,80}\(atOnce)|\(atOnce).{0,80}\(goes)")
+    /// A window called after them clears more than a history.
+    private static let otherThings = pattern(#"\b(arquivos?|files?|lixeira|trash|(recycle )?bin|dados|data|cookies?|senhas?|passwords?|conversas?|chats?|mensage(m|ns)|messages?|downloads?|contas?|accounts?|cache)\b"#)
 
     static func isNamed(_ element: ScreenElement, in known: Set<String>) -> Bool {
         let all = PlainForm.names(of: element)
@@ -68,7 +94,7 @@ public enum PlainReach: Sendable, Hashable {
 
     private static func isPlain(_ element: ScreenElement, clearing history: ReachOrder.History) -> Bool {
         switch element.role {
-        case .checkbox: return isOff(element) || isNamed(element, in: history.names) && ["1", "true", "on"].contains(element.value?.lowercased())
+        case .checkbox: return isOff(element) || isNamed(element, in: history.boxes) && ["1", "true", "on"].contains(element.value?.lowercased())
         case .button: return isNamed(element, in: leaving)
         case .popUpButton: return isNamed(element, in: ["limpar", "clear", "periodo", "intervalo tempo", "time range"]) && element.value.map { periods.contains(PlainForm.name($0)) } == true
         case .staticText, .group, .image, .window, .other:
@@ -129,7 +155,7 @@ public enum ReachOrder: Sendable, Hashable {
     }
 
     public enum History: Sendable, Hashable, CaseIterable {
-        case whole, browsing, searches, downloads
+        case whole, browsing, searches
 
         /// Without the articles.
         var names: Set<String> {
@@ -137,11 +163,29 @@ public enum ReachOrder: Sendable, Hashable {
             case .whole: ["historico", "history"]
             case .browsing: ["historico navegacao", "browsing history"]
             case .searches: ["historico busca", "historico buscas", "historico pesquisa", "historico pesquisas", "search history"]
-            case .downloads: ["historico downloads", "download history", "downloads history"]
             }
         }
         var buttons: Set<String> { Set(names.flatMap { ["limpar \($0)", "clear \($0)"] }) }
-        var words: Set<String> { Set(names.flatMap { $0.split(separator: " ").map(String.init) }) }
+        /// What the window may have marked: "histórico" is of what was visited and of what was looked for.
+        var boxes: Set<String> { self == .whole ? Self.allCases.reduce(into: []) { $0.formUnion($1.names) } : names }
+        var words: Set<String> { (self == .whole ? Self.allCases : [self]).reduce(into: []) { $0.formUnion($1.names.flatMap { $0.split(separator: " ").map(String.init) }) } }
+        /// Whether `text` says that it is this one: "histórico" alone may be of a conversation.
+        func isTold(in text: String) -> Bool {
+            let words = Set(RequestIntent.words(SafetyTextAnalysis.normalized(text)))
+            let browsing: Set<String> = ["navegacao", "browsing", "visitados", "visited"], searches: Set<String> = ["busca", "buscas", "pesquisa", "pesquisas", "search", "searches"]
+            return switch self {
+            case .whole: !words.isDisjoint(with: browsing.union(searches))
+            case .browsing: !words.isDisjoint(with: browsing)
+            case .searches: !words.isDisjoint(with: searches)
+            }
+        }
+    }
+
+    /// Who the last line shares something with, one or more: "compartilha esse arquivo com a Ana e o Bob".
+    public static func people(in requestText: String?) -> Set<String> {
+        let said = PlainForm.words(requestText?.split(whereSeparator: \.isNewline).last.map(String.init) ?? "")
+        guard let verb = said.firstIndex(where: { ["compartilha", "compartilhe", "compartilhar", "share"].contains($0) }), let with = said[verb...].firstIndex(where: ["com", "with"].contains) else { return [] }
+        return Set(said[(with + 1)...]).subtracting(notOnePerson).subtracting(pointing).filter { $0.count > 1 }
     }
 
     private static let pointing: Set<String> = ["o", "a", "esse", "essa", "este", "esta", "meu", "minha", "the", "this", "that", "my"]
@@ -162,7 +206,7 @@ private struct ShareWindow {
 
     /// Nothing but the thing said, the person said, and what every such window says.
     func shows(_ window: [ScreenElement], thing: [String], title: String?) -> Bool {
-        var written = 0, picked = 0, chips = 0, fields = 0, mayRemove = false, isTheThing = thing.isEmpty, row: Int?
+        var written = 0, picked = 0, chips = 0, fields = 0, mayRemove = false, isClosed = false, onlyReads = false, isTheThing = thing.isEmpty, row: Int?
         for (place, element) in window.enumerated() {
             if let depth = row, element.depth > depth { continue }
             row = nil
@@ -178,7 +222,10 @@ private struct ShareWindow {
                 }
             case .popUpButton:
                 let value = PlainForm.name(element.value ?? "")
-                guard PlainReach.isNamed(element, in: Self.general) && Self.closed.contains(value) || PlainReach.isNamed(element, in: Self.role) && Self.reading.contains(value) else { return false }
+                if PlainReach.isNamed(element, in: Self.general), Self.closed.contains(value) { isClosed = true } else {
+                    guard PlainReach.isNamed(element, in: Self.role), Self.reading.contains(value) else { return false }
+                    onlyReads = true
+                }
             case .checkbox: guard PlainReach.isNamed(element, in: Self.notice) else { return false }
             case .row, .cell:
                 // Whoever is in the list and not chosen may be who else gets it.
@@ -201,8 +248,9 @@ private struct ShareWindow {
             default: return false
             }
         }
-        // The person is there once: written, picked, or added beside a button that takes them out.
-        return isTheThing && fields <= 1 && written + picked + chips == 1 && (chips == 0 || mayRemove)
+        // The window tells that nobody else gets in and that they only read. The person is there once: written, picked, or added beside a
+        // button that takes them out.
+        return isClosed && onlyReads && isTheThing && fields <= 1 && written + picked + chips == 1 && (chips == 0 || mayRemove)
     }
 
     /// The whole name, and nothing beside it: not "Ana Paula", nor an address of hers.
@@ -262,13 +310,14 @@ public struct NamedFile: Sendable, Hashable {
     var kind: Kind
     var name: [String]
 
-    /// Whether the window that picks a file has this one chosen, alone, and says nothing but the names of files and of itself.
-    func isTheOneChosen(in window: [ScreenElement]) -> Bool {
+    /// What is chosen in the window that picks a file, when it is this one, alone, and the window says nothing but the names of files and of
+    /// itself: the file, and the folder open on the side.
+    func chosen(in window: [ScreenElement]) -> [String]? {
         var chosen: [(name: String?, list: ElementID?)] = [], item: (depth: Int, isChosen: Bool)?
         for element in window {
             if let holder = item, element.depth > holder.depth {
                 // Somewhere inside an item that is not chosen, one may be.
-                if element.isSelected, !holder.isChosen { return false }
+                if element.isSelected, !holder.isChosen { return nil }
                 if holder.isChosen, let last = chosen.last, last.name == nil { chosen[chosen.count - 1].name = PlainReach.texts(element).first }
                 continue
             }
@@ -279,15 +328,15 @@ public struct NamedFile: Sendable, Hashable {
                 continue
             }
             switch element.role {
-            case .textField: guard element.subrole == "AXSearchField", (element.value ?? "").isEmpty else { return false }
-            case .button: guard PlainReach.isNamed(element, in: Self.moving) else { return false }
-            case .staticText, .group, .image, .window, .list, .scrollArea, .other: guard PlainReach.texts(element).allSatisfy({ Self.said.contains(PlainForm.name($0)) }) else { return false }
-            default: return false
+            case .textField: guard element.subrole == "AXSearchField", (element.value ?? "").isEmpty else { return nil }
+            case .button: guard PlainReach.isNamed(element, in: Self.moving) else { return nil }
+            case .staticText, .group, .image, .window, .list, .scrollArea, .other: guard PlainReach.texts(element).allSatisfy({ Self.said.contains(PlainForm.name($0)) }) else { return nil }
+            default: return nil
             }
         }
         // The folder open on the side is chosen too, in a list of its own.
         let files = chosen.filter { $0.name.map { !Self.folders.contains(PlainForm.name($0)) } ?? true }
-        return files.count == 1 && files[0].name.map(isThis) == true && chosen.count { $0.list == files[0].list } == 1
+        return files.count == 1 && files[0].name.map(isThis) == true && chosen.count { $0.list == files[0].list } == 1 ? chosen.compactMap(\.name) : nil
     }
 
     private func isThis(_ file: String) -> Bool {

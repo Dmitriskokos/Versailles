@@ -253,6 +253,12 @@ public enum RiskClassifier {
         "go back", "back", "cancel", "close", "disagree", "decline", "keep", "print", "save", "read license",
     ]
 
+    /// Whether opening it is something the person may be asked about.
+    public static func isAskedAboutBeforeOpening(name: String, bundleIdentifier: String?) -> Bool {
+        let (level, reasons) = classifyOpenApplication(name: name, bundleIdentifier: bundleIdentifier)
+        return level != .low || !reasons.isEmpty
+    }
+
     private static func classifyOpenApplication(
         name: String,
         bundleIdentifier: String?
@@ -831,6 +837,10 @@ public enum RiskClassifier {
             || ActionVerbs.opens(context.target.element, with: .install) {
             return (.high, [.install])
         }
+
+        // "Cadastre-se", "Concluir": beside what was filled in, they send it.
+        if !ignoring.contains(.send), context.target.isInAFilledForm, PlainForm.signsUp(context.target.element), !context.target.opensAnotherPage,
+           flows.isSubset(of: [.messaging, .sensitiveForm]) { return (.medium, [.send]) }
 
         if !ignoring.contains(.submit), containsAny(text, ["submit", "sign up", "cadastrar", "register", "registrar"]) {
             return flows.contains(.sensitiveForm) ? (.high, [.submit]) : (.medium, [.submit])

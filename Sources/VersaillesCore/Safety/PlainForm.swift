@@ -15,7 +15,7 @@ public enum PlainForm: Sendable, Hashable {
     static func releases(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
         let target = context.target
         guard let form = target.plainForm, isASubmission(step, reasons: reasons, button: target.element), asked(in: requestText) == form else { return false }
-        return target.sensitiveFlows.isSubset(of: [.messaging]) && DialogPurpose.of(step.action, target: target) == nil && target.isWebPage
+        return target.app != nil && target.sensitiveFlows.isSubset(of: [.messaging]) && DialogPurpose.of(step.action, target: target) == nil && target.isWebPage
             && !target.isShellSurface && !target.isSystemSettingsSurface && !target.isPasswordManagerSurface && !target.isSystemSecurityDialog && !target.isOwnConfirmationUI
     }
 
@@ -50,28 +50,88 @@ public enum PlainForm: Sendable, Hashable {
         return Array(said)
     }
 
+    /// Where the last line says that the form goes: "envia o formulário para o Bob". "Pra mim" is a favour, and goes nowhere.
+    public static func recipient(in requestText: String?) -> [String]? {
+        guard let (_, rest) = opening(of: requestText), let first = rest.first, toward.contains(first) else { return nil }
+        let name = rest.dropFirst().prefix { !joining.contains($0) }.filter { !articles.contains($0) }
+        return name.isEmpty || Set(["mim", "me", "gente", "nos", "us", "eu"]).contains(name[0]) ? nil : name
+    }
+
+    /// The order alone, when the last line goes on to a second one: "envia o formulário e depois avisa a Ana". Empty when what follows may change
+    /// it ("amanhã", "se der"), so it asks. Nil when nothing follows, or only where the form goes.
+    public static func firstPart(of requestText: String?) -> (order: String, rest: [String])? {
+        guard let (order, rest) = opening(of: requestText), let first = rest.first, !toward.contains(first) else { return nil }
+        let second = Array(rest.drop { joining.contains($0) })
+        return (joining.contains(first) && !second.isEmpty && changing.isDisjoint(with: rest) && !["para", "pare"].contains(rest.last) ? order.joined(separator: " ") : "", second)
+    }
+
+    /// The longest order of a form that the last line opens with, and the words after it.
+    private static func opening(of requestText: String?) -> (order: [String], rest: [String])? {
+        let said = lastOrder(in: requestText)
+        guard asked(in: requestText) == nil else { return nil }
+        for count in stride(from: min(said.count - 1, 6), to: 1, by: -1) where !articles.contains(said[count - 1]) {
+            if formOrders.contains(said[..<count].filter { !articles.contains($0) }.joined(separator: " ")) { return (Array(said[..<count]), Array(said[count...])) }
+        }
+        return nil
+    }
+
     // MARK: The page
 
-    /// What `button` sends, when all of the page is known. `near`: what is around it, read now; `page`: the whole reading the step was made on.
-    public static func around(_ button: ScreenElement, near: [ScreenElement], page: [ScreenElement]) -> PlainForm? {
-        guard let near = insideThePage(near), let page = insideThePage(page), let place = near.first(where: { $0.id == button.id }), place.role == .button,
-              names(of: place) == names(of: button), isPlain(near, besides: button, isNear: true), isPlain(page, besides: button, isNear: false) else { return nil }
+    /// What `button` sends, when all of the page is known. `near`: what is around it, read now; `page`: the whole reading the step was made
+    /// on; `title`: of its window.
+    public static func around(_ button: ScreenElement, near: [ScreenElement], page: [ScreenElement], title: String?) -> PlainForm? {
+        guard !titles(near + page, title).contains(where: { isAbout(costs, $0) || isAbout(sellingInATitle, $0) || isAbout(leaving, $0) }),
+              let near = insideThePage(near), let page = insideThePage(page),
+              [near, page].allSatisfy({ $0.contains { $0.id == button.id && $0.role == .button && names(of: $0) == names(of: button) } }),
+              !endsSomething(page), page.allSatisfy({ isRead($0, now: near) }), near.allSatisfy({ isRead($0, now: near) }), saysOnlyItsName(button, in: near), saysOnlyItsName(button, in: page), !page.contains(where: acceptsSomething(in: page)), isPlain(near, besides: button, isNear: true), isPlain(page, besides: button, isNear: false) else { return nil }
         let fields = near.filter { RiskClassifier.isTextInput($0) || $0.role == .popUpButton }
         if isNamed(button, in: enrolling), fields.count == 1, fields[0].role == .textField, isNamed(fields[0], in: emails) { return .newsletter }
-        // A form asks who the person is. A conversation and an e-mail do not.
-        return isNamed(button, in: enrolling.union(sending)) && fields.contains { $0.role == .textField && isNamed($0, in: people) } ? .form : nil
+        // A form asks who the person is, or where to answer what they write. A conversation and an e-mail do not.
+        let asksWho = fields.contains(where: asksForAName) || fields.contains(where: asksForAnEmail) && fields.contains { isNamed($0, in: messages) }
+        return isNamed(button, in: enrolling.union(sending)) && asksWho ? .form : nil
+    }
+
+    /// Whether the reading tells what is in `field`. What the first one hid counts when the one made now shows it.
+    private static func isRead(_ field: ScreenElement, now: [ScreenElement]) -> Bool {
+        guard RiskClassifier.isTextInput(field) || field.role == .popUpButton else { return true }
+        guard let value = field.value else { return false }
+        guard value.hasPrefix("<hidden"), value != "<hidden len=0>" else { return true }
+        return now.contains { $0.role == field.role && names(of: $0) == names(of: field) && $0.value.map { !$0.hasPrefix("<hidden") } == true }
+    }
+
+    /// What the window and the page are called.
+    private static func titles(_ elements: [ScreenElement], _ title: String?) -> [String] {
+        [title].compactMap { $0 } + elements.filter { $0.rawRole == "AXWebArea" }.flatMap { [$0.title, $0.label].compactMap { $0 } }
+    }
+
+    private static func isAbout(_ pattern: NSRegularExpression?, _ text: String) -> Bool { SecretPatternMatcher.containsMatch(regex: pattern, in: SafetyTextAnalysis.normalized(text)) }
+
+    /// Whether the page cancels a subscription or deletes an account: "Cancel subscription", "Excluir conta".
+    private static func endsSomething(_ page: [ScreenElement]) -> Bool {
+        page.contains { element in !RiskClassifier.isTextInput(element) && [element.title, element.label, element.value, element.help].contains { $0.map { isAbout(ending, $0) } == true } }
+    }
+
+    /// Whether the title sells, or a price is anywhere on the page. What the person wrote is no price.
+    public static func showsAPrice(_ elements: [ScreenElement], title: String?) -> Bool {
+        titles(elements, title).contains { isAbout(price, $0) || isAbout(sellingInATitle, $0) && !SafetyTextAnalysis.normalized($0).contains("newsletter") }
+            || (insideThePage(elements) ?? elements).contains { element in
+                !RiskClassifier.isTextInput(element) && [element.title, element.label, element.value, element.help].contains { $0.map { isAbout(price, $0) } == true }
+            }
     }
 
     private static func isPlain(_ elements: [ScreenElement], besides button: ScreenElement, isNear: Bool) -> Bool {
-        var field: Int?
+        var field: Int?, inside: Int?
         return elements.allSatisfy { element in
+            // What the button shows was read against its name.
+            if let depth = inside, element.depth > depth { return ![.textField, .textArea, .comboBox, .checkbox, .radio].contains(element.role) }
+            inside = element.id == button.id ? element.depth : nil
             // What is written inside a field is not what the page says.
             if let depth = field, element.depth > depth { return [.staticText, .menu, .menuItem].contains(element.role) }
             field = RiskClassifier.isTextInput(element) || element.role == .popUpButton ? element.depth : nil
             if [element.rawRole, element.subrole].contains("AXSecureTextField") || element.subrole == "AXApplicationLog" { return false }
             switch element.role {
             case .textField, .textArea, .comboBox:
-                return isAnEmptySearch(element) && !isNear || isNamed(element, in: fieldNames) && isOrdinary(element.value ?? "")
+                return isAnEmptySearch(element) && !isNear || isNamed(element, in: fieldNames) && isOrdinary(element.value ?? "") && !commits(element.value ?? "")
             case .popUpButton: return isNamed(element, in: choices)
             case .checkbox, .radio: return ["0", "false", "off"].contains(element.value?.lowercased())
             case .slider: return false
@@ -83,16 +143,52 @@ public enum PlainForm: Sendable, Hashable {
         }
     }
 
+    /// Whether what is shown inside the button, and what it explains of itself, is what it is called.
+    static func saysOnlyItsName(_ button: ScreenElement, in elements: [ScreenElement]) -> Bool {
+        guard let place = elements.firstIndex(where: { $0.id == button.id }) else { return true }
+        let known = names(of: elements[place])
+        let inside = elements[(place + 1)...].prefix { $0.depth > elements[place].depth }.flatMap { [$0.title, $0.label, $0.value, $0.help] }
+        return ([elements[place].value, elements[place].help] + inside).allSatisfy { text in text.map(name).map { $0.isEmpty || known.contains($0) } ?? true }
+    }
+
     /// The page itself is out, with its title, and so are the bars of the browser.
     private static func insideThePage(_ elements: [ScreenElement]) -> [ScreenElement]? {
         guard let page = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return nil }
         return Array(elements[(page + 1)...].prefix { $0.depth > elements[page].depth })
     }
 
-    private static func isAnEmptySearch(_ field: ScreenElement) -> Bool { field.subrole == "AXSearchField" && (field.value ?? "").isEmpty }
+    private static func isAnEmptySearch(_ field: ScreenElement) -> Bool { field.subrole == "AXSearchField" && ["", "<hidden len=0>"].contains(field.value) }
 
     private static func isOrdinary(_ value: String) -> Bool {
         !PaymentAndIdentityData.containsBlockedValue(value) && value.count(where: { "•●∙◦⦁*".contains($0) }) < 3
+    }
+
+    /// Whether what is written pays, allows or takes something on: "Autorizo o débito de R$ 500". Asking for a price does not.
+    private static func commits(_ value: String) -> Bool { SecretPatternMatcher.containsMatch(regex: commitments, in: SafetyTextAnalysis.normalized(value)) }
+
+    /// Whether a sentence of the page, however far from the button, says that something is accepted. The links to the terms, which every
+    /// page has below, and the notice about cookies do not.
+    private static func acceptsSomething(in page: [ScreenElement]) -> (ScreenElement) -> Bool {
+        let byID = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return { element in
+            guard !RiskClassifier.isTextInput(element) else { return false }
+            let isPressed = [element, element.parent.flatMap { byID[$0] }].contains { [.link, .button, .menuItem, .tab].contains($0?.role) }
+            return [element.title, element.label, element.value, element.help].contains { text in
+                let text = SafetyTextAnalysis.normalized(text ?? "")
+                guard SecretPatternMatcher.containsMatch(regex: accepting, in: text), !isPressed || RequestIntent.words(text).count > 4 else { return false }
+                return !text.contains("cookie") || SecretPatternMatcher.containsMatch(regex: submitting, in: text)
+            }
+        }
+    }
+
+    /// Whether what is around a button that signs up sells: "Assine o Premium", "Plano Pro", "Matrícula no curso".
+    public static func sells(_ near: [ScreenElement]) -> Bool {
+        (insideThePage(near) ?? near).contains { element in
+            !RiskClassifier.isTextInput(element) && [element.title, element.label, element.value].contains { text in
+                let text = SafetyTextAnalysis.normalized(text ?? "")
+                return !text.contains("newsletter") && SecretPatternMatcher.containsMatch(regex: selling, in: text)
+            }
+        }
     }
 
     /// Whether all that names `element` is in `known`. One with no name is not.
@@ -105,6 +201,16 @@ public enum PlainForm: Sendable, Hashable {
         }
     }
 
+    /// Whether `element` is where a form asks who the person is.
+    public static func asksForAName(_ element: ScreenElement) -> Bool { element.role == .textField && isNamed(element, in: people) }
+    /// Whether `element` is where a form asks where to answer.
+    public static func asksForAnEmail(_ element: ScreenElement) -> Bool { element.role == .textField && isNamed(element, in: emails) }
+    /// Whether `element` is where whoever receives something is written.
+    public static func isARecipient(_ element: ScreenElement) -> Bool {
+        RiskClassifier.isTextInput(element) && names(of: element).contains { ["para", "to", "cc", "cco", "bcc", "destinatario", "destinatarios", "recipient", "recipients"].contains($0) }
+    }
+    public static func words(_ text: String) -> [String] { RequestIntent.words(SafetyTextAnalysis.normalized(text)) }
+
     static func names(of element: ScreenElement) -> [String] {
         let own = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
         // Many a field is named only by the words that go away when somebody writes in it.
@@ -115,14 +221,14 @@ public enum PlainForm: Sendable, Hashable {
         RequestIntent.words(SafetyTextAnalysis.normalized(text)).filter { !articles.contains($0) && !filling.contains($0) }.joined(separator: " ")
     }
 
-    /// A short title may name anything but money, an agreement or an account. A sentence tells what sending does, so all its words are known.
+    /// A title and a sentence both tell what sending does, so all their words are known, however few they are.
     private static func saysNothingMore(_ text: String, isNear: Bool) -> Bool {
         let text = SafetyTextAnalysis.normalized(text), words = RequestIntent.words(text)
         guard !words.isEmpty || !text.contains(where: { "$€£¥".contains($0) }) else { return false }
         if SecretPatternMatcher.containsMatch(regex: costs, in: text) || SecretPatternMatcher.containsMatch(regex: recipients, in: text) { return false }
         guard isNear else { return true }
         if SecretPatternMatcher.containsMatch(regex: consequences, in: text) || SecretPatternMatcher.containsMatch(regex: joined, in: text) { return false }
-        return words.count <= 4 && text.last.map(".!?:".contains) != true || words.allSatisfy(sentence.contains)
+        return words.allSatisfy { sentence.contains($0) || $0.wholeMatch(of: /20\d\d/) != nil }
     }
 
     // MARK: Words
@@ -134,6 +240,14 @@ public enum PlainForm: Sendable, Hashable {
         "seu", "sua", "your", "digite", "informe", "escreva", "insira", "preencha", "enter", "type", "aqui", "here", "obrigatorio", "obrigatoria", "required", "opcional", "optional",
     ]
 
+    private static let toward: Set<String> = ["para", "pra", "pro", "pras", "pros", "ao", "a", "aos", "as", "to", "for", "with", "com"]
+    private static let joining: Set<String> = ["e", "depois", "ai", "entao", "em", "seguida", "and", "then", "after", "that"]
+    /// They take back, put off or set a condition to what came before.
+    private static let changing: Set<String> = [
+        "nao", "nem", "sem", "cancela", "cancele", "esquece", "espera", "espere", "se", "so", "quando", "mas", "ou", "melhor", "amanha", "not", "don", "dont", "never", "without", "cancel", "forget", "wait", "stop", "if", "only", "when", "but",
+        "or", "actually", "tomorrow",
+    ]
+
     private static func all(_ verbs: [String], _ things: [String]) -> Set<String> { Set(verbs.flatMap { verb in things.map { "\(verb) \($0)" } }) }
 
     private static let formOrders = all(["envia", "envie", "enviar", "manda", "mande", "mandar", "submete", "submeta", "submeter", "submit", "send"],
@@ -142,22 +256,34 @@ public enum PlainForm: Sendable, Hashable {
     private static let newsletterOrders = all(["inscreve", "me inscreve", "inscreva", "me inscreva", "assina", "assine", "me cadastra", "me cadastre"], ["na newsletter", "newsletter", "nessa newsletter"])
         .union(["subscribe to newsletter", "subscribe me to newsletter", "sign me up for newsletter", "sign up for newsletter"])
 
-    private static let sending: Set<String> = [
+    private static let sending = signingUp.union([
         "enviar", "enviar formulario", "enviar inscricao", "enviar cadastro", "enviar mensagem", "cadastrar", "registrar", "fazer inscricao", "fazer cadastro",
         "submit", "submit form", "send", "send form", "send message", "register", "sign up", "sign me up",
+    ])
+    /// Without "send" or "submit" in them, they send the form they are in too. "Cadastre-se" with nothing filled in only opens one.
+    private static let signingUp: Set<String> = [
+        "cadastre", "cadastre agora", "registre", "registre agora", "criar conta", "criar minha conta", "crie conta", "crie conta agora", "criar cadastro", "criar meu cadastro", "crie cadastro", "participar", "quero participar",
+        "finalizar", "finalizar cadastro", "finalizar inscricao", "finalizar registro", "concluir", "concluir cadastro", "concluir inscricao", "concluir registro",
+        "create account", "create an account", "create my account", "create free account", "get started", "join now", "sign up now", "register now", "finish", "complete registration",
     ]
+    /// Whether `button` signs up with what is filled in around it.
+    public static func signsUp(_ button: ScreenElement?) -> Bool {
+        guard let button, [.button, .link].contains(button.role) else { return false }
+        return names(of: button).contains(where: signingUp.contains)
+    }
     private static let enrolling: Set<String> = ["inscrever", "inscreva", "me inscrever", "subscribe"]
     private static let harmless: Set<String> = ["cancelar", "limpar", "limpar formulario", "voltar", "cancel", "reset", "clear", "clear form", "back"]
 
     private static let emails: Set<String> = ["email", "e mail", "endereco email", "endereco e mail", "email address", "e mail address"]
     private static let people: Set<String> = ["nome", "nome completo", "nome sobrenome", "nome e sobrenome", "primeiro nome", "name", "full name", "first name"]
+    private static let messages: Set<String> = ["mensagem", "message", "comentario", "comentarios", "comment", "comments"]
     /// Where a menu may be: what it shows chosen is of no consequence.
     private static let choices: Set<String> = [
         "cidade", "estado", "uf", "pais", "city", "state", "country", "quantidade pessoas", "numero pessoas", "number people", "number guests",
     ]
-    private static let fieldNames = emails.union(people).union(choices).union([
+    private static let fieldNames = emails.union(people).union(choices).union(messages).union([
         "sobrenome", "ultimo nome", "last name", "surname", "telefone", "celular", "phone", "phone number", "telephone", "empresa", "company", "cargo", "job title",
-        "mensagem", "message", "comentario", "comentarios", "comment", "comments", "assunto", "subject", "data evento", "event date", "date event",
+        "assunto", "subject", "data evento", "event date", "date event",
     ])
     /// All that a sentence beside the button may be made of.
     private static let sentence = articles.union(filling).union(courtesy).union([
@@ -166,12 +292,30 @@ public enum PlainForm: Sendable, Hashable {
         "novidades", "newsletter", "email", "mail", "tem", "alguma", "duvida", "duvidas", "sugestao", "sugestoes", "mande", "envie", "mensagem", "nome", "telefone", "faca", "inscricao",
         "field", "fields", "are", "is", "marked", "with", "asterisk", "form", "below", "above", "and", "or", "to", "in", "on", "our", "us", "we", "will", "get", "touch", "back", "you", "soon",
         "contact", "team", "reply", "send", "fill", "out", "message", "question", "questions", "have", "any", "receive", "news", "name", "phone", "for", "up", "sign",
+        // Of the titles.
+        "ao", "aos", "from", "cliente", "obrigatorios", "obrigatorias", "feira", "aula", "aberta", "conheca", "escreva", "prazer", "love", "hear", "d", "meetup", "conference", "cadastro", "cadastre", "registro", "registre", "inscreva", "inscricoes", "dados", "informacoes", "pessoais", "participe", "participante", "evento", "encontro", "palestra", "oficina", "workshop", "webinar",
+        "visita", "reuniao", "primavera", "outono", "inverno", "lista", "espera", "interesse", "saiba", "mais", "quer", "quero", "falar", "deixe", "deixar", "recado", "ajuda", "ajudar", "podemos", "como", "atendimento", "suporte",
+        "solicite", "solicitar", "orcamento", "opiniao", "pesquisa", "satisfacao", "bem", "vindo", "ola", "vamos", "conversar", "telefones", "cidade", "empresa", "assunto", "que", "por", "ligamos", "ligaremos",
+        "registration", "register", "subscribe", "join", "list", "mailing", "waitlist", "waiting", "event", "meeting", "talk", "let", "s", "personal", "details", "information", "feedback", "support", "help", "how", "can", "more", "learn",
+        "leave", "a", "an", "tell", "about", "yourself", "welcome", "hello", "request", "quote", "stay", "updated", "date", "latest", "updates", "be", "ll", "as", "possible", "spring", "customer", "survey", "company",
     ])
 
     private static func pattern(_ text: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: text) }
     private static let costs = pattern(#"[$€£¥]|\b(brl|usd|eur|reais|dolar(es)?|dollars?|euros?|por mes|ao mes|por ano|ao ano|mensa(l|is|lidades?)|anua(l|is|idades?)|per (month|year)|monthly|yearly|taxas?|tarifas?|fees?|cobr[aeo]\w*|charg\w+|pag(ar|a|o|ue|amentos?)|payments?|pay|paid|bill(ed|ing)|precos?|prices?|custos?|custa|costs?|debit\w*)\b"#)
     private static let recipients = pattern(#"^(para|to|cc|cco|bcc|destinatarios?|recipients?)\s*(:|$)"#)
-    private static let consequences = pattern(#"\b(termos?|terms?|regulamentos?|condicoes|conditions?|contratos?|contracts?|politicas?|polic(y|ies)|conc?ord\w+|aceit\w+|autoriz\w+|agree\w*|accept\w*|authori[sz]\w+|consent\w*|contas?|accounts?|cancel\w+|encerr\w+|exclu\w+|apag\w+|delet\w+|clos(e|es|ing)|compartilh\w+|shar(e|es|ed|ing)|credit\w*|cartao|cartoes|cards?|senhas?|passwords?|acessos?|access|convi\w+|invit\w+)\b"#)
+    private static let consequences = pattern(#"\b(termos?|terms?|regulamentos?|condicoes|conditions?|contratos?|contracts?|politicas?|polic(y|ies)|conc?ord\w+|aceit\w+|autoriz\w+|agree\w*|accept\w*|authori[sz]\w+|consent\w*|contas?|accounts?|cancel\w*|encerr\w+|exclu\w+|apag\w+|delet\w+|clos(e|es|ing)|compartilh\w+|shar(e|es|ed|ing)|credit\w*|cartao|cartoes|cards?|senhas?|passwords?|acessos?|access|convi\w+|invit\w+)\b"#)
+    private static let commitments = pattern(#"[$€£¥]\s*\d|\d\s*(reais|dolares|euros|dollars)\b|\b(autoriz(o|e|em|amos)|aceit(o|amos)|concord(o|amos)|declaro|assino|aprovo|compro|debit(e|em|ar|o|os)|cobr(e|em|ar)|pago|pagarei|pague|transfir(a|o|am)|pix|doo|authori[sz]e|agree|accept|consent|approve|charge|debit|wire|i ll pay|i will pay)\b"#)
+    /// Verbs of who accepts, and the names of what is accepted. "Assistência autorizada", "aceitamos encomendas" and "em termos de" are not them.
+    private static let accepting = pattern(#"\b(conc?ord(o|a|ar|as|am|amos|ando|ancia)|aceit(o|a|e|ar|as|ando|acao)|autoriz(o|a|e|ar|as|ando|acao)|consent(e|ir|imento|s|ing)?|declar(o|a|ar|as|ando)|implica|implicam|sujeit(o|a|os|as) a(o|os|s)?|agree(s|ing|ment)?|accept(s|ing|ance)?|authori[sz](e|es|ing|ation)|acknowledge|impl(y|ies)|subject to|regulamentos?|(?<!in )terms (of|and))\b|(?<!\bem )\btermos (de|e|do|da|deste|desta)\b"#)
+    private static let submitting = pattern(#"\b(envi\w+|cadastr\w+|inscr\w+|registr\w+|submi\w+|send\w*|sign\w*|regist\w+)\b"#)
+    private static let selling = pattern(#"\b(assin(e|ar|atura|aturas)|premium|pro|plus|vip|planos?|clube|matriculas?|matricule|doac(ao|oes)|doe|doar|ingressos?|compr(a|e|ar)|emprestimos?|cursos?|membership|plans?|donat(e|ion|ions)|tickets?|subscription|upgrade|loans?|buy|purchase|tuition|courses?)\b"#)
+    /// Of a title, which also has the name of the site in it: "Escola de Cursos", "Loja Pro".
+    private static let sellingInATitle = pattern(#"\b(assin(e|ar|atura|aturas)|premium|vip|matriculas?|doac(ao|oes)|doe|doar|ingressos?|compr(a|as|e|ar)|carrinho|emprestimos?|membership|donat(e|ion|ions)|tickets?|subscription|checkout|loans?|buy|purchase|tuition)\b"#)
+    private static let price = pattern(#"[$€£¥]|\b(brl|usd|eur|gbp)\s?\d|\d\s?(brl|usd|eur|gbp|reais|dolares|dollars?|euros?)\b|\d\s?(/|por |ao |per |a )\s?(mes|month|mo|ano|year)\b"#)
+    private static let ends = #"(cancel\w*|encerr\w+|exclu(ir|a|i|indo|sao|id[ao]s?)|delet\w+|clos(e|ing|ure)|apag\w+|remov\w+|desativ\w+|deactivat\w+|terminat\w+)"#
+    private static let ended = #"(contas?|assinaturas?|planos?|cadastros?|perfil|perfis|inscric(ao|oes)|matriculas?|accounts?|subscriptions?|memberships?|plans?|profiles?|registrations?|enroll?ments?)"#
+    private static let ending = pattern(#"\b\#(ends)\b(\W+\w+){0,3}?\W+\#(ended)\b|\b\#(ended)\W+(\w+\W+)?\#(ends)\b"#)
+    private static let leaving = pattern(#"\b(\#(ends)\b(\W+\w+){0,3}?\W+\#(ended)|\#(ended)\W+(\w+\W+)?\#(ends)|unsubscrib\w+|descadastr\w+|cancel\w+)\b"#)
     /// An address, a file, a time or a value: "cv.pdf", "ana@example.com", "29,90". A year is part of the name of an event.
     private static let joined = pattern(#"\w[.@/,:]\w|@|\b(?!20\d\d\b)\w*\d"#)
 }
