@@ -66,7 +66,32 @@ struct UnreadPageTests {
         func isAnySoundPlaying() async -> Bool? { playing }
     }
 
-    /// `after`: how many readings after the first one still show nothing; nil: all of them.
+    /// The player does as it is told: its button is called the other way once it was pressed, and the page was read this many times until then.
+    private final class Player: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pressedAfter: Int?
+        var readingsBefore: Int? { lock.withLock { pressedAfter } }
+        func press(after readings: Int) { lock.withLock { pressedAfter = pressedAfter ?? readings } }
+        func shows(_ screen: AccessibilitySnapshot) -> AccessibilitySnapshot {
+            guard readingsBefore != nil else { return screen }
+            var screen = screen
+            for index in screen.elements.indices {
+                let other: String? = switch screen.elements[index].label {
+                case "Pausar": "Reproduzir"
+                case "Reproduzir": "Pausar"
+                default: nil
+                }
+                guard let other else { continue }
+                if screen.elements[index].title != nil { screen.elements[index].title = other }
+                screen.elements[index].label = other
+            }
+            return screen
+        }
+    }
+
+    private static func looks(_ observer: FakeObserver) async -> Int { await observer.reobserveActions.filter { $0 == .wait(milliseconds: 0) }.count }
+
+    /// `after`: how many readings after the first one still show nothing; nil: all of them. `readings`: the ones before the player was pressed.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, between: [AccessibilitySnapshot] = [], after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
         answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
@@ -74,13 +99,13 @@ struct UnreadPageTests {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
-        let rounds = Rounds(answers)
+        let rounds = Rounds(answers), player = Player()
         let image = picture ? ImagePayload(data: Data([1]), mimeType: "image/jpeg", pixelWidth: 800, pixelHeight: 600) : nil
         let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
             // Only another reading shows the page, never the wait after a step.
             if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), image: image, generation: UInt64(index + 2)) }
             if index < between.count { return ObservationUpdate(snapshot: between[index], image: image, generation: UInt64(index + 2)) }
-            return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
+            return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? player.shows(next) : first, image: image, generation: UInt64(index + 2))
         })
         if picture { await observer.setObservation(ObservationUpdate(snapshot: first, image: image, generation: 1)) }
         var front = first
@@ -95,6 +120,10 @@ struct UnreadPageTests {
             }, continueHandler: { _, context in await rounds.next(on: context.snapshot).map(makePlannedStream) },
                                    need: { engine.screenNeed($0, context: $1) }, settled: { engine.settles($0, on: $1, context: $2) },
                                    decidesAlone: { engine.needsNoModel($0, on: $1, context: $2) }),
+            executor: FakeStepExecutor(customHandler: { step in
+                if case .performElementAction = step.action { player.press(after: await Self.looks(observer)) }
+                return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+            }),
             mediaPlayback: Sound(playing: sound))
         let over = Flag()
         let turn = Task {
@@ -114,7 +143,8 @@ struct UnreadPageTests {
             default: "\(step.action)"
             }
         }
-        let readings = await observer.reobserveActions.filter { $0 == .wait(milliseconds: 0) }.count
+        let looked = await Self.looks(observer)
+        let readings = player.readingsBefore ?? looked
         let told = await harness.overlay.states.compactMap(\.1)
         await harness.coordinator.stop()
         return (pressed, readings, told, await rounds.unread)
