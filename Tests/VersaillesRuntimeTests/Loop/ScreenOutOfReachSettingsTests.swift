@@ -16,7 +16,7 @@ struct ScreenOutOfReachSettingsTests {
         private(set) var wifi: [Bool] = []
         private(set) var shownSettings = 0
         func volume(_ value: Int) -> SettingResult { volume.append(value); return .changed }
-        func brightness() -> SettingResult { brightness += 1; return .changed }
+        func bumpBrightness() -> SettingResult { brightness += 1; return .changed }
         func darkMode(_ value: Bool) -> SettingResult { darkMode.append(value); return .changed }
         func wifi(_ value: Bool) -> SettingResult { wifi.append(value); return .changed }
         func showSettings() -> Bool { shownSettings += 1; return true }
@@ -37,7 +37,7 @@ struct ScreenOutOfReachSettingsTests {
                                       agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
                 controls: SystemControls(
                     setVolume: { await calls.volume($0) },
-                    setBrightness: { _ in await calls.brightness() },
+                    setBrightness: { _ in await calls.bumpBrightness() },
                     setDarkMode: { await calls.darkMode($0) },
                     isWiFiOn: { true },
                     setWiFi: { await calls.wifi($0) },
@@ -70,10 +70,10 @@ struct ScreenOutOfReachSettingsTests {
 
     /// With the screen reachable, the same words change exactly what they changed before.
     @Test(arguments: settingRequests)
-    func aSettingOnAReachableScreenIsAsBefore(_ words: String) async throws {
+    func aSettingOnAReachableScreenIsAsBefore(_ words: String) async {
         let bench = Bench(reason: nil)
         await bench.coordinator.runTurn(transcript: LoopTestFixtures.asked(words))
-        let changed = try await bench.calls.nothing() == false
+        let changed = await bench.calls.nothing() == false
         let shown = await bench.shown()
         #expect(changed)
         #expect(shown.contains(reasonNeverShown) == false)
