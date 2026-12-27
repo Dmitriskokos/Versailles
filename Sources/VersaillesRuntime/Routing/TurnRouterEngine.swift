@@ -536,6 +536,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                 return .steps(local, metrics: metrics, route: .local)
             }
             reportOrdinal(transcript, on: snapshot)
+            if let resumed = resumeDecision(transcript, on: snapshot, context: context, metrics: metrics) { return resumed }
             var prefetchedPlanner: GenerationRequest?
             if draft == nil, let speculated,
                Self.isCompatible(

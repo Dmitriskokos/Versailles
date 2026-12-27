@@ -418,7 +418,7 @@ public struct CommandGrammar: Sendable {
     /// none does: its "next" is another video, which nobody asked for. Where there is something to fill in, the form's own
     /// step counts as a link that only says "Próximo" and as a button out of sight too: going forward in the browser
     /// instead may lose what was filled in.
-    private static func stepsForward(on screen: AccessibilitySnapshot) -> [ScreenElement] {
+    static func stepsForward(on screen: AccessibilitySnapshot) -> [ScreenElement] {
         let window = VisibleWindow(screen)
         let isBrowser = KnownApplications.isBrowser(screen.app.bundleID)
         func isOfThePage(_ element: ScreenElement) -> Bool {
