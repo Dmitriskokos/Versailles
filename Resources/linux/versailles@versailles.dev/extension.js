@@ -5,6 +5,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -136,18 +137,26 @@ export default class Versailles extends Extension {
         return METHODS[method].call(this, args, program);
     }
 
-    async picture(program, stream, cursor) {
+    /** The whole desktop, or only `area` of it already at `scale`: most of the time of a picture goes in writing it down. */
+    async picture(program, stream, cursor, area, scale) {
         if (!this._isOn) throw new Error('Nobody is at the computer');
         // In the overview the windows are drawn small and elsewhere: what is painted over the passwords would miss them.
         await this._leaveOverview(program, false);
+        // It paints before it returns, and only the writing goes on after: what we show is not in it, and does not blink.
+        const unseen = paint => this._ui ? this._ui.whileHidden(paint) : paint();
+        if (area) {
+            const [x, y, width, height] = area, {FORCE_CURSORS, NO_CURSORS} = Clutter.PaintFlag;
+            const texture = unseen(() => global.stage.paint_to_content(new Mtk.Rectangle({x, y, width, height}), scale, null,
+                cursor ? FORCE_CURSORS : NO_CURSORS)).get_texture();
+            return new Promise((done, failed) => Shell.Screenshot.composite_to_stream(texture, 0, 0, -1, -1, 1, null, 0, 0, 1, stream, (_s, result) => {
+                try { done(Shell.Screenshot.composite_to_stream_finish(result)); } catch (e) { failed(e); }
+            }));
+        }
         const camera = new Shell.Screenshot();
-        await new Promise((done, failed) => {
-            const take = () => camera.screenshot(cursor, stream, (_c, result) => {
+        return new Promise((done, failed) => {
+            unseen(() => camera.screenshot(cursor, stream, (_c, result) => {
                 try { done(camera.screenshot_finish(result)); } catch (e) { failed(e); }
-            });
-            // It paints before it returns, and only the writing goes on after: what we show is not in it, and does not blink.
-            if (this._ui) this._ui.whileHidden(take);
-            else take();
+            }));
         });
     }
 

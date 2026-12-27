@@ -17,6 +17,8 @@ const INTERFACE = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NA
   <method name="Call"><arg type="s" direction="in" name="method"/><arg type="s" direction="in" name="arguments"/>
     <arg type="s" direction="out" name="answer"/></method>
   <method name="Picture"><arg type="h" direction="in" name="file"/><arg type="b" direction="in" name="cursor"/></method>
+  <method name="PictureOf"><arg type="h" direction="in" name="file"/><arg type="b" direction="in" name="cursor"/>
+    <arg type="(iiii)" direction="in" name="area"/><arg type="d" direction="in" name="scale"/></method>
   <signal name="Event"><arg type="s" name="message"/></signal>
 </interface></node>`);
 
@@ -190,12 +192,16 @@ export class Program {
             new GLib.Variant('(s)', [JSON.stringify(await this._hands.call(this, method, JSON.parse(args)) ?? null)]));
     }
 
-    PictureAsync([file, cursor], invocation) {
+    PictureAsync(asked, invocation) { this._picture(asked, invocation); }
+
+    PictureOfAsync(asked, invocation) { this._picture(asked, invocation); }
+
+    _picture([file, cursor, area, scale], invocation) {
         // Taken out of the message, which would keep it open for as long as it is remembered.
         const stream = new GioUnix.OutputStream({fd: invocation.get_message().get_unix_fd_list().steal_fds()[file], close_fd: true});
         this._serve(invocation, async () => {
             try {
-                await this._hands.picture(this, stream, cursor);
+                await this._hands.picture(this, stream, cursor, area, scale);
             } finally {
                 stream.close(null);
             }

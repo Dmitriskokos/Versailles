@@ -189,7 +189,20 @@ struct GnomeShell: Sendable {
     func answers() async -> Bool { (try? await call("Windows", as: ShellState.self)) != nil }
 
     /// The whole desktop as a PNG, by a socket of its own, which nothing else can open: it never becomes a file.
-    func picture(cursor: Bool) async throws -> Data {
+    func picture(cursor: Bool) async throws -> Data { try await picture("Picture", [.handle(0), .flag(cursor)]) }
+
+    /// Only `area` of the desktop, painted at `scale`. Nil from an older extension, which only knows how to give it whole.
+    func picture(of area: Rect, scale: Double, cursor: Bool) async throws -> Data? {
+        let sides = [area.minX, area.minY, area.size.width, area.size.height].map { BusArgument.int(Int32($0.rounded())) }
+        do {
+            return try await picture("PictureOf", [.handle(0), .flag(cursor), .tuple(sides), .number(scale)])
+        } catch VersaillesError.system(_, Self.unknownMethod) { return nil }
+    }
+
+    /// `G_DBUS_ERROR_UNKNOWN_METHOD`.
+    private static let unknownMethod: Int32 = 19
+
+    private func picture(_ method: String, _ arguments: [BusArgument]) async throws -> Data {
         var ends: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends) == 0 else {
             throw VersaillesError.system(operation: "capture.memory", code: errno)
@@ -208,7 +221,7 @@ struct GnomeShell: Sendable {
                 done.resume(returning: isWhole ? data : Data())
             }
         }
-        let written = await Result { try await bus.call(Self.name, Self.path, Self.name, "Picture", [.handle(0), .flag(cursor)], files: [theirs], timeout: .seconds(5)) }
+        let written = await Result { try await bus.call(Self.name, Self.path, Self.name, method, arguments, files: [theirs], timeout: .seconds(5)) }
         // Whoever still has a copy of that end, nothing more comes from it.
         shutdown(theirs, Int32(SHUT_WR))
         close(theirs)

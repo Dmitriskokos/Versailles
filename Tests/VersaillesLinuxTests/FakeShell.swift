@@ -20,14 +20,16 @@ final class FakeShell: @unchecked Sendable {
     private let answer: @Sendable (String) -> String?
     /// What it draws when asked for a picture. Nil: it refuses. It also does, after drawing it, when it has no answer to `Picture`.
     private let picture: Data?
+    private let isOld: Bool
     private let last = Mutex<UInt64>(0)
     private let calls: AsyncStream<Call>, heard: AsyncStream<Call>.Continuation
 
     var everythingAsked: [Call] { asked.withLock { $0 } }
 
     /// - Parameter answer: the JSON the extension answers to a method. Nil: it refuses.
-    init(picture: Data? = nil, answer: @escaping @Sendable (String) -> String? = { _ in "null" }) {
-        (self.picture, self.answer) = (picture, answer)
+    /// - Parameter isOld: from before `PictureOf`.
+    init(picture: Data? = nil, isOld: Bool = false, answer: @escaping @Sendable (String) -> String? = { _ in "null" }) {
+        (self.picture, self.isOld, self.answer) = (picture, isOld, answer)
         (calls, heard) = AsyncStream.makeStream()
         var ends: [Int32] = [-1, -1]
         socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends)
@@ -56,6 +58,7 @@ final class FakeShell: @unchecked Sendable {
             <node><interface name="\(GnomeShell.name)">
               <method name="Call"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
               <method name="Picture"><arg type="h" direction="in"/><arg type="b" direction="in"/></method>
+              \(isOld ? "" : #"<method name="PictureOf"><arg type="h" direction="in"/><arg type="b" direction="in"/><arg type="(iiii)" direction="in"/><arg type="d" direction="in"/></method>"#)
               <signal name="Event"><arg type="s"/></signal>
             </interface></node>
             """, nil)
@@ -71,11 +74,12 @@ final class FakeShell: @unchecked Sendable {
     }
 
     private func serve(_ method: String, _ values: BusValue, _ invocation: OpaquePointer) {
-        let call = method == "Picture" ? Call(method: method, arguments: "") : Call(method: values[0]?.text ?? "", arguments: values[1]?.text ?? "")
+        let isPicture = method.hasPrefix("Picture"), place = values[2]?.list.compactMap(\.whole).map(String.init) ?? []
+        let call = isPicture ? Call(method: method, arguments: (place + (values[3]?.number.map { ["\($0)"] } ?? [])).joined(separator: " ")) : Call(method: values[0]?.text ?? "", arguments: values[1]?.text ?? "")
         asked.withLock { $0.append(call) }
         heard.yield(call)
         func refuse() { g_dbus_method_invocation_return_dbus_error(invocation, GnomeShell.name + ".Failed", "No") }
-        guard method == "Picture" else {
+        guard isPicture else {
             guard let text = answer(call.method) else { return refuse() }
             var parts: [OpaquePointer?] = [g_variant_new_string(text)]
             return g_dbus_method_invocation_return_value(invocation, g_variant_new_tuple(&parts, 1))

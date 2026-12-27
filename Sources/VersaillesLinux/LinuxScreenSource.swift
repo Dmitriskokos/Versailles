@@ -60,30 +60,28 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         // One reading ends before the picture and the other starts after it: a field that moved in between is in different places in them.
         let before = await reader.hidden(in: state)
         times.end("read")
-        let png = try await shell.picture(cursor: config.showsCursor)
-        times.end("picture")
-        guard var whole = Self.decode(png) else { throw VersaillesError.system(operation: "capture.decode", code: 0) }
-        times.end("decode")
         let asked = config.display.map { Int($0.rawValue) - 1 }
         guard let index = asked.flatMap({ state.screens.indices.contains($0) ? $0 : nil })
             ?? state.screens.firstIndex(where: \.primary) ?? state.screens.indices.first else {
             throw VersaillesError.system(operation: "capture.displays", code: 0)
         }
-        // The picture is of all the screens together, in the pixels of the finest one.
-        let screens = state.screens.map(\.rect)
-        let origin = Point(x: screens.map(\.minX).min()!, y: screens.map(\.minY).min()!)
-        let scale = Double(whole.width) / max(1, screens.map(\.maxX).max()! - origin.x)
+        let area = state.screens[index].rect, drawnAt = Self.scale(of: area, on: state.screens[index].scale, maxDimension: config.maxDimension)
+        let reduced = try await shell.picture(of: area, scale: drawnAt, cursor: config.showsCursor)
+        let png = if let reduced { reduced } else { try await shell.picture(cursor: config.showsCursor) }
+        times.end("picture")
+        guard var picture = Self.decode(png) else { throw VersaillesError.system(operation: "capture.decode", code: 0) }
+        times.end("decode")
+        // An older extension gives all the screens together, in the pixels of the finest one.
+        let screens = state.screens.map(\.rect), left = screens.map(\.minX).min()!, top = screens.map(\.minY).min()!
+        let place = reduced != nil ? area : Rect(x: left, y: top, width: screens.map(\.maxX).max()! - left, height: screens.map(\.maxY).max()! - top)
         // What moved while the picture was taken, with its window or inside it, is covered where it was and where it is.
         let now = try await shell.state()
         times.end("state again")
         let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: now))
         times.end("read again")
-        func inPixels(_ rect: Rect) -> Rect {
-            Rect(x: (rect.minX - origin.x) * scale, y: (rect.minY - origin.y) * scale, width: rect.size.width * scale, height: rect.size.height * scale)
-        }
-        Self.cover(secrets.map(inPixels), in: &whole)
-        let area = screens[index]
-        let pixels = Self.scaled(Self.cropped(whole, to: inPixels(area)), maxDimension: config.maxDimension)
+        let margin = reduced != nil && drawnAt < state.screens[index].scale ? Self.blur : 0
+        Self.cover(secrets.map { Self.inPixels($0, of: picture, showing: place, margin: margin) }, in: &picture)
+        let pixels = Self.scaled(Self.cropped(picture, to: Self.inPixels(area, of: picture, showing: place)), maxDimension: config.maxDimension)
         times.end("paint and scale")
         guard let (data, type) = Self.encode(pixels, config.format) else { throw VersaillesError.system(operation: "capture.encode", code: 0) }
         times.end("encode")
@@ -112,6 +110,25 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
     }
 
     // MARK: Pictures
+
+    /// How large the shell draws a screen for a picture of `maxDimension`: at that size, for most of the time goes in writing it down. The
+    /// shell looks at few pixels for each one it draws, so a screen much larger is drawn some times that size, and `scaled` counts them all.
+    static func scale(of area: Rect, on scale: Double, maxDimension: Int) -> Double {
+        let largest = max(area.size.width, area.size.height)
+        guard maxDimension > 0, largest * scale > Double(maxDimension) else { return scale }
+        let wanted = Double(maxDimension) / largest
+        return min(scale, wanted * (scale * 0.45 / wanted).rounded(.up))
+    }
+
+    /// Drawn smaller, what is at the edge of a field is also in the pixels beside it, this many.
+    private static let blur = 2.0
+
+    /// Where something of the screen is in a picture that shows `place`.
+    static func inPixels(_ rect: Rect, of picture: Pixels, showing place: Rect, margin: Double = 0) -> Rect {
+        let scale = Double(picture.width) / max(1, place.size.width)
+        return Rect(x: (rect.minX - place.minX) * scale - margin, y: (rect.minY - place.minY) * scale - margin,
+                    width: rect.size.width * scale + 2 * margin, height: rect.size.height * scale + 2 * margin)
+    }
 
     static func decode(_ png: Data) -> Pixels? {
         var image = png_image()
