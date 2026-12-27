@@ -29,15 +29,4 @@ enum ChildEnvironment {
                             extra: [String: String] = [:]) -> [String: String] {
         source.filter { passes($0.key) } .merging(extra) { _, new in new }
     }
-
-    /// Sets this process's own environment for the children it starts, so a child that reads ours directly —
-    /// a library that spawns one, say — sees the same filtered list `environment(from:)` would give it.
-    /// Called once, at the start, before anything is opened.
-    static func applyToSelf(_ set: (String, String?) -> Void = { name, value in
-        if let value { setenv(name, value, 1) } else { unsetenv(name) }
-    }) {
-        for name in ProcessInfo.processInfo.environment.keys where !passes(name) {
-            set(name, nil)
-        }
-    }
 }

@@ -36,6 +36,8 @@ public enum WindowsUIAction: Sendable, Equatable {
     case personLeft
     /// And is back, with what is shown on the screen again.
     case personReturned
+    /// The screen only went dark: nobody locked it.
+    case screenDarkened
     /// Something done in the Settings window: `"id\tvalue"`.
     case settingsChanged(String)
 }

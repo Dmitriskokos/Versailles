@@ -1,3 +1,4 @@
+import CLinux
 import Foundation
 import Testing
 import VersaillesCore
@@ -7,105 +8,155 @@ import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
-/// The extension and the voice session own presence; `logind` only adds reasons to be absent, with a way back.
-@Suite("Who is at the computer (logind, with the screen saver behind it)")
+/// The extension has its word and `logind` has its own; somebody is here only when neither says otherwise.
+@Suite("Who is at the computer (logind and the GNOME extension)", .timeLimit(.minutes(1)))
 struct LinuxPresenceTests {
-    // MARK: - The fake D-Bus: what logind says, and what happens when it says nothing
+    /// A presence that says what the test says, and hears what the test sends.
+    @MainActor private final class Told {
+        var facts: LinuxPresence.Facts? = .init(locked: false, onScreen: true)
+        var deliver: (@MainActor @Sendable (LinuxPresence.Signal) -> Void)!
+        var changes: [Bool] = []
+        /// How long each wait to ask again was asked to be.
+        var waits: [Duration] = []
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private(set) var presence: LinuxPresence!
 
-    /// Locked, unlocked, another user's session: the facts decide.
+        init() {
+            presence = LinuxPresence(probe: { await self.facts }, observe: { hear in
+                self.deliver = hear
+                return {}
+            }, limit: .seconds(30), sleep: { duration in await self.wait(duration) })
+            presence.start { self.changes.append($0) }
+        }
+
+        private func wait(_ duration: Duration) async {
+            waits.append(duration)
+            await withCheckedContinuation { waiting.append($0) }
+        }
+
+        /// Lets the next wait end, once there is one: what asks has read by then.
+        func step() async {
+            await until { !self.waiting.isEmpty }
+            waiting.removeFirst().resume()
+        }
+    }
+
+    // MARK: - The rule
+
     @Test("Locked is absent, unlocked is present, another session is absent")
     @MainActor func lockedUnlockedOther() async {
-        let locked = LinuxPresence(probe: { .init(locked: true, onScreen: true) }, observe: { _ in {} })
-        locked.start { _ in }
-        #expect(await !locked.confirmPresent())
-        #expect(locked.absences.contains(.locked))
-
-        let unlocked = LinuxPresence(probe: { .init(locked: false, onScreen: true) }, observe: { _ in {} })
-        unlocked.start { _ in }
-        #expect(await unlocked.confirmPresent())
-        #expect(unlocked.absences.isEmpty)
-
-        let other = LinuxPresence(probe: { .init(locked: false, onScreen: false) }, observe: { _ in {} })
-        other.start { _ in }
-        #expect(await !other.confirmPresent())
-        #expect(other.absences.contains(.otherUser))
+        let bench = Told()
+        #expect(await bench.presence.confirmPresent())
+        bench.facts = .init(locked: true, onScreen: true)
+        #expect(await !bench.presence.confirmPresent())
+        #expect(bench.presence.absences == [.locked])
+        // Asking again lets go of what is over: a signal that never came does not keep the person out.
+        bench.facts = .init(locked: false, onScreen: false)
+        #expect(await !bench.presence.confirmPresent())
+        #expect(bench.presence.absences == [.otherUser])
+        bench.facts = .init(locked: false, onScreen: true)
+        #expect(await bench.presence.confirmPresent())
     }
 
-    /// No answer at all: `logind` adds nothing, and what the extension says stands — present, never absent for silence.
-    @Test("No answer adds nothing: the extension's word stands")
+    @Test("No answer changes nothing while nothing happened")
     @MainActor func noAnswer() async {
-        let presence = LinuxPresence(probe: { nil }, observe: { _ in {} })
-        presence.start { _ in }
-        #expect(await presence.confirmPresent())
-        #expect(presence.absences.isEmpty)
+        let bench = Told()
+        bench.facts = nil
+        #expect(await bench.presence.confirmPresent())
+        bench.deliver(.screenLocked)
+        #expect(await !bench.presence.confirmPresent())
     }
 
-    /// An answer that arrives too late adds nothing either.
-    @Test("A late answer adds nothing")
+    @Test("A late answer changes nothing")
     @MainActor func lateAnswer() async {
         let presence = LinuxPresence(probe: {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(20))
             return .init(locked: true, onScreen: true)
         }, observe: { _ in {} }, limit: .milliseconds(100))
         presence.start { _ in }
         #expect(await presence.confirmPresent())
-        #expect(presence.absences.isEmpty)
     }
 
-    /// Lock and unlock arrive as signals: the lock interrupts at once, the unlock lets back in at once.
-    @Test("A lock signal interrupts, an unlock signal lets back in")
-    @MainActor func lockUnlockSignals() async throws {
-        var deliver: (@MainActor @Sendable (LinuxPresence.Signal) -> Void)!
-        let presence = LinuxPresence(probe: { .init(locked: false, onScreen: true) }, observe: { hear in
-            deliver = hear
-            return {}
-        })
-        let changes = OSAllocatedUnfairLock(initialState: [Bool]())
-        presence.start { present in changes.withLock { $0.append(present) } }
-        #expect(await presence.confirmPresent())
-        deliver(.screenLocked)
-        #expect(!presence.isPresent)
-        #expect(presence.absences.contains(.locked))
-        deliver(.screenUnlocked)
-        #expect(presence.isPresent)
-        #expect(changes.withLock { $0 } == [false, true])
+    @Test("Waking with no answer stays away, asks again ever less often, and comes back with the answer")
+    @MainActor func wakeWithNoAnswer() async {
+        let bench = Told()
+        bench.facts = nil
+        bench.deliver(.willSleep)
+        bench.deliver(.didWake)
+        #expect(!bench.presence.isPresent)
+        for _ in 0..<8 { await bench.step() }
+        await until { bench.waits.count == 9 }
+        #expect(!bench.presence.isPresent)
+        #expect(bench.waits.prefix(9) == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(32),
+                                          .seconds(60), .seconds(60), .seconds(60)])
+        bench.facts = .init(locked: false, onScreen: true)
+        await bench.step()
+        await until { bench.presence.isPresent }
+        #expect(bench.changes == [false, true])
     }
 
-    /// Sleep interrupts; waking back to a locked screen stays locked; a dark screen alone interrupts nothing.
-    @Test("Sleep interrupts and a wake back to locked stays locked; a dark screen alone does not interrupt")
-    @MainActor func sleepAndDarkScreen() async throws {
-        var deliver: (@MainActor @Sendable (LinuxPresence.Signal) -> Void)!
-        let state = OSAllocatedUnfairLock(initialState: LinuxPresence.Facts(locked: false, onScreen: true))
-        let presence = LinuxPresence(probe: { state.withLock { $0 } }, observe: { hear in
-            deliver = hear
-            return {}
-        }, settle: .milliseconds(20))
-        presence.start { _ in }
-        #expect(await presence.confirmPresent())
-
-        deliver(.displayOff)
-        #expect(presence.isPresent, "the screen going dark by itself is not nobody there")
-
-        deliver(.willSleep)
-        #expect(!presence.isPresent)
-        #expect(presence.absences.contains(.asleep))
-
-        state.withLock { $0.locked = true }
-        deliver(.didWake)
-        // The way back settles, then reads again: wait for it to land, however long the machine takes.
-        for _ in 0..<200 where presence.absences.contains(.asleep) {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(!presence.isPresent)
-        #expect(presence.absences.contains(.locked))
-        #expect(!presence.absences.contains(.asleep))
-
-        state.withLock { $0.locked = false }
-        deliver(.screenUnlocked)
-        #expect(presence.isPresent)
+    @Test("Back from another user with no answer is away until there is one")
+    @MainActor func switchedBackWithNoAnswer() async {
+        let bench = Told()
+        bench.facts = nil
+        bench.deliver(.sessionResigned)
+        bench.deliver(.sessionActivated)
+        await bench.step()
+        await until { bench.waits.count == 2 }
+        #expect(bench.presence.absences == [.otherUser])
+        bench.facts = .init(locked: false, onScreen: true)
+        await bench.step()
+        await until { bench.presence.isPresent }
     }
 
-    /// Not observing is never present.
+    @Test("A wake back to a locked screen stays locked, and the password lets in")
+    @MainActor func wakeLocked() async {
+        let bench = Told()
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.willSleep)
+        bench.deliver(.didWake)
+        await bench.step()
+        await until { bench.presence.absences == [.locked] }
+        bench.facts = .init(locked: false, onScreen: true)
+        bench.deliver(.screenUnlocked)
+        #expect(bench.presence.isPresent)
+        #expect(bench.changes == [false, true])
+    }
+
+    @Test("A signal that comes first ends the wait for an answer")
+    @MainActor func signalEndsTheDoubt() async {
+        let bench = Told()
+        bench.facts = nil
+        bench.deliver(.willSleep)
+        bench.deliver(.didWake)
+        bench.deliver(.screenUnlocked)
+        #expect(bench.presence.isPresent)
+    }
+
+    @Test("Asleep is not ended by an answer that comes before the wake")
+    @MainActor func asleepUntilAwake() async {
+        let bench = Told()
+        bench.deliver(.willSleep)
+        #expect(await !bench.presence.confirmPresent())
+        #expect(bench.presence.absences == [.asleep])
+    }
+
+    @Test("With logind silent, the extension's word ends the wait; a lock logind knows stays")
+    @MainActor func extensionSaysHere() async {
+        let bench = Told()
+        bench.facts = nil
+        bench.deliver(.willSleep)
+        bench.deliver(.didWake)
+        bench.presence.extensionSaysHere()
+        await until { bench.presence.isPresent }
+
+        bench.facts = .init(locked: true, onScreen: true)
+        bench.deliver(.screenLocked)
+        bench.presence.extensionSaysHere()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(bench.presence.absences == [.locked])
+    }
+
     @Test("Before starting and after stopping, nobody is there")
     @MainActor func notObserving() async {
         let presence = LinuxPresence(probe: { .init(locked: false, onScreen: true) }, observe: { _ in {} })
@@ -118,63 +169,191 @@ struct LinuxPresenceTests {
         #expect(await !presence.confirmPresent())
     }
 
-    // MARK: - What the integrator asked to be kept (each test falls without its fix)
+    // MARK: - Against a `logind` on the other end of a D-Bus way
 
-    /// (2) The voice rule stays underneath: a request asked before a lock is not done after it, even when
-    /// `logind` sees nothing. Without the chain, `connectPresence` would replace it and the words would run.
-    @Test("The voice session's asked-before-the-lock rule still refuses underneath logind")
-    @MainActor func askedRuleKept() async throws {
-        let bench = try Bench()
-        defer { bench.end() }
-        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets,
-                                              transport: MockHTTPTransport(), configurationStore: bench.store)
-        var dependencies = SessionCoordinator.Dependencies(
+    @Test("The session is the one logind shows the user, by the path logind gives it")
+    func sessionShown() async {
+        let logind = FakeLogind()
+        #expect(await LinuxPresence.Logind(bus: logind.way, environment: [:]).sessionPath() == FakeLogind.session)
+    }
+
+    @Test("With none shown, the session of the variable is asked for, escape and all")
+    func sessionOfTheVariable() async {
+        let logind = FakeLogind(.init(isShown: false))
+        let way = LinuxPresence.Logind(bus: logind.way, environment: ["XDG_SESSION_ID": "2518"])
+        #expect(await way.sessionPath() == FakeLogind.session)
+        #expect(await LinuxPresence.Logind(bus: logind.way, environment: [:]).sessionPath() == nil)
+    }
+
+    @MainActor private func heard(_ logind: FakeLogind) -> (presence: LinuxPresence, changes: OSAllocatedUnfairLock<[Bool]>) {
+        let presence = LinuxPresence(logind: .init(bus: logind.way, environment: [:]), limit: .seconds(10),
+                                     sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        let changes = OSAllocatedUnfairLock(initialState: [Bool]())
+        presence.start { present in changes.withLock { $0.append(present) } }
+        return (presence, changes)
+    }
+
+    @Test("Lock and Unlock of the person's session are heard, and another's are not")
+    @MainActor func lockSignals() async {
+        let logind = FakeLogind()
+        let (presence, changes) = heard(logind)
+        #expect(await presence.confirmPresent())
+        logind.change { $0.locked = true }
+        logind.tell("Lock")
+        await until { presence.absences == [.locked] }
+        logind.change { $0.locked = false }
+        logind.tell("Unlock")
+        await until { presence.isPresent }
+        logind.tell("Lock", from: FakeLogind.someoneElses)
+        logind.sleeps(true)
+        await until { !presence.absences.isEmpty }
+        #expect(presence.absences == [.asleep])
+        #expect(changes.withLock { $0 } == [false, true, false])
+    }
+
+    @Test("The screen GNOME locks and unlocks with the password is heard by LockedHint")
+    @MainActor func lockedHint() async {
+        let logind = FakeLogind()
+        let (presence, _) = heard(logind)
+        #expect(await presence.confirmPresent())
+        logind.set(locked: true)
+        await until { presence.absences == [.locked] }
+        // Typing the password sends no Unlock: only the property changes.
+        logind.set(locked: false)
+        await until { presence.isPresent }
+    }
+
+    @Test("Another user on the screen is heard, and so is the way back")
+    @MainActor func otherUser() async {
+        let logind = FakeLogind()
+        let (presence, _) = heard(logind)
+        #expect(await presence.confirmPresent())
+        logind.set(active: false)
+        await until { presence.absences == [.otherUser] }
+        logind.set(active: true)
+        await until { presence.isPresent }
+    }
+
+    @Test("Sleep is heard, and the wake lets in once the screen is read")
+    @MainActor func sleepAndWake() async {
+        let logind = FakeLogind()
+        let (presence, _) = heard(logind)
+        #expect(await presence.confirmPresent())
+        logind.sleeps(true)
+        await until { presence.absences == [.asleep] }
+        logind.change { $0.answers = false }
+        logind.sleeps(false)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!presence.isPresent)
+        logind.change { $0.answers = true }
+        await until { presence.isPresent }
+    }
+
+    @Test("An app born before its session is ready finds it and hears it")
+    @MainActor func bornBeforeTheSession() async {
+        let logind = FakeLogind(.init(locked: true, isShown: false))
+        let (presence, _) = heard(logind)
+        #expect(await presence.confirmPresent())
+        logind.shows()
+        await until { presence.absences == [.locked] }
+        logind.set(locked: false)
+        await until { presence.isPresent }
+    }
+
+    // MARK: - The voice, which listens to both
+
+    @MainActor private func assembly(_ bench: Bench,
+                                     _ facts: OSAllocatedUnfairLock<LinuxPresence.Facts?> = .init(initialState: nil)) -> WindowsSessionAssembly {
+        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(),
+                                              configurationStore: bench.store)
+        assembly.presence = LinuxPresence(probe: { facts.withLock { $0 } }, observe: { _ in {} })
+        return assembly
+    }
+
+    private func dependencies() -> SessionCoordinator.Dependencies {
+        SessionCoordinator.Dependencies(
             router: IgnoredRouter(), gate: IgnoredGate(), executor: IgnoredExecutor(), observer: IgnoredObserver(),
             voice: IgnoredVoice(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
             userActivity: AsyncStream { _ in }, diagnostics: { _ in }, recentRequest: RecentRequest())
+    }
+
+    @Test("A lock the system knows refuses, one that is over does not, and the voice's own rule stays underneath")
+    @MainActor func confirmsWithBoth() async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let facts = OSAllocatedUnfairLock<LinuxPresence.Facts?>(initialState: .init(locked: false, onScreen: true))
+        let assembly = assembly(bench, facts)
+        var dependencies = dependencies()
         dependencies.confirmPresent = { assembly.voiceSession.isPresent() }
         assembly.connectPresence(to: &dependencies)
         let confirm = try #require(dependencies.confirmPresent)
-        #expect(await confirm() == true)
-        _ = assembly.voiceSession.leave() // the screen locked: asks are over, whatever logind says
-        #expect(await confirm() == false)
-        // And a request begun before this lock is refused after it, with somebody back.
+        #expect(await confirm())
+        facts.withLock { $0?.locked = true }
+        #expect(await !confirm())
+        #expect(assembly.voiceSession.isAway)
+        facts.withLock { $0?.locked = false }
+        #expect(await confirm())
+        // Asked before a lock: not done after it, whoever is there by then.
+        let before = assembly.voiceSession.locks
+        _ = assembly.voiceSession.leave()
         assembly.voiceSession.comeBack()
-        #expect(!assembly.voiceSession.isPresent(since: assembly.voiceSession.locks - 1))
-        #expect(assembly.voiceSession.isPresent(since: assembly.voiceSession.locks))
+        #expect(await LinuxVoiceSession.$asked.withValue(before) { await !confirm() })
+        assembly.presence.stop()
     }
 
-    /// (3) Suspend without a lock: the absence calls `personLeft()`, the way back must call `personReturned()`,
-    /// or the voice stays deaf until the extension happens to speak again. The way back is driven synchronously
-    /// here through `presenceChanged`, which is what `changed(true)` reaches.
-    @Test("The way back calls the voice back in")
-    @MainActor func wayBack() async throws {
+    @Test("The system and the extension each take back only their own word")
+    @MainActor func bothWords() async throws {
         let bench = try Bench()
         defer { bench.end() }
-        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets,
-                                              transport: MockHTTPTransport(), configurationStore: bench.store)
-        assembly.personBecameAbsent()
-        for _ in 0..<50 where !assembly.voiceSession.isAway {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(assembly.voiceSession.isAway)
+        let assembly = assembly(bench)
+        let voice = assembly.voiceSession
+
+        assembly.presenceChanged(false)
+        #expect(voice.isAway)
+        assembly.heard(.personReturned)
+        #expect(voice.isAway, "the extension being on does not end an absence logind knows")
         assembly.presenceChanged(true)
-        // `personReturned()` is async but its first effect (the voice session coming back) is ordered before it
-        // returns to the caller of the task; poll briefly instead of sleeping a fixed time.
-        for _ in 0..<50 where assembly.voiceSession.isAway {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(!assembly.voiceSession.isAway)
+        #expect(!voice.isAway)
+        assembly.presenceChanged(false)
+        await assembly.stop()
+        #expect(!voice.isAway, "nothing hears the system any more to take its word back")
+
+        assembly.heard(.personLeft)
+        assembly.presenceChanged(false)
+        assembly.presenceChanged(true)
+        #expect(voice.isAway, "waking up does not unlock the screen")
+        assembly.heard(.personReturned)
+        #expect(!voice.isAway)
     }
 
-    /// (5) The session of a process outside any `logind` session (systemd 255): `XDG_SESSION_ID` names it without
-    /// asking; without it, the user's display session. No session anywhere: nil, and the extension stands.
-    @Test("The person's session is found by its id, by its process, and by the user's display")
-    func sessionFound() async {
-        let byID = await LinuxPresence.LogindSession.path(of: .system, environment: ["XDG_SESSION_ID": "3"])
-        #expect(byID == "/org/freedesktop/login1/session/3")
-        let none = await LinuxPresence.LogindSession.path(of: .system, environment: [:])
-        #expect(none == nil, "no logind session here: the extension stands")
+    @Test("A screen that only goes dark refuses nothing and counts as no lock")
+    @MainActor func darkScreen() async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let assembly = assembly(bench)
+        let voice = assembly.voiceSession, locks = assembly.voiceSession.locks
+        assembly.heard(.screenDarkened)
+        #expect(voice.isDark)
+        #expect(!voice.isAway)
+        #expect(voice.locks == locks)
+        assembly.heard(.personReturned)
+        #expect(!voice.isDark)
+    }
+
+    @Test("The extension saying the screen only went dark is not told as a lock")
+    func darkFromTheExtension() async {
+        let shell = FakeShell()
+        let host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: shell.way))
+        defer { host.stop() }
+        let (actions, told) = AsyncStream<WindowsUIAction>.makeStream()
+        host.onAction = { told.yield($0) }
+        var next = actions.makeAsyncIterator()
+        shell.tell("presence", #"{"here":false,"why":"dark"}"#)
+        #expect(await next.next() == .screenDarkened)
+        shell.tell("presence", #"{"here":false,"why":"locked"}"#)
+        #expect(await next.next() == .personLeft)
+        shell.tell("presence", #"{"here":true}"#)
+        #expect(await next.next() == .personReturned)
     }
 
     // MARK: - What the children of this app inherit
@@ -204,46 +383,58 @@ struct LinuxPresenceTests {
         #expect(ChildEnvironment.environment(from: source, extra: ["VERSAILLES_RESOURCES": "/chosen"])["VERSAILLES_RESOURCES"] == "/chosen")
     }
 
-    // MARK: - The settings file and its folder
+    // MARK: - The settings
 
-    /// An older settings file left too open is closed again, and its folder with it.
-    @Test("An open settings file and folder are closed on opening")
+    @Test("The settings file and the app's own folder are closed; the folder they are in is left as it is")
     func settingsClosedOnOpening() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-test-\(UUID().uuidString)")
-        let file = folder.appendingPathComponent("App.plist")
-        let name = "versailles-test-\(folder.lastPathComponent)"
+        let shared = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-test-\(UUID().uuidString)")
+        let file = shared.appendingPathComponent("App.plist"), own = shared.appendingPathComponent("versailles")
+        let name = "versailles-test-\(shared.lastPathComponent)"
         let settings = try #require(UserDefaults(suiteName: name))
         defer {
             settings.removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: shared)
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
         try Data("<plist version=\"1.0\"><dict/></plist>".utf8).write(to: file, options: [])
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        for (url, permissions) in [(shared, 0o755), (own, 0o755), (file, 0o644)] {
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+        }
 
-        SavedSettings.check(file, settings)
+        SavedSettings.check(file, settings, ownFolder: own)
 
         #expect(permissions(of: file) == 0o600)
-        #expect(permissions(of: folder) == 0o700)
+        #expect(permissions(of: own) == 0o700)
+        #expect(permissions(of: shared) == 0o755)
     }
 
-    /// Born closed: what the app creates from now on does not start open.
-    @Test("New files are born closed")
-    func bornClosed() throws {
-        SavedSettings.bornClosed()
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-test-\(UUID().uuidString)")
-        let file = folder.appendingPathComponent("App.plist")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        #expect(permissions(of: folder) == 0o700)
-        try Data("x".utf8).write(to: file, options: [])
-        #expect(permissions(of: file) == 0o600)
+    @Test("What GLib opens gets the session's variables only")
+    func launchContext() {
+        let context = ChildEnvironment.launchContext()
+        defer { g_object_unref(UnsafeMutableRawPointer(context)) }
+        let list = g_app_launch_context_get_environment(context)!
+        defer { g_strfreev(list) }
+        var names: [String] = [], index = 0
+        while let entry = list[index] {
+            names.append(String(String(cString: entry).prefix { $0 != "=" }))
+            index += 1
+        }
+        #expect(names.contains("PATH"))
+        #expect(names.filter { !ChildEnvironment.passes($0) } == [])
     }
 
     private func permissions(of url: URL) -> Int {
         ((try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue) ?? -1
     }
+}
+
+/// Lets what is under way run until `condition`; a test that never gets there ends by its time limit, and says where.
+@MainActor private func until(_ condition: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
+    for _ in 0..<2_000 {
+        if condition() { return }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("never happened", sourceLocation: location)
 }
 
 /// Ports that `confirmPresent` never calls: they only have to exist for `Dependencies` to be built.

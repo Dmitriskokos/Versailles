@@ -11,8 +11,15 @@ final class LinuxVoiceSession: Sendable {
     let invocation = LinuxInvocation()
     let openWindow = LinuxOpenWindow()
 
+    /// Who says nobody is here: the GNOME extension (screen locked, or turned off) and the system (`LinuxPresence`). Each takes back
+    /// only its own word.
+    enum Who: Hashable, Sendable { case shell, system }
+
     private struct State {
-        var isAway = false
+        var away: Set<Who> = []
+        var isAway: Bool { !away.isEmpty }
+        /// The screen went dark without locking.
+        var isDark = false
         var locks = 0
         /// So far, and the ones whose microphone is on its way.
         var presses = 0, opening = 0
@@ -35,8 +42,11 @@ final class LinuxVoiceSession: Sendable {
     var settings: WindowsSettings? { state.withLock { $0.settings } }
     func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
-    /// The screen is locked: no microphone opens, whoever asks.
+    /// Nobody is here: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
+    /// The screen is dark and not locked. What runs goes on; nothing waits to hear the name.
+    var isDark: Bool { state.withLock { $0.isDark } }
+    func goesDark() { state.withLock { $0.isDark = true } }
     /// How many times it was: what was asked before one of them is not done after it.
     var locks: Int { state.withLock { $0.locks } }
     /// ``locks``, or nil while it is.
@@ -51,14 +61,15 @@ final class LinuxVoiceSession: Sendable {
     }
 
     /// Returns the microphone of the test in Settings, for whoever locks to close.
-    func leave() -> (any AudioInput)? {
+    func leave(_ who: Who = .shell) -> (any AudioInput)? {
         // What is held is over, and its release may never come.
         defer {
             hold.isHeard()
             invocation.state.withLock { $0.hands }?.heard(.invocationCancelled)
         }
         return state.withLock {
-            ($0.isAway, $0.locks, $0.closings) = (true, $0.locks + 1, $0.closings + 1)
+            $0.away.insert(who)
+            ($0.locks, $0.closings) = ($0.locks + 1, $0.closings + 1)
             defer { $0.test = nil }
             return $0.test
         }
@@ -74,7 +85,13 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    func comeBack() { state.withLock { $0.isAway = false } }
+    func comeBack(_ who: Who = .shell) {
+        state.withLock {
+            $0.away.remove(who)
+            // The extension is on again: the screen is lit.
+            if who == .shell { $0.isDark = false }
+        }
+    }
 
     /// The person asks with the key, and until ``pressIsOver()`` their microphone is on its way. What was heard before it is no part of
     /// the request.
@@ -322,6 +339,13 @@ extension WindowsSessionAssembly {
             voiceSession.leaves { [self] in await close(test) }
         case .personReturned:
             voiceSession.comeBack()
+            Task {
+                await presence.extensionSaysHere()
+                await tellTheName()
+            }
+        case .screenDarkened:
+            // The screen only went off: what runs and what waits for it go on. The sound kept to hear the name goes.
+            voiceSession.goesDark()
             Task { await tellTheName() }
         default: break
         }
@@ -483,9 +507,21 @@ extension WindowsSessionAssembly {
         await tellTheName()
     }
 
+    /// What the system says changed (`LinuxPresence`). It weighs as the extension's word does, and takes back only its own.
+    func presenceChanged(_ present: Bool) {
+        if present {
+            voiceSession.comeBack(.system)
+            Task { await tellTheName() }
+        } else {
+            // Before the task has its turn: nothing opens meanwhile.
+            let test = voiceSession.leave(.system)
+            voiceSession.leaves { [self] in await close(test) }
+        }
+    }
+
     /// As it is now: the screen may have been unlocked before this had its turn.
     private func tellTheName() async {
-        if voiceSession.isAway { await names?.personLeft() } else { await names?.personReturned() }
+        if voiceSession.isAway || voiceSession.isDark { await names?.personLeft() } else { await names?.personReturned() }
     }
 
     /// Stops voice listening (and any active turn) back to idle.

@@ -26,8 +26,8 @@ struct ShellMessage: Equatable, Sendable {
 
     enum WindowChange: String, Decodable, Sendable { case opened, changed, closed }
 
-    /// Why nobody is at the computer: the screen is locked, or the extension was turned off.
-    enum Absence: String, Decodable, Sendable { case locked, off }
+    /// Why the extension is off: the screen is locked, it only went dark, or the extension was turned off.
+    enum Absence: String, Decodable, Sendable { case locked, dark, off }
 
     enum Event: Equatable, Sendable {
         /// The keys of the shortcut, as they move. The ones after the press are about it.
