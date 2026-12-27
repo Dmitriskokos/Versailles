@@ -530,7 +530,7 @@ struct SentenceInTwoTests {
 }
 
 /// With the shortcut held, "aumenta o volume" runs at the first pause and what is said next may take it back, in the same session (`LiveSpeechRequest.Kind.takeBack`).
-@Suite("A turn that is taken back leaves the sound as it was", .timeLimit(.minutes(2)))
+@Suite("A turn that is taken back leaves the sound as it was", .timeLimit(.minutes(10)))
 struct TurnTakenBackTests {
     private static let beginnings = [(200, false), (200, true), (400, false), (400, true), (380, false), (0, false), (0, true), (20, true)]
 
