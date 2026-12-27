@@ -519,7 +519,8 @@ struct TheRightPostTests {
     @Test func withoutTheNameItCorrectsNothing() async throws {
         let (session, turn) = try await asking()
         await session.microphone.give(SpokenAnswer(words: "não, o da Débora", isByName: false, began: session.waits.time))
-        try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=noAnswer") } })
+        // The pill says how to answer, and nothing is corrected.
+        try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=notTheWords") } })
         #expect(await session.overlay.confirmationRequests.count == 1)
         await session.coordinator.interrupt(source: .escapeKey)
         await turn.value
