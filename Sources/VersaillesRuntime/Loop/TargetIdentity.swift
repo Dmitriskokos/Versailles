@@ -7,16 +7,18 @@ import VersaillesPlatform
 /// A list has one "Archive" per row. When a row leaves, the ones below move up, and the "Archive" that is now in the
 /// planned place belongs to another message. Role, name and place cannot tell; the row's own texts can.
 ///
-/// It is the same item when it keeps a text without digits that no other item like it has, on both screens. The rest
-/// may change: a counter, a percentage, "2 min ago", "typing…". Without such a text the answer is no: the step is cut
+/// It is the same item when it says all it said, and keeps a text without digits that no other item like it has, on
+/// both screens. What a clock counts ("2 min ago", "40%") is let go from the second time on. In doubt the step is cut
 /// and planned again from the screen in front, which costs a round; the other mistake acts on something the person did
-/// not ask for. A screen where nothing at all changed raises no doubt.
+/// not ask for. In a dialog, all it says outside its controls has to be the same. A screen where nothing at all changed
+/// raises no doubt.
 enum TargetIdentity {
     /// `after` was already found on `now` by role, name and place. `written`: the fields this same answer typed into
-    /// since `earlier`, with nothing but typing and waiting in between.
+    /// since `earlier`, with nothing but typing and waiting in between. `clocksForgiven`: what a clock counts in the item of
+    /// a list is not compared (`PlannerRoundPolicy.forgivingClocksOnce`).
     static func isSameItem(
         _ before: ScreenElement, on earlier: AccessibilitySnapshot,
-        _ after: ScreenElement, on now: AccessibilitySnapshot, written: [ScreenElement] = []
+        _ after: ScreenElement, on now: AccessibilitySnapshot, written: [ScreenElement] = [], clocksForgiven: Bool = false
     ) -> Bool {
         // The name rules of the final check before acting: a text, a link or a cell without a name is its value.
         guard ElementIdentity.mismatch(approved: before, live: after) == nil else { return false }
@@ -24,6 +26,8 @@ enum TargetIdentity {
         if !isAnotherPage, earlier.windowTitle == now.windowTitle, earlier.elements == now.elements { return true }
 
         let old = Screen(earlier, target: before), new = Screen(now, target: after)
+        // A question is told by all it says: "Cancelar" and "Esta ação não pode ser desfeita" come with any of them.
+        guard old.question == new.question else { return false }
         let repeated = old.hasTwins || new.hasTwins
         // Alone on the screen, what is around it may read alike on two pages of a site ("Order 1001", "Order 1002"):
         // the address tells them apart.
@@ -32,6 +36,11 @@ enum TargetIdentity {
         guard let (was, item) = items(old, new, repeated: repeated) else { return false }
         // Nothing around it to compare, and one of its kind on the screen: its name and place are enough.
         guard let was, let item else { return !repeated }
+        // In a list, the whole of what the item says: "Fatura 12 min" and "Outro 12 min" share their number, "Alice 12" and "Beto 12" too.
+        if repeated || was.kind == .row {
+            func compared(_ texts: [String]) -> [String] { (clocksForgiven ? texts.map(DraftScreen.withoutClocks) : texts).sorted() }
+            if compared(old.texts(of: was)) != compared(new.texts(of: item)) { return wroteIn(was, item, old: old, new: new, written: written) }
+        }
         if was.names.isEmpty, !repeated { return true }
 
         let names = was.names.union(item.names)
@@ -388,6 +397,23 @@ enum TargetIdentity {
         }
 
         // MARK: Texts
+
+        /// All that the dialog around the target says outside its controls, what a clock counts left out. Nil outside a dialog.
+        var question: [String]? {
+            guard let dialog = lineage.dropFirst().first(where: { DialogText.isDialog(elements[$0]) }) else { return nil }
+            var said: [String] = []
+            for index in item(in: dialog, .group).members where !Self.doing.contains(elements[index].role) {
+                eachWord(of: index, all: true) { said.append(DraftScreen.withoutClocks($0)) }
+            }
+            return said.sorted()
+        }
+
+        /// Every word of an item, the target's own name apart.
+        func texts(of item: Item) -> [String] {
+            var texts: [String] = []
+            for member in item.members { eachWord(of: member) { texts.append($0) } }
+            return texts
+        }
 
         /// What the target holds, without itself: the value of an unnamed field is what someone is writing.
         var textsInsideTarget: [String] {

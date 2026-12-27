@@ -94,22 +94,24 @@ struct CutRoundsReviewTests {
                       message: await overlay.states.last { $0.0 == .error }?.1)
     }
 
-    static let movingTexts: [String] = ["há N min", "digitando", "parado"]
+    /// The text that moves, and the answers five clicks take: a clock is forgiven after the first cut, other words never.
+    static let movingTexts: [(String, Int)] = [("há N min", 2), ("digitando", 5), ("parado", 1)]
 
     @Test(arguments: movingTexts)
-    func fiveRowsWithATextThatMovesAreStillAllClicked(kind: String) async {
+    func fiveRowsWithATextThatMovesAreStillAllClicked(kind: String, answers: Int) async {
         let wanted = (1...5).map { S.click("b\($0)").action }
         let result = await run(wanted) { tick in
             S.conversations { _ in kind == "digitando" ? (tick % 2 == 0 ? "digitando…" : "online") : kind.replacingOccurrences(of: "N", with: "\(tick + 2)") }
         }
         print("ROUNDS five rows [\(kind)] steps=\(result.steps.count) calls=\(result.calls) model-seconds=\(result.seconds)")
         #expect(result.steps == wanted, "every one, once")
-        #expect(result.calls == 1, "one answer was enough")
+        #expect(result.calls == answers)
     }
 
-    /// "+" pressed three times: the number beside it changes because of the click itself.
+    /// "+" pressed three times: the number beside it changes because of the click itself. A changed line is a doubt, so
+    /// each press is planned from the screen in front.
     @Test(arguments: [true, false])
-    func aStepperPressedThreeTimesNeedsOneAnswer(inRow: Bool) async {
+    func aStepperPressedThreeTimesIsPressedThreeTimes(inRow: Bool) async {
         let wanted = Array(repeating: S.click("b1").action, count: 3)
         let result = await run(wanted) { tick in
             S.screen(["Adultos", "Crianças"].enumerated().flatMap { index, name -> [ScreenElement] in
@@ -121,8 +123,8 @@ struct CutRoundsReviewTests {
             })
         }
         print("ROUNDS stepper row=\(inRow) steps=\(result.steps.count) calls=\(result.calls)")
-        #expect(result.steps.count == 3)
-        #expect(result.calls == 1)
+        #expect(result.steps == wanted)
+        #expect(result.calls == 3)
     }
 
     /// Twelve rows and a slow model: what stops the turn, and how far it got.

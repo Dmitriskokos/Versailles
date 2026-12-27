@@ -71,8 +71,10 @@ struct TargetIdentityTests {
                           provenance: StepProvenance(referencedElementIDs: [target], snapshotGeneration: generation))
     }
 
-    private static func carried(_ id: String, from earlier: AccessibilitySnapshot, to now: AccessibilitySnapshot) -> Action? {
-        PlannerRoundPolicy.carriedOver(click(id), plannedOn: earlier, now: now, nowGeneration: 2)?.action
+    private static func carried(
+        _ id: String, from earlier: AccessibilitySnapshot, to now: AccessibilitySnapshot, clocksForgiven: Bool = false
+    ) -> Action? {
+        PlannerRoundPolicy.carriedOver(click(id), plannedOn: earlier, now: now, nowGeneration: 2, clocksForgiven: clocksForgiven)?.action
     }
 
     @Test(arguments: Shape.allCases)
@@ -133,7 +135,7 @@ struct TargetIdentityTests {
             })
         }
         #expect(Self.carried("b1", from: form("1", "0"), to: form("2", "0")) != nil)
-        #expect(Self.carried("b0", from: form("1", "0"), to: form("2", "0")) != nil, "its own number does not count")
+        #expect(Self.carried("b0", from: form("1", "0"), to: form("2", "0")) == nil, "its own number is part of what its line says")
     }
 
     @Test func aTextALinkAndACellWithoutANameAreTheirValue() {
@@ -188,8 +190,11 @@ struct TargetIdentityTests {
     }
 
     @Test(arguments: [
-        // The name stays, everything else may change.
-        ([["Ana", "há 2 min", "digitando…"], ["Bruno", "há 5 min", "online"]], [["Ana", "há 3 min", "online"], ["Bruno", "há 6 min", "online"]], true),
+        // Only what a clock counts moved, and that was already seen to move in this request.
+        ([["Ana", "há 2 min", "40%"], ["Bruno", "há 5 min"]], [["Ana", "há 3 min", "41%"], ["Bruno", "há 6 min"]], true),
+        // Something else of the item changed with the name kept.
+        ([["Ana", "há 2 min", "digitando…"], ["Bruno", "há 5 min", "online"]], [["Ana", "há 2 min", "online"], ["Bruno", "há 5 min", "online"]], false),
+        ([["Pendente", "Fatura 12 min"], ["Pago"]], [["Pendente", "Outro 12 min"], ["Pago"]], false),
         // The same name twice: nobody can say which one is left.
         ([["Sem título", "10:01"], ["Sem título", "10:02"]], [["Sem título", "10:01"], ["Sem título", "10:03"]], false),
         // A word of the place, not of the item: the row below moved up and is now the selected one.
@@ -201,7 +206,61 @@ struct TargetIdentityTests {
         ([["Pedido 1001"], ["Pedido 1002"]], [["Pedido 1002"], ["Pedido 1003"]], false),
     ] as [([[String]], [[String]], Bool)])
     func aRowIsKnownByATextOnlyItHas(before: [[String]], after: [[String]], same: Bool) {
-        #expect((Self.carried("b0", from: Self.rows(before), to: Self.rows(after)) != nil) == same)
+        #expect((Self.carried("b0", from: Self.rows(before), to: Self.rows(after), clocksForgiven: true) != nil) == same)
+    }
+
+    @Test("In a list the whole of an item tells it, numbers and all", arguments: [
+        ("Alice 12", "Beto 12"), ("Fatura 12 min", "Outro 12 min"), ("Pedido 1001", "Pedido 1002"), ("R$ 40,00", "R$ 90,00"),
+        ("relatorio 2.pdf", "relatorio 3.pdf"), ("3 itens", "4 itens"),
+    ])
+    func anotherItemThatSharesAWord(was: String, now: String) {
+        func list(_ text: String) -> AccessibilitySnapshot { Self.rows([["Pendente", text], ["Pendente", "Carla"]]) }
+        #expect(Self.carried("b0", from: list(was), to: list(now), clocksForgiven: true) == nil)
+        #expect(Self.carried("b1", from: list(was), to: list(now)) != nil, "the other row is as it was")
+    }
+
+    /// Cut once, so that a plan is made on the list as it is; from then on a clock is not a change.
+    @Test("What a clock alone counts cuts once", arguments: [("há 2 min", "há 3 min"), ("Baixando 40%", "Baixando 41%"), ("00:12", "00:13")])
+    func onlyAClockMoved(was: String, now: String) {
+        func list(_ text: String) -> AccessibilitySnapshot { Self.rows([["Ana", text], ["Bruno", "online"]]) }
+        #expect(Self.carried("b0", from: list(was), to: list(now)) == nil)
+        #expect(Self.carried("b0", from: list(was), to: list(now), clocksForgiven: true) != nil)
+        var forgiven = false
+        func carry() -> ActionStep? {
+            PlannerRoundPolicy.forgivingClocksOnce(&forgiven) {
+                PlannerRoundPolicy.carriedOver(Self.click("b0"), plannedOn: list(was), now: list(now), nowGeneration: 2, clocksForgiven: $0)
+            }
+        }
+        #expect(carry() == nil)
+        #expect(carry() != nil)
+    }
+
+    /// A step cut for more than a clock forgives nothing.
+    @Test func aCutForAnotherReasonForgivesNoClock() {
+        func list(_ name: String) -> AccessibilitySnapshot { Self.rows([[name, "há 2 min"]]) }
+        var forgiven = false
+        let cut = PlannerRoundPolicy.forgivingClocksOnce(&forgiven) {
+            PlannerRoundPolicy.carriedOver(Self.click("b0"), plannedOn: list("Ana"), now: list("Bruno"), nowGeneration: 2, clocksForgiven: $0)
+        }
+        #expect(cut == nil && !forgiven)
+    }
+
+    /// A sheet, a web page's dialog and a popover: "Cancelar" and the same warning come with any question.
+    @Test("A question is told by all it says outside its controls", arguments: [("AXSheet", String?.none), ("AXGroup", "AXApplicationDialog"), ("AXPopover", nil)])
+    func aQuestionIsToldByAllItSays(raw: String, subrole: String?) {
+        func ask(_ question: String, _ progress: String = "Enviando 40%") -> AccessibilitySnapshot {
+            var box = Self.element("d", .group, raw, y: 100, width: 600, height: 300)
+            box.subrole = subrole
+            return Self.screen([box]
+                + ["Esta ação não pode ser desfeita.", question, progress].enumerated().map {
+                    Self.element("t\($0.offset)", .staticText, "AXStaticText", value: $0.element, y: 120 + Double($0.offset) * 40, width: 400,
+                                 parent: "d", depth: 2)
+                }
+                + [Self.element("b", .button, "AXButton", label: "Cancelar", y: 350, parent: "d", depth: 2)])
+        }
+        #expect(Self.carried("b", from: ask("Apagar o arquivo?"), to: ask("Publicar agora?")) == nil)
+        #expect(Self.carried("b", from: ask("Apagar 3 arquivos?"), to: ask("Apagar 12 arquivos?")) == nil)
+        #expect(Self.carried("b", from: ask("Apagar o arquivo?"), to: ask("Apagar o arquivo?", "Enviando 41%")) != nil)
     }
 
     /// One item at a time in a group, with a button of its own: the texts of the group tell, by the same rule.

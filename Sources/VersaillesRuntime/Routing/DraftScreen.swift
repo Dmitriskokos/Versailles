@@ -24,7 +24,7 @@ enum DraftScreen {
         for target: ScreenElement?, _ planned: AccessibilitySnapshot, now: AccessibilitySnapshot
     ) -> Bool {
         if let target, TargetIdentity.isRepeated(target, on: planned) {
-            return PlannerRoundPolicy.sameElement(as: target, on: planned, in: now) != nil
+            return PlannerRoundPolicy.sameElement(as: target, on: planned, in: now, clocksForgiven: true) != nil
         }
         return stillSays(planned, now, listsToo: true)
     }
