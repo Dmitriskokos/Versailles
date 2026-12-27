@@ -596,7 +596,8 @@ void box(Graphics& canvas, const RECT& r, double radius, const Color& fill, cons
 }
 
 // The glass of the buttons, as the Mac lights it: a share of white or black, with a little more light at the ends of its edge in the dark.
-void glass(Graphics& canvas, const RECT& r, double radius, double strength = 1) {
+// `track`: of a switch that is off, darker in the light theme, so that its white knob does not get lost in it.
+void glass(Graphics& canvas, const RECT& r, double radius, double strength = 1, bool track = false) {
     const bool light = g->theme.light;
     const auto share = [&](double part) { return dobra::rgb(light ? 0x000000 : 0xffffff, part * strength); };
     RectF area = exact(r), around = area;
@@ -604,14 +605,15 @@ void glass(Graphics& canvas, const RECT& r, double radius, double strength = 1) 
     Gdiplus::GraphicsPath path;
     dobra::roundRect(path, area, f(radius));
     Gdiplus::LinearGradientBrush fill(around, Color(), Color(), Gdiplus::LinearGradientModeVertical);
-    dobra::setStops(fill, light ? std::vector<dobra::Stop>{{0, share(0.03)}, {0.45f, share(0.045)}, {1, share(0.036)}}
+    dobra::setStops(fill, light && track ? std::vector<dobra::Stop>{{0, share(0.047)}, {0.45f, share(0.063)}, {1, share(0.052)}}
+                                : light ? std::vector<dobra::Stop>{{0, share(0.03)}, {0.45f, share(0.045)}, {1, share(0.036)}}
                                 : std::vector<dobra::Stop>{{0, share(0.225)}, {0.15f, share(0.2)}, {0.85f, share(0.2)}, {1, share(0.22)}});
     canvas.FillPath(&fill, &path);
     const REAL thick = std::max<REAL>(1, f(1));
     area.Inflate(-thick / 2, -thick / 2);
     dobra::roundRect(path, area, f(radius));
     Gdiplus::LinearGradientBrush rim(around, Color(), Color(), Gdiplus::LinearGradientModeVertical);
-    dobra::setStops(rim, light ? dobra::evenly({share(0.045), share(0.075), share(0.045)}) : dobra::evenly({share(0.18), share(0.08), share(0.18)}));
+    dobra::setStops(rim, light && track ? dobra::evenly({share(0.06), share(0.085), share(0.07)}) : light ? dobra::evenly({share(0.045), share(0.075), share(0.045)}) : dobra::evenly({share(0.18), share(0.08), share(0.18)}));
     Gdiplus::Pen edge(&rim, thick);
     canvas.DrawPath(&edge, &path);
 }
@@ -1419,12 +1421,13 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             const double strength = item.enabled || t.highContrast ? 1 : 0.46;
             const auto faded = [&](const Color& c) { return Color(static_cast<BYTE>(c.GetA() * strength), c.GetR(), c.GetG(), c.GetB()); };
             const Color edge = t.highContrast ? (item.enabled ? t.border : t.off) : t.line;
-            if (!item.on && !t.highContrast) glass(canvas, track, kSwitchHigh / 2.0, strength);
+            if (!item.on && !t.highContrast) glass(canvas, track, kSwitchHigh / 2.0, strength, true);
             else box(canvas, track, kSwitchHigh / 2.0, faded(!item.on ? t.window : item.enabled || !t.highContrast ? t.solid : t.off), faded(edge));
             if (hover && item.enabled && !t.highContrast) box(canvas, track, kSwitchHigh / 2.0, t.face);
             const REAL middle = (track.top + track.bottom) / 2.0f, knob = f(8.5);
             const REAL x = item.on ? track.right - f(11.5) : track.left + f(11.5);
             Gdiplus::SolidBrush white(t.highContrast ? (item.on ? t.onSolid : item.enabled ? t.text : t.off) : dobra::rgb(0xffffff, item.enabled ? 1 : 0.6));
+            if (!item.on && t.light && !t.highContrast) dobra::shadow(canvas, RectF(x - knob, middle - knob, knob * 2, knob * 2), knob, f(3), f(1), 0, 0.11 * strength);
             canvas.FillEllipse(&white, x - knob, middle - knob, knob * 2, knob * 2);
             drawFocus(item.window, canvas, inset(track, -s(kRing)), kSwitchHigh / 2.0 + kRing);
         }
