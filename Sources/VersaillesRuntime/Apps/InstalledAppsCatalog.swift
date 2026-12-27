@@ -127,6 +127,10 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
         resolver().tiedApplications(for: name)
     }
 
+    public func sameNameApplications(for name: String) -> [FastPathApplication] {
+        resolver().sameNameApplications(for: name)
+    }
+
     /// Vocabulary restricted to on-device speech recognition engines.
     /// Never send the full application list to cloud STT providers or prompts.
     public func onDeviceSpeechVocabulary() -> OnDeviceSpeechVocabulary {

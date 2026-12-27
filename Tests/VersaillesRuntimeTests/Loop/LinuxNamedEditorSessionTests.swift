@@ -76,7 +76,7 @@ struct LinuxNamedEditorSessionTests {
             apps.first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
                 .map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID, writesText: $0.writesText) }
         }
-        func tiedApplications(for name: String) -> [FastPathApplication] {
+        func sameNameApplications(for name: String) -> [FastPathApplication] {
             let said = TextNormalizer.normalize(name)
             return apps.filter { TextNormalizer.normalize($0.displayName) == said || $0.alternateNames.contains { TextNormalizer.normalize($0) == said } }
                 .map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID, writesText: $0.writesText) }

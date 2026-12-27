@@ -70,6 +70,10 @@ public struct InstalledAppResolver: InstalledAppResolving {
         matcher.tiedApps(for: name).map(Self.application)
     }
 
+    public func sameNameApplications(for name: String) -> [FastPathApplication] {
+        matcher.sameNameApps(for: name).map(Self.application)
+    }
+
     public func similarApplications(to name: String) -> [FastPathApplication] {
         matcher.similarApps(to: name).map(Self.application)
     }

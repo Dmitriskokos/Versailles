@@ -330,9 +330,7 @@ enum WritingPlan: Hashable {
 
     /// Whether the field, its window or its application says it is `name`.
     private static func calls(_ field: ScreenElement, _ name: String, on snapshot: AccessibilitySnapshot) -> Bool {
-        // The document's own title is no one's name: a window called "Pluma.txt" in some other editor
-        // must not take what was asked for Pluma. Only the field's own words and the application count.
-        let told = [field.label, field.placeholder, field.help, snapshot.app.name, snapshot.app.bundleID].compactMap { $0 }
+        let told = [field.title, field.label, field.placeholder, field.help, snapshot.windowTitle, snapshot.app.name, snapshot.app.bundleID].compactMap { $0 }
         let words = TextNormalizer.normalize(told.joined(separator: " ")).split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let kind = kinds.first(where: { $0.names.contains(name) }) else {
             // The name of an application or of a site.
