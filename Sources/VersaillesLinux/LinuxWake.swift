@@ -209,10 +209,22 @@ extension WindowsSessionAssembly {
     @MainActor private func connect(_ wake: WindowsWakeState) {
         let hooks = test, clock = hooks.clock ?? ContinuousWakeClock()
         let hears: @Sendable () -> Bool = { [weak self] in hooks.recognizer != nil || self?.hearsHere == true }
+        let toldOfTheModel = OSAllocatedUnfairLock(initialState: false)
+        let modelFailed: @Sendable () -> Void = { [weak self, weak wake] in
+            Task { @MainActor in
+                guard !toldOfTheModel.withLock({ $0 }), self?.uiOverlay?.showNotice(
+                    WakeSettingsText.notListeningTitle(), WakeSettingsText.notListeningDetail(.recognizerFailed)) == true else { return }
+                toldOfTheModel.withLock { $0 = true }
+                // Not said again after a request.
+                wake?.notListening.wasSaid(.recognizerFailed)
+            }
+        }
         var environment = WakeController.Environment(
-            makeAudio: { [tail, voiceSession] in
+            makeAudio: { [weak self, tail, voiceSession] in
                 let microphone = MicrophoneWhileHere(base: hooks.nameMicrophone ?? WindowsAudioInput.ofTheName, isAway: { voiceSession.isAway })
-                return hooks.nameMicrophone == nil ? NameMicrophone(microphone, tail: tail) : NameMicrophone(microphone, tail: tail, mayOpen: { true })
+                let model: @Sendable () -> WindowsParakeet? = { [weak self] in hooks.recognizer == nil ? self?.parakeetInUse() : nil }
+                return hooks.nameMicrophone == nil ? NameMicrophone(microphone, tail: tail, model: model, modelFailed: modelFailed)
+                    : NameMicrophone(microphone, tail: tail, mayOpen: { true }, model: model, modelFailed: modelFailed)
             },
             makeRecognizer: { [weak self] in
                 if let recognizer = hooks.recognizer { return SpeechProviderWakeRecognizer(provider: recognizer, isOnDevice: true) }

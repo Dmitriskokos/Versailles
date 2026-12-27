@@ -145,6 +145,19 @@ struct LinuxApplicationsTests {
         #expect(apps.filter { ([$0.displayName] + $0.alternateNames).contains("Word") }.map(\.bundleID) == ["word-web"])
     }
 
+    @Test("The text editor is called by the start of its name, in either language of the session", arguments: [
+        (["pt-BR"], "escreve bom dia no editor", "bom dia"), (["en"], "write good morning in the editor", "good morning"),
+        (["en"], "escreve bom dia no editor", "bom dia"),
+    ])
+    func editorByTheStartOfItsName(_ languages: [String], _ text: String, _ words: String) {
+        // As Ubuntu ships it: the translations in the file only where it kept them.
+        let name = languages == ["en"] ? "Name=Text Editor" : "Name=Text Editor\nName[pt_BR]=Editor de Texto"
+        let apps = LinuxApplicationController.applications([entry("org.gnome.TextEditor", name)].reduce(into: [:]) { $0[$1.0] = $1.1 }, languages: languages)
+        let catalog = InstalledAppsCatalog(initialApps: apps, aliases: LinuxApplicationController.aliases)
+        let place = FastPathEngine(appResolver: catalog, system: .linux).textPlace(in: text)
+        #expect(place?.application?.bundleID == "org.gnome.TextEditor" && place?.content == .words(words), "\(text): \(String(describing: place))")
+    }
+
     @Test("The person's folders are where their own file says")
     func personFolders() {
         let dirs = "# x\nXDG_DOWNLOAD_DIR=\"$HOME/Transferências\"\nXDG_MUSIC_DIR=\"/data/music\"\nXDG_VIDEOS_DIR=\"relative\"\n"

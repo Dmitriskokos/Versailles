@@ -230,6 +230,47 @@ import Testing
         #expect(opened(newer, in: try diskWhenTheAppDies(newer, in: diskWhenTheAppDies(newer))) == ["encoder.int8.onnx"])
     }
 
+    @Test func anIndexStateFromAnotherHashIsTriedAgain() throws {
+        let first = try pinned()
+        try putModel()
+        #expect(opened(first, refuses: ["encoder.index.onnx"]) == ["encoder.index.onnx", "encoder.int8.onnx"])
+        let replacement = Self.model([Self.field(9, Self.large)])
+        let data = try VoiceModelIndex.made(from: Data(replacement))
+        try data.write(to: path("encoder.index.onnx"))
+        let second = VoiceModelIndex(
+            bytes: WindowsVoiceModels.bytes(at: path("encoder.index.onnx")),
+            sha256: try #require(WindowsVoiceModels.sha256(path("encoder.index.onnx"))), model: first.model, engine: first.engine
+        )
+        try putModel(replacement)
+        #expect(second.sha256 != first.sha256)
+        #expect(opened(second, refuses: ["encoder.int8.onnx"]) == ["encoder.index.onnx"])
+    }
+
+    /// A note from before the hash was recorded says nothing certain: it gets one trial, not one per opening.
+    /// The copy is made while that trial opens the index; the next opening finds the new hashed `openingAgain` note.
+    @Test(arguments: ["opening", "openingAgain", "refused"])
+    func anOldNoteAllowsOneAttemptOnly(_ state: String) throws {
+        let index = try pinned()
+        try putModel()
+        try Data("engine model \(state)".utf8).write(to: path("encoder.index.txt"))
+        let after = try diskWhenTheAppDies(index)
+        #expect(opened(index, in: after) == ["encoder.int8.onnx"])
+    }
+
+    /// An old `opened` note was a working index: it is used as it is, and one made again is on trial as any other.
+    @Test func anOldOpenedNoteKeepsTheNormalTrial() throws {
+        let index = try pinned(), note = path("encoder.index.txt")
+        try putModel()
+        _ = opened(index)
+        try Data("engine model opened".utf8).write(to: note)
+        #expect(opened(index) == ["encoder.index.onnx"])
+        #expect(try String(contentsOf: note, encoding: .utf8) == "engine model opened")
+        try FileManager.default.removeItem(at: path("encoder.index.onnx"))
+        // Two openings that end the app: the second one still gets the index, and the third does not.
+        let twice = try diskWhenTheAppDies(index, in: diskWhenTheAppDies(index))
+        #expect(opened(index, in: twice) == ["encoder.int8.onnx"])
+    }
+
     @Test func theIndexOfAnotherModelIsNotUsed() throws {
         let index = try pinned(), other = VoiceModelIndex(bytes: index.bytes, sha256: index.sha256, model: "other", engine: index.engine)
         try putModel()

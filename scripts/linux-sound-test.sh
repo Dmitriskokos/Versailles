@@ -3,7 +3,7 @@
 # computer and ends with them. Needs a build of the tests, and pipewire, wireplumber, pipewire-pulse and pactl.
 # usage: linux-sound-test.sh [seconds it may take] [test]
 # With no test, the three groups that need a server run one after the other, each in a process and over a server of its own, and the
-# seconds are for each. Side by side over one server, a test of the capture now and then ran out of its minute.
+# seconds are for each: side by side, one changes the outputs while the other listens.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -z "${2:-}" ]]; then

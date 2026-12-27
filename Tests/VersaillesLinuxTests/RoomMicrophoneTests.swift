@@ -8,7 +8,7 @@ import VersaillesPlatform
 @Suite struct RoomMicrophoneTests {
     /// The real microphone, and what it was asked.
     private final class Real: @unchecked Sendable {
-        var opened = 0, closed: [Int] = [], isMuted = false
+        var opened = 0, closed: [Int] = [], lookedAgain: [Int] = [], isMuted = false
         /// The clock of the device stands still at it, however long a busy machine takes. A test that waits needs one that goes on.
         let now = WindowsAudioInput.hostTimeNanos(), standsStill: Bool
         init(standsStill: Bool = true) { self.standsStill = standsStill }
@@ -30,6 +30,7 @@ import VersaillesPlatform
                       closed.append(Int(bitPattern: $0))
                       end(VERSAILLES_WIN_AUDIO_ERR_NONE)
                   },
+                  lookAgain: { [self] in lookedAgain.append(Int(bitPattern: $0)) },
                   now: { [self] in standsStill ? now : WindowsAudioInput.hostTimeNanos() }, after: { [self] in later.append(($0, $1)) })
         }
 
@@ -81,6 +82,15 @@ import VersaillesPlatform
         #expect(real.closed == [1] && room.latency(other) == 0)
         room.stop(try #require(listen(name, to: room)))
         #expect(real.opened == 2 && real.closed == [1, 2])
+    }
+
+    /// The one open for the name may have been told of another microphone late, or never: a request does not wait for that.
+    @Test func whoJoinsOneThatIsOpenHasTheChoiceLookedAtAgain() throws {
+        let real = Real(), room = RoomMicrophone(real.device)
+        _ = try #require(listen(.deaf, to: room, atRest: true))
+        #expect(real.lookedAgain.isEmpty, "it has just chosen")
+        _ = try #require(listen(.deaf, to: room))
+        #expect(real.lookedAgain == [1] && real.opened == 1)
     }
 
     /// The person chose another one, or unplugged this one: it goes on with the other, and nobody has to open it again.

@@ -25,31 +25,12 @@ struct ActionPillReleaseTests {
         _ = NSApplication.shared
     }
 
-    /// An overlay and the windows it made. Other suites show pills at the same time, a refusal that stays 3 s among
-    /// them: looking at any pill on screen, these tests timed somebody else's.
-    private struct OwnOverlay {
-        let overlay: NotchOverlay
-        private let panels: [OverlayPanel]
-
-        @MainActor init(reduceMotion: Bool) {
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
-            overlay = NotchOverlay(reduceMotion: { reduceMotion })
-            panels = NSApp.windows.compactMap { $0 as? OverlayPanel }.filter { !before.contains(ObjectIdentifier($0)) }
-        }
-
-        @MainActor var pill: DobraPill? {
-            panels.filter(\.isVisible).compactMap { ($0.contentView as? NSHostingView<DobraPill>)?.rootView }.first
-        }
-
-        @MainActor var isOnScreen: Bool { panels.contains(where: \.isVisible) }
-    }
-
     /// Simulates the measured calculator timeline: the action starts, the window shows up `windowAfter`
     /// later, and the session reports idle `idleAfterWindow` after that. Returns how long after the window
     /// the pill started to retract.
     private func retractionDelay(windowAfter: Duration, idleAfterWindow: Duration) async throws -> Duration {
-        let own = OwnOverlay(reduceMotion: false)
-        let overlay = own.overlay
+        let own = OwnOverlay()
+        let overlay = own { NotchOverlay(reduceMotion: { false }) }
         let began = ContinuousClock.now
         await overlay.show(state: .acting, detail: "Abrindo Calculadora")
         try #require(own.pill != nil, "the overlay's own pill is on screen")
@@ -62,7 +43,7 @@ struct ActionPillReleaseTests {
         await waitWhile { own.pill?.motion.closing != true }
         let closedAt = ContinuousClock.now
         print("PILL began->window \(windowAt - began), window->retract \(closedAt - windowAt)")
-        await waitWhile(every: .milliseconds(10)) { own.isOnScreen }
+        await waitWhile(every: .milliseconds(10)) { !own.panels.isEmpty }
         return closedAt - windowAt
     }
 
@@ -75,8 +56,8 @@ struct ActionPillReleaseTests {
     }
 
     @Test func aVeryFastActionStillShowsItsTextBeforeRetracting() async throws {
-        let own = OwnOverlay(reduceMotion: false)
-        let overlay = own.overlay
+        let own = OwnOverlay()
+        let overlay = own { NotchOverlay(reduceMotion: { false }) }
         let began = ContinuousClock.now
         await overlay.show(state: .acting, detail: "Abrindo Calculadora")
         await overlay.show(state: .idle, detail: nil)

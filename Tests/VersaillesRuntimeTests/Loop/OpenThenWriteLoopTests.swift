@@ -90,6 +90,16 @@ struct OpenThenWriteLoopTests {
         #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
     }
 
+    @Test("Called by the start of its name, in front with the cursor: the words alone", arguments: ["escreve bom dia no editor", "write bom dia in the editor"])
+    func startOfTheName(_ asked: String) async {
+        var editor = ItemMac.editor("Editor de Texto", "com.apple.TextEdit", pid: 605, menu: "Novo")
+        (editor.pages, editor.cursor) = (["rascunho\n"], 0)
+        let apps = [ItemMac.browser, editor], room = ItemRoom(ItemMac(front: "Editor de Texto", apps), installed: apps, probes: true)
+        await room.say(asked, locale: asked.hasPrefix("write") ? "en-US" : "pt-BR")
+        #expect(room.mac.pages("Editor de Texto") == ["rascunho\nbom dia"], "\(room.mac.done) \(room.lines)")
+        #expect(room.plansAsked == 0 && room.textsAsked == 0, "\(room.lines)")
+    }
+
     @Test("A text to be made is still written by the text model", arguments: [["abre as Notas e escreve um poema sobre o mar"], ["abre as Notas", "e escreve um poema sobre o mar"]])
     func composed(_ pieces: [String]) async {
         let room = Self.room(front: "Ardia")

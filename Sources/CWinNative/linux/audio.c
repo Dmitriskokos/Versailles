@@ -104,6 +104,15 @@ static void on_source(pa_context *context, const pa_source_info *info, int end, 
     microphone->is_muted = info->mute;
 }
 
+// Asked on a connection of its own: to one that has been open for a while, pipewire-pulse (seen with 1.6.2) may go on telling
+// the default that was, and say nothing of the change.
+static void find_defaults(Defaults *defaults) {
+    Server server = {0};
+    if (!enter(&server)) return;
+    finish(&server, pa_context_get_server_info(server.context, on_server, defaults));
+    leave(&server);
+}
+
 // The one the person chose, or any other real one.
 static int find_microphone(Server *server, Microphone *microphone) {
     Defaults defaults = {0};
@@ -286,7 +295,7 @@ int versailles_win_set_output_muted(const char *name, int muted) {
 // ----------------------------------------------------------------- input ----
 
 typedef struct {
-    atomic_int stop, is_muted;
+    atomic_int stop, is_muted, is_asked;
     atomic_int_least64_t latency;
     pthread_t thread;
     versailles_linux_audio_calls calls;
@@ -376,7 +385,7 @@ static void look_at_what_plays(Server *server, Played *played) {
     Output output = {0};
     Sounding sounding = {0};
     const int is_told = finish(server, pa_context_get_sink_input_info_list(server->context, on_sound, &sounding));
-    if (sounding.any) finish(server, pa_context_get_server_info(server->context, on_server, &defaults));
+    if (sounding.any) find_defaults(&defaults);
     if (defaults.sink[0]) finish(server, pa_context_get_sink_info_by_name(server->context, defaults.sink, on_sink, &output));
     // A server that does not say may be playing anywhere.
     const int is_elsewhere = !is_told || (sounding.any && plays_elsewhere(server, &sounding, &output));
@@ -600,14 +609,25 @@ static int32_t open_the_chosen(Input *input, Server *server, Ear *ear) {
         : PA_CONTEXT_IS_GOOD(pa_context_get_state(server->context)) ? VERSAILLES_WIN_AUDIO_ERR_NO_DEVICE : VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE;
 }
 
-// The person chose another one, or muted this one.
+// The person chose another one, or muted this one. A connection of its own says which, for the reason in find_defaults.
 static void look_at_the_choice(Input *input, Server *server, const Ear *ear, Ear *next) {
-    Microphone microphone;
-    if (!find_microphone(server, &microphone)) return;
-    atomic_store(&input->is_muted, microphone.is_muted);
-    const int is_heard = strcmp(microphone.name, ear->name) == 0;
-    if (next->stream && (is_heard || strcmp(microphone.name, next->name) != 0)) close_ear(next);
-    if (!is_heard && !next->stream) open_ear(server, next, microphone.name);
+    char name[256];
+    int muted = 0;
+    if (!versailles_win_default_microphone_info(name, sizeof name, NULL, NULL, NULL, &muted)) return;
+    atomic_store(&input->is_muted, muted);
+    const int is_heard = strcmp(name, ear->name) == 0;
+    if (next->stream && (is_heard || strcmp(name, next->name) != 0)) close_ear(next);
+    if (!is_heard && !next->stream) open_ear(server, next, name);
+}
+
+// When to ask again with nothing told: a few times after a change, for the server may tell of one before it is made, and then
+// once in a long while for one that it never told (see find_defaults). The listening for the name stays open all day, and each
+// time is a connection.
+static int64_t next_look(int64_t changed, int64_t looked) {
+    static const int after[] = {300, 1000, 3000, 10000};
+    for (size_t i = 0; i < sizeof after / sizeof *after; ++i)
+        if (looked < changed + after[i]) return changed + after[i];
+    return looked + 30000;
 }
 
 // The other gives sound, and the one that is heard has told all it heard before that: it does not wait long for it.
@@ -625,6 +645,8 @@ static void *listen_to_microphone(void *data) {
     Ear ear = {0}, next = {0};
     Piece piece = {0};
     int failed = 0, is_open = 0;
+    // When the choice last changed, as far as is known, and when it was last looked at.
+    int64_t changed = now_ms(), looked = changed;
     const int entered = played && enter(&server);
     int32_t why = entered ? open_the_chosen(input, &server, &ear) : VERSAILLES_WIN_AUDIO_ERR_CAPTURE_SERVICE;
     if (!why && ear.stream) {
@@ -644,8 +666,14 @@ static void *listen_to_microphone(void *data) {
             is_open = 1;
             input->calls.on_open(input->context);
         }
-        if (played->chosen) {
+        if (atomic_exchange(&input->is_asked, 0)) played->chosen = 1;
+        const int64_t now = now_ms();
+        if (played->chosen) changed = now;
+        if (played->chosen || now >= next_look(changed, looked)) {
             played->chosen = 0;
+            looked = now;
+            // The output it compares with is chosen the same way.
+            played->look = 1;
             look_at_the_choice(input, &server, &ear, &next);
         }
         if (played->look) {
@@ -671,7 +699,8 @@ static void *listen_to_microphone(void *data) {
         // What played is another way from this one, and is to be learned again.
         stop_waiting(input, played);
         stop_comparing(played);
-        played->look = 1;
+        // The one opened here may not be the one chosen: the connection that says which has been open for a while.
+        played->look = played->chosen = 1;
         close_ear(&ear);
         if (failed == 3) why = VERSAILLES_WIN_AUDIO_ERR_DISCONNECTED;
         else if (next.stream) {
@@ -708,6 +737,10 @@ void *versailles_linux_audio_input_start(const versailles_linux_audio_calls *cal
 }
 
 int64_t versailles_win_audio_input_latency(void *handle) { return handle ? atomic_load(&((Input *)handle)->latency) : 0; }
+
+void versailles_linux_audio_input_look_again(void *handle) {
+    if (handle) atomic_store(&((Input *)handle)->is_asked, 1);
+}
 
 int versailles_linux_audio_input_is_muted(void *handle) { return handle && atomic_load(&((Input *)handle)->is_muted); }
 

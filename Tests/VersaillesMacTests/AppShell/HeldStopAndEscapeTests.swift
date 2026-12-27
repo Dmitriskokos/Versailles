@@ -184,6 +184,33 @@ struct HeldStopAndEscapeTests {
         await f.controller.shutdown()
     }
 
+    // MARK: - Words written, request still running
+
+    /// The step waited on a question of the system, and the pill blamed the transcription.
+    @Test func aLongTurnAfterTheFinalWordsIsNoSilentTranscription() async {
+        let model = InvocationPanelModel()
+        let voice = Voice(), coordinator = Coordinator(holdFirst: true, ignored: []), screen = Screen()
+        let controller = InvocationPanelController(
+            model: model, voice: voice, coordinator: coordinator,
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: UnexercisedClocks.voiceLimit,
+            audioLimit: .seconds(600), watchdogSleep: UnexercisedClocks.watchdogSleep,
+            present: {}, dismiss: { screen.dismissed() }, announce: { screen.announced($0) },
+            frontmostApplication: { "com.apple.Safari" }, frontmostLimit: .zero)
+        controller.configureLiveSpeech(fastPath: RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [])).fastPath,
+                                       applicationNames: { [] })
+        controller.open(hold: true)
+        voice.emit(.transcript(transcript("abre o arquivo lista", final: false)))
+        controller.endHold(.talk)
+        #expect(controller.isWaitingOnTheRecognizer, "let go, and the words are still to come")
+        voice.emit(.transcript(transcript("abre o arquivo lista de compras", final: true)))
+        voice.emit(.endpointReached)
+        await coordinator.wait { $0.contains("start:abre o arquivo lista de compras") }
+        #expect(!controller.isWaitingOnTheRecognizer)
+
+        await coordinator.release()
+        await controller.shutdown()
+    }
+
     // MARK: - 3b. A stop said in the middle
 
     @Test func aStopSaidWhileATurnRunsInterruptsItAtOnceAndDropsTheClausesBeforeIt() async {

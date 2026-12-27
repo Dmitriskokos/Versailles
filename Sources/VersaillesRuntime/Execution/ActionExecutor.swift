@@ -265,6 +265,8 @@ private actor ExecutorInterruptState {
     private struct ActiveStep {
         let cancel: @Sendable () -> Void
         var interruptSource: InterruptSource?
+        /// The system may be asking the person something for it: a click or a key is the answer, and only Esc stops.
+        var mayBeAsking = false
     }
 
     private var detector: ExecutionInterruptDetector
@@ -275,8 +277,8 @@ private actor ExecutorInterruptState {
         self.detector = detector
     }
 
-    func beginStep(id: UUID, cancel: @escaping @Sendable () -> Void) {
-        activeSteps[id] = ActiveStep(cancel: cancel, interruptSource: nil)
+    func beginStep(id: UUID, mayBeAsking: Bool = false, cancel: @escaping @Sendable () -> Void) {
+        activeSteps[id] = ActiveStep(cancel: cancel, interruptSource: nil, mayBeAsking: mayBeAsking)
     }
 
     func endStep(id: UUID) -> InterruptSource? {
@@ -304,7 +306,7 @@ private actor ExecutorInterruptState {
         }
 
         // Mouse and non-Escape keyboard activity only interrupts while a step is actively running.
-        guard !activeSteps.isEmpty, let source = detector.consume(event) else { return }
+        guard activeSteps.values.contains(where: { !$0.mayBeAsking }), let source = detector.consume(event) else { return }
         await triggerInterrupt(source, eventBus: eventBus)
     }
 
@@ -749,7 +751,7 @@ public struct ActionExecutor: Sendable {
         var refused: ScreenOutOfReach?
         do {
             try await withTaskCancellationHandler {
-                await interruptSession.state.beginStep(id: stepID) {
+                await interruptSession.state.beginStep(id: stepID, mayBeAsking: PermissionWait.folder(of: step.action, on: system) != nil) {
                     executionTask.cancel()
                 }
                 interruptSession.startMonitoring(eventBus: eventBus)
