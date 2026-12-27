@@ -5,16 +5,23 @@ import Foundation
 struct VoiceModelIndex: Equatable, Sendable {
     let bytes: Int64
     let sha256: String
+    /// The SHA-256 of the encoder it is made from.
+    let model: String
+    var engine: String = WindowsVoiceModel.engine.sha256
 
-    private static let model = "encoder.int8.onnx"
+    private static let encoder = "encoder.int8.onnx"
     private static let name = "encoder.index.onnx"
-    /// Empty from before the first opening until the engine has opened the index: found like that, it is not tried again.
     private static let note = "encoder.index.txt"
-    private static let opened = Data("opened".utf8)
     /// Everything it leaves in the folder of the model.
     static let files = [name, name + ".part", note]
     /// Two engines may open the same model at once.
     private static let lock = NSLock()
+
+    /// Written in the note from before the first opening. Found like that when the app opens again, the engine may have ended the
+    /// app, or the person did, or the power: it is tried once more, and after that no longer.
+    private enum State: String {
+        case opening, openingAgain, refused, opened
+    }
 
     /// Calls `load` with the encoder to open: the index, or the model itself when there is any trouble with the index.
     func open(in folder: URL, load: (_ encoder: String) -> UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
@@ -22,12 +29,17 @@ struct VoiceModelIndex: Equatable, Sendable {
             let note = folder.appendingPathComponent(Self.note)
             if isReady(in: folder) {
                 if let handle = load(Self.name) {
-                    if (try? Data(contentsOf: note)) != Self.opened { try? Self.opened.write(to: note) }
+                    WindowsTrace.log("parakeet: index in use")
+                    if state(in: note) != .opened {
+                        // Left as it was, it would count as an opening that ended the app.
+                        do { try write(.opened, to: note) } catch { try? FileManager.default.removeItem(at: note) }
+                    }
                     return handle
                 }
-                WindowsTrace.log("parakeet: the engine did not open the index")
+                WindowsTrace.log("parakeet: index not in use: the engine did not open it")
+                try? write(.refused, to: note)
             }
-            let handle = load(Self.model)
+            let handle = load(Self.encoder)
             // With the model refused too, the fault is not the index's.
             if handle == nil { try? FileManager.default.removeItem(at: note) }
             return handle
@@ -41,26 +53,41 @@ struct VoiceModelIndex: Equatable, Sendable {
     /// The same for whatever model is in the folder at `path`: one with no index opens as it is.
     static func open(_ path: String, load: (_ encoder: String) -> UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
         let folder = URL(fileURLWithPath: path)
-        guard let index = pinned(for: folder) else { return load(model) }
+        guard let index = pinned(for: folder) else { return load(encoder) }
         return index.open(in: folder, load: load)
     }
 
     private func isReady(in folder: URL) -> Bool {
         let index = folder.appendingPathComponent(Self.name), note = folder.appendingPathComponent(Self.note)
-        let known = try? Data(contentsOf: note)
-        guard known == nil || known == Self.opened else { return false }
-        let isThere = isPinned(index)
-        if known != nil, isThere { return true }
-        do {
-            // The engine may end the app, and nothing after that would run: this is written first.
-            try Data().write(to: note)
-            if !isThere { try make(index, from: folder.appendingPathComponent(Self.model)) }
-            return true
-        } catch {
-            WindowsTrace.log("parakeet: no index: \(type(of: error))")
-            try? FileManager.default.removeItem(at: note)
+        let known = state(in: note)
+        if known == .openingAgain || known == .refused {
+            WindowsTrace.log("parakeet: index not in use: \(known == .refused ? "the engine did not open it before" : "the app ended twice while it opened")")
             return false
         }
+        let isThere = known != nil && isPinned(index)
+        if known == .opened, isThere { return true }
+        do {
+            // Before the note: an app that ends while it is made has not tried it.
+            if !isThere { try make(index, from: folder.appendingPathComponent(Self.encoder)) }
+            // The engine may end the app, and nothing after that would run.
+            try write(known == .opening ? .openingAgain : .opening, to: note)
+            return true
+        } catch {
+            WindowsTrace.log("parakeet: index not in use: \(type(of: error))")
+            try? FileManager.default.removeItem(at: index)
+            return false
+        }
+    }
+
+    /// Nil when there is no note, or it was written with another engine or for another model: it says nothing of these.
+    private func state(in note: URL) -> State? {
+        guard let words = (try? String(contentsOf: note, encoding: .utf8))?.split(separator: " ").map(String.init),
+              words.count == 3, words[0] == engine, words[1] == model else { return nil }
+        return State(rawValue: words[2])
+    }
+
+    private func write(_ state: State, to note: URL) throws {
+        try Data("\(engine) \(model) \(state.rawValue)".utf8).write(to: note)
     }
 
     private func isPinned(_ file: URL) -> Bool {
@@ -94,7 +121,7 @@ struct VoiceModelIndex: Equatable, Sendable {
                         return nil
                     }
                     guard let weights else { return light }
-                    for (key, value) in [("location", Self.model), ("offset", "\(weights.lowerBound)"), ("length", "\(weights.count)")] {
+                    for (key, value) in [("location", Self.encoder), ("offset", "\(weights.lowerBound)"), ("length", "\(weights.count)")] {
                         light += Protobuf.field(13, Protobuf.field(1, Data(key.utf8)) + Protobuf.field(2, Data(value.utf8))) // external_data
                     }
                     return light + [14 << 3, 1] // data_location = EXTERNAL

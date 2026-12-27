@@ -44,13 +44,15 @@ struct WindowsVoiceModel: Equatable, Sendable {
 
     private static let tokensHash = "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
 
+    private static let parakeetEncoder: File = parakeet("encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8")
+
     /// The encoder comes last in each: with it there, everything is.
-    static let parakeet = WindowsVoiceModel(id: "parakeet-v3", name: "Parakeet v3", folderName: "parakeet-tdt-0.6b-v3", files: [
+    static let parakeet: WindowsVoiceModel = WindowsVoiceModel(id: "parakeet-v3", name: "Parakeet v3", folderName: "parakeet-tdt-0.6b-v3", files: [
         parakeet("tokens.txt", 93_939, tokensHash),
         parakeet("joiner.int8.onnx", 6_355_277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
         parakeet("decoder.int8.onnx", 11_845_274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
-        parakeet("encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
-    ], index: VoiceModelIndex(bytes: 42_459_843, sha256: "e05bd2a9b77cd1579364a98baa047a68b0cc6f0b8e6ee98c2107baf86e48c337"))
+        parakeetEncoder,
+    ], index: VoiceModelIndex(bytes: 42_459_843, sha256: "e05bd2a9b77cd1579364a98baa047a68b0cc6f0b8e6ee98c2107baf86e48c337", model: parakeetEncoder.sha256))
 
     /// The `.data` names are written inside the `.onnx` files, so those keep theirs.
     static let fluidPro = WindowsVoiceModel(id: "fluid-speech-pro", name: "Fluid Speech Pro", folderName: "fluid-speech-pro", files: [

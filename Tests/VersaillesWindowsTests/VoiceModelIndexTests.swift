@@ -78,7 +78,7 @@ import Testing
     private func pinned() throws -> VoiceModelIndex {
         let copy = root.appendingPathComponent("pinned")
         try VoiceModelIndex.made(from: Data(Self.whole)).write(to: copy)
-        return VoiceModelIndex(bytes: WindowsVoiceModels.bytes(at: copy), sha256: try #require(WindowsVoiceModels.sha256(copy)))
+        return VoiceModelIndex(bytes: WindowsVoiceModels.bytes(at: copy), sha256: try #require(WindowsVoiceModels.sha256(copy)), model: "model", engine: "engine")
     }
 
     private func putModel(_ bytes: [UInt8] = VoiceModelIndexTests.whole) throws { try Data(bytes).write(to: folder.appendingPathComponent("encoder.int8.onnx")) }
@@ -137,7 +137,7 @@ import Testing
         #expect(try !names().contains("encoder.index.onnx"))
     }
 
-    /// A full disk takes the empty note and not the index.
+    /// A full disk takes the note and not the index.
     @Test func aFullDiskOpensTheModelAndTheIndexComesWhenThereIsRoom() throws {
         let index = try pinned(), full = path("encoder.index.onnx.part")
         try putModel()
@@ -164,7 +164,8 @@ import Testing
     }
 
     /// What is on the disk while the engine opens the index is what the next start finds if the app dies there.
-    private func diskWhenTheAppDies(_ index: VoiceModelIndex) throws -> URL {
+    private func diskWhenTheAppDies(_ index: VoiceModelIndex, in folder: URL? = nil) throws -> URL {
+        let folder = folder ?? self.folder
         let after = root.appendingPathComponent("after-\(UUID().uuidString)")
         var copied = false
         _ = index.open(in: folder) { encoder in
@@ -176,11 +177,66 @@ import Testing
         return after
     }
 
-    @Test func anAppThatDiedInTheFirstOpeningDoesNotTryItAgain() throws {
+    @Test func anAppThatDiedInTwoOpeningsDoesNotTryItAgain() throws {
+        let index = try pinned()
+        try putModel()
+        let after = try diskWhenTheAppDies(index, in: diskWhenTheAppDies(index))
+        for _ in 1...3 { #expect(opened(index, in: after) == ["encoder.int8.onnx"]) }
+    }
+
+    /// It may have been the person, or the power.
+    @Test func anAppThatDiedInOneOpeningTriesItOnceMoreAndKeepsWhatOpens() throws {
         let index = try pinned()
         try putModel()
         let after = try diskWhenTheAppDies(index)
-        for _ in 1...3 { #expect(opened(index, in: after) == ["encoder.int8.onnx"]) }
+        #expect(opened(index, in: after) == ["encoder.index.onnx"])
+        #expect(opened(index, in: try diskWhenTheAppDies(index, in: diskWhenTheAppDies(index, in: after))) == ["encoder.index.onnx"])
+    }
+
+    /// What the app leaves when it ends while it makes the index: a part, and no note.
+    @Test func aHalfMadeIndexIsMadeAgainAndLeavesNoPart() throws {
+        let index = try pinned()
+        try putModel()
+        try Data("half".utf8).write(to: path("encoder.index.onnx.part"))
+        #expect(opened(index) == ["encoder.index.onnx"])
+        #expect(try names() == ["encoder.int8.onnx", "encoder.index.onnx", "encoder.index.txt"])
+    }
+
+    /// The index opened and only the note could not say so.
+    @Test func aNoteThatCannotBeWrittenAfterTheOpeningIsNoFailure() throws {
+        let index = try pinned(), note = path("encoder.index.txt")
+        try putModel()
+        for _ in 1...3 {
+            var asked: [String] = []
+            _ = index.open(in: folder) { encoder in
+                asked.append(encoder)
+                try? FileManager.default.removeItem(at: note)
+                try? FileManager.default.createDirectory(at: note.appendingPathComponent("x"), withIntermediateDirectories: true)
+                return UnsafeMutableRawPointer(bitPattern: 1)
+            }
+            #expect(asked == ["encoder.index.onnx"])
+        }
+    }
+
+    @Test func anotherEngineTriesTheIndexAgain() throws {
+        let index = try pinned()
+        var newer = index
+        newer.engine = "newer"
+        try putModel()
+        let refused = try diskWhenTheAppDies(index, in: diskWhenTheAppDies(index))
+        #expect(opened(newer, in: refused) == ["encoder.index.onnx"])
+        // That the engine before opened it says nothing of this one, which may end the app.
+        _ = opened(index)
+        #expect(opened(newer, in: try diskWhenTheAppDies(newer, in: diskWhenTheAppDies(newer))) == ["encoder.int8.onnx"])
+    }
+
+    @Test func theIndexOfAnotherModelIsNotUsed() throws {
+        let index = try pinned(), other = VoiceModelIndex(bytes: index.bytes, sha256: index.sha256, model: "other", engine: index.engine)
+        try putModel()
+        _ = opened(index)
+        // With no model to make it from, only the one that was there could open.
+        try FileManager.default.removeItem(at: path("encoder.int8.onnx"))
+        #expect(opened(other) == ["encoder.int8.onnx"])
     }
 
     @Test func anAppClosedInALaterOpeningKeepsTheIndex() throws {
@@ -195,7 +251,7 @@ import Testing
         try putModel()
         _ = opened(index)
         try FileManager.default.removeItem(at: path("encoder.index.onnx"))
-        #expect(opened(index, in: try diskWhenTheAppDies(index)) == ["encoder.int8.onnx"])
+        #expect(opened(index, in: try diskWhenTheAppDies(index, in: diskWhenTheAppDies(index))) == ["encoder.int8.onnx"])
     }
 
     /// Two engines of the same model open together: the trial of one is not a death to the other.
