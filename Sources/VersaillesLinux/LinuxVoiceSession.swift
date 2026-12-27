@@ -661,8 +661,9 @@ extension WindowsSessionAssembly {
     /// The model that is here and not in use, which reads again what the first one did not understand (`WindowsSecondHearing`).
     func otherParakeet(_ model: WindowsVoiceModel) -> WindowsParakeet? { engine(of: model, at: \.secondParakeet) }
 
+    /// Nil for a model that was removed: a session made before that still asks for it, and it would be told as damaged.
     private func engine(of model: WindowsVoiceModel, at place: WritableKeyPath<VoiceState, WindowsParakeet?>) -> WindowsParakeet? {
-        guard let folder = voiceModels.folder(of: model) else { return nil }
+        guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock {
             if let engine = voiceState[keyPath: place], engine.folder == folder, !engine.didFailToLoad { return engine }
             let engine = LinuxParakeet.engine(in: folder, waits: place == \.parakeet, verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },

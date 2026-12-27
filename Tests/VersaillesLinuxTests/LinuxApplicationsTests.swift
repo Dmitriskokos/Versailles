@@ -159,6 +159,30 @@ struct LinuxApplicationsTests {
         #expect(CatalogAndFolders(catalog: InstalledAppsCatalog(initialApps: [])).resolveExactApplication(named: name)?.bundleID == name)
     }
 
+    @Test("What this system has no hand for goes to the model, as any other request, and is not done nor said to be",
+          arguments: ["ativa o modo escuro", "desliga o modo escuro", "aumenta o brilho", "coloca o brilho em 40%", "desliga o wi-fi", "liga o wi-fi",
+                      "abre as configurações de som", "abre as configurações do wi-fi", "turn on dark mode", "set the brightness to 40%", "turn off wi-fi",
+                      "open sound settings"])
+    func goesToTheModel(_ text: String) {
+        #expect(steps(of: text).isEmpty)
+    }
+
+    @Test("The volume by its number is done here", arguments: ["coloca o volume em 40%", "set the volume to 40%"])
+    func volumeByNumber(_ text: String) throws {
+        let level = try KeyCombo(key: "volume-40")
+        #expect(steps(of: text) == [.press(level)])
+    }
+
+    /// With what the app has a control for (`WindowsSessionAssembly.makeRouter`).
+    private func steps(of text: String) -> [Action] {
+        var config = FastPathConfig.default
+        config.systemFolders = LinuxApplicationController.systemFolders
+        config.settings = [.volume]
+        let said = Transcript(id: UUID(), text: text, isFinal: true, locale: text.contains(/^(turn|set|open)/) ? "en-US" : "pt-BR", startedAt: .now,
+                              updatedAt: .now, providerID: FastPathEngine.typedProviderID)
+        return FastPathEngine(config: config).evaluate(transcript: said, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions
+    }
+
     @Test("A terminal nobody heard of is still a terminal for the gate")
     func unknownTerminal() {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-terminal-\(UUID().uuidString)")
