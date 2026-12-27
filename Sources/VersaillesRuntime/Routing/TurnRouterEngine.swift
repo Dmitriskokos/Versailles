@@ -490,6 +490,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
                 step.textPlacement = fast.textPlacement
+                step.isAllThatWasAsked = actions.count == 1 && fast.remainder == nil
                 return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
