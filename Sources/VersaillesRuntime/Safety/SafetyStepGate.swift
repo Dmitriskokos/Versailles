@@ -629,7 +629,7 @@ public struct SafetyStepGate: StepGate {
         if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot, beside: element) }
         let asksToPay = preferences.asks(before: .payOrBuy)
         if !asksToPay, step.origin == .planner, input.speaker == .person, let element, let snapshot = input.snapshot,
-           !snapshot.truncated, snapshot.offscreenLeftOut != true,
+           !snapshot.truncated, snapshot.offscreenLeftOut != true, CommandGrammar.asksToStepForward(input.userRequestText),
            CommandGrammar.stepForward(on: snapshot) == .local([.click(target: .element(element.id), button: .left, count: 1)]) {
             // A second take on "avança" has to name the very same button as the grammar, not just one with a similar label.
             switch step.action {
