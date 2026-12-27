@@ -163,6 +163,30 @@ struct MusicFilterTests {
         lane.close()
     }
 
+    /// The delay was measured with one output. The next one, a television on HDMI, does not say it holds the sound back, and does
+    /// for 2 s: nothing of what was known of the first counts for it.
+    @Test func theDelayOfOneOutputIsNotTheNextOnes() async throws {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 3
+        for _ in 0..<70 { hear(lane, filter) }
+        var television = FakeMusicMac.loudspeaker
+        television.device = 2
+        mac.change(television, filter)
+        // Late sound is not taken out.
+        mac.canceller.leavesTheMusic.value = true
+        for _ in 0..<100 { hear(lane, filter, gain: 0) }
+        let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
+        let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
+        let player = PlayedSpeech { samples in
+            // The audio ends with the microphone, 1.2 s after the first word, and the video said it 2 s before it was heard.
+            let first = Double(samples.count) / 16_000 - 1.2 - 2
+            return first < 0 ? .init(text: "", times: []) : .init(text: "abre as Notas", times: (0...3).map { first + 0.3 * Double($0) })
+        }
+        #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
+        lane.close()
+    }
+
     /// The real canceller, and a room that hears the video `delay` seconds after the Mac played it. `mayBeLate`: as AirPlay says of itself.
     /// `then`: in the middle of the words the sound goes to another output, which holds it back for so long.
     @Test("a video heard late is no person", arguments: [
