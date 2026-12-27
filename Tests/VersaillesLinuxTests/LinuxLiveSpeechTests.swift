@@ -132,8 +132,12 @@ private final class UnansweredOverlay: Overlay {
                 return false
             }
         }
-        /// A test hears faster than the clock, from a moment that was already. What is said from here on is said now.
-        func isNow() { now = max(now, WindowsAudioInput.hostTimeNanos()) }
+        /// A test hears faster than the clock, from a moment that was already, and may be ahead of it by now. What is said from here on is said
+        /// now. A microphone hears nothing that is still to come, and the gate does not take an answer that began later than it ends.
+        func isNow() async throws {
+            while case let clock = WindowsAudioInput.hostTimeNanos(), clock < now { try await Task.sleep(for: .nanoseconds(Int64(now - clock))) }
+            now = WindowsAudioInput.hostTimeNanos()
+        }
         /// At the pace of a person: a loud sound that goes on for long enough is the noise of the room.
         func talks(for milliseconds: Int) async throws { try await hears(12_000, for: milliseconds) }
         func pauses(for milliseconds: Int) async throws { try await hears(0, for: milliseconds) }
@@ -159,7 +163,7 @@ private final class UnansweredOverlay: Overlay {
         func call() async throws {
             assembly.heard(.hotkeyPressed)
             // What was heard before it is not of this request, and hearing up to it would take as long as the computer is slow.
-            isNow()
+            try await isNow()
             try await talks(until: "it hears the person") { isHeard }
         }
         /// The person stops talking, and the room is quiet until something happens.
@@ -334,7 +338,7 @@ private final class UnansweredOverlay: Overlay {
         // It takes a moment to read: a voice that begins with the question on the screen began before it.
         try await app.pauses(for: 500)
         app.writer.ends(with: answer)
-        app.isNow()
+        try await app.isNow()
         try await app.talks(until: "the person answers") { app.assembly.voiceOfTheSession?.isHearing == true }
         try await app.pauses(until: "it is answered") { await app.assembly.currentSession()?.pendingQuestion == nil }
         try await app.rests()
@@ -351,7 +355,7 @@ private final class UnansweredOverlay: Overlay {
         let sentences = app.writer.sentences
         try await app.pauses(until: "the sentence ends") { app.writer.sentences > sentences }
         app.writer.ends(with: "Confirmar.")
-        app.isNow()
+        try await app.isNow()
         // It begins with the question there, and ends without it.
         for _ in 0..<100 where await app.assembly.currentSession()?.pendingQuestion != nil { try await app.talks(for: 100) }
         #expect(await app.assembly.currentSession()?.pendingQuestion == nil, "nobody waits for it")
