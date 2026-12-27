@@ -4,9 +4,9 @@ import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesProviders
-import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesMac
+@testable import VersaillesRuntime
 
 @Suite("OpenCode and QuebraGalho in Settings", .timeLimit(.minutes(5))) @MainActor
 struct SharedKeyProviderTests {
@@ -429,8 +429,10 @@ struct SharedKeyProviderTests {
         try await model.save([text, decision], key: Secret("fake-key-for-tests"))
         // The login of the other account, as the account saved it: its name in defaults and its key in the vault.
         let defaults = try #require(UserDefaults(suiteName: harness.suite))
+        let key = Secret("qg-sk-other-account")
         defaults.set("Conta do teste", forKey: "quebraGalho.signIn.name")
-        try await harness.secrets.setSecret(Secret("qg-sk-other-account"), for: SharedKeyService.quebraGalho.secretRef)
+        defaults.set(QuebraGalhoAccount.mark(of: key), forKey: "quebraGalho.signIn.mark")
+        try await harness.secrets.setSecret(key, for: SharedKeyService.quebraGalho.secretRef)
         model.notice = nil
         await model.quebraGalho.load()
         // The list arrives and the replacements are saved in the background: wait until they settle.

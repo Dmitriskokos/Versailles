@@ -279,6 +279,7 @@ Configuração e registro:
   - `frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error>`, com o portão de mudança: só emite quando `changeRatio` passa do limiar;
   - `setActivity(_ level: CaptureActivity) async`, com `.idle` (fps mínimo: o stream continua vivo a cerca de 0,2 fps e não pausa; quem quer zero trabalho chama `stop()`) e `.active` (fps alto, por exemplo 12).
   - `CaptureConfiguration`: `display: DisplayID?`, `maxDimension: Int`, `format: .jpeg(quality) | .png`, `idleFPS`, `activeFPS`, `changeThreshold`, `excludeOwnWindows: Bool`, `showsCursor: Bool`.
+  - Janela de navegador no Windows (27/12/2026): fica coberta na foto até a página dela ser lida. Quando da página só se lê um aviso, ou o Windows diz que um aviso é modal, a janela inteira é coberta e só o aviso fica à mostra. Limite aceito: a página que deixa de se mostrar à leitura sem que o aviso seja dito modal, e que ainda mostra alguma coisa fora dele (um único link que seja), conta como lida.
 - `AccessibilityReader` (ler e agir via AX, com um único dono na plataforma porque compartilha o cache de handles):
   - `frontmostApplication() async throws -> AppRef?`;
   - `frontmostResolution() async throws -> FrontmostResolution` (aditivo, 19/12/2026), com `.external(AppRef)`, `.ownProcess(AppRef)` e `.unknown`. Há uma implementação padrão no protocolo, que traduz `nil` de `frontmostApplication()` como `.unknown`;
@@ -422,9 +423,26 @@ desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha o
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
 (`showWiFiSettings`). Nada nesse caminho usa a rede.
 
-Sem rede, a voz de nuvem não ouve nem fala: o Mac passa a usar o reconhecimento do próprio aparelho (Apple ou
-Parakeet, o que estiver pronto). Se nenhum estiver, `SystemControls.hearsWithoutNetwork` é falso e o aviso diz
-para religar pelo menu do Wi-Fi.
+Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
+`OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
+ainda pode ser lido aqui, e a voz nunca muda no meio. `NetworkLoss` lembra por 10 s que a rede caiu, para uma rede que
+oscila não trocar de voz a cada frase; depois disso, a frase seguinte volta para a voz escolhida. Ele só olha a rede
+quando há uma frase ou uma resposta, sem vigiar nada parado. Desistir de uma frase (Esc, escuta fechada) é
+`VersaillesError.cancelled`, nunca queda de rede.
+
+Com a rede ligada que não responde, quando o aparelho pode ouvir ou falar, a nuvem tem 4 s
+(`OfflineSpeechToText.patience`) sem sinal de vida; passado isso, o aparelho lê o mesmo áudio inteiro, ou fala a mesma
+resposta, e o que a nuvem mandar depois é jogado fora. Uma resposta que já começou na nuvem segue nela. Sinal de vida é a
+transcrição, o primeiro som, ou a resposta a um HEAD sem chave ao endereço do serviço (`HTTPTransport.answers(_:)`, o
+mesmo pedido do aquecimento; `ReachableSpeechProvider` no provedor). A pergunta é repetida a cada 4 s, porque o serviço
+pode responder e emudecer logo depois: um que só demora continua esperado, com o prazo de antes. Sem voz no aparelho, o prazo é o de antes. Se a voz do aparelho falha, a nuvem ainda é tentada antes de a
+escuta fechar.
+
+Se nada no aparelho ouve e a nuvem não responde, a escuta
+fecha com `OfflineSpeechToText.nobodyHears` e a pílula mostra `warning(for:)`; `SystemControls.hearsWithoutNetwork` é
+falso, e o aviso de desligar o Wi-Fi diz para religar pelo menu. No Mac a voz do aparelho é Apple ou Parakeet, o que
+estiver pronto. No Windows, o Parakeet instalado já ouve primeiro; sem ele, a escuta fecha com o aviso, e a resposta é
+lida pela voz do Windows.
 
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
 (privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.

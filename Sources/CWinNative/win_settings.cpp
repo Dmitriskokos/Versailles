@@ -475,6 +475,7 @@ struct Window {
     HFONT fonts[Faces]{};
     HBRUSH fieldBrush = nullptr, keyBrush = nullptr;
     IAccPropServices* names = nullptr;
+    bool ownsCom = false;
     Changed changed;
     std::string waiting; // an update that came in the middle of a click or of a choice
     HWND focused = nullptr, hovered = nullptr;
@@ -506,8 +507,10 @@ RectF exact(const RECT& r) {
     return RectF(static_cast<REAL>(r.left), static_cast<REAL>(r.top), static_cast<REAL>(r.right - r.left), static_cast<REAL>(r.bottom - r.top));
 }
 
+// The app may answer before this comes back, with other items, another page, or by closing the window: no item and nothing of `g` from before is to be
+// used after it, nor after what leaves a field. Who has more to do finds its control again by its `Name`. What is called is a copy: `g` may go meanwhile.
 void tell(const std::wstring& id, const std::wstring& value = L"") {
-    if (g->changed) g->changed(utf8FromWide(id + L"\t" + value));
+    if (const Changed changed = g->changed) changed(utf8FromWide(id + L"\t" + value));
 }
 
 std::wstring textOf(HWND window) {
@@ -517,9 +520,25 @@ std::wstring textOf(HWND window) {
 }
 
 Item* itemOf(HWND window) {
+    if (!g) return nullptr;
     for (Item& item : g->items()) if (window && item.window == window) return &item;
     return nullptr;
 }
+
+// A control, however many times it is made again.
+struct Name {
+    HWND main = g->main;
+    std::wstring page = g->pages[g->shown].id, id;
+    Kind kind;
+    explicit Name(const Item& item) : id(item.id), kind(item.kind) {}
+
+    // Where it is by now: nowhere, once its page is not the one that is shown.
+    Item* now() const {
+        if (!g || g->main != main || g->shown >= g->pages.size() || g->pages[g->shown].id != page) return nullptr;
+        for (Item& item : g->items()) if (item.window && item.kind == kind && item.id == id) return &item;
+        return nullptr;
+    }
+};
 
 bool isTall(Kind kind) { return kind == Kind::Paragraph || kind == Kind::Preview; }
 bool isBelow(Kind kind) { return kind >= Kind::Paragraph && kind <= Kind::Found; }
@@ -1845,7 +1864,7 @@ void tellOrder() {
 
 // What an update waits for has ended. Posted, because the control is still in the middle of it.
 void resume() {
-    if (!g->waiting.empty()) PostMessageW(g->main, WM_APP, 0, 0);
+    if (g && !g->waiting.empty()) PostMessageW(g->main, WM_APP, 0, 0);
 }
 
 // The controls come back. `place` puts them where they go.
@@ -1939,6 +1958,7 @@ bool gripped(HWND window, const Item& item, UINT message, WPARAM w, LPARAM l, LR
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
         if (drag.active) return true;
         SetFocus(window);
+        if (!itemOf(window)) return true; // what the field had changed the page
         drag.grip = window;
         drag.start = mouseOnPage(window, l);
         SetCapture(window);
@@ -2725,7 +2745,9 @@ void commit(Item& item) {
 }
 
 void commitAll() {
-    for (Item& item : g->items()) if (item.window) commit(item);
+    std::vector<Name> fields;
+    for (const Item& item : g->items()) if (item.window && isField(item)) fields.emplace_back(item);
+    for (const Name& field : fields) if (Item* item = field.now()) commit(*item);
 }
 
 // Small letters without accents: who looks for "voz rapida" finds "Voz Rápida".
@@ -3029,9 +3051,9 @@ bool chipHeard(const Item& chip, UINT message, WPARAM w, LPARAM l) {
         return true;
     }
     case BM_CLICK: {
-        const std::wstring id = chip.id;
+        const Name name(chip);
         SetFocus(chip.window);
-        tell(id);
+        if (name.now()) tell(name.id);
         return true;
     }
     case WM_KEYDOWN:
@@ -3133,8 +3155,9 @@ LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
     case WM_KEYDOWN: // from the field to its list
         // Only a new press: holding Backspace to erase the text must not go on into the list.
         if (const Item* adder = w == VK_BACK && !(l & (1 << 30)) && !GetWindowTextLengthW(window) ? adderOf(*item) : nullptr) {
+            const Name name(*adder);
             commit(const_cast<Item&>(*item));
-            tell(adder->id, L"newest");
+            if (name.now()) tell(name.id, L"newest");
             return 0;
         }
         if (item->kind != Kind::Search || (w != VK_DOWN && w != VK_UP)) break;
@@ -3483,7 +3506,14 @@ void refresh(std::vector<Item>& items, std::vector<Item>& next) {
 }
 
 void show(size_t page) {
-    if (page != g->shown) { commitAll(); }
+    if (page != g->shown) {
+        const std::wstring id = g->pages[page].id;
+        commitAll();
+        if (!g) return;
+        const auto there = std::find_if(g->pages.begin(), g->pages.end(), [&](const Page& each) { return each.id == id; });
+        page = static_cast<size_t>(there - g->pages.begin());
+        if (page >= g->tabs.size()) return; // the answer to what was typed has no such page
+    }
     g->ours = true;
     if (IsChild(g->page, GetFocus())) SetFocus(g->tabs[page]);
     SendMessageW(g->page, WM_SETREDRAW, FALSE, 0);
@@ -3639,6 +3669,8 @@ void syncMode(bool nextSetup, std::vector<Page>& pages) {
 }
 
 void receive(const std::string& description, const std::wstring& section) {
+    static unsigned last = 0;
+    const unsigned mine = ++last;
     g->waiting.clear(); // this one is newer
     dropRows();
     const std::vector<Fields> lines = linesOf(description);
@@ -3666,6 +3698,7 @@ void receive(const std::string& description, const std::wstring& section) {
             updateSetupProgress(true);
             if (!sameStep) {
                 if (HWND first = fallbackFocus()) SetFocus(first);
+                if (!g) return;
                 scrollTo(0);
             }
         }
@@ -3678,6 +3711,7 @@ void receive(const std::string& description, const std::wstring& section) {
         for (size_t i = 0; i < pages.size(); ++i)
             if (pages[i].id == section || (section.empty() && pages[i].id == before)) { wanted = i; break; }
         commitAll();
+        if (!g || mine != last) return; // what came meanwhile is newer
         g->ours = true;
         removeControls();
         g->pages.swap(pages);
@@ -3705,7 +3739,7 @@ void receive(const std::string& description, const std::wstring& section) {
     if (!g->setupMode) {
         for (size_t i = 0; i < g->pages.size(); ++i) if (g->pages[i].id == section && i != g->shown) { show(i); break; }
     }
-    if (window.size() > 2 && !window[2].empty()) goTo(window[2]);
+    if (g && window.size() > 2 && !window[2].empty()) goTo(window[2]);
 }
 
 // ---------------------------------------------------------------------------
@@ -3736,6 +3770,7 @@ void heard(HWND control, UINT code) {
     // In a field that adds to a list, a comma ends the word, as on the Mac. The field is emptied here: the next word may be on its way.
     if (code == EN_CHANGE && item->kind == Kind::Text && adderOf(*item) && textOf(control).find(L',') != std::wstring::npos) {
         commit(*item);
+        if (!(item = itemOf(control))) return;
         item->value.clear();
         SetWindowTextW(control, L"");
         return;
@@ -3759,8 +3794,11 @@ void heard(HWND control, UINT code) {
         return;
     case Kind::Button:
         if (code != BN_CLICKED) return;
-        if (item->needsText) { // the keyboard goes back to the field, for the next one
-            if (const Item* field = fieldOf(*item)) { commit(const_cast<Item&>(*field)); SetFocus(field->window); }
+        if (const Item* field = item->needsText ? fieldOf(*item) : nullptr) { // the keyboard goes back to the field, for the next one
+            const Name name(*item), typed(*field);
+            commit(const_cast<Item&>(*field));
+            if (const Item* now = typed.now()) SetFocus(now->window);
+            if (!(item = name.now())) return;
         }
         tell(item->id);
         return;
@@ -3768,6 +3806,7 @@ void heard(HWND control, UINT code) {
         if (code != BN_CLICKED) return;
         if (g->recorder) return stopRecording();
         SetFocus(control);
+        if (!(item = itemOf(control))) return;
         letKeysGo();
         g->recorder = control;
         g->held = (GetKeyState(VK_MENU) < 0 ? MOD_ALT : 0) | (GetKeyState(VK_CONTROL) < 0 ? MOD_CONTROL : 0) | (GetKeyState(VK_SHIFT) < 0 ? MOD_SHIFT : 0);
@@ -3803,7 +3842,9 @@ void enter() {
     if (isButton(*item)) { SendMessageW(focus, BM_CLICK, 0, 0); return; }
     if (item->kind == Kind::Search || item->kind == Kind::Found) return chooseFound(item->kind == Kind::Found ? *item : item[1]);
     if (!isField(*item)) return;
+    const Name name(*item);
     commit(*item);
+    if (!(item = name.now())) return;
     const Item* main = nullptr;
     for (const Item& button : g->items()) {
         if (button.kind != Kind::Button || button.look != L"main" || (button.footer && !g->setupMode)) continue; // Enter does not close Settings
@@ -3996,9 +4037,11 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         if (l && tab != g->tabs.end() && HIWORD(w) == BN_CLICKED && at != g->shown && !g->ours) {
             bool hadLevel = false;
             for (const Item& item : g->items()) if (item.kind == Kind::Level) { hadLevel = true; break; }
+            const std::wstring id = g->pages[at].id;
             show(at);
+            if (!g || g->shown >= g->pages.size() || g->pages[g->shown].id != id) return 0;
             for (HWND each : g->tabs) InvalidateRect(each, nullptr, FALSE);
-            if (hadLevel) tell(L"window.section", g->pages[at].id);
+            if (hadLevel) tell(L"window.section", id);
         }
         return 0;
     }
@@ -4052,15 +4095,18 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             g->setupProgress = nullptr;
         }
         removeControls();
-        tell(L"window.closed");
         return 0;
-    case WM_NCDESTROY:
+    case WM_NCDESTROY: {
         freeLook();
         if (g->names) g->names->Release();
+        const bool ownsCom = g->ownsCom;
+        const Changed changed = std::move(g->changed);
         delete g;
         g = nullptr;
-        CoUninitialize();
+        if (ownsCom) CoUninitialize();
+        if (changed) changed("window.closed\t"); // only now: the app may open another at once
         return 0;
+    }
     default: break;
     }
     return DefWindowProcW(window, message, w, l);
@@ -4079,8 +4125,9 @@ void createWindow(bool hidden, HICON icon) {
         return RegisterClassW(&kind) != 0;
     }();
     if (!registered) return;
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     g = new Window();
+    g->ownsCom = SUCCEEDED(com);
     CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g->names));
 
     POINT cursor;
@@ -4113,12 +4160,13 @@ void open(const std::string& description, const std::string& section, bool hidde
     if (!g) return;
     g->changed = std::move(changed);
     receive(description, wideFromUtf8(section));
+    if (!g) return;
     if (hidden) ShowWindow(g->main, SW_SHOWNOACTIVATE);
     else {
         // For the first window of a program, Windows does what its shortcut or launcher asked, minimized or hidden, instead of
         // what the call says. That was for the start; whoever asks for Settings wants to see it.
         ShowWindow(g->main, SW_SHOW);
-        ui::activate(g->main);
+        if (g) ui::activate(g->main);
     }
 }
 
@@ -4135,8 +4183,9 @@ void update(const std::string& description) {
 
 void close() {
     if (!g) return;
+    const HWND main = g->main;
     commitAll();
-    DestroyWindow(g->main);
+    if (g && g->main == main) DestroyWindow(main);
 }
 
 bool dialogMessage(MSG* message) {
