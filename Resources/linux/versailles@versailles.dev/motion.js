@@ -7,6 +7,13 @@ export const CAPSULE = 56;
 export const FALL = 36;
 export const MOST_WIDE = 640;
 
+export const BAR_WIDTH = 420;
+/** Where the person types: its width with its outline, and what is around the words. */
+export const FIELD = {width: 392, padding: 12, above: 10};
+
+/** As high as its words, from one line to where it scrolls instead. */
+export const fieldHeight = words => Math.min(132, Math.max(46, words));
+
 /** How much lower what hangs from `edge`, around `middle`, has to be for a notice of the system to be read and clicked above it. */
 export function below(notice, middle, edge) {
     const bottom = notice.top + notice.height, half = MOST_WIDE / 2;

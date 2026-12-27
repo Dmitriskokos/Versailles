@@ -30,6 +30,7 @@ export function palette({theme, isDesktopDark, hasContrast}) {
         glass: ink(isLight ? 0xf0f2f7 : 0x1b202b),
         light: isLight ? white(translucent ? 0.4 : 0.38) : ink(0x639eff, translucent ? 0.35 : 0.28),
         text: ink(word),
+        prompt: pick(ink(0x354866), white(0.76), ink(0x1f2f49), white(0.9)),
         detail: ink(pick(0x15468c, ACTION, 0x0b3270, 0xc4f2ff)),
         failed: ink(pick(0xb51532, 0xff9caf, 0x9e0f29)),
         paused: ink(isLight ? 0x33486e : 0xb9cbff),
