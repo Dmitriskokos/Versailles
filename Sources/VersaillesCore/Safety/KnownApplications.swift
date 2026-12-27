@@ -388,7 +388,7 @@ public enum KnownApplications {
     /// search in the browser is not opened over it.
     public static let playerBundleIdentifiers: Set<String> = [
         "com.spotify.client", "com.apple.music", "com.apple.podcasts", "com.apple.tv",
-        "org.videolan.vlc", "com.apple.quicktimeplayerx", "com.deezer.deezer-desktop",
+        "org.videolan.vlc", "com.apple.quicktimeplayerx", "com.deezer.deezer-desktop", "com.tidal.desktop",
     ]
 
     /// The same on Windows, by the name of the executable: the person's player, whichever they installed.
@@ -396,10 +396,17 @@ public enum KnownApplications {
         "spotify", "vlc", "microsoft.media.player", "wmplayer", "applemusic", "itunes", "deezer", "tidal",
     ]
 
+    /// The same on Linux, by the identifier of the desktop entry: the packages of the same players, and those of GNOME.
+    static let playerDesktopNames: Set<String> = [
+        "spotify", "spotify_spotify", "vlc", "vlc_vlc", "rhythmbox", "org.gnome.rhythmbox3", "org.gnome.music", "org.gnome.totem",
+        "org.gnome.showtime", "tidal-hifi", "com.mastermindzh.tidal-hifi", "deezer", "dev.aunetx.deezer",
+    ]
+
     /// A player application, by its identifier here or its executable there. A path says it is Windows on any machine.
     public static func isPlayer(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased(), !id.isEmpty else { return false }
         return playerBundleIdentifiers.contains(id) || isExecutable(id, in: playerExecutableNames, on: system)
+            || system == .linux && playerDesktopNames.contains(id)
     }
 
     /// A browser by bundle identifier: a known family, or the generic rule that a component of the identifier

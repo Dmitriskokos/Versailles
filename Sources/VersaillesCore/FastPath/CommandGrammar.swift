@@ -87,8 +87,8 @@ public struct CommandGrammar: Sendable {
         // --- screen commands said whole: full screen, play/pause, seek, leaving the media, continuous scroll
         if let intent = MediaCommands.intent(words: words) { return .intent(intent) }
 
-        // --- composite guard: two action verbs joined by "e"/"and" -> planner/decision
-        if isComposite(words) { return .noMatch(.compositeCommand) }
+        // --- composite guard: two action verbs joined by "e"/"and", or a second order after an application -> planner/decision
+        if isComposite(words) || namesAnApplicationThenOrders(words, original: originalRemainder) { return .noMatch(.compositeCommand) }
 
         // "vai para o fim da página", "volta para o topo": before the scroll phrases, which would read "desce a
         // pagina ate o fim" as one short scroll.
@@ -178,6 +178,34 @@ public struct CommandGrammar: Sendable {
     }
 
     // MARK: - composite detection
+
+    private static let closingVerbs: Set<String> = ["fecha", "feche", "fechar", "close", "quit", "encerra", "encerre"]
+
+    /// "Abre o Finder. Escreve bom dia", "open Notes then type hello": the name an opening or a closing asks for ends
+    /// where another order starts: after the punctuation the recognizer writes, a word of sequence or the whole name
+    /// of an installed application. Read as part of the name, the second order was lost.
+    private func namesAnApplicationThenOrders(_ words: [String], original: String?) -> Bool {
+        guard words.count >= 3, CompoundRequest.openingVerbs.contains(words[0]) || Self.closingVerbs.contains(words[0]) else { return false }
+        let alignment = OriginalAlignment(words: words, original: original)
+        func isNamed(_ range: Range<Int>) -> Bool {
+            appResolver?.application(wholeNamed: words[range].joined(separator: " ")) != nil
+        }
+        func isWordOfAName(_ index: Int) -> Bool {
+            appResolver.map { $0.cutsAName(words, before: index) || $0.cutsAName(words, before: index + 1) } == true
+        }
+        // "Abre o Dr. Play Studio": the whole of it is an installed application's name, dot and all.
+        if isNamed((["o", "a", "the"].contains(words[1]) ? 2 : 1)..<words.count) { return false }
+        return (2..<words.count).contains { index in
+            CompoundRequest.opensAnOrder(words, at: index)
+                // After "não" or "deixa pra lá" the next order takes the place of the first, and is read as such.
+                // The "Stop" of "Stop Motion Studio" takes nothing back.
+                && !(1..<index).contains { (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0])) && !isWordOfAName($0) }
+                && appResolver?.cutsAName(words, before: index) != true
+                && (alignment.startsClause(atWord: index) || ["depois", "then", "entao"].contains(words[index])
+                    // "Abre o Finder escreve bom dia": a name, then an order, and the two together name nothing.
+                    || (1..<index).contains { isNamed($0..<index) && !isNamed($0..<words.count) })
+        }
+    }
 
     private func isComposite(_ words: [String]) -> Bool {
         guard words.count >= 5 else { return false }
@@ -398,8 +426,8 @@ public struct CommandGrammar: Sendable {
 
     // MARK: - navigation
 
-    private static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
-    private static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
+    static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
+    static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
     private static let nextWords: Set<String> = ["proximo", "proxima", "seguinte", "next"]
     private static let steps: Set<String> = ["passo", "etapa", "pergunta", "questao", "step", "stage", "question"]
 

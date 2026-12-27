@@ -436,6 +436,7 @@ public struct ActionExecutor: Sendable {
     private let interruptSession: InterruptSession
     private let trail: PointerTrail
     private let logSink: (any LogSink)?
+    private let players: (any PlayerTelling)?
 
     /// - Parameters:
     ///   - textInserter: writes a whole text at the keyboard focus without keystrokes ("só colar o texto").
@@ -467,6 +468,7 @@ public struct ActionExecutor: Sendable {
         menuCommand: (any MenuCommandPressing)? = nil,
         style: @escaping @Sendable () -> ActionStyle = { ActionStyle.load() },
         logSink: (any LogSink)? = nil,
+        players: (any PlayerTelling)? = nil,
         system: HostSystem = .current
     ) {
         self.system = system
@@ -485,6 +487,7 @@ public struct ActionExecutor: Sendable {
         self.menuCommand = menuCommand
         self.style = style
         self.logSink = logSink
+        self.players = players
         self.interruptSession = InterruptSession(configuration: configuration)
     }
 
@@ -682,6 +685,11 @@ public struct ActionExecutor: Sendable {
             if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
+                // Its own player is asked directly: the key goes to whichever the system saw last, the video of a page included.
+                if step.resumesAPlayer, await self.players?.play() == true {
+                    await tracker.markEffectApplied()
+                    return
+                }
                 do {
                     try await self.performAction(
                         step.action,

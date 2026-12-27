@@ -827,6 +827,7 @@ struct LoopTestHarness {
         ),
         diagnostics: (@Sendable (String) -> Void)? = nil,
         mediaPlayback: (any MediaPlaybackProbing)? = nil,
+        applications: (any ApplicationController)? = nil,
         newItemMenuProbe: (any NewItemMenuProbing)? = nil,
         recentRequest: RecentRequest = RecentRequest(),
         gateContextEnrichmentProvider: (any StepGateContextEnrichmentProvider)? = nil,
@@ -868,6 +869,7 @@ struct LoopTestHarness {
                 mediaPlayback: mediaPlayback,
                 recentRequest: recentRequest,
                 hostTime: { time.host },
+                applications: applications,
                 clipboardChanges: clipboardChanges
             ),
             configuration: configuration,

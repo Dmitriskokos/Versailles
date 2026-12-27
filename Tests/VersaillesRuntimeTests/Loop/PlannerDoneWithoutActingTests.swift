@@ -13,6 +13,13 @@ import VersaillesTestSupport
 ///   steps of the history are done and must not be repeated, so a repeated request looked done already.
 @Suite("Planner done without acting", .serialized)
 struct PlannerDoneWithoutActingTests {
+    /// Said with the shortcut held: the person called the assistant for these words.
+    private func held(_ text: String) -> Transcript {
+        var transcript = LoopTestFixtures.transcript(text)
+        transcript.origin = .shortcut
+        return transcript
+    }
+
     @Test("A planner that answers only done, with nothing done in the turn, is told to the person")
     func doneWithNothingDoneIsNeverSilent() async {
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
@@ -27,6 +34,57 @@ struct PlannerDoneWithoutActingTests {
         let shown = await harness.overlay.states.filter { $0.0 == .error }.compactMap(\.1)
         #expect(shown == [SpokenMessages.requestNotUnderstood(heard: heard)])
         #expect(await harness.voice.spokenTexts.contains(SpokenMessages.requestNotUnderstood(heard: heard)))
+        await harness.coordinator.stop()
+    }
+
+    @Test("An order to open heard as past, answered only done, gets one more look and is done")
+    func openHeardAsPastIsLookedAtAgain() async {
+        // The held key heard "abre" as "abriu" and the model answered only done: the file stayed closed.
+        let open = LoopTestFixtures.step(.openApplication(name: "Notas"))
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: makePlannedStream([.control(.done)])) },
+            continueHandler: { _, context in context.iteration == 1 ? makePlannedStream([.action(open), .control(.done)]) : nil })
+        let harness = LoopTestHarness(router: router)
+
+        await harness.coordinator.runTurn(transcript: held("Abriu o arquivo lista de compras"))
+        _ = await waitUntil { await harness.coordinator.state == .idle }
+
+        #expect(await harness.executor.executedSteps.map(\.id) == [open.id])
+        #expect(await harness.overlay.states.filter { $0.0 == .error }.isEmpty)
+        let notes = await router.continuationContexts.compactMap(\.plannerNote)
+        #expect(notes.first?.contains("Nothing has been done") == true, "\(notes)")
+        await harness.coordinator.stop()
+    }
+
+    @Test("Done again with nothing done: no third answer is asked for, and the person hears it")
+    func openHeardAsPastDoneTwice() async {
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: makePlannedStream([.control(.done)])) },
+            continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
+        let harness = LoopTestHarness(router: router)
+
+        let heard = "Abriu o arquivo lista de compras"
+        await harness.coordinator.runTurn(transcript: held(heard))
+        _ = await waitUntil { await harness.coordinator.state == .idle }
+
+        #expect(await router.continuationContexts.count == 1)
+        #expect(await harness.executor.executedSteps.isEmpty)
+        let shown = await harness.overlay.states.filter { $0.0 == .error }.compactMap(\.1)
+        #expect(shown == [SpokenMessages.requestNotUnderstood(heard: heard)])
+        await harness.coordinator.stop()
+    }
+
+    @Test("A done on any other words ends at once, as before", arguments: ["Ouais mais c'est bon.", "Abriu o arquivo?", "Abril foi longo"])
+    func otherWordsAreNotAskedAgain(heard: String) async {
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: makePlannedStream([.control(.done)])) },
+            continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
+        let harness = LoopTestHarness(router: router)
+
+        await harness.coordinator.runTurn(transcript: held(heard))
+        _ = await waitUntil { await harness.coordinator.state == .idle }
+
+        #expect(await router.continuationContexts.isEmpty)
         await harness.coordinator.stop()
     }
 

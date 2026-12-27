@@ -88,9 +88,12 @@ public enum ComposerNeighborhood {
 
     /// The button that Return stands for in the field of `target`, when that button may do more than send: the first command
     /// after the field, or else before it. Nil when the field has one that only sends, saves or searches, and when it has none. A
-    /// button that looks disabled counts: the screen may be the one from before the field was filled in.
-    public static func returnButton(for target: TargetContext, in snapshot: AccessibilitySnapshot) -> ScreenElement? {
-        guard let field = target.element, mayHaveAButton(field), let place = snapshot.elements.firstIndex(where: { $0.id == field.id }) else { return nil }
+    /// button that looks disabled counts: the screen may be the one from before the field was filled in. `charges`: whether a button is one that
+    /// charges there, whatever its name says alone.
+    public static func returnButton(for target: TargetContext, in snapshot: AccessibilitySnapshot, charges: (ScreenElement) -> Bool = { _ in false }) -> ScreenElement? {
+        guard let field = target.element, let place = snapshot.elements.firstIndex(where: { $0.id == field.id }) else { return nil }
+        let message = field.role == .textArea && target.sensitiveFlows.contains(.messaging)
+        guard message || mayHaveAButton(field) else { return nil }
         let ancestors = Ancestors(snapshot), items = ancestors.items(around: field)
         // The "Excluir" of a list under the field is about what is in the list. Another cell of the field's own row is about the same.
         func isTheFields(_ element: ScreenElement) -> Bool {
@@ -104,6 +107,12 @@ public enum ComposerNeighborhood {
                 && icon.frame.flatMap { button in field.frame.map { isAfter(button, $0) && gap(button, $0) <= touchingGap } } == true
         }
         for button in Array(after) + (hasAnIcon ? [] : snapshot.elements[..<place].reversed()) where button.role == .button && hasWords(button) && isTheFields(button) {
+            if message {
+                // Return may also start a line. Only a paid send changes the answer for the message.
+                if ActionVerbs.opens(button, with: .send), charges(button) { return button }
+                continue
+            }
+            if charges(button) { return button }
             var there = target
             there.element = button
             there.sensitiveFlows = []

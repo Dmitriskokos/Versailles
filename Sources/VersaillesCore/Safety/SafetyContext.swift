@@ -99,6 +99,13 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var leadsToAnotherPage = false
     /// The screen shows a card or what is charged by the month beside a button that follows somebody. Only `PurchaseClick` looks at it.
     public var showsAPayment = false
+    /// The page may charge at the press, and the name of the target does not say otherwise (`PaymentReading`). Only looked for with "Comprar ou pagar" on.
+    public var tellsItCharges = false
+    /// The target only leaves a cart with nothing on it to pay with (`CartPage`). Only looked for with "Comprar ou pagar" on, and only `PurchaseClick`
+    /// looks at it.
+    public var onlyLeavesTheCart = false
+    /// The dialog around the target speaks of paying only in what the person is writing there. Only `PurchaseClick` looks at it.
+    public var paysOnlyInTheDraft = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.
     public var mayDoMoreThanSend = true
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.

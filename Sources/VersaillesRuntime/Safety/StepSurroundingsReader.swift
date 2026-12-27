@@ -15,15 +15,16 @@ struct StepSurroundingsReader {
     private let flows: Set<SensitiveFlow>
     private let again: StepReread?
     private let snapshot: AccessibilitySnapshot
-    private let tree: ScreenTree
+    private let reading: GateReading
+    private var tree: ScreenTree { reading.tree(in: snapshot) }
 
     static func read(
         _ step: ActionStep, target: ScreenElement?, focus: ScreenElement?, flows: Set<SensitiveFlow>, again: StepReread?,
-        in snapshot: AccessibilitySnapshot?
+        in snapshot: AccessibilitySnapshot?, reading: GateReading = GateReading()
     ) -> StepSurroundings {
         guard let snapshot, let part = Part(step.action, on: target) else { return StepSurroundings() }
         return StepSurroundingsReader(
-            step: step, target: target, focus: focus, flows: flows, again: again, snapshot: snapshot, tree: ScreenTree(snapshot)
+            step: step, target: target, focus: focus, flows: flows, again: again, snapshot: snapshot, reading: reading
         ).read(part)
     }
 
@@ -259,7 +260,7 @@ struct StepSurroundingsReader {
     /// question shows, to be asked again after the yes.
     static func fieldsSent(by step: ActionStep, from target: ScreenElement, in snapshot: AccessibilitySnapshot) -> [ScreenElement] {
         let reader = StepSurroundingsReader(
-            step: step, target: target, focus: nil, flows: [], again: nil, snapshot: snapshot, tree: ScreenTree(snapshot))
+            step: step, target: target, focus: nil, flows: [], again: nil, snapshot: snapshot, reading: GateReading())
         let place = reader.place(of: target)
         let fields = ([target] + place.filter { $0.id != target.id }).filter(reader.isATextBox).filter { !SurfaceClassifier.isSecureTextField($0) }.prefix(4)
         let box = isTextInput(target) ? target : reader.theOnlyText(among: place)?.box
@@ -507,7 +508,7 @@ struct StepSurroundingsReader {
     // MARK: - What goes besides a text
 
     static func isSomethingChosen(for button: ScreenElement, by step: ActionStep, in snapshot: AccessibilitySnapshot) -> Bool {
-        StepSurroundingsReader(step: step, target: button, focus: nil, flows: [], again: nil, snapshot: snapshot, tree: ScreenTree(snapshot))
+        StepSurroundingsReader(step: step, target: button, focus: nil, flows: [], again: nil, snapshot: snapshot, reading: GateReading())
             .isSomethingChosen(for: button)
     }
 
