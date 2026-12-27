@@ -847,7 +847,14 @@ public struct LiveSpeechCoordinator: Sendable {
         guard start >= 0, Array(read[start...]) == ran.segment.words, words.count > start, words.starts(with: read[..<start]) else { return .no }
         let isAsRead = words.starts(with: read)
         // A partial that writes other words waits for the final.
-        guard isAsRead ? words.count > read.count && !LiveSpeechSegmenter.connectors.contains(words[read.count]) : isOver else { return .no }
+        guard isAsRead ? words.count > read.count : isOver else { return .no }
+        if isAsRead, LiveSpeechSegmenter.connectors.contains(words[read.count]) {
+            // "E o brilho" goes on with the same verb, and "e minimiza a janela" is another order.
+            let next = words[read.count...].firstIndex { !LiveSpeechSegmenter.connectors.contains($0) } ?? words.count
+            guard next < words.count else { return isOver ? .no : .stillSaid }
+            let another = classify(tokens.text(from: next), lastActionLine: lastLocalActionLine)
+            if another.isStop || another.isReversible || StopPhrases.opensWithAnOrder(Array(words[next...])) { return .no }
+        }
         let end = LiveSpeechSegmenter.clauseEnd(in: tokens, from: start)
         if isAsRead, end <= read.count { return .no }
         guard isOver || end < words.count else { return .stillSaid }

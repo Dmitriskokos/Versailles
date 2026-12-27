@@ -31,12 +31,17 @@ import Testing
                        origin: .shortcut, endsSegment: paused)
         }
 
+        /// The words of the turns left for the end.
+        var finals: [String] = []
         /// A stop drops what was asked for with it, as the queue does.
         private mutating func run(_ requests: [LiveSpeechRequest]) {
             let stop = requests.lastIndex { if case .stop = $0.kind { true } else { false } } ?? -1
             for request in requests[(stop + 1)...] {
                 guard case let .immediate(order) = request.kind else {
-                    if case let .clauseTurn(order) = request.kind { ask(order.text) } else if case let .finalTurn(order) = request.kind { ask(order.text) }
+                    if case let .clauseTurn(order) = request.kind { ask(order.text) } else if case let .finalTurn(order) = request.kind {
+                        finals.append(order.text)
+                        ask(order.text)
+                    }
                     continue
                 }
                 ask(order.text)
@@ -127,6 +132,29 @@ import Testing
         short.pause(after: said.half)
         short.end(whole + ".")
         #expect(short.computer == today.computer, "no partial: \(whole)")
+    }
+
+    /// "E o brilho" says nothing without the verb before it. `rest`: what the end of the sentence asks for, whole or not.
+    @Test(arguments: [
+        ("Aumenta o volume", "e o brilho", true), ("Aumenta o volume", "e 20%", true), ("Abaixa o som", "e o brilho pela metade", true),
+        ("Turn up the volume", "and the brightness", true), ("Aumenta o volume", "e não o brilho", true),
+        ("Aumenta o volume", "e minimiza a janela", false), ("Aumenta o volume", "e clica em entrar", false), ("Aumenta o volume", "e depois minimiza a janela", false),
+        ("Turn up the volume", "and minimize the window", false), ("Aumenta o volume", "e abre o Notas", false),
+    ])
+    func whatNeedsTheVerbTakesTheWholeSentence(_ said: (half: String, rest: String, isWhole: Bool)) {
+        for hearsTheRest in [true, false] {
+            let whole = said.half + " " + said.rest
+            var speech = Speech(said.half.hasPrefix("Turn") ? "en-US" : "pt-BR")
+            speech.pause(after: said.half)
+            guard speech.computer.volume != 8 else { continue }
+            if hearsTheRest {
+                for end in whole.indices where end > said.half.endIndex && whole[end] == " " { speech.goOn(String(whole[..<end])) }
+                speech.goOn(whole)
+            }
+            speech.end(whole + ".")
+            #expect(speech.finals.allSatisfy { ($0 == whole + ".") == said.isWhole }, "\(speech.finals)")
+            #expect(!said.isWhole || speech.finals.count == 1)
+        }
     }
 
     /// The model wrote "baixa o volume" at the pause, and "Abaixa o volume? Não." at the end.
