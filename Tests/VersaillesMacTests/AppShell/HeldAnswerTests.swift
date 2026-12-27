@@ -593,7 +593,8 @@ struct HeldAnswerTests {
         let answer = bench.press(voice)
         await Self.until { await voice.starts == 1 }
         voice.hear("não", final: true)
-        await Self.until { bench.overlay.presentedHint == "não" }
+        // It refuses as it is heard, with the shortcut still down.
+        await Self.until { !bench.overlay.isAsking }
         answer.release()
         await Self.until { bench.seen.ending != nil }
         #expect(await bench.executor.steps == 0)
