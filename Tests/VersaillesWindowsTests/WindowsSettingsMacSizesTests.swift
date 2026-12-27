@@ -61,12 +61,14 @@ extension WindowsPillTests {
         defer { settings.host.stop() }
         settings.size(760, 560, scale: scale)
         // The control is the row and 8 points under it, where the shadow goes; what comes next starts from the row.
-        func high() throws -> LONG { let r = try settings.rect(settings.named("Ctrl + Alt + Espaço", "STATIC")); return r.bottom - r.top - settings.pixels(8) }
-        #expect(try high() == settings.pixels(128))
+        // The window only hears of the scale: what Windows says of it stays, so `pixels` is not used here.
+        func pixels(_ points: Int) -> LONG { LONG(points * scale / 96) }
+        func high() throws -> LONG { let r = try settings.rect(settings.named("Ctrl + Alt + Espaço", "STATIC")); return r.bottom - r.top - pixels(8) }
+        #expect(try high() == pixels(128))
         #expect(try ends(settings.named("Ctrl + Alt + Espaço", "STATIC")) == (drawn: true, cut: false))
         // Where the guide tries the voice, the Mac gives them more room.
         settings.open([.page(.shortcut, title: "Atalho"), keys, .row("Ouvindo…", "Continue", mark: .microphone, on: .heard)])
-        #expect(try high() == settings.pixels(156))
+        #expect(try high() == pixels(156))
     }
 
     @Test func theChoicesGoSideBySideAsOnTheMac() throws {
