@@ -2191,6 +2191,46 @@ struct AppShellPanelTests {
         #expect(recorder.editorWarning == appText("Esse atalho já está em uso por outro app", "Another app is already using that shortcut"))
     }
 
+    @Test func shortcutKeycapsFollowOnlyTheirOwnActivePage() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let shell = ShellWindow(model: fixture.model, onboarding: false)
+        let scene = shell.scene
+        scene.tab = .shortcut
+        scene.visible = true
+        scene.key = true
+        final class Sink: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override func keyDown(with event: NSEvent) {}
+            override func keyUp(with event: NSEvent) {}
+        }
+        let sink = Sink()
+        shell.window.contentView = sink
+        shell.window.makeFirstResponder(sink)
+        let preview = scene.keycaps
+        preview.show(["Fn", "Ctrl", "F20"])
+        func send(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, _ code: UInt16) throws {
+            shell.window.sendEvent(try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: shell.window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+        }
+        try send(.flagsChanged, .function, 0x3f)
+        #expect(preview.down == ["Fn"])
+        try send(.flagsChanged, [.function, .control], 0x3e)
+        #expect(preview.down == ["Fn", "⌃"])
+        shell.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        #expect(preview.down.isEmpty)
+        try send(.flagsChanged, .control, 0x3b)
+        #expect(preview.down.isEmpty)
+        scene.key = true
+        try send(.keyDown, .function, 0x5a)
+        #expect(preview.down == ["F20"])
+        try send(.keyUp, .function, 0x5a)
+        scene.tab = .voice
+        try send(.flagsChanged, .function, 0x3f)
+        #expect(preview.down.isEmpty)
+    }
+
     @Test func shortcutKeycapsShowEachLivePressWithReducedMotion() throws {
         let recorder = ShortcutRecorder(commitDelay: .seconds(10), suspend: {}, resume: {}, apply: { _ in },
                                         announce: { _ in })

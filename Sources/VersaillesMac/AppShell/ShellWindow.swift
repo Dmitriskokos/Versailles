@@ -12,7 +12,7 @@ private final class SetupWindow: NSWindow {
         if let skip { skip() } else { escape?() }
     }
 
-    var optionChanged: ((Bool) -> Void)?
+    var shortcutEvent: ((NSEvent) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
         if let skip {
@@ -28,7 +28,9 @@ private final class SetupWindow: NSWindow {
             if !event.isARepeat { cancelOperation(nil) }
             return
         }
-        if event.type == .flagsChanged { optionChanged?(event.modifierFlags.contains(.option)) }
+        if event.type == .flagsChanged || event.type == .keyDown || event.type == .keyUp {
+            shortcutEvent?(event)
+        }
         super.sendEvent(event)
     }
 }
@@ -75,7 +77,16 @@ public final class ShellWindow: NSObject, NSWindowDelegate {
             } else { dismiss() }
         }
         if onboarding { scene.demoShown = { [weak model] in model?.demoPageChanged(shown: $0) } }
-        (window as? SetupWindow)?.optionChanged = { [weak scene] in scene?.optionDown = $0 }
+        (window as? SetupWindow)?.shortcutEvent = { [weak scene, weak model] event in
+            guard let scene, scene.key, scene.visible, scene.contentVisible, !scene.animating else { return }
+            guard onboarding ? model?.state.currentStep == .shortcutAndDemo : scene.tab == .shortcut else { return }
+            if onboarding, scene.showingDemo {
+                guard event.type == .flagsChanged else { return }
+                scene.optionDown = event.modifierFlags.contains(.option)
+            } else {
+                scene.keycaps.receive(event)
+            }
+        }
     }
 
     /// The version and its updates.
