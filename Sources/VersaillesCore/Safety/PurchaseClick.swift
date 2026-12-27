@@ -229,7 +229,8 @@ enum PurchaseClick {
         // "Fechar pedido" does not close a window, and "Não" before "continuar sem seguro" declines.
         if closesAnOrder(order, place) { return .unknown }
         if nouns.contains(verb), order.dropFirst().first.map(kinds.contains) == true { return .leads }
-        if place.isPage, goesOn(verb), order.contains("checkout"), namesTheStep(order.filter { !["r", "us", "usd", "brl"].contains($0) }[...]) { return .leads }
+        let goesThere = order.contains("checkout") || order.dropFirst().first.map(["para", "pra", "ao", "to"].contains) == true
+        if place.isPage, goesOn(verb), goesThere, namesTheStep(order.filter { !["r", "us", "usd", "brl"].contains($0) }[...]) { return .leads }
         if verb == "nao" || order.elementsEqual(["no"]) || !place.isPriced && goesOn(verb) && namesTheStep(order) { return .leads }
         if ["em frente", "adiante"].contains(order.dropFirst().joined(separator: " ")) { return .goesOn }
         guard leads(order, place) else { return .unknown }

@@ -339,4 +339,13 @@ struct LastStepOfAPurchaseTests {
     func aPlainNoAndTheDetailsDoNot(_ name: String) async {
         for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
     }
+
+    @Test(arguments: ["Ir para o pagamento R$ 299,90", "Continuar para o pagamento R$ 90,00", "Ir para o carrinho R$ 299,90", "Continue to payment · $29.90"])
+    func thePricedStepThereDoesNot(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
+    }
+
+    @Test func aPricedStartStillAsks() async {
+        #expect(await Self.at("Começar assistindo R$ 19,90", .page, Self.paidWith) == .pays)
+    }
 }

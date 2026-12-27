@@ -446,7 +446,7 @@ struct EndOfAPaymentTests {
     // MARK: What each part of the reading is for
 
     @Test(arguments: [
-        ("Começar teste grátis", ["Depois do teste", "R$", "9,90", "/mês"]), ("Concluir", ["R$ 90,00", "Terminado em 4242"]), ("Continuar para o pagamento R$ 90,00", ["Total: R$ 90,00", "Visa •••• 4242"]),
+        ("Começar teste grátis", ["Depois do teste", "R$", "9,90", "/mês"]), ("Concluir", ["R$ 90,00", "Terminado em 4242"]),
         ("Continuar", ["Total: R$ 90,00", "Forma de pagamento", "10% de desconto no Pix", "Pix"]),
     ]) func itAsksBeside(_ name: String, _ texts: [String]) async {
         #expect(await Self.answers(Self.screen(name, texts))[0])
