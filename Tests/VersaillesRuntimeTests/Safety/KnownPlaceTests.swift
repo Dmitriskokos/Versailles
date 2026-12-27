@@ -29,10 +29,10 @@ struct KnownPlaceTests {
     }
 
     private func runs(
-        _ action: Action, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath, on system: HostSystem = .mac, asksBefore: Set<ConfirmationCategory>? = nil,
+        _ action: Action, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath, on system: HostSystem = .mac, choices: ConfirmationPreferences = .default,
         afterReadingTheScreen: Bool = false
     ) async -> Bool {
-        let store = InMemoryConfirmationPreferencesStore(asksBefore.map { ConfirmationPreferences(asksBefore: $0) } ?? .default)
+        let store = InMemoryConfirmationPreferencesStore(choices)
         let snapshot = AccessibilitySnapshot(app: front, windowTitle: "Entrada", elements: [], capturedAt: Date(timeIntervalSince1970: 0))
         var place = StepGateContext(snapshot: snapshot, focusedApp: front, screenTextInPrompt: origin == .planner || afterReadingTheScreen,
                                     userRequestText: "abre", turnID: UUID(), speaker: speaker)
@@ -90,16 +90,34 @@ struct KnownPlaceTests {
         }
     }
 
-    /// "Terminal e Ajustes do Sistema", turned on by the person, counts for each of the pages too, and not for a folder.
+    /// "Terminal e Ajustes do Sistema" counts for each of the pages too, and not for a folder. Only who had turned it on still has
+    /// that line, so it is read here from what an older version saved.
     @Test func theLineOfTheSettingsHasTheLastWord() async throws {
+        let choices = try saved(#"{"asksBefore":["deletePermanently","passwordManagersAndInstallers","terminalAndSystemSettings"]}"#)
         let page = try #require(said("abre os ajustes de som").first), folder = try #require(said("abre a pasta Imagens").first)
         let onWindows = try #require(said("abre as configurações de som", on: .windows).first)
         for speaker in Self.everybody {
-            #expect(await !runs(page, speaker, asksBefore: [.terminalAndSystemSettings]), "\(speaker)")
-            #expect(await !runs(onWindows, speaker, on: .windows, asksBefore: [.terminalAndSystemSettings]), "\(speaker)")
-            #expect(await runs(folder, speaker, asksBefore: [.terminalAndSystemSettings]), "\(speaker)")
+            #expect(await !runs(page, speaker, choices: choices), "\(speaker)")
+            #expect(await !runs(onWindows, speaker, on: .windows, choices: choices), "\(speaker)")
+            #expect(await runs(folder, speaker, choices: choices), "\(speaker)")
         }
     }
+
+    /// Who never turned it on is not asked, whatever else is on: by default, saved by an older version, or every line there is now.
+    @Test("no question without that line", arguments: [
+        #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers"]}"#, #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers","payOrBuy"]}"#,
+        #"{"asksBefore":["deletePermanently","passwordManagersAndInstallers","payOrBuy","sendOrPublish"]}"#, #"{"asksBefore":[]}"#,
+    ])
+    func withoutThatLine(_ json: String) async throws {
+        let choices = try saved(json)
+        for (system, texts) in [(HostSystem.mac, ["abre os ajustes de som", "abre a pasta Imagens"]), (.windows, ["abre as configurações de som", "abre a pasta imagens"])] {
+            for text in texts {
+                for step in said(text, on: system) { for speaker in Self.everybody { #expect(await runs(step, speaker, on: system, choices: choices), "\(text) \(speaker)") } }
+            }
+        }
+    }
+
+    private func saved(_ json: String) throws -> ConfirmationPreferences { try JSONDecoder().decode(ConfirmationPreferences.self, from: Data(json.utf8)) }
 
     /// Who spoke is one thing, and a model that has read the screen in this conversation is another: that rule stays as it was.
     @Test func afterAModelReadTheScreen() async throws {

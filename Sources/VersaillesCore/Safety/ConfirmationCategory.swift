@@ -23,6 +23,12 @@ public enum ConfirmationCategory: String, CaseIterable, Codable, Sendable {
     case terminalAndSystemSettings
     /// Opening a password manager or an installer, and installing software.
     case passwordManagersAndInstallers
+
+    /// The four lines of the confirmation tab (product decision, 26/12/2026).
+    public static let visible = [Self.payOrBuy, .sendOrPublish, .deletePermanently, .passwordManagersAndInstallers]
+
+    /// Lines that had their own row before the four, and now appear only for those who had turned them on.
+    public static let legacy = [Self.deleteRecoverably, .closeOrQuit, .copyAndPaste, .terminalAndSystemSettings]
 }
 
 /// Applies the person's confirmation preferences to one evaluation.
@@ -149,6 +155,8 @@ public enum ConfirmationCategoryPolicy {
         if verdict != .block, asksBefore.contains(.terminalAndSystemSettings), KnownPlace.isASettingsPage(step.action, on: context.target.system) {
             return (.confirm, verdict != .confirm)
         }
+        if verdict != .block, asksBefore.contains(.payOrBuy),
+           PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }
         guard verdict != .block,
               let category = category(of: step, risk: risk, reasons: reasons, context: context,
                                       bundleIdentifier: bundleIdentifier) else {
@@ -160,7 +168,8 @@ public enum ConfirmationCategoryPolicy {
             return (.confirm, verdict != .confirm)
         }
 
-        guard verdict == .confirm, !asksBefore.contains(category),
+        // "Comprar ou pagar" was asked above. What does not buy goes on as with that line off.
+        guard verdict == .confirm, category == .payOrBuy || !asksBefore.contains(category),
               step.origin != .untrusted,
               !strongContamination,
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {

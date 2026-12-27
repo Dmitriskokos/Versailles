@@ -425,9 +425,36 @@ Abrir uma página dos Ajustes do Sistema ou uma pasta conhecida **não pergunta,
 - Vale só para o endereço **inteiro e igual** a um das tabelas do próprio app (`KnownPlace`): as páginas de `macSettingsPages` e as pastas Imagens, Músicas e Filmes da pessoa. No Windows, as páginas e as pastas das tabelas abrem pelo nome, e já não perguntavam.
 - Vale só quando o passo veio da gramática local. O mesmo endereço escrito pelo modelo ou vindo da tela pergunta como antes.
 - Continua perguntando qualquer outro endereço que não é da web, quando a fala pode não ser da pessoa: o da tabela com algo a mais (`?input`), outra página dos Ajustes, outra pasta, uma pasta dentro da conhecida, `tel:`, `mailto:` e o de qualquer outro programa.
-- **Terminal e Ajustes do Sistema**, ligado em Ajustes, manda também aqui: cada página dos Ajustes pergunta, seja quem for que falou, no Mac e no Windows. Antes a opção só valia para abrir o app. Para as pastas ela não conta.
+- **Terminal e Ajustes do Sistema**, para quem já a tinha ligado (6.14), manda também aqui: cada página dos Ajustes pergunta, seja quem for que falou, no Mac e no Windows. Antes a opção só valia para abrir o app. Para as pastas ela não conta.
 - Isto muda só o que depende de **quem falou**. Se o texto da tela já foi a um modelo na mesma sessão, a página dos Ajustes, que é risco `medium`, pergunta como na matriz de 6.1, também com o atalho. A pasta, que é `low`, não.
 - Nenhuma página das tabelas muda algo só por abrir. A de atualização pode procurar atualizações sozinha, sem instalar.
+
+### 6.14 As quatro linhas dos Ajustes (26/12/2026)
+
+A página **Confirmações**, igual no Mac, no Windows e no Linux, tem quatro linhas, todas ligadas por padrão:
+
+| Linha | Cobre | Padrão |
+|---|---|---|
+| Comprar ou pagar | `payOrBuy` | ligada |
+| Enviar ou publicar | `sendOrPublish` e `asksWithoutShortcut` | ligada, perguntando só quando o pedido foi dito sem o atalho |
+| Apagar para sempre | `deletePermanently` | ligada |
+| Senhas e instaladores | `passwordManagersAndInstallers` | ligada |
+
+"Enviar ou publicar" ligada quer dizer `asksWithoutShortcut`: pergunta quando o pedido não veio pelo atalho, que qualquer pessoa perto do computador pode usar. Quem já tinha salvo `sendOrPublish` ligado (a escolha antiga de perguntar sempre) continua com "sempre" até mexer na linha, e o texto pequeno diz qual das duas regras vale. Desligar a linha desliga as duas; ligar de novo liga só `asksWithoutShortcut`.
+
+`deleteRecoverably`, `closeOrQuit`, `copyAndPaste` e `terminalAndSystemSettings` não têm linha e valem como desligadas. Se a pessoa tinha ligado alguma delas, a linha continua aparecendo só para ela, depois das quatro, e some quando for desligada. O arquivo de preferências antigo continua sendo lido com as escolhas salvas, com uma exceção: o que está salvo igual ao padrão antigo (só "Apagar para sempre" e "Senhas e instaladores") conta como nunca mexido e passa ao padrão novo. Quem desligar "Comprar ou pagar" a partir daqui fica com ela desligada. "Restaurar padrão" leva às quatro ligadas, com "Enviar ou publicar" no sentido de sem atalho.
+
+**O que "Comprar ou pagar" ligada pergunta** (`PurchaseClick`). Só o clique que fecha ou pode fechar uma compra, mesmo quando a pessoa disse o nome do botão, com ou sem o atalho:
+
+- botão ou link que compra, paga ou fecha um pedido ("Comprar agora", "Finalizar pedido", "Enviar pedido"), e a tecla que aperta um deles;
+- na página de pagamento ou de banco, o botão que segue adiante ou que não diz o que faz ("Continuar", "OK"), e qualquer outro quando o pedido foi comprar. Voltar, cancelar, editar e ver o carrinho não perguntam;
+- o botão com preço no nome, inclusive o de seguir alguém ("Seguir por 9,90/mês").
+
+Não pergunta, por não cobrar nada: seguir ou se inscrever de graça (`PaidFollow`), abrir a página de um plano (`SubscriptionButton.onlyOpensThePlan`), o nome sem verbo de compra ("Meu pedido", "Formas de pagamento"), cancelar, pôr no carrinho, o item de uma lista com mais partes no nome ("Comprar passagem, Beto, ontem") e o resultado pedido pela posição quando é um link com endereço próprio que leva a outra página, fora da página de pagamento. Link sem endereço conhecido, ou cujo endereço é de pagamento, pergunta.
+
+O que a linha não pergunta segue exatamente como se ela estivesse desligada: a pergunta de quem fala sem o atalho e a do passo que ninguém pediu continuam iguais.
+
+As categorias continuam separadas por dentro do SafetyGate. Nada aqui libera um bloqueio absoluto (seção 5), um passo de origem não confiável ou vindo de texto da tela, um sinal de injeção, nem um passo cujo motivo fica fora das categorias. Um pedido com o atalho, dito pela pessoa, não pergunta antes de enviar quando "Enviar ou publicar" está no padrão.
 
 ## 7. Regras de contaminação (taint)
 
