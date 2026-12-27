@@ -384,8 +384,12 @@ public struct PaymentReading: Sendable {
     private static func namesWhatPays(_ said: Said) -> Bool {
         if paysOnDelivery(said) { return true }
         guard isNamed(said) else { return false }
-        if saysPayment(said) || !chosen.isDisjoint(with: said.words) || said.normal.hasPrefix("pagamento:") || said.normal.hasPrefix("payment:") { return true }
-        return !isOffered(said) && !said.text.contains("%") && said.words.count <= 4 && ["pagamento", "payment"].contains(where: said.words.contains)
+        if !chosen.isDisjoint(with: said.words) { return true }
+        // "Pagamento: Pix com desconto de 5%" chose Pix, the first word after the label. "Forma de pagamento: 5% no Pix" sells it.
+        if ["pagamento:", "payment:", "payment method:"].contains(where: said.normal.contains), let value = said.normal.split(separator: ":").dropFirst().first.map({ RequestIntent.words(String($0)) }),
+           value.first.map(ways.contains) == true { return true }
+        guard !isOffered(said), !said.text.contains("%") else { return false }
+        return saysPayment(said) || said.words.count <= 4 && ["pagamento", "payment"].contains(where: said.words.contains)
     }
     private static let chosen: Set<String> = ["selecionado", "selecionada", "escolhido", "escolhida", "selected", "chosen", "escolheu", "selecionou", "chose"]
 
