@@ -64,11 +64,22 @@ final class DispatchSerialQueue: SerialExecutor {
 public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     public init() {}
 
+    /// What the system says. A test says it in its place, and everything here is asked of it as of the system.
+    struct Source: Sendable {
+        /// ``versailles_win_audio_processes``
+        var processes: @Sendable (_ capturing: Int32, _ audibleOnly: Int32, UnsafeMutablePointer<UInt32>, Int32) -> Int32 = {
+            versailles_win_audio_processes($0, $1, $2, $3)
+        }
+        var path: @Sendable (Int32) -> String? = { processExecutablePath(pid: $0) }
+        var shell: @Sendable () -> ShellState? = { GnomeShell().callNow("Windows", as: ShellState.self) }
+    }
+    @TaskLocal static var source = Source()
+
     public func isAudioPlaying() async -> Bool? {
         guard let playing = Self.processes(capturing: false) else { return nil }
         // Without the list of who has the microphone open a call could pass for music.
         guard let capturing = Self.processes(capturing: true) else { return nil }
-        return playing.subtracting(capturing).contains { Self.countsAsMedia(path: processExecutablePath(pid: $0)) }
+        return playing.subtracting(capturing).contains { Self.countsAsMedia(path: Self.source.path($0)) }
     }
 
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
@@ -81,15 +92,27 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
               let capturing = processes(capturing: true) else { return nil }
         // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
         if !open.isDisjoint(with: capturing) { return true }
-        return isInACall(playing: playing.map { processExecutablePath(pid: $0) })
+        return isInACall(playing: playing.map(source.path), isMicrophoneFree: isMicrophoneFree(capturing.map(source.path)),
+                         isAudible: { anotherProcessIsAudible() }, showsAMeeting: { showsAMeeting(source.shell()) })
     }
 
     /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed. Nor does anybody know
     /// of a program without a path: from inside a Flatpak it tells a number of its own.
-    static func isInACall(playing: [String?]) -> Bool? {
-        if playing.contains(where: { $0.map(isACallApp) == true }) { return true }
-        let mayBe = playing.contains { $0.map { KnownApplications.isBrowser($0, on: .linux) || executableStem(ofPath: $0) == "WebKitWebProcess" } ?? true }
-        return mayBe ? nil : false
+    static func isInACall(playing: [String?], isMicrophoneFree: Bool, isAudible: () -> Bool?, showsAMeeting: () -> Bool) -> Bool? {
+        isInACall(playing.map { $0.map(isACallApp) == true ? true : mayBeInACall($0) ? nil : false },
+                  isMicrophoneFree: { isMicrophoneFree }, isAudible: isAudible, showsAMeeting: showsAMeeting)
+    }
+
+    /// `capturing`: who hears the microphone. A recorder says nothing of what plays.
+    static func isMicrophoneFree(_ capturing: [String?]) -> Bool { !capturing.contains { mayBeInACall($0) || $0.map(isACallApp) == true } }
+
+    /// Only the page in front gives its title to the window. Without an answer of the shell there may be one.
+    static func showsAMeeting(_ shell: ShellState?) -> Bool {
+        shell?.windows.contains { MeetingPage.isTitled($0.title) && KnownApplications.isBrowser($0.appRef.bundleID, on: .linux) } ?? true
+    }
+
+    private static func mayBeInACall(_ path: String?) -> Bool {
+        path.map { KnownApplications.isBrowser($0, on: .linux) || executableStem(ofPath: $0) == "WebKitWebProcess" } ?? true
     }
 
     private static func isACallApp(path: String) -> Bool { callApps.contains(executableStem(ofPath: path.lowercased())) }
@@ -113,7 +136,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     private static func processes(capturing: Bool, audibleOnly: Bool = false) -> Set<Int32>? {
         var pids = [UInt32](repeating: 0, count: 64)
-        let count = versailles_win_audio_processes(capturing ? 1 : 0, audibleOnly ? 1 : 0, &pids, Int32(pids.count))
+        let count = source.processes(capturing ? 1 : 0, audibleOnly ? 1 : 0, &pids, Int32(pids.count))
         guard count >= 0 else { return nil }
         return Set(pids.prefix(Int(count)).map { Int32(bitPattern: $0) }).subtracting([ProcessInfo.processInfo.processIdentifier])
     }
