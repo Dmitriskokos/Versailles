@@ -23,6 +23,8 @@ import VersaillesTestSupport
 @testable import VersaillesWindows
 #endif
 
+private typealias UUID = Foundation.UUID
+
 /// The sign-in of the app, on either system. What talks to the system for the tests is in `SignInTestSupport.swift` and in
 /// `WindowsSignInTestSupport.swift`.
 @Suite("Sign in with ChatGPT in the app", .timeLimit(.minutes(5)))
@@ -741,7 +743,7 @@ private func answersCallback(_ url: URL) -> Bool {
     let socket = SOCKET(descriptor)
     _ = request.withUnsafeBytes { send(socket, $0.bindMemory(to: CChar.self).baseAddress, Int32($0.count), 0) }
     var limit: DWORD = 1000
-    _ = withUnsafeBytes(of: &limit) { setsockopt(socket, SOL_SOCKET, $0.bindMemory(to: CChar.self).baseAddress, 4) }
+    _ = withUnsafeBytes(of: &limit) { setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, $0.bindMemory(to: CChar.self).baseAddress, Int32(MemoryLayout<DWORD>.size)) }
     var buffer = [CChar](repeating: 0, count: 2048)
     let count = recv(socket, &buffer, Int32(buffer.count), 0)
     if count < 0 && WSAGetLastError() == WSAETIMEDOUT { return true }
