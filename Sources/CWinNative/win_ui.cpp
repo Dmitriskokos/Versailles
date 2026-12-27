@@ -1244,6 +1244,12 @@ void renderPill(UiEngine* e) {
         const bool newWords = !e->pillOnScreen || motion.closing || e->pillDrawnState != e->pillState;
         const double width = layout.width / s, height = layout.height / s;
         if (newWords || motion.toWidth != width || motion.toHeight != height) {
+            // A line under a question can make the pill wider or higher, which moves its buttons: a click on its way
+            // there, or to where they were, answers nothing, and whoever pressed before lets go over nothing.
+            if (!newWords && e->pillState == 4) {
+                e->confirmReady = now + 0.85;
+                e->pillPressed = e->pillHoverButton = 0;
+            }
             motion = dobra::Motion::transition(e->pillOnScreen ? &motion : nullptr, now, width, height, false, newWords);
         }
         e->pillDrawnState = e->pillState;
@@ -3397,6 +3403,11 @@ int versailles_win_ui_overlay_notice(void* handle, const char* title_utf8, const
         shown->set_value(free ? 1 : 0);
     });
     return answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready ? answer.get() : 0;
+}
+
+int versailles_win_ui_pill_button_at(void* handle, int x, int y) {
+    UiEngine* e = static_cast<UiEngine*>(handle);
+    return e ? pillButtonAt(e, MAKELPARAM(x, y)) : 0;
 }
 
 void versailles_win_ui_overlay_confirm_more_time(void* handle, int seconds) {
