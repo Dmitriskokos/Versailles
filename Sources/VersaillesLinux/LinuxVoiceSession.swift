@@ -227,6 +227,7 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
+        dependencies.sound = listeningVolume
         // Behind a locked screen no microphone opens and no request begins.
         dependencies.confirmPresent = { [voiceSession] in voiceSession.isPresent() }
     }
@@ -288,9 +289,8 @@ extension WindowsSessionAssembly {
         return Voice(io: voice, stopListener: stopListener, speechToText: speechToText is UnavailableSpeechToTextProvider ? nil : speechToText)
     }
 
-    /// What the voice does as the session goes from one state to another, until it ends. `told`: what the session did before it was the
-    /// one of the app, for whoever follows the app, who is told of it now.
-    func follow(_ coordinator: SessionCoordinator, _ events: AsyncStream<AgentEvent>, told: AsyncStream<AgentEvent>? = nil) async -> Task<Void, Never> {
+    /// What the voice does as the session goes from one state to another, until it ends.
+    func follow(_ coordinator: SessionCoordinator, _ events: AsyncStream<AgentEvent>) async -> Task<Void, Never> {
         let requests = requests, voice = voiceOfTheSession, conversation = voice.map { openConversation(over: $0, coordinator, requests) }
         voiceSession.conversation = conversation
         // In this order: whether the conversation goes on is known by then.
@@ -304,7 +304,6 @@ extension WindowsSessionAssembly {
         followTheHands()
         return Task {
             async let hearing: Void? = if let voice, let said { hear(said, of: voice, for: coordinator) } else { nil }
-            async let telling: Void? = if let told { forward(told) } else { nil }
             for await event in events {
                 if case let .stateChanged(state) = event {
                     if state != .listening { voiceSession.openWindow.closed() }
@@ -317,11 +316,9 @@ extension WindowsSessionAssembly {
             }
             await conversation?.end()
             voice?.live = nil
-            _ = await (hearing, telling)
+            await hearing
         }
     }
-
-    private func forward(_ events: AsyncStream<AgentEvent>) async { for await event in events { await eventBus.publish(event) } }
 
     // MARK: - What the person does
 
@@ -516,7 +513,7 @@ extension WindowsSessionAssembly {
     private func close(_ test: (any AudioInput)?) async {
         await test?.stop()
         await cancelSpokenTestListening(forRequest: true)
-        recentRequest.conversation.forget()
+        recentRequest.conversation.personLeft()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
         await tellTheNameOfTheLock()
@@ -528,7 +525,8 @@ extension WindowsSessionAssembly {
         // The rest of a sentence that ran in part.
         await voice?.live?.giveUp()
         await listening.closeIfUnused()
-        await currentSession()?.interrupt(source: .safety)
+        // The extension turned off gets here too, and is not called a lock.
+        await currentSession()?.interrupt(for: nil)
         // With its question gone, what is said to it is nobody's.
         await answerSettles()
     }

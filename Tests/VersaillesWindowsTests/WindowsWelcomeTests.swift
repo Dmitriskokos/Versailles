@@ -335,8 +335,12 @@ import WinSDK
         let lines = await bench.settings.lines
         #expect(setupHeader(in: lines)?.step == 6)
         // Browser history on by default; failure log off by default (Decision 5)
-        #expect(lines.contains(.toggle("welcome.history", true)))
-        #expect(lines.contains(.toggle("welcome.failureLog", false)))
+        #expect(lines.contains(.toggle("welcome.history", true, side: .left)))
+        #expect(lines.contains(.toggle("welcome.failureLog", false, side: .left)))
+        for id in ["welcome.history", "welcome.failureLog"] { // what is agreed to is said with the switch
+            let place = try #require(lines.firstIndex { $0.id == id })
+            if case .note(_, explains: true) = lines[place + 1] {} else { Issue.record("\(id) has no words") }
+        }
         #expect(await logStore.isEnabled == false)
 
         await bench.take("welcome.history\t0", "welcome.failureLog\t1")
@@ -447,7 +451,13 @@ import WinSDK
         await bench.settings.welcomeState.spokenPrepareTask?.value
         #expect(await bench.settings.welcomeState.spokenPhase == .waiting)
 
-        // First attempt fails: explains why and leaves "Test without speaking" enabled to retry.
+        // The page of the Mac, with the test by voice in a line under the button.
+        let page = await bench.settings.lines
+        let button = try #require(page.firstIndex(of: .button("welcome.demo", "Testar “abre a Calculadora”")))
+        #expect(page[button + 1] == .row("", on: .bare) && page[button + 2] == .status(.small, "Ou segure Ctrl + Alt + Espaço e diga “abre a Calculadora”"))
+        #expect(page.contains(.scene(.calculator, label: "Calculadora", extra: "0")))
+
+        // First attempt fails: explains why and leaves the button enabled to retry.
         await bench.take("welcome.demo\t")
         await bench.settings.welcomeState.demoTask?.value
         let failedLines = await bench.settings.lines
@@ -626,6 +636,13 @@ extension WindowsPillTests {
         await bench.take("welcome.next\t")
         await bench.settings.welcomeState.spokenPrepareTask?.value
         result.append(("6-demo-spoken", await bench.settings.lines))
+        for (name, phase) in [("listening", .listening(words: "abre a calculadora")), ("understanding", .understanding(words: "abre a calculadora")), ("tapped", .tapped),
+                              ("nothing", .heardNothing(microphone: "Microfone (Dispositivo de Áudio USB de Exemplo)")),
+                              ("other", .heardOther("abre a cortina do quarto"))] as [(String, WindowsSpokenTestPhase)] {
+            await bench.settings.pretendToHear(phase)
+            result.append(("6-demo-\(name)", await bench.settings.lines))
+        }
+        await bench.settings.pretendToHear(.waiting)
         await bench.take("welcome.demo\t")
         await bench.settings.welcomeState.demoTask?.value
         result.append(("6-demo-done", await bench.settings.lines))
@@ -738,6 +755,9 @@ extension WindowsPillTests {
             while let here = stop, reached.insert(here).inserted { stop = GetNextDlgTabItem(settings.window, here, false) }
             var expected: [HWND] = ["BUTTON", "COMBOBOX", "EDIT", "LISTBOX"].flatMap(settings.controls).filter {
                 IsWindowEnabled($0) && (GetWindowLongW($0, GWL_STYLE) & WS_VISIBLE != 0)
+                    // Of the two halves of a handle, Tab goes to the first; of a group, to the chosen one.
+                    && !["Mover para baixo", "Move Down"].contains(settings.text($0))
+                    && (GetWindowLongW($0, GWL_STYLE) & BS_TYPEMASK != BS_AUTORADIOBUTTON || SendMessageW($0, UINT(BM_GETCHECK), 0, 0) == LRESULT(BST_CHECKED))
             }
             // Add visible enabled footer buttons on main window
             if let main = settings.window {
@@ -753,6 +773,39 @@ extension WindowsPillTests {
             #expect(!expected.isEmpty, "\(language) \(name)")
             #expect(Set(expected).isSubset(of: reached), "\(language) \(name): Tab missed controls")
         }
+    }
+
+    /// The keyboard goes to the first control of a step, which can be below what the window shows.
+    @Test func everyStepOpensAtItsTitleAndTheFirstHasNothingToScroll() async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR")
+        let settings = HiddenSettings(snapshots[0].lines)
+        defer { settings.host.stop() }
+        func page() throws -> HWND { try #require(GetParent(try #require(settings.controls("STATIC").first))) }
+        for (width, height) in [(864, 520), (760, 520)] {
+            settings.size(width, height, scale: 96)
+            for (name, lines) in snapshots {
+                settings.open(lines, nil)
+                #expect(settings.place(of: try #require(settings.controls("STATIC").first)).top >= 0, "\(name) at \(width)")
+                guard width == 864, name == snapshots[0].name else { continue }
+                var bar = SCROLLINFO()
+                bar.cbSize = UINT(MemoryLayout<SCROLLINFO>.size)
+                bar.fMask = UINT(SIF_RANGE | SIF_PAGE)
+                GetScrollInfo(try page(), SB_VERT, &bar)
+                #expect(Int(bar.nMax) < Int(bar.nPage))
+            }
+        }
+    }
+
+    /// The model in use has a recommendation, a state and two buttons: beside them, the column of the guide left its words no room.
+    @Test(arguments: [96, 144, 240]) func theWordsOfAModelKeepTheirRoomBesideItsControls(_ scale: Int) async throws {
+        let snapshots = try await welcomeSnapshots("pt-BR")
+        let settings = HiddenSettings(try #require(snapshots.first { $0.name == "3-voice" }).lines)
+        defer { settings.host.stop() }
+        settings.size(864, 554, scale: scale)
+        let words = settings.controls("STATIC").filter { !settings.text($0).isEmpty }.map { (text: settings.text($0), at: settings.place(of: $0)) }
+        let name = try #require(words.first { $0.text == "Parakeet v3" })
+        #expect(Int(name.at.right - name.at.left) >= 170 * scale / 96)
+        for one in words { #expect(Int(one.at.bottom - one.at.top) < 150 * scale / 96, "\(one.text)") }
     }
 
     @Test func stepSevenReportsPointerAndKeyboardHoldOnRealWindow() async throws {
@@ -837,4 +890,8 @@ extension WindowsPillTests {
             }
         }
     }
+}
+
+private extension WindowsSettings {
+    func pretendToHear(_ phase: WindowsSpokenTestPhase) { welcomeState.spokenPhase = phase }
 }
