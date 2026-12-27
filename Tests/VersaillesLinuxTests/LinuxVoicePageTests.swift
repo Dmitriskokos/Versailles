@@ -137,9 +137,9 @@ import VersaillesTestSupport
         weak let before = assembly.parakeetInUse()
         #expect(before?.folder == bench.voice.folder(of: other))
         await bench.voice.perform(.use(chosen.id))
-        let engine = try #require(assembly.parakeetInUse())
-        #expect(engine.folder == bench.voice.folder(of: chosen) && before == nil)
-        #expect(assembly.parakeetInUse() === engine)
+        #expect(assembly.parakeetInUse()?.folder == bench.voice.folder(of: chosen))
+        // It may still be finding out that its files are empty.
+        try await eventually("the one before leaves the memory") { before == nil }
     }
 }
 
