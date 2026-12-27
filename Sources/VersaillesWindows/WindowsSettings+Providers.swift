@@ -1359,7 +1359,7 @@ extension WindowsSettings {
 
     /// What pays for OpenCode. `note`: what the app found, when it is looking for it. On Windows, the two side by side as on the Mac.
     private func planLines(_ id: String, _ plan: OpenCodePlan, note: String? = nil) -> [SettingsLine] {
-        let choice = { (plan: OpenCodePlan) in SettingsLine.Choice(value: plan.rawValue, title: plan.title(preferredLanguages: languages)) }
+        func choice(_ plan: OpenCodePlan) -> SettingsLine.Choice { .init(value: plan.rawValue, title: plan.title(preferredLanguages: languages)) }
         #if os(Windows)
         return [.row(text("Pago com", "Paid with"), note ?? "", on: .inline), .tabs(id, value: plan.rawValue, [OpenCodePlan.balance, .go].map(choice))]
         #else
