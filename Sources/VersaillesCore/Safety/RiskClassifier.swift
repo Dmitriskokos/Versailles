@@ -840,6 +840,10 @@ public enum RiskClassifier {
             return (.high, [.install])
         }
 
+        // "Cadastre-se", "Concluir": beside what was filled in, they send it.
+        if !ignoring.contains(.send), context.target.isInAFilledForm, PlainForm.signsUp(context.target.element), !context.target.opensAnotherPage,
+           flows.isSubset(of: [.messaging, .sensitiveForm]) { return (.medium, [.send]) }
+
         if !ignoring.contains(.submit), containsAny(text, ["submit", "sign up", "cadastrar", "register", "registrar"]) {
             return flows.contains(.sensitiveForm) ? (.high, [.submit]) : (.medium, [.submit])
         }

@@ -36,6 +36,10 @@ public actor RequestLedger {
             self.turnID = turnID
             released = [:]
         }
+        if PlainForm.releases(step, reasons: unasked.reasons, context: context, requestText: requestText) {
+            // A form and a message are both one thing sent, whichever rule releases them.
+            return released.updateValue(1, forKey: .send) == nil
+        }
         guard let category = ConfirmationCategoryPolicy.category(
             of: step, risk: unasked.risk, reasons: unasked.reasons, context: context, bundleIdentifier: nil),
             let kind = Self.kind(of: step.action, category: category, target: context.target),

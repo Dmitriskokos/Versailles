@@ -22,6 +22,13 @@ public enum PaidFollow {
     /// Whether `element` says that it follows somebody, for free or not.
     public static func mayFollow(_ element: ScreenElement?) -> Bool { element.map(isToFollow) == true }
 
+    /// "Seguir por 9,90/mês": it follows, at a price. "Inscrever-se", "Assinar" and "Seguir e comprar" are other things.
+    static func isAPaidFollow(_ element: ScreenElement) -> Bool {
+        price(on: element) != nil && [element.title, element.label].contains { $0.flatMap(firstWord).map(followingOnly.contains) == true }
+            && !texts(of: element).contains { SecretPatternMatcher.containsMatch(regex: anotherVerb, in: SafetyTextAnalysis.normalized($0)) }
+    }
+    static let followingOnly: Set<String> = ["seguir", "siga", "segue", "follow"]
+
     /// Whether pressing `target` may pay, for whoever asked only to follow ("se inscreve", "subscribe"). The gate already reads
     /// it as paying or buying, so only a button that opens with the verb that follows, and charges nothing, says otherwise.
     static func pays(_ target: TargetContext) -> Bool {
