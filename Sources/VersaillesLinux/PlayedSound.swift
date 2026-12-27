@@ -3,6 +3,8 @@ import VersaillesCore
 
 /// What this computer plays, taken out of what a microphone hears, and who said the words left in it: the canceller and the
 /// proof of the Mac layer, joined here as its `MusicFilter` joins them there. The blocks come from one thread.
+///
+/// At rest only the last `VoiceEvidence.secondsAtRest` are kept, for a request said together with the name.
 final class PlayedSound: @unchecked Sendable {
     static let block = EchoCanceller.blockSize
 
@@ -17,11 +19,20 @@ final class PlayedSound: @unchecked Sendable {
     /// When each block that is still in it was heard, the oldest first.
     private var inside: [UInt64] = []
 
+    /// Nobody asks about what was heard this many blocks ago when nothing plays any more: 3 s.
+    static let forgottenAfter = 188
+    private let lock = NSLock()
+    /// Guarded by the lock: only the name is waited for, and what was heard has to go.
+    private var isAtRest = false, forgets = false
+    /// Blocks in a row at rest with nothing playing.
+    private var quiet = 0
+
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
     /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker` and `endedAt`:
     /// ``versailles_linux_audio_compared_callback``.
     func take(_ heard: UnsafeBufferPointer<Int16>, reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int,
               endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
+        forgetWhatIsOver(nothingPlays: loudspeaker == 0)
         let samples = heard.map { Float($0) / 32_768 }
         guard loudspeaker != 0 else {
             return (finish().samples + samples, endedAt)
@@ -50,8 +61,30 @@ final class PlayedSound: @unchecked Sendable {
         return (ready.flatMap(\.samples), last)
     }
 
+    /// Whether only the name is waited for. The last words of a request are still asked for a moment after it ends. Any thread.
+    func rests(_ isAtRest: Bool) {
+        lock.withLock { self.isAtRest = isAtRest }
+        evidence.keepsAudio(!isAtRest)
+    }
+
     /// What was heard until now goes away. Any thread.
-    func forget() { evidence.clear() }
+    func forget() {
+        evidence.clear()
+        lock.withLock { forgets = true }
+    }
+
+    /// Only new sound takes the place of the oldest: at rest the last of a film would stay here until something plays again.
+    private func forgetWhatIsOver(nothingPlays: Bool) {
+        let forgets = lock.withLock { () -> Bool in
+            quiet = isAtRest && nothingPlays ? quiet + 1 : 0
+            defer { self.forgets = false }
+            return self.forgets || quiet == Self.forgottenAfter
+        }
+        guard forgets else { return }
+        evidence.clear()
+        // Without making one that was never needed.
+        if loudspeaker != 0 { room.forgetTheSound() }
+    }
 
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones

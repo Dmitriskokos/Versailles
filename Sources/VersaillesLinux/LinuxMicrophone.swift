@@ -6,13 +6,13 @@ import VersaillesRuntime
 // The microphone of Linux behind the names of the shared files.
 
 extension NativeMicrophone {
-    /// ``RoomMicrophone/shared``. `mayBeMuted`: for whoever waits for a word at any time, and hears it when the person turns the
+    /// ``RoomMicrophone/shared``. `ofTheName`: for whoever waits for a word at any time, and hears it when the person turns the
     /// microphone on again. A request is told at once that nobody will hear it.
-    static func room(_ room: RoomMicrophone = .shared, mayBeMuted: Bool = false) -> NativeMicrophone {
+    static func room(_ room: RoomMicrophone = .shared, ofTheName: Bool = false) -> NativeMicrophone {
         NativeMicrophone(start: { rate, channels, _, _, onChunk, onError, context in
-                             room.start(rate: rate, channels: channels, onChunk: onChunk, onError: onError, context: context)
+                             room.start(rate: rate, channels: channels, isAtRest: ofTheName, onChunk: onChunk, onError: onError, context: context)
                          },
-                         waitOpen: { room.waitOpen($0, for: .milliseconds(Int($1)), mayBeMuted: mayBeMuted) },
+                         waitOpen: { room.waitOpen($0, for: .milliseconds(Int($1)), mayBeMuted: ofTheName) },
                          latency: { room.latency($0) }, stop: { room.stop($0) })
     }
 
@@ -26,7 +26,7 @@ extension NativeMicrophone {
 extension WindowsAudioInput {
     /// The one that opens a microphone here: the other, with a `piece`, is of the devices of Windows.
     public convenience init() { self.init(device: .room()) }
-    static var ofTheName: WindowsAudioInput { WindowsAudioInput(device: .room(mayBeMuted: true)) }
+    static var ofTheName: WindowsAudioInput { WindowsAudioInput(device: .room(ofTheName: true)) }
 }
 
 extension LinuxPermissionsProvider {

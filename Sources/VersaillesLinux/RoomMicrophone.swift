@@ -26,6 +26,8 @@ final class RoomMicrophone: @unchecked Sendable {
 
     private struct Listener {
         let onChunk: versailles_win_audio_chunk_callback, onError: versailles_win_audio_error_callback, context: UnsafeMutableRawPointer
+        /// Hears nothing but its name.
+        let isAtRest: Bool
     }
 
     /// From when the real one opens to when it closes. What it tells comes from its thread.
@@ -44,12 +46,25 @@ final class RoomMicrophone: @unchecked Sendable {
         /// False: it ended, and hears nobody any more.
         func join(_ listener: Listener, as id: Handle) -> Bool {
             state.withLock {
-                if !isOver { listeners[id] = listener }
+                if !isOver {
+                    listeners[id] = listener
+                    looksWhoListens()
+                }
                 return !isOver
             }
         }
 
-        func leave(_ id: Handle) { state.withLock { _ = listeners.removeValue(forKey: id) } }
+        func leave(_ id: Handle) {
+            state.withLock {
+                listeners[id] = nil
+                looksWhoListens()
+            }
+        }
+
+        /// With `state` held. With nobody left it closes, and what it heard has its own rule.
+        private func looksWhoListens() {
+            if !listeners.isEmpty { played.rests(listeners.values.allSatisfy(\.isAtRest)) }
+        }
 
         func opened() {
             state.withLock {
@@ -167,11 +182,12 @@ final class RoomMicrophone: @unchecked Sendable {
 
     // MARK: - Who listens
 
-    func start(rate: Int32, channels: Int32, onChunk: versailles_win_audio_chunk_callback, onError: versailles_win_audio_error_callback,
+    /// `isAtRest`: for whoever waits for the name, and needs only the last seconds of sound.
+    func start(rate: Int32, channels: Int32, isAtRest: Bool = false, onChunk: versailles_win_audio_chunk_callback, onError: versailles_win_audio_error_callback,
                context: UnsafeMutableRawPointer) -> Handle? {
         // The only sound the canceller knows, and the only one asked for here.
         guard rate == 16_000, channels == 1 else { return nil }
-        let listener = Listener(onChunk: onChunk, onError: onError, context: context)
+        let listener = Listener(onChunk: onChunk, onError: onError, context: context, isAtRest: isAtRest)
         return lock.withLock {
             handles += 1
             guard let id = Handle(bitPattern: handles) else { return nil }

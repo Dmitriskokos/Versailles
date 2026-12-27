@@ -11,6 +11,8 @@ protocol EchoCancelling: AnyObject {
     func playedUnheard(left: UnsafePointer<Float>, right: UnsafePointer<Float>)
     func outputGainChanged(by factor: Float)
     func reset()
+    /// Drops the sound it has, and keeps what it learned of the room.
+    func forgetTheSound()
 }
 
 extension EchoCanceller: EchoCancelling {}
@@ -53,6 +55,8 @@ final class EchoRoom {
         takesOut = false
         (before, after, followed) = (0, 0, 0)
     }
+
+    func forgetTheSound() { canceller.forgetTheSound() }
 
     /// Takes the music out of `output`, which comes with the microphone's sound; nil when there was none to take out.
     /// `isRepeat`: this moment was already learned from.
