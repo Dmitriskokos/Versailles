@@ -295,26 +295,29 @@ bool isEmptyBox(IUIAutomationElement* element) {
 int readsOnlyNotices(IUIAutomationTreeWalker* walker, IUIAutomationElement* parent, std::vector<RECT>& notices, int& left) {
     ComPtr<IUIAutomationElement> child;
     if (FAILED(walker->GetFirstChildElement(parent, child.out()))) return -1;
+    int seen = 0;
     while (child) {
         if (--left < 0) return -1; // not known to be only notices: cover the window whole
         if (isNotice(child.get())) {
             RECT at{};
             if (FAILED(child->get_CurrentBoundingRectangle(&at))) return -1;
-            notices.push_back(at);
+            if (!IsRectEmpty(&at)) { notices.push_back(at); seen++; }
         } else {
             ComPtr<IUIAutomationElement> inside;
             if (FAILED(walker->GetFirstChildElement(child.get(), inside.out()))) return -1;
             if (!inside && !isEmptyBox(child.get())) return 0;
             if (inside) {
                 const int within = readsOnlyNotices(walker, child.get(), notices, left);
-                if (within != 1) return within;
+                if (within < 0) return within;
+                if (within == 0) return 0;
+                seen += within;
             }
         }
         ComPtr<IUIAutomationElement> next;
         if (FAILED(walker->GetNextSiblingElement(child.get(), next.out()))) return -1;
         child = std::move(next);
     }
-    return 1;
+    return seen;
 }
 
 // What is left of `areas` outside `hole`.
@@ -358,7 +361,7 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
         int left = 100;
         const int only = readsOnlyNotices(walker.get(), page.get(), notices, left);
         if (only < 0) return false;
-        if (only == 0) notices.clear();
+        if (only == 0 || only > 1) notices.clear();
         else if (notices.empty()) {
             // A page with nothing at all in it left since it was found, as when another one is on its way.
             ComPtr<IUIAutomationElement> inside;
@@ -378,7 +381,7 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
             && SUCCEEDED(uia->CreateOrCondition(isDialog.get(), isDialogBox.get(), either.out()));
         VariantClear(&name);
         int count = 0;
-        if (!isMade || FAILED(root->FindAll(TreeScope_Children, either.get(), dialogs.out())) || !dialogs
+        if (!isMade || FAILED(root->FindAll(TreeScope_Descendants, either.get(), dialogs.out())) || !dialogs
             || FAILED(dialogs->get_Length(&count)) || count <= 0) return false;
         for (int i = 0; i < count; ++i) {
             ComPtr<IUIAutomationElement> dialog;
@@ -387,6 +390,24 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
             if (!IsRectEmpty(&at)) notices.push_back(at);
         }
         if (notices.empty()) return false; // a notice with nowhere to be seen leaves the window covered whole
+        // Only notices are in sight: the rest of the window is covered, notice by notice.
+        RECT page{};
+        bool found = false;
+        ComPtr<IUIAutomationElement> foundPage;
+        if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, value, isDocument.out()))
+            && SUCCEEDED(root->FindFirst(TreeScope_Descendants, isDocument.get(), foundPage.out())) && foundPage
+            && SUCCEEDED(foundPage->get_CurrentBoundingRectangle(&page)) && !IsRectEmpty(&page)) found = true;
+        if (found) over = page;
+        // No page has been read anywhere in this program yet: nothing of the window is known,
+        // so it stays covered whole until one is (the rule for a page that has not come).
+        DWORD pid = pageProcess(window);
+        bool shown = false;
+        if (pid) {
+            std::lock_guard<std::mutex> lock(pagesMutex);
+            const auto it = pages.find(pid);
+            shown = it != pages.end() && it->second.isHere;
+        }
+        if (!shown) return false;
     }
     return notices.empty() || !IsRectEmpty(&over);
 }
