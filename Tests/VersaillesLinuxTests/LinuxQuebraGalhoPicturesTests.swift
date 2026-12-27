@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VersaillesProviders
 @testable import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
