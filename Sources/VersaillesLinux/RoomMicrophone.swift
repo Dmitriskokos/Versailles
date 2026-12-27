@@ -43,6 +43,7 @@ final class RoomMicrophone: @unchecked Sendable {
         private var listeners: [Handle: Listener] = [:]
         private var result: NativeMicrophone.OpenResult?
         private var isOver = false, holdsSound = false, told: UInt64 = 0
+        private var keepsAll = false
 
         /// False: it ended, and hears nobody any more.
         func join(_ listener: Listener, as id: Handle) -> Bool {
@@ -55,6 +56,14 @@ final class RoomMicrophone: @unchecked Sendable {
             }
         }
 
+        /// Whatever the listeners need by themselves: see ``RoomMicrophone/windowChanged(isOpen:)``.
+        func keeps(all: Bool) {
+            state.withLock {
+                keepsAll = all
+                looksWhoListens()
+            }
+        }
+
         func leave(_ id: Handle) {
             state.withLock {
                 listeners[id] = nil
@@ -64,7 +73,7 @@ final class RoomMicrophone: @unchecked Sendable {
 
         /// With `state` held. With nobody left it closes, and what it heard has its own rule.
         private func looksWhoListens() {
-            if !listeners.isEmpty { played.rests(listeners.values.allSatisfy(\.isAtRest)) }
+            if !listeners.isEmpty { played.rests(!keepsAll && listeners.values.allSatisfy(\.isAtRest)) }
         }
 
         func opened() {
@@ -120,6 +129,7 @@ final class RoomMicrophone: @unchecked Sendable {
     private var opening: Opening?
     private var openings: [Handle: Opening] = [:]
     private var handles = 0
+    private var windowIsOpen = false
     /// Who said the last words judged. The words themselves are not kept.
     private var answer: (times: [UInt64], words: Int, measured: MeasuredVoice)?
 
@@ -193,6 +203,15 @@ final class RoomMicrophone: @unchecked Sendable {
 
     // MARK: - Who listens
 
+    /// The open window listens with the microphone of the name, and what is said in it is judged as what a request hears: while
+    /// it is open that one keeps as much, as on the Mac (`MusicFilter.setWindowOpen`).
+    func windowChanged(isOpen: Bool) {
+        lock.withLock {
+            windowIsOpen = isOpen
+            opening?.keeps(all: isOpen)
+        }
+    }
+
     /// `isAtRest`: for whoever waits for the name, and needs only the last seconds of sound.
     func start(rate: Int32, channels: Int32, isAtRest: Bool = false, onChunk: versailles_win_audio_chunk_callback, onError: versailles_win_audio_error_callback,
                context: UnsafeMutableRawPointer) -> Handle? {
@@ -210,6 +229,7 @@ final class RoomMicrophone: @unchecked Sendable {
                 return id
             }
             let opening = Opening()
+            opening.keeps(all: windowIsOpen)
             _ = opening.join(listener, as: id)
             // Until `on_end`, which is the last it tells.
             let context = Unmanaged.passRetained(opening)

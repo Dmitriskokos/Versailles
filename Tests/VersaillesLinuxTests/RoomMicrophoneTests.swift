@@ -274,6 +274,21 @@ import VersaillesPlatform
         room.stop(one)
     }
 
+    @Test("while the window is open the microphone of the name keeps all it hears", arguments: [
+        (true, true, MeasuredVoice.room), (false, true, .room), (true, false, nil)
+    ] as [(Bool, Bool, MeasuredVoice?)])
+    func theOpenWindowKeepsWhatItHears(opensBeforeTheMicrophone: Bool, staysOpen: Bool, who: MeasuredVoice?) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), now = real.now
+        if opensBeforeTheMicrophone { room.windowChanged(isOpen: true) }
+        let one = try #require(listen(Ear.deaf, to: room, atRest: true))
+        room.windowChanged(isOpen: true)
+        let words = speech(into: real, until: now)
+        if !staysOpen { room.windowChanged(isOpen: false) }
+        goesOn(real, for: 8, until: now + 8_000_000_000)
+        #expect(await room.whoSaid("abre a agenda", at: words, read: nil) == who)
+        room.stop(one)
+    }
+
     /// What turning the name off does, once its microphone closed.
     @Test func theSoundOfAMicrophoneThatClosedGoesAtOnce() throws {
         let real = Real(), room = RoomMicrophone(real.device)

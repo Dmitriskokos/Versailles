@@ -258,6 +258,21 @@ private actor Planned: TurnRouter {
         await app.end()
     }
 
+    /// Also when the name is turned off with the window open: nothing is left keeping sound.
+    @Test func theOpenWindowAsksForAllTheSoundAndGivesItBack() async throws {
+        let app = try await App(name: false, window: true), wake = try app.wake
+        let kept = OSAllocatedUnfairLock(initialState: [Bool]())
+        app.assembly.test.windowSound = { isKept in kept.withLock { $0.append(isKept) } }
+        await app.assembly.requests.begins(opensMicrophone: true)
+        await app.assembly.requests.cameBack(goesOn: true)
+        await app.goesOn { wake.windowIsOpen && app.room.isOpen }
+        #expect(kept.withLock { $0.last } == true)
+        #expect(try app.controller.open(WakeActivation(source: .followUp, phrase: nil, request: "pare de ouvir")))
+        await app.goesOn { !wake.windowIsOpen && !app.room.isOpen }
+        #expect(kept.withLock { $0.last } == false)
+        await app.end()
+    }
+
     /// Words said after an exchange that may go on with it or not: with nobody but a model to tell, they are told to nobody.
     @Test(arguments: ["mais para a esquerda", "tá ficando tarde, muda o alarme pras sete"]) func wordsInDoubtStayOnThisComputer(said: String) async throws {
         let router = Planned(.control(.answer(PlannerAnswer(text: "Foi a Argentina."))))

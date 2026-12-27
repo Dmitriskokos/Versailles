@@ -545,6 +545,12 @@ extension WindowsSessionAssembly {
         await answerSettles()
     }
 
+    /// The open window hears with the microphone of the name, which keeps more while it is open.
+    func keepSound(forTheOpenWindow isOpen: Bool) {
+        RoomMicrophone.shared.windowChanged(isOpen: isOpen)
+        test.windowSound?(isOpen)
+    }
+
     /// The sound kept to judge who said the last words.
     func forgetSound(sparingWhoListens: Bool = false) {
         RoomMicrophone.shared.forgetSound(sparingWhoListens: sparingWhoListens)

@@ -269,6 +269,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var recognizer: (any OnDeviceSpeechRecognizing)?
         /// Told when the sound kept to judge the last words is forgotten, and whether who still listens is spared.
         var soundForgotten: (@Sendable (_ sparingWhoListens: Bool) -> Void)?
+        /// Told when the microphone of the name has to keep all it hears, for the open window, and when it no longer has to.
+        var windowSound: (@Sendable (_ isKept: Bool) -> Void)?
         /// What the listening for the name hears with, and its clock.
         var nameMicrophone: (any AudioInput)?
         var clock: (any WakeClock)?
