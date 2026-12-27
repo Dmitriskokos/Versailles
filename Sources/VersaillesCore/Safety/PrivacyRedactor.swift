@@ -216,12 +216,24 @@ public struct PrivacyRedactor: Sendable {
     /// `text` as anything the app keeps about a step writes it: the journal and the reports made from it.
     public static func recorded(_ text: String) -> String {
         var clean = forRecords.redactText(Redactor.redact(text)).text
+        guard namesASecret(clean) else { return clean }
         clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordRegex, in: clean, template: "$1<redacted>").text
         clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordWordsRegex, in: clean, template: "$1<redacted>").text
         clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.writtenCodeRegex, in: clean, template: "$1$2<redacted>").text
         clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.writtenCodeParamRegex, in: clean, template: "$1=$2<redacted>").text
         clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.pixKeyRegex, in: clean, template: "<redacted>").text
         return clean
+    }
+
+    /// One of these is in whatever the patterns of `recorded` alone can find.
+    private static let secretWords = ["senha", "passw", "pin", "code", "digo", "otp", "2fa", "000201"].map { Array($0.utf8) }
+
+    /// Each of those patterns reads the whole text, and most lines name no secret: one look for the words first.
+    private static func namesASecret(_ text: String) -> Bool {
+        let bytes = text.utf8.map { (65...90).contains($0) ? $0 + 32 : $0 }
+        return bytes.indices.contains { start in
+            secretWords.contains { bytes[start] == $0[0] && bytes[start...].starts(with: $0) }
+        }
     }
 
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
