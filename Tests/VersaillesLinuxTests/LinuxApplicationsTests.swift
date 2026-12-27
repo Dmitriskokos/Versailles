@@ -126,6 +126,17 @@ struct LinuxApplicationsTests {
         #expect(who("Word") == "libreoffice-writer")
     }
 
+    @Test("A program is opened by its Portuguese name in a session in English, exactly and with no guess",
+          arguments: [("Calculadora", "org.gnome.Calculator", "Calculator"), ("Calendário", "org.gnome.Calendar", "Calendar"),
+                      ("Relógios", "org.gnome.clocks", "Clocks"), ("Arquivos", "org.gnome.Nautilus", "Files")])
+    func portugueseNamesInEnglish(_ said: String, _ id: String, _ name: String) {
+        let apps = LinuxApplicationController.applications([entry(id, "Name=\(name)")].reduce(into: [:]) { $0[$1.0] = $1.1 }, languages: ["en"])
+        // A sum "na calculadora", and a step of the model, carry the name that was said: it is taken as it is, unlike in "abre a Calculadora".
+        let resolver = InstalledAppResolver(apps: apps, aliases: LinuxApplicationController.aliases)
+        #expect(resolver.resolveExact(name: said)?.bundleID == id)
+        #expect(resolver.resolveExact(name: name)?.bundleID == id)
+    }
+
     @Test("An installed program keeps its name from its likeness")
     func realOnesFirst() {
         let apps = LinuxApplicationController.applications(Dictionary(uniqueKeysWithValues: [
@@ -157,6 +168,30 @@ struct LinuxApplicationsTests {
         let name = try #require(LinuxApplicationController.folders.first { $0.directory == directory }).name
         #expect(actions == [.openApplication(name: name)])
         #expect(CatalogAndFolders(catalog: InstalledAppsCatalog(initialApps: [])).resolveExactApplication(named: name)?.bundleID == name)
+    }
+
+    @Test("What this system has no hand for goes to the model, as any other request, and is not done nor said to be",
+          arguments: ["ativa o modo escuro", "desliga o modo escuro", "aumenta o brilho", "coloca o brilho em 40%", "desliga o wi-fi", "liga o wi-fi",
+                      "abre as configurações de som", "abre as configurações do wi-fi", "turn on dark mode", "set the brightness to 40%", "turn off wi-fi",
+                      "open sound settings"])
+    func goesToTheModel(_ text: String) {
+        #expect(steps(of: text).isEmpty)
+    }
+
+    @Test("The volume by its number is done here", arguments: ["coloca o volume em 40%", "set the volume to 40%"])
+    func volumeByNumber(_ text: String) throws {
+        let level = try KeyCombo(key: "volume-40")
+        #expect(steps(of: text) == [.press(level)])
+    }
+
+    /// With what the app has a control for (`WindowsSessionAssembly.makeRouter`).
+    private func steps(of text: String) -> [Action] {
+        var config = FastPathConfig.default
+        config.systemFolders = LinuxApplicationController.systemFolders
+        config.settings = [.volume]
+        let said = Transcript(id: UUID(), text: text, isFinal: true, locale: text.contains(/^(turn|set|open)/) ? "en-US" : "pt-BR", startedAt: .now,
+                              updatedAt: .now, providerID: FastPathEngine.typedProviderID)
+        return FastPathEngine(config: config).evaluate(transcript: said, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions
     }
 
     @Test("A terminal nobody heard of is still a terminal for the gate")

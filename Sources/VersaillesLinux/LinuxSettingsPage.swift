@@ -24,8 +24,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
     ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita."),
     ("sits near the clock behind the ^\u{00A0}arrow; you can drag it out to keep it visible.", "is at the top of the screen, on the right."),
-    // As short as on the Mac: the longer one leaves no room for the words beside it.
-    ("recomendado para este computador", "recomendado para o seu PC"), ("recommended for this computer", "recommended for your PC"),
     // Local mode keeps the voice on this computer too, and only the voice over the internet is told the words of the person.
     ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
     ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
