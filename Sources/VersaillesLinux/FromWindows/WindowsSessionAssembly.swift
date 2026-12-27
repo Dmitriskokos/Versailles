@@ -66,6 +66,9 @@ struct CatalogAndFolders: FastPathApplicationResolving {
             ? FastPathApplication(displayName: name, bundleID: name) : catalog.resolveExactApplication(named: name)
     }
     func resolveApplication(bundleID: String) -> FastPathApplication? { catalog.resolveApplication(bundleID: bundleID) }
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        catalog.applications(beginningWith: name, where: isWanted)
+    }
 }
 
 /// The `TurnRouter` port over `TurnRouterEngine`, mirroring the macOS

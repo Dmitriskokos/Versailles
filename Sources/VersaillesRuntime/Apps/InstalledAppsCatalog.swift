@@ -115,6 +115,10 @@ public final class InstalledAppsCatalog: InstalledAppResolving, @unchecked Senda
 
     public func otherNames(of application: FastPathApplication) -> [String] { resolver().otherNames(of: application) }
 
+    public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        resolver().applications(beginningWith: name, where: isWanted)
+    }
+
     public func isApplicationNameContinued(_ name: String) -> Bool? {
         resolver().isApplicationNameContinued(name)
     }
