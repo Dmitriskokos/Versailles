@@ -193,8 +193,7 @@ extension WindowsSessionAssembly {
             makeRecognizer: { [weak self] in
                 if let recognizer = hooks.recognizer { return SpeechProviderWakeRecognizer(provider: recognizer, isOnDevice: true) }
                 // Whichever is in use when somebody speaks.
-                return LinuxWakeRecognizer(WindowsOnDeviceParakeetProvider.onlyHere(ParakeetInUse { [weak self] in self?.parakeetInUse() },
-                                                                                    partials: WindowsOnDeviceParakeetProvider.wakePartials))
+                return LinuxWakeRecognizer(WindowsOnDeviceParakeetProvider.onlyHere(ParakeetInUse { [weak self] in self?.parakeetInUse() }))
             },
             unavailability: { [weak self] in
                 guard let self else { return .speechModelNotInstalled }

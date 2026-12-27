@@ -659,7 +659,8 @@ extension WindowsSessionAssembly {
         guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock {
             if let engine = voiceState[keyPath: place], engine.folder == folder, !engine.didFailToLoad { return engine }
-            let engine = LinuxParakeet.engine(in: folder, waits: place == \.parakeet, verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+            let engine = LinuxParakeet.engine(in: folder, threads: LinuxParakeet.threads(for: model), waits: place == \.parakeet,
+                                              verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
                                               onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
             voiceState[keyPath: place] = engine
             return engine
