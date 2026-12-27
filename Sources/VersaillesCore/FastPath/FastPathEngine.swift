@@ -158,10 +158,13 @@ public struct FastPathEngine: Sendable {
         // "Próxima aba, se puder", "pausa, por gentileza".
         let said = restored(transcript), asked = withoutCourtesy(said, isWhole: true)
         let decision = decide(transcript, said: said, asked: asked, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
-        guard leavesAnOrderOut(decision, of: asked, on: snapshot, reading: {
+        switch leftOut(of: decision, in: asked, on: snapshot, reading: {
             evaluateAsSaid(transcript: $0, sessionOpen: sessionOpen, snapshot: nil, lastActionLine: nil)
-        }) else { return decision }
-        return compound(asked, snapshot: snapshot, lastActionLine: lastActionLine)
+        }) {
+        case nil: return decision
+        case let .doHere(actions)?: return FastPathDecision(addressed: true, stop: false, route: .local, actions: actions, reason: .compositeCommand)
+        case .forTheModel?: return compound(asked, snapshot: snapshot, lastActionLine: lastActionLine)
+        }
     }
 
     /// `evaluate` for the rest of the grammar, which asks about one order: whether the words hold two is asked once, at the end.

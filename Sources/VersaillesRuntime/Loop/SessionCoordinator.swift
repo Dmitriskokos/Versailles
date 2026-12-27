@@ -4504,7 +4504,8 @@ public actor SessionCoordinator {
                             executedSteps: &executedSteps, generation: generation)
             return nil
         }
-        if let step = steps.first, step.rationale == PlayByName.shownRationale, let play = PlayByName.read(transcript, front: nil),
+        if let step = steps.first, step.rationale == PlayByName.shownRationale,
+           let play = PlayByName.read(transcript, front: nil) ?? PlayByName.read(transcript, front: nil, asOneName: true),
            case let .click(.element(id), _, _) = step.action,
            let video = currentObservation?.snapshot.elements.first(where: { $0.id == id }) {
             await playShown(video, of: play, by: step, transcript: transcript, turnDeadline: turnDeadline,

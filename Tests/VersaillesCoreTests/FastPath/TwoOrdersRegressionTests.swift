@@ -68,7 +68,7 @@ struct TwoOrdersRegressionTests {
     }
 
     @Test("the finished sentence with two orders still goes to the model", arguments: [
-        "rola pra baixo e minimiza a janela", "scroll down and minimize the window", "rola pra baixo e manda um e-mail",
+        "rola pra baixo e fecha a janela", "scroll down and close the window", "rola pra baixo e manda um e-mail",
     ])
     func finishedTwoOrders(_ text: String) {
         #expect(Self.read(text).route == .planner, "\(text): \(Self.read(text))")

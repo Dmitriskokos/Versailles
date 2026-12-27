@@ -155,6 +155,8 @@ actor VideoStand: Observer {
         var inANewTab = false
         /// What the page of the video is called, where that is not its name.
         var pageTitle = VideoStand.title
+        /// What the list calls the first video.
+        var listTitle = VideoStand.title
     }
 
     private(set) var page: Page
@@ -284,7 +286,7 @@ actor VideoStand: Observer {
             return browser.page(Self.radio, browser.player("radio", Self.frame, second: 40 + Int(time.elapsed / .seconds(1)), of: 3_600, playing: radioPlays, shows: true, fullScreen: false))
         }
         if page.isList {
-            let titles = [Self.title, "Pão de ervas sem sovar em vinte minutos", "Como montar um telescópio caseiro", "O jardim que cresce na janela",
+            let titles = [page.listTitle, "Pão de ervas sem sovar em vinte minutos", "Como montar um telescópio caseiro", "O jardim que cresce na janela",
                           "Gatos que odeiam segunda-feira", "Dez dobraduras fáceis de papel"]
             return browser.page(browser.english ? "Home" : "Início", titles.enumerated().flatMap { index, title in
                 let x = 24.0 + Double(index % 3) * 320, y = 160.0 + Double(index / 3) * 230

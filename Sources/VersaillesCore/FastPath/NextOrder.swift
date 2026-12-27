@@ -9,7 +9,8 @@ public enum NextOrder {
     public static func split(_ text: String) -> (head: String, orders: String)? {
         let words = TextNormalizer.words(TextNormalizer.normalize(text))
         let alignment = OriginalAlignment(words: words, original: text)
-        guard let found = start(in: words, breaks: alignment.clauseStarts()) else { return nil }
+        let isQuoted = quoted(in: text, alignment)
+        guard let found = start(in: words, breaks: alignment.clauseStarts(), isQuoted: isQuoted) else { return nil }
         let trimmed = CharacterSet(charactersIn: " ,;.!?").union(.whitespacesAndNewlines)
         guard let head = alignment.originalText(wordRange: 0..<found.joiner),
               let orders = alignment.originalText(wordRange: found.verb..<words.count) else { return nil }
@@ -18,11 +19,11 @@ public enum NextOrder {
 
     /// Where the first order after the start begins: what comes before ends at `joiner` (a joining word, or the verb
     /// itself after punctuation), and the order's verb is at `verb`. `breaks`: the words written after a comma or a stop.
-    static func start(in words: [String], breaks: Set<Int> = []) -> (joiner: Int, verb: Int)? {
+    static func start(in words: [String], breaks: Set<Int> = [], isQuoted: (Int) -> Bool = { _ in false }) -> (joiner: Int, verb: Int)? {
         for index in words.indices.dropFirst() where joiners.contains(words[index]) || breaks.contains(index) {
             var verb = index
             while verb < words.count, joiners.contains(words[verb]) || ["agora", "now"].contains(words[verb]) { verb += 1 }
-            guard verb < words.count, verb > index || breaks.contains(index) else { continue }
+            guard verb < words.count, verb > index || breaks.contains(index), !isQuoted(verb) else { continue }
             // The order ends where the next punctuation is: "clica no primeiro, me manda o link".
             let end = breaks.filter { $0 > verb }.min() ?? words.count
             if isOrder(words[verb..<end]) { return (index, verb) }
@@ -40,13 +41,21 @@ public enum NextOrder {
         let alignment = OriginalAlignment(words: words, original: text)
         let breaks = alignment.clauseStarts()
         func written(_ range: Range<Int>) -> String { alignment.originalText(wordRange: range) ?? words[range].joined(separator: " ") }
+        let isQuoted = quoted(in: text, alignment)
         for index in words.indices.dropFirst() where joiners.contains(words[index]) || breaks.contains(index) {
             guard let verb = words[index...].firstIndex(where: { !joiners.contains($0) && !softeners.contains($0) }) else { return nil }
+            if isQuoted(verb) { continue }
             if verb == words.count - 1, !saidOfWhatPlays.contains(words[verb]), words[index..<verb].allSatisfy({ ["e", "and"].contains($0) }) { continue }
             let order = written(verb..<words.count)
             if isAnyOrder(Array(words[verb...]), order), isFirstPart(written(0..<index)) { return order }
         }
         return nil
+    }
+
+    /// Which words are between quotes. Where that cannot be told of a text that has them, all are taken to be.
+    private static func quoted(in text: String, _ alignment: OriginalAlignment) -> (Int) -> Bool {
+        let hasQuotes = text.contains(where: LiveSpeechTokens.quotes.contains)
+        return { hasQuotes && alignment.isQuoted(atWord: $0) != false }
     }
 
     private static let saidOfWhatPlays: Set<String> = ["pausa", "pause", "repete", "repita", "repeat", "minimiza", "minimize"]

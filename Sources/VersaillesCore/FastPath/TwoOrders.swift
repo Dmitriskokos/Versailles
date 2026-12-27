@@ -9,12 +9,19 @@ extension FastPathEngine {
     /// Beyond these, the sentence is left as the grammar read it: this runs at each partial, and each piece takes a reading.
     static let mostJoints = 3, mostWords = 28
 
-    /// Whether `decision` does one of the orders of the sentence, or none, where it has more. `read`: what the grammar makes of a
+    /// What the sentence asks for, where `decision` leaves some of it out.
+    enum LeftOut: Equatable {
+        /// Every order is a scroll or a key, which need no new look at the screen: all of them, in the order said.
+        case doHere([Action])
+        case forTheModel
+    }
+
+    /// Nil unless `decision` does one of the orders of the sentence, or none, where it has more. `read`: what the grammar makes of a
     /// piece of it alone. Each piece is read once.
-    func leavesAnOrderOut(
-        _ decision: FastPathDecision, of transcript: Transcript, on snapshot: AccessibilitySnapshot?, reading read: (Transcript) -> FastPathDecision
-    ) -> Bool {
-        guard decision.route == .local, !decision.stop else { return false }
+    func leftOut(
+        of decision: FastPathDecision, in transcript: Transcript, on snapshot: AccessibilitySnapshot?, reading read: (Transcript) -> FastPathDecision
+    ) -> LeftOut? {
+        guard decision.route == .local, !decision.stop else { return nil }
         let stripped = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
         let said = LiveSpeechTokens(stripped.hasWakeWord ? stripped.originalRemainder ?? "" : transcript.text)
         var joints = Self.joints(of: said)
@@ -28,9 +35,11 @@ extension FastPathEngine {
         if let appResolver {
             joints.removeAll { appResolver.cutsAName(said.words, before: $0.end) || appResolver.cutsAName(said.words, before: $0.next) }
         }
-        guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return false }
+        guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return nil }
         let isCalled = transcript.isDeliberate || stripped.hasWakeWord
         var orders = 0, isOneLeft = false
+        // Nil once an order is one that cannot be done here after another.
+        var here: [Action]? = []
         for (start, end) in zip([0] + joints.map(\.next), joints.map(\.end) + [said.tokens.count]) {
             var piece = transcript
             piece.text = said.text(of: start..<end)
@@ -43,15 +52,34 @@ extension FastPathEngine {
             let isDone: Bool
             if Self.isWholeOrder(order) {
                 isDone = order.actions.allSatisfy(decision.actions.contains) && (order.intent == nil || order.intent == decision.intent)
+                here = here.flatMap { needsNoNewLook(order) ? $0 + order.actions : nil }
             } else if Self.pauses.contains(words) || isCalled && Self.asksForSomething(words) {
                 isDone = false
+                here = nil
             } else {
                 continue
             }
             orders += 1
             isOneLeft = isOneLeft || !isDone
         }
-        return orders > 1 && isOneLeft
+        guard orders > 1, isOneLeft else { return nil }
+        return here.map(LeftOut.doHere) ?? .forTheModel
+    }
+
+    /// A scroll, a change of tab, a key that only moves around and minimizing the window: each is what it is whatever the one
+    /// before it left on the screen, and none deletes, sends or confirms.
+    private func needsNoNewLook(_ order: FastPathDecision) -> Bool {
+        guard order.intent == nil, order.textPlacement == nil, order.actionItemKinds.isEmpty, !order.actions.isEmpty else { return false }
+        let minimize = CommonCommand.minimizeWindow.keys(on: system)
+        let tabs = TabCommands.actions(offset: 1) + TabCommands.actions(offset: -1)
+        return order.actions.allSatisfy { action in
+            switch action {
+            case .scroll: true
+            case let .press(combo):
+                tabs.contains(action) || minimize.contains(combo) || combo.modifiers.isEmpty && LiveSpeechCoordinator.navigationKeys.contains(combo.key)
+            default: false
+            }
+        }
     }
 
     /// A text to write or to look for, or the whole name of a tab on screen: a joint inside of it joins nothing.
@@ -89,7 +117,7 @@ extension FastPathEngine {
     }
 
     /// Where a clause ends and the next one begins: at a joining word, or after a comma or a stop, and never between quotes.
-    private static func joints(of said: LiveSpeechTokens) -> [(end: Int, next: Int)] {
+    static func joints(of said: LiveSpeechTokens) -> [(end: Int, next: Int)] {
         let tokens = said.tokens
         var joints: [(end: Int, next: Int)] = [], index = 1
         while index < tokens.count {
@@ -106,7 +134,8 @@ extension FastPathEngine {
     }
 
     private static func isQuoted(_ between: Substring, in text: String) -> Bool {
-        !between.contains(where: quotes.contains) && !text[..<between.startIndex].count(where: quotes.contains).isMultiple(of: 2)
+        let quotes = LiveSpeechTokens.quotes
+        return !between.contains(where: quotes.contains) && !text[..<between.startIndex].count(where: quotes.contains).isMultiple(of: 2)
     }
 
     /// An order that only the model can do: a verb and what it is about. "Olha só", "deixa eu ver" and "faz favor" only lead to one.
@@ -119,7 +148,6 @@ extension FastPathEngine {
         return !(calling.contains(verb) && words.dropFirst().allSatisfy(empty.contains))
     }
 
-    private static let quotes: Set<Character> = ["\"", "“", "”", "«", "»"]
     private static let joining: Set<String> = ["e", "and", "depois", "then", "ai", "entao"]
     /// Alone they stop the assistant; after another order they are said of what plays.
     private static let pauses: Set<[String]> = [["pausa"], ["pause"]]
