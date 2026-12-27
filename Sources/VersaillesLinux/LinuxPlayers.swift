@@ -21,12 +21,13 @@ struct LinuxPlayers: PlayerTelling {
         return found.isEmpty ? nil : .stopped
     }
 
-    func play() async -> Bool {
+    func play() async -> PlayResult {
         let found = await known()
+        if found.contains(where: { $0.status == "Playing" }) { return .alreadyPlaying }
         // The one that is paused was left halfway; one that is only stopped may have nothing to go on with.
-        guard !found.contains(where: { $0.status == "Playing" }),
-              let one = found.first(where: { $0.status == "Paused" }) ?? found.first else { return false }
-        return (try? await ask(one.name, Self.path, Self.player, "Play", [])) != nil
+        guard let one = found.first(where: { $0.status == "Paused" }) ?? found.first,
+              (try? await ask(one.name, Self.path, Self.player, "Play", [])) != nil else { return .failed }
+        return .started
     }
 
     /// The known players and what each says it does.

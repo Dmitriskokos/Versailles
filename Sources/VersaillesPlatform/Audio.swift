@@ -91,12 +91,21 @@ public enum OpenPlayer: Sendable, Equatable {
     case playing
 }
 
+/// What became of telling a stopped player to play.
+public enum PlayResult: Sendable, Equatable {
+    case started
+    /// One plays already, so none was told.
+    case alreadyPlaying
+    /// There is none, or it refuses.
+    case failed
+}
+
 /// The players that say by themselves what they do, and are told to play with no key, as those of Linux do (MPRIS).
 public protocol PlayerTelling: Sendable {
     /// Of the known players that answer. Nil when none does.
     func openPlayer() async -> OpenPlayer?
-    /// Tells a stopped one to play. False when there is none, or it refuses.
-    func play() async -> Bool
+    /// Tells a stopped one to play.
+    func play() async -> PlayResult
 }
 
 /// Whether the machine is playing sound that is not the assistant's.
