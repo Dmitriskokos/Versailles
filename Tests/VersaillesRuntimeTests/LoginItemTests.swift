@@ -49,6 +49,6 @@ struct LoginItemTests {
         var item = LoginItem(system: System(.requiresApproval), preferredLanguages: ["pt"])
         item.setEnabled(true)
         #expect(item.status == .requiresApproval)
-        #expect(item.detail == "O macOS está bloqueando. Libere em Ajustes do Sistema › Geral › Itens de Início.")
+        #expect(item.detail == "O sistema está bloqueando. Libere nos itens de início.")
     }
 }

@@ -44,11 +44,11 @@ public struct LoginItem: Sendable {
     private func say(_ pt: String, _ en: String) -> String { appText(pt, en, preferredLanguages: languages) }
 
     public var title: String { say("Abrir junto com o computador", "Open with the computer") }
-    public var openSettings: String { say("Abrir Itens de Início", "Open Login Items") }
+    public var openSettings: String { say("Abrir itens de início", "Open startup items") }
     public var detail: String {
         if status == .requiresApproval {
-            return say("O macOS está bloqueando. Libere em Ajustes do Sistema › Geral › Itens de Início.",
-                       "macOS is blocking this. Allow it in System Settings › General › Login Items.")
+            return say("O sistema está bloqueando. Libere nos itens de início.",
+                       "The system is blocking this. Allow it in startup items.")
         }
         return failure ?? say("Ao entrar na sua conta, o Versailles já fica pronto para o atalho, sem abrir janela.",
                               "When you sign in, Versailles is ready for the shortcut, with no window.")
