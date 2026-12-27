@@ -56,6 +56,10 @@ public protocol InvocationTurnCoordinating: Sendable {
     func beginSpeech(handsOverPartials: Bool) async
     /// The speech was given up before it became a request: everything started for it ends now, model call included.
     func cancelSpeech() async
+    /// Whether words said with the shortcut held were measured to come out of this computer. False by default.
+    func isFromThisComputer(_ transcript: Transcript) async -> Bool
+    /// A command of `transcript` went on before all of `verdict` came: no question of it is asked before that.
+    func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) async
     /// A question waits on the screen: what is said now may be its answer. False by default.
     var isAsking: Bool { get async }
     /// "Para" in a conversation with nothing running: "Which one: …?" does not wait any more.
@@ -67,6 +71,8 @@ public protocol InvocationTurnCoordinating: Sendable {
 }
 
 extension InvocationTurnCoordinating {
+    public func isFromThisComputer(_ transcript: Transcript) async -> Bool { false }
+    public func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) async {}
     public var isAsking: Bool { get async { false } }
     public func dropWhichOne() async {}
     public func stopWhatWasAskedElsewhere() async -> Bool { false }
@@ -120,6 +126,8 @@ public struct InvocationCoordinatorAdapter: InvocationTurnCoordinating {
     public init(session: SessionCoordinator) { self.session = session }
 
     public func isComing(_ transcript: Transcript) { session.isComing(transcript) }
+    public func isFromThisComputer(_ transcript: Transcript) async -> Bool { await session.isFromThisComputer(transcript) }
+    public func holdQuestions(of transcript: UUID, for verdict: ComputerVerdict) async { await session.holdQuestions(of: transcript, for: verdict) }
 
     public var isAsking: Bool { get async { await session.isAsking } }
     public func dropWhichOne() async { await session.dropWhichOne() }

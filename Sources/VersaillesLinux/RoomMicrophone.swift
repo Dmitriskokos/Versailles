@@ -154,12 +154,13 @@ final class RoomMicrophone: @unchecked Sendable {
     /// ``PlayedSound/whoSaid(_:at:since:read:)`` of the last one that opened. An answer is the last question about these words; with nil
     /// they may be asked about again. The same words with their sound gone have the answer they had: whoever listens asks, and then the
     /// question they answer.
-    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?) async -> MeasuredVoice? {
+    /// `letsGo`: nobody else asks about these words, or about the rest of their sentence.
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?, letsGo: Bool = true) async -> MeasuredVoice? {
         let said = words.hashValue, (opening, answer) = lock.withLock { (opening?.leavesNothing == false ? opening : nil, answer) }
         let known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
         guard let opening else { return known }
         let measured = await opening.played.whoSaid(words, at: times, since: began, read: read) ?? known
-        if let measured, let times, let last = times.max() {
+        if letsGo, let measured, let times, let last = times.max() {
             lock.withLock {
                 self.answer = (times, said, measured)
                 opening.judged = max(opening.judged, last)

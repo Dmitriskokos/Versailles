@@ -247,6 +247,11 @@ final class MusicFilter: @unchecked Sendable {
         settled(await measured(words, at: times, since: began, from: microphone, comparingWith: player), of: words, at: times, from: microphone)
     }
 
+    /// The same without letting the sound go: these words, or the rest of their sentence, may be asked about again.
+    func peek(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
+        await measured(words, at: times, since: began, from: microphone, comparingWith: player)
+    }
+
     /// The same by the sound alone, at once, of words that ask for nothing: when it tells, nobody else asks about them.
     func whoSaidBySound(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone) -> MeasuredVoice? {
         settled(voiceOrigin(ofWordsAt: times, since: began, from: microphone).measured, of: words, at: times, from: microphone)

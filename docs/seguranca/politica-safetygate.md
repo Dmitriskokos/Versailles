@@ -238,7 +238,7 @@ Consequências importantes:
 
 Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por voz, porque a ideia do app é não pôr a mão no teclado. **O que precisa ser provado é que a voz é de alguém na sala, e não do computador.** Não se prova quem é.
 
-**Uma porta só** (`AnswerGate`, 27/12/2026). O nome, o atalho segurado, a conversa aberta, a pergunta do próprio modelo e o que chega com a pergunta ainda a caminho da tela passam pela mesma função. Ela recebe a pergunta, o trecho da fala, os sinais de som e de chamada e as palavras, e responde: aprova, recusa ou pergunta de novo. Um dado que falta, um horário impossível ou dois sinais que discordam nunca aprovam, com uma exceção só: a do sistema que não diz se há uma chamada, logo abaixo.
+**Uma porta só** (`AnswerGate`, 27/12/2026). O nome, o atalho segurado, a conversa aberta, a pergunta do próprio modelo e o que chega com a pergunta ainda a caminho da tela passam pela mesma função. Ela recebe a pergunta, o trecho da fala, os sinais de som e de chamada e as palavras, e responde: aprova, recusa ou pergunta de novo. Um dado que falta, um horário impossível ou dois sinais que discordam nunca aprovam, com uma exceção só: a do sistema que nunca diz o que toca, logo abaixo.
 
 | Situação | A voz aprova? | O que a pílula pede |
 |---|---:|---|
@@ -246,14 +246,17 @@ Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por 
 | há som, fora de chamada | só com a prova de que a voz é da sala (`VoiceInTheRoom`) | o app abaixa o som a zero enquanto a pergunta espera, e o devolve; aí vale a primeira linha |
 | há som, numa saída sem volume que o app possa abaixar | só com a prova | “Silencie o som e diga “sim”, ou clique” |
 | **numa chamada**, também com o outro lado calado | só com a prova | “Silencie a chamada e diga “sim”, ou clique”; o som da chamada não é tocado |
-| o sistema não diz se há uma chamada, e não se sabe de som nenhum | **com o atalho segurado, sim**; sem ele, só com a prova | “Clique no botão ou segure o atalho e diga “sim”” |
+| o sistema nunca diz o que toca nem se há uma chamada | **com o atalho segurado, sim**; sem ele, só com a prova | “Clique no botão ou segure o atalho e diga “sim”” |
 | o que toca é uma página que pode ser uma chamada | só com a prova, também com o atalho | “Silencie o som e diga “sim”, ou clique” |
 | o sistema não diz se há som, mas diz que não há chamada | só com a prova | “Não sei se há som tocando. Diga “sim” ou clique” |
+| a leitura do som ou da chamada falhou, atrasou ou parou no meio | só com a prova, também com o atalho | pergunta de novo: “Não sei se há som tocando. Diga “sim” ou clique” |
 | rejeitar, cancelar, parar, mandar esperar | **sim, sempre**, de qualquer origem e sem prova | “não”, “cancela”, “para”, “espera” |
 
 Nem o nome nem o atalho são prova: um vídeo diz o nome, e o microfone do atalho também ouve o vídeo.
 
-**Quando o sistema não diz se há uma chamada, o atalho basta** (decidido em 27/12/2026). O macOS 14.0 e 14.1 não dizem isso, nem se há som, e a leitura pode falhar em qualquer sistema. Sem a exceção, nenhum “sim” valeria ali. Quem segura a tecla está no computador; o nome e a palavra sozinha não mostram isso. Se algo diz que havia som, vale a regra do som. Ninguém ter olhado na hora certa não é o sistema não saber (`AnswerGate.Sign.unseen`): a pílula pede de novo. **O que se aceita com isso:** no macOS 14.0 e 14.1, um vídeo que diga “sim” enquanto a pessoa segura o atalho sobre a pergunta aprova, porque ali o app não tem como saber que ele toca.
+**O pedido feito com o atalho** também é conferido, mas só para barrar: quando a medida diz que as palavras saíram do computador (`MeasuredVoice.loudspeaker`), nada é feito e a pílula diz que ouviu o som do computador. Na dúvida, sem medida ou com a fala misturada, vale quem segura a tecla. O comando que roda enquanto a pessoa ainda fala espera a medida por no máximo 100 ms (`ComputerVerdict.fastLimit`); a frase inteira e toda pergunta de confirmação esperam a medida completa.
+
+**Quando o sistema nunca diz o que toca, o atalho basta** (decidido em 27/12/2026). O macOS 14.0 e 14.1 não dizem se há som nem se há uma chamada (`MediaPlaybackProbing.saysWhatPlays`). Sem a exceção, nenhum “sim” valeria ali. Quem segura a tecla está no computador; o nome e a palavra sozinha não mostram isso. Se algo diz que havia som, vale a regra do som. Nos outros sistemas, uma leitura que não veio é o mesmo que ninguém ter olhado na hora certa (`AnswerGate.Sign.unseen`): a pílula pede de novo, e o botão continua valendo. **O que se aceita com isso:** no macOS 14.0 e 14.1, um vídeo que diga “sim” enquanto a pessoa segura o atalho sobre a pergunta aprova, porque ali o app não tem como saber que ele toca.
 
 O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita aprova, com qualquer som, menos quando a tela tentou dar ordens ou não se sabe qual é o alvo: ali o texto pode ter vindo dela, e resta o clique ou a voz.
 

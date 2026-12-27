@@ -307,6 +307,12 @@ public enum SpokenMessages: Sendable {
             : "I didn't hear a request. Hold the shortcut and speak again."
     }
 
+    /// What the microphone of the shortcut heard was measured to be this computer's own sound.
+    public static func thatWasTheComputer(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Ouvi o som do computador, não você. Não fiz nada."
+            : "I heard this computer, not you. I did nothing."
+    }
+
     /// Somebody spoke, and no words came of it.
     public static func requestNotUnderstood(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "Não entendi o pedido. Tente de novo." : "I didn't understand the request. Try again."

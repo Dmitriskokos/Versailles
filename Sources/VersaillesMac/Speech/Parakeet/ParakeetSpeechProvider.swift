@@ -318,6 +318,8 @@ actor ParakeetSpeechSession: SpeechToTextSession {
     /// The confidence of the last partial published, for when its words go out again.
     private var lastPartialConfidence: Double?
     private var lastPartialWasRaised = false
+    /// When each word of it was heard: who said them is told by that.
+    private var lastPartialTimes: [UInt64]?
     /// The last partial published said the person paused, and nothing since said they went on.
     private var pauseIsPublished = false
     /// The words of the last partial, and how much audio had been read when they first came out like that.
@@ -505,6 +507,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
             if !text.isEmpty, ends || (text != lastPartialText && !sameWords) {
                 lastPartialText = text
                 pauseIsInTheWords = still || !silent
+                lastPartialTimes = heardAt.times(ofSamples: result.wordMarks)
                 publishPartial(text, confidence: result.confidence, wasRaised: result.wasRaised, endsSegment: ends,
                                isCut: !ends && partials?.marksCutWords == true)
             }
@@ -533,6 +536,7 @@ actor ParakeetSpeechSession: SpeechToTextSession {
         )
         partial.lastWordMayGoOn = isCut
         partial.wasRaised = wasRaised
+        partial.wordTimes = lastPartialTimes
         pair.continuation.yield(partial)
     }
 

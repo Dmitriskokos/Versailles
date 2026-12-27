@@ -69,6 +69,24 @@ struct LinuxCallTests {
         source.processes = { _, _, _, _ in -1 }
         CoreAudioPlaybackProbe.$source.withValue(source) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
     }
+
+    /// The sound server stopped answering while a question waits. Taken for a system that never says, the shortcut held would be enough for
+    /// a "sim" of this computer.
+    @Test("a sound server that stops answering leaves no reading, not a system that never says")
+    func aReaderThatDied() async {
+        let source = CoreAudioPlaybackProbe.Source(processes: { _, _, _, _ in -1 }, path: { _ in nil }, shell: { nil })
+        await CoreAudioPlaybackProbe.$source.withValue(source) {
+            let app: [any MediaPlaybackProbing] = [CoreAudioPlaybackProbe(), LinuxMedia(soundPlaying: { nil }, inACall: { nil })]
+            for playback in app {
+                let watch = QuietWatch(playback)
+                await watch.look()
+                let now = ContinuousClock.now
+                let seen = await watch.during(SpeechSpan(began: now, end: now))
+                #expect(seen.sound == .unseen)
+                #expect(seen.call == .unseen)
+            }
+        }
+    }
 }
 
 @Suite("What Linux says of itself, and the keys")
