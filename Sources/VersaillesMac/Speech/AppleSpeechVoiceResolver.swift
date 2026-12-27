@@ -34,6 +34,7 @@ final class AppleSpeechVoiceResolver: Sendable {
         var generation = 0
         var lookupID = 0
         var waiters: [Int: [VoiceLookupAnswer]] = [:]
+        var timedOutLookups: Set<Int> = []
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -80,6 +81,11 @@ final class AppleSpeechVoiceResolver: Sendable {
         if let cached = state.withLock({ $0.voices }) {
             return Self.select(from: cached, named: name, locale: locale)
         }
+        if state.withLock({ !$0.timedOutLookups.isEmpty }) {
+            // The original system call is still occupying the queue after its
+            // deadline. Use the default voice now and never enqueue another.
+            return nil
+        }
 
         let voices = await withCheckedContinuation { continuation in
             let answer = VoiceLookupAnswer(continuation)
@@ -96,12 +102,12 @@ final class AppleSpeechVoiceResolver: Sendable {
             guard lookup.start else { return }
             queue.async { [listVoices, weak self] in
                 let voices = listVoices()
-                self?.finishLookup(id: lookup.id, generation: lookup.generation, voices: voices)
+                self?.finishLookup(id: lookup.id, generation: lookup.generation, voices: voices, timedOut: false)
             }
             let nanoseconds = timeout.components.seconds * 1_000_000_000
                 + timeout.components.attoseconds / 1_000_000_000
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .nanoseconds(Int(nanoseconds))) { [weak self] in
-                self?.finishLookup(id: lookup.id, generation: lookup.generation, voices: nil)
+                self?.finishLookup(id: lookup.id, generation: lookup.generation, voices: nil, timedOut: true)
             }
         }
 
@@ -109,8 +115,15 @@ final class AppleSpeechVoiceResolver: Sendable {
         return Self.select(from: voices, named: name, locale: locale)
     }
 
-    private func finishLookup(id: Int, generation: Int, voices: [AVSpeechSynthesisVoice]?) {
+    private func finishLookup(id: Int, generation: Int, voices: [AVSpeechSynthesisVoice]?, timedOut: Bool) {
         let waiters = state.withLock { state -> [VoiceLookupAnswer] in
+            if timedOut {
+                // Keep the in-flight system call registered: later speech must
+                // not enqueue behind it. Its eventual answer still fills cache.
+                state.timedOutLookups.insert(id)
+                return state.waiters.removeValue(forKey: id) ?? []
+            }
+            state.timedOutLookups.remove(id)
             let pending = state.waiters.removeValue(forKey: id) ?? []
             if let voices, state.generation == generation {
                 state.voices = voices

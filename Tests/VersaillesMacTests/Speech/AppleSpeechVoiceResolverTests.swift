@@ -129,6 +129,47 @@ struct AppleSpeechVoiceResolverTests {
         #expect(secondSynthesizer.writtenUtterances.first?.voice == nil)
     }
 
+    @Test("After a timeout, speech is immediate until the stuck call returns and fills the cache")
+    func immediateFallbackUntilStuckCallReturns() async throws {
+        let gate = VoiceListGate()
+        let calls = LockedVoiceCalls()
+        let chosen = try #require(AVSpeechSynthesisVoice(language: "pt-BR"))
+        let resolver = AppleSpeechVoiceResolver(listVoices: {
+            calls.increment()
+            gate.wait()
+            gate.markReturned()
+            return [chosen]
+        })
+
+        let firstStart = ContinuousClock.now
+        let first = Task { await resolver.voice(named: nil, locale: "pt-BR") }
+        let firstFinished = try await race(first, timeout: .seconds(3))
+        let firstElapsed = firstStart.duration(to: ContinuousClock.now)
+        #expect(firstFinished)
+        #expect(firstElapsed >= .milliseconds(900))
+        #expect(firstElapsed < .milliseconds(1_800))
+        #expect(await first.value == nil)
+
+        let secondStart = ContinuousClock.now
+        let second = await resolver.voice(named: nil, locale: "pt-BR")
+        let secondElapsed = secondStart.duration(to: ContinuousClock.now)
+        #expect(second == nil)
+        #expect(secondElapsed < .milliseconds(100))
+
+        let thirdStart = ContinuousClock.now
+        let third = await resolver.voice(named: nil, locale: "pt-BR")
+        let thirdElapsed = thirdStart.duration(to: ContinuousClock.now)
+        #expect(third == nil)
+        #expect(thirdElapsed < .milliseconds(100))
+        #expect(calls.value == 1)
+
+        gate.open()
+        try await waitUntil(timeout: .seconds(2)) { gate.isReturned }
+        let fourth = await resolver.voice(named: nil, locale: "pt-BR")
+        #expect(fourth?.identifier == chosen.identifier)
+        #expect(calls.value == 1)
+    }
+
     @Test("The voice list is cached and invalidated when Apple reports a change")
     func cacheAndNotification() async throws {
         let calls = LockedVoiceCalls()
@@ -158,7 +199,7 @@ private func collect(_ stream: AsyncThrowingStream<AudioChunk, Error>) async thr
     for try await _ in stream {}
 }
 
-private func race<Value: Sendable>(_ task: Task<Value, Error>, timeout: Duration) async throws -> Bool {
+private func race<Value: Sendable, Failure: Error>(_ task: Task<Value, Failure>, timeout: Duration) async throws -> Bool {
     try await withThrowingTaskGroup(of: Bool.self) { group in
         group.addTask {
             _ = try await task.value
@@ -173,6 +214,45 @@ private func race<Value: Sendable>(_ task: Task<Value, Error>, timeout: Duration
         task.cancel()
         return result
     }
+}
+
+private final class VoiceListGate: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var returned = false
+
+    func wait() {
+        semaphore.wait()
+    }
+
+    func open() {
+        semaphore.signal()
+    }
+
+    func markReturned() {
+        lock.lock()
+        returned = true
+        lock.unlock()
+    }
+
+    var isReturned: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return returned
+    }
+}
+
+private func waitUntil(timeout: Duration, condition: @escaping @Sendable () -> Bool) async throws {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while !condition() {
+        if ContinuousClock.now >= deadline {
+            throw VoiceTestError.timeout
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+private enum VoiceTestError: Error {
+    case timeout
 }
 
 private final class LockedVoiceCalls: @unchecked Sendable {
