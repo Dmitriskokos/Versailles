@@ -58,4 +58,17 @@ struct PaymentOnThePageTests {
         }
         #expect(await answer("Continuar", ["Isto não cobra nada"], in: .checkout) == .runs)
     }
+
+    @Test func thePersonsOwnRequestWithTheLineOff() async {
+        for origin in [ActionOrigin.fastPath, .planner] {
+            var screen = Shop.Screen(control: .init(name: "OK", place: .page, role: .button))
+            screen.dialog = "Confirma o pagamento de R$ 37,70?"
+            #expect(await Shop.answer(screen, "clica em OK", origin, before: Shop.off) == .runs)
+            #expect(await Shop.answer(screen, "clica em OK", origin, before: Shop.off, speaker: .loudspeaker) != .runs)
+            #expect(await Shop.answer(screen, "resume a página", origin, before: Shop.off) != .runs)
+            let follow = "Seguir por R$ 7,90/mês"
+            #expect(await answer(follow, [], origin: origin, off: true) == .runs)
+            #expect(await answer(follow, [], origin: origin, said: "não clica em " + follow, off: true) != .runs)
+        }
+    }
 }

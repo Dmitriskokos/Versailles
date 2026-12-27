@@ -182,7 +182,7 @@ public enum ConfirmationCategoryPolicy {
         case .fastPath where RiskClassifier.isAnItemWithAPrice(step, element: context.target.element):
             // "Segue a Ana", "salva esse": nobody asked for what the button costs.
             askedByPerson = false
-        case .fastPath where !reasons.contains(.contaminatedSession) && DialogPurpose.of(step.action, target: context.target) == nil:
+        case .fastPath where !reasons.contains(.contaminatedSession) && DialogPurpose.of(step.action, target: context.target) == nil && !PaidFollow.pays(context.target):
             // The local grammar turned the person's words into this step, in a clean session.
             askedByPerson = true
         case .fastPath, .planner:
@@ -428,7 +428,9 @@ public enum ConfirmationCategoryPolicy {
             // The person named the app and asked to open it (not "não abre o Terminal", not "lê sobre atalhos").
             return applicationNameFromUserRequest && intent.asksToOpen && !intent.isNegated(name)
         }
-        // "Clica em ok" names the button, not what the dialog does.
+        if category == .payOrBuy, isClickLike(step.action),
+           intent.namesPaymentButton(committingNames(of: step, category: category, context: context)) { return true }
+        // For deletion and group messages the request must also name the act.
         switch DialogPurpose.of(step.action, target: context.target) {
         case .erase: return intent.acts.contains(.deletePermanently)
         case .pay: return intent.asksToPay
@@ -441,7 +443,7 @@ public enum ConfirmationCategoryPolicy {
         // With the question for installers turned off, "clica em continuar" is enough there.
         if isClickLike(step.action), category == .passwordManagersAndInstallers, RiskClassifier.isInstaller(context.target.app, window: context.target.windowTitle),
            intent.asksToPress(committingNames(of: step, category: category, context: context)) { return true }
-        if isClickLike(step.action), [.sendOrPublish, .payOrBuy, .deleteRecoverably, .closeOrQuit, .copyAndPaste].contains(category),
+        if isClickLike(step.action), [.sendOrPublish, .deleteRecoverably, .closeOrQuit, .copyAndPaste].contains(category),
            intent.asksToPress(committingNames(of: step, category: category, context: context)) { return true }
         if category == .payOrBuy, isClickLike(step.action), intent.asksForTheSame(as: context.target.element) { return true }
         if isClickLike(step.action), category != .deletePermanently {
