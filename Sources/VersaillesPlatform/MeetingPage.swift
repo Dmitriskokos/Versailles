@@ -12,11 +12,13 @@ public enum MeetingPage {
     private static let separators: Set<Character> = ["|", "–", "—", ":", "•", "·"]
 
     /// "Meet - abc-defg-hij", "(3) Discord | #geral", "Reunião da equipe - Zoom": the name is a part by itself, with the counter of messages or not.
+    /// A page of YouTube is a video, whatever it is about.
     public static func isTitled(_ title: String) -> Bool {
-        title.lowercased().replacingOccurrences(of: " - ", with: "|").split(whereSeparator: separators.contains).contains { part in
+        let parts = title.lowercased().replacingOccurrences(of: " - ", with: "|").split(whereSeparator: separators.contains).map { part in
             var part = part[...]
             if let counter = part.firstIndex(of: ")"), part.drop(while: \.isWhitespace).first == "(" { part = part[part.index(after: counter)...] }
-            return names.contains(part.trimmingCharacters(in: .alphanumerics.inverted))
+            return part.trimmingCharacters(in: .alphanumerics.inverted)
         }
+        return !parts.contains("youtube") && parts.contains(where: names.contains)
     }
 }
