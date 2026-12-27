@@ -600,19 +600,15 @@ private final class MentionClipView: NSClipView {
 }
 
 private final class MentionNSTextView: NSTextView {
-    // AppKit inflates the document past the visible width at birth (375 pt in a 368 pt
-    // field); clamp every resize so the text system can never center the overflow.
+    // Born 375 pt wide in a 368 pt field; clamp so the overflow is never centered.
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
         if size.width > fieldWidth { size.width = fieldWidth }
         super.setFrameSize(size)
     }
 
-    // The scroll view centers the document in the clip view while it is wider
-    // than the visible area (frame origin -3.5 pt at its 375 pt birth width);
-    // that offset survives the width clamp and pushes the first glyph past
-    // the visible left edge. Pin the origin so the document always starts
-    // at the cut, whatever pass re-centers it.
+    // Born 375 pt wide, the scroll view centers it at x=-3.5 and that offset
+    // survives the width clamp, cropping the first glyph. Pin x to the cut.
     override var frame: NSRect {
         get { super.frame }
         set {
@@ -636,20 +632,17 @@ private final class MentionNSTextView: NSTextView {
             .font: font ?? NSFont.systemFont(ofSize: 16),
             .foregroundColor: placeholderColor,
         ]
-        // NSString.draw(at:) places the baseline at the given point. Typed
-        // text's baseline sits above the line fragment's base by the font's
-        // descender depth (the first glyph's location inside its fragment);
-        // drawing the placeholder at the container origin puts its baseline
-        // that much too low and the line jumps when typing starts. Rise by
-        // the descender depth so both baselines coincide. Measured in the
-        // real panel: fragment 18pt, glyph location y=15, i.e. 3pt above
-        // the fragment base for the 16pt system font; the rasterized
-        // placeholder sits ~1pt lower than the typed glyph raster, hence -1.
+        // In this flipped view draw(at:) anchors the fragment top at the
+        // point. Put the point where typed ink starts: fragment top plus
+        // baseline offset minus cap height, all from the font and the
+        // layout manager, so the placeholder sits on the typed baseline.
         let drawFont = font ?? NSFont.systemFont(ofSize: 16)
-        let baselineRise = max(0, (-drawFont.descender).rounded() - 1)
-        let origin = CGPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
-                             y: textContainerOrigin.y + baselineRise)
-        (placeholderText as NSString).draw(at: origin, withAttributes: attrs)
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        let baselineOffset = layoutManager?.defaultBaselineOffset(for: drawFont) ?? drawFont.ascender
+        let fragmentTop = textContainerOrigin.y - textContainerInset.height
+        let point = CGPoint(x: textContainerOrigin.x + padding,
+                            y: fragmentTop + baselineOffset - drawFont.capHeight)
+        (placeholderText as NSString).draw(at: point, withAttributes: attrs)
     }
 
     override func accessibilityValue() -> String? {
