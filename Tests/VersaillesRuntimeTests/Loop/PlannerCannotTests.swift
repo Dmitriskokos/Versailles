@@ -30,11 +30,11 @@ struct PlannerCannotTests {
     @Test("A compound request continues from the new screen after its local first step")
     func compoundRequestContinuesAfterTheOpening() async {
         let open = LoopTestFixtures.step(.openApplication(name: "Ardia"), origin: .fastPath)
-        let press = LoopTestFixtures.step(.press(try! KeyCombo(key: "l", modifiers: [.command])))
+        let page = LoopTestFixtures.step(.openURL(URL(string: "https://www.youtube.com")!))
         let router = FakeTurnRouter(
             routeHandler: { _, _ in .planner(stream: makePlannedStream([.action(open)])) },
             continueHandler: { _, context in
-                context.iteration == 1 ? makePlannedStream([.action(press), .control(.done)]) : nil
+                context.iteration == 1 ? makePlannedStream([.action(page), .control(.done)]) : nil
             }
         )
         let harness = LoopTestHarness(router: router)
@@ -42,7 +42,7 @@ struct PlannerCannotTests {
         await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Ardia e entra no YouTube"))
         _ = await waitUntil { await harness.coordinator.state == .idle }
 
-        #expect(await harness.executor.executedSteps.map(\.id) == [open.id, press.id])
+        #expect(await harness.executor.executedSteps.map(\.id) == [open.id, page.id])
         let continuations = await router.continuationContexts
         #expect(continuations.map(\.iteration) == [1])
         #expect(continuations.first?.history.count == 1)

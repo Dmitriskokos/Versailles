@@ -279,8 +279,10 @@ final class InvocationLiveSpeech {
     func requests(ofTheFinal transcript: Transcript, isRequest: Bool) -> [LiveSpeechRequest] {
         speech?.hasRequestRunning = hasRequestRunning
         let requests = speech?.ingest(transcript) ?? []
-        // It changed a command that still waits behind another request: nothing of it was done, and the final is what counts.
-        guard case .corrected? = requests.first?.kind, isRequest, let undone = takeBackWhatWaits().first else { return requests }
+        // It changed or takes back a command that may still wait behind another request: nothing of what waits was done, and
+        // the final is what counts.
+        let changes = requests.contains { if case .corrected = $0.kind { true } else { $0.undoesWhatRan } }
+        guard changes, isRequest, let undone = takeBackWhatWaits().first else { return requests }
         return speech?.revoke(undone) ?? requests
     }
 

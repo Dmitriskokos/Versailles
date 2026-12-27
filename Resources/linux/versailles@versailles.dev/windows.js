@@ -1,6 +1,7 @@
 // The windows, as `GnomeShell.swift` reads them, and what happens to them while a program wants to know.
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -9,6 +10,42 @@ export const box = r => [r.x, r.y, r.width, r.height];
 const CHANGES_MS = 50;
 // The shell does not tell when a field begins or ceases to take text.
 const FIELD_MS = 30;
+// How long what the windows drew is remembered, and in how many parts at most each time.
+const DRAWN_MS = 2500, DRAWN_PARTS = 12;
+// A change that no screen drew by then is in a window that does not show.
+const UNSEEN_MS = 200;
+
+const rectangle = (x, y, width, height) => new Mtk.Rectangle({x, y, width, height});
+
+/** The rectangles of a region inside `width` by `height`. It is only asked what it overlaps: its own ways to give one back do not work from
+ *  here, and end the shell with the whole session. */
+function partsOf(region, width, height) {
+    const overlap = (x, y, w, h) => region.contains_rectangle(rectangle(x, y, w, h));
+    const {OUT, IN} = Mtk.RegionOverlap;
+    /** The largest from 1 to `most` for which it holds, as it does for all the smaller ones. 0 for none. */
+    const largest = (most, holds) => {
+        let low = 0, high = most;
+        while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (holds(middle)) low = middle;
+            else high = middle - 1;
+        }
+        return low;
+    };
+    const parts = [];
+    region = region.copy();
+    while (!region.is_empty()) {
+        const y = largest(height, n => overlap(0, 0, width, n) === OUT);
+        if (y === height) break;
+        if (parts.length === DRAWN_PARTS - 1) { parts.push([0, y, width, height - y]); break; }
+        const x = largest(width, n => overlap(0, y, n, 1) === OUT);
+        const w = largest(width - x, n => overlap(x, y, n, 1) === IN);
+        const h = largest(height - y, n => overlap(x, y, w, n) === IN);
+        parts.push([x, y, w, h]);
+        region.subtract_rectangle(rectangle(x, y, w, h));
+    }
+    return parts;
+}
 
 export function describe(actor) {
     const w = actor.meta_window;
@@ -19,6 +56,63 @@ export function describe(actor) {
         shown: actor.visible && !w.minimized && w.showing_on_its_workspace()
             && w.located_on_workspace(global.workspace_manager.get_active_workspace()),
     };
+}
+
+/** Knows what the windows drew in the last moments, and when, until it is destroyed. */
+export class Drawings {
+    constructor() {
+        // Each with when the first and the last change in it were made: a picture may fall between the two.
+        this._drawn = [];
+        // The changes of a moment ago, and when each screen was last drawn: each goes at its own pace.
+        this._damages = [];
+        this._screens = new Map();
+        this._since = GLib.get_monotonic_time();
+        for (const actor of global.get_window_actors()) this._listen(actor);
+        global.display.connectObject('window-created', (_d, window) => {
+            const actor = window.get_compositor_private();
+            if (actor) this._listen(actor);
+        }, this);
+        global.stage.connectObject('paint-view', (_stage, screen, clip) => this._painted(screen, clip), this);
+    }
+
+    destroy() {
+        global.stage.disconnectObject(this);
+        global.display.disconnectObject(this);
+        for (const actor of global.get_window_actors()) actor.disconnectObject(this);
+    }
+
+    _listen(actor) {
+        actor.connectObject('damaged', () => {
+            const now = GLib.get_monotonic_time();
+            this._damages = this._damages.filter(at => at > now - UNSEEN_MS * 1000);
+            this._damages.push(now);
+        }, this);
+    }
+
+    /** The changes since `then` that may still be drawn. */
+    _damagesSince(then) {
+        then = Math.max(then, GLib.get_monotonic_time() - UNSEEN_MS * 1000);
+        return this._damages.filter(at => at > then);
+    }
+
+    _painted(screen, clip) {
+        const now = GLib.get_monotonic_time(), damages = this._damagesSince(this._screens.get(screen) ?? 0);
+        this._screens.set(screen, now);
+        // What the shell alone draws, as the pill, is not of the windows.
+        if (!damages.length) return;
+        // A video draws in the same place every time.
+        if (!clip) this._parts = [[0, 0, global.stage.width, global.stage.height]];
+        else if (!this._clip?.equal(clip)) this._parts = partsOf(clip, global.stage.width, global.stage.height);
+        this._clip = clip?.copy();
+        this._drawn.push({first: damages[0], last: damages.at(-1), parts: this._parts});
+        while (this._drawn[0].last < now - DRAWN_MS * 1000) this._since = this._drawn.shift().last;
+    }
+
+    /** Since when it is known, what came in it, and when what is still to be drawn began to change. */
+    get told() {
+        const inUse = [...this._screens.values()].filter(at => at > GLib.get_monotonic_time() - 1000000);
+        return {since: this._since, drawn: this._drawn, coming: this._damagesSince(inUse.length ? Math.min(...inUse) : 0)[0] ?? null};
+    }
 }
 
 /** Tells of the windows that open, change and close, and of the one that has the keyboard, until it is destroyed. */
