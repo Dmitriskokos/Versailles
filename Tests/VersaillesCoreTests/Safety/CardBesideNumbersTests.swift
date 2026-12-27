@@ -56,6 +56,15 @@ struct CardBesideNumbersTests {
     ])
     func whatIsNoCardStays(text: String) { #expect(Self.clean(text) == text) }
 
+    /// The groups after a card may make another card with it, and take the start of the number they belong to: all of that number goes.
+    @Test(arguments: [
+        ("15 4111 1111 1111 1111 102.456.789-09", "15 \(mark)"),
+        ("4111 1111 1111 1111 102.456.789-09", mark),
+        ("15 4111 1111 1111 1111 102-45-6789", "15 \(mark)"),
+        ("123-45-3000 4111 1111 1111 1111", mark),
+    ])
+    func aNumberTheCardReachesIntoGoesWithIt(text: String, written: String) { #expect(Self.clean(text) == written) }
+
     @Test func aLineOfTheLogIsWrittenAsTheReports() {
         let line = StderrLogSink.formattedLine(level: .warning, category: "shortcut", message: "step failed reason=no 15 4111 1111 1111 1111\nhere")
         #expect(line == "[warning] [shortcut] step failed reason=no 15 \(Self.mark)\\nhere\n")

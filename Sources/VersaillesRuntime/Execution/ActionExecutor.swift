@@ -160,6 +160,8 @@ private enum TargetResolutionError: Error {
     case textNotKept(ElementID)
     /// The application, or this macOS, has no such item in the Window menu.
     case noWindowCommand(WindowPlace)
+    /// The person took the window while it was on its way there.
+    case windowTaken
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -598,6 +600,17 @@ public struct ActionExecutor: Sendable {
 
     public func pointerGone() async { await trail.end() }
 
+    public func forgetWindows() async { await menuCommand?.forgetWindows() }
+
+    /// Whether `action` may minimize, hide, close or fill the screen with a window. What opens or writes leaves it where it is.
+    private static func mayBeOfAWindow(_ action: Action) -> Bool {
+        switch action {
+        case let .press(combo): WindowPlace(combo) == nil
+        case .click, .drag, .performElementAction: true
+        default: false
+        }
+    }
+
     public var drawsPointer: Bool { pointerGuide != nil && style().visibility == .foreground }
 
     public var glidesScrolls: Bool { true }
@@ -664,6 +677,7 @@ public struct ActionExecutor: Sendable {
         let executionTask = Task<Void, Error> {
             // A press by accessibility goes through no key or mouse, so the hands are asked before any step.
             if let reason = self.input.outOfReach { throw reason }
+            if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 do {
@@ -681,6 +695,7 @@ public struct ActionExecutor: Sendable {
                         readsBackText: step.rationale != ActionStep.directWriteRationale,
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
+                        isForItsWindow: step.isForItsWindow,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -861,15 +876,17 @@ public struct ActionExecutor: Sendable {
     /// An application just launched has no window for some hundreds of milliseconds, and typing then finds nothing
     /// with the keyboard. Waits until it is in front with a window and names a focused element, which need not be a
     /// text field (a calculator's display); never longer than `windowWait`. Both are asked of the application.
-    private func awaitWindow(of app: AppRef) async throws {
+    /// `withFocus`: false when only the window is needed, to be put in a place. Some never name a focused element (an Electron page), and all
+    /// of the wait went by with the window there.
+    private func awaitWindow(of app: AppRef, withFocus: Bool) async throws {
         let started = ContinuousClock.now
         for _ in 0..<Self.windowChecks where ContinuousClock.now - started < Self.windowWait {
             if let front = try? await accessibility.frontmostApplication(), front.pid == app.pid,
                let tree = try? await accessibility.snapshot(AccessibilityQuery(
                    app: front, maxElements: 2, maxDepth: 0, interactiveOnly: false, includeOffscreen: false)),
-               tree.elements.contains(where: { $0.rawRole == "AXWindow" }),
-               (try? await accessibility.focusedElementNow(in: front)) != nil {
-                return
+               tree.elements.contains(where: { $0.rawRole == "AXWindow" }) {
+                if !withFocus { return }
+                if (try? await accessibility.focusedElementNow(in: front)) != nil { return }
             }
             try await clock.sleep(for: Self.windowPoll)
         }
@@ -1026,6 +1043,7 @@ public struct ActionExecutor: Sendable {
         readsBackText: Bool = true,
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
+        isForItsWindow: Bool = false,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1161,7 +1179,15 @@ public struct ActionExecutor: Sendable {
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
-            guard await place.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(place) }
+            guard let isThere = await place.place(app, by: menuCommand) else {
+                try Task.checkCancellation()
+                throw TargetResolutionError.windowTaken
+            }
+            guard isThere else {
+                // The person is told what is in the way, and not that it cannot be done.
+                if await !menuCommand.mayPlaceWindow(of: app) { throw ScreenOutOfReach.systemWindow }
+                throw TargetResolutionError.noWindowCommand(place)
+            }
             await tracker.markEffectApplied()
 
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
@@ -1173,7 +1199,7 @@ public struct ActionExecutor: Sendable {
             await tracker.use(.accessibility)
             do {
                 try await applications.perform(command, in: app)
-            } catch let error where !(error is CancellationError) {
+            } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
                 guard let place = WindowPlace(combo) else { throw error }
                 throw TargetResolutionError.noWindowCommand(place)
             }
@@ -1224,7 +1250,7 @@ public struct ActionExecutor: Sendable {
             }
             await tracker.setOpenedApplication(opened, wasRunning: wasRunning)
             await tracker.markEffectApplied()
-            if wasRunning == false { try await awaitWindow(of: opened) }
+            if wasRunning == false { try await awaitWindow(of: opened, withFocus: !isForItsWindow) }
 
         case let .openURL(url):
             if let openURLWith {
@@ -1243,7 +1269,7 @@ public struct ActionExecutor: Sendable {
                 await tracker.setOpenedApplication(launched, wasRunning: false)
             }
             await tracker.markEffectApplied()
-            if let launched { try await awaitWindow(of: launched) }
+            if let launched { try await awaitWindow(of: launched, withFocus: !isForItsWindow) }
 
         case let .performElementAction(elementID, name):
             if let deletedItem { try await requireSame(deletedItem) }
@@ -2670,6 +2696,7 @@ public struct ActionExecutor: Sendable {
 
     /// The place a window could not be put in, when `reason` says that there is no command for it.
     static func windowNotPlaced(_ reason: String) -> WindowPlace? { WindowPlace.allCases.first { noWindowCommandReason($0) == reason } }
+    static let windowTakenReason = "The person took the window on its way"
     private static func noWindowCommandReason(_ place: WindowPlace) -> String { "The window did not go to the place asked for on the screen: \(place.rawValue)" }
 
     /// Reads the field once more right after writing into it (N3): the step fails when the text is not
@@ -3047,6 +3074,8 @@ public struct ActionExecutor: Sendable {
                 return "\(textNotKeptReason): \(id.rawValue)"
             case let .noWindowCommand(place):
                 return noWindowCommandReason(place)
+            case .windowTaken:
+                return windowTakenReason
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:
