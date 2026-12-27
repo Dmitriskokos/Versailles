@@ -9,7 +9,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Glass} from './glass.js';
-import {css, symbol} from './look.js';
+import {css, smooth, symbol} from './look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from './marks.js';
 import {BAR_WIDTH} from './motion.js';
 
@@ -65,7 +65,7 @@ export class Mentions {
         this.actor = new St.Widget({layout_manager: fixed(), visible: false, reactive: true, width: BAR_WIDTH, accessible_name: words.suggested,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY});
         this.actor.set_pivot_point(0.5, 0);
-        this._glass = new Glass(this.actor, [BAR_WIDTH, listHeight(MOST)], 20, [[28, 10], [6, 3]]);
+        this._glass = new Glass(this.actor, [BAR_WIDTH, listHeight(MOST)], 20, [[28, 10], [6, 3]], smooth);
         this._at = new St.Label({text: '@', x: EDGE + 12, y: 8});
         this._head = new St.Label({text: words.programs, y: 8});
         this._none = new St.Label({text: words.none, x: EDGE + 33});

@@ -1,4 +1,5 @@
-// Where the pill hangs, and where the tags of the bar stand, worked out without a desktop.
+// Where the pill hangs, how its corners turn and where the tags of the bar stand, worked out without a desktop.
+import {smooth} from '../../Resources/linux/versailles@versailles.dev/look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from '../../Resources/linux/versailles@versailles.dev/marks.js';
 import {below} from '../../Resources/linux/versailles@versailles.dev/motion.js';
 
@@ -55,3 +56,16 @@ check(read.text === 'abre \ufffc e \ufffc.' && read.caret === 10, 'The program r
 check(marked(text, 3, tags).caret === 3 && inField(3, tags) === 3 && inField(9, tags) === second.at && inField(5, tags) === first.at, 'And its places are found in the field');
 check(spoken(text, 0, text.length, tags) === 'abre @App1 e @App2.' && spoken(text, 0, first.at + 1, tags).startsWith('abre \u2063'), 'It is copied as a person reads it');
 check(letters('a😀b', 3) === 2 && units('a😀b', 2) === 3 && units('a😀b', -1) === 4, 'A drawing is one letter for the field');
+
+// The corners of the bar turn as those of the Mac: from further away than an arc, and through nearly the same middle.
+const drawn = (width, height, radius) => {
+    const points = [], put = (...all) => points.push(all.slice(-2)), arcs = [];
+    smooth({newPath() {}, closePath() {}, moveTo: put, lineTo: put, curveTo: put, arc: (...all) => arcs.push(all)}, 0, 0, width, height, radius);
+    return {points, arcs};
+};
+const bar = drawn(420, 116, 28);
+check(!bar.arcs.length && bar.points.every(([x, y]) => x >= 0 && x <= 420 && y >= 0 && y <= 116), 'The path stays in its surface');
+check([[420 - 42.8, 0], [420, 42.8], [420, 116 - 42.8], [420 - 42.8, 116], [42.8, 116], [0, 116 - 42.8], [0, 42.8], [42.8, 0]]
+    .every(([x, y]) => bar.points.some(([a, b]) => Math.hypot(a - x, b - y) < 0.1)), 'It leaves each side where the Mac does');
+check(bar.points.slice(0, -1).every(([x, y], i) => Math.hypot(bar.points[i + 1][0] - x, bar.points[i + 1][1] - y) < 420 - 85), 'It goes round without crossing itself');
+check(drawn(350, 56, 28).arcs.length === 4, 'The pill has no room for them, and is two half circles');

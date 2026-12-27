@@ -9,7 +9,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Answer} from './answer.js';
 import {Glass, reach} from './glass.js';
-import {DROP, css, drop, meter, ribbon, ring, shaded, symbol} from './look.js';
+import {DROP, css, drop, meter, ribbon, ring, shaded, smooth, symbol} from './look.js';
 import {CAPSULE, FALL, MOST_WIDE, Motion, barHeight, ease} from './motion.js';
 
 /** The highest it gets. What does not fit in it is scrolled. */
@@ -42,7 +42,7 @@ export class Pill {
         }));
         this.actor = new St.Widget({style_class: 'versailles-pill', layout_manager: fixed(), visible: false, reactive: true,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY});
-        this._glass = new Glass(this.actor, [MOST_WIDE, MOST_HIGH], CAPSULE / 2);
+        this._glass = new Glass(this.actor, [MOST_WIDE, MOST_HIGH], CAPSULE / 2, null, smooth);
         this._words = new St.Widget({layout_manager: fixed(), clip_to_allocation: true});
 
         // Its shadow goes around it, and is not cut.
@@ -283,14 +283,14 @@ export class Pill {
     _measure() {
         const {state, title, detail, isMessage, isNotice, kind} = this._face, buttons = this._widthOfButtons();
         // A pill made wider not to cut its detail leaves it a little away from what comes after.
-        const [wide] = detail ? this._size(detail, WORDS.detail, -1, false) : [0], extra = wide + 76 + buttons;
+        const [wide] = detail ? this._size(detail, WORDS.detail, -1, false) : [0], whole = wide + 68 + buttons;
         const least = {ready: 162, listening: 230, thinking: 190, speaking: 190, acting: 168, asking: 360, interrupted: 220, failed: 232}[state];
         const most = Math.min(MOST_WIDE, this._available);
         let width = detail ? Math.max(least, 350) : least;
         this._size15 = WORDS.size;
         if (kind === 'question') width = Math.max(least, Math.ceil(this._size(title, WORDS.size)[0]) + 68 + buttons + 20);
         else if (isMessage || isNotice) for (width = 396 + buttons; width < MOST_WIDE && this._size(isNotice ? detail : title, WORDS.small, width - 88 - buttons)[2] > 2;) width += 10;
-        if (this._face.isWide) width = Math.max(width, extra);
+        if (this._face.isWide && whole > width) width = whole + 8;
         // In the middle of the screen, an odd one would put everything between two pixels.
         width = 2 * Math.ceil(Math.min(most, width) / 2);
         const left = kind === 'question' ? 58 : 14 + (state === 'listening' ? METER : MARK) + 12;

@@ -6,7 +6,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {Glass} from './glass.js';
-import {DROP, css, drop, microphone, ribbon, shaded} from './look.js';
+import {DROP, css, drop, microphone, ribbon, shaded, smooth} from './look.js';
 import {Mentions} from './mentions.js';
 import {BAR_WIDTH, FALL, FIELD, Motion, ease, fieldHeight} from './motion.js';
 
@@ -36,7 +36,7 @@ export class Bar {
         this.actor = new St.Widget({style_class: 'versailles-bar', layout_manager: fixed(), visible: false, reactive: true, width: BAR_WIDTH,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY, accessible_role: Atk.Role.DIALOG, accessible_name: 'Versailles'});
         this.actor.set_pivot_point(0.5, 0.5);
-        this._glass = new Glass(this.actor, [BAR_WIDTH, HIGHEST], 28);
+        this._glass = new Glass(this.actor, [BAR_WIDTH, HIGHEST], 28, null, smooth);
         this._inside = new St.Widget({layout_manager: fixed(), width: BAR_WIDTH});
         this.actor.add_child(this._inside);
 
