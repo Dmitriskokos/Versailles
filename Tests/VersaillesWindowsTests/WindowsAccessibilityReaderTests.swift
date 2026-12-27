@@ -112,7 +112,7 @@ struct WindowsAccessibilityStreamTests {
         #expect(passwordRects(of: window) == [whole], "it may still come")
         #expect(clock.now - start < .milliseconds(1_500), "the wait of two seconds is made once")
         browser.showItsPage()
-        #expect(passwordRects(of: window) == [], "it came, and has no password field")
+        #expect(coverOnceRead(of: window) == [], "it came, and has no password field")
     }
 
     /// Some programs are made with a browser and never tell of a page: covered for ever, nothing could be done in them.
