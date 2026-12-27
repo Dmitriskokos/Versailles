@@ -141,6 +141,8 @@ check(keysIn(424, three, true).widths.join() === '51,51,100' && keysIn(424, thre
 check(drawnKey(['Ctrl'], Gdk.KEY_Control_L).source === 'left' && drawnKey(['Ctrl'], Gdk.KEY_Control_R).source === 'right', 'Each side of a modifier has its own source');
 check(drawnKey(['Super'], Gdk.KEY_Super_L).name === 'Super' && drawnKey(['Espaço'], Gdk.KEY_space).name === 'Espaço', 'Super and Space keep the names drawn on the page');
 check(drawnKey(['Ctrl'], Gdk.KEY_F1) === null, 'A key that is not drawn does nothing');
+check(drawnKey(['A'], Gdk.KEY_A)?.name === 'A' && drawnKey(['a'], Gdk.KEY_a)?.name === 'a', 'A drawn letter follows the key that was pressed');
+check(drawnKey(['Alt'], Gdk.KEY_Alt_L).source === 'left' && drawnKey(['Alt'], Gdk.KEY_Alt_R).source === 'right', 'Each side of Alt has its own source');
 
 // The word of what is asked before is of a middle weight, and the words of a theme start where the Mac's do.
 draw(`window\tExample\npage\task\tAsk\nrow\tSend\tA message\nswitch\task\t1\t\tFirst ask me\noption\ttheme\tdark\t1\tNight\tAlways\t\tdark\tHearing\n${close}`, 'ask');
@@ -318,16 +320,21 @@ check(!named('words').text && !named('words.add').sensitive, 'A comma ends the w
 const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tcurrent\tCtrl+Space\nrecorder\tshortcut.record\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The page of the shortcut says it beside the title');
+// While a new shortcut is being recorded, every drawn key is down and blue, as on the Mac:
+// ShortcutEditor.swift: `down: live || pressed || ...`, and the face reaches progress 1.
 const recorder = settings.controls.get('shortcut.record');
 check(recorder, 'The recorder is registered');
 recorder.active = true;
 check(settings.recording, 'The visible recorder owns the keys');
+check(settings.visibleKeycaps.downMask === 0b11, 'While recording, every drawn key is down');
+check(settings.visibleKeycaps.motion.every(one => one.target === 1), 'While recording, every drawn key sinks');
 settings.drawnKeyEvent(Gdk.KEY_Control_L, true);
-check(settings.localVisual.size === 0, 'A recorded key does not move the old drawing');
-settings.showDrawn(0b111);
-check(settings.visibleKeycaps.downMask === 0, 'A consumed shortcut does not move the drawing while recording');
+check(settings.localVisual.size === 0, 'A recorded key does not move the drawing on its own');
+settings.showDrawn(0b10);
+check(settings.visibleKeycaps.downMask === 0b11, 'A consumed shortcut does not change the recording drawing');
 recorder.active = false;
 check(!settings.recording, 'Leaving the recorder returns the visual keys');
+check(settings.visibleKeycaps.downMask === 0, 'Leaving the recorder lifts every drawn key');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 

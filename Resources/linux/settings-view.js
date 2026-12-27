@@ -241,6 +241,7 @@ const CONTROLS = {
         inside.append(mark('keyboard', 23, 1.1));
         inside.append(words);
         const control = new Gtk.ToggleButton({child: inside, css_classes: ['recorder']});
+        control.versaillesRecording = recording;
         control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
         const keys = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
         control.connect('toggled', button => {
@@ -400,10 +401,11 @@ let typing = null;
 export function drawnKey(names, key) {
     const named = Gdk.keyval_name(key) ?? '';
     const lower = named.toLowerCase();
-    const aliases = (...values) => names.find(name => values.includes(name.toLowerCase()));
+    const aliases = (...values) => names.find(name => values.some(value => value.toLowerCase() === name.toLowerCase()));
     const event = (name, source) => name ? {name, source} : null;
     if (/^(control|ctrl)_/.test(lower)) return event(aliases('ctrl', 'control'), lower.endsWith('_l') ? 'left' : 'right');
-    if (/^(alt|meta|iso_level3_shift)_/.test(lower)) return event(aliases('alt'), lower.endsWith('_l') ? 'left' : 'right');
+    // The right Alt of the ABNT2 layout, which is AltGr, is ISO_Level3_Shift: there is no `_` after it.
+    if (/^(alt|meta)_|^iso_level3_shift$/.test(lower)) return event(aliases('alt'), lower.endsWith('_l') ? 'left' : 'right');
     if (/^shift_/.test(lower)) return event(aliases('shift'), lower.endsWith('_l') ? 'left' : 'right');
     if (/^(super|win|windows)_/.test(lower)) return event(aliases('super', 'windows'), lower.endsWith('_l') ? 'left' : 'right');
     const special = {
@@ -576,6 +578,12 @@ export class Settings {
         return [...this.controls.values()].some(control => control instanceof Gtk.ToggleButton && control.has_css_class('recorder') && control.active && control.get_mapped());
     }
 
+    // While a new shortcut is being recorded the drawn keys stay down, as on the Mac:
+    // ShortcutEditor.swift passes `down: live || pressed || ...`, so every key shown is down.
+    syncRecordingPaint() {
+        if (this.recording) this.visibleKeycaps?.setDown((1 << (this.visibleKeycaps.names?.length ?? 0)) - 1);
+    }
+
     drawnKeyEvent(key, down) {
         const keys = this.visibleKeycaps;
         if (this.recording || !this.window.is_active || !keys) return;
@@ -606,12 +614,14 @@ export class Settings {
 
     showDrawn(mask) {
         if (!this.recording) this.visibleKeycaps?.setDown(mask >>> 0);
+        else this.syncRecordingPaint();
     }
 
     activateKeycaps(id) {
         const stack = this.window.content === this.setup ? this.steps : this.stack;
         if (stack.visible_child_name === id && this.visibleKeycaps) {
             say('drawn.show', this.visibleKeycaps.names.join('\t'));
+            this.syncRecordingPaint();
         } else {
             this.clearDrawn();
         }
@@ -983,7 +993,9 @@ export class Settings {
                 keys.versaillesKeycaps = true;
                 keys.names = control.fields;
                 keys.setTell((id, value = '') => say(id, value));
-                keys.update_property([Gtk.AccessibleProperty.LABEL], [[title, control.fields.join(' + ')].filter(Boolean).join(': ')]);
+                // Its name is the shortcut, and while a new one is recorded, the recording (as the Mac's group says it).
+                keys.versaillesLabel = [title, control.fields.join(' + ')].filter(Boolean).join(': ');
+                keys.update_property([Gtk.AccessibleProperty.LABEL], [keys.versaillesLabel]);
                 keys.connect('map', () => this.activateKeycaps(page.id));
                 keys.connect('unmap', () => this.clearDrawn());
                 group.append(keys);
@@ -1365,9 +1377,17 @@ export class Settings {
             const control = kind === 'level' && isVoiceTest ? this.known(wave(title), 'level') : this.control({kind, fields, items});
             if (!control) continue;
             if (kind !== 'button' && kind !== 'recorder' && control.tooltip_text === null) control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
-            if (kind === 'recorder' && this.visibleKeycaps) {
+            if (kind === 'recorder') {
                 control.connect('notify::active', ({active}) => {
-                    if (active) this.clearDrawn();
+                    const drawn = this.visibleKeycaps;
+                    if (active) {
+                        this.clearDrawn();
+                        this.syncRecordingPaint();
+                        drawn?.update_property([Gtk.AccessibleProperty.LABEL], [control.versaillesRecording]);
+                    } else {
+                        drawn?.setDown(0);
+                        if (drawn?.versaillesLabel) drawn.update_property([Gtk.AccessibleProperty.LABEL], [drawn.versaillesLabel]);
+                    }
                 });
             }
             if (kind === 'handle') {

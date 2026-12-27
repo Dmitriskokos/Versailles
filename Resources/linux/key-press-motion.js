@@ -35,3 +35,10 @@ export function advanceKey(key, now) {
     const before = keyPressAt(key, Math.max(0, elapsed - step));
     return {progress, velocity: step ? (progress - before) / step : (key.velocity || 0)};
 }
+
+/** Where a key lands `elapsed` seconds after it appears: SwiftUI's spring(response: 0.48, dampingRatio: 0.74) from 0 to 1, as `ShortcutKeycap` does. */
+export function landingAt(elapsed) {
+    if (elapsed <= 0) return 0;
+    const frequency = 2 * Math.PI / .48, damping = .74, damped = frequency * Math.sqrt(1 - damping ** 2);
+    return 1 - Math.exp(-damping * frequency * elapsed) * (Math.cos(damped * elapsed) + damping * frequency / damped * Math.sin(damped * elapsed));
+}
