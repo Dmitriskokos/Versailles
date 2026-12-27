@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
-import {keysIn} from '../../Resources/linux/settings-art.js';
+import {gleam, keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -158,11 +158,38 @@ check(named('key').text === 'invented-key', 'A key that was typed stays in its f
 draw(secretPage(0, 'c'), 'keys');
 draw(secretPage(1, 'd'), 'keys');
 check(named('key').text === '', 'A key does not come back after the program let it go');
+const noField = detail => `window\tExample\npage\tkeys\tKeys\t${detail}\nrow\tNo field\n${close}`;
 named('key').text = 'invented-key';
 named('key').emit('activate');
-draw(`window\tExample\npage\tkeys\tKeys\nrow\tNo field\n${close}`, 'keys');
+draw(noField('made before the program heard it'), 'keys');
 draw(secretPage(1, 'e'), 'keys');
-check(named('key').text === '', 'A key does not stay after its field is gone');
+check(named('key').text === 'invented-key', 'A key just said is still there when its field comes back');
+draw(noField('f'), 'keys');
+draw(secretPage(1, 'g'), 'keys');
+check(named('key').text === '' && !named('key').placeholder_text.includes('Paste'), 'One that was heard does not stay after its field is gone, and the field says that there is one');
+draw(secretPage(0, 'h'), 'keys');
+check(named('key').placeholder_text === 'Paste it', 'With none typed the field asks for one');
+named('key').text = 'invented-key';
+named('key').emit('activate');
+draw(noField('i'), 'keys');
+draw(secretPage(0, 'j').replace('row\tKey', 'group\tAnother provider\nrow\tKey'), 'keys');
+check(named('key').text === '', 'The field of another provider does not get it');
+draw(secretPage(1, 'k'), 'keys');
+check(named('key').text === '', 'Nor does it come back after that');
+
+// The window goes down to its widest row and no further.
+const least = () => window.content.measure(Gtk.Orientation.HORIZONTAL, -1)[0];
+draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\ngroup\tOffline\tNo internet\twords\nrow\tModel\tFast.\tvoice\nstatus\taccent\trecommended for this computer\nbutton\tget\tDownload\n${close}`, 'voices');
+check(least() <= 320, `What is recommended goes to another line before it is cut, not ${least()}`);
+draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\nrow\tTest\nbutton\tpaid\tA real call, which may cost a few cents more\n${close}`, 'voices');
+check(least() > 320 && window.width_request === least(), 'The window is as wide as its widest row at least');
+draw(noField('l'), 'keys');
+// The toolkit ends the program when it lays the buttons at the bottom in less than they take.
+window.content.allocate(1, 554, -1, null);
+window.content.allocate(864, 554, -1, null);
+
+// The rim of the guide shines most where its edge looks at the light, and what is inside it does not.
+check(gleam(516, 1, 0, -1, 1) > 0.8 && gleam(60, 1, 0, -1, 1) < 0.4 && gleam(516, 24, 0, -1, 24) < 0.001, 'The rim shines over its light');
 
 // What is said on the page has its links after it, and its note near.
 draw(`window\tExample\npage\tkeys\tKeys\nrow\tIt needs a key.\t\t\tbare\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\nnote\tOne is free.\nrow\tAlpha\tOne\t\tline\nbutton\tprovider.edit:a\tEdit\n${close}`, 'keys');
@@ -206,10 +233,10 @@ named('words').text = 'Notion';
 check(named('words.add').sensitive, 'What was written can be added');
 named('words').emit('activate');
 
-// The shortcut in use is said once: by the keys, and in the setup beside the title too.
+// The shortcut in use is said by the keys, and at the end of the title.
 const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
-check(!words.some(w => w.label === 'Ctrl+Space'), 'The page of the shortcut does not repeat it');
+check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The page of the shortcut says it beside the title');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 
