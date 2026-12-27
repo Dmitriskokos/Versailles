@@ -153,6 +153,10 @@ public enum ConfirmationCategoryPolicy {
             // On: whatever sends asks, also by a key and also when the step does something more.
             return (.confirm, verdict != .confirm)
         }
+        // On: so does a button whose name says that it sends or shows to others as it pays ("Comprar e compartilhar").
+        if verdict != .block, asksBefore.contains(.sendOrPublish), isClickLike(step.action), context.target.element.map(PurchaseClick.paysAndShares) == true {
+            return (.confirm, verdict != .confirm)
+        }
         // On: a page of the settings asks like the settings themselves. The address has no reason that says so.
         if verdict != .block, asksBefore.contains(.terminalAndSystemSettings), KnownPlace.isASettingsPage(step.action, on: context.target.system) {
             return (.confirm, verdict != .confirm)
@@ -446,9 +450,10 @@ public enum ConfirmationCategoryPolicy {
         guard isClickLike(step.action), let element = context.target.element,
               !DialogPurpose.agreeing.isSuperset(of: RequestIntent.words(SafetyTextAnalysis.visibleLabel(element))) else { return false }
         if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidFollow(element), intent.asksToFollow { return true }
+        if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidSubscription(context.target), intent.asksToSubscribe { return true }
         var names = committingNames(of: step, category: category, context: context)
         // "Clica em responder" on "Responder e pagar": with both lines off, what it does first names it.
-        if category == .sendOrPublish { names += names.compactMap { $0.split(separator: /\s(?:e|and|&)\s/).first.map(String.init) } }
+        if category == .sendOrPublish || !asksBefore.contains(.payOrBuy) && PurchaseClick.paysAndShares(element) { names += names.compactMap { $0.split(separator: /\s(?:e|and|&)\s/).first.map(String.init) } }
         return intent.asksToPress(names, orWithoutItsPrice: true)
     }
 

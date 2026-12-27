@@ -107,8 +107,18 @@ struct PaidFollowLabelTests {
         #expect(verdict(paid, said: "clica em inscrever-se por R$ 9,90/mês", rationale: "click", by: .caller).verdict == .confirm)
     }
 
-    /// "Se inscreve" alone goes to the model, and the words are also of following.
-    @Test(arguments: ["Se inscreve", "Se inscreva nesse canal", "Subscribe", "Subscribe to this channel", "Follow", "Segue"])
+    /// With "Comprar ou pagar" off, whoever asked to subscribe gets the subscription; with it on, is asked.
+    @Test(arguments: ["Se inscreve", "Se inscreva nesse canal", "Subscribe", "Subscribe to this channel"])
+    func askingToSubscribeWithTheLineOffSubscribes(_ said: String) {
+        for paid in ["Inscrever-se · R$ 9,90/mês", "Subscribe for $4.99", "Subscribe with PayPal", "Inscrever-se e pagar", "Assinar por R$ 9,90"] {
+            #expect(verdict(control(paid), said: said, origin: .planner, rationale: "").verdict == .allow, "\(said) \(paid)")
+            #expect(verdict(control(paid), said: said, origin: .planner, rationale: "", asksBefore: Self.allLines).verdict == .confirm, "\(said) \(paid)")
+        }
+        for other in ["Comprar agora", "Pay now"] { #expect(verdict(control(other), said: said, origin: .planner, rationale: "").verdict == .confirm, "\(said) \(other)") }
+    }
+
+    /// The words of following are no asking to subscribe.
+    @Test(arguments: ["Follow", "Segue"])
     func askingToFollowIsNoAskingToPay(_ said: String) {
         for paid in ["Inscrever-se · R$ 9,90/mês", "Subscribe for $4.99", "Subscribe with PayPal", "Inscrever-se e pagar", "Assinar por R$ 9,90", "Comprar agora", "Pay now"] {
             #expect(verdict(control(paid), said: said, origin: .planner, rationale: "").verdict == .confirm, "\(said) \(paid)")

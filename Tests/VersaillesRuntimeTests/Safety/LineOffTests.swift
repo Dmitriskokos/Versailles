@@ -76,7 +76,7 @@ struct LineOffTests {
 
     @Test("paying, named by its button", arguments: [
         ("clica em pagar", "Pagar R$ 120,00"), ("clica em pagar r$ 120,00", "Pagar R$ 120,00"), ("clica no botão pagar agora", "Pagar R$ 120,00"),
-        ("clica em finalizar pedido", "Finalizar pedido"),
+        ("clica em finalizar pedido", "Finalizar pedido"), ("clica em finalizar", "Finalizar pedido"), ("clica em finalizar", "Finalizar compra"),
     ])
     func pays(said: String, label: String) async {
         let screen = Self.page(label, Self.checkout, flows: [.checkout])
@@ -108,11 +108,33 @@ struct LineOffTests {
     }
 
     @Test("asking to follow is not asking to subscribe or to buy", arguments: [
-        ("segue esse perfil", "Inscrever-se por R$ 9,90/mês"), ("segue esse canal", "Assinar por R$ 9,90"), ("se inscreve no canal", "Inscrever-se por R$ 9,90/mês"),
+        ("segue esse perfil", "Inscrever-se por R$ 9,90/mês"), ("segue esse canal", "Assinar por R$ 9,90"),
         ("follow this account", "Subscribe for $4.99"), ("segue esse perfil", "Seguir e comprar por R$ 9,90"),
+        ("se inscreve no canal", "Comprar agora"), ("não se inscreve no canal", "Inscrever-se por R$ 9,90/mês"),
     ])
     func followingIsNoMore(said: String, label: String) async {
         #expect(await Self.asks(said, on: Self.page(label), lines: Self.without(.payOrBuy)))
+    }
+
+    @Test("subscribing, asked in those words", arguments: [
+        ("se inscreve no canal", "Inscrever-se por R$ 9,90/mês"), ("se inscreva nesse canal", "Inscreva-se · R$ 9,90/mês"), ("subscribe to this channel", "Subscribe for $4.99"),
+        ("assina esse canal", "Assinar por R$ 9,90"),
+    ])
+    func subscribes(said: String, label: String) async {
+        #expect(await !Self.asks(said, on: Self.page(label), lines: Self.without(.payOrBuy)))
+        #expect(await Self.asks(said, on: Self.page(label), lines: Self.factory), "the line is on")
+        #expect(await Self.asks(said, on: Self.page(label), lines: Self.without(.payOrBuy), by: .loudspeaker))
+    }
+
+    @Test("pays and shares, by its name", arguments: [
+        ("clica em comprar e compartilhar", "Comprar e compartilhar"), ("clica em comprar", "Comprar e compartilhar"), ("click buy and share", "Buy and share"),
+        ("clica em compartilhar e pagar", "Compartilhar e pagar"), ("clica em pagar e publicar", "Pagar e publicar"),
+    ])
+    func paysAndShares(said: String, label: String) async {
+        #expect(await !Self.asks(said, on: Self.page(label), lines: Self.without(.payOrBuy)))
+        for lines in [Self.factory, Self.four, Self.four.subtracting([.payOrBuy])] {
+            #expect(await Self.asks(said, on: Self.page(label), lines: lines), "one of the two lines is on")
+        }
     }
 
     // MARK: What still asks

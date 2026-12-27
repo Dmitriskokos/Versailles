@@ -344,6 +344,15 @@ enum PurchaseClick {
 
     /// Whether a button does both: "Enviar e pagar", "Pay to reply", "Enviar por R$ 5". "Como pagar" and "How to order" are pages to read.
     static func sendsAndPays(_ element: ScreenElement) -> Bool { sendsAndPays(element, by: closing.union(reaching).union(ActionVerbs.forms(["continuar", "prosseguir", "avancar"])).union(["continue", "proceed", "go", "ir"])) }
+    /// "Comprar e compartilhar", "Responder e pagar": one press that pays, and sends or shows to others too, as its name says.
+    static func paysAndShares(_ element: ScreenElement) -> Bool {
+        [element.title, element.label].compactMap { $0 }.contains { name in
+            let verbs = name.lowercased().split(separator: /\s(?:e|and|&)\s/).compactMap { RequestIntent.words(SafetyTextAnalysis.normalized(String($0))).first }
+            return verbs.count > 1 && !sharing.isDisjoint(with: verbs) && !spending.isDisjoint(with: verbs)
+        }
+    }
+    private static let sharing = ActionVerbs.forms(["enviar", "publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar"])
+        .union(["send", "post", "publish", "reply", "comment", "share", "forward"])
     private static func sendsAndPays(_ element: ScreenElement, by both: Set<String>) -> Bool {
         let texts = texts(of: element)
         return texts.contains { !both.isDisjoint(with: $0) } && !texts.contains { $0.first.map(["como", "how"].contains) == true }
