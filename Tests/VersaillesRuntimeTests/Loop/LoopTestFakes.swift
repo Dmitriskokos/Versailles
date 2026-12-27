@@ -433,6 +433,9 @@ extension FakeStepExecutor: ChangingText {
 actor FakeStepExecutor: StepExecutor {
     /// A text being typed over another: a turn that is cancelled then is waited for to its end.
     nonisolated let changing = Box(false)
+    /// Why the screen cannot be reached, when a test puts one there.
+    nonisolated let unreachable = Box<ScreenOutOfReach?>(nil)
+    nonisolated var outOfReach: ScreenOutOfReach? { unreachable.value }
     private(set) var executedSteps: [ActionStep] = []
     private(set) var maxConcurrentExecutions = 0
     private(set) var currentConcurrentExecutions = 0
