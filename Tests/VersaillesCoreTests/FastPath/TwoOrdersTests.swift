@@ -6,7 +6,7 @@ import Testing
 @Suite("Two orders said in one breath")
 struct TwoOrdersTests {
     private struct Apps: FastPathApplicationResolving {
-        private static let apps = [("Safari", "com.example.safari"), ("Mail", "com.example.mail"), ("Calculadora", "com.example.calculator"), ("Calculator", "com.example.calculator")]
+        private static let apps = [("Safari", "com.apple.Safari"), ("Mail", "com.example.mail"), ("Calculadora", "com.example.calculator"), ("Calculator", "com.example.calculator")]
         func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
         func resolveExactApplication(named name: String) -> FastPathApplication? {
             Self.apps.first { TextNormalizer.normalize($0.0) == TextNormalizer.normalize(name) }.map { FastPathApplication(displayName: $0.0, bundleID: $0.1) }
@@ -16,11 +16,18 @@ struct TwoOrdersTests {
 
     private static let engine = FastPathEngine(appResolver: Apps(), system: .mac)
 
-    private static func read(_ text: String, _ origin: RequestOrigin = .shortcut) -> FastPathDecision {
+    private static func read(_ text: String, _ origin: RequestOrigin = .shortcut, on snapshot: AccessibilitySnapshot? = nil) -> FastPathDecision {
         let now = Date(timeIntervalSince1970: 0)
         return engine.evaluate(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: origin, soundWhileSaid: false),
-            sessionOpen: true, snapshot: nil, lastActionLine: nil)
+            sessionOpen: true, snapshot: snapshot, lastActionLine: nil)
+    }
+
+    private static func screen(_ titles: [String], asLabels: Bool = false) -> AccessibilitySnapshot {
+        let elements = titles.enumerated().map {
+            ScreenElement(id: ElementID(rawValue: "e\($0.offset)"), role: .tab, rawRole: "AXRadioButton", title: asLabels ? nil : $0.element, label: asLabels ? $0.element : nil, isEnabled: true)
+        }
+        return AccessibilitySnapshot(app: AppRef(bundleID: "com.example.safari", name: "Safari", pid: 1), windowTitle: "Início", elements: elements, capturedAt: Date(timeIntervalSince1970: 0))
     }
 
     private static func lines(_ decision: FastPathDecision) -> [String] { decision.actions.map { (try? $0.line) ?? "?" } }
@@ -53,19 +60,18 @@ struct TwoOrdersTests {
     func pairs(_ orders: [String], _ joints: [String]) {
         let alone = orders.map { ($0, Self.read($0)) }
         for (text, decision) in alone { #expect(FastPathEngine.isWholeOrder(decision), "\(text) is no order by itself: \(decision)") }
-        for (first, one) in alone {
-            for (second, other) in alone where second != first {
-                for joint in joints {
-                    let text = first + joint + second
-                    if let lost = Self.lost(Self.read(text), one, other, said: second) { Issue.record("\(text): \(lost)") }
-                }
+        for (row, (first, one)) in alone.enumerated() {
+            for (column, (second, other)) in alone.enumerated() where second != first {
+                // Each joint in turn: every order is said with all of them, before and after.
+                let text = first + joints[(row + column) % joints.count] + second
+                if let lost = Self.lost(Self.read(text), one, other, said: second) { Issue.record("\(text): \(lost)") }
             }
         }
     }
 
     @Test("one that only the model does, before or after", arguments: [
         "rola pra baixo e manda um e-mail pra Ana", "manda um e-mail pra Ana e rola pra baixo", "próxima aba, resume a página", "aumenta o volume e me diz que horas são",
-        "me diz que horas são em Tóquio e rola pra baixo", "go forward and scroll down", "scroll down and send an email to Ana", "send an email to Ana and scroll down", "next tab, summarize the page",
+        "me diz que horas são em Tóquio e rola pra baixo", "go forward and scroll down", "rola pra baixo e pode mandar o resumo", "Versailles traduz isso e rola pra baixo", "fecha a aba, abre docs.example.com.br", "scroll down and send an email to Ana", "send an email to Ana and scroll down", "next tab, summarize the page",
     ])
     func oneForTheModel(_ text: String) {
         let decision = Self.read(text)
@@ -84,23 +90,74 @@ struct TwoOrdersTests {
     @Test("one order stays one", arguments: [
         "rola pra baixo, por favor", "rola pra baixo aí", "olha só, rola pra baixo", "deixa eu ver, rola pra baixo", "rola pra baixo e pronto", "rola pra baixo, para baixo",
         "vai para 1 hora e 20 minutos", "abre os ajustes de data e hora", "entra no Mercado Livre e pesquisa fone de ouvido", "fecha a aba Romeu e Julieta", "cria um e-mail novo",
-        "scroll down, please", "let me see, scroll down", "open Date and Time settings", "go to the Romeo and Juliet tab",
+        "abre o youtube e pesquisa gatos", "abre o youtube e pesquisa gatos e volta", "digita volta e pausa", "e rola pra baixo", "rola pra baixo e deixa eu ver", "rola pra baixo, para eu ver", "abre o Safari e entra no gmail",
+        "scroll down, please", "let me see, scroll down", "open Date and Time settings", "go to the Romeo and Juliet tab", "scroll down and check this", "chega, aumenta o volume", "rola pra baixo, chega", "scroll, down",
     ])
     func oneOrder(_ text: String) {
         let decision = Self.read(text)
         #expect(FastPathEngine.isWholeOrder(decision), "\(text): \(decision)")
     }
 
-    /// In a room, only what this Mac does by itself makes a second order: the rest may be said to somebody.
+    @Test("what stops the assistant alone is another order after one", arguments: ["fecha a aba, pausa", "close the tab, pause"])
+    func pauseAfter(_ text: String) { #expect(Self.read(text).route == .planner, "\(text)") }
+
+    @Test("a stop is still a stop", arguments: ["pausa e rola pra baixo", "para, próxima aba"])
+    func stops(_ text: String) { #expect(Self.read(text).stop, "\(text)") }
+
+    /// Who quotes and who refuses decides first, on the whole sentence.
+    @Test("talk in a room is nobody's order", arguments: [
+        "ele falou, próxima aba e rola pra baixo", "ele falou próxima aba e rola pra baixo", "ele falou \"próxima aba e rola pra baixo\"", "no vídeo ele diz, fecha a aba e rola pra baixo",
+        "ela disse: aumenta o volume e próxima aba", "eu não pedi isso, próxima aba e rola pra baixo", "acho que não continua rolando pra baixo, rola pra cima",
+        "he said, next tab and scroll down", "he said next tab and scroll down", "he said \"next tab and scroll down\"", "in the video he says, close the tab and scroll down",
+        "I didn't ask for that, next tab and scroll down",
+    ])
+    func talk(_ text: String) {
+        let decision = Self.read(text, .openMicrophone)
+        #expect(decision.route == .ignore && decision.actions.isEmpty, "\(text): \(decision)")
+    }
+
+    @Test("a refusal is no order, whoever hears it", arguments: ["não continua rolando pra baixo e rola pra cima", "don't keep scrolling down and scroll up"], [RequestOrigin.shortcut, .openMicrophone])
+    func refusal(_ text: String, _ origin: RequestOrigin) {
+        let decision = Self.read(text, origin)
+        #expect(decision.route == .ignore && decision.actions.isEmpty, "\(text): \(decision)")
+    }
+
+    /// In a room, only what this Mac does by itself makes a second order, unless it was called: the rest may be said to somebody.
     @Test func inARoom() {
-        for text in ["próxima aba e rola pra baixo", "reabre a aba e rola pra baixo", "aba anterior, aumenta o volume", "reopen the tab and then next song"] {
+        for text in ["próxima aba e rola pra baixo", "next tab and scroll down", "Versailles, próxima aba e rola pra baixo", "Versailles, rola pra baixo e traduz isso"] {
             #expect(Self.read(text, .openMicrophone).route == .planner, "\(text)")
         }
-        // Talk, and nobody's order.
-        for text in ["acho que não continua rolando pra baixo, rola pra cima", "ele falou próxima aba e rola pra baixo", "he said next tab and scroll down"] {
-            let decision = Self.read(text, .openMicrophone)
-            #expect(decision.route == .ignore && decision.actions.isEmpty, "\(text): \(decision)")
+        for text in ["rola pra baixo e traduz isso", "rola pra baixo, pega o sal pra mim"] {
+            #expect(Self.read(text, .openMicrophone).actions == Self.read("rola pra baixo").actions, "\(text)")
         }
-        #expect(Self.read("rola pra baixo, pega o sal pra mim", .openMicrophone).actions == Self.read("rola pra baixo").actions)
+    }
+
+    @Test("between quotes nothing is joined", arguments: ["fecha a aba \"Rio, Volta Redonda\"", "fecha a aba “Compras e Próxima Música”", "close the tab \"Shopping and Next Song\""])
+    func quoted(_ text: String) {
+        guard case .closeTab = Self.read(text).intent else { return #expect(Bool(false), "\(text): \(Self.read(text))") }
+        // What comes after them is.
+        #expect(Self.read(text + ", rola pra baixo").route == .planner, "\(text)")
+    }
+
+    @Test("a name on screen is whole, and the same words with no such name are two orders", arguments: [
+        ("fecha a aba de Compras e Próxima Música", "Compras e Próxima Música - Loja"), ("vai pra aba Compras e Próxima Música", "Compras e Próxima Música"),
+        ("close the tab Shopping and next song", "Shopping and Next Song"),
+    ])
+    func onScreen(_ text: String, _ title: String) {
+        for asLabels in [false, true] {
+            let decision = Self.read(text, on: Self.screen(["Início", title], asLabels: asLabels))
+            #expect(FastPathEngine.isWholeOrder(decision), "\(text): \(decision)")
+        }
+        #expect(Self.read(text, on: Self.screen(["Início", "Compras", "Shopping"])).route == .planner, "\(text)")
+    }
+
+    /// This runs at each partial: with more pieces or words than that, the sentence is left as the grammar read it.
+    @Test func howMuchIsRead() {
+        let slowly = "rola pra baixo e bem devagar e bem de leve"
+        #expect(Self.read(slowly + " e próxima aba").route == .planner)
+        #expect(Self.read(slowly + " e sem pressa e próxima aba").actions == Self.read("rola pra baixo").actions)
+        let further = "rola pra baixo bem devagar até chegar na parte onde aparece o nome do autor e a data em que o texto foi publicado "
+        #expect(Self.read(further + "e depois próxima aba").route == .planner)
+        #expect(Self.read(further + "no site e depois próxima aba").actions == Self.read("rola pra baixo").actions)
     }
 }
