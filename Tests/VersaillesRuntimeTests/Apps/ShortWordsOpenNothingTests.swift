@@ -9,6 +9,8 @@ private func installed(_ names: [String]) -> InstalledAppsCatalog {
     })
 }
 
+private final class Clock: @unchecked Sendable { var instant = ContinuousClock.now }
+
 /// "Abre o meu…" with a pause opened Mail: a short, ordinary word is no name of an application that only resembles it.
 @Suite("ShortWordsOpenNothing")
 struct ShortWordsOpenNothingTests {
@@ -190,6 +192,76 @@ struct ShortWordsOpenNothingTests {
         let now = Date()
         return live.atThePause(Transcript(id: UUID(), text: said, isFinal: false, locale: "pt-BR", startedAt: now,
                                           updatedAt: now, providerID: "parakeet-local")).compactMap(\.application).map(\.displayName)
+    }
+
+    /// What opens once the words rest, as the recognizers that tell of no pause have it.
+    private static func opened(atRest said: String, with apps: InstalledAppsCatalog, system: HostSystem) -> [String] {
+        let clock = Clock()
+        var live = LiveSpeechCoordinator(
+            fastPath: FastPathEngine(appResolver: apps, system: system), applicationNames: { apps.snapshot().map(\.displayName) },
+            now: { clock.instant })
+        let now = Date()
+        let requests = live.ingest(Transcript(id: UUID(), text: said, isFinal: false, locale: "pt-BR", startedAt: now,
+                                              updatedAt: now, providerID: "windows-parakeet"))
+        clock.instant += .seconds(3)
+        return (requests + live.poll()).compactMap(\.application).map(\.displayName)
+    }
+
+    private static let inPortuguese = ["Bloco de Notas", "Pintura", "Lousa", "Microsoft Word"]
+    private static let inEnglish = ["Notepad", "Sketchbook", "Slate", "Microsoft Word"]
+
+    /// "Abre o bloco de notas e…", with "abre a pintura" still to come: the name is whole, and what joins the two is no part of it.
+    @Test(arguments: [
+        ("abre o bloco de notas e", "Bloco de Notas"), ("Abre o bloco de notas,", "Bloco de Notas"), ("abre a pintura e", "Pintura"),
+        ("abre a lousa e", "Lousa"), ("abre a lousa,", "Lousa"), ("abre o Microsoft Word e", "Microsoft Word"),
+        ("open Notepad and", "Notepad"), ("Open Notepad,", "Notepad"), ("open the sketchbook and", "Sketchbook"),
+        ("open Slate and", "Slate"), ("open Microsoft Word and", "Microsoft Word"),
+    ])
+    func aWholeNameOpensAtWhatJoinsItToTheNextOrder(_ said: String, _ app: String) {
+        let isEnglish = said.lowercased().hasPrefix("open"), names = isEnglish ? Self.inEnglish : Self.inPortuguese
+        for system in [HostSystem.mac, .windows] {
+            // Another name that goes on in another way is not on its way here.
+            for apps in [installed(names)] + (said.hasSuffix(",") ? [] : [installed(names + [app + " Beta"])]) {
+                #expect(Self.opened(midSpeech: said, with: apps, system: system) == [app], "\(said) \(system)")
+                #expect(Self.opened(atRest: said, with: apps, system: system) == [app], "\(said) \(system)")
+            }
+            let longer = installed(names + [app + (isEnglish ? " and Notes" : " e Lembretes")])
+            #expect(Self.opened(midSpeech: said, with: longer, system: system) == [], "\(said) \(system)")
+            #expect(Self.opened(atRest: said, with: longer, system: system) == [], "\(said) \(system)")
+        }
+    }
+
+    /// One cut short, or that only resembles a name, waits for the whole sentence there too.
+    @Test(arguments: [
+        "abre o bloco de nota e", "abre a pintula e", "abre a pintu e", "abre a louza e", "abre o meu e", "abre o e",
+        "open the sketchbock and", "open notepa and", "open slat and", "open my and",
+    ])
+    func whatOnlyResemblesANameWaitsBeforeTheNextOrderToo(_ said: String) {
+        let apps = installed(said.hasPrefix("open") ? Self.inEnglish : Self.inPortuguese)
+        for system in [HostSystem.mac, .windows] {
+            #expect(Self.opened(midSpeech: said, with: apps, system: system) == [], "\(said) \(system)")
+            #expect(Self.opened(atRest: said, with: apps, system: system) == [], "\(said) \(system)")
+        }
+    }
+
+    /// What the session is asked for has no "e" at its end. The final brings the rest, or nothing when that ran at a pause too.
+    @Test(arguments: [(["abre a lousa", "abre a pintura"], "e"), (["open Slate", "open Notepad"], "and")])
+    func theNextOrderComesAfterIt(_ said: [String], _ joiner: String) {
+        let apps = installed(joiner == "and" ? Self.inEnglish : Self.inPortuguese), now = Date()
+        let whole = said.joined(separator: " \(joiner) ")
+        func words(_ text: String, isFinal: Bool = false) -> Transcript {
+            Transcript(id: UUID(), text: text, isFinal: isFinal, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "parakeet-local")
+        }
+        func orders(_ requests: [LiveSpeechRequest]) -> [String] {
+            requests.map { switch $0.kind { case let .immediate(order), let .finalTurn(order): order.text; default: "\($0.kind)" } }
+        }
+        var live = LiveSpeechCoordinator(
+            fastPath: FastPathEngine(appResolver: apps, system: .windows), applicationNames: { apps.snapshot().map(\.displayName) })
+        #expect(orders(live.atThePause(words("\(said[0]) \(joiner)"))) == [said[0]])
+        var bySteps = live
+        #expect(orders(live.ingest(words(whole + ".", isFinal: true))) == ["\(joiner) \(said[1])."])
+        #expect(orders(bySteps.atThePause(words("\(whole) \(joiner)"))) == [said[1]])
+        #expect(orders(bySteps.ingest(words(whole + ".", isFinal: true))) == ["finalHandled"])
     }
 
     /// Names cut off while being said, each of which opened Mail or Finder (recordings read by the local recognizer).

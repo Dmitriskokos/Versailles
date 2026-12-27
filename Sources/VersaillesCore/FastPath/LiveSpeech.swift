@@ -1039,8 +1039,11 @@ public struct LiveSpeechCoordinator: Sendable {
     /// name as heard, or written the way a recognizer writes it) and no installed app's name continues it
     /// ("abre o Safari" waits: "Safari Technology Preview" might follow). A name of one or two letters waits for a
     /// longer pause: "abre o X" is also how "x ponto com" starts.
-    private mutating func stableTailOpening(_ tail: LiveSpeechSegment, paused: Bool) -> LiveSpeechRequest? {
+    /// In "abre o Word e…" the "e" begins the next order: the name before it is whole, unless an installed one goes on with that "e".
+    private mutating func stableTailOpening(_ said: LiveSpeechSegment, paused: Bool) -> LiveSpeechRequest? {
         guard let names = applicationNames?() else { return nil }
+        let joiner = said.words.last.flatMap { ["e", "and"].contains($0) ? $0 : nil }, words = said.words.dropLast(joiner == nil ? 0 : 1)
+        let tail = joiner == nil ? said : LiveSpeechSegment(text: LiveSpeechTokens(said.text).text(of: 0..<words.count), words: Array(words))
         let clause = classify(tail.text, lastActionLine: lastLocalActionLine)
         guard clause.kind == .open, case let .openApplication(name)? = clause.action,
               let app = lowRiskApplication(named: name, action: .openApplication(name: name)), app.displayName == name else { return nil }
@@ -1049,7 +1052,7 @@ public struct LiveSpeechCoordinator: Sendable {
         // "abre o WhatsApp no…" resembles the name enough to be read as it, and the browser may come next.
         if object.count > 1, ["no", "em", "in", "on"].contains(object.last), spoken != LiveSpeechSegmenter.identity(app.displayName) { return nil }
         guard paused || spoken.count > 2 else { return nil }
-        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)]
+        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)].map { name in joiner.map { name + " " + $0 } ?? name }
         // The resolver knows which names count (a build folder's copy never continues the installed app's
         // name); without it, any installed name that goes on from the spoken one does.
         let answers = probes.compactMap { fastPath.isApplicationNameContinued($0) }
