@@ -218,7 +218,10 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
         if (kind == L"note") {
             item = {Kind::Note, L"", field(1)};
             const auto before = std::find_if(items.rbegin(), items.rend(), [](const Item& other) { return other.kind == Kind::Switch; });
-            if (field(2) == L"switch" && before != items.rend()) before->help = sentences(before->help, field(1));
+            if (field(2) == L"switch" && before != items.rend()) {
+                before->help = sentences(before->help, field(1));
+                item.look = L"switch";
+            }
         }
         else if (kind == L"switch") {
             item.kind = Kind::Switch;
@@ -507,8 +510,8 @@ bool isDense() { return onPage(L"actions") || onPage(L"confirmations"); }
 bool isProviders() { return onPage(L"providers") || (g->setupMode && g->setup().step == 4); }
 bool isPermissions() { return onPage(L"permissions") || (g->setupMode && g->setup().step == 2); }
 // A state with a mark before it. In Permissions the mark is at the start of the row.
-bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"accent" && !isPermissions(); }
-Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : Body; }
+bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"small" && item.look != L"accent" && !isPermissions(); }
+Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : status.look == L"small" ? Small : Body; }
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -1155,7 +1158,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
         const bool marked = hasMark(item);
-        const Color& color = item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
+        const Color& color = item.look == L"small" ? t.soft : item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
         if (marked) {
             write(dc, item.look == L"ok" ? L"\uE930" : L"\uE7BA", {r.left, r.top, r.left + s(14), r.top + s(19)}, Icon, color);
             words.left += s(22);
@@ -1678,7 +1681,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             endPanel();
             const bool underGroupOnly = i > 0 && items[i - 1].kind == Kind::Group;
             const bool underGroupButton = i > 1 && items[i - 1].kind == Kind::Button && items[i - 2].kind == Kind::Group;
-            y += underGroupOnly ? -s(4) : underGroupButton ? -s(4) : s(hasAny ? 8 : 12);
+            y += underGroupOnly ? -s(4) : underGroupButton ? -s(4) : s(!hasAny ? 12 : g->setupMode && item.look == L"switch" ? kRing + 1 : 8);
             words(item, Small, left, wide);
             if (isHere(i + 1) && (items[i + 1].kind == Kind::Title || items[i + 1].kind == Kind::Option || items[i + 1].kind == Kind::Keys)) y += s(aside ? 15 : 10);
             break;
@@ -1716,12 +1719,17 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             int h = item.look == L"completion"
                 ? (twoColumn ? s(220) : s(180))
                 : item.look == L"calculator"
-                    ? (twoColumn ? s(348) : s(188))
+                    ? (twoColumn ? s(354) : s(188))
                     : (twoColumn ? s(348) : s(224));
             if (item.look == L"calendar") { // the first step has nothing to scroll to
                 RECT page;
                 GetClientRect(g->page, &page);
                 h = (std::max)(s(160), (std::min)(h, static_cast<int>(page.bottom) - y - s(20)));
+            }
+            if (item.look == L"calculator" && twoColumn) { // room for its shadow, when that brings no scroll
+                RECT page;
+                GetClientRect(g->page, &page);
+                h = (std::max)(h, (std::min)(h + s(20), static_cast<int>(page.bottom) - y - s(20)));
             }
             item.at = {left, y, right, y + h};
             y += h;
@@ -2615,8 +2623,8 @@ LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 }
 
 // The font of now, and what each kind of control works out again when the font changes.
-void dress(HWND window, Kind kind = Kind::Note, bool isSmall = false) {
-    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[isSmall ? Badge : kind == Kind::Detail ? Small : Body]), FALSE);
+void dress(HWND window, Kind kind = Kind::Note, const std::wstring& look = L"") {
+    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[kind == Kind::Status && look == L"accent" ? Badge : kind == Kind::Detail || (kind == Kind::Status && look == L"small") ? Small : Body]), FALSE);
     if (kind == Kind::Text || kind == Kind::Secret || kind == Kind::Search || isTall(kind)) SendMessageW(window, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     if (kind == Kind::Found) SendMessageW(window, LB_SETITEMHEIGHT, 0, s(32));
     if (kind == Kind::Found || isTall(kind)) SetWindowTheme(window, g->theme.light ? L"Explorer" : L"DarkMode_Explorer", nullptr); // its scroll bar
@@ -2707,7 +2715,7 @@ void create(Item& item, bool startsOptions) {
     default: item.window = make(L"STATIC", item.text, SS_LEFT | SS_NOPREFIX | WS_GROUP, parent, controlProc); break;
     }
     if (!item.enabled) EnableWindow(item.window, FALSE);
-    dress(item.window, item.kind, item.kind == Kind::Status && item.look == L"accent");
+    dress(item.window, item.kind, item.look);
     if (item.kind == Kind::Found) fillFound(item);
     if (item.kind == Kind::List || item.kind == Kind::Found || isField(item)) setName(item.window, Name_Property_GUID, item.text);
     setName(item.window, HelpText_Property_GUID, item.help);
@@ -3381,7 +3389,7 @@ void look() {
     for (HWND tab : g->tabs) dress(tab);
     if (!g->pages.empty()) {
         g->ours = true;
-        for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind, item.kind == Kind::Status && item.look == L"accent");
+        for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind, item.look);
         placeTabs();
         place();
         g->ours = false;

@@ -87,7 +87,7 @@ private extension HiddenSettings {
         (.handle("provider.move:jev", up: "Mover para cima", down: "Mover para baixo"), "handle\tprovider.move:jev\tMover para cima\tMover para baixo"),
         (.toggle("a", true, side: .left), "switch\ta\t1\t\t\tleft"),
         (.option("v", value: "x", on: true, title: "T", detail: "D"), "option\tv\tx\t1\tT\tD\t\t\t"),
-        (.status(.accent, "recomendado"), "status\taccent\trecomendado"),
+        (.status(.accent, "recomendado"), "status\taccent\trecomendado"), (.status(.small, "ou fale"), "status\tsmall\tou fale"),
         (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
         (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
         (.row("Frases", "Dica", on: .parted), "row\tFrases\tDica\t\tparted"),

@@ -219,47 +219,38 @@ inline void drawCalendarScene(Graphics& g, const RECT& r, const std::wstring& ex
     (void)dpi;
 }
 
-// Static last frame of CalculatorDemo: "42" lit up when success, "0" muted before.
+// The calculator of the Mac (CalculatorDemo), still: "0" and pale with the pointer coming, and then "42" with it on the equals sign.
 inline void drawCalculatorScene(Graphics& g, const RECT& r, bool success, bool light, UINT dpi) {
-    const REAL rw = static_cast<REAL>(r.right - r.left);
-    const REAL rh = static_cast<REAL>(r.bottom - r.top);
-    const REAL scale = (std::min)(rw / 270.0f, rh / 300.0f);
-    const REAL cx = r.left + rw / 2.0f;
-    const REAL cy = r.top + rh / 2.0f;
-
+    const REAL rw = static_cast<REAL>(r.right - r.left), rh = static_cast<REAL>(r.bottom - r.top);
+    const REAL scale = (std::min)({px(1, dpi), rw / 320.0f, rh / 354.0f}); // with the pointer, which goes past its left side
     const GraphicsState saved = g.Save();
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    g.TranslateTransform(cx, cy);
+    g.TranslateTransform(r.left + rw / 2.0f, r.top + rh / 2.0f);
     g.ScaleTransform(scale, scale);
-    g.RotateTransform(-4.0f);
+    g.RotateTransform(-5.0f);
 
-    const double alpha = success ? 1.0 : 0.62;
-    const RectF body(-112.0f, -138.0f, 224.0f, 276.0f);
-    dobra::shadow(g, body, 26.0f, 10.0f, 10.0f, 0x000000, (light ? 0.18 : 0.35) * alpha);
-    GraphicsPath bp;
-    dobra::roundRect(bp, body, 26.0f);
-    LinearGradientBrush bg(body, dobra::rgb(0x2c3846, alpha), dobra::rgb(0x19212a, alpha), LinearGradientModeVertical);
-    g.FillPath(&bg, &bp);
-    Pen edge(dobra::rgb(0xffffff, 0.22 * alpha), 1.2f);
-    g.DrawPath(&edge, &bp);
+    const double alpha = success ? 1.0 : 0.53;
+    const RectF body(-120.0f, -156.5f, 240.0f, 313.0f);
+    dobra::shadow(g, body, 32.0f, 10.0f, 10.0f, 0x000000, 0.24 * alpha); // the scene ends a little below
+    GraphicsPath shape;
+    dobra::roundRect(shape, body, 32.0f);
+    LinearGradientBrush fill(body, dobra::rgb(0x36404a, alpha), dobra::rgb(0x202a34, alpha), LinearGradientModeVertical);
+    g.FillPath(&fill, &shape);
+    Pen edge(dobra::rgb(0xffffff, 0.22 * alpha), 1.0f);
+    g.DrawPath(&edge, &shape);
 
-    drawString(g, success ? L"42" : L"0", RectF(body.X + 16.0f, body.Y + 14.0f, body.Width - 36.0f, 52.0f),
-               42.0f, false, dobra::rgb(0xffffff, alpha), StringAlignmentFar, StringAlignmentCenter);
-
+    drawString(g, success ? L"42" : L"0", RectF(body.X + 20.0f, body.Y + 20.0f, 194.0f, 65.0f),
+               50.0f, false, dobra::rgb(0xffffff, alpha), StringAlignmentFar, StringAlignmentCenter);
     const wchar_t* keys[16] = {L"7", L"8", L"9", L"\x00F7", L"4", L"5", L"6", L"\x00D7",
                                L"1", L"2", L"3", L"\x2212", L"0", L",", L"=", L"+"};
-    const REAL startX = body.X + 18.0f, startY = body.Y + 74.0f, btn = 40.0f, gap = 8.0f;
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            const RectF cell(startX + col * (btn + gap), startY + row * (btn + gap), btn, btn);
-            SolidBrush fill(col == 3 ? dobra::rgb(0xf59e0b, alpha) : dobra::rgb(0xffffff, 0.16 * alpha));
-            g.FillEllipse(&fill, cell);
-            drawString(g, keys[row * 4 + col], cell, 18.0f, true, dobra::rgb(0xffffff, alpha));
-        }
+    for (int i = 0; i < 16; ++i) {
+        const RectF cell(body.X + 20.0f + static_cast<REAL>(i % 4) * 52.0f, body.Y + 93.0f + static_cast<REAL>(i / 4) * 52.0f, 44.0f, 44.0f);
+        SolidBrush key(i % 4 == 3 ? dobra::rgb(light ? 0xff8d28 : 0xff9230, alpha) : dobra::rgb(0xffffff, 0.16 * alpha));
+        g.FillEllipse(&key, cell);
+        drawString(g, keys[i], cell, 21.0f, true, dobra::rgb(0xffffff, alpha));
     }
-
+    dobra::arrow(g, success ? Gdiplus::PointF(19.0f, 111.0f) : Gdiplus::PointF(-152.0f, 82.0f), 1.05f);
     g.Restore(saved);
-    (void)dpi;
 }
 
 // Static last frame of CompletionDemo: large DobraRibbon inside a dark rounded tile.

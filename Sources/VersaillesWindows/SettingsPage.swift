@@ -19,7 +19,8 @@ enum SettingsLine: Equatable, Sendable {
     enum Icon: String, Sendable { case edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}", minus = "\u{E738}" }
     /// `key`: the key is there, with the drawing of one.
     /// `accent`: a small label in the colour of what is chosen, at the right end of its row.
-    enum Tone: String, Sendable { case plain, ok, bad, key, accent }
+    /// `small`: in the letters of a note, which a screen reader hears again when it changes.
+    enum Tone: String, Sendable { case plain, ok, bad, key, accent, small }
     /// The drawing in a circle before the words. Only for the eye: the words of the line say the same.
     enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice }
     /// What is under a row: its card, only a thin line below it, or nothing. `joined` and `parted`: the card of the row before goes on, and in
