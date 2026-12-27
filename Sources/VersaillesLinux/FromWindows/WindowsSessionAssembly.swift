@@ -302,7 +302,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let transport: any HTTPTransport
     /// What the voice, and what tells whether the person is there, keep between sessions: a new thing to keep goes in them.
     let voiceSession = LinuxVoiceSession()
-    let presence = LinuxPresence()
+    let presence = LinuxPresence.live
     /// The app leaves it empty.
     var test = TestHooks()
     /// Lowers the sound of the computer while the person speaks, and gives it back.
