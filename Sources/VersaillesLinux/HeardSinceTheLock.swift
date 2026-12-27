@@ -21,9 +21,11 @@ struct HeardSinceTheLock: SpeechToTextProvider {
 
     func supportedLocales() async -> [String] { await base.supportedLocales() }
 
-    func has(_ sentence: Transcript) -> Bool {
+    func has(_ sentence: Transcript) -> Bool { presence(of: sentence) != nil }
+    /// The one it was heard in, while it lasts.
+    func presence(of sentence: Transcript) -> Int? {
         let now = presence()
-        return heard.withLock { $0.presence == now && $0.sentences.contains(sentence.id) }
+        return heard.withLock { $0.presence == now && $0.sentences.contains(sentence.id) ? now : nil }
     }
 
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {

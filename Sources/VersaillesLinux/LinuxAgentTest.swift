@@ -6,6 +6,8 @@ import VersaillesRuntime
 
 /// What the voice and its tests keep, behind `stateLock`.
 struct VoiceState {
+    /// Of the session.
+    var called: CalledVoiceIO?
     var spokenTestCapture: SpokenTestCapture?
     /// One more at each test and at each end of one: what was asked before is not done after.
     var spokenTestGeneration: UInt64 = 0

@@ -41,6 +41,17 @@ final class Gate: @unchecked Sendable {
             while isShut, condition.wait(until: limit) {}
         }
     }
+
+    /// For a task, on a thread of its own. Tasks share as few threads as the computer has cores: with one held by each test that waits,
+    /// none was left for the test that would open the gate.
+    func isPassed() async {
+        await withCheckedContinuation { done in
+            Thread.detachNewThread { [self] in
+                waits()
+                done.resume()
+            }
+        }
+    }
 }
 
 /// The session asks it for the key of its service, before there is a session.
@@ -48,7 +59,7 @@ private struct SlowSecrets: SecretStore {
     let base = InMemorySecretStore(), gate: Gate
 
     func secret(for ref: SecretRef) async throws -> Secret? {
-        await Task.detached { gate.waits() }.value
+        await gate.isPassed()
         return try await base.secret(for: ref)
     }
     func setSecret(_ secret: Secret, for ref: SecretRef) async throws { try await base.setSecret(secret, for: ref) }
@@ -95,10 +106,18 @@ actor CountingHands: StepExecutor {
     private(set) var actions: [Action] = []
     /// What they began takes this long.
     let gate = Gate()
+    /// Where the programs open, when a test asks what became of them.
+    private let programs: FakeApplicationController?
+    init(on programs: FakeApplicationController? = nil) { self.programs = programs }
     func executeStep(_ step: ActionStep, approvedTarget: ScreenElement?) async -> ActionExecutionResult {
         actions.append(step.action)
-        await Task.detached { [gate] in gate.waits() }.value
-        return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+        await gate.isPassed()
+        var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+        if let programs, case let .openApplication(name) = step.action {
+            result.openedApplicationWasRunning = try? await programs.runningApplications().contains { $0.name == name }
+            result.openedApplication = try? await programs.open(application: name)
+        }
+        return result
     }
     func resetInterruptState() async {}
     nonisolated func stopMonitoring() {}
@@ -138,7 +157,7 @@ actor CountingHands: StepExecutor {
             assembly.test = .init(reading: reading, observer: EditorInFront(), executor: hands)
             await assembly.setSilentMode(reading == nil)
             await assembly.start()
-            assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
+            await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
         }
 
         /// `ms` after the press.
@@ -188,6 +207,34 @@ actor CountingHands: StepExecutor {
             host.stop()
             bench.end()
         }
+    }
+
+    /// The microphone of the test in Settings, which takes its time to close.
+    private final class SlowToClose: AudioInput {
+        let gate = Gate(), level = AsyncStream<Float> { $0.finish() }, latency = Duration.zero
+        func start(_ configuration: AudioInputConfiguration) async throws -> AsyncThrowingStream<AudioChunk, Error> { .init { $0.finish() } }
+        func stop() async { await gate.isPassed() }
+    }
+
+    @Test func whatTheLockStillClosesLeavesTheNextPressAlone() async throws {
+        let app = try await App(hears: "abra a calculadora"), test = SlowToClose()
+        #expect(app.assembly.voiceSession.testBegins(with: test))
+        test.gate.shut()
+        defer { test.gate.open() }
+        app.assembly.heard(.personLeft)
+        try await eventually("it is closing") { test.gate.isReached }
+        app.assembly.heard(.personReturned)
+        app.keys(.pressed, at: 0)
+        try await Task.sleep(for: .milliseconds(300))
+        test.gate.open()
+        try await Task.sleep(for: .milliseconds(300))
+        try await app.listens()
+        app.say()
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
+        #expect(await app.hands.actions.count == 1)
+        await app.end()
     }
 
     /// As the app joins the two (`VersaillesLinuxApp`).
