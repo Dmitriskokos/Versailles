@@ -97,8 +97,8 @@ public struct SafetyGate: Sendable {
         var risk = absoluteReasons.isEmpty ? classification.risk : .blocked
 
         var reasons = absoluteReasons.isEmpty ? classification.reasons : absoluteReasons
-        // With the line off a payment still needs a request. A generic submit on that form pays the bill.
-        if asksBefore?.contains(.payOrBuy) == false, risk != .blocked, context.target.tellsItCharges,
+        // With the line off, a generic submit on a payment form is the payment that the person asked for, and not something else that is sent.
+        if asksBefore?.contains(.payOrBuy) == false, risk != .blocked, context.target.tellsItCharges, RequestIntent(requestText).asksToPay,
            ConfirmationCategoryPolicy.isClickLike(step.action), Set(reasons).isSubset(of: [.submit, .payment, .purchase, .sensitiveFlow]),
            context.target.sensitiveFlows.isSubset(of: [.checkout, .banking]) {
             risk = max(risk, .high)

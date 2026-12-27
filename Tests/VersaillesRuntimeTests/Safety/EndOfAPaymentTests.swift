@@ -51,7 +51,9 @@ struct EndOfAPaymentTests {
         #expect(await Self.answers(Self.screen(name, ["Total: R$ 172,80", way])) == [true, true, true])
         for texts in [["Total: R$ 172,80", way], ["Total: R$ 172,80"], [way], []] {
             let screen = Self.screen(name, texts), unasked = Self.screen(name, [])
-            #expect(await Self.answers(screen, before: Self.off) == Self.answers(unasked, before: Self.off), "the line off: \(texts)")
+            let found = await Self.answers(screen, before: Self.off), blank = await Self.answers(unasked, before: Self.off)
+            // A purchase that was asked for in so many words is not turned into a question about sending, so it may ask less than on a blank page.
+            #expect(found[0] == blank[0] && found[1] == blank[1] && (!found[2] || blank[2]), "the line off: \(texts)")
         }
     }
 
