@@ -619,21 +619,33 @@ public extension ProvidersConfiguration {
 extension ProvidersConfiguration {
     static let oldQuebraGalhoKey = SecretRef(name: "provider.quebragalho-anthropic.apiKey")
 
+    /// Every entry that reads the shared key from another address, now with a reference of its own; and those entries.
+    func separatingBorrowedKeys() -> (Self, moved: [ConfiguredProvider]) {
+        var result = self, moved: [ConfiguredProvider] = []
+        for index in providers.indices where providers[index].borrowsQuebraGalhoKey {
+            let service = SharedKeyService.quebraGalho.rawValue
+            let id = Self.uniqueID(base: service, in: result, avoidingSavedKeys: true, reserved: [service])
+            result.providers[index].secretRef = SecretRef(name: "provider.\(id.rawValue).apiKey")
+            moved.append(result.providers[index])
+        }
+        return (result, moved)
+    }
+
     func upgradingQuebraGalho() -> Self {
         guard let old = providers.firstIndex(where: {
             $0.type == .anthropic && $0.id.rawValue == "quebragalho-anthropic" && $0.secretRef == Self.oldQuebraGalhoKey
+                && $0.sharesOrigin(with: .quebraGalho())
         }) else { return self }
         var result = self
         let legacy = providers[old]
         let preset = ConfiguredProvider.quebraGalho(model: legacy.model, priority: legacy.priority, enabled: legacy.enabled)
         if let current = providers.firstIndex(where: { $0.id == preset.id && $0.sharedKeyService == .quebraGalho }) {
-            // The list shows higher priorities first, with file order breaking a tie.
-            if providers[current].priority > legacy.priority || (providers[current].priority == legacy.priority && current < old) {
-                result.providers.remove(at: old)
-            } else {
-                result.providers[old] = preset
-                result.providers.remove(at: current)
-            }
+            let other = providers[current]
+            // The one that is on stays. Alike, the list decides: higher priorities first, with file order breaking a tie.
+            let keepsOther = other.enabled != legacy.enabled ? other.enabled
+                : other.priority != legacy.priority ? other.priority > legacy.priority : current < old
+            if !keepsOther { result.providers[old] = preset }
+            result.providers.remove(at: keepsOther ? old : current)
         } else {
             result.providers[old] = preset
             result.providers[old].id = Self.uniqueID(base: preset.id.rawValue, in: self)

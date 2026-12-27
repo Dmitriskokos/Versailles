@@ -18,8 +18,11 @@ private actor DeviceServer: HTTPTransport {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         requests.append(request)
         await answering(request)
+        // As the real one: a cancelled request loses its answer.
+        try Task.checkCancellation()
         guard !queue.isEmpty else { throw URLError(.badServerResponse) }
         guard let response = queue.removeFirst() else { throw URLError(.notConnectedToInternet) }
+        if response.statusCode == 0 { throw VersaillesError.network("The server tried to redirect to another origin; refused") }
         return response
     }
 
@@ -54,7 +57,8 @@ struct QuebraGalhoSignInTests {
     private let clock = RecordingClock()
     private let ref = SharedKeyService.quebraGalho.secretRef
     private let host = "https://app.quebragalho.dev"
-    private let issued = Secret("qg-sk-fake_for_testing")
+    // Each test has its own: the app remembers which key was refused.
+    private let issued = Secret("qg-sk-fake_" + UUID().uuidString)
     private var discovery: HTTPResponse {
         response(200, """
         {"data":{"device_flow":{"code_url":"\(host)/start","token_url":"\(host)/poll","verification_uri":"\(host)/confirm"},
@@ -77,8 +81,8 @@ struct QuebraGalhoSignInTests {
         HTTPResponse(statusCode: status, headers: retry.map { ["retry-after": $0] } ?? [:], body: Data(body.utf8))
     }
 
-    private func client(_ server: DeviceServer, store: (any SecretStore)? = nil) -> QuebraGalhoSignIn {
-        QuebraGalhoSignIn(secrets: store ?? vault, transport: server, version: "test", device: "Mac")
+    private func client(_ server: DeviceServer, store: (any SecretStore)? = nil, device: String = "Mac") -> QuebraGalhoSignIn {
+        QuebraGalhoSignIn(secrets: store ?? vault, transport: server, version: "test", device: device)
     }
 
     @Test func waitAndRetryUntilApproval() async throws {
@@ -406,5 +410,128 @@ struct QuebraGalhoSignInTests {
         account.cancel()
         #expect(account.phase == .reconnect)
         await account.settle()
+    }
+
+    // MARK: - No key left behind, none thrown away
+
+    /// The person gives up while the keychain is still writing: signed out, the key revoked, and the pasted one back.
+    @Test(arguments: [nil, Secret("pasted-before")]) func cancellingWhileTheVaultWritesEndsSignedOut(before: Secret?) async throws {
+        actor SlowVault: SecretStore {
+            var kept: Secret?
+            let writing: @Sendable () async -> Void
+            init(_ kept: Secret?, writing: @escaping @Sendable () async -> Void) { (self.kept, self.writing) = (kept, writing) }
+            func secret(for ref: SecretRef) -> Secret? { kept }
+            func setSecret(_ secret: Secret, for ref: SecretRef) async { await writing(); kept = secret }
+            func removeSecret(for ref: SecretRef) { kept = nil }
+        }
+        let holder = LockedAccount()
+        let slow = SlowVault(before) { await holder.cancel() }
+        let server = DeviceServer([discovery, code, success, response(204)])
+        let account = try account(server, store: slow)
+        holder.account = account
+        account.signIn(clock: clock)
+        await account.settle()
+        #expect(account.phase == .signedOut)
+        #expect(await slow.kept == before)
+        let last = try #require(await server.requests.last)
+        #expect(last.url.path == "/revoke" && last.headers["Authorization"] == "Bearer " + issued.reveal())
+        await account.load()
+        #expect(account.phase == .signedOut)
+    }
+
+    /// A success the app cannot use: whatever key came in it is revoked, and nothing is saved.
+    @Test(arguments: [
+        #"{"access_token":"KEY","api_key":{"name":5}}"#, #"{"access_token":"KEY","interval":"5"}"#, #"{"access_token":"KEY","error":7}"#,
+        #"{"access_token":"KEY","padding":"PADDING"}"#,
+    ], [true, false]) func aSuccessThatCannotBeReadRevokesItsKey(body: String, online: Bool) async throws {
+        let text = body.replacingOccurrences(of: "KEY", with: issued.reveal())
+            .replacingOccurrences(of: "PADDING", with: String(repeating: "x", count: 70_000))
+        let server = DeviceServer([discovery, code, response(200, text), online ? response(204) : nil])
+        await #expect(throws: online ? QuebraGalhoSignIn.Failure.unavailable : .revokeManually) {
+            try await client(server).signIn(clock: clock) { _ in }
+        }
+        #expect(await server.requests.last?.headers["Authorization"] == "Bearer " + issued.reveal())
+        #expect(try await vault.secret(for: ref) == nil)
+    }
+
+    @Test(arguments: ["sk-other-service", "qg-sk-", "qg-sk-with space", "qg-sk-line\\nbreak", ""])
+    func onlyAKeyOfTheServiceIsSaved(value: String) async throws {
+        let server = DeviceServer([discovery, code, response(200, #"{"access_token":"\#(value)"}"#), response(204)])
+        await #expect(throws: QuebraGalhoSignIn.Failure.unavailable) { try await client(server).signIn(clock: clock) { _ in } }
+        #expect(try await vault.secret(for: ref) == nil)
+        // What cannot go in a header is not sent anywhere.
+        #expect(await server.requests.allSatisfy { $0.headers["Authorization"].map { !$0.dropFirst(7).contains { $0.isWhitespace } } ?? true })
+    }
+
+    @Test func anAnswerFarTooLargeEndsTheLogin() async throws {
+        for index in [0, 1] {
+            var replies = [discovery, code]
+            replies[index].body.append(Data(repeating: 0x20, count: 70_000))
+            let server = DeviceServer(replies)
+            await #expect(throws: QuebraGalhoSignIn.Failure.unavailable) {
+                try await client(server).signIn(clock: clock) { _ in Issue.record("Unexpected approval") }
+            }
+        }
+    }
+
+    /// Not a dropped connection: it would answer the same for ten minutes.
+    @Test func aRedirectToAnotherServerEndsTheLogin() async throws {
+        let server = DeviceServer([discovery, code, response(0), success])
+        await #expect(throws: QuebraGalhoSignIn.Failure.unavailable) { try await client(server).signIn(clock: clock) { _ in } }
+        #expect(await server.requests.count == 3)
+        #expect(clock.sleeps == [.seconds(3)])
+    }
+
+    @Test func theDeviceNameGoesCleanAndShort() async throws {
+        let server = DeviceServer([discovery, code, success])
+        let name = "Mac\u{0}Book\n\u{2028}\u{200B} Pro" + String(repeating: "x", count: 80)
+        _ = try await client(server, device: name).signIn(clock: clock) { _ in }
+        let sent = try JSONDecoder().decode([String: String].self, from: #require(await server.requests[1].body))
+        #expect(sent["device_label"] == "MacBook Pro" + String(repeating: "x", count: 53))
+    }
+
+    /// Another key saved while the old one is being revoked is not erased with it.
+    @Test func signingOutErasesOnlyTheKeyItRevoked() async throws {
+        let (vault, ref) = (vault, ref)
+        try await vault.setSecret(issued, for: ref)
+        let server = DeviceServer([discovery, response(204)]) { request in
+            if request.url.path == "/revoke" { try? await vault.setSecret(Secret("pasted-meanwhile"), for: ref) }
+        }
+        #expect(try await client(server).signOut())
+        #expect(await server.requests.last?.headers["Authorization"] == "Bearer " + issued.reveal())
+        #expect(try await vault.secret(for: ref) == Secret("pasted-meanwhile"))
+    }
+
+    /// A command that got a 401 says the key is over: it is not sent again, and the page offers the login.
+    @Test func aKeyRefusedDuringUseIsNotSentAgain() async throws {
+        let base = try #require(URL(string: "https://api.quebragalho.dev/v1"))
+        let list = response(200, #"{"data":[{"id":"writer","type":"text"}]}"#)
+        let server = DeviceServer([response(401), list])
+        let decision = JevDecisionProvider(configuration: .init(baseURL: base, apiKey: issued), transport: server)
+        let writer = OpenAICompatibleGenerator(configuration: .init(baseURL: base, model: "writer", apiKey: issued), transport: server)
+        let question = DecisionRequest(evidence: [NamedEvidence(key: "state", value: .text("a"))],
+                                       questions: ["a": DecisionQuestion(instructions: "?", kind: .noul)])
+        for _ in 0..<2 {
+            do { _ = try await decision.decide(question); Issue.record("Expected a refusal") }
+            catch { #expect(QuebraGalhoAPI.rejected(error)) }
+        }
+        do {
+            for try await _ in writer.generate(.init(messages: [ChatMessage(role: .user, content: [.text("a")])])) {}
+            Issue.record("Expected a refusal")
+        } catch { #expect(QuebraGalhoAPI.rejected(error)) }
+        #expect(await server.requests.count == 1)
+
+        let defaults = try #require(UserDefaults(suiteName: "QuebraGalhoSignInTests." + UUID().uuidString))
+        defaults.set("Versailles · Mac", forKey: "quebraGalho.signIn.name")
+        try await vault.setSecret(issued, for: ref)
+        let account = try account(server, defaults: defaults)
+        await account.load()
+        #expect(account.phase == .reconnect)
+        #expect(await server.requests.count == 1)
+
+        // A refusal that was a stumble of the service: the test in Settings asks again, and commands work once more.
+        _ = await ProviderConnectionTester(secretStore: vault, transport: server).test(.quebraGalho())
+        #expect(await server.requests.count == 2)
+        #expect(!QuebraGalhoAPI.isRefused(issued))
     }
 }

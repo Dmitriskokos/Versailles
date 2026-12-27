@@ -104,15 +104,25 @@ public struct QuebraGalhoSignIn: Sendable {
         do { return try await transport.send(request) }
         catch {
             try Task.checkCancellation()
-            throw Failure.offline
+            throw HTTPRedirectPolicy.isRefusal(error) ? Failure.unavailable : .offline
         }
+    }
+
+    /// Nil for an answer that is not the expected one, or is far larger than any of them.
+    private static func decode<T: Decodable>(_ type: T.Type, from response: HTTPResponse) -> T? {
+        response.body.count > 65_536 ? nil : try? JSONDecoder().decode(type, from: response.body)
+    }
+
+    /// Whether `value` can go in a header as it is.
+    private static func isPrintable(_ value: String) -> Bool {
+        (1...4_096).contains(value.utf8.count) && value.utf8.allSatisfy { (33...126).contains($0) }
     }
 
     private func discover() async throws -> Discovery.Endpoints {
         guard let url = URL(string: "https://app.quebragalho.dev/api/cli/v1/capabilities") else { throw Failure.unavailable }
         let response = try await send(url)
         guard response.statusCode == 200,
-              let endpoints = try? JSONDecoder().decode(Discovery.self, from: response.body).data,
+              let endpoints = Self.decode(Discovery.self, from: response)?.data,
               endpoints.revoke_url.host?.lowercased() == "app.quebragalho.dev",
               [endpoints.device_flow.code_url, endpoints.device_flow.token_url, endpoints.device_flow.verification_uri,
                endpoints.revoke_url].allSatisfy(Self.trusted) else { throw Failure.unavailable }
@@ -130,17 +140,25 @@ public struct QuebraGalhoSignIn: Sendable {
             ])
             try Task.checkCancellation()
             guard response.statusCode == 200,
-                  let challenge = try? JSONDecoder().decode(Challenge.self, from: response.body),
+                  let challenge = Self.decode(Challenge.self, from: response),
                   let approval = challenge.approval,
                   challenge.interval > 0, challenge.expires_in > 0 else { throw Failure.unavailable }
             present(approval)
-            guard let grant = try await poll(challenge, at: flow.token_url, clock: clock) else { continue }
+            guard let grant = try await poll(challenge, at: endpoints, clock: clock) else { continue }
+            let before = try? await secrets.secret(for: Self.reference)
             do {
                 try Task.checkCancellation()
                 try await secrets.setSecret(grant.key, for: Self.reference)
+                try Task.checkCancellation()
             } catch {
                 // In a task of its own: this one may be cancelled, and the key would stay valid with nobody holding it.
-                let cleaned = await Task { await revoke(grant.key, at: endpoints.revoke_url) }.value
+                let cleaned = await Task {
+                    if (try? await secrets.secret(for: Self.reference)) == grant.key {
+                        if let before { try? await secrets.setSecret(before, for: Self.reference) }
+                        else { try? await secrets.removeSecret(for: Self.reference) }
+                    }
+                    return await revoke(grant.key, at: endpoints.revoke_url)
+                }.value
                 throw cleaned ? Failure.storage : Failure.revokeManually
             }
             return grant.name
@@ -148,7 +166,7 @@ public struct QuebraGalhoSignIn: Sendable {
         throw Failure.expired
     }
 
-    private func poll<C: Clock>(_ code: Challenge, at url: URL, clock: C) async throws -> Grant? where C.Duration == Duration {
+    private func poll<C: Clock>(_ code: Challenge, at endpoints: Discovery.Endpoints, clock: C) async throws -> Grant? where C.Duration == Duration {
         let deadline = clock.now.advanced(by: .seconds(min(600, code.expires_in)))
         var interval = min(code.interval, 600)
         var delay = interval
@@ -160,10 +178,13 @@ public struct QuebraGalhoSignIn: Sendable {
             delay = interval
             let response: HTTPResponse
             do {
-                response = try await send(url, fields: [
-                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                    "device_code": code.device_code, "client_id": "versailles",
-                ], timeout: min(remaining, .seconds(15)))
+                // Cancelling does not cut this request: the service may already have issued the key, and it comes only once.
+                response = try await Task {
+                    try await send(endpoints.device_flow.token_url, fields: [
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code": code.device_code, "client_id": "versailles",
+                    ], timeout: min(remaining, .seconds(15)))
+                }.value
             } catch Failure.offline { continue }
             if response.statusCode == 429 {
                 let retry = response.headers.first { $0.key.lowercased() == "retry-after" }?.value
@@ -172,17 +193,22 @@ public struct QuebraGalhoSignIn: Sendable {
             }
             // A server that stumbles is like a network that drops: the approval may still come.
             if response.statusCode >= 500 { continue }
-            guard let reply = try? JSONDecoder().decode(Reply.self, from: response.body) else { throw Failure.unavailable }
-            switch (response.statusCode, reply.error) {
+            let reply = Self.decode(Reply.self, from: response)
+            switch (response.statusCode, reply?.error) {
             case (200, nil):
-                guard let value = reply.access_token, value.hasPrefix("qg-sk-"), value.count > 6,
-                      value.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.unavailable }
+                guard let reply, let value = reply.access_token, value.hasPrefix("qg-sk-"), value.count > 6, Self.isPrintable(value) else {
+                    // An answer the app cannot use may still carry a key that works, and nobody would hold it.
+                    if let body = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
+                       let stray = body["access_token"] as? String, Self.isPrintable(stray),
+                       await !Task(operation: { await revoke(Secret(stray), at: endpoints.revoke_url) }).value { throw Failure.revokeManually }
+                    throw Failure.unavailable
+                }
                 let name = reply.api_key?.name ?? ""
                 let shown = !name.isEmpty && name.count <= 100 && !name.contains("qg-sk-")
                 return Grant(key: Secret(value), name: shown ? name : "Versailles · " + device)
             case (400, "authorization_pending"): continue
             case (400, "slow_down"):
-                interval = max(interval, min(60, reply.interval ?? interval + 5))
+                interval = max(interval, min(60, reply?.interval ?? interval + 5))
                 delay = interval
             case (400, "access_denied"): throw Failure.denied
             case (400, "expired_token"): throw Failure.expired

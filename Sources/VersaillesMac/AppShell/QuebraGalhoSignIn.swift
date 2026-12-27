@@ -3,6 +3,7 @@ import SwiftUI
 import VersaillesRuntime
 
 extension SignInSystem {
+    /// The kind of Mac, from the name it is sold by or from its identifier. Never the name the person gave it.
     static func macFamily(_ identifier: String) -> String {
         for family in ["MacBook Pro", "MacBook Air", "MacBook", "Mac mini", "Mac Studio", "Mac Pro", "iMac Pro", "iMac"]
         where identifier.replacingOccurrences(of: " ", with: "").lowercased().hasPrefix(family.replacingOccurrences(of: " ", with: "").lowercased()) {
@@ -12,7 +13,7 @@ extension SignInSystem {
     }
 
     static var deviceLabel: String {
-        macFamily(MacHardwareProfileProvider.sysctlString("hw.product") ?? MacHardwareProfileProvider.sysctlString("hw.model") ?? "")
+        macFamily(MacHardwareProfileProvider.productName ?? MacHardwareProfileProvider.sysctlString("hw.model") ?? "")
     }
 }
 

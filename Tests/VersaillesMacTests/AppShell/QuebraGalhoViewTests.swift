@@ -12,6 +12,11 @@ struct QuebraGalhoViewTests {
     @Test func onlyTheHardwareFamilyIsUsed() {
         #expect(SignInSystem.macFamily("MacBookPro18,3") == "MacBook Pro")
         #expect(SignInSystem.macFamily("Macmini9,1") == "Mac mini")
+        // From the M2 on the identifier only says "Mac15,7"; the name it is sold by still says which one it is.
+        #expect(SignInSystem.macFamily("MacBook Pro (16-inch, Nov 2023)") == "MacBook Pro")
+        #expect(SignInSystem.macFamily("MacBook Air (13-inch, M2, 2022)") == "MacBook Air")
+        #expect(SignInSystem.macFamily("Mac Studio (2023)") == "Mac Studio")
+        #expect(SignInSystem.macFamily("iMac (24-inch, 2023, Two ports)") == "iMac")
         #expect(SignInSystem.macFamily("Mac15,7") == "Mac")
         #expect(SignInSystem.macFamily("someone.local") == "Mac")
     }
@@ -75,6 +80,23 @@ struct QuebraGalhoViewTests {
         await shell.quebraGalho.settle()
         #expect(model("quebragalho", harness) == "other-writer")
         #expect(model("quebragalho-decision", harness) == "decider")
+    }
+
+    /// "Test" that gets a 401 offers the login again, over either use.
+    @Test(arguments: ["quebragalho", "quebragalho-decision"]) func aTestWithAnEndedKeyAsksToSignInAgain(id: String) async throws {
+        let harness = try Harness()
+        defer { harness.clean() }
+        let shell = harness.model
+        try await harness.reachProviders()
+        try await harness.add(.quebraGalho)
+        shell.openBrowser = { _ in true }
+        try serve(harness)
+        shell.quebraGalho.signIn(clock: RecordingClock())
+        await shell.quebraGalho.settle()
+        #expect(shell.quebraGalho.connected)
+        harness.transport.addResponse(HTTPResponse(statusCode: 401), for: try #require(URL(string: "https://api.quebragalho.dev/v1/models")))
+        await shell.checkProvider(try harness.entry(id))
+        #expect(shell.quebraGalho.phase == .reconnect)
     }
 
     @Test(arguments: [true, false]) func closingTheWindowEndsTheWait(onboarding: Bool) async throws {
