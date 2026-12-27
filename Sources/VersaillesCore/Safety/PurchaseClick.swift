@@ -183,7 +183,8 @@ enum PurchaseClick {
         // The line of a list, a picture or a text is what is bought, and a tab only shows what is in it. Some draw the last button as one of them.
         let isDrawn = [.group, .image, .staticText, .cell, .row].contains(element.role)
             && parts(of: element).contains { $0.count <= 3 && opening(of: $0).first.map(finishing.union(submitting).union(paying).union(buying).contains) == true && contacts.union(confirming).union(messages).isDisjoint(with: $0) }
-        guard isDrawn || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
+        let isIcon = element.role == .image && element.actions.contains("AXPress") && hasNoName(element)
+        guard isDrawn || isIcon || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
         if !place.isBank, addsAnExtra(element) { return .adds }
         if place.isBank, isABareExchange(element) { return .exchanges }
         // The product in the summary of the order.

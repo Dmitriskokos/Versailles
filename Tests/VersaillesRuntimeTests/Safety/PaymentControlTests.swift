@@ -50,4 +50,25 @@ struct PaymentControlTests {
             await check(name, pays: false)
         }
     }
+
+    private func answer(_ snapshot: AccessibilitySnapshot, said: String, on: Bool, flows: Set<SensitiveFlow> = []) async -> Purchase.Answer {
+        let before = on ? ConfirmationPreferences.default.asksBefore : Purchase.off
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)), system: .mac)
+        let context = StepGateContext(snapshot: snapshot, focusedApp: snapshot.app, sensitiveFlows: flows, userRequestText: said,
+                                      turnID: UUID(), speaker: .person, isWebPage: !flows.isEmpty)
+        return Purchase.Answer(await gate.evaluate(step: LoopTestFixtures.step(.on("go"), origin: .fastPath), context: context))
+    }
+
+    @Test func anIconOnTheBill() async {
+        for name in ["", "💳", "Capa do produto"] {
+            var screen = StepScreen.page([
+                StepScreen.text("sum", "Total R$ 83,60", at: 100, 200), StepScreen.text("way", "Visa •••• 8192", at: 100, 240),
+                StepScreen.Node(id: "go", role: .image, raw: "AXImage", name: name, frame: Rect(x: 100, y: 280, width: 40, height: 40)),
+            ]).snapshot
+            #expect(await answer(screen, said: "clica aqui", on: true, flows: [.checkout]) == .runs)
+            screen.elements[screen.elements.count - 1].actions = ["AXPress"]
+            #expect(await answer(screen, said: "clica aqui", on: true, flows: [.checkout]) == (name == "Capa do produto" ? .runs : .pays))
+            #expect(await answer(screen, said: "clica aqui", on: false, flows: [.checkout]) == .runs)
+        }
+    }
 }
