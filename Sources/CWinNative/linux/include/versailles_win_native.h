@@ -143,6 +143,8 @@ typedef struct {
 void versailles_linux_audio_line_goes_on(versailles_linux_audio_line* line, int64_t now, int64_t length, int64_t told);
 // The person muted the open microphone in the system: it goes on, with silence.
 int versailles_linux_audio_input_is_muted(void* handle);
+// Somebody begins to listen: which microphone is chosen is asked at once, told or not.
+void versailles_linux_audio_input_look_again(void* handle);
 
 // --- Downloads --------------------------------------------------------------
 // Runs a program of /usr/bin in folder_utf8. It ends with this process. NULL when it did not start; release with

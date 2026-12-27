@@ -19,6 +19,7 @@ final class RoomMicrophone: @unchecked Sendable {
         var latency: @Sendable (Handle) -> Int64 = { versailles_win_audio_input_latency($0) }
         var isMuted: @Sendable (Handle) -> Bool = { versailles_linux_audio_input_is_muted($0) != 0 }
         var stop: @Sendable (Handle) -> Void = { versailles_win_audio_input_stop($0) }
+        var lookAgain: @Sendable (Handle) -> Void = { versailles_linux_audio_input_look_again($0) }
         var now: @Sendable () -> UInt64 = { WindowsAudioInput.hostTimeNanos() }
         var after: @Sendable (_ seconds: Double, _ work: @escaping @Sendable () -> Void) -> Void = {
             DispatchQueue.global().asyncAfter(deadline: .now() + $0, execute: $1)
@@ -221,7 +222,9 @@ final class RoomMicrophone: @unchecked Sendable {
         return lock.withLock {
             handles += 1
             guard let id = Handle(bitPattern: handles) else { return nil }
-            if let opening, opening.handle != nil, opening.join(listener, as: id) {
+            if let opening, let real = opening.handle, opening.join(listener, as: id) {
+                // A request does not wait to hear of another microphone.
+                device.lookAgain(real)
                 // The person is back. Of what it heard meanwhile nobody asks.
                 if opening.leavesNothing { opening.played.forget() }
                 opening.leavesNothing = false

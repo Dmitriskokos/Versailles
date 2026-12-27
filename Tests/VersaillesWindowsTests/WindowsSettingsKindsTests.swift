@@ -393,9 +393,9 @@ extension WindowsPillTests {
         return grip
     }
 
-    /// The steps of the way to a place, without the clock.
+    /// The steps of the way to a place, without the clock. Not by way of a control: the page may be being made again right now, and have none.
     private func settleRows(_ settings: HiddenSettings) {
-        guard let page = settings.grips.first.flatMap({ GetParent($0) }) else { return }
+        guard let page = settings.pageWindow else { return }
         for _ in 0..<60 { SendMessageW(page, UINT(WM_TIMER), 1, 0) }
         settings.settle()
     }

@@ -28,17 +28,11 @@ struct DobraPanelTests {
         _ = NSApplication.shared
     }
 
-    private var panels: [OverlayPanel] {
-        NSApp.windows.compactMap { $0 as? OverlayPanel }.filter(\.isVisible)
-    }
+    let own = OwnOverlay()
 
-    private var pill: DobraPill? {
-        panels.compactMap { ($0.contentView as? NSHostingView<DobraPill>)?.rootView }.first
-    }
-
-    private var interactive: OverlayPanel? {
-        panels.first { !$0.ignoresMouseEvents }
-    }
+    var panels: [OverlayPanel] { own.panels }
+    var pill: DobraPill? { own.pill }
+    private var interactive: OverlayPanel? { own.interactive }
 
     /// Polls `ready` between real suspensions of the main actor, so the overlay's own
     /// main-actor tasks get a turn before every check. The bound counts turns, not wall time:
@@ -70,7 +64,7 @@ struct DobraPanelTests {
     }
 
     @Test func repeatedShowAndHideReusesAndReleasesPanels() async throws {
-        var overlay: NotchOverlay? = NotchOverlay(reduceMotion: { true })
+        var overlay: NotchOverlay? = own { NotchOverlay(reduceMotion: { true }) }
         weak let weakOverlay = overlay
         weak var first: OverlayPanel?
         for cycle in 0..<5 {
@@ -87,6 +81,7 @@ struct DobraPanelTests {
             #expect(first?.contentView == nil)
         }
         overlay = nil
+        own.forget()
         try await waitFor { weakOverlay == nil }
         if first != nil {
             let drainDeadline = ContinuousClock.now + .milliseconds(300)
@@ -100,7 +95,7 @@ struct DobraPanelTests {
             // cleared, and prove a subsequent overlay and panel still release cleanly.
             #expect(first?.isVisible == false)
             #expect(first?.contentView == nil)
-            var secondOverlay: NotchOverlay? = NotchOverlay(reduceMotion: { true })
+            var secondOverlay: NotchOverlay? = own { NotchOverlay(reduceMotion: { true }) }
             weak let weakSecondOverlay = secondOverlay
             weak var second: OverlayPanel?
             await secondOverlay?.show(state: .idle, detail: nil)
@@ -111,12 +106,13 @@ struct DobraPanelTests {
             try await waitFor { panels.isEmpty }
             #expect(second?.contentView == nil)
             secondOverlay = nil
+            own.forget()
             try await waitFor { weakSecondOverlay == nil && second == nil }
         }
     }
 
     @Test func panelCountsAndMotionFollowTheState() async throws {
-        let overlay = NotchOverlay(targetWindow: { frame, _ in frame.insetBy(dx: -40, dy: -40) }, reduceMotion: { false })
+        let overlay = own { NotchOverlay(targetWindow: { frame, _ in frame.insetBy(dx: -40, dy: -40) }, reduceMotion: { false }) }
         for state in AgentState.allCases where state != .awaitingConfirmation {
             await overlay.show(state: state, detail: "token=example")
             try await waitFor { pill?.signals.settled == true }
@@ -139,7 +135,7 @@ struct DobraPanelTests {
     }
 
     @Test func reducedMotionStopsTheSpinnerAndSkipsPointerFlight() async throws {
-        let overlay = NotchOverlay(reduceMotion: { true })
+        let overlay = own { NotchOverlay(reduceMotion: { true }) }
         await overlay.show(state: .thinking, detail: nil)
         #expect(pill?.motion.reduced == true)
         try await waitFor { pill?.signals.settled == true }
@@ -154,7 +150,7 @@ struct DobraPanelTests {
     }
 
     @Test func bareConfirmationIsIgnoredAndShortRequestExpiresWithoutControls() async throws {
-        let overlay = NotchOverlay(reduceMotion: { true })
+        let overlay = own { NotchOverlay(reduceMotion: { true }) }
         await overlay.show(state: .awaitingConfirmation, detail: "No request")
         checkPanels(0, interactive: 0)
         let result = Task { await overlay.requestConfirmation(prompt(after: 0.6)) }
@@ -171,7 +167,7 @@ struct DobraPanelTests {
     }
 
     @Test func promptRejectsSyntheticClicksAndExpires() async throws {
-        let overlay = NotchOverlay(reduceMotion: { true })
+        let overlay = own { NotchOverlay(reduceMotion: { true }) }
         let began = ContinuousClock.now
         let result = Task { await overlay.requestConfirmation(prompt(after: 2)) }
         defer { result.cancel() }
@@ -211,7 +207,7 @@ struct DobraPanelTests {
 
 extension DobraPanelTests {
     @Test func errorSurvivesSessionCleanupAndExpires() async throws {
-        let overlay = NotchOverlay(reduceMotion: { true })
+        let overlay = own { NotchOverlay(reduceMotion: { true }) }
         await overlay.show(state: .error, detail: "Confira sua conexão.")
         await overlay.show(state: .idle, detail: nil)
         await overlay.hide()
@@ -225,9 +221,9 @@ extension DobraPanelTests {
 
 extension DobraPanelTests {
     @Test func closingErrorDoesNotStopOrRetry() async throws {
-        let overlay = NotchOverlay(onStop: { Issue.record("Unexpected stop") },
+        let overlay = own { NotchOverlay(onStop: { Issue.record("Unexpected stop") },
                                    onRetry: { Issue.record("Unexpected retry") },
-                                   reduceMotion: { true })
+                                   reduceMotion: { true }) }
         await overlay.show(state: .error, detail: "Confira sua conexão.")
         try await waitFor { interactive != nil }
         let host = try #require(interactive?.contentView as? NSHostingView<DobraButtons>)

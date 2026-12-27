@@ -25,6 +25,11 @@ struct SystemWordsTests {
         #expect(MacWords.found(in: "Abra o Prompt de Comando (Command Prompt).").isEmpty, "a name of Windows's own")
     }
 
+    @Test func noQuestionOfTheSystemIsWaitedForOnWindows() {
+        let documents = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents")
+        #expect(PermissionWait.folder(of: .openURL(documents), on: .windows) == nil)
+    }
+
     @Test(arguments: languages) func whatIsSaid(languages: [String]) {
         var said = [
             SpokenMessages.needsTextModel(preferredLanguages: languages, on: .windows),

@@ -294,6 +294,18 @@ struct AgentTestAudioTests {
         #expect(try await run(surface, mode: .hold, clock: clock) == false)
     }
 
+    @Test("A recorded run whose request ended with nothing done is no success", arguments: [
+        ("nothing-done", false), ("failed", false), ("cannot", false), ("done", true), ("answered", true),
+    ])
+    func recordedRunEnding(detail: String, serves: Bool) {
+        var timeline = AgentTestVoiceTimeline()
+        for (stage, detail) in [(LoopTimingStage.routeDecided, nil), (.turnFinished, detail)] {
+            timeline.record(LoopTimingEvent(turnID: UUID(), stage: stage, timestamp: .now,
+                                            elapsedSinceTurnStart: .zero, detail: detail), atMs: 950)
+        }
+        #expect((timeline.unserved == nil) == serves)
+    }
+
     @Test func measuresBelongToTheUtteranceTheyHappenedIn() {
         let file = recording([(200, false), (400, true), (900, false), (300, true), (500, false)])
         var timeline = AgentTestVoiceTimeline()

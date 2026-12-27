@@ -169,14 +169,6 @@ struct DobraThemeTests {
 }
 
 extension DobraPanelTests {
-    private var visibleOverlayPanels: [OverlayPanel] {
-        NSApp.windows.compactMap { $0 as? OverlayPanel }.filter(\.isVisible)
-    }
-
-    private var currentPill: DobraPill? {
-        visibleOverlayPanels.compactMap { ($0.contentView as? NSHostingView<DobraPill>)?.rootView }.first
-    }
-
     private func waitUntil(_ ready: () -> Bool, maxTurns: Int = 250, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         var turns = 0
         while !ready(), turns < maxTurns {
@@ -189,7 +181,7 @@ extension DobraPanelTests {
     /// Shows the real pill window.
     @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
     func actionTextStaysVisibleBeforeRetractingWithMotion() async throws {
-        let overlay = NotchOverlay(actionHoldDuration: .milliseconds(700), reduceMotion: { false })
+        let overlay = own { NotchOverlay(actionHoldDuration: .milliseconds(700), reduceMotion: { false }) }
         let began = ContinuousClock.now
         await overlay.show(state: .acting, detail: "Abrindo Calculadora…")
         // Simulate fast action completion right after starting.
@@ -198,29 +190,29 @@ extension DobraPanelTests {
 
         // After 500ms, the action text must still be visible (not retracted yet).
         try await Task.sleep(for: .milliseconds(500))
-        #expect(currentPill?.state == .acting)
-        #expect(currentPill?.detail == "Abrindo Calculadora…")
-        #expect(currentPill?.motion.closing == false)
+        #expect(pill?.state == .acting)
+        #expect(pill?.detail == "Abrindo Calculadora…")
+        #expect(pill?.motion.closing == false)
 
         // Wait until it enters closing (with the drop retraction animation) and disappears.
-        try await waitUntil { currentPill?.motion.closing == true }
+        try await waitUntil { pill?.motion.closing == true }
         let elapsedUntilClose = ContinuousClock.now - began
         // Opening readable delay (0.62s) + hold (0.70s) = 1.32s minimum before retraction starts.
         #expect(elapsedUntilClose >= .milliseconds(1200))
-        try await waitUntil { visibleOverlayPanels.isEmpty }
+        try await waitUntil { panels.isEmpty }
     }
 
     /// Shows the real pill window.
     @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
     func secondActionReplacesTextWithoutRetractingAndExtendsHold() async throws {
-        let overlay = NotchOverlay(actionHoldDuration: .milliseconds(600), reduceMotion: { true })
+        let overlay = own { NotchOverlay(actionHoldDuration: .milliseconds(600), reduceMotion: { true }) }
         await overlay.show(state: .acting, detail: "Abrindo Calculadora…")
         await overlay.show(state: .idle, detail: nil)
         await overlay.hide()
 
         try await Task.sleep(for: .milliseconds(300))
-        #expect(currentPill?.detail == "Abrindo Calculadora…")
-        #expect(currentPill?.motion.closing == false)
+        #expect(pill?.detail == "Abrindo Calculadora…")
+        #expect(pill?.motion.closing == false)
 
         // A second action arrives before retraction: it must swap text in place without closing.
         let secondStarted = ContinuousClock.now
@@ -228,53 +220,53 @@ extension DobraPanelTests {
         await overlay.show(state: .idle, detail: nil)
         await overlay.hide()
 
-        #expect(currentPill?.state == .acting)
-        #expect(currentPill?.detail == "Clicando em 7…")
-        #expect(currentPill?.motion.closing == false)
+        #expect(pill?.state == .acting)
+        #expect(pill?.detail == "Clicando em 7…")
+        #expect(pill?.motion.closing == false)
 
         try await Task.sleep(for: .milliseconds(450))
-        #expect(currentPill?.detail == "Clicando em 7…")
-        #expect(currentPill?.motion.closing == false)
+        #expect(pill?.detail == "Clicando em 7…")
+        #expect(pill?.motion.closing == false)
 
-        try await waitUntil { visibleOverlayPanels.isEmpty }
+        try await waitUntil { panels.isEmpty }
         #expect(ContinuousClock.now - secondStarted >= .milliseconds(700))
     }
 
     /// Shows the real pill window.
     @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
     func reducedMotionHoldsSameDurationWithoutDropAnimation() async throws {
-        let overlay = NotchOverlay(actionHoldDuration: .milliseconds(600), reduceMotion: { true })
+        let overlay = own { NotchOverlay(actionHoldDuration: .milliseconds(600), reduceMotion: { true }) }
         let began = ContinuousClock.now
         await overlay.show(state: .acting, detail: "Abrindo Safari…")
         await overlay.show(state: .idle, detail: nil)
         await overlay.hide()
 
-        #expect(currentPill?.motion.reduced == true)
-        #expect(currentPill?.motion.frame(at: currentPill?.motion.start ?? 0).dropTime == nil)
+        #expect(pill?.motion.reduced == true)
+        #expect(pill?.motion.frame(at: pill?.motion.start ?? 0).dropTime == nil)
 
         try await Task.sleep(for: .milliseconds(400))
-        #expect(currentPill?.detail == "Abrindo Safari…")
-        #expect(currentPill?.motion.closing == false)
+        #expect(pill?.detail == "Abrindo Safari…")
+        #expect(pill?.motion.closing == false)
 
-        try await waitUntil { visibleOverlayPanels.isEmpty }
+        try await waitUntil { panels.isEmpty }
         #expect(ContinuousClock.now - began >= .milliseconds(700))
     }
 
     /// Shows the real pill window.
     @Test(.enabled(if: TestEnvironment.realDesktop, TestEnvironment.realDesktopOnly))
     func urgentStateInterruptsActionHoldImmediately() async throws {
-        let overlay = NotchOverlay(actionHoldDuration: .seconds(5), reduceMotion: { true })
+        let overlay = own { NotchOverlay(actionHoldDuration: .seconds(5), reduceMotion: { true }) }
         await overlay.show(state: .acting, detail: "Abrindo Mail…")
         await overlay.show(state: .idle, detail: nil)
         await overlay.hide()
 
         try await Task.sleep(for: .milliseconds(100))
-        #expect(currentPill?.state == .acting)
+        #expect(pill?.state == .acting)
 
         await overlay.show(state: .interrupted, detail: "Interrompido")
-        #expect(currentPill?.state == .interrupted)
+        #expect(pill?.state == .interrupted)
         await overlay.hide()
-        try await waitUntil { visibleOverlayPanels.isEmpty }
+        try await waitUntil { panels.isEmpty }
     }
 
     /// Shows the real pill window.
@@ -288,19 +280,19 @@ extension DobraPanelTests {
         }
 
         PillThemeSettings(theme: .dark).save(to: defaults)
-        let overlay = NotchOverlay(reduceMotion: { true })
+        let overlay = own { NotchOverlay(reduceMotion: { true }) }
         await overlay.show(state: .idle, detail: nil)
-        try await waitUntil { currentPill?.signals.settled == true }
+        try await waitUntil { pill?.signals.settled == true }
 
         // Switch through all 3 themes while the pill remains on screen without recreating NotchOverlay.
         for theme in PillTheme.allCases {
             PillThemeSettings(theme: theme).save(to: defaults)
             try await Task.sleep(for: .milliseconds(40))
             #expect(PillThemeSettings.load(from: defaults).theme == theme)
-            #expect(visibleOverlayPanels.count == 1)
+            #expect(panels.count == 1)
         }
 
         await overlay.hide()
-        try await waitUntil { visibleOverlayPanels.isEmpty }
+        try await waitUntil { panels.isEmpty }
     }
 }
