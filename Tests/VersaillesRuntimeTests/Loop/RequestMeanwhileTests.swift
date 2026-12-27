@@ -118,6 +118,38 @@ struct RequestMeanwhileTests {
         await session.coordinator.stop()
     }
 
+    /// `answers`: what opening the microphone came to, each time, with no request left by when that is asked.
+    @Test("one that ended just after it was in the way is not taken for a microphone that failed", arguments: [
+        ([.inTheWay, .listens], true, false), ([.inTheWay, .inTheWay, .listens], false, true), ([.failed, .listens], false, false),
+    ] as [([ListeningStart], Bool, Bool)])
+    func endedBetweenTheTwoQuestions(answers: [ListeningStart], listens: Bool, isTold: Bool) async {
+        let coordinator = session.coordinator
+        var left = answers[...], told = false
+        let did = await ListeningStart.inTurn(of: { coordinator }, open: { left.removeFirst() }, inTurn: { _ in false }, missed: { told = true })
+        #expect(did == listens)
+        #expect(told == isTold)
+        await coordinator.stop()
+    }
+
+    @Test("one that still runs is waited for, and nobody listens when nobody waits", arguments: [true, false])
+    func listensInTurn(isStillSaid: Bool) async {
+        await say("pedido antigo")
+        #expect(await oldAnswer.waitUntilEntered())
+        let coordinator = session.coordinator, latch = oldAnswer
+        let did = await ListeningStart.inTurn(of: { coordinator }, open: {
+            await coordinator.beginListening(cutsARequest: false) ? .listens : .inTheWay
+        }, inTurn: { turn in
+            guard isStillSaid else { return false }
+            await latch.open()
+            await turn()
+            return true
+        }, missed: { Issue.record("whoever waits tells it") })
+        #expect(did == isStillSaid)
+        #expect(await session.voice.startListeningCount == (isStillSaid ? 1 : 0))
+        await oldAnswer.open()
+        await coordinator.stop()
+    }
+
     @Test("who gives up waiting is let go at once, and the request goes on")
     func givesUpItsTurn() async {
         await say("pedido antigo")

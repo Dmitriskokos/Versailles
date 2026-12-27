@@ -542,23 +542,26 @@ extension WindowsSessionAssembly {
         await listen(conversation: true)
     }
 
-    /// Starts a voice listening turn, of a request that began.
-    private func listen(held: Bool = false, conversation: Bool = false) async {
+    /// Starts a voice listening turn, of a request that began. False: another request goes on, and nothing opened.
+    @discardableResult
+    private func listen(held: Bool = false, conversation: Bool = false) async -> Bool {
         await ensureSession()
         if let trouble = await whyItCannotHear() {
             // The shortcut and the bar may have opened it ahead.
             await listening.closeIfUnused()
             await requests.cameBack(goesOn: false)
-            return say(trouble)
+            say(trouble)
+            return true
         }
         lastVoiceTrouble.forget()
-        await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation) {
+        let isOver = await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation) {
             if held { listening.theHoldIsNext() }
             let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: false) ?? true
             if held, !isOver { listening.theHoldIsNext(false) }
             return isOver
         }
         await requests.cameBack(goesOn: false)
+        return isOver ?? true
     }
 
     /// Words of the person that are a request already, said with the shortcut.
@@ -583,31 +586,16 @@ extension WindowsSessionAssembly {
         await requests.begins(opensMicrophone: true)
         // A held shortcut already opened it on key down. A plain invocation may still be waiting for the first session.
         let opening = !held && hearsSpeech ? Task { await listening.openAhead(WindowsHoldToTalk.inputOfARequest) } : nil
-        var foundItOver = false
-        while true {
+        if await ListeningStart.inTurn(of: { currentSession() }, open: {
             await ensureSession()
             // Only what listens: a request under way keeps its conversation.
             if await currentSession()?.state == .listening { await endListening() }
+            guard hearsSpeech else { return .failed }
             let state = await currentSession()?.state, isReadingAloud = await currentSession()?.isReadingAloud ?? false
-            let mayListen = state?.isResting == true || isReadingAloud
-            if mayListen, hearsSpeech {
-                await listen(held: held)
-                if await currentSession()?.state == .listening { return true }
-            }
-            guard hearsSpeech, let inTurn, let session = currentSession() else { break }
-            // The reply ended on its own as this was asked, or another request came first: what the person says waits for it.
-            if await !session.hasRequest {
-                if mayListen { break }
-                // It ended between the two questions: once more is enough.
-                if foundItOver {
-                    missedWords()
-                    break
-                }
-                foundItOver = true
-                continue
-            }
-            guard await inTurn({ await session.whenTheRequestEnds() }) else { break }
-        }
+            // Just now it may have been the reply that ended on its own, or another request that came first.
+            guard state?.isResting == true || isReadingAloud, await listen(held: held) else { return .inTheWay }
+            return await currentSession()?.state == .listening ? .listens : .failed
+        }, inTurn: { await inTurn?($0) ?? false }, missed: missedWords) { return true }
         await opening?.value
         await listening.closeIfUnused()
         await requests.cameBack(goesOn: false)
