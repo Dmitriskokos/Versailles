@@ -109,9 +109,10 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         }
         lock.withLock { homes[root.object] = window.id }
         let tree = await AccessibilityBus.$sweeping.withValue(query.sweep != nil) {
+            // A sweep goes as deep as the window goes, a part at a time, each from where the one before stopped.
             await bus.tree(from: root.object, maxElements: max(1, query.maxElements), maxInPage: query.maxShownInPage,
-                           maxDepth: query.maxDepth, includeOffscreen: query.includeOffscreen, isEnlarged: state.isEnlarged,
-                           listing: await bus.listing(of: root.object))
+                           maxDepth: query.sweep == nil ? query.maxDepth : .max, includeOffscreen: query.includeOffscreen,
+                           isEnlarged: state.isEnlarged, listing: await bus.listing(of: root.object), sweep: query.sweep)
         }
         // An answer to say so, not an empty screen, which would look like one to the gate.
         guard !tree.nodes.isEmpty else { throw VersaillesError.system(operation: "accessibility.snapshot", code: 0) }

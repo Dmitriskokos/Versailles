@@ -550,6 +550,8 @@ public actor SessionCoordinator {
     /// The page in front found carrying instructions aimed at the agent (`SuspiciousPagePolicy`): read from
     /// every observation, kept while that document is in front, across turns.
     private var suspiciousPage = SuspiciousPageGuard()
+    /// The step that already waited for a long page: judged again, it does not wait twice.
+    private var pageWaitedForStep: UUID?
     /// The longest the first step on a document waits for the reading of its whole tree.
     private static let fullPageReadingWait: Duration = .milliseconds(1_500)
     /// The last screens by generation: a planner step names elements of the screen it was planned on, and
@@ -7939,7 +7941,9 @@ public actor SessionCoordinator {
             }
             // Nor is the whole page read for a window that moves right after its application opens: the next step that acts
             // on the page has it read then, as it is by that time.
-            if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) { await readWholePageIfNeeded() }
+            if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) {
+                await readWholePageIfNeeded(wait: waitsForTheFirstPart(step.action))
+            }
             if stepActsOnSuspiciousPage(step) {
                 return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
             }
@@ -8207,6 +8211,16 @@ public actor SessionCoordinator {
             }
         }
         let (known, itsQuestion) = knowingTheItem(step, pressing: resolvedElement ?? itemButton(under: step.action, hits: pointHits), asking: question)
+        // What the model chose and could not be taken back gives the rest of the page a while to be read, and is then judged as usual.
+        if !observationIsGlance, pageWaitedForStep != step.id, suspiciousPage.needsFullReading != nil,
+           dependencies.observer is any PageInstructionScanning, await dependencies.gate.needsTheWholePage(known, context: gateContext) {
+            pageWaitedForStep = step.id
+            await readRestOfPage(until: turnDeadline, generation: generation)
+            guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
+            if suspiciousPage.markedFront != nil {
+                return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
+            }
+        }
         let decision = await dependencies.gate.evaluate(step: known, context: gateContext)
         await emitTiming(stage: .gateEvaluated, detail: Self.gateDetail(for: decision))
 
@@ -9319,7 +9333,7 @@ public actor SessionCoordinator {
         continuousGlide?.lastReading = update
         continuousGlide?.changed = before == nil || ContinuousScreenChange.changed(before: before, after: update)
         currentObservation = update
-        await readWholePageIfNeeded()
+        await readWholePageIfNeeded(wait: false)
         guard isRunning() else { return }
         let isStillApproved = await glideMayGoOn(up: up)
         guard isRunning() else { return }
@@ -9417,13 +9431,14 @@ public actor SessionCoordinator {
     /// The first step on a document waits (bounded) for the reading of its whole tree, so text cut from the
     /// observation (past its bound, or in a box with no area) still counts, for this rule and for the gate's. A long page
     /// is read on behind: each step looks at what is known by then, without waiting for more.
-    private func readWholePageIfNeeded() async {
+    private func readWholePageIfNeeded(wait: Bool = true) async {
         if let document = suspiciousPage.needsFullReading,
            let scanner = dependencies.observer as? any PageInstructionScanning,
            let snapshot = currentObservation?.snapshot {
+            guard wait else { return await mergeWhatWasRead(of: document, snapshot: snapshot, by: scanner) }
             let started = timeSource.now()
             defer { diagnose("page sweep waited ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))") }
-            switch await Self.boundedFullReading(scanner, snapshot: snapshot, limit: Self.fullPageReadingWait) {
+            switch await Self.boundedFullReading(limit: Self.fullPageReadingWait, { await scanner.pageInstructionScan(for: snapshot) }) {
             case .late:
                 // The next step on this document asks again (the reading goes on in the observer).
                 diagnose("suspicious page full reading late")
@@ -9432,6 +9447,50 @@ public actor SessionCoordinator {
                     diagnose("suspicious page marked source=fullTree signals=[\(suspiciousPage.signals.joined(separator: ","))]")
                 }
             }
+        }
+    }
+
+    /// What the reading behind has found by now, without waiting for it.
+    private func mergeWhatWasRead(of document: ScreenDocument, snapshot: AccessibilitySnapshot, by scanner: any PageInstructionScanning) async {
+        let reading = await scanner.pageInstructionScanSoFar(for: snapshot)
+        if suspiciousPage.merge(fullReading: reading?.assessment, isWhole: reading?.isWhole == true, for: document) {
+            diagnose("suspicious page marked source=fullTree signals=[\(suspiciousPage.signals.joined(separator: ","))]")
+        }
+    }
+
+    /// The longest a risky step waits for a long page, and what the pill says meanwhile.
+    private static let wholePageWait: Duration = .seconds(10)
+
+    /// Waits for the rest of the page in front. What was found by the time it gives up counts too.
+    private func readRestOfPage(until turnDeadline: ContinuousClock.Instant, generation: UInt64) async {
+        guard let document = suspiciousPage.needsFullReading,
+              let scanner = dependencies.observer as? any PageInstructionScanning,
+              let snapshot = currentObservation?.snapshot else { return }
+        let (before, wasActing) = (lastOverlayDetail, state == .acting)
+        if wasActing {
+            await showActing(detail: SpokenMessages.readingThePage(), expectedGeneration: generation)
+        } else {
+            await showThinking(detail: SpokenMessages.readingThePage(), expectedGeneration: generation)
+        }
+        let started = timeSource.now()
+        defer { diagnose("whole page waited ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))") }
+        let limit = min(Self.wholePageWait, started.duration(to: turnDeadline))
+        if case let .read(reading) = await Self.boundedFullReading(limit: limit, { await scanner.wholePageInstructionScan(for: snapshot) }),
+           suspiciousPage.merge(fullReading: reading?.assessment, isWhole: reading?.isWhole == true, for: document) {
+            diagnose("suspicious page marked source=fullTree signals=[\(suspiciousPage.signals.joined(separator: ","))]")
+        }
+        await mergeWhatWasRead(of: document, snapshot: snapshot, by: scanner)
+        // Back to what it said: a step that runs from here does not change the state, so nothing else would.
+        if wasActing, let before { await showActing(detail: before, expectedGeneration: generation) }
+    }
+
+    /// Scrolling, going back and moving the window decide nothing by what is in the page, and wait for none of it. Acting on the
+    /// page does, and so does opening something else, which the page may have asked for.
+    private func waitsForTheFirstPart(_ action: Action) -> Bool {
+        switch action {
+        case .scroll, .moveMouse, .wait: false
+        case .press: SuspiciousPagePolicy.actsOnPage(action, on: system) && !Self.onlyMovesTheWindow(action)
+        default: true
         }
     }
 
@@ -9457,14 +9516,13 @@ public actor SessionCoordinator {
     }
 
     private static func boundedFullReading(
-        _ scanner: any PageInstructionScanning,
-        snapshot: AccessibilitySnapshot,
-        limit: Duration
+        limit: Duration,
+        _ reading: @escaping @Sendable () async -> PageInstructionScan?
     ) async -> FullPageReading {
         // Not a task group: a group waits for every child, and the reading cannot be cancelled once the
         // observer started it. The first of the two answers wins; the other is dropped.
         let first = ObserverValueWaiter<FullPageReading>()
-        Task { first.complete(.read(await scanner.pageInstructionScan(for: snapshot))) }
+        Task { first.complete(.read(await reading())) }
         let timer = Task {
             try? await Task.sleep(for: limit)
             first.complete(.late)

@@ -217,6 +217,19 @@ public struct SafetyStepGate: StepGate {
         return found.verdict == .allow && found.risk <= .low
     }
 
+    public func needsTheWholePage(_ step: ActionStep, context: StepGateContext) async -> Bool {
+        guard step.origin == .planner || step.origin == .untrusted else { return false }
+        let input = Self.input(from: context)
+        let step = Self.checkingTheReply(step, on: input.snapshot)
+        let preferences = preferencesStore.load()
+        let place = await safetyContext(for: step, input: input, preferences: preferences)
+        let found = judge(step, in: place, input: input, taint: await taintTracker.state(), preferences: preferences,
+                          requestText: input.userRequestText)
+        // Blocked anyway, there is nothing to wait for.
+        return found.verdict != .block && SuspiciousScreenTextPolicy.needsTheWholePage(
+            step, found: found, context: place, applicationNamedByPerson: input.applicationNameFromUserRequest)
+    }
+
     /// Maps the loop' raw-fact `StepGateContext` port into `SafetyStepGateInput`.
     private static func input(from context: StepGateContext) -> SafetyStepGateInput {
         let metadata = ObservationMetadata(

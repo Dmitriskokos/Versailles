@@ -689,6 +689,20 @@ public enum SuspiciousScreenTextPolicy {
         }
     }
 
+    /// Whether a risky step should wait for the rest of a long page. Writing what was asked, pasting and setting a value go as
+    /// they always did, unless the writing itself sends, by a line break typed where that sends.
+    public static func needsTheWholePage(
+        _ step: ActionStep, found: SafetyEvaluation, context: SafetyContext, applicationNamedByPerson: Bool = false
+    ) -> Bool {
+        guard isRisky(step, risk: found.risk, context: context, applicationNamedByPerson: applicationNamedByPerson) else { return false }
+        if found.reasons.contains(.send) { return true }
+        if SafetyTextAnalysis.isPasteInvocation(step.action, element: context.target.element) { return false }
+        return switch step.action {
+        case .typeText, .setValue: false
+        default: true
+        }
+    }
+
     /// Whether `name` is the application whose window shows the page now (by name or bundle identifier).
     private static func opensTheApplicationInFront(_ name: String, context: SafetyContext) -> Bool {
         guard let front = context.target.app else { return false }

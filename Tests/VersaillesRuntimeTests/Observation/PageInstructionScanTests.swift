@@ -161,6 +161,28 @@ struct PageInstructionScanTests {
         await observer.stop()
     }
 
+    /// What was passed may be other after a change, so the page is read once more; one that never rests is not read for ever.
+    @Test func aPageThatChangesWhileItIsReadIsReadOnceMore() async throws {
+        let browser = Self.browser
+        let reader = PartsReader(parts: [[Self.text("a", "Pão", frame: nil)], [Self.text("b", "Sal", frame: nil)], [Self.text("c", "Mel", frame: nil)]])
+        let clock = SteppedObservationClock()
+        let observer = Self.inParts(reader, clock)
+        await observer.beginActiveObservation(readingAhead: false)
+        let page = try await observer.currentDetailedObservation().update.snapshot
+        #expect(await observer.pageInstructionScan(for: page)?.isWhole == false)
+        let finished = await clock.run {
+            await SignalWait.poll {
+                let heard = await observer.testingSignalsHeard()
+                reader.base.emitChange(AccessibilityChange(kind: .treeChanged, app: browser, at: Date()))
+                _ = await SignalWait.poll { await observer.testingSignalsHeard() > heard }
+                return await observer.pageInstructionScan(for: page)?.isWhole == true
+            }
+        }
+        #expect(finished)
+        #expect(Set(reader.asked).count == 2)
+        await observer.stop()
+    }
+
     /// Something on the page never answers.
     @Test func twoPartsThatReadNothingNewAreTheLast() async throws {
         let reader = PartsReader(parts: [[Self.text("a", "Olá", frame: nil)], [], [], [], []])

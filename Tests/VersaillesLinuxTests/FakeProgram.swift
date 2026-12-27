@@ -16,15 +16,26 @@ final class FakeProgram: Sendable {
     /// Not in the window: what something else asks about while the window is read.
     let other = Accessible(program: ":1.9", path: "/a/other")
     private let labels: Int
+    /// The labels are inside boxes of this many; nil: in the window itself.
+    private let group: Int?
+    /// What each thing is called, by its path.
+    private let name: @Sendable (String) -> String
+    /// The ones that never answer, and the ones that say they are not there.
+    private let silent: Set<String>, gone: Set<String>
+    private let pace: useconds_t
     private let count = Mutex(Count())
     private let inTurn = DispatchQueue(label: "fake.program")
     private let heard: @Sendable (_ method: String, Count) -> Void
 
     var counted: Count { count.withLock { $0 } }
 
+    /// - Parameter pace: what each answer takes, in microseconds.
     /// - Parameter heard: told of each question once it is answered.
-    init(labels: Int, heard: @escaping @Sendable (_ method: String, Count) -> Void = { _, _ in }) {
+    init(labels: Int, inGroupsOf group: Int? = nil, pace: useconds_t = 1_000, silent: Set<String> = [], gone: Set<String> = [],
+         heard: @escaping @Sendable (_ method: String, Count) -> Void = { _, _ in },
+         name: @escaping @Sendable (String) -> String = { _ in "Label" }) {
         (self.labels, self.heard) = (labels, heard)
+        (self.group, self.pace, self.silent, self.gone, self.name) = (group, pace, silent, gone, name)
         var ends: [Int32] = [-1, -1]
         socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends)
         // Each side waits for the other to say who it is.
@@ -55,10 +66,12 @@ final class FakeProgram: Sendable {
         count.withLock { $0.asked += 1 }
         nonisolated(unsafe) let (message, connection) = (message, connection)
         inTurn.async {
-            usleep(1_000)
+            let path = String(cString: g_dbus_message_get_path(message))
+            guard !self.silent.contains(path) else { return g_object_unref(UnsafeMutableRawPointer(message)) }
+            usleep(self.pace)
             let method = String(cString: g_dbus_message_get_member(message))
             let reply: OpaquePointer
-            if let text = self.answer(method, at: String(cString: g_dbus_message_get_path(message))) {
+            if !self.gone.contains(path), let text = self.answer(method, at: path) {
                 reply = g_dbus_message_new_method_reply(message)
                 g_dbus_message_set_body(reply, g_variant_parse(nil, text, nil, nil, nil))
             } else {
@@ -77,13 +90,21 @@ final class FakeProgram: Sendable {
         switch method {
         // Showing and visible.
         case "GetState": return "([uint32 \(1 << 25 | 1 << 30), 0],)"
-        case "GetRole": return "(uint32 \(isWindow ? AccessibleKind.frame : 29),)"
+        case "GetRole": return "(uint32 \(isWindow ? AccessibleKind.frame : path.hasPrefix("/g/") ? 39 : 29),)"
         case "GetInterfaces": return "(['org.a11y.atspi.Accessible'],)"
         case "GetExtents": return "((0, 0, 100, 100),)"
         case "GetChildren":
-            guard isWindow else { return "(@a(so) [],)" }
-            return "([" + (0..<labels).map { "('\(window.program)', objectpath '/a/\($0)')" }.joined(separator: ", ") + "],)"
-        case "Get": return "(<'Label'>,)"
+            let paths: [String]
+            if let group, isWindow {
+                paths = (0..<(labels + group - 1) / group).map { "/g/\($0)" }
+            } else if let group, path.hasPrefix("/g/"), let box = Int(path.dropFirst(3)) {
+                paths = (box * group..<min(labels, (box + 1) * group)).map { "/a/\($0)" }
+            } else {
+                paths = isWindow ? (0..<labels).map { "/a/\($0)" } : []
+            }
+            guard !paths.isEmpty else { return "(@a(so) [],)" }
+            return "([" + paths.map { "('\(window.program)', objectpath '\($0)')" }.joined(separator: ", ") + "],)"
+        case "Get": return "(<'\(name(path))'>,)"
         default: return nil
         }
     }
