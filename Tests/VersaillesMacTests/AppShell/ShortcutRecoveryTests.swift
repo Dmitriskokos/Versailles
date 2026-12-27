@@ -131,10 +131,12 @@ struct ShortcutRecoveryTests {
             failureSleep: { _ in try await hold.wait() },
             watchdogSleep: UnexercisedClocks.watchdogSleep,
             present: {}, dismiss: {}, announce: { _ in })
+        let sentence = OfflineSpeechToText.warning(for: OfflineSpeechToText.nobodyHears)
+        #expect(sentence != nil)
         await controller.prepareVoice()
         controller.open()
         await waitUntil { model.phase == .failed }
-        #expect(model.announcement == (try #require(OfflineSpeechToText.warning(for: OfflineSpeechToText.nobodyHears))))
+        #expect(model.announcement == sentence)
         controller.cancel()
         await hold.expireAll()
     }
