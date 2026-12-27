@@ -190,13 +190,15 @@ private struct Asking: TurnRouter, ScreenlessRouting {
             return .local(steps: [], spokenReply: nil)
         case let .steps(steps, _, _): return .local(steps: steps)
         case let .planned(stream, _):
+            // As it is now: the first step may already run while the stream is read.
+            let state = world.state.value
             return .planner(stream: AsyncThrowingStream { continuation in
-                let reading = Task { [asked, world] in
+                let reading = Task { [asked] in
                     do {
                         for try await step in stream {
                             // The start of it was done here, and with a model the rest would be asked of it.
                             if case .control(.cannot) = step {
-                                asked.update { $0.append(Asked(text: "from its start: " + transcript.text, goesOn: transcript.continuesLastAction, state: world.state.value)) }
+                                asked.update { $0.append(Asked(text: "from its start: " + transcript.text, goesOn: transcript.continuesLastAction, state: state)) }
                             }
                             continuation.yield(step)
                         }
