@@ -11130,9 +11130,13 @@ public actor SessionCoordinator {
             case let .wifi(on):
                 // Said before the network goes: the voice may itself come from the internet.
                 if !on, await dependencies.controls.isWiFiOn() == true {
-                    await presentNotice(appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
-                                                "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI."),
-                                        generation: generation)
+                    var warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
+                                          "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
+                    if await !dependencies.controls.hearsWithoutNetwork() {
+                        warning += " " + appText("Para ligar de volta, use o menu do Wi-Fi: sem internet não consigo ouvir.",
+                                                 "To turn it back on, use the Wi-Fi menu: without internet I can't hear you.")
+                    }
+                    await presentNotice(warning, generation: generation)
                 }
                 // A stop said over the warning leaves it on.
                 result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
