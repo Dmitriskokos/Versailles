@@ -1524,22 +1524,12 @@ public actor SessionCoordinator {
         await dependencies.router.cancelSpeculation()
         await dependencies.voice.stopSpeaking()
         if state == .listening { await dependencies.voice.stopListening() }
-        var observation = try? await screenForNewRequest().update
+        let observation = try? await screenForNewRequest().update
         let playing = await dependencies.mediaPlayback?.isAudioPlaying()
         guard canContinueGeneration(generation) else { return }
-        var isRead = true
-        if let screen = observation {
-            currentObservation = screen
-            // What is heard is paused by its key. In silence, only the page tells whether something plays.
-            do {
-                observation = try await pageRead(screen, if: playing != true)
-            } catch {
-                isRead = false
-            }
-            guard canContinueGeneration(generation) else { return }
-        }
+        if let observation { currentObservation = observation }
         var steps: [Action] = []
-        if isRead, ScreenIntentResolver.somethingIsPlaying(on: observation?.snapshot, audioPlaying: playing),
+        if ScreenIntentResolver.somethingIsPlaying(on: observation?.snapshot, audioPlaying: playing),
            case let .actions(actions) = ScreenIntentResolver().resolve(
                .media(.pause), on: observation?.snapshot, audioPlaying: playing) {
             steps = actions
@@ -1548,9 +1538,6 @@ public actor SessionCoordinator {
         if !steps.isEmpty {
             await transition(to: .thinking, detail: nil, expectedGeneration: generation)
             detail = "done"
-        } else if !isRead {
-            detail = "failed"
-            await presentFailure(SpokenMessages.pageNotRead(), generation: generation)
         }
         for action in steps {
             var step = ActionStep(
