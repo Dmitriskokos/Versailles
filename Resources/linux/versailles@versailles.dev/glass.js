@@ -2,6 +2,7 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {css, surface} from './look.js';
@@ -41,7 +42,22 @@ export function reach(actor, whole, edge, height) {
     if (isCut) effect.set(whole, edge);
 }
 
-// The reference range for the material under the veil is measured in DobraTheme.swift.
+/**
+ * `text` in the letters of the screen, and how wide and high it is here. Each letter takes whole pixels of the screen: at 200% a line is
+ * narrower than the same letters measured at 100%, and what was as wide as those came out wider than on the Mac.
+ */
+export function typeset(actor, text, size, weight, width = -1) {
+    const scale = actor.get_resource_scale(), layout = actor.create_pango_layout(text), font = actor.get_theme_node().get_font().copy();
+    font.set_absolute_size(size * scale * Pango.SCALE);
+    font.set_weight(weight);
+    layout.set_font_description(font);
+    layout.set_wrap(Pango.WrapMode.WORD_CHAR);
+    layout.set_width(width < 0 ? -1 : width * scale * Pango.SCALE);
+    return {layout, size: layout.get_pixel_size().map(one => Math.ceil(one / scale))};
+}
+
+// How light the material under the veil is over black and over white: as on the pictures of the Mac's screen for 0.3.0, where the light one
+// is 239 over white, and the dark one 56 over a page of 30. The light one over black is of `DobraTheme.swift`.
 // The dark one stops short of the Mac's 189: over white, the small words of a question would fall under 4.5:1 here.
 // The fragment program samples only the part of the window group clipped to the capsule.
 const Refraction = GObject.registerClass(class VersaillesRefraction extends Shell.GLSLEffect {
@@ -77,7 +93,7 @@ const Refraction = GObject.registerClass(class VersaillesRefraction extends Shel
         this._names ??= ['size', 'radius', 'range'].map(name => this.get_uniform_location(name));
         this.set_uniform_float(this._names[0], 2, [width, height]);
         this.set_uniform_float(this._names[1], 1, [Math.min(radius, width / 2, height / 2)]);
-        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, 222 / 255] : [60 / 255, 182 / 255]);
+        this.set_uniform_float(this._names[2], 2, light ? [116 / 255, 239 / 255] : [54 / 255, 182 / 255]);
         this.queue_repaint();
     }
 });
