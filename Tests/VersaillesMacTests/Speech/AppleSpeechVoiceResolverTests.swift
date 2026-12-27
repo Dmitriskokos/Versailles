@@ -137,7 +137,6 @@ struct AppleSpeechVoiceResolverTests {
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             gate.wait()
-            gate.markReturned()
             return [chosen]
         }, notificationCenter: NotificationCenter())
 
@@ -167,9 +166,10 @@ struct AppleSpeechVoiceResolverTests {
         NotificationCenter.default.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
 
         gate.open()
-        try await waitUntil(timeout: .seconds(2)) { gate.isReturned }
-        let fourth = await resolver.voice(named: nil, locale: "pt-BR")
-        #expect(fourth?.identifier == chosen.identifier)
+        // The list comes back before the resolver has kept it: ask until it answers.
+        try await waitUntil(timeout: .seconds(2)) {
+            await resolver.voice(named: nil, locale: "pt-BR")?.identifier == chosen.identifier
+        }
         #expect(calls.value == 1)
     }
 
@@ -222,8 +222,6 @@ private func race<Value: Sendable, Failure: Error>(_ task: Task<Value, Failure>,
 
 private final class VoiceListGate: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var returned = false
 
     func wait() {
         semaphore.wait()
@@ -232,22 +230,11 @@ private final class VoiceListGate: @unchecked Sendable {
     func open() {
         semaphore.signal()
     }
-
-    func markReturned() {
-        lock.lock()
-        returned = true
-        lock.unlock()
-    }
-
-    var isReturned: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return returned
-    }
 }
 
-private func waitUntil(timeout: Duration, condition: @escaping @Sendable () -> Bool) async throws {
+private func waitUntil(timeout: Duration, condition: @escaping @Sendable () async -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: timeout)
-    while !condition() {
+    while await !condition() {
         if ContinuousClock.now >= deadline {
             throw VoiceTestError.timeout
         }
