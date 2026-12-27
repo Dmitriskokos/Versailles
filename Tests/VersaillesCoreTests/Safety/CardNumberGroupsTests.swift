@@ -80,7 +80,9 @@ struct CardNumberGroupsTests {
             }
             var number = digits(shape.reduce(0, +), with: &generator)
             if Int.random(in: 0...3, using: &generator) > 0 { number = withItsLastDigit(number) }
-            let separator = separators.randomElement(using: &generator)!
+            // A long code is one only with a single blank or mark: most are drawn with one.
+            let single = shape.count > 8 && Bool.random(using: &generator)
+            let separator = (single ? [" ", ".", "-", "/", "\u{A0}"] : separators).randomElement(using: &generator)!
             var rest = Substring(number)
             for (offset, size) in shape.enumerated() {
                 if offset > 0 { text += Int.random(in: 0...11, using: &generator) == 0 ? separators.randomElement(using: &generator)! : separator }
@@ -98,7 +100,7 @@ struct CardNumberGroupsTests {
 
     @Test(.timeLimit(.minutes(5))) func onePassFindsWhatThePatternsFind() throws {
         let patterns = try Self.cardPatterns()
-        let longCode = try NSRegularExpression(pattern: #"(?<!\d)\d{4}(?:(?:"# + Self.blanks + "|" + Self.mark + #")\d{4}){10,}(?!\d)"#)
+        let longCode = try NSRegularExpression(pattern: #"(?<!\d)\d{4}([\p{Zs}.+/_\-\u2010-\u2015\u2212])\d{4}(?:\1\d{4}){9,}(?!\d)"#)
         var generator = Drawn(state: 1004)
         var found = 0, foundCodes = 0, different: [String] = []
         for _ in 0..<6_000 {
@@ -106,8 +108,9 @@ struct CardNumberGroupsTests {
             let whole = NSRange(text.startIndex..<text.endIndex, in: text)
             for acrossLines in [false, true] {
                 let cards = patterns.flatMap { $0.matches(in: text, range: whole) }.map { $0.range(at: 1) }.filter { card in
-                    guard let range = Range(card, in: text), SecretPatternMatcher.isLikelyPaymentCardNumber(String(text[range])) else { return false }
-                    return acrossLines || !text[range].unicodeScalars.contains { [9, 10, 11, 12, 13, 0x85, 0x2028, 0x2029].contains($0.value) }
+                    let written = SecretPatternMatcher.written(card, in: Array(text.utf16))
+                    guard SecretPatternMatcher.isLikelyPaymentCardNumber(written) else { return false }
+                    return acrossLines || !written.unicodeScalars.contains { [9, 10, 11, 12, 13, 0x85, 0x2028, 0x2029].contains($0.value) }
                 }
                 let codes = longCode.matches(in: text, range: whole).map(\.range)
                 let pass = SecretPatternMatcher.groupedNumbers(in: text, acrossLines: acrossLines)
@@ -137,8 +140,8 @@ struct CardNumberGroupsTests {
         let cards = "4111/1111/1111/1111\n5555/5555/5555/4444\n2223/0031/2200/3222"
         let written = PrivacyRedactor.recorded(cards)
         #expect(!written.contains { $0.isNumber }, "\(written)")
-        // On a screen they are a table, and stay as before.
-        #expect(PrivacyRedactor().redactText(cards).text == cards)
+        // On a screen each is a card on its own line.
+        #expect(PrivacyRedactor().redactText(cards).text == Array(repeating: Self.mark16, count: 3).joined(separator: "\n"))
     }
 
     /// Text that makes a pattern start over at every place, each time reading to the end.

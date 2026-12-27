@@ -197,7 +197,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
         case let .steps(steps, metrics, .local) where steps.isEmpty
             && (metrics.pressedMenuItem || engine.fastPath.evaluate(
                 transcript: transcript, sessionOpen: context.sessionOpen, snapshot: snapshot,
-                lastActionLine: context.history.last?.redactedLine).intent != nil):
+                lastActionLine: context.history.last?.lineToGoOnWith).intent != nil):
             return .local(steps: [], spokenReply: nil)
         case let .steps(steps, _, .local) where steps.isEmpty:
             return .local(steps: [], spokenReply: setAsideReply(transcript, context: context, snapshot: snapshot))
@@ -220,7 +220,7 @@ struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
     func setAsideReply(_ transcript: Transcript, context: RoutingContext,
                        snapshot: AccessibilitySnapshot?) -> String? {
         let fast = engine.fastPath.evaluate(transcript: transcript, sessionOpen: context.sessionOpen,
-                                            snapshot: snapshot, lastActionLine: context.history.last?.redactedLine)
+                                            snapshot: snapshot, lastActionLine: context.history.last?.lineToGoOnWith)
         let words = TextNormalizer.words(TextNormalizer.normalize(transcript.text)).count
         WindowsTrace.log("router: set aside reason=\(fast.reason?.rawValue ?? "none") words=\(words) "
             + "input=\(transcript.providerID == FastPathEngine.typedProviderID ? "typed" : "voice")")

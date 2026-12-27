@@ -19,10 +19,13 @@ public enum SecretPatternMatcher {
         pattern: #"(?<!\d)(?:\d[ .-]?){11,18}\d(?!\d)"#
     )
     static let privateKeyRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"#
+        pattern: #"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^-]++|-(?!----BEGIN ))*?-----END [A-Z ]*PRIVATE KEY-----"#
+            // One cut before its end line: the header with the body of a key after it.
+            + #"|-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\\"'+]|\\[nr])*+[A-Za-z0-9+/]{16}(?:[^-]++|-(?!----BEGIN ))*+"#
     )
     static let credentialedURLRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b([a-z][a-z0-9+.\-]*)://[^\s:/@]+:[^\s@]+@[^\s]+"#
+        // Each of these starts once at the head of a run, and the password stops where another address starts: read once, however repeated.
+        pattern: #"(?i)(?<![a-z0-9+.\-])([0-9+.\-]*+[a-z][a-z0-9+.\-]*+)://[^\s:/@]++:(?:[^\s@:]++|:(?!//[^\s:/@]++:))++@[^\s]++"#
     )
     static let jwtRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"#
@@ -39,46 +42,32 @@ public enum SecretPatternMatcher {
     )
     static let apiKeyRegex: NSRegularExpression? = try? NSRegularExpression(
         // "Para trocar a senha: abra os Ajustes" is a sentence: on a screen, what comes after the colon has a number in it to be one.
-        pattern: #"(?i)(qg-sk-[A-Za-z0-9_\-]+|sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)(?<=[?&])(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|senha)=[^\s&#]+|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+|(?i)\bsenha\b\s*(?:=\s*|:\s*(?=[^\s,;]*\d))[^\s,;]+"#
+        pattern: #"(?i)(qg-sk-[A-Za-z0-9_\-]+|sk-ant-[A-Za-z0-9_\-]{8,}|sk-or-[A-Za-z0-9_\-]{8,}|sk-proj-[A-Za-z0-9_\-]{8,}|sk-live-[A-Za-z0-9_\-]{8,}|sk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|sk-[A-Za-z0-9_\-]{8,}|github_pat_[A-Za-z0-9_]{8,}|gh[opusra]_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_\-]{8,}|hf_[A-Za-z0-9]{8,}|npm_[A-Za-z0-9]{8,}|pypi-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{8,}|xox[baprs]-[A-Za-z0-9\-]{8,}|gsk_[A-Za-z0-9_\-]{8,}|xai-[A-Za-z0-9_\-]{8,})|(?i)(?<=[?&])(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|senha|pwd|pass)=[^\s&#]+|(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd)\b\s*[:=]\s*[^\s,;]+|(?i)\bsenha\b\s*(?:=\s*|:\s*(?=[^\s,;]{0,128}?\d))[^\s,;]+"#
     )
-    /// "Password hunter2", as somebody says it or searches for it: a word with a number in it right after. "Senha do wifi" and "password manager" are none.
-    static let saidPasswordRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b((?:password|passwd|senha)(?:[\s+]|%20)+)(?=[^\s+&#"]*\d)[^\s+&#"]{4,}"#
-    )
-    /// Said in words, only as anything written down reads it: "a senha do wifi é 12345678", "my password is hunter2".
-    /// Up to five words and a copula or a mark between the name of the secret and its value; the value need not carry a digit.
-    static let saidPasswordWordsRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b((?:password|passwd|senha)(?:(?:[\s+]|%20)+\p{L}+){0,5}(?:[\s+]|%20)*(?:é|is|:=|:|=|%3A|%3D)(?:[\s+]|%20|[:=])*)(?![\s+&#"]*(?:manager|gerenciador))[^\s+&#"]{3,}"#
-    )
-    /// A short code with its word beside it, only as anything written down reads it: "pin 4821", "?pin=4821".
-    /// "Página 4821" and "código postal 01310" carry no word for a code, and stay.
-    static let writtenCodeRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b(pin|c(?:ó|o)digo(?:\s+(?:de\s+)?(?:verifica(?:ç|c)(?:ã|a)o|seguran(?:ç|c)a|acesso|confirma(?:ç|c)(?:ã|a)o))?|verification\s+code|security\s+code|code|otp|2fa)\b(?!(?:[ \t]+(?:postal|cep)\b|[ \t]+do[ \t]+produto\b))((?:[ \t]+(?:(?:is|é)[ \t]*)?|[:=][ \t]*))(\d{4,8})\b"#
-    )
-    static let writtenCodeParamRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)(?<=[?&])(pin|code|c(?:ó|o)digo|otp|2fa)=([^\s&#?]*?)(\d{4,8})(?![0-9])"#
-    )
-    /// A Pix copy-and-paste, only as anything written down reads it: it opens with its fixed beginning and carries its address.
+    /// A Pix copy-and-paste, only as anything written down reads it: it opens with its fixed beginning, carries its address and ends in its
+    /// check field. Broken into lines it goes up to that field; without one, up to the end of its line.
     static let pixKeyRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)000201(?:(?!000201)[^\n])*?br\.gov\.bcb\.pix[^\n]*"#
+        pattern: #"(?i)000201(?:(?!000201)[\s\S]){0,600}?br\.gov\.bcb\.pix(?:(?!000201)[\s\S]){0,600}?6304[0-9A-F]{4}|000201(?:(?!000201)[^\n])*?br\.gov\.bcb\.pix[^\n]*"#
     )
     static let otpRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b(?:otp|2fa|verification code|security code|código(?: de verificação)?|codigo(?: de verificacao)?)\s*(?:is|é|:)?\s*\d{6,8}\b"#
+        pattern: #"(?i)\b(?:otp|2fa|verification code|security code|código(?: de verificação)?|codigo(?: de verificacao)?)\s*+(?:(?:is|é|:)\s*+)?\d{6,8}\b"#
     )
     static let governmentIDRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?<!\d)(?:\d{3}[.+ \u00A0]?\d{3}[.+ \u00A0]?\d{3}[-+. \u00A0]?\d{2}|\d{3}-\d{2}-\d{4})(?!\d)"#
+        pattern: #"(?<!\d)(?:\d{3}[.+ \u00A0\u2007\u2009\u202F]?\d{3}[.+ \u00A0\u2007\u2009\u202F]?\d{3}[-+. \u00A0\u2007\u2009\u202F]?\d{2}|\d{3}-\d{2}-\d{4})(?!\d)"#
     )
 
-    /// Written with its marks it is a document whatever its digits. With none, eleven digits are as often a telephone or an order: the last two tell.
+    /// Written with its marks it is a document whatever its digits. With none, eleven digits are as often a telephone or an order: the last two tell, of a CPF or of a CNH.
     static func governmentIDRanges(in text: String) -> [NSRange] {
         guard let regex = governmentIDRegex else { return [] }
+        let units = Array(text.utf16)
         return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).map(\.range).filter { range in
-            guard let found = Range(range, in: text).map({ text[$0] }) else { return false }
+            let found = written(range, in: units)
             return found.contains("-") || PaymentAndIdentityData.isValidCPF(found.filter(\.isNumber))
+                || (found.allSatisfy(\.isNumber) && PaymentAndIdentityData.isValidCNH(found))
         }
     }
     static let emailRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b"#
+        pattern: #"(?i)(?<![A-Z0-9._%+\-])[A-Z0-9._%+\-]++@[A-Z0-9.\-]+\.[A-Z]{2,}\b"#
     )
     static let phoneNumberRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?<!\d)(?:\+?\d[ .()-]?){8,14}\d(?!\d)"#
@@ -99,7 +88,7 @@ public enum SecretPatternMatcher {
         pattern: #"(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=\-]{8,}"#
     )
     private static let containsCredentialedURLRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?i)\b([a-z][a-z0-9+.\-]*)://[^\s:/@]+:[^\s@]+@"#
+        pattern: #"(?i)(?<![a-z0-9+.\-])([0-9+.\-]*+[a-z][a-z0-9+.\-]*+)://[^\s:/@]++:(?:[^\s@:]++|:(?!//[^\s:/@]++:))++@"#
     )
     private static let containsKeyValueRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"(?i)\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|session[_-]?token|secret|password|passwd|cookie)\b\s*[:=]\s*[^\s,;]+"#
@@ -191,10 +180,8 @@ public enum SecretPatternMatcher {
     static func paymentCardMatches(in text: String) -> [NSTextCheckingResult] {
         guard let regex = paymentCardRegex else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.matches(in: text, range: range).filter { match in
-            guard let swiftRange = Range(match.range, in: text) else { return false }
-            return isLikelyPaymentCardNumber(String(text[swiftRange]))
-        }
+        let units = Array(text.utf16)
+        return regex.matches(in: text, range: range).filter { isLikelyPaymentCardNumber(written($0.range, in: units)) }
     }
 
     /// `paymentCardMatches`, and the numbers written as a card is that have other numbers beside them ("15 4111 1111 1111 1111"),
@@ -209,12 +196,58 @@ public enum SecretPatternMatcher {
         // a screen only where a part of one line would be covered anyway.
         let reached = Set((acrossLines ? cards + grouped.cards : cards).compactMap { firstIndex(of: grouped.codes, sharingWith: $0) })
         cards += grouped.cards.filter { firstIndex(of: grouped.codes, sharingWith: $0) == nil }
-        cards += reached.map { grouped.codes[$0] }.filter { Range($0, in: text) != nil && (acrossLines || !crossesLines($0, in: text)) }
+        cards += reached.map { grouped.codes[$0] }
+        let units = Array(text.utf16)
+        cards.removeAll { isInAFraction($0, of: units) }
         guard !cards.isEmpty else { return [] }
         // A card is covered before the numbers of documents are looked for: one it reaches into goes with it whole, or its end would stay.
         let merged = merge(cards)
         let cut = (governmentIDRegex?.matches(in: text, range: whole).map(\.range) ?? []).filter { firstIndex(of: merged, sharingWith: $0) != nil }
         return merge(merged + cut)
+    }
+
+    /// The digits after the point of a number, a coordinate's for one, are of no card: a number with a single point, a digit on each side of
+    /// it, that reaches past the point. Each side is read up to the second point, so a long run of numbers is not read once for each.
+    private static func isInAFraction(_ range: NSRange, of units: [UInt16]) -> Bool {
+        func isDigit(_ index: Int) -> Bool { index >= 0 && index < units.count && (48...57).contains(units[index]) }
+        func isPoint(_ index: Int) -> Bool { units[index] == 46 && isDigit(index - 1) && isDigit(index + 1) }
+        var points: [Int] = []
+        for index in range.location..<NSMaxRange(range) where !isDigit(index) {
+            guard points.isEmpty, isPoint(index) else { return false }
+            points.append(index)
+        }
+        var start = range.location
+        while points.count < 2, start > 0, isDigit(start - 1) || isPoint(start - 1) {
+            start -= 1
+            if !isDigit(start) { points.append(start) }
+        }
+        var end = NSMaxRange(range)
+        while points.count < 2, end < units.count, isDigit(end) || isPoint(end) {
+            if !isDigit(end) { points.append(end) }
+            end += 1
+        }
+        return points.count == 1 && NSMaxRange(range) > points[0] + 1
+    }
+
+    /// What stands at `range`. It may end in the middle of a character, as a number with an accent after it does.
+    static func written(_ range: NSRange, in units: [UInt16]) -> String {
+        String(decoding: units[range.location..<NSMaxRange(range)], as: UTF16.self)
+    }
+
+    /// `text` with each of `places`, in order and apart from each other, replaced by what goes there. By the units `NSRange` counts, so a
+    /// place that ends in the middle of a character is covered too.
+    static func replacing(_ places: [(range: NSRange, with: String)], in text: String) -> String {
+        let units = Array(text.utf16)
+        var result: [UInt16] = []
+        result.reserveCapacity(units.count)
+        var done = 0
+        for place in places {
+            result += units[done..<place.range.location]
+            result += place.with.utf16
+            done = NSMaxRange(place.range)
+        }
+        result += units[done...]
+        return String(decoding: result, as: UTF16.self)
     }
 
     /// Two that share digits are one place to cover.

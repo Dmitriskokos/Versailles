@@ -215,25 +215,66 @@ public struct PrivacyRedactor: Sendable {
 
     /// `text` as anything the app keeps about a step writes it: the journal and the reports made from it.
     public static func recorded(_ text: String) -> String {
-        var clean = forRecords.redactText(Redactor.redact(text)).text
-        guard namesASecret(clean) else { return clean }
-        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordRegex, in: clean, template: "$1<redacted>").text
-        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.saidPasswordWordsRegex, in: clean, template: "$1<redacted>").text
-        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.writtenCodeRegex, in: clean, template: "$1$2<redacted>").text
-        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.writtenCodeParamRegex, in: clean, template: "$1=$2<redacted>").text
-        clean = SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.pixKeyRegex, in: clean, template: "<redacted>").text
-        return clean
+        // The key rules of `Redactor` come first, and need the same care as the ones of the screen.
+        let categories = forRecords.enabledCache.enabledCategories(for: forRecords.configuration)
+        let names = RedactionPrefilter(text)
+        var whole = text.utf8.contains { $0 == 58 || $0 == 61 } || names.hasName
+            ? forRecords.coveringWholeNumbers(in: text, categories: categories).text : text
+        if names.hasName { whole = forRecords.coveringNamedValues(in: whole, categories: categories).text }
+        let clean = forRecords.redactText(Redactor.redact(whole)).text
+        // A Pix copy and paste carries the name and the key of whoever is paid.
+        guard clean.contains("000201") else { return clean }
+        return SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.pixKeyRegex, in: clean, template: "<redacted>").text
     }
 
-    /// One of these is in whatever the patterns of `recorded` alone can find.
-    private static let secretWords = ["senha", "passw", "pin", "code", "digo", "otp", "2fa", "000201"].map { Array($0.utf8) }
-
-    /// Each of those patterns reads the whole text, and most lines name no secret: one look for the words first.
-    private static func namesASecret(_ text: String) -> Bool {
-        let bytes = text.utf8.map { (65...90).contains($0) ? $0 + 32 : $0 }
-        return bytes.indices.contains { start in
-            secretWords.contains { bytes[start] == $0[0] && bytes[start...].starts(with: $0) }
+    /// What `NamedValues` finds beside its name.
+    private func coveringNamedValues(in text: String, categories: [RedactionCategory]) -> RedactedText {
+        let found = NamedValues.found(in: text)
+        var places: [(range: NSRange, with: String)] = []
+        var report = RedactionReport.empty
+        for value in found {
+            let category: RedactionCategory
+            switch value.kind {
+            case .password: category = .apiKey
+            case .code: category = .otp
+            case .document: category = .governmentID
+            case .card: category = .paymentCard
+            }
+            guard categories.contains(category) else { continue }
+            let secret = category == .apiKey || category == .otp
+            places.append((value.range, isForRecords && secret ? "<redacted>" : placeholder(for: category)))
+            report.replacements += 1
+            report.categories.insert(category)
         }
+        guard !places.isEmpty else { return RedactedText(text: text, report: .empty) }
+        return RedactedText(text: SecretPatternMatcher.replacing(places, in: text), report: report)
+    }
+
+    /// The rules for "senha: value" take the value up to its first blank or comma, and what is left of a card or a document is none: the
+    /// whole ones are covered before those rules. One with neither, inside a longer word as digits in a key, is left to the rule of that word.
+    private func coveringWholeNumbers(in text: String, categories: [RedactionCategory]) -> RedactedText {
+        var result = RedactedText(text: text, report: .empty)
+        for category in [RedactionCategory.paymentCard, .governmentID] where categories.contains(category) {
+            let found = category == .paymentCard
+                ? SecretPatternMatcher.paymentCardRanges(in: result.text, acrossLines: isForRecords)
+                : SecretPatternMatcher.governmentIDRanges(in: result.text)
+            guard !found.isEmpty else { continue }
+            let units = Array(result.text.utf16)
+            let covered = redact(found.filter { range in
+                guard range.location > 0, !units[range.location..<NSMaxRange(range)].contains(where: Self.endsAValue) else { return true }
+                let before = units[range.location - 1]
+                guard let scalar = Unicode.Scalar(before), scalar.isASCII else { return true }
+                return !(scalar.properties.isAlphabetic || scalar.properties.numericType != nil || "_-.~+/".unicodeScalars.contains(scalar))
+            }, category: category, in: result.text)
+            result.text = covered.text
+            result.report.merge(covered.report)
+        }
+        return result
+    }
+
+    private static func endsAValue(_ unit: UInt16) -> Bool {
+        if let scalar = Unicode.Scalar(unit), scalar.properties.isWhitespace { return true }
+        return ",;)]}&#\"'".utf16.contains(unit)
     }
 
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
@@ -251,7 +292,7 @@ public struct PrivacyRedactor: Sendable {
         // Enabled categories are resolved once per configuration value (see
         // EnabledCategoriesCache) instead of probing sets on every call.
         let enabledCategories = enabledCache.enabledCategories(for: configuration)
-        guard hasKnownSecrets || hasUserTerms
+        guard hasKnownSecrets || hasUserTerms || prefilter.hasName
             || enabledCategories.contains(where: { prefilter.couldMatch($0) })
         else {
             return RedactedText(text: text, report: .empty)
@@ -263,6 +304,19 @@ public struct PrivacyRedactor: Sendable {
         let known = SecretPatternMatcher.redactKnownSecrets(in: working, secrets: knownSecrets)
         working = known.text
         report.merge(known.report)
+
+        if prefilter.mayNameAValue || prefilter.hasName {
+            let whole = coveringWholeNumbers(in: working, categories: enabledCategories.filter(prefilter.couldMatch))
+            working = whole.text
+            report.merge(whole.report)
+        }
+
+        // What a name stands beside goes before any rule takes a piece of it; codes go after, where the rule for them takes the word too.
+        if prefilter.hasName {
+            let named = coveringNamedValues(in: working, categories: enabledCategories.filter { $0 != .otp })
+            working = named.text
+            report.merge(named.report)
+        }
 
         for category in enabledCategories where category == .userDefined || prefilter.couldMatch(category) {
             if category == .userDefined {
@@ -288,6 +342,12 @@ public struct PrivacyRedactor: Sendable {
             }
             working = redacted.text
             report.merge(redacted.report)
+        }
+
+        if prefilter.hasName {
+            let codes = coveringNamedValues(in: working, categories: enabledCategories.filter { $0 == .otp })
+            working = codes.text
+            report.merge(codes.report)
         }
 
         return RedactedText(text: working, report: report)
@@ -438,13 +498,8 @@ public struct PrivacyRedactor: Sendable {
 
     private func redact(_ matches: [NSRange], category: RedactionCategory, in text: String) -> RedactedText {
         guard !matches.isEmpty else { return RedactedText(text: text, report: .empty) }
-        var redacted = text
-        for match in matches.reversed() {
-            guard let range = Range(match, in: redacted) else { continue }
-            redacted.replaceSubrange(range, with: placeholder(for: category))
-        }
         return RedactedText(
-            text: redacted,
+            text: SecretPatternMatcher.replacing(matches.map { ($0, placeholder(for: category)) }, in: text),
             report: RedactionReport(replacements: matches.count, categories: [category])
         )
     }
@@ -494,6 +549,8 @@ private struct RedactionPrefilter {
     private var hasKeyValueWord = false
     private var hasOTPWord = false
     private var hasMonetaryWord = false
+    /// One of the names `NamedValues` reads a value beside.
+    private(set) var hasName = false
 
     init(_ text: String) {
         var lower: [UInt8] = []
@@ -523,6 +580,11 @@ private struct RedactionPrefilter {
             }
         }
         detectLiterals(in: lower)
+    }
+
+    /// Whether a rule that takes the value named before a mark may run.
+    var mayNameAValue: Bool {
+        hasColonOrEquals && (hasKeyValueWord || hasTokenWord || hasSessionWord || hasSIDWord || hasCookieWord || hasFoldExotic)
     }
 
     func couldMatch(_ category: RedactionCategory) -> Bool {
@@ -583,12 +645,14 @@ private struct RedactionPrefilter {
             case 116: // t
                 if matches(at: index, in: lower, needle: Self.tokenNeedle) { hasTokenWord = true }
             case 115: // s
+                if matches(at: index, in: lower, needle: Self.senhaNeedle) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.sessionNeedle) { hasSessionWord = true }
                 if matches(at: index, in: lower, needle: Self.sidNeedle) { hasSIDWord = true }
                 if matches(at: index, in: lower, needle: Self.secretNeedle) || matches(at: index, in: lower, needle: Self.senhaNeedle) { hasKeyValueWord = true }
                 if matches(at: index, in: lower, needle: Self.securityNeedle) { hasOTPWord = true }
                 if matches(at: index, in: lower, needle: Self.skDashNeedle) || matches(at: index, in: lower, needle: Self.skUnderscoreNeedle) { hasKeyShapePrefix = true }
             case 99: // c
+                if names(at: index, in: lower, Self.cNames) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.cookieNeedle) { hasCookieWord = true }
                 if matches(at: index, in: lower, needle: Self.codigoNeedle) { hasOTPWord = true }
             case 97: // a
@@ -597,13 +661,15 @@ private struct RedactionPrefilter {
                 if matches(at: index, in: lower, needle: Self.authNeedle) { hasKeyValueWord = true }
                 if matches(at: index, in: lower, needle: Self.aizaNeedle) || matches(at: index, in: lower, needle: Self.akiaNeedle) || matches(at: index, in: lower, needle: Self.asiaNeedle) { hasKeyShapePrefix = true }
             case 112: // p
-                if matches(at: index, in: lower, needle: Self.passwordNeedle) || matches(at: index, in: lower, needle: Self.passwdNeedle) { hasKeyValueWord = true }
+                if matches(at: index, in: lower, needle: Self.passNeedle) || matches(at: index, in: lower, needle: Self.pwdNeedle) { hasKeyValueWord = true }
+                if names(at: index, in: lower, Self.pNames) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.pypiNeedle) { hasKeyShapePrefix = true }
             case 103: // g
                 if matches(at: index, in: lower, needle: Self.ghNeedle) || matches(at: index, in: lower, needle: Self.glpatNeedle) || matches(at: index, in: lower, needle: Self.gskNeedle) || matches(at: index, in: lower, needle: Self.githubPatNeedle) { hasKeyShapePrefix = true }
             case 104: // h
                 if matches(at: index, in: lower, needle: Self.hfNeedle) { hasKeyShapePrefix = true }
             case 110: // n
+                if names(at: index, in: lower, Self.nisName) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.npmNeedle) { hasKeyShapePrefix = true }
             case 114: // r
                 if matches(at: index, in: lower, needle: Self.rkNeedle) { hasKeyShapePrefix = true }
@@ -611,20 +677,27 @@ private struct RedactionPrefilter {
             case 120: // x
                 if matches(at: index, in: lower, needle: Self.xoxNeedle) || matches(at: index, in: lower, needle: Self.xaiNeedle) { hasKeyShapePrefix = true }
             case 50: // 2
+                if names(at: index, in: lower, Self.twoFactorName) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.twoFactorNeedle) { hasOTPWord = true }
             case 111: // o
+                if names(at: index, in: lower, Self.otpName) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.otpNeedle) { hasOTPWord = true }
             case 118: // v
                 if matches(at: index, in: lower, needle: Self.verificationNeedle) { hasOTPWord = true }
             case 117: // u
                 if matches(at: index, in: lower, needle: Self.usdNeedle) { hasMonetaryWord = true }
             case 100: // d
+                if names(at: index, in: lower, Self.digoName) { hasName = true }
                 if matches(at: index, in: lower, needle: Self.dollarsNeedle) { hasMonetaryWord = true }
             default:
                 break
             }
             index += 1
         }
+    }
+
+    private func names(at index: Int, in lower: [UInt8], _ needles: [[UInt8]]) -> Bool {
+        needles.contains { matches(at: index, in: lower, needle: $0) }
     }
 
     @inline(__always) private func matches(at index: Int, in lower: [UInt8], needle: [UInt8]) -> Bool {
@@ -637,6 +710,12 @@ private struct RedactionPrefilter {
         return true
     }
 
+    private static let pNames = ["passw", "pwd", "pin", "pis", "pasep"].map { Array($0.utf8) }
+    private static let cNames = ["code", "cpf", "cnh", "cart", "card", "cvv", "cvc"].map { Array($0.utf8) }
+    private static let digoName = [Array("digo".utf8)]
+    private static let nisName = [Array("nis".utf8)]
+    private static let otpName = [Array("otp".utf8)]
+    private static let twoFactorName = [Array("2fa".utf8)]
     private static let beginNeedle = Array("begin".utf8)
     private static let schemeSeparatorNeedle = Array("://".utf8)
     private static let jwtNeedle = Array("eyj".utf8)
@@ -651,8 +730,8 @@ private struct RedactionPrefilter {
     private static let authNeedle = Array("auth".utf8)
     private static let secretNeedle = Array("secret".utf8)
     private static let senhaNeedle = Array("senha".utf8)
-    private static let passwordNeedle = Array("password".utf8)
-    private static let passwdNeedle = Array("passwd".utf8)
+    private static let passNeedle = Array("pass".utf8)
+    private static let pwdNeedle = Array("pwd".utf8)
     private static let skDashNeedle = Array("sk-".utf8)
     private static let skUnderscoreNeedle = Array("sk_".utf8)
     private static let rkNeedle = Array("rk_".utf8)

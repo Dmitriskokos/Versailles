@@ -32,6 +32,8 @@ public enum PlainPassword {
         for match in odd.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
             guard let range = Range(match.range(at: 1), in: text) else { continue }
             let word = text[range]
+            // What is covered already is left to the rule below, which keeps the end of the sentence.
+            if word.hasPrefix("<redacted") { continue }
             let quoted = range.lowerBound > text.startIndex && "\"'“‘«".contains(text[text.index(before: range.lowerBound)])
             let core = word.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?)\"'”’»"))
             guard quoted || core.contains(where: { !$0.isLetter && $0 != "-" }) || core.dropFirst().contains(where: \.isUppercase)
@@ -132,7 +134,7 @@ public enum PlainPassword {
         "zero", "um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "meia",
         "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
     ]
-    private static let describing: Set<String> = [
+    static let describing: Set<String> = [
         "obrigatoria", "obrigatorio", "necessaria", "necessario", "opcional", "invalida", "invalido", "valida", "valido", "incorreta", "incorreto",
         "correta", "correto", "errada", "errado", "certa", "certo", "curta", "curto", "longa", "longo", "fraca", "fraco", "forte", "segura", "seguro",
         "simples", "facil", "dificil", "igual", "diferente", "diferentes", "mesma", "mesmo", "secreta", "secreto", "sensivel", "pessoal", "pedida",

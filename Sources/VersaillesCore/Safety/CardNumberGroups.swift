@@ -18,7 +18,8 @@ extension SecretPatternMatcher {
     }
 
     /// `cards`: a number of thirteen to nineteen digits, or one in the groups a card is written in with one kind of separator all through,
-    /// starting as the cards in use do, whole, with the right last digit. `codes`: eleven groups of four or more, the key of an invoice.
+    /// starting as the cards in use do, whole, with the right last digit. `codes`: eleven groups of four or more with the same single blank or
+    /// mark all through, the key of an invoice.
     /// `acrossLines`: also a card with a line break or a tab in it.
     static func groupedNumbers(in text: String, acrossLines: Bool) -> (cards: [NSRange], codes: [NSRange]) {
         let units = Array(text.utf16)
@@ -73,23 +74,32 @@ extension SecretPatternMatcher {
             }
             guard (12...19).contains(position), sum % 10 == 0 else { return }
             if !acrossLines, units[start..<end].contains(where: isLineBreakOrTab) { return }
-            let card = NSRange(location: start, length: end - start)
-            // One that ends in the middle of a character ("4" with an accent over it) could not be replaced, nor anything joined to it.
-            if Range(card, in: text) != nil { cards.append(card) }
+            cards.append(NSRange(location: start, length: end - start))
         }
 
-        var codeStart = 0
-        for first in runs.indices {
-            // Groups of four, one after the other.
-            if runs[first].count != 4 {
-                codeStart = first + 1
-            } else if first + 1 == runs.count || runs[first + 1].count != 4 || gaps[first] == .other {
-                if first - codeStart >= 10 {
-                    codes.append(NSRange(location: runs[codeStart].start, length: runs[first].end - runs[codeStart].start))
-                }
-                codeStart = first + 1
+        /// The one blank or mark that joins the run to the next, on one line.
+        func joint(_ first: Int) -> UInt16? {
+            guard first + 1 < runs.count, runs[first + 1].start - runs[first].end == 1 else { return nil }
+            let unit = units[runs[first].end]
+            guard let scalar = Unicode.Scalar(unit), isMark(scalar) || scalar.properties.generalCategory == .spaceSeparator else { return nil }
+            return unit
+        }
+        // Groups of four with the same joint all through.
+        var next = 0
+        while next < runs.count {
+            var last = next
+            if runs[next].count == 4, let same = joint(next) {
+                while joint(last) == same, runs[last + 1].count == 4 { last += 1 }
             }
+            if last - next >= 10 {
+                codes.append(NSRange(location: runs[next].start, length: runs[last].end - runs[next].start))
+                next = last + 1
+            } else {
+                next = max(next + 1, last)
+            }
+        }
 
+        for first in runs.indices {
             let size = runs[first].count
             guard size == 4 || (13...19).contains(size), startsAsACard(runs[first], in: units) else { continue }
             let start = runs[first].start
@@ -132,13 +142,7 @@ extension SecretPatternMatcher {
         return low < ranges.count && ranges[low].location < NSMaxRange(range) ? low : nil
     }
 
-    static func crossesLines(_ range: NSRange, in text: String) -> Bool {
-        let units = text.utf16
-        let start = units.index(units.startIndex, offsetBy: range.location)
-        return units[start..<units.index(start, offsetBy: range.length)].contains(where: isLineBreakOrTab)
-    }
-
-    private static func scalar(at index: Int, in units: [UInt16]) -> (Unicode.Scalar, Int) {
+    static func scalar(at index: Int, in units: [UInt16]) -> (Unicode.Scalar, Int) {
         let unit = units[index]
         if let scalar = Unicode.Scalar(unit) { return (scalar, 1) }
         if UTF16.isLeadSurrogate(unit), index + 1 < units.count, UTF16.isTrailSurrogate(units[index + 1]) {
