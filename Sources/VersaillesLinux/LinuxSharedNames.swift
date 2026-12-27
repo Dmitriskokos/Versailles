@@ -46,7 +46,10 @@ public struct LinuxFrontApplicationWaiter: FrontApplicationWaiting {
         while true {
             // A program that took long to open was told without its process.
             if let front = (try? await shell.state())?.front,
-               front.pid == app.pid || app.pid == 0 && app.bundleID != nil && front.appRef.bundleID == app.bundleID { return true }
+               front.pid == app.pid || app.pid == 0 && app.bundleID != nil && front.appRef.bundleID == app.bundleID {
+                if app.pid == 0 { PlacedWindows.shared.opened(front.id) }
+                return true
+            }
             if ContinuousClock.now >= deadline || Task.isCancelled { return false }
             try? await Task.sleep(for: .milliseconds(50))
         }

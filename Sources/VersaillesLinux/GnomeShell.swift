@@ -240,6 +240,37 @@ struct GnomeShell: Sendable {
         return picture
     }
 
+    /// What `found` makes of the windows, asked now and again as soon as the shell tells that one came, changed or took the keyboard. Nil when
+    /// it made nothing of them within `limit`. They are asked for once in a while too: nothing is told while nobody watches (`LinuxInputDriver`).
+    func firstState<Found>(
+        within limit: Duration, every pause: Duration = .milliseconds(100), _ found: (ShellState) -> Found?
+    ) async throws -> Found? {
+        let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let subscription = events { message in
+            switch message.event {
+            case .window, .focus: changed.yield()
+            default: break
+            }
+        }
+        let clock = Task {
+            while !Task.isCancelled {
+                changed.yield()
+                try? await Task.sleep(for: pause)
+            }
+        }
+        defer {
+            clock.cancel()
+            withExtendedLifetime(subscription) {}
+        }
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        for await _ in changes {
+            if let answer = found(try await state()) { return answer }
+            if ContinuousClock.now >= deadline { break }
+        }
+        try Task.checkCancellation()
+        return nil
+    }
+
     /// What the extension tells this program and no other, while it may still be acted on.
     func events(_ heard: @escaping @Sendable (ShellMessage) -> Void) -> SessionBus.Subscription {
         let inbox = Mutex(ShellInbox())

@@ -304,6 +304,13 @@ extension WindowPlace {
         return isThere || isKept
     }
 
+    /// On Linux the shell moves the window with no key, and it alone knows of it from the first moment: the program takes from tenths of a second
+    /// to a whole one to tell a reader of its window, its focus and its page, which none of that touches, and the person sees the window stand where
+    /// it opened meanwhile.
+    public static func isMovedByTheSystem(_ action: Action, on system: HostSystem = .current) -> Bool {
+        if system == .linux, case let .press(combo) = action { WindowPlace(combo) != nil } else { false }
+    }
+
     /// The item of the Window menu for this place. False when nothing was pressed.
     public func press(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
         await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed

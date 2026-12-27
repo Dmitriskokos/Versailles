@@ -29,12 +29,14 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
     /// others deaf to Esc. And it is only asked to while there is work, for the session keeps its stream open all the time.
     struct Watching {
         var streams = 0, isWorking = true
+        /// Windows that are kept in their place, also after the request.
+        var windows = 0
         private(set) var isOn = false
 
         /// What to tell the shell, if anything.
         mutating func change(_ body: (inout Self) -> Void) -> Bool? {
             body(&self)
-            guard (streams > 0 && isWorking) != isOn else { return nil }
+            guard (streams > 0 && isWorking || windows > 0) != isOn else { return nil }
             isOn.toggle()
             return isOn
         }
@@ -48,6 +50,7 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
     }
 
     public static func setWorking(_ isWorking: Bool) { watch { $0.isWorking = isWorking } }
+    static func watchWindows(_ isWatching: Bool) { watch { $0.windows += isWatching ? 1 : -1 } }
 
     /// To an extension that was away and knows nothing of it.
     static func watchAgain() {

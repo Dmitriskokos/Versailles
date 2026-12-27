@@ -2564,7 +2564,10 @@ public actor SessionCoordinator {
         guard let app = brought else { return nil }
         let typing = if case .typeText = next { true } else { false }
         let started = ContinuousClock().now
-        guard let readiness = await dependencies.observer.readiness(of: app, forTyping: typing) else { return nil }
+        var readiness: StepReadiness?
+        if WindowPlace.isMovedByTheSystem(next, on: system) { readiness = await windowInFront(of: app).map { .ready($0) } }
+        if readiness == nil { readiness = await dependencies.observer.readiness(of: app, forTyping: typing) }
+        guard let readiness else { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
         guard case let .ready(update) = readiness else {
             // Brought forward with no window, or still coming: the full wait and reading, as for any other step.
@@ -2590,6 +2593,14 @@ public actor SessionCoordinator {
         diagnose("ready next=\(LoopDiagnostics.verb(of: next)) ready=yes read=\(shortCheck ? "no" : "yes") ms=\(milliseconds)")
         await emitTiming(stage: .snapshotUpdated, detail: "ready")
         return screen == nil ? nil : .continueTurn
+    }
+
+    /// `app` in front with a window, as the system says, with nothing asked of the application. One that is still opening was told without its
+    /// process, and is waited for a little more.
+    private func windowInFront(of app: AppRef) async -> ObservationUpdate? {
+        if app.pid == 0 { _ = await dependencies.frontWaiter?.waitUntilFront(app, timeout: .seconds(3)) }
+        guard let front = await dependencies.observer.frontNow(), Self.sameApplication(front.snapshot.app, app), !front.snapshot.elements.isEmpty else { return nil }
+        return front
     }
 
     private static func onlyMovesTheWindow(_ action: Action) -> Bool {
@@ -8059,7 +8070,7 @@ public actor SessionCoordinator {
         marked.mayBreakTheLine = mayBreakTheLine
         marked.deletedItem = deleted?.proof
         // Nothing on Windows puts back a window that its application moves as it opens (`MenuCommandPressing.keepWindow`).
-        if system == .mac, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
+        if system != .windows, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()

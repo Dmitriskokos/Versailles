@@ -17,7 +17,7 @@ final class FakeShell: @unchecked Sendable {
     let way: SessionBus
     private nonisolated(unsafe) var connection: OpaquePointer?
     private let asked = Mutex<[Call]>([])
-    private let answer: @Sendable (String) -> String?
+    private let reply: @Sendable (Call) -> String?
     /// What it draws when asked for a picture. Nil: it refuses. It also does, after drawing it, when it has no answer to `Picture`.
     private let picture: Data?
     private let isOld: Bool
@@ -30,8 +30,13 @@ final class FakeShell: @unchecked Sendable {
 
     /// - Parameter answer: the JSON the extension answers to a method. Nil: it refuses.
     /// - Parameter isOld: from before `PictureOf`.
-    init(picture: Data? = nil, isOld: Bool = false, whenToWrite: DispatchSemaphore? = nil, answer: @escaping @Sendable (String) -> String? = { _ in "null" }) {
-        (self.picture, self.isOld, self.whenToWrite, self.answer) = (picture, isOld, whenToWrite, answer)
+    convenience init(picture: Data? = nil, isOld: Bool = false, whenToWrite: DispatchSemaphore? = nil, answer: @escaping @Sendable (String) -> String? = { _ in "null" }) {
+        self.init(reply: { answer($0.method) }, picture: picture, isOld: isOld, whenToWrite: whenToWrite)
+    }
+
+    /// - Parameter reply: the same, for a test that needs to know what was asked.
+    init(reply: @escaping @Sendable (Call) -> String?, picture: Data?, isOld: Bool = false, whenToWrite: DispatchSemaphore? = nil) {
+        (self.picture, self.isOld, self.whenToWrite, self.reply) = (picture, isOld, whenToWrite, reply)
         (calls, heard) = AsyncStream.makeStream()
         var ends: [Int32] = [-1, -1]
         socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends)
@@ -82,7 +87,7 @@ final class FakeShell: @unchecked Sendable {
         heard.yield(call)
         func refuse() { g_dbus_method_invocation_return_dbus_error(invocation, GnomeShell.name + ".Failed", "No") }
         guard isPicture else {
-            guard let text = answer(call.method) else { return refuse() }
+            guard let text = reply(call) else { return refuse() }
             var parts: [OpaquePointer?] = [g_variant_new_string(text)]
             return g_dbus_method_invocation_return_value(invocation, g_variant_new_tuple(&parts, 1))
         }
@@ -96,7 +101,7 @@ final class FakeShell: @unchecked Sendable {
             self.whenToWrite?.wait()
             try? FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: picture)
             guard method != "PictureOf" else { return }
-            guard self.answer(method) != nil else { return g_dbus_method_invocation_return_dbus_error(waiting, GnomeShell.name + ".Failed", "No") }
+            guard self.reply(call) != nil else { return g_dbus_method_invocation_return_dbus_error(waiting, GnomeShell.name + ".Failed", "No") }
             g_dbus_method_invocation_return_value(waiting, nil)
         }
     }
