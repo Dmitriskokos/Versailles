@@ -103,6 +103,62 @@ struct ParakeetDownloadTests {
         }
     }
 
+    /// Taken one byte at a time, a model of 600 MB costs 600 million turns of a loop.
+    @Test(.timeLimit(.minutes(5))) func theFileComesInPiecesNotInBytes() async throws {
+        let content = Data(repeating: 7, count: 8 * 1024 * 1024)
+        try await withLocalServer(content: content) { root, base in
+            let (transfer, handle, partial) = try await openTransfer(root: root, base: base)
+            var sizes: [Int] = []
+            for await size in transfer.write(to: handle) { sizes.append(size) }
+            try await transfer.finished()
+            try handle.close()
+            #expect(sizes.reduce(0, +) == content.count)
+            #expect(sizes.count < content.count / 1024)
+            #expect(try Data(contentsOf: partial) == content)
+        }
+    }
+
+    /// The file is closed right after: a piece written later would go to whatever is open there by then.
+    @Test(.timeLimit(.minutes(5))) func nothingIsWrittenOnceACancelledTransferHasFinished() async throws {
+        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024)) { root, base in
+            let (transfer, handle, partial) = try await openTransfer(root: root, base: base)
+            let task = Task {
+                for await _ in transfer.write(to: handle) {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                try await transfer.finished()
+            }
+            await #expect(throws: URLError.self) { try await task.value }
+            let size = try handle.offset()
+            #expect(size > 0 && size < 64 * 1024 * 1024)
+            #expect(try Data(contentsOf: partial).count == Int(size))
+            await #expect(throws: URLError.self) { try await transfer.finished() }
+            #expect(try handle.offset() == size)
+            try handle.close()
+        }
+    }
+
+    /// As on a full disk: the reason reaches the person, and not only that the transfer was cancelled.
+    @Test(.timeLimit(.minutes(5))) func aPieceThatCannotBeWrittenEndsTheTransferWithTheReason() async throws {
+        try await withLocalServer(content: Data(repeating: 7, count: 8 * 1024 * 1024)) { root, base in
+            let (transfer, handle, partial) = try await openTransfer(root: root, base: base)
+            try handle.close()
+            let readOnly = try FileHandle(forReadingFrom: partial)
+            for await _ in transfer.write(to: readOnly) {}
+            await #expect(throws: CocoaError.self) { try await transfer.finished() }
+            try readOnly.close()
+        }
+    }
+
+    private func openTransfer(root: URL, base: URL) async throws -> (ParakeetTransfer, FileHandle, URL) {
+        let partial = root.appendingPathComponent("tiny.bin.partial")
+        try Data().write(to: partial)
+        let transfer = ParakeetTransfer(URLRequest(url: base.appendingPathComponent("tiny.bin")), in: .shared)
+        let response = try await transfer.response()
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        return (transfer, try FileHandle(forWritingTo: partial), partial)
+    }
+
     private func makeManager(root: URL, base: URL, expectedContent: Data? = nil) throws -> ParakeetModelManager {
         let content = try expectedContent ?? Data(contentsOf: root.appendingPathComponent("payload/tiny.bin"))
         let digest = SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined()
