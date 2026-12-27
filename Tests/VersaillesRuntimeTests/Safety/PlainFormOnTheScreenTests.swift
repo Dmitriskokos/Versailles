@@ -248,17 +248,45 @@ struct PlainFormOnTheScreenTests {
     @Test("the second look has a limit, and the log says how long it took and nothing of the screen", arguments: [true, false])
     func limit(_ isStuck: Bool) async throws {
         let lines = LockedLines()
+        // Stuck until the test lets it go: the proof is that evaluate comes back with the reader still stuck,
+        // whatever the clock of a busy machine says. No sleep to race against.
+        let release = StuckReader()
         let gate = SafetyStepGate(
             preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: [])), diagnostics: { lines.append($0) },
             readAround: { _ in
-                if isStuck { await withCheckedContinuation { stuck in Task { try? await Task.sleep(for: .seconds(5)); stuck.resume() } } }
+                if isStuck { await release.wait() }
                 return Self.form().snapshot
             }, longestSecondLook: isStuck ? .milliseconds(20) : .seconds(60), system: .mac)
-        let start = ContinuousClock.now
-        #expect(await Self.runs(Self.pt, on: Self.form(), gate: gate) == !isStuck)
-        if isStuck { #expect(.now - start < .seconds(5)) }
+        let running = Task { await Self.runs(Self.pt, on: Self.form(), gate: gate) }
+        #expect(await running.value == !isStuck)
+        // evaluate already returned above: a stuck reader must not have been needed for the answer.
+        if isStuck { #expect(!release.isReleased) }
+        release.open()
         let looks = lines.all.filter { $0.hasPrefix("gate second look ") }, line = try #require(looks.first)
         #expect(looks.count == 1 && line.wholeMatch(of: /gate second look ms=\d+ read=(whole|late) elements=\d+/) != nil && line.contains(isStuck ? "read=late" : "read=whole"), "\(line)")
+    }
+
+    /// A reader stuck until `open` is called. `wait` never returns on its own time.
+    private final class StuckReader: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuations: [CheckedContinuation<Void, Never>] = []
+        private var opened = false
+        var isReleased: Bool { lock.withLock { opened } }
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                lock.withLock {
+                    if opened { continuation.resume() } else { continuations.append(continuation) }
+                }
+            }
+        }
+        func open() {
+            let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                opened = true
+                defer { continuations.removeAll() }
+                return continuations
+            }
+            waiting.forEach { $0.resume() }
+        }
     }
 
     // MARK: What stayed as it was
