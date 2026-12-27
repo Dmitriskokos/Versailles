@@ -164,6 +164,8 @@ public enum ConfirmationCategoryPolicy {
            PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }
         if verdict == .confirm, speaker == .person, !asksBefore.contains(.sendOrPublish), !strongContamination,
            PlainForm.releases(step, reasons: reasons, context: context, requestText: requestText) { return (.allow, true) }
+        if verdict == .confirm, speaker == .person, !strongContamination, let reach = PlainReach.releases(step, reasons: reasons, context: context, requestText: requestText),
+           !asksBefore.contains(reach.category) { return (.allow, true) }
         guard verdict != .block,
               let category = category(of: step, risk: risk, reasons: reasons, context: context,
                                       bundleIdentifier: bundleIdentifier) else {
