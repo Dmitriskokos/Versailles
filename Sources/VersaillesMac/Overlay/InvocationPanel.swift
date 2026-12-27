@@ -590,6 +590,15 @@ enum MentionPillImageRenderer {
     }
 }
 
+/// Never scrolls sideways: the field wraps its text, so a horizontal offset can only crop the first glyph.
+private final class MentionClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        rect.origin.x = 0
+        return rect
+    }
+}
+
 private final class MentionNSTextView: NSTextView {
     var placeholderText: String = "" {
         didSet { needsDisplay = true }
@@ -660,12 +669,13 @@ private struct MentionTextEditor: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
+        scrollView.contentView = MentionClipView(frame: scrollView.contentView.frame)
 
         let textStorage = NSTextStorage()
         let layoutManager = NSLayoutManager()
         textStorage.addLayoutManager(layoutManager)
         let textContainer = NSTextContainer(size: NSSize(width: fieldWidth, height: CGFloat.greatestFiniteMagnitude))
-        textContainer.widthTracksTextView = true
+        textContainer.widthTracksTextView = false
         textContainer.lineFragmentPadding = 2
         layoutManager.addTextContainer(textContainer)
 
@@ -697,7 +707,7 @@ private struct MentionTextEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
 
-        let targetWidth = max(fieldWidth, scrollView.contentSize.width)
+        let targetWidth = min(fieldWidth, max(1, scrollView.contentSize.width))
         if let container = textView.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
             container.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
         }
