@@ -28,11 +28,17 @@ public struct SystemControls: Sendable {
     }
 
     /// Light or dark. One that changes by itself is not yet the one asked for, even when it looks like it.
+    /// A write that fails may have ended "Automatic" on the way: `undo` puts back what was there.
     public static func appearance(_ dark: Bool, read: () -> (isDark: Bool, isAutomatic: Bool)?, write: (Bool) -> Void,
+                                  undo: ((isDark: Bool, isAutomatic: Bool)) -> Void = { _ in },
                                   pause: () async -> Void = { try? await Task.sleep(for: .milliseconds(100)) }) async -> SettingResult {
-        await settle({ $0 == (dark, false) }, read: read, write: {
+        var before: (isDark: Bool, isAutomatic: Bool)?
+        let result = await settle({ $0 == (dark, false) }, read: read, write: {
+            before = read()
             write(dark)
             return true
         }, pause: pause)
+        if result == .failed, let before { undo(before) }
+        return result
     }
 }
