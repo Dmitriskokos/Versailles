@@ -5467,6 +5467,7 @@ public actor SessionCoordinator {
         // What the model ends with is held against what was seen: one new round for the whole request.
         var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
                                   locale: transcript.locale)
+        var clocksForgiven = false
 
         while let stream = currentStream, !Task.isCancelled, activeTurnGeneration == generation {
             if timeSource.now() >= turnDeadline { return reachTimeLimit(generation: generation) }
@@ -5738,9 +5739,9 @@ public actor SessionCoordinator {
                                 draftScreenScored = true
                                 scoreScreenOfDraft(step)
                             }
-                            guard let carried = draftStepCarriedOver(
-                                step, routed: routedScreen, focusIsThePlanned: !draftMovedFocus
-                            ) else {
+                            guard let carried = PlannerRoundPolicy.forgivingClocksOnce(&clocksForgiven, {
+                                draftStepCarriedOver(step, routed: routedScreen, focusIsThePlanned: !draftMovedFocus, clocksForgiven: $0)
+                            }) else {
                                 diagnose("planner draft cut action=\(LoopDiagnostics.verb(of: step.action)): "
                                     + "it does not hold on the screen in front")
                                 shouldReplan = true
@@ -5751,7 +5752,9 @@ public actor SessionCoordinator {
                            PlannerRoundPolicy.pointsAtEarlierScreen(step.action) {
                             // M11: cut only when the change touched what the step points at (gone, moved, another
                             // role). A new value elsewhere (a calculator's display) leaves it as it was planned.
-                            guard let carried = plannerStepCarriedOver(step, written: writtenFields) else {
+                            guard let carried = PlannerRoundPolicy.forgivingClocksOnce(&clocksForgiven, {
+                                plannerStepCarriedOver(step, written: writtenFields, clocksForgiven: $0)
+                            }) else {
                                 diagnose("planner round=\(iteration) cut: step for the screen before the last change")
                                 pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                     pendingPlannerNote, PlannerRoundPolicy.cutAnswerNote(ran: ranThisAnswer)
@@ -9179,13 +9182,13 @@ public actor SessionCoordinator {
 
     /// The step addressed to the screen as it is now, or nil when the change touched what it points at (or the
     /// screen it was planned on is no longer known): then the answer is cut there, as before.
-    private func plannerStepCarriedOver(_ step: ActionStep, written: [ScreenElement]) -> ActionStep? {
+    private func plannerStepCarriedOver(_ step: ActionStep, written: [ScreenElement], clocksForgiven: Bool) -> ActionStep? {
         guard let observation = currentObservation, let nowGeneration = observation.generation else { return nil }
         guard let planned = step.provenance?.snapshotGeneration, planned > 0 else { return nil }
         if planned == nowGeneration { return step }
         guard let earlier = recentScreens.last(where: { $0.generation == planned })?.snapshot else { return nil }
         return PlannerRoundPolicy.carriedOver(
-            step, plannedOn: earlier, now: observation.snapshot, nowGeneration: nowGeneration, written: written
+            step, plannedOn: earlier, now: observation.snapshot, nowGeneration: nowGeneration, written: written, clocksForgiven: clocksForgiven
         )
     }
 
@@ -9198,13 +9201,13 @@ public actor SessionCoordinator {
 
     /// `plannerStepCarriedOver` for a step of a plan drafted while the person spoke (`draftCarriedOver`).
     private func draftStepCarriedOver(
-        _ step: ActionStep, routed: AccessibilitySnapshot?, focusIsThePlanned: Bool
+        _ step: ActionStep, routed: AccessibilitySnapshot?, focusIsThePlanned: Bool, clocksForgiven: Bool
     ) -> ActionStep? {
         guard let routed, let observation = currentObservation, let nowGeneration = observation.generation,
               let earlier = plannedScreen(of: step) else { return nil }
         return PlannerRoundPolicy.draftCarriedOver(
             step, plannedOn: earlier, routed: routed, now: observation.snapshot, nowGeneration: nowGeneration,
-            focusIsThePlanned: focusIsThePlanned
+            focusIsThePlanned: focusIsThePlanned, clocksForgiven: clocksForgiven
         )
     }
 
