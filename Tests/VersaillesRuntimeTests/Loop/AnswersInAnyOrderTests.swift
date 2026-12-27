@@ -228,8 +228,8 @@ private final class Conversation: @unchecked Sendable {
     private var askedAt = Duration.zero
     /// Each "não" that stands, and what is written and not read. A stop has the name of its question.
     private var noes: Set<UUID> = [], unread: Set<UUID> = []
-    /// Written before it was asked.
-    private var old: Set<UUID> = []
+    /// Written before it was asked, the last time and the first.
+    private var old: Set<UUID> = [], older: Set<UUID> = []
     /// When each yes that began since then got there. A word is known to within `SpeechSpan.slack`.
     private var yeses: [Duration] = []
     private var isRefused = false, isClicked = false, isStopped = false
@@ -280,6 +280,7 @@ private final class Conversation: @unchecked Sendable {
         (asked, stop) = (await bench.overlay.confirmationRequests.last?.id, nil)
         shownAt = now - .milliseconds(500)
         isAsked(at: shownAt)
+        older = old
     }
 
     // MARK: What happens
@@ -415,6 +416,8 @@ private final class Conversation: @unchecked Sendable {
     }
 
     private func note(_ said: Transcript) {
+        // Of the question before: not even a no.
+        guard !older.contains(said.id) else { return }
         if ConfirmationMatcher.opensWithARefusal(said.text) || ConfirmationMatcher.isRefusal(said.text) {
             noes.insert(said.id)
             isRefused = isRefused || said.isFinal && ConfirmationMatcher.isRefusal(said.text)

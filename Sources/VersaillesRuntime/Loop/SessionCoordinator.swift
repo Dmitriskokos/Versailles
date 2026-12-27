@@ -271,6 +271,8 @@ public actor SessionCoordinator {
         var act: ItemAct?
         /// The refusals that stand, by their words: on their way (`WordsOnTheirWay`) until those say something else.
         var refusals: [UUID: WordsOnTheirWay.Ticket] = [:]
+        /// The refusals heard since it was asked that were said to the one before.
+        var late: Set<UUID> = []
         /// What was on its way when it was asked (`WordsOnTheirWay.now`) says nothing of it: the first time, and the last.
         let firstHeardBefore: UInt64
         var heardBefore: UInt64
@@ -1731,6 +1733,7 @@ public actor SessionCoordinator {
         // Before anything is waited for: a refusal waits for nothing.
         if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
         let number = dependencies.onTheirWay.number(of: transcript)
+        let isLate = pendingConfirmation.map { wasSaidToTheOneBefore(transcript, $0, during: span, number: number) } ?? false
         dependencies.onTheirWay.isRead(transcript)
         var span = span, past: PastQuestion?
         if let pending = pendingConfirmation {
@@ -1858,7 +1861,7 @@ public actor SessionCoordinator {
         let answer: (PendingConfirmation) async -> StretchEnd = { [self] pending in
             let transcript = withoutTheName(transcript, to: pending), classification = classify(transcript.text, to: pending)
             // A request is one all the same.
-            if pending.id != question, classification != .bargeIn || pending.act?.isRefused(by: transcript.text) == true
+            if pending.id != question || isLate && classification != .approve, classification != .bargeIn || pending.act?.isRefused(by: transcript.text) == true
                 || another(transcript, than: pending.act) != nil {
                 diagnose("confirmation answer ignored reason=anotherQuestion")
                 return .turnOver
@@ -2105,6 +2108,12 @@ public actor SessionCoordinator {
     public func heard(_ transcript: Transcript) {
         guard let pending = pendingConfirmation else { return }
         guard transcript.measured != .loudspeaker else { return takeBackTheRefusal(in: transcript.id) }
+        guard !wasSaidToTheOneBefore(transcript, pending, during: span(of: transcript), number: dependencies.onTheirWay.number(of: transcript))
+        else {
+            // One that is no refusal yet may still end as one of this question.
+            if ConfirmationMatcher.isRefusal(transcript.text) { pendingConfirmation?.late.insert(transcript.id) }
+            return
+        }
         let said = withoutTheName(transcript, to: pending)
         guard transcript.origin == .shortcut || transcript.origin == .typed
                 || !isOwnVoice(said.text, began: span(of: transcript).earliest, over: pending) else { return }
@@ -2228,6 +2237,12 @@ public actor SessionCoordinator {
         }) else { return nil }
         if !isKnown, number.map({ $0 <= past.heard.upTo }) != true { past.act = nil }
         return past
+    }
+
+    /// Whether `transcript` was written, or all said, before `pending` was asked, to a question that is over.
+    private func wasSaidToTheOneBefore(_ transcript: Transcript, _ pending: PendingConfirmation, during span: SpeechSpan, number: UInt64?) -> Bool {
+        pending.late.contains(transcript.id) || pastQuestion(for: transcript, during: span, number: number) != nil
+            && (number.map { $0 <= pending.firstHeardBefore } == true || span.began != nil && span.end <= pending.since)
     }
 
     /// What `transcript` says besides an answer, empty when it says nothing else; nil when it opens with no answer.

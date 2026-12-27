@@ -259,6 +259,33 @@ struct AnswerToItsOwnQuestionTests {
         await bench.end(turn)
     }
 
+    @Test("a no written or said under the question before, and that comes late, says nothing to this one, and its own no does",
+          arguments: [RequestOrigin.openMicrophone, .wakePhrase, .shortcut, .typed], ["Enviar", "Excluir permanentemente"])
+    func aLateNo(origin: RequestOrigin, label: String) async throws {
+        for (isNumbered, isTold) in [(true, false), (true, true), (false, false), (false, true)] where isNumbered || origin != .typed {
+            let bench = Bench([label, "Excluir permanentemente"]), turn = await bench.ask(), coordinator = bench.coordinator
+            let first = try #require(await coordinator.pendingQuestion)
+            var no = bench.said("não", origin)
+            if isNumbered { coordinator.isComing(no) }
+            bench.time.advance(by: .milliseconds(400))
+            // The recognizer says when, or whoever keeps count does.
+            if !isNumbered { no.wordTimes = [no.heardSince!, bench.now] }
+            await coordinator.resolveConfirmation(id: first, approved: true)
+            await bench.asked(2)
+            let second = try #require(await coordinator.pendingQuestion)
+            if isTold {
+                await coordinator.heard(no)
+                bench.onTheirWay.isRead(no)
+            }
+            await coordinator.handleTranscript(no)
+            #expect(await coordinator.isUnanswered(second), "numbered \(isNumbered), told \(isTold)")
+            await coordinator.handleTranscript(bench.said("não", origin))
+            await turn.value
+            #expect(await bench.executor.executedSteps.count == 1)
+            await bench.end(turn)
+        }
+    }
+
     // MARK: Its whole length
 
     enum Mark: CaseIterable { case conversation, sound, measured }
