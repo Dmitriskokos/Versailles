@@ -126,6 +126,19 @@ import Testing
         #expect(speech.hear("Vai para o topo e aumenta o volume e minimiza a") == ["aumenta o volume"])
     }
 
+    /// What closes waits for the end of the sentence, and what was said after it runs after it.
+    @Test(arguments: ["Fecha a janela, vai para o topo e aumenta o volume", "Fecha o Notas e coloca em tela cheia e aumenta o volume", "Close the window, go to the top and turn up the volume"])
+    func nothingRunsAheadOfARequestThatWaits(_ said: String) {
+        for ends in [Array(said.indices.dropFirst()), said.indices.filter { said[$0] == " " }] {
+            var speech = Speech(Self.installed)
+            for end in ends { #expect(speech.hear(String(said[..<end])) == [], "\(said[..<end])") }
+            #expect(speech.live.actedCount == 0)
+            let final = Transcript(id: UUID(), text: said + ".", isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "parakeet-local")
+            let left = speech.live.ingest(final).map { if case let .finalTurn(turn) = $0.kind { turn.text } else { "" } }
+            #expect(left == [said + "."])
+        }
+    }
+
     /// Said letter by letter and word by word: the "e" of "em" is no joint, and what comes after one may need the verb before it.
     @Test(arguments: [
         "Aumenta o volume em vinte", "Abaixa o volume em cinco", "Abaixa o volume em cinquenta", "Aumenta o volume e o brilho", "Aumenta o som e o brilho para cinquenta",
