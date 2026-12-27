@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import VersaillesCore
 import VersaillesPlatform
 
@@ -1068,11 +1069,79 @@ final class AccessibilityBus: Sendable {
                 }
             }
         }
+        return (subscriptions + [await telling(on: bus)], program != nil)
+    }
+
+    /// While what it returns is held, the programs tell what changes in them.
+    private func telling(on bus: SessionBus) async -> SessionBus.Subscription {
         let tell: @Sendable (Bool) async -> Void = { [self] isListening in
-            for event in Self.events { _ = try? await registry(isListening ? "RegisterEvent" : "DeregisterEvent", event, on: bus) }
+            // At once: one after the other they are a tenth of a picture.
+            _ = await together(Self.events) { event in try? await self.registry(isListening ? "RegisterEvent" : "DeregisterEvent", event, on: bus) }
         }
         await connection.listen(1, tell)
-        return (subscriptions + [SessionBus.Subscription { [connection] in Task { await connection.listen(-1, tell) } }], program != nil)
+        return SessionBus.Subscription { [connection] in Task { await connection.listen(-1, tell) } }
+    }
+
+    /// What came to show or went away while it is held. A field that lives for less than the time between two readings is in neither.
+    final class Watch: Sendable {
+        struct Heard {
+            var roles: [Accessible: Int] = [:], came: Set<Accessible> = [], went: Set<Accessible> = []
+            /// What had nothing inside when its program first told of it.
+            var empty: Set<Accessible> = []
+
+            /// What came and went at once with something inside, that the program tells nobody of: only the outermost is told.
+            var closed: Set<Accessible> { came.intersection(went).subtracting(empty) }
+        }
+        fileprivate let heard = Mutex(Heard())
+        fileprivate let held = Mutex<[SessionBus.Subscription]>([])
+
+        /// Each program tells it in the order it happened, and before it answers anything asked after.
+        func hear(_ signal: SessionBus.Signal) {
+            heard.withLock { heard in
+                switch (signal.member, signal.values[0]?.text) {
+                case ("AddAccessible", _):
+                    if let told = signal.values[0], let object = Accessible(told[0]), let role = told[7]?.whole {
+                        heard.roles[object] = role
+                        if told[4]?.number == 0 { heard.empty.insert(object) }
+                    }
+                case ("ChildrenChanged", let change?):
+                    guard let child = Accessible(signal.values[3]) else { return }
+                    if change.hasPrefix("add") { heard.came.insert(child) } else { heard.went.insert(child) }
+                case ("StateChanged", "showing"), ("StateChanged", "visible"):
+                    let object = Accessible(program: signal.sender, path: signal.path)
+                    if signal.values[1]?.number == 1 { heard.came.insert(object) } else { heard.went.insert(object) }
+                default: break
+                }
+            }
+        }
+
+        var told: Heard { heard.withLock { $0 } }
+    }
+
+    /// The programs tell it only while somebody asks, and it costs nothing once let go of.
+    func watch() async -> Watch? {
+        guard let bus = try? await connection.bus() else { return nil }
+        let watch = Watch()
+        let heard: @Sendable (SessionBus.Signal) -> Void = { [weak watch] in watch?.hear($0) }
+        let subscriptions = [bus.listen(interface: "org.a11y.atspi.Event.Object", heard),
+                             bus.listen(interface: "org.a11y.atspi.Cache", member: "AddAccessible", heard), await telling(on: bus)]
+        watch.held.withLock { $0 = subscriptions }
+        return watch
+    }
+
+    /// The processes where a password came to show or went away since `watch` began.
+    func processesWithPasswords(in watch: Watch) async -> Set<Int32> {
+        let told = watch.told, closed = told.closed
+        let found = await together(Array(told.came.union(told.went))) { object -> Int32? in
+            var role = told.roles[object]
+            if role == nil { role = await self.role(of: object) }
+            if role != AccessibleKind.passwordText {
+                // In the pages of browsers this is most of what comes and goes: it would cover them all the time.
+                guard closed.contains(object), await !["Gecko", "Chromium"].contains(self.toolkit(of: object)) else { return nil }
+            }
+            return await self.process(of: object)
+        }
+        return Set(found.compactMap { $0 })
     }
 
     private func registry(_ method: String, _ event: String, on bus: SessionBus) async throws {

@@ -53,8 +53,11 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         }
     }
 
-    private func take(_ config: CaptureConfiguration) async throws -> (frame: ScreenFrame, pixels: Pixels) {
+    /// - Parameter isAgain: the one before was thrown away, for what came and went while it was taken.
+    private func take(_ config: CaptureConfiguration, isAgain: Bool = false) async throws -> (frame: ScreenFrame, pixels: Pixels) {
         var times = StageTimes()
+        let watch = await reader.watch()
+        times.end("watch")
         let state = try await shell.state()
         times.end("state")
         // One reading ends before the picture and the other starts after it: a field that moved in between is in different places in them.
@@ -96,6 +99,13 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
             }
         }
         times.end("drawn")
+        if let watch, case let changing = await reader.processesWithPasswords(in: watch), !changing.isEmpty {
+            if !isAgain { return try await take(config, isAgain: true) }
+            secrets += (state.windows + now.windows).filter { changing.contains($0.pid) }.map(\.frame)
+        }
+        // With nobody to tell what came and went, it may have been a password in any of them.
+        if watch == nil { secrets += (Array(before.windows.values) + Array(after.windows.values)).flatMap(\.shown) }
+        times.end("came and went")
         // Painted before the second reading, and written down during it.
         let png = await reduced?.value ?? whole
         times.end("rest of the picture")
