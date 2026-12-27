@@ -91,6 +91,8 @@ public struct WakeActivation: Hashable, Sendable {
     public var wordTimes: [UInt64]?
     /// As `Transcript.measured`.
     public var measured: MeasuredVoice?
+    /// As `Transcript.wasRaised`, of any part of the sentence.
+    public var wasRaised = false
     /// As `Transcript.goesOn`: `perhaps` when the words were judged to be for nobody here and may still go on with the last exchange.
     public var goesOn: GoingOn?
     /// The app showed this utterance as a call and took it back when the name was rewritten.
@@ -274,6 +276,8 @@ public struct WakeListeningMachine: Sendable {
         var startedAt: ContinuousClock.Instant
         var inFollowUp: Bool
         var lastText = ""
+        /// The last words written of it. The last reading may write nothing, and `lastText` is then empty.
+        var lastWords = ""
         var heardPhrase = false
         /// No name so far, and the words may still be of a call (`UnwrittenName`): what they were when that began. The rest is
         /// heard only for the name, and goes to no log.
@@ -814,6 +818,7 @@ public struct WakeListeningMachine: Sendable {
         if isFinal || WakeText.tokens(in: text).count > WakeText.tokens(in: recognition.lastText).count { recognition.isBehind = false }
         if text != recognition.lastText { recognition.textSince = clock.now }
         recognition.lastText = text
+        if recognition.hasWords { recognition.lastWords = text }
         // More words than were known: the person went on, whatever the level of the sound says.
         if recognition.pausedSince != nil, let known = recognition.unfinished,
            WakeText.tokens(in: text).count > WakeText.tokens(in: known).count { recognition.pausedSince = nil }
@@ -948,6 +953,13 @@ public struct WakeListeningMachine: Sendable {
         return callByTheSound(nil, score: score)
     }
 
+    /// The last reading wrote nothing, and one before it wrote the name alone, in whatever words, as the sound says. Never a
+    /// request: what is asked is only what the last reading writes.
+    private func calledBeforeAnEmptyEnd(_ recognition: Recognition) -> WakeActivation? {
+        guard !recognition.hasWords, let call = calledByTheSound(recognition.lastWords, recognition), call.request == nil else { return nil }
+        return call
+    }
+
     private func show(_ call: WakeActivation, in recognition: inout Recognition) -> [WakeEffect] {
         guard !recognition.tookBack, recognition.shown != call else { return [] }
         recognition.shown = call
@@ -983,7 +995,7 @@ public struct WakeListeningMachine: Sendable {
         }
 
         guard case .match(let phrase, let request) = detector.evaluate(text, isFinal: true) else {
-            if var call = calledByTheSound(text, recognition) {
+            if var call = calledByTheSound(text, recognition) ?? calledBeforeAnEmptyEnd(recognition) {
                 changedBy = recognition.endedBy
                 call.wasTakenBack = recognition.tookBack
                 return openApp(call)

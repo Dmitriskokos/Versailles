@@ -937,7 +937,7 @@ struct AnswerByVoiceTests {
     func whatToDo(_ reason: AnswerSetAside) {
         for (language, words) in [("pt-BR", "sim"), ("en-US", "yes")] {
             let line = reason.line(saying: words, shortcut: "Fn+Control", preferredLanguages: [language])
-            #expect(line.contains("\(words)”") == (reason != .onlyByHand), "a voice answers with them, and what only a hand answers names none")
+            #expect(line.contains("\(words)”") == ![.onlyByHand, .tooLow].contains(reason), "a voice answers with them; a hand names none, and one too low was right")
         }
         #expect(AnswerSetAside.mayBeTheCall.line(saying: "confirmar", preferredLanguages: ["pt-BR"])
             == "Silencie a chamada e diga “confirmar”, ou clique")

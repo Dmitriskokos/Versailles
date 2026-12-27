@@ -567,7 +567,12 @@ public struct ProviderConnectionTester: Sendable {
         _ models: [ProviderModelInfo], keepingOrder: Bool = false
     ) -> [ProviderModelInfo] {
         var seen = Set<String>()
-        let unique = models.filter { seen.insert($0.id).inserted }
+        // Only the known forms of a key: the wider search takes long names of real models for one.
+        let unique = models.filter { !SecretHeuristics.matchesKnownPatterns($0.id) && seen.insert($0.id).inserted }.map { model in
+            var model = model
+            if model.displayName.map(SecretHeuristics.matchesKnownPatterns) == true { model.displayName = nil }
+            return model
+        }
         if keepingOrder { return unique }
         return unique.sorted {
             let left = $0.id.lowercased(), right = $1.id.lowercased()
@@ -871,7 +876,11 @@ public struct ProviderConnectionTester: Sendable {
             // Not transient: the provider refused this exact request, so retrying cannot help.
             failure = .requestRejected
             let reason = Self.serverReason(from: response.body, secret: secret)
-            message = appText("O provedor recusou o pedido de teste (\(status))", "The provider rejected the test request (\(status))") + (reason.map { ": \($0)" } ?? ".")
+            let hint = appText("Confira a chave, o endereço e o modelo do provedor.", "Check the key, the address and the model of the provider.")
+            // Many servers already end the reason with punctuation: strip it, or the sentence doubles it.
+            let bare = reason.map { $0.hasSuffix(".") || $0.hasSuffix("!") || $0.hasSuffix("?") ? String($0.dropLast()) : $0 }
+            message = appText("O provedor recusou o pedido de teste (\(status))", "The provider rejected the test request (\(status))")
+                + (bare.map { ": \($0). " } ?? ". ") + hint
         default:
             failure = .serverError
             message = appText("O servidor respondeu de um jeito inesperado (\(status)). Tente de novo em instantes.", "The server responded in an unexpected way (\(status)). Try again in a moment.")

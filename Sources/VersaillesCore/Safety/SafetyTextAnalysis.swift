@@ -699,15 +699,15 @@ enum SafetyTextAnalysis {
     /// A payload-free, user-facing action label suitable for confirmations and logs.
     static func actionDescription(
         _ action: Action, applicationDisplayName: String? = nil,
-        preferredLanguages: [String] = Locale.preferredLanguages
+        preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
     ) -> String {
         PrivacyRedactor().redactText(
-            unredactedActionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages)
+            unredactedActionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages, system)
         ).text
     }
 
     private static func unredactedActionDescription(
-        _ action: Action, applicationDisplayName: String?, _ languages: [String]
+        _ action: Action, applicationDisplayName: String?, _ languages: [String], _ system: HostSystem
     ) -> String {
         func say(_ portuguese: String, _ english: String) -> String { localizedText(portuguese, english, languages) }
         switch action {
@@ -728,10 +728,11 @@ enum SafetyTextAnalysis {
         case .scroll:
             return say("rolar", "scroll")
         case let .typeText(text, _):
+            let key = SystemNames.on(system).returnKey
             switch returnKeyCount(in: text) {
             case 0: return say("digitar texto", "type text")
-            case 1: return say("digitar texto e apertar Return", "type text and press Return")
-            case let count: return say("digitar texto e apertar Return \(count) vezes", "type text and press Return \(count) times")
+            case 1: return say("digitar texto e apertar \(key)", "type text and press \(key)")
+            case let count: return say("digitar texto e apertar \(key) \(count) vezes", "type text and press \(key) \(count) times")
             }
         case let .press(combo):
             return say("pressionar", "press") + " " + keyComboDescription(combo)
@@ -816,10 +817,11 @@ public enum ControlCharacterPolicy {
     /// For the person: why nothing was typed.
     public static var refusal: String { refusal(in: Locale.preferredLanguages) }
 
-    package static func refusal(in languages: [String]) -> String {
-        localizedText(
-            "Não digitei: o texto tem um caractere de controle invisível, que pode agir como uma tecla, como o Enter.",
-            "I didn't type it: the text has an invisible control character, which can act like a key, such as Enter.",
+    package static func refusal(in languages: [String], on system: HostSystem = .current) -> String {
+        let key = SystemNames.on(system).returnKey
+        return localizedText(
+            "Não digitei: o texto tem um caractere de controle invisível, que pode agir como uma tecla, como o \(key).",
+            "I didn't type it: the text has an invisible control character, which can act like a key, such as \(key).",
             languages)
     }
 

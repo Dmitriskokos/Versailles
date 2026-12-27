@@ -29,10 +29,16 @@ enum EndCheck {
         let copiesBefore: Int?
         /// The system the new round is told in: its keys, not the other one's.
         let system: HostSystem
+        /// Whether a name is of an application or a site, for "abre o Safari e o Notas".
+        private let isAPlace: @Sendable (String) -> Bool
         private let goesOn: Bool
         /// The sum the request asks for, when it asks for one and no more.
-        private let sum: (keys: String, results: Set<String>, text: String)?
+        private let sum: (keys: String, value: Decimal, text: String)?
         private(set) var isSpent = false
+        /// The part the last new round was asked for. The one after it is another thing to do, with a round of its own.
+        private(set) var partAsked: LaterPart?
+        /// The request's own steps that ran while it was still being said.
+        private var ranAhead: [RepeatedStepGuard.Worked] = []
         private var doubted: PlannedStep?
         private var round = 0
         /// The screen each answer was asked on.
@@ -40,8 +46,9 @@ enum EndCheck {
         private var first: [Int32: AccessibilitySnapshot] = [:]
 
         init(request: String, copiesBefore: Int?, after earlier: RecentConversation.Exchange? = nil, system: HostSystem = .current,
-             locale: String = "pt-BR") {
+             isAPlace: @escaping @Sendable (String) -> Bool = { _ in false }, locale: String = "pt-BR") {
             self.request = request
+            self.isAPlace = isAPlace
             self.copiesBefore = copiesBefore
             self.system = system
             goesOn = EndCheck.goesOn(request, after: earlier)
@@ -56,8 +63,7 @@ enum EndCheck {
 
         /// The calculator's display is what counts: a number on it, and not the one of the sum asked.
         func wrongSum(on screen: AccessibilitySnapshot?) -> Doubt? {
-            guard let sum, let screen, TurnRouterEngine.isCalculator(screen.app), SeenDone.showsANumber(on: screen),
-                  SeenDone.displays(of: sum.results, on: screen) == 0 else { return nil }
+            guard let sum, let screen, TurnRouterEngine.isCalculator(screen.app), SeenDone.showsAnotherNumber(than: sum.value, on: screen) else { return nil }
             return .wrongSum(keys: sum.keys, sum: String(sum.text.prefix { !"=≈".contains($0) }).trimmingCharacters(in: .whitespaces))
         }
 
@@ -69,13 +75,74 @@ enum EndCheck {
             }
             return EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
-                now: now, worked: worked, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } }, goesOn: goesOn
+                now: now, worked: worked, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
+                goesOn: goesOn, isAPlace: isAPlace
             ))
+        }
+
+        mutating func ranAhead(_ action: Action) {
+            ranAhead.append(.init(action: action, scene: StepScene(), changedScreen: true, round: 0, byModel: false))
+        }
+
+        /// Whether `doubt` gets a new round: the one of the request, or the one of a part further on than the last one asked for.
+        func mayAsk(for doubt: Doubt) -> Bool {
+            guard case let .partLeft(part) = doubt else { return !isSpent }
+            return part.index > partAsked?.index ?? 0
+        }
+
+        /// Whether the round asked for a part that is left does again what the request has done: opens the same page, or sends, pays or deletes.
+        /// In this round an unnamed control already acted on in the request is not acted on again either. An element ID holds only within one
+        /// reading of the screen, so the same ID, the same place or the same size in the same window and role all count as the same control.
+        func repeats(_ action: Action, scene: StepScene, element: ElementID? = nil, focusTakesText: Bool,
+                     after worked: [RepeatedStepGuard.Worked], round: Int) -> Bool {
+            guard let partAsked else { return false }
+            if partAsked.opensAgain(action, after: ranAhead + worked, round: round) { return true }
+            if scene.targetName == nil, let earlier = (ranAhead + worked).first(where: { earlier in
+                guard earlier.scene.targetName == nil, earlier.round < round,
+                      earlier.scene.windowTitle == scene.windowTitle, earlier.scene.targetRole == scene.targetRole else { return false }
+                if let element, let earlierID = Self.elementID(of: earlier.action), earlierID == element { return true }
+                if PlannerRoundPolicy.isSamePlace(earlier.scene.targetFrame, scene.targetFrame) { return true }
+                return Self.isSameSize(earlier.scene.targetFrame, scene.targetFrame)
+            }), Self.sameControl(action, scene: scene, as: earlier) {
+                return true
+            }
+            let asked = ConfirmationCategoryPolicy.requestedCategories(in: partAsked.text)
+            return asked.isDisjoint(with: ConfirmationCategoryPolicy.requestedCategories(in: scene.targetName))
+                && RepeatedStepGuard.repeatsForGood(action, scene: scene, focusTakesText: focusTakesText, after: worked, round: round, on: system)
+        }
+
+        private static func elementID(of action: Action) -> ElementID? {
+            switch action {
+            case let .click(target, _, _), let .scroll(target, _, _):
+                if case let .element(id) = target { return id }
+                return nil
+            case let .performElementAction(id, _), let .setValue(id, _): return id
+            case let .typeText(_, target):
+                guard case let .element(id)? = target else { return nil }
+                return id
+            default: return nil
+            }
+        }
+
+        /// The frame's size, within two points: a button that moved down with the page is still the same button.
+        private static func isSameSize(_ lhs: Rect?, _ rhs: Rect?) -> Bool {
+            guard let lhs, let rhs else { return false }
+            return abs(lhs.size.width - rhs.size.width) <= 2 && abs(lhs.size.height - rhs.size.height) <= 2
+        }
+
+        private static func sameControl(_ action: Action, scene: StepScene, as earlier: RepeatedStepGuard.Worked) -> Bool {
+            switch (action, earlier.action) {
+            case (.click, .click), (.click, .performElementAction), (.performElementAction, .click), (.performElementAction, .performElementAction):
+                return true
+            default:
+                return action == earlier.action
+            }
         }
 
         /// The note the new round is asked with, in the place of `end`.
         mutating func spend(on doubt: Doubt, of end: PlannedStep) -> String {
             isSpent = true
+            if case let .partLeft(part) = doubt { partAsked = part }
             doubted = end
             return doubt.note(on: system)
         }
@@ -98,12 +165,15 @@ enum EndCheck {
         var now: AccessibilitySnapshot?
         /// Every step that acted, in order.
         var worked: [RepeatedStepGuard.Worked] = []
+        /// What ran while the request was still being said.
+        var ranAhead: [RepeatedStepGuard.Worked] = []
         /// The answer being ended.
         var round = 0
         /// Whether something was copied since the request began; nil when nobody can tell.
         var copied: Bool?
         /// Whether it asks for more of what was just done (`EndCheck.goesOn`).
         var goesOn = false
+        var isAPlace: @Sendable (String) -> Bool = { _ in false }
     }
 
     enum Doubt: Equatable, Sendable {
@@ -118,11 +188,15 @@ enum EndCheck {
         case offered(String)
         /// It asks whether to do more of what was just done, and the request goes on from it (`goesOn`).
         case offeredMore(String)
+        /// A step led to another page, and what was asked to be done there was not tried.
+        case partLeft(LaterPart)
+
+        var isPartLeft: Bool { if case .partLeft = self { true } else { false } }
 
         /// Seen on the screen, which may be a moment behind: it is read again before it is held against the end.
         var isReadOnTheScreen: Bool {
             switch self {
-            case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder, .wrongSum: true
+            case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder, .wrongSum, .partLeft: true
             case .nothingCopied, .unseen, .offered, .offeredMore: false
             }
         }
@@ -154,6 +228,8 @@ enum EndCheck {
             if let pasted = wroteNothing(seen) { return .nothingWritten(pasted: pasted) }
             if !savingWords.isDisjoint(with: words), asksToSave(seen.now) { return .saveStillAsked }
             if RequestHints.asksForAReminderInTime(words), !showsTheTime(words, seen) { return .noTimeOnReminder }
+            if let part = LaterPart.left(of: request, after: seen.ranAhead + seen.worked, on: seen.now,
+                                         isTold: !asksToBeTold(words) && !leftUntold(request, words, seen), isAPlace: seen.isAPlace) { return .partLeft(part) }
             if asksToBeTold(words) || onlyOpenedTheWay(words, seen) || leftUnanswered(words, seen) || leftUntold(request, words, seen) || leftBlank(words, seen)
                 || leftUnwritten(request, seen) { return .unseen }
             return changedNothing(seen) ? .nothingChanged : nil
@@ -582,6 +658,12 @@ extension EndCheck.Doubt {
             "Your last answer did nothing and said: \"\(PlannerRoundPolicy.oneLine(text))\" The request goes on from the one just done, so the "
                 + "answer is yes: do the same again with it now, in the same place, after what is already there. Add nothing of your own, and do "
                 + "nothing the request does not ask for."
+        case let .partLeft(part):
+            // Its verb alone: the request is above, and what it says to type is told once.
+            (part.isAfterPlaying ? "What was asked to play is playing. Do not start it again. " : "")
+                + "This part of the request is not done yet: the one that begins with \"\(RequestHints.words(part.text).first ?? "")\" (part \(part.index + 1)). This is the "
+                + "screen as it is now: do that part here, and what comes after it. What <history> shows is done: never open, send, buy or delete it again. "
+                + "What it asks to be told goes in answer. If this screen shows that it cannot be done, or that it is already so, say that in answer."
         }
     }
 
@@ -604,6 +686,8 @@ extension EndCheck.Doubt {
                     "The sum did not come out: the display does not show the result of \(sum).")
         case .unseen, .offered, .offeredMore:
             nil
+        case let .partLeft(part):
+            SpokenMessages.partNotDone(part.text)
         }
     }
 
@@ -619,6 +703,7 @@ extension EndCheck.Doubt {
         case .offered: "offered"
         case .offeredMore: "offered-more"
         case .wrongSum: "wrong-sum"
+        case .partLeft: "part-left"
         }
     }
 }

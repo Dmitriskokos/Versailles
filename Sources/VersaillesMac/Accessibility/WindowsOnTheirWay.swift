@@ -18,6 +18,8 @@ public final class WindowsOnTheirWay: Sendable {
     struct Request: Sendable {
         let since = ContinuousClock.now
         let hands = Hands()
+        /// The one that got to its place by itself. Another may be in front by the time it is looked at again.
+        let moved = OSAllocatedUnfairLock<AXMovableWindow?>(initialState: nil)
         var passed: Double { since.duration(to: ContinuousClock.now) / .seconds(1) }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -101,7 +103,7 @@ enum SystemQuestion {
     }
 
     private static func windows() -> some Sequence<Window> {
-        let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let listed = WindowList.onScreen() ?? []
         return listed.lazy.compactMap { window in
             guard let owner = window[kCGWindowOwnerPID as String] as? pid_t, (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
