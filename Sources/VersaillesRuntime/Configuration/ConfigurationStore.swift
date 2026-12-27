@@ -1391,13 +1391,16 @@ public struct ConfigurationStore: Sendable {
     /// The one that opens the app's settings: it turns the old QuebraGalho option into the current one, and gives a reference
     /// of their own to the providers of other addresses that read the key of a service.
     /// Commits the new references only once their keys are safe: while the vault refuses, the old entry goes on working and
-    /// the next opening tries again. The old item stays available for rollback.
+    /// the next opening tries again. The item of the old option stays available for rollback.
     public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
         let original = try load()
         let (separated, moved) = original.separatingBorrowedKeys()
         let upgraded = separated.upgradingQuebraGalho()
-        guard original != upgraded else { return original }
+        guard original != upgraded else {
+            await original.clearMovedKey(in: secrets)
+            return original
+        }
         let destination = SharedKeyService.quebraGalho.secretRef
         do {
             var kept = try await secrets.secret(for: destination)
@@ -1414,6 +1417,7 @@ public struct ConfigurationStore: Sendable {
                 try await secrets.setSecret(key, for: destination)
             }
             try save(upgraded)
+            await upgraded.clearMovedKey(in: secrets)
             return upgraded
         } catch { return original }
     }

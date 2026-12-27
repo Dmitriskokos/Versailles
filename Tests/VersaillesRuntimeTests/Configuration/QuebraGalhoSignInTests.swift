@@ -138,7 +138,9 @@ struct QuebraGalhoSignInTests {
     }
 
     @Test func invalidAddressesStopBeforeSendingOrOpeningAnything() async {
-        for bad in ["http://quebragalho.dev", "https://notquebragalho.dev", "https://quebragalho.dev.example", "https://a@quebragalho.dev"] {
+        for bad in ["http://app.quebragalho.dev", "https://quebragalho.dev", "https://login.quebragalho.dev", "https://notapp.quebragalho.dev",
+                    "https://a.app.quebragalho.dev", "https://app.notquebragalho.dev", "https://app.quebragalho.dev.example",
+                    "https://app.quebragalho.dev:8443", "https://a@app.quebragalho.dev"] {
             for index in [0, 1] {
                 var replies = [discovery, code]
                 replies[index].body = Data(String(decoding: replies[index].body, as: UTF8.self).replacingOccurrences(of: host, with: bad).utf8)
@@ -149,6 +151,33 @@ struct QuebraGalhoSignInTests {
                 #expect(await server.requests.count == index + 1)
             }
         }
+    }
+
+    /// The usual port written out and capital letters are still the same address.
+    @Test(arguments: ["https://app.quebragalho.dev", "https://app.quebragalho.dev:443", "https://APP.quebragalho.dev"])
+    func theAddressOfTheServiceIsAccepted(address: String) async throws {
+        func at(_ reply: HTTPResponse) -> HTTPResponse {
+            var copy = reply
+            copy.body = Data(String(decoding: reply.body, as: UTF8.self).replacingOccurrences(of: host, with: address).utf8)
+            return copy
+        }
+        let server = DeviceServer([at(discovery), at(code), success])
+        var links: [String] = []
+        _ = try await client(server).signIn(clock: clock) { links.append($0.link.absoluteString) }
+        #expect(links == [address + "/confirm?user_code=TEST-ABCD"])
+        #expect(try await vault.secret(for: ref) == issued)
+    }
+
+    /// One address out of place is enough, whichever it is.
+    @Test(arguments: ["/start", "/poll", "/confirm", "/revoke"]) func everyAddressHasToBeTheOneOfTheService(path: String) async {
+        var bad = discovery
+        bad.body = Data(String(decoding: bad.body, as: UTF8.self)
+            .replacingOccurrences(of: host + path, with: "https://login.quebragalho.dev" + path).utf8)
+        let server = DeviceServer([bad, code])
+        await #expect(throws: QuebraGalhoSignIn.Failure.unavailable) {
+            try await client(server).signIn(clock: clock) { _ in Issue.record("Unexpected browser request") }
+        }
+        #expect(await server.requests.count == 1)
     }
 
     /// Whatever comes after `#` never reaches the server: an address that has it is not one of the service.

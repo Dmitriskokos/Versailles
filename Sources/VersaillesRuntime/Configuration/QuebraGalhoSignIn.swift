@@ -84,10 +84,9 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     private static func trusted(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
-              url.user == nil, url.password == nil, url.port == nil || url.port == 443,
-              url.fragment == nil, !host.contains("%") else { return false }
-        return host == "quebragalho.dev" || host.hasSuffix(".quebragalho.dev")
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == QuebraGalhoAPI.loginHost,
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
+        return url.fragment == nil
     }
 
     private func send(_ url: URL, fields: [String: String]? = nil, key: Secret? = nil,
@@ -119,11 +118,10 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     private func discover() async throws -> Discovery.Endpoints {
-        guard let url = URL(string: "https://app.quebragalho.dev/api/cli/v1/capabilities") else { throw Failure.unavailable }
+        guard let url = URL(string: "https://\(QuebraGalhoAPI.loginHost)/api/cli/v1/capabilities") else { throw Failure.unavailable }
         let response = try await send(url)
         guard response.statusCode == 200,
               let endpoints = Self.decode(Discovery.self, from: response)?.data,
-              endpoints.revoke_url.host?.lowercased() == "app.quebragalho.dev",
               [endpoints.device_flow.code_url, endpoints.device_flow.token_url, endpoints.device_flow.verification_uri,
                endpoints.revoke_url].allSatisfy(Self.trusted) else { throw Failure.unavailable }
         return endpoints
@@ -225,8 +223,7 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     private func revoke(_ key: Secret, at url: URL) async -> Bool {
-        guard url.host?.lowercased() == "app.quebragalho.dev",
-              let response = try? await send(url, key: key) else { return false }
+        guard let response = try? await send(url, key: key) else { return false }
         return response.statusCode == 204 || response.statusCode == 401
     }
 

@@ -6,6 +6,27 @@ import VersaillesProviders
 import VersaillesTestSupport
 @testable import VersaillesRuntime
 
+/// A vault that can refuse to erase, and that does something else as it writes.
+private actor WatchedVault: SecretStore {
+    private var kept: [SecretRef: Secret]
+    private var refusesToErase: Bool
+    private let writing: @Sendable () throws -> Void
+    init(_ kept: [SecretRef: Secret], refusesToErase: Bool = false, writing: @escaping @Sendable () throws -> Void = {}) {
+        (self.kept, self.refusesToErase, self.writing) = (kept, refusesToErase, writing)
+    }
+
+    func eraseFromNowOn() { refusesToErase = false }
+    func secret(for ref: SecretRef) throws -> Secret? { kept[ref] }
+    func setSecret(_ secret: Secret, for ref: SecretRef) throws {
+        try writing()
+        kept[ref] = secret
+    }
+    func removeSecret(for ref: SecretRef) throws {
+        guard !refusesToErase else { throw VersaillesError.unsupported("locked") }
+        kept[ref] = nil
+    }
+}
+
 struct QuebraGalhoTests {
     private let shared = SharedKeyService.quebraGalho.secretRef
 
@@ -122,6 +143,80 @@ struct QuebraGalhoTests {
             let loaded = try await store.loadIfPresent(migratingKeysIn: vault)
             #expect(loaded?.providers == [entry])
             #expect(ConfigurationValidator.validate(entry) == nil)
+        }
+    }
+
+    /// Two providers of other addresses that read the reference of the service.
+    private var pair: [ConfiguredProvider] {
+        var second = custom("https://other.example/v1")
+        second.id = ProviderID(rawValue: "second")
+        return [custom("https://proxy.example/v1"), second]
+    }
+
+    @Test(arguments: [nil, Secret("qg-sk-old")]) func theReferenceOfTheServiceKeepsOnlyItsOwnKey(old: Secret?) async throws {
+        let foreign = Secret("key-of-the-proxy")
+        let vault = InMemorySecretStore(secrets: [shared: foreign])
+        if let old { try await vault.setSecret(old, for: ProvidersConfiguration.oldQuebraGalhoKey) }
+        try await withFile(pair) { store in
+            for _ in 0..<2 {
+                let loaded = try #require(try await store.loadIfPresent(migratingKeysIn: vault))
+                let own = try loaded.providers.map { try #require($0.secretRef) }
+                #expect(Set(own + [shared]).count == 3)
+                for ref in own { #expect(try await vault.secret(for: ref) == foreign) }
+                #expect(try await vault.secret(for: shared) == old)
+            }
+        }
+    }
+
+    @Test func aListThatCouldNotBeSavedErasesNoKey() async throws {
+        let foreign = Secret("key-of-the-proxy")
+        try await withFile(pair) { store in
+            let file = store.fileURL, saved = try Data(contentsOf: file), original = try store.load()
+            // A folder with something inside takes the place of the file once it was read.
+            let vault = WatchedVault([shared: foreign]) {
+                try? FileManager.default.removeItem(at: file)
+                try FileManager.default.createDirectory(at: file.appendingPathComponent("inside"), withIntermediateDirectories: true)
+            }
+            #expect(try await store.loadIfPresent(migratingKeysIn: vault) == original)
+            #expect(try await vault.secret(for: shared) == foreign)
+            try FileManager.default.removeItem(at: file)
+            try saved.write(to: file)
+            #expect(try store.load() == original)
+        }
+    }
+
+    @Test func aVaultThatRefusesToEraseIsAskedAgainOnTheNextOpening() async throws {
+        let foreign = Secret("key-of-the-proxy")
+        let vault = WatchedVault([shared: foreign], refusesToErase: true)
+        try await withFile(pair) { store in
+            let loaded = try #require(try await store.loadIfPresent(migratingKeysIn: vault))
+            #expect(loaded.providers.allSatisfy { $0.borrowedKey == nil })
+            #expect(try store.load() == loaded)
+            #expect(try await vault.secret(for: shared) == foreign)
+            await vault.eraseFromNowOn()
+            #expect(try await store.loadIfPresent(migratingKeysIn: vault) == loaded)
+            #expect(try await vault.secret(for: shared) == nil)
+            for provider in loaded.providers { #expect(try await vault.secret(for: #require(provider.secretRef)) == foreign) }
+        }
+    }
+
+    /// One that says it is of the service, one that the service still reads, and one that no other provider has.
+    @Test func aKeyThatMayBeOfTheServiceIsNeverErased() async throws {
+        let own = SecretRef(name: "provider.quebragalho-b.apiKey")
+        var moved = custom("https://proxy.example/v1")
+        moved.secretRef = own
+        for (entries, key, copy) in [
+            (pair, "qg-sk-fixture", nil), ([moved], "qg-sk-fixture", "qg-sk-fixture"),
+            ([moved, .quebraGalhoDecision()], "fixture", "fixture"), ([moved], "fixture", "another"), ([moved], "fixture", nil),
+        ] as [([ConfiguredProvider], String, String?)] {
+            let vault = InMemorySecretStore(secrets: [shared: Secret(key)])
+            if let copy { try await vault.setSecret(Secret(copy), for: own) }
+            try await withFile(entries) { store in
+                for _ in 0..<2 {
+                    _ = try await store.loadIfPresent(migratingKeysIn: vault)
+                    #expect(try await vault.secret(for: shared) == Secret(key))
+                }
+            }
         }
     }
 

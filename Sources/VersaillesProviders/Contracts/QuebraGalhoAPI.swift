@@ -3,6 +3,8 @@ import VersaillesCore
 
 package enum QuebraGalhoAPI {
     package static let host = "api.quebragalho.dev"
+    /// Where a person signs in, and where the app asks for a key and gives it back.
+    package static let loginHost = "app.quebragalho.dev"
     package static let userAgent = "versailles/" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         ?? version(beside: Bundle.main.executableURL) ?? "dev")
     fileprivate static let rejection = "QuebraGalho: reconnect"

@@ -1,5 +1,6 @@
 import Foundation
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// Supported provider connector types persisted in `providers.json`.
@@ -630,6 +631,21 @@ extension ProvidersConfiguration {
             moved.append((service, own))
         }
         return (result, moved)
+    }
+
+    /// Empties the reference of QuebraGalho when what it holds went with a provider of another address, and nobody reads it
+    /// there. Only a list already saved calls this. A vault that refuses is asked again on the next opening; a list that has
+    /// no such provider never asks it.
+    func clearMovedKey(in secrets: any SecretStore) async {
+        let shared = SharedKeyService.quebraGalho.secretRef
+        let owners = providers.filter { !SharedKeyService.quebraGalho.isOrigin(of: $0) }.compactMap(\.secretRef)
+            .filter { $0.name.hasPrefix("provider.\(SharedKeyService.quebraGalho.rawValue)-") }
+        guard !owners.isEmpty, !providers.contains(where: { $0.secretRef?.name.lowercased() == shared.name.lowercased() }),
+              let key = try? await secrets.secret(for: shared), !key.reveal().hasPrefix("qg-sk-") else { return }
+        for owner in owners where (try? await secrets.secret(for: owner)) == key {
+            try? await secrets.removeSecret(for: shared)
+            return
+        }
     }
 
     func upgradingQuebraGalho() -> Self {
