@@ -23,7 +23,7 @@ export class OpenMicrophone {
         this.actor = new St.Button({visible: false, can_focus: true, layout_manager: new Clutter.FixedLayout(), height: HEIGHT,
             accessible_name: say('Microfone aberto. Clique para encerrar.', 'Microphone open. Click to end.')});
         this.actor.connect('clicked', end);
-        this._glass = new Glass(this.actor, [WIDE, HEIGHT], HEIGHT / 2, [[28, 9], [8, 3]]);
+        this._glass = new Glass(this.actor, [WIDE, HEIGHT], HEIGHT / 2, {shadows: [[28, 9], [8, 3]]});
         this._ring = this._drawing(8 - GLOW, RING + 2 * GLOW, context => this._drawRing(context));
         this._words = new St.Widget({layout_manager: new Clutter.FixedLayout(), x: LEFT, height: HEIGHT});
         [this._title, this._detail] = [new St.Label(), new St.Label()];
