@@ -12,6 +12,9 @@ import VersaillesCore
 /// - it began with its question on the screen, and nobody refused since;
 /// - nothing of this computer and nobody on a call was to be heard meanwhile, or the voice was measured to be in the room. The name and
 ///   the shortcut are no such proof: a video says the name, and the microphone of the shortcut hears the video too.
+///
+/// There is one exception, for a system that does not say whether somebody is on a call, as macOS before 14.2, which says nothing of sound
+/// either: no yes would ever count there. With no sound known of, the shortcut held is enough: whoever holds it is at the computer.
 enum AnswerGate {
     enum Verdict: Hashable, Sendable {
         case approves
@@ -22,7 +25,8 @@ enum AnswerGate {
 
     /// What somebody who listened says of a stretch of speech.
     enum Sign: Hashable, Sendable, CaseIterable {
-        case no, yes, unknown
+        /// `unknown`: the system does not say, however often it is asked. `unseen`: nobody looked at the right moment, and said again it is known.
+        case no, yes, unknown, unseen
 
         init(_ heard: Bool?) { self = heard.map { $0 ? .yes : .no } ?? .unknown }
     }
@@ -75,7 +79,9 @@ enum AnswerGate {
         let sounds = answer.signs + [answer.sound] + (answer.voice.map { [$0 == .silence ? .no : .yes] } ?? [])
         if answer.call == .no, sounds.allSatisfy({ $0 == .no }) { return .approves }
         if answer.call == .yes { return .asksAgain(.mayBeTheCall) }
-        return .asksAgain(sounds.contains(.yes) ? .saidOverSound : .cannotTell)
+        if sounds.contains(.yes) { return .asksAgain(.saidOverSound) }
+        guard answer.call == .unknown, !sounds.contains(.unseen) else { return .asksAgain(.cannotTell) }
+        return answer.origin == .shortcut ? .approves : .asksAgain(.onlyWithTheShortcut)
     }
 }
 

@@ -2030,9 +2030,14 @@ public actor SessionCoordinator {
         guard answer.origin != .typed else { return answer }
         var answer = answer
         if let quiet { (answer.sound, answer.call) = await quiet.during(answer.span) }
-        if answer.voice == nil, case let .asksAgain(reason) = AnswerGate.decide(answer, to: question), reason.isAboutSound {
-            answer.voice = await measure(answer.words, times)
+        guard answer.voice == nil else { return answer }
+        let mayHavePlayed = switch AnswerGate.decide(answer, to: question) {
+        case let .asksAgain(reason): reason.isAboutSound
+        // With the shortcut held, where the system does not say what plays: the measure may.
+        case .approves: (answer.sound, answer.call) != (.no, .no)
+        case .refuses: false
         }
+        if mayHavePlayed { answer.voice = await measure(answer.words, times) }
         return answer
     }
 
@@ -2097,14 +2102,16 @@ public actor SessionCoordinator {
         if await pending.quiet?.isAboutToSilence == true { return }
         let obstacle = await obstacle(under: pending)
         guard pendingConfirmation?.id == id else { return }
-        await dependencies.overlay.inviteSpokenAnswer(obstacle?.line(saying: wordsOfAYes) ?? SpokenMessages.answerByVoice(saying: wordsOfAYes), to: id)
+        await dependencies.overlay.inviteSpokenAnswer(obstacle.map { line($0) } ?? SpokenMessages.answerByVoice(saying: wordsOfAYes), to: id)
     }
 
     /// Without anybody to listen for sound, nobody can tell.
     private func obstacle(under pending: PendingConfirmation) async -> AnswerSetAside? {
-        guard let quiet = pending.quiet else { return .cannotTell }
+        guard let quiet = pending.quiet else { return .onlyWithTheShortcut }
         return await quiet.obstacle()
     }
+
+    private func line(_ reason: AnswerSetAside) -> String { reason.line(saying: wordsOfAYes, shortcut: configuration.answerShortcut) }
 
     private var wordsOfAYes: String { AnswerGate.words(portuguese: SpokenMessages.isPortuguese(Locale.preferredLanguages)) }
 
@@ -2132,7 +2139,7 @@ public actor SessionCoordinator {
         let willBeGone = await pending.quiet?.isAboutToSilence == true
         let left = reason == .saidOverSound && !willBeGone ? await obstacle(under: pending) : nil
         guard pendingConfirmation?.id == id else { return }
-        await dependencies.overlay.showConfirmationHint((left ?? reason).line(saying: wordsOfAYes))
+        await dependencies.overlay.showConfirmationHint(line(left ?? reason))
     }
 
     // MARK: - Answer with the shortcut held

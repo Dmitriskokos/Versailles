@@ -33,16 +33,18 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
     case mayBeTheCall
     /// Nobody knows whether sound plays, or who listened does not agree.
     case cannotTell
+    /// The system does not say whether somebody is on a call: only who holds the shortcut is known to be here.
+    case onlyWithTheShortcut
     /// It was typed, and what is asked may have been written by the screen.
     case onlyByHand
 
     /// Whether somebody may be there, trying to answer: a video does not keep the question open.
     var isSomebodyTrying: Bool { self != .loudspeaker }
     /// Whether words measured to come from the room would have been enough.
-    var isAboutSound: Bool { [.saidOverSound, .mayBeTheComputer, .mayBeTheCall, .cannotTell].contains(self) }
+    var isAboutSound: Bool { [.saidOverSound, .mayBeTheComputer, .mayBeTheCall, .cannotTell, .onlyWithTheShortcut].contains(self) }
 
-    /// One line. `words`: what answers the question.
-    func line(saying words: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+    /// One line. `words`: what answers the question. `shortcut`: the one to hold; nil when there is none.
+    func line(saying words: String, shortcut: String? = nil, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         let portuguese = SpokenMessages.isPortuguese(preferredLanguages)
         return switch self {
         case .loudspeaker: portuguese ? "Isso saiu do computador. Diga você: “\(words)”" : "That came from the computer. Say “\(words)” yourself"
@@ -54,6 +56,7 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
         case .mayBeTheComputer: portuguese ? "Silencie o som e diga “\(words)”, ou clique" : "Mute the sound and say “\(words)”, or click"
         case .mayBeTheCall: portuguese ? "Silencie a chamada e diga “\(words)”, ou clique" : "Mute the call and say “\(words)”, or click"
         case .cannotTell: portuguese ? "Não sei se há som tocando. Diga “\(words)” ou clique" : "I can't tell if sound is playing. Say “\(words)” or click"
+        case .onlyWithTheShortcut: SpokenMessages.howToConfirm(shortcut: shortcut, saying: words, preferredLanguages: preferredLanguages)
         case .onlyByHand: portuguese ? "Para isto, clique no botão" : "For this one, click the button"
         }
     }

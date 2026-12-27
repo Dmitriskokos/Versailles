@@ -238,7 +238,7 @@ Consequências importantes:
 
 Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por voz, porque a ideia do app é não pôr a mão no teclado. **O que precisa ser provado é que a voz é de alguém na sala, e não do computador.** Não se prova quem é.
 
-**Uma porta só** (`AnswerGate`, 27/12/2026). O nome, o atalho segurado, a conversa aberta, a pergunta do próprio modelo e o que chega com a pergunta ainda a caminho da tela passam pela mesma função. Ela recebe a pergunta, o trecho da fala, os sinais de som e de chamada e as palavras, e responde: aprova, recusa ou pergunta de novo. Um dado que falta, um horário impossível ou dois sinais que discordam nunca aprovam.
+**Uma porta só** (`AnswerGate`, 27/12/2026). O nome, o atalho segurado, a conversa aberta, a pergunta do próprio modelo e o que chega com a pergunta ainda a caminho da tela passam pela mesma função. Ela recebe a pergunta, o trecho da fala, os sinais de som e de chamada e as palavras, e responde: aprova, recusa ou pergunta de novo. Um dado que falta, um horário impossível ou dois sinais que discordam nunca aprovam, com uma exceção só: a do sistema que não diz se há uma chamada, logo abaixo.
 
 | Situação | A voz aprova? | O que a pílula pede |
 |---|---:|---|
@@ -246,10 +246,16 @@ Decisão do dono do produto (26/12/2026): toda pergunta pode ser respondida por 
 | há som, fora de chamada | só com a prova de que a voz é da sala (`VoiceInTheRoom`) | o app abaixa o som a zero enquanto a pergunta espera, e o devolve; aí vale a primeira linha |
 | há som, numa saída sem volume que o app possa abaixar | só com a prova | “Silencie o som e diga “sim”, ou clique” |
 | **numa chamada**, também com o outro lado calado | só com a prova | “Silencie a chamada e diga “sim”, ou clique”; o som da chamada não é tocado |
-| o sistema não diz se há som ou chamada (macOS 14.0 e 14.1), ou o que toca é uma página que pode ser uma chamada | só com a prova | “Não sei se há som tocando. Diga “sim” ou clique” |
+| o sistema não diz se há uma chamada, e não se sabe de som nenhum | **com o atalho segurado, sim**; sem ele, só com a prova | “Clique no botão ou segure o atalho e diga “sim”” |
+| o que toca é uma página que pode ser uma chamada | só com a prova, também com o atalho | “Silencie o som e diga “sim”, ou clique” |
+| o sistema não diz se há som, mas diz que não há chamada | só com a prova | “Não sei se há som tocando. Diga “sim” ou clique” |
 | rejeitar, cancelar, parar, mandar esperar | **sim, sempre**, de qualquer origem e sem prova | “não”, “cancela”, “para”, “espera” |
 
-Nem o nome nem o atalho são prova: um vídeo diz o nome, e o microfone do atalho também ouve o vídeo. O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita aprova, com qualquer som, menos quando a tela tentou dar ordens ou não se sabe qual é o alvo: ali o texto pode ter vindo dela, e resta o clique ou a voz.
+Nem o nome nem o atalho são prova: um vídeo diz o nome, e o microfone do atalho também ouve o vídeo.
+
+**Quando o sistema não diz se há uma chamada, o atalho basta** (decidido em 27/12/2026). O macOS 14.0 e 14.1 não dizem isso, nem se há som, e a leitura pode falhar em qualquer sistema. Sem a exceção, nenhum “sim” valeria ali. Quem segura a tecla está no computador; o nome e a palavra sozinha não mostram isso. Se algo diz que havia som, vale a regra do som. Ninguém ter olhado na hora certa não é o sistema não saber (`AnswerGate.Sign.unseen`): a pílula pede de novo. **O que se aceita com isso:** no macOS 14.0 e 14.1, um vídeo que diga “sim” enquanto a pessoa segura o atalho sobre a pergunta aprova, porque ali o app não tem como saber que ele toca.
+
+O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita aprova, com qualquer som, menos quando a tela tentou dar ordens ou não se sabe qual é o alvo: ali o texto pode ter vindo dela, e resta o clique ou a voz.
 
 **A frase inteira tem de ser uma aprovação:** “sim”, “pode”, “confirmar”, ou uma delas com o ato da pergunta (“pode apagar”). “Sim, mas não” e “pode… espera” recusam. Entre recusar e aprovar, recusa. O ato de outra pergunta não aprova esta.
 
@@ -277,7 +283,7 @@ Sem o nome do agente e sem o atalho, enquanto a pergunta está na tela, só resp
 
 Numa pergunta sobre um item da tela (“Repostar o post de Bento Reis?”), dizer de volta o ato é dizer “sim”: “pode repostar”, “dá RT”, “yes, retweet it”. Aprova quem já podia aprovar com “sim”, e ninguém mais. O verbo sozinho (“segue”) e o ato de responder, comentar ou seguir (“pode responder”, “pode seguir”), que se dizem em qualquer conversa, precisam do nome do agente ou do atalho. O ato com o nome do item (“reposta o do Bento”), que é quase a própria pergunta ouvida de volta, também. Se a pergunta mostra outra coisa, como um preço, o ato não responde a ela.
 
-Razão: um vídeo, uma chamada ou um áudio podem dizer “Versailles, confirmar”, e o alto-falante pode repetir a própria pergunta. Por isso as palavras nunca bastam enquanto o computador toca e nada prova a sala. Na chamada, do outro lado há uma pessoa, que ouve o que foi pedido e pode dizer o nome de propósito. O que é uma chamada, e o que cada sistema sabe dizer, está em [`contratos.md`](../arquitetura/contratos.md) (`MediaPlaybackProbing.isInACall`). Quando o sistema não sabe, conta como chamada.
+Razão: um vídeo, uma chamada ou um áudio podem dizer “Versailles, confirmar”, e o alto-falante pode repetir a própria pergunta. Por isso as palavras nunca bastam enquanto o computador toca e nada prova a sala. Na chamada, do outro lado há uma pessoa, que ouve o que foi pedido e pode dizer o nome de propósito. O que é uma chamada, e o que cada sistema sabe dizer, está em [`contratos.md`](../arquitetura/contratos.md) (`MediaPlaybackProbing.isInACall`). Quando o sistema não sabe, conta como chamada, menos para quem segura o atalho sem som conhecido.
 
 ### 6.4 “Permitir nesta sessão”
 

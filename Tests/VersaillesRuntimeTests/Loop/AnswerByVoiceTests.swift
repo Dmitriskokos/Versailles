@@ -12,13 +12,15 @@ struct AnswerByVoiceTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var playing: Bool? = false, asked = 0
-        private let call: Bool?
+        private var call: Bool?
         init(call: Bool? = false) { self.call = call }
+        /// The system stops saying what plays, and whether it is a call.
+        func goesDark() { lock.withLock { (playing, call) = (nil, nil) } }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? { lock.withLock { asked += 1; return playing } }
         var timesAsked: Int { lock.withLock { asked } }
-        func isInACall() async -> Bool? { call }
+        func isInACall() async -> Bool? { lock.withLock { call } }
     }
 
     /// The volume of this Mac. `answers`: what becomes of being asked for silence.
@@ -64,10 +66,10 @@ struct AnswerByVoiceTests {
         let voice: FakeVoiceIO, listener: StopOnlyListener, coordinator: SessionCoordinator
         let observer: FakeObserver, screen: ObservationUpdate, silencer: Silencer?
         /// What the microphone makes of words, written in the last digits of when they were said.
-        enum Heard: UInt64 { case noProof = 1, room = 7, overNothing = 8 }
+        enum Heard: UInt64 { case noProof = 1, room = 7, overNothing = 8, theComputer = 9 }
         private static let portuguese = SpokenMessages.isPortuguese()
         static let yes = AnswerGate.words(portuguese: portuguese)
-        static func line(_ reason: AnswerSetAside) -> String { reason.line(saying: yes) }
+        static func line(_ reason: AnswerSetAside, shortcut: String? = nil) -> String { reason.line(saying: yes, shortcut: shortcut) }
 
         /// `labels`: the buttons a plan clicks, one after the other. Each asks.
         /// The text of the screen went to the model, as in every request it plans. `injection`: how much it looks like orders.
@@ -100,6 +102,7 @@ struct AnswerByVoiceTests {
                         switch Heard(rawValue: ($1.first ?? 0) % 1_000) {
                         case .room?: .room
                         case .overNothing?: .silence
+                        case .theComputer?: .loudspeaker
                         case .noProof?, nil: nil
                         }
                     }, hostTime: { [time] in time.host }),
@@ -149,6 +152,17 @@ struct AnswerByVoiceTests {
                 session.say(text, wordTimes: heard.map { times(of: text, $0) })
                 #expect(await waitUntil { await listener.weighedForTesting > before }, "\(text)")
             }
+        }
+
+        /// The shortcut goes down over the question, and `words` are said with it held.
+        func hold(_ words: String, _ heard: Heard = .noProof) async throws {
+            let question = try #require(await coordinator.pendingQuestion)
+            #expect(await coordinator.beginHeldAnswer(for: question) == question)
+            time.advance(by: .seconds(1))
+            var said = LoopTestFixtures.transcript(words)
+            (said.origin, said.wordTimes) = (.shortcut, times(of: words, heard))
+            #expect(await coordinator.answer(said, to: question) == .taken)
+            await coordinator.endHeldAnswer()
         }
 
         /// Words that another microphone brings, begun now, a second after whatever was there before.
@@ -333,11 +347,75 @@ struct AnswerByVoiceTests {
         bench.playback.play(nil)
         let turn = await bench.ask()
         await bench.listening()
-        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(.cannotTell) }, "from the start")
+        // With no shortcut to hold, there is the button.
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(.onlyWithTheShortcut) }, "from the start")
         await bench.say("Versailles, sim")
         await bench.settle()
-        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.cannotTell)] })
+        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.onlyWithTheShortcut)] })
         await bench.staysAsking()
+        await bench.end(turn)
+    }
+
+    /// `sound`: what the system says of it. macOS 14.0 and 14.1 say nothing at all.
+    @Test("where the system does not say whether it is a call, a yes counts with the shortcut held, and without it the pill asks for that", arguments: [
+        nil, false as Bool?,
+    ], ["Enviar", "Pagar agora", "Excluir permanentemente"])
+    func aCallNobodyCanTell(sound: Bool?, label: String) async throws {
+        let bench = Bench([label], shortcut: "Fn+Control", silencing: .impossible, call: nil), line = Bench.line(.onlyWithTheShortcut, shortcut: "Fn+Control")
+        #expect(line.contains("Fn+Control") && line.contains(Bench.yes))
+        bench.playback.play(sound)
+        let turn = await bench.ask()
+        await bench.listening()
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == line }, "from the start")
+        for (count, words) in ["sim", "Versailles, sim"].enumerated() {
+            await bench.say(words)
+            await bench.settle()
+            #expect(await waitUntil { await bench.overlay.hints.count == count + 1 }, "\(words)")
+            bench.time.advance(by: .seconds(2))
+        }
+        #expect(await Set(bench.overlay.hints) == [line])
+        await bench.staysAsking()
+        try await bench.hold("sim")
+        #expect(await bench.runs(), "at the first time")
+        await bench.end(turn)
+    }
+
+    /// Nothing is particular to an old macOS: this one said that all was quiet, until it said no more.
+    @Test("a system that stops saying what plays is as one that never did", arguments: [true, false])
+    func theReadingFails(held: Bool) async throws {
+        let bench = Bench(["Excluir permanentemente"], shortcut: "Fn+Control", silencing: .silent)
+        let turn = await bench.ask()
+        await bench.listening()
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == SpokenMessages.answerByVoice(saying: Bench.yes) })
+        bench.playback.goesDark()
+        await bench.plays(nil)
+        bench.time.advance(by: .seconds(3))
+        if held {
+            try await bench.hold("sim")
+            #expect(await bench.runs())
+        } else {
+            await bench.say("sim")
+            await bench.settle()
+            #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.onlyWithTheShortcut, shortcut: "Fn+Control")] })
+            await bench.staysAsking()
+        }
+        #expect(bench.silencer?.log == [])
+        await bench.end(turn)
+    }
+
+    @Test("where nobody can tell whether it is a call, the shortcut is no proof over what is known to play", arguments: [
+        (true as Bool?, Bench.Heard.noProof, false), (true, .room, true), (nil, .theComputer, false),
+    ])
+    private func theShortcutOverWhatPlays(sound: Bool?, heard: Bench.Heard, approves: Bool) async throws {
+        let bench = Bench(shortcut: "Fn+Control", silencing: .impossible, call: nil)
+        bench.playback.play(sound)
+        let turn = await bench.ask()
+        await bench.listening()
+        try await bench.hold("sim", heard)
+        if approves { #expect(await bench.runs()) } else {
+            #expect(await waitUntil { await bench.overlay.hints == [Bench.line(sound == true ? .mayBeTheComputer : .loudspeaker)] })
+            await bench.staysAsking()
+        }
         await bench.end(turn)
     }
 
@@ -809,7 +887,7 @@ struct AnswerByVoiceTests {
     @Test("a line about an answer set aside says what to do", arguments: AnswerSetAside.allCases)
     func whatToDo(_ reason: AnswerSetAside) {
         for (language, words) in [("pt-BR", "sim"), ("en-US", "yes")] {
-            let line = reason.line(saying: words, preferredLanguages: [language])
+            let line = reason.line(saying: words, shortcut: "Fn+Control", preferredLanguages: [language])
             #expect(line.contains("\(words)”") == (reason != .onlyByHand), "a voice answers with them, and what only a hand answers names none")
         }
         #expect(AnswerSetAside.mayBeTheCall.line(saying: "confirmar", preferredLanguages: ["pt-BR"])

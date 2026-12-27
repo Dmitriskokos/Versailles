@@ -80,7 +80,7 @@ struct AnswerGateTests {
             refusedAt: time == .refusedSince ? moment(19) : time == .refusedBefore ? moment(12) : nil, takesTyping: kind.takesTyping))
     }
 
-    /// 128,520 rows in all: none may approve with something wrong in it, and none may ask again with nothing wrong.
+    /// 228,480 rows in all: none may approve with something wrong in it, and none may ask again with nothing wrong.
     @Test("the whole table: origin, sound, call, measure, times, kind of question", arguments: origins)
     func theTable(origin: RequestOrigin) {
         var rows = 0, approved = 0, wronglyApproved: [String] = [], wronglyAsked: [String] = []
@@ -94,7 +94,10 @@ struct AnswerGateTests {
                                 let verdict = Self.decide(kind.yes, origin, time, kind, conversation: conversation, soundWhileSaid: marked,
                                                           voice: voice, sound: sound, call: call)
                                 let isSilent = sound == .no && call == .no && conversation != .playing && marked != true && (voice == nil || voice == .silence)
-                                let isPerson = origin == .typed ? kind.takesTyping && voice != .loudspeaker : voice == .room || isSilent
+                                // The system does not say whether it is a call, and nothing says that something played.
+                                let isHeldInTheDark = origin == .shortcut && call == .unknown && [.no, .unknown].contains(sound)
+                                    && conversation != .playing && marked != true && (voice == nil || voice == .silence)
+                                let isPerson = origin == .typed ? kind.takesTyping && voice != .loudspeaker : voice == .room || isSilent || isHeldInTheDark
                                 let isRight = time.isGood(for: origin) && isPerson
                                 rows += 1
                                 if verdict == .approves { approved += 1 }
@@ -107,7 +110,7 @@ struct AnswerGateTests {
                 }
             }
         }
-        #expect(rows == Time.allCases.count * 5 * 6 * 7 * 9)
+        #expect(rows == Time.allCases.count * 5 * 6 * 7 * 16)
         #expect(approved > 0)
         #expect(wronglyApproved.isEmpty, "\(wronglyApproved.count): \(wronglyApproved.prefix(5))")
         #expect(wronglyAsked.isEmpty, "\(wronglyAsked.count): \(wronglyAsked.prefix(5))")
@@ -171,9 +174,25 @@ struct AnswerGateTests {
         #expect(reason(.refusedSince) == .asksAgain(.refusedToo))
         #expect(reason(sound: .yes) == .asksAgain(.saidOverSound) && reason(voice: .mixed) == .asksAgain(.saidOverSound))
         #expect(reason(call: .yes) == .asksAgain(.mayBeTheCall) && reason(sound: .yes, call: .yes) == .asksAgain(.mayBeTheCall))
-        #expect(reason(sound: .unknown) == .asksAgain(.cannotTell) && reason(call: .unknown) == .asksAgain(.cannotTell))
+        #expect(reason(sound: .unknown) == .asksAgain(.cannotTell) && reason(sound: .unseen, call: .unseen) == .asksAgain(.cannotTell))
+        #expect(reason(call: .unknown) == .asksAgain(.onlyWithTheShortcut) && reason(sound: .unknown, call: .unknown) == .asksAgain(.onlyWithTheShortcut))
+        #expect(reason(sound: .yes, call: .unknown) == .asksAgain(.saidOverSound) && reason(voice: .partly, call: .unknown) == .asksAgain(.saidOverSound))
         #expect(reason(voice: .loudspeaker) == .asksAgain(.loudspeaker))
         #expect(Self.decide("sim", .typed, .byItsWords, .forTheScreen) == .asksAgain(.onlyByHand))
+    }
+
+    /// macOS 14.0 and 14.1 say nothing of sound nor of calls, and any system may fail to.
+    @Test("where nobody can tell whether it is a call, the shortcut held is enough, unless something is known to play", arguments: [
+        (Sign.unknown, Sign.unknown, nil as MeasuredVoice?, AnswerGate.Verdict.approves), (.no, .unknown, nil, .approves), (.unknown, .unknown, .silence, .approves),
+        (.unknown, .unknown, .loudspeaker, .asksAgain(.loudspeaker)), (.unknown, .unknown, .mixed, .asksAgain(.saidOverSound)),
+        (.yes, .unknown, nil, .asksAgain(.saidOverSound)), (.yes, .unknown, .room, .approves), (.unknown, .yes, nil, .asksAgain(.mayBeTheCall)),
+        // Nobody looked: that is no system that cannot say.
+        (.unseen, .unseen, nil, .asksAgain(.cannotTell)), (.unseen, .unknown, nil, .asksAgain(.cannotTell)), (.unknown, .no, nil, .asksAgain(.cannotTell)),
+    ])
+    func theShortcutInTheDark(sound: Sign, call: Sign, voice: MeasuredVoice?, verdict: AnswerGate.Verdict) {
+        for kind in Kind.allCases {
+            #expect(Self.decide("sim", .shortcut, .byItsWords, kind, voice: voice, sound: sound, call: call) == verdict, "\(kind)")
+        }
     }
 
     @Test("each reason says something of its own, in both languages")
@@ -220,11 +239,12 @@ struct AnswerGateTests {
         #expect(Self.history(blind: heard).during(span) == (sign == .yes ? .unknown : sign))
     }
 
-    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unknown), (10.2...10.4, .no), (0...10.2, .unknown), (12...14, .no), (10.4...20, .unknown)]
+    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unseen), (10.2...10.4, .no), (0...10.2, .unseen), (12...14, .no), (10.4...20, .unseen)]
         as [(ClosedRange<Double>, Sign)])
     func nobodyLooked(skipping: ClosedRange<Double>, sign: Sign) {
         #expect(Self.history(skipping: skipping).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == sign)
-        #expect(SignHistory(longestPause: .seconds(1)).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == .unknown)
-        #expect(Self.history().during(SpeechSpan(began: nil, end: Self.moment(11))) == .unknown)
+        #expect(SignHistory(longestPause: .seconds(1)).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == .unseen)
+        #expect(Self.history().during(SpeechSpan(began: nil, end: Self.moment(11))) == .unseen)
+        #expect(Self.history(blind: 0...20, skipping: skipping).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == (sign == .no ? .unknown : sign))
     }
 }

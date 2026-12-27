@@ -173,7 +173,7 @@ struct QuietWatchTests {
         #expect(await silencer.silent.count == 1)
         let unknown = Playback(call: nil)
         unknown.stop()
-        #expect(await QuietWatch(unknown).obstacle() == .cannotTell)
+        #expect(await QuietWatch(unknown).obstacle() == .onlyWithTheShortcut)
     }
 
     @Test("an answer may be from a call while one is heard, with no sound too, and when nobody can tell", arguments: [

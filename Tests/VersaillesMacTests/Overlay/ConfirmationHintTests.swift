@@ -89,7 +89,8 @@ struct ConfirmationHintTests {
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width }
         let longest = width("Clique no botão ou segure Option+Espaço e diga “pode mandar”")
         for reason in AnswerSetAside.allCases {
-            let line = reason.line(saying: language == "pt-BR" ? "pode apagar" : "yes, delete", preferredLanguages: [language])
+            let line = reason.line(saying: language == "pt-BR" ? "pode apagar" : "yes, delete",
+                                   shortcut: language == "pt-BR" ? "Option+Espaço" : "Option+Space", preferredLanguages: [language])
             #expect(width(line) <= longest, "\(line)")
         }
     }

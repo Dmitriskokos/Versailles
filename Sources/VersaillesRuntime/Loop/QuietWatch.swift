@@ -85,6 +85,7 @@ actor QuietWatch {
         await look()
         if calls.last == .yes { return .mayBeTheCall }
         if sounds.last == .yes { return .mayBeTheComputer }
+        if calls.last == .unknown { return .onlyWithTheShortcut }
         return sounds.last == .no && calls.last == .no ? nil : .cannotTell
     }
 
@@ -118,7 +119,7 @@ actor QuietWatch {
         let came: SoundSilence
         switch call {
         case .yes: came = .inACall
-        case .unknown: came = .impossible
+        case .unknown, .unseen: came = .impossible
         case .no:
             hasSilenced = true
             came = await silencer.silence(for: question)
@@ -152,7 +153,7 @@ struct SignHistory {
 
     init(longestPause: Duration) { self.longestPause = longestPause }
 
-    var last: AnswerGate.Sign { stretches.last?.sign ?? .unknown }
+    var last: AnswerGate.Sign { stretches.last?.sign ?? .unseen }
 
     /// A look takes a moment: silence is sure of when it was asked for, and anything else may be of the whole of it.
     mutating func note(_ sign: AnswerGate.Sign, asked: Instant, answered: Instant) {
@@ -167,17 +168,17 @@ struct SignHistory {
     /// What there was during `span`. What began after its end, or was over before it by more than `SpeechSpan.slack`, had nothing to do
     /// with it; when nobody looked at the right moment, nobody knows.
     func during(_ span: SpeechSpan) -> AnswerGate.Sign {
-        guard let began = span.began, let from = span.soundFrom, let first = stretches.first, first.from <= began else { return .unknown }
+        guard let began = span.began, let from = span.soundFrom, let first = stretches.first, first.from <= began else { return .unseen }
         var found: Set<AnswerGate.Sign> = []
         for (index, stretch) in stretches.enumerated() {
             let before = index > 0 ? stretches[index - 1] : nil, after = index + 1 < stretches.count ? stretches[index + 1] : nil
             // It may have begun as soon as nothing was last seen, and have gone on until nothing was seen again.
             if let before, before.to >= span.end { break }
-            if let before, stretch.from - before.to > longestPause, stretch.from > from { found.insert(.unknown) }
+            if let before, stretch.from - before.to > longestPause, stretch.from > from { found.insert(.unseen) }
             if stretch.to >= from || after.map({ $0.from > began }) ?? true { found.insert(stretch.sign) }
         }
         // Nobody has looked since.
-        if let last = stretches.last, last.to < span.end, span.end - last.to > longestPause { found.insert(.unknown) }
-        return found.contains(.yes) ? .yes : found.contains(.unknown) ? .unknown : .no
+        if let last = stretches.last, last.to < span.end, span.end - last.to > longestPause { found.insert(.unseen) }
+        return [.yes, .unseen, .unknown].first(where: found.contains) ?? .no
     }
 }
