@@ -53,10 +53,14 @@ struct OwnSoundOnASoundServerTests {
         try await Task.sleep(for: .seconds(5))
         let start = WindowsAudioInput.hostTimeNanos()
         // Somebody in the room is no sound of the computer.
+        // The word begins as the voice does: what was heard before it is what tells.
         try play(spoken, on: voice, role: voice == "air" ? "event" : nil)
         try await Task.sleep(for: .seconds(2))
-        let read: ParakeetHearing = { _ in ParakeetReading(text: "abre janela", wordMarks: [48_000, 52_000, 56_000]) }
-        let who = await RoomMicrophone.shared.played?.whoSaid("sim", at: [start + 400_000_000, start + 900_000_000], read: read)
+        // Over a loudspeaker the reader writes nothing, as of some pieces of a film: one word read as another would leave it in doubt
+        // whenever the canceller does not tell by itself, as on a busy computer.
+        let text = usual == "box" && voice == "air" ? "" : "abre janela"
+        let read: ParakeetHearing = { _ in ParakeetReading(text: text, wordMarks: text.isEmpty ? [] : [48_000, 52_000, 56_000]) }
+        let who = await RoomMicrophone.shared.played?.whoSaid("sim", at: [start + 150_000_000, start + 650_000_000], read: read)
         await input.stop()
         #expect(isProof ? who == .room : who != .room && who != .silence, "\(String(describing: who))")
     }
