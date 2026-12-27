@@ -36,6 +36,71 @@ import Testing
         }
     }
 
+    @Test func unpackRefusesWhatIsAlreadyInTheStagingFolder() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("Voz \(UUID())", isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let part = root.appendingPathComponent("engine.tar.bz2.part")
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        try #require(Data(base64Encoded: good)).write(to: part)
+        let archive = part.path
+        // An old file, a link and a folder under a library name are all refused,
+        // and what was there is left untouched.
+        for name in WindowsVoiceModel.engineParts.keys {
+            for occupied in [0, 1, 2] {
+                let folder = root.appendingPathComponent("out-\(name)-\(occupied)", isDirectory: true)
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                let target = root.appendingPathComponent("outside-\(name)-\(occupied)")
+                try Data("keep".utf8).write(to: target)
+                let there = folder.appendingPathComponent(name)
+                if occupied == 0 { try Data("keep".utf8).write(to: there) }
+                if occupied == 1 { try files.createSymbolicLink(at: there, withDestinationURL: target) }
+                if occupied == 2 { try files.createDirectory(at: there, withIntermediateDirectories: false) }
+                #expect(versailles_win_unpack_voice(archive, folder.path, WindowsVoiceModel.engineFolder) == 0)
+                #expect(try Data(contentsOf: target) == Data("keep".utf8))
+                if occupied == 0 { #expect(try Data(contentsOf: there) == Data("keep".utf8)) }
+                if occupied == 1 {
+                    #expect((try? files.destinationOfSymbolicLink(atPath: there.path)) == target.path)
+                }
+                if occupied == 2 {
+                    var isFolder: ObjCBool = false
+                    #expect(files.fileExists(atPath: there.path, isDirectory: &isFolder) && isFolder.boolValue)
+                }
+            }
+        }
+    }
+
+    @Test func replaceRemovesWhatIsThereWithoutTouchingALinkTarget() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let outside = root.appendingPathComponent("outside")
+        try Data("keep".utf8).write(to: outside)
+        for (name, occupied) in [("onnxruntime.dll", 0), ("sherpa-onnx-c-api.dll", 1), ("extra", 2)] {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            let there = folder.appendingPathComponent("library.dll")
+            if occupied == 0 { try Data("junk".utf8).write(to: there) }
+            if occupied == 1 { try files.createSymbolicLink(at: there, withDestinationURL: outside) }
+            if occupied == 2 {
+                try files.createDirectory(at: there, withIntermediateDirectories: false)
+                try Data("junk".utf8).write(to: there.appendingPathComponent("inside"))
+            }
+            // A file, a link and a folder under the name all come out; the
+            // link goes itself, what it points at is never touched.
+            try WindowsVoiceModels.replace(at: there)
+            #expect(!files.fileExists(atPath: there.path))
+            #expect(try Data(contentsOf: outside) == Data("keep".utf8))
+        }
+    }
+
+    @Test func failureInUseSpeaksOfAFileThatIsOpen() {
+        #expect(WindowsVoiceModels.Failure.inUse.text(preferredLanguages: ["pt"]) == "Um arquivo do motor de voz está aberto. Feche o Versailles, abra de novo e tente outra vez.")
+        #expect(WindowsVoiceModels.Failure.inUse.text(preferredLanguages: ["en"])
+            == "A voice engine file is open. Close Versailles, open it again and try again.")
+    }
+
     @Test func librariesWithTheRightNamesButWrongHashesAreNeverInstalled() async throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

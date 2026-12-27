@@ -3,11 +3,24 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace {
 using Byte = uint8_t;
@@ -19,10 +32,32 @@ void require(bool condition) {
     if (!condition) throw Invalid{};
 }
 
+// The staging folder is empty by contract: a library name that is already
+// there (file, link or folder) is an error, never something to write over.
+// The create is the check, so nothing can slip between looking and opening.
+std::FILE* createNew(const fs::path& path) {
+#if defined(_WIN32)
+    const std::wstring wide = path.wstring();
+    HANDLE file = CreateFileW(wide.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(file != INVALID_HANDLE_VALUE);
+    int handle = _open_osfhandle(reinterpret_cast<intptr_t>(file), _O_BINARY);
+    require(handle >= 0);
+    std::FILE* stream = _fdopen(handle, "wb");
+    require(stream != nullptr);
+    return stream;
+#else
+    int handle = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    require(handle >= 0);
+    std::FILE* stream = ::fdopen(handle, "wb");
+    require(stream != nullptr);
+    return stream;
+#endif
+}
+
 class Tar {
     fs::path folder;
     std::string prefix, longName;
-    std::ofstream output;
+    std::FILE* output = nullptr;
     size_t remaining = 0, total = 0, zeros = 0;
     unsigned found = 0;
     bool readingName = false;
@@ -81,16 +116,19 @@ class Tar {
         const char* libraries[] = {"onnxruntime.dll", "sherpa-onnx-c-api.dll"};
         for (unsigned i = 0; i < 2; ++i) {
             if (path != prefix + libraries[i]) continue;
-            require(remaining && !(found & (1u << i)));
+            require(remaining && !(found & (1u << i)) && !output);
             found |= 1u << i;
-            output.open(folder / libraries[i], std::ios::binary);
+            output = createNew(folder / libraries[i]);
         }
     }
 
 public:
-    Tar(fs::path directory, const std::string& source) : folder(directory), prefix(source + "/") {
-        output.exceptions(std::ios::badbit | std::ios::failbit);
+    Tar(fs::path directory, const std::string& source) : folder(directory), prefix(source + "/") {}
+    ~Tar() {
+        if (output) std::fclose(output);
     }
+    Tar(const Tar&) = delete;
+    Tar& operator=(const Tar&) = delete;
 
     void put(Byte byte) {
         require(total < 64 * 1024 * 1024);
@@ -103,9 +141,12 @@ public:
             longName = name(block, count);
             readingName = false;
         }
-        if (output.is_open()) output.write(reinterpret_cast<char*>(block), count);
+        if (output) require(std::fwrite(block, 1, count, output) == count);
         remaining -= count;
-        if (!remaining && output.is_open()) output.close();
+        if (!remaining && output) {
+            require(std::fclose(output) == 0);
+            output = nullptr;
+        }
     }
 
     bool complete() const { return total % 512 == 0 && zeros >= 2 && found == 3; }
