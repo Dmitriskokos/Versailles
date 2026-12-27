@@ -1,3 +1,4 @@
+import CWinNative
 import Foundation
 import VersaillesCore
 
@@ -16,13 +17,21 @@ final class PlayedSound: @unchecked Sendable {
     private var hasPlayed = false
     /// When each block that is still in it was heard, the oldest first.
     private var inside: [UInt64] = []
+    private let lock = NSLock()
+    /// The last block heard while another output played, and whether the usual one says it is for the ears.
+    private var elsewhereAt: UInt64?
+    private var isForTheEars = false
 
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
-    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker` and `endedAt`:
+    /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker`, `outputs` and `endedAt`:
     /// ``versailles_linux_audio_compared_callback``.
     func take(_ heard: UnsafeBufferPointer<Int16>, reference: (left: [Float], right: [Float])?, volume: Float, loudspeaker: Int,
-              endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
+              outputs: Int32 = 0, endedAt: UInt64) -> (samples: [Float], endedAt: UInt64) {
         let samples = heard.map { Float($0) / 32_768 }
+        lock.withLock {
+            if outputs & VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE != 0 { elsewhereAt = endedAt }
+            isForTheEars = outputs & VERSAILLES_LINUX_AUDIO_FOR_THE_EARS != 0
+        }
         guard loudspeaker != 0 else {
             return (finish().samples + samples, endedAt)
         }
@@ -54,7 +63,15 @@ final class PlayedSound: @unchecked Sendable {
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
     /// of `MusicFilter.whoSaid` in the Mac layer. Nil when nobody can tell.
     func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
-        guard let times, !times.isEmpty else { return nil }
+        guard let times, let first = times.min() else { return nil }
+        let measured = await measure(words, at: times, read: read)
+        // The canceller has only the usual output: with another one playing, while the words were said or a little before,
+        // the sound is no proof of anybody.
+        let elsewhere = lock.withLock { elsewhereAt }.map { $0 + Self.elsewhereStays >= first } ?? false
+        return elsewhere && (measured == .room || measured == .silence) ? nil : measured
+    }
+
+    private func measure(_ words: String, at times: [UInt64], read: ParakeetHearing?) async -> MeasuredVoice? {
         let reading = evidence.reading(ofWordsAt: times), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
         // Of a sound that comes out later than the canceller follows, what is left is all of it.
         if let measured = reading.origin.measured, knowsTheDelay || measured == .silence { return measured }
@@ -74,13 +91,35 @@ final class PlayedSound: @unchecked Sendable {
         case .loudspeaker: return .loudspeaker
         case .partly: return .mixed
         // One word may be the played one written another way ("OK" for "Okay").
-        case .room where comparison.compared < 2 && !comparison.isOneClearWord && !spoken.isEmpty: return .partly
+        case .room where comparison.compared < 2 && !comparison.isOneClearWord && !spoken.isEmpty
+            && !(lock.withLock { isForTheEars } && !knowsTheDelay && heardNothing(of: played, upTo: times)): return .partly
         // Asked over what has no words too, unlike on the Mac: this reader wrote nothing of some pieces of a film, whose own words
         // had a rhythm of 0.7 to 0.9 with it. Nobody's over music went above 0.3.
         case .room: return VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: comparison.compared) ? .room : .partly
         }
     }
 
+    /// Whether the microphone heard nothing of what played, at any delay, in the seconds up to the words, with a second of
+    /// sound or more before them to hear. It asks more of an output than what it says it is.
+    private func heardNothing(of played: (samples: [Float], start: Double), upTo times: [UInt64]) -> Bool {
+        guard let first = times.min(), var end = times.max() else { return false }
+        let before = max(0, Int((Double(first) / 1e9 - played.start) * EchoCanceller.sampleRate))
+        guard played.samples.prefix(before).count(where: { $0 != 0 }) >= Int(EchoCanceller.sampleRate) else { return false }
+        var isTold = false
+        // As many stretches as ``VoiceEvidence/delay(ofWordsAt:after:)`` looks at in one.
+        for _ in 0..<Self.stretchesBefore where end > Self.stretch {
+            if let found = evidence.delay(ofWordsAt: [end - Self.stretch, end]) {
+                if found.seconds != nil { return false }
+                isTold = true
+            }
+            end -= Self.stretch
+        }
+        return isTold
+    }
+
+    private static let stretch: UInt64 = 3_200_000_000
+    private static let stretchesBefore = 3
+    private static let elsewhereStays: UInt64 = 3_000_000_000
     /// Seconds more of what played: a word that starts right at its edge is not understood.
     private static let margin = 0.2
 }

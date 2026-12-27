@@ -57,7 +57,8 @@ struct VolumeOnASoundServerTests {
 
     /// A question takes the volume to zero so that a "sim" can count: what goes on playing there is no sound any more.
     @Test func whatPlaysOnASilentOutputIsNotHeard() async throws {
-        let modules = [try load("quiet"), try load("other")], player = Process(), second = Process()
+        // Outputs of a device, as the sound server tells them apart: without one behind it, zero says nothing (next test).
+        let modules = [try load("quiet", Self.device), try load("other", Self.device)], player = Process(), second = Process()
         defer {
             // Asked to end, `pacat` first plays what it has, which here has no end.
             for process in [player, second] where process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -97,33 +98,46 @@ struct VolumeOnASoundServerTests {
         #expect(try await isHeard(true))
     }
 
-    /// Headphones are heard by the person alone. What may be a loudspeaker is heard by the microphone, whatever else it says of itself.
-    @Test(arguments: [("headphone", false), ("headset", false), ("hands-free", true), ("speaker", true), ("internal", true), (nil, true)] as [(String?, Bool)])
-    func whatPlaysInHeadphonesIsNotHeard(_ shape: String?, _ isHeard: Bool) async throws {
-        let device = try shape.map { try load("device", "sink_properties=device.form_factor=\($0)") } ?? load("device")
-        let modules = [device, try load("room", "sink_properties=device.form_factor=speaker")]
-        let players = ["device", "room"].map { output in
-            let player = Process()
-            player.executableURL = URL(fileURLWithPath: "/usr/bin/pacat")
-            player.arguments = ["--playback", "--device=\(output)", "/dev/zero"]
-            (player.standardOutput, player.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
-            return player
-        }
+    /// An output with no device behind it, as the ones programs make, may feed another one: what plays there counts.
+    @Test func zeroOnAnOutputWithNoDeviceCounts() async throws {
+        let module = try load("virtual"), player = try playing(on: "virtual")
         defer {
-            for player in players where player.isRunning { kill(player.processIdentifier, SIGKILL) }
-            for id in modules { _ = try? run("unload-module", id) }
+            kill(player.processIdentifier, SIGKILL)
+            _ = try? run("unload-module", module)
         }
-        func plays(_ said: () -> Bool?, _ expected: Bool) async throws -> Bool {
-            for _ in 0..<50 where said() != expected { try await Task.sleep(for: .milliseconds(100)) }
-            return said() == expected
-        }
-        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsPlaying, false))
-        try players[0].run()
-        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsPlaying, true))
-        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsAudible, isHeard))
-        // The same with a loudspeaker playing besides: that one is heard.
-        try players[1].run()
         #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsAudible, true))
+        for silenced in [["set-sink-volume", "virtual", "0%"], ["set-sink-mute", "virtual", "1"]] {
+            _ = try run(silenced)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsAudible() == true, "\(silenced)")
+        }
+    }
+
+    /// What an output says it is does not silence it: loudspeakers say they are headphones too. Who said the words decides.
+    @Test(arguments: ["headphone", "headset", "hands-free", "speaker"])
+    func whatAnOutputSaysItIsDoesNotSilenceIt(_ shape: String) async throws {
+        let module = try load("shaped", "\(Self.device) device.form_factor=\(shape)"), player = try playing(on: "shaped")
+        defer {
+            kill(player.processIdentifier, SIGKILL)
+            _ = try? run("unload-module", module)
+        }
+        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsAudible, true))
+    }
+
+    private static let device = "sink_properties=device.api=alsa"
+
+    private func playing(on output: String) throws -> Process {
+        let player = Process()
+        player.executableURL = URL(fileURLWithPath: "/usr/bin/pacat")
+        player.arguments = ["--playback", "--device=\(output)", "/dev/zero"]
+        (player.standardOutput, player.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+        try player.run()
+        return player
+    }
+
+    private func plays(_ said: () -> Bool?, _ expected: Bool) async throws -> Bool {
+        for _ in 0..<50 where said() != expected { try await Task.sleep(for: .milliseconds(100)) }
+        return said() == expected
     }
 
     private func load(_ name: String, _ more: String...) throws -> String {
