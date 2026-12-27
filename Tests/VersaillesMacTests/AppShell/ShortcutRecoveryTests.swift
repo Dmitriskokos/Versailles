@@ -122,6 +122,23 @@ struct ShortcutRecoveryTests {
         #expect(dismissed == 1)
     }
 
+    @Test func aCloudVoiceOutOfReachWithNothingHereSaysWhatToDoInThePill() async throws {
+        let model = InvocationPanelModel()
+        let hold = WatchdogClock()
+        let controller = InvocationPanelController(
+            model: model, voice: RecoveryOutOfReachVoice(), coordinator: RecoveryCoordinatorFake(),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: .milliseconds(80),
+            failureSleep: { _ in try await hold.wait() },
+            watchdogSleep: UnexercisedClocks.watchdogSleep,
+            present: {}, dismiss: {}, announce: { _ in })
+        await controller.prepareVoice()
+        controller.open()
+        await waitUntil { model.phase == .failed }
+        #expect(model.announcement == (try #require(OfflineSpeechToText.warning(for: OfflineSpeechToText.nobodyHears))))
+        controller.cancel()
+        await hold.expireAll()
+    }
+
     @Test func theShortcutTurnsAShownErrorIntoTheTypingField() async {
         let model = InvocationPanelModel()
         var dismissed = 0
@@ -395,6 +412,14 @@ private actor RecoveryFailingVoice: InvocationVoiceControlling {
     func startListening(locale: String, format: AudioFormat) async throws {
         throw VersaillesError.providerUnavailable("microphone")
     }
+    func stopListening() async {}
+}
+
+private actor RecoveryOutOfReachVoice: InvocationVoiceControlling {
+    nonisolated let events = AsyncStream<VoiceEvent> { _ in }
+    nonisolated let errors = AsyncStream<VersaillesError> { $0.yield(OfflineSpeechToText.nobodyHears) }
+    nonisolated let level = AsyncStream<Float> { _ in }
+    func startListening(locale: String, format: AudioFormat) async throws {}
     func stopListening() async {}
 }
 

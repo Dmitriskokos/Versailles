@@ -421,9 +421,15 @@ desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha o
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
 (`showWiFiSettings`). Nada nesse caminho usa a rede.
 
-Sem rede, a voz de nuvem não ouve nem fala: o Mac passa a usar o reconhecimento do próprio aparelho (Apple ou
-Parakeet, o que estiver pronto). Se nenhum estiver, `SystemControls.hearsWithoutNetwork` é falso e o aviso diz
-para religar pelo menu do Wi-Fi.
+Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
+`OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
+ainda pode ser lido aqui, e a voz nunca muda no meio. `NetworkLoss` lembra por 10 s que a rede caiu, para uma rede que
+oscila não trocar de voz a cada frase; depois disso, a frase seguinte volta para a voz escolhida. Ele só olha a rede
+quando há uma frase ou uma resposta, sem vigiar nada parado. Se nada no aparelho ouve e a nuvem não responde, a escuta
+fecha com `OfflineSpeechToText.nobodyHears` e a pílula mostra `warning(for:)`; `SystemControls.hearsWithoutNetwork` é
+falso, e o aviso de desligar o Wi-Fi diz para religar pelo menu. No Mac a voz do aparelho é Apple ou Parakeet, o que
+estiver pronto. No Windows, o Parakeet instalado já ouve primeiro; sem ele, a escuta fecha com o aviso, e a resposta é
+lida pela voz do Windows.
 
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
 (privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.

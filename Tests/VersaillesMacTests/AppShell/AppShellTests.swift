@@ -1718,7 +1718,7 @@ struct AppShellTests {
 
     /// Wi-Fi off takes the voice in the cloud with it, and asking for Wi-Fi back still has to be heard.
     @Test(arguments: [AppleSpeechReadiness.ready, .requiresNewerMacOS])
-    func withNoNetworkTheCloudVoiceGivesWayToTheOneOnThisMac(_ onThisMac: AppleSpeechReadiness) async throws {
+    func theCloudVoiceHasTheOneOnThisMacBehindIt(_ onThisMac: AppleSpeechReadiness) async throws {
         let empty = ParakeetModelManager(modelDirectory: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString), files: [ParakeetModelFile(path: "model.bin", size: 1, sha256: "")])
         let fixture = try Fixture(parakeetManager: empty, appleAssets: FakeAppleAssets(onThisMac).assets, hasNetwork: { false })
@@ -1728,16 +1728,12 @@ struct AppShellTests {
         try await fixture.model.save(cloud, key: Secret(UUID().uuidString))
         try await fixture.model.choose(.cloudBYOK)
 
-        let (speech, synthesis) = try await fixture.model.voiceProviders()
-        let hears = await fixture.model.hearsWithoutNetwork()
-        if onThisMac == .ready {
-            #expect(speech.id.rawValue == "apple-speech")
-            #expect(synthesis == nil)
-            #expect(hears)
-        } else {
-            #expect(speech.id == cloud.id)
-            #expect(!hears)
-        }
+        let (speech, _) = try await fixture.model.voiceProviders()
+
+        // Still the chosen voice: what takes over does it sentence by sentence, inside the session.
+        #expect(speech.id == cloud.id)
+        #expect(speech is OfflineSpeechToText)
+        #expect(await fixture.model.hearsWithoutNetwork() == (onThisMac == .ready))
         #expect(fixture.transport.recordedRequests().isEmpty)
     }
 
