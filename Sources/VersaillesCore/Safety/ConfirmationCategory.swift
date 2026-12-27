@@ -428,8 +428,10 @@ public enum ConfirmationCategoryPolicy {
             // The person named the app and asked to open it (not "não abre o Terminal", not "lê sobre atalhos").
             return applicationNameFromUserRequest && intent.asksToOpen && !intent.isNegated(name)
         }
+        // "Avança" is that button by another name, and only the local grammar knows which one it is.
         if category == .payOrBuy, isClickLike(step.action),
-           intent.namesPaymentButton(committingNames(of: step, category: category, context: context)) { return true }
+           step.origin == .fastPath && intent.asksToStepForward
+            || intent.namesPaymentButton(committingNames(of: step, category: category, context: context)) { return true }
         // For deletion and group messages the request must also name the act.
         switch DialogPurpose.of(step.action, target: context.target) {
         case .erase: return intent.acts.contains(.deletePermanently)

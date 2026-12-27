@@ -398,7 +398,7 @@ public struct CommandGrammar: Sendable {
 
     // MARK: - navigation
 
-    private static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
+    static let forwardPhrases: Set<String> = ["avanca", "avance", "go forward"]
     private static let goingOn: Set<String> = ["avancar", "continuar", "prosseguir", "continue", "proceed"]
     private static let nextWords: Set<String> = ["proximo", "proxima", "seguinte", "next"]
     private static let steps: Set<String> = ["passo", "etapa", "pergunta", "questao", "step", "stage", "question"]

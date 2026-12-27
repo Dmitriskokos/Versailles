@@ -616,6 +616,9 @@ struct RequestIntent {
         }
     }
 
+    /// "Avança": the local grammar's words for the one button that goes on.
+    var asksToStepForward: Bool { CommandGrammar.forwardPhrases.contains(Self.words(normalizedText).joined(separator: " ")) }
+
     static let pressVerbs = ActionVerbs.forms(["clicar", "apertar", "tocar", "pressionar"]).union(["click", "press", "tap", "hit"])
     /// "Toca Send in the Clowns" plays a song; "toca em enviar" and "toca o botão enviar" touch a control.
     static let playingVerbs = ActionVerbs.forms(["tocar"])
