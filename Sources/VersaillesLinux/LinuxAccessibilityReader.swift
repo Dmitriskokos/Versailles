@@ -378,6 +378,8 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         var shown: [Rect]
         /// The password fields in it. Nil when nobody could tell.
         var fields: [Rect]?
+        /// Where something may be drawn that its program does not tell of.
+        var untold: [Rect] = []
 
         /// What to paint for it in a picture taken between two readings: the fields alone when both name the same places. Otherwise the window
         /// whole: it could not be checked, or a field may have been anywhere between the two.
@@ -399,11 +401,16 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         /// The windows that tell what is in them some time after it is drawn.
         var late: [Late] = []
 
-        /// - Parameter answers: the password fields of each part of `look`, in the same order.
-        init(_ look: Look, answers: [[Rect]?]) {
+        /// - Parameter answers: what is private of each part of `look`, in the same order.
+        init(_ look: Look, answers: [AccessibilityBus.Private?]) {
             rects = look.rects
-            for (part, fields) in zip(look.parts, answers) { windows[part.window.id] = Secrets(shown: part.shown, fields: fields) }
+            for (part, found) in zip(look.parts, answers) {
+                windows[part.window.id] = Secrets(shown: part.shown, fields: found?.fields, untold: found?.untold ?? [])
+            }
         }
+
+        /// Where what is drawn, if anything, is covered.
+        static func untold(before: Hidden, after: Hidden) -> [Rect] { (Array(before.windows.values) + Array(after.windows.values)).flatMap(\.untold) }
 
         static func paint(before: Hidden, after: Hidden) -> [Rect] {
             before.rects + after.rects + Set(before.windows.keys).union(after.windows.keys).flatMap { Secrets.paint(before.windows[$0], after.windows[$0]) }
@@ -497,14 +504,14 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         async let late = bus.together(look.parts) { [bus] part in
             await bus.lateness(of: part.window).map { Late(window: part.window, shown: part.shown, latest: $0, wasBusy: isBusy) }
         }
-        let answers = await bus.together(look.parts) { [bus] part -> [Rect]? in
+        let answers = await bus.together(look.parts) { [bus] part -> AccessibilityBus.Private? in
             let window = part.window
             if window.isMenu, let holder = await bus.holder(of: window, among: windows, isEnlarged: state.isEnlarged) {
-                return await bus.secrets(of: holder, isEnlarged: state.isEnlarged)?.filter { $0.intersection(window.frame) != nil }
+                return await bus.secrets(of: holder, isEnlarged: state.isEnlarged).map { .init(fields: $0.fields.filter { $0.intersection(window.frame) != nil }) }
             }
             let fields = await bus.secrets(of: window, isEnlarged: state.isEnlarged)
             guard fields == nil, window.isMenu else { return fields }
-            return await bus.isClearWithItsWindows(window, isEnlarged: state.isEnlarged) ? [] : nil
+            return await bus.isClearWithItsWindows(window, isEnlarged: state.isEnlarged) ? .init() : nil
         }
         var hidden = Hidden(look, answers: answers)
         hidden.late = await late.compactMap { $0 }
