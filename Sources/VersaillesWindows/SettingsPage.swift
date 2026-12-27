@@ -14,12 +14,12 @@ enum SettingsLine: Equatable, Sendable {
     }
     enum Look: String, Sendable { case plain, main, link }
     /// What is drawn on a button without words: a character of the icon font of Windows.
-    enum Icon: String, Sendable { case up = "\u{E74A}", down = "\u{E74B}", edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}" }
+    enum Icon: String, Sendable { case edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}" }
     /// `key`: the key is there, with the drawing of one.
     /// `accent`: a small label in the colour of what is chosen, at the right end of its row.
     enum Tone: String, Sendable { case plain, ok, bad, key, accent }
     /// The drawing in a circle before the words. Only for the eye: the words of the line say the same.
-    enum Mark: String, Sendable { case none = "", computer, cloud, check, attention, words, voice }
+    enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice }
     /// What is under a row: its card, only a thin line below it, or nothing.
     enum Surface: String, Sendable { case card = "", line, bare }
     /// The bar with a theme, drawn beside its option.
@@ -45,9 +45,7 @@ enum SettingsLine: Equatable, Sendable {
     case handle(String, up: String, down: String)
     /// `word`: beside the switch, what it does when it is on. Its card is then marked as chosen.
     case toggle(String, Bool, enabled: Bool = true, word: String = "", side: Side = .right)
-    /// `aside`: a small label in the accent colour, at the right end.
-    case option(String, value: String, on: Bool, title: String, detail: String, badge: String = "", sample: Sample = .none, word: String = "",
-                mark: Mark = .none, surface: Surface = .card, aside: String = "")
+    case option(String, value: String, on: Bool, title: String, detail: String, badge: String = "", sample: Sample = .none, word: String = "")
     case list(String, value: String, width: Int, [Choice])
     case text(String, value: String, width: Int, hint: String = "")
     /// `typed`: something was typed in it and is not saved. What it was is never said back to the window.
@@ -99,8 +97,8 @@ enum SettingsLine: Equatable, Sendable {
         case let .handle(id, up, down): [["handle", id, up, down]]
         case let .toggle(id, on, enabled, word, side):
             [["switch", id, on ? "1" : "0", enabled ? "" : "off", word] + Self.ifAny(side == .left ? side.rawValue : "")]
-        case let .option(id, value, on, title, detail, badge, sample, word, mark, surface, aside):
-            [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word] + Self.ifAny(mark.rawValue, surface.rawValue, aside)]
+        case let .option(id, value, on, title, detail, badge, sample, word):
+            [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word]]
         case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, $0.title] }
         case let .text(id, value, width, hint): [["text", id, value, String(width), hint]]
         case let .secret(id, typed, hint): [["secret", id, typed ? "1" : "0", hint]]
