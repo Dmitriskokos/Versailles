@@ -11244,12 +11244,13 @@ public actor SessionCoordinator {
         let start = ContinuousClock.now
         await dependencies.eventBus.publish(.stepProposed(step))
         let result: SettingResult
-        var openedSettings = false
+        var openedSettings = false, hasMoreToDo = false
         if step.origin == .fastPath, let transcript = turnRequest?.transcript,
            // Read as the router read it, with the same list of apps: the sentence may open one too.
-           FastPathEngine(appResolver: applicationResolver).evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
-               .actions.contains(step.action),
-           canContinueGeneration(generation) {
+           case let asked = FastPathEngine(appResolver: applicationResolver)
+               .evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions,
+           asked.contains(step.action), canContinueGeneration(generation) {
+            hasMoreToDo = asked.last != step.action
             switch setting {
             case let .volume(percent): result = await dependencies.controls.setVolume(percent)
             case let .brightness(change): result = await dependencies.controls.setBrightness(change)
@@ -11281,6 +11282,8 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
         switch result {
         case .changed: return .continueTurn
+        // It is as they asked: the app of the same sentence neither stays closed nor waits for words about this.
+        case .already where hasMoreToDo: return .continueTurn
         case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
         case .unavailable: await presentFailure(Self.noControl(of: setting), generation: generation)
         case .failed:
