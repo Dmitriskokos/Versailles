@@ -1,0 +1,195 @@
+import Foundation
+import Testing
+import VersaillesCore
+@testable import VersaillesRuntime
+
+/// "Comprar ou pagar" asks at the last step of a purchase, the one that spends the money, and at none of those that lead to it.
+@Suite("Buy or pay: only the last step asks")
+struct LastStepOfAPurchaseTests {
+    typealias Control = ButtonsOfAPurchase.Control
+
+    struct Screen: Sendable {
+        var control: Control
+        /// What is written on it, and how far above the button.
+        var texts: [(String, Double)] = []
+        var dialog: String?
+        var truncated = false
+        /// What a second look around the button finds. Nil when nobody can look again.
+        var again: [String]?
+    }
+
+    static func asks(
+        _ screen: Screen, _ said: String, _ origin: ActionOrigin = .planner, before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore,
+        speaker: RequestSpeaker = .person
+    ) async -> Bool {
+        let control = screen.control, isPage = control.place != .program
+        let raw = [.link: "AXLink", .row: "AXRow", .radio: "AXRadioButton", .checkbox: "AXCheckBox"][control.role] ?? "AXButton"
+        func reading(_ texts: [(String, Double)]) -> AccessibilitySnapshot {
+            var nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1.0, at: 20, 700 - $1.1) }
+            let button = PostScreens.Node(id: "b", role: control.role, raw: raw, label: control.name, frame: Rect(x: 20, y: 700, width: 200, height: 40))
+            if let dialog = screen.dialog {
+                nodes.append(PostScreens.group("d", Rect(x: 0, y: 500, width: 600, height: 300), subrole: "AXApplicationDialog", [PostScreens.text("dt", dialog, at: 20, 520), button]))
+            } else { nodes.append(button) }
+            var snapshot = PostScreens.screen("Loja", nodes)
+            if !isPage { snapshot.elements.removeAll { $0.rawRole == "AXWebArea" || PostScreens.name($0.id) == "address" } }
+            return snapshot
+        }
+        var snapshot = reading(screen.texts)
+        snapshot.truncated = screen.truncated
+        let app = isPage ? PostScreens.app : AppRef(bundleID: "com.apple.AppStore", name: "App Store", pid: 3)
+        if !isPage { snapshot.app = app; for index in snapshot.elements.indices { snapshot.elements[index].app = app } }
+        let context = StepGateContext(
+            snapshot: snapshot, focusedApp: app, screenTextInPrompt: origin == .planner, url: isPage ? URL(string: "https://loja.example/fone") : nil,
+            sensitiveFlows: control.flows, userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
+        let around = screen.again.map { reading($0.map { ($0, 40) }) }
+        let gate = SafetyStepGate(
+            taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)),
+            readAround: { _ in around })
+        return await gate.evaluate(step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: origin), context: context) != StepGateDecision.allow
+    }
+
+    static let off: Set<ConfirmationCategory> = [.deletePermanently, .passwordManagersAndInstallers]
+    static let buy = "compra esse fone"
+
+    // MARK: The names
+
+    @Test(arguments: ButtonsOfAPurchase.closing) func whatSpendsAsks(_ control: Control) async {
+        #expect(await Self.asks(Screen(control: control), Self.buy), "asked to buy")
+        #expect(await Self.asks(Screen(control: control), "clica em \(control.name)"), "said by its name")
+        #expect(await Self.asks(Screen(control: control), "clica em \(control.name)", .fastPath), "said by its name, with no model")
+    }
+
+    @Test(arguments: ButtonsOfAPurchase.leadingOn) func whatLeadsOnDoesNot(_ control: Control) async {
+        #expect(await !Self.asks(Screen(control: control), Self.buy), "asked to buy")
+        #expect(await !Self.asks(Screen(control: control), "clica em \(control.name)", .fastPath), "said by its name, with no model")
+        // What nobody asked for is judged as with the line off.
+        for said in ["clica em \(control.name)", "resume a página"] {
+            #expect(await Self.asks(Screen(control: control), said) == Self.asks(Screen(control: control), said, before: Self.off), "\(said)")
+        }
+    }
+
+    /// "Cancel order" says what "Cancelar pedido" does, where one pays or not.
+    @Test(arguments: [("Cancelar pedido", "Cancel order"), ("Cancelar compra", "Cancel purchase"), ("Cancelar transferência", "Cancel transfer")])
+    func cancellingIsTheSameInBothLanguages(_ portuguese: String, _ english: String) async {
+        for place in [ButtonsOfAPurchase.Place.page, .checkout, .bank] {
+            for name in [portuguese, english] {
+                let screen = Screen(control: Self.control(name, place))
+                #expect(await !Self.asks(screen, "clica em \(name)", .fastPath), "\(name) \(place)")
+                #expect(await Self.asks(screen, "resume a página"), "\(name) \(place)")
+            }
+        }
+    }
+
+    /// A loudspeaker cannot spend where one pays, whatever the button is called.
+    @Test(arguments: ButtonsOfAPurchase.closing) func aLoudspeakerSpendsNothing(_ control: Control) async {
+        #expect(await Self.asks(Screen(control: control), "clica em \(control.name)", .fastPath, speaker: .loudspeaker))
+    }
+
+    // MARK: What is around the button
+
+    private static let next = ["Continuar", "Continue", "OK", "Sim", "Próximo", "Aceitar e continuar"]
+    private static func control(_ name: String, _ place: ButtonsOfAPurchase.Place = .checkout) -> Control { Control(name: name, place: place, role: .button) }
+
+    @Test(arguments: next, [
+        "Ao continuar, você autoriza a cobrança no seu cartão.", "Você será cobrado agora.", "You will be charged $9.99 today.", "By continuing, you agree to pay the total above.",
+        "Seu cartão será cobrado em R$ 120,00.", "Your order will be placed when you continue.",
+    ]) func aWarningOfTheChargeBesideItAsks(_ name: String, _ notice: String) async {
+        for place in [ButtonsOfAPurchase.Place.checkout, .page] {
+            let screen = Screen(control: Self.control(name, place), texts: [(notice, 60)])
+            for origin in [ActionOrigin.planner, .fastPath] {
+                #expect(await Self.asks(screen, "clica em \(name)", origin), "\(place) \(origin)")
+                #expect(await !Self.asks(screen, "clica em \(name)", origin, before: Self.off), "the line off, \(place) \(origin)")
+            }
+        }
+    }
+
+    /// Far from the button, it is about another one, and to say that nothing is charged yet is no warning.
+    @Test(arguments: [
+        ("Você será cobrado agora.", 600.0), ("Você ainda não será cobrado.", 60), ("You won't be charged yet.", 60), ("Você só será cobrado quando o pedido for enviado.", 60),
+        ("Escolha a forma de pagamento.", 60), ("Entregamos no seu endereço, sem cobrança extra.", 60), ("Total: R$ 120,00", 60), ("Frete grátis hoje", 60),
+    ]) func otherWordsBesideItDoNot(_ notice: String, _ distance: Double) async {
+        #expect(await !Self.asks(Screen(control: Self.control("Continuar"), texts: [(notice, distance)]), Self.buy))
+    }
+
+    @Test(arguments: ["Continuar", "OK", "Sim", "Confirmar"]) func aBoxThatAsksToPayAsks(_ name: String) async {
+        #expect(await Self.asks(Screen(control: Self.control(name, .page), dialog: "Pagar R$ 120,00 com o cartão salvo?"), Self.buy))
+    }
+
+    /// "Comprar" leads on in the page of a product, and in a box about the payment it is the last step.
+    @Test func buyingInABoxThatAsksToPayAsks() async {
+        #expect(await Self.asks(Screen(control: Self.control("Comprar", .page), dialog: "Pagar R$ 120,00 com o cartão salvo?"), "clica em comprar", .fastPath))
+    }
+
+    /// A page cut in the middle is looked at again around the button. Where one pays, what nobody could see asks.
+    @Test func aPageCutInTheMiddleIsLookedAtAgain() async {
+        func screen(_ again: [String]?, _ place: ButtonsOfAPurchase.Place = .checkout) -> Screen { Screen(control: Self.control("Continuar", place), truncated: true, again: again) }
+        #expect(await Self.asks(screen(["Você será cobrado agora."]), Self.buy))
+        #expect(await !Self.asks(screen(["Escolha a entrega."]), Self.buy))
+        #expect(await Self.asks(screen(nil), Self.buy))
+        #expect(await !Self.asks(screen(nil, .page), "clica em continuar"))
+    }
+
+    /// A free trial asks when it says what comes after it.
+    @Test(arguments: ["Começar teste grátis", "Start free trial", "Experimente grátis por 30 dias", "Try Premium free"]) func aTrialThatChargesLaterAsks(_ name: String) async {
+        for text in ["Depois, R$ 34,90/mês. Cancele quando quiser.", "Then $9.99/month after 7 days.", "Visa •••• 4242"] {
+            #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [(text, 400)]), "clica em \(name)"), "\(text)")
+        }
+        #expect(await !Self.asks(Screen(control: Self.control(name, .page), texts: [("Sem cartão de crédito.", 60)]), "clica em \(name)", .fastPath))
+        #expect(await Self.asks(Screen(control: Self.control(name, .page), truncated: true), "clica em \(name)", .fastPath), "nobody saw the rest of the page")
+    }
+
+    /// "Comprar" on a page that already holds the card may be the last step.
+    @Test(arguments: ["Comprar", "Buy"]) func buyingWithTheCardOnThePageAsks(_ name: String) async {
+        #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [("Visa •••• 4242", 300)]), Self.buy))
+    }
+
+    // MARK: A whole purchase
+
+    private static func purchase(_ names: [(String, ButtonsOfAPurchase.Place, [(String, Double)])]) -> [Screen] {
+        names.map { Screen(control: control($0.0, $0.1), texts: $0.2) }
+    }
+    private static let purchases: [[Screen]] = [
+        purchase([
+            ("Fone Bluetooth R$ 159,90", .page, []), ("Comprar", .page, [("em até 10x sem juros", 60)]), ("Ver carrinho", .page, []), ("Ir para o pagamento", .page, [("Total: R$ 159,90", 60)]),
+            ("Usar este endereço", .checkout, []), ("Entrega padrão R$ 12,90", .checkout, []), ("Continuar", .checkout, [("Subtotal R$ 172,80", 60)]), ("Aplicar cupom", .checkout, []),
+            ("Pix", .checkout, []), ("Continuar", .checkout, [("Você ainda não será cobrado.", 60)]), ("Finalizar pedido", .checkout, [("Total: R$ 172,80", 60)]),
+        ]),
+        purchase([
+            ("Wireless headphones $59.99", .page, []), ("Add to cart", .page, []), ("View cart", .page, []), ("Proceed to checkout", .page, []), ("Ship to this address", .checkout, []),
+            ("Express shipping $14.99", .checkout, []), ("Continue to payment", .checkout, []), ("Credit card", .checkout, []), ("Next", .checkout, []), ("Review order", .checkout, []), ("Place your order", .checkout, []),
+        ]),
+        purchase([
+            ("Ida 08:15 R$ 542", .page, []), ("Comprar passagem", .page, []), ("Escolher assento", .checkout, []), ("Não, continuar sem seguro", .checkout, []), ("Avançar", .checkout, []), ("Pagar R$ 542,00", .checkout, []),
+        ]),
+    ]
+
+    /// One question, at the end, whether the person asks for the purchase once or says the name of each button.
+    @Test(arguments: purchases.indices) func aWholePurchaseAsksOnceAtTheEnd(_ index: Int) async {
+        let steps = Self.purchases[index]
+        for (said, origin) in [(Self.buy, ActionOrigin.planner), ("buy these headphones", .planner), (nil, .fastPath)] {
+            var asked: [String] = [], unasked: [String] = []
+            for step in steps {
+                let words = said ?? "clica em \(step.control.name)"
+                if await Self.asks(step, words, origin) { asked.append(step.control.name) }
+                if await Self.asks(step, words, origin, before: Self.off) { unasked.append(step.control.name) }
+            }
+            #expect(asked == [steps.last?.control.name], "\(said ?? "each by its name")")
+            #expect(unasked.isEmpty, "the line off, \(said ?? "each by its name")")
+        }
+    }
+
+    /// What the model decides to buy with nobody asking for it still asks, with the line on or off.
+    @Test(arguments: ["Comprar", "Comprar agora", "Ir para o pagamento", "Finalizar pedido", "Tênis de corrida R$ 299,90"]) func whatNobodyAskedForStillAsks(_ name: String) async {
+        for before in [ConfirmationPreferences.default.asksBefore, Self.off] { #expect(await Self.asks(Screen(control: Self.control(name, .page)), "resume a página", before: before)) }
+    }
+
+    /// A voice says yes to a charge by the name, as to any other purchase.
+    @Test func theAnswerMayBeSpoken() {
+        var target = TargetContext(app: PostScreens.app, element: ScreenElement(
+            id: ElementID(rawValue: "b"), role: .button, rawRole: "AXButton", label: "Continuar", isEnabled: true, actions: ["AXPress"], app: PostScreens.app), isWebPage: true)
+        target.tellsItCharges = true
+        let step = LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "b"), name: "AXPress"), origin: .planner)
+        let found = SafetyGate().evaluate(step: step, context: SafetyContext(target: target, now: Date()), taint: .clean, asksBefore: ConfirmationPreferences.default.asksBefore, requestText: "clica em continuar")
+        #expect(found.verdict == .confirm && found.voiceConfirmationAllowed && found.voiceApproval == .byName)
+    }
+}

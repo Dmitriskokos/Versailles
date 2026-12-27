@@ -187,7 +187,7 @@ struct AroundTheButtonTests {
     func theButtonLeftOut() async throws {
         let enter = try #require(Action(line: "press return"))
         for reading in [Self.cut(Self.line(nil)), Self.leftOut(Self.line(nil))] {
-            for (button, before) in [("Excluir permanentemente", ConfirmationPreferences.default.asksBefore), ("Comprar", [.payOrBuy])] {
+            for (button, before) in [("Excluir permanentemente", ConfirmationPreferences.default.asksBefore), ("Comprar agora", [.payOrBuy])] {
                 for speaker in Self.everybody {
                     for asks in [true, false] {
                         #expect(await !Self.runs(enter, on: reading, said: "aperta o enter", by: speaker, asks: asks, before: before, readAround: { _ in Self.line(button) }), "\(button) \(speaker) \(asks)")

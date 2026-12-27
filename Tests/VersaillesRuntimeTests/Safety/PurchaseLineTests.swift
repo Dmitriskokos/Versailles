@@ -3,7 +3,7 @@ import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
 
-/// "Comprar ou pagar" asks at the click that closes a purchase, or may close it, and at no other. Turned off, it changes nothing.
+/// "Comprar ou pagar" asks at the click that closes a purchase, and at no other. Turned off, it changes nothing.
 @Suite("Buy or pay: one question at the click that buys")
 struct PurchaseLineTests {
     struct Scene: Sendable, CustomTestStringConvertible {
@@ -63,21 +63,18 @@ struct PurchaseLineTests {
         Scene(said: "click place order", label: "Place order"), Scene(said: "clica em enviar e pagar", label: "Enviar e pagar"), Scene(said: "click send & pay", label: "Send & pay"),
         Scene(said: "clica em fazer pedido", label: "Fazer pedido"), Scene(said: "clica em confirmar reserva", label: "Confirmar reserva"),
         Scene(said: "click complete purchase", label: "Complete purchase"), Scene(said: "clica em pedido expresso", label: "Pedido expresso"),
-        Scene(said: "clica em compra com 1 clique", label: "Compra com 1 clique"), Scene(said: "click order", label: "Order"),
+        Scene(said: "clica em compra com 1 clique", label: "Compra com 1 clique"),
         Scene(said: "clica em aprovar pagamento", label: "Aprovar pagamento"), Scene(said: "clica em dar lance", label: "Dar lance"), Scene(said: "clica em dê seu lance", label: "Dê seu lance"), Scene(said: "click submit bid", label: "Submit bid"),
         Scene(said: "click pay to reply", label: "Pay to reply"), Scene(said: "clica em pagar para responder", label: "Pagar para responder"),
         Scene(said: "click subscribe yearly", label: "Subscribe yearly"), Scene(said: "click subscribe free trial", label: "Subscribe free trial"),
         Scene(said: "clica em enviar pix", label: "Enviar Pix"), Scene(said: "clica em detalhes", label: "Detalhes", help: "Comprar agora"),
         // On a page of payment.
-        Scene(said: "compra esse fone", label: "Continuar", flows: [.checkout]), Scene(said: "compra esse fone", label: "OK", flows: [.checkout]),
-        Scene(said: "clica em continuar", label: "Continuar", flows: [.checkout]), Scene(said: "clica em enviar", label: "Enviar", flows: [.checkout]),
-        Scene(said: "click submit", label: "Submit", flows: [.checkout]), Scene(said: "click continue", label: "Continue", flows: [.banking]),
-        Scene(said: "buy these headphones", label: "Next", flows: [.checkout]), Scene(said: "clica em não, continuar sem seguro", label: "Não, continuar sem seguro", flows: [.checkout]), Scene(said: "compra esse fone", label: "Bora", flows: [.checkout]),
-        Scene(said: "clica em pagamento", label: "Pagamento", flows: [.checkout]), Scene(said: "clica em inscrever-se", label: "Inscrever-se", flows: [.checkout]),
+        Scene(said: "clica em enviar", label: "Enviar", flows: [.checkout]), Scene(said: "click submit", label: "Submit", flows: [.checkout]),
+        Scene(said: "clica em inscrever-se", label: "Inscrever-se", flows: [.checkout]), Scene(said: "clica em comprar", label: "Comprar", flows: [.checkout]),
+        Scene(said: "compra esse fone", label: "Bora", flows: [.checkout]),
         // The price is on it.
         Scene(said: "segue esse perfil", label: "Seguir por 9,90/mês", rationale: ItemRequest.rationale),
         Scene(said: "clica em seguir", label: "Seguir por 9,90/mês"), Scene(said: "click subscribe", label: "Subscribe · $4.99/month"),
-        Scene(said: "clica em meu pedido", label: "Meu pedido · R$ 90,00"),
         // It charges by what is beside it, or by what was asked.
         Scene(said: "se inscreve no canal", label: "Inscrever-se", texts: ["Visa •••• 4242"]), Scene(said: "click subscribe", label: "Subscribe", texts: ["$20/month"]),
         Scene(said: "assina o plano Pro", label: "Subscribe"), Scene(said: "clica em assinar", label: "Assinar"),
@@ -87,8 +84,8 @@ struct PurchaseLineTests {
         Scene(said: "abre o primeiro resultado", label: "Pagar conta de luz pela internet | Enel", role: .link, address: "https://outro.example/checkout"),
         Scene(said: "open the first link", label: "Buy now", role: .link, address: "https://site.example/item/7"),
         Scene(said: "open the first result", label: "Buy headphones for $30 | Shop", role: .link, address: "https://outro.example/fone"),
-        // A cell of a shop is the button itself when it is pressed by that name.
-        Scene(said: "clica em comprar", label: "Comprar, Dom Casmurro", role: .cell), Scene(said: "abre o pagar com pix", label: "Pagar com Pix, na hora", role: .row, flows: [.checkout]),
+        // The line of a list is the button itself when it is pressed by that name.
+        Scene(said: "abre o pagar com pix", label: "Pagar com Pix, na hora", role: .row, flows: [.checkout]),
     ]
 
     @Test(arguments: buying) func asksOnceWhoeverSpoke(_ scene: Scene) async {
@@ -118,13 +115,17 @@ struct PurchaseLineTests {
         Scene(said: "clica em transferir arquivos", label: "Transferir arquivos"), Scene(said: "clica em enviar agora", label: "Enviar agora"),
         Scene(said: "click transfer files", label: "Transfer files"), Scene(said: "clica em como pagar", label: "Como pagar"),
         Scene(said: "click how to order", label: "How to order"),
+        // It only leads on: the last step asks (`LastStepOfAPurchaseTests`).
+        Scene(said: "click order", label: "Order"),
+        Scene(said: "clica em continuar", label: "Continuar", flows: [.checkout]), Scene(said: "click continue", label: "Continue", flows: [.banking]),
+        Scene(said: "compra esse fone", label: "OK", flows: [.checkout]), Scene(said: "buy these headphones", label: "Next", flows: [.checkout]),
     ]
 
     @Test(arguments: free) func neverAsksWhoAskedWithTheShortcut(_ scene: Scene) async {
         for origin in Self.origins {
             #expect(await !Self.asks(scene, origin), "\(origin)")
-            // A page too long to be read whole says no more than that.
-            if !["Assinar o plano pessoal", "Subscribe to the Pro plan"].contains(scene.label) { #expect(await !Self.asks(scene, origin, whole: false), "\(origin), a long page") }
+            // A page too long to be read whole says no more than that. Where one pays, what was not read asks.
+            if scene.flows.isEmpty, !["Assinar o plano pessoal", "Subscribe to the Pro plan"].contains(scene.label) { #expect(await !Self.asks(scene, origin, whole: false), "\(origin), a long page") }
         }
     }
 
