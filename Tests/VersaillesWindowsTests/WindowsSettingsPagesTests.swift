@@ -49,8 +49,12 @@ extension HiddenSettings {
         let all = kinds.flatMap { kind in
             controls(kind).filter { GetWindowLongW($0, GWL_STYLE) & WS_VISIBLE != 0 }.map { control in
                 var r = place(of: control)
-                if kind == "EDIT" { InflateRect(&r, Int32(px(11)), Int32(px(6))) } // the box drawn around it
-                if kind == "LISTBOX" { InflateRect(&r, Int32(px(4)), Int32(px(4))) }
+                if GetParent(control) == popover, let pageWindow { // over the page: in its places, to compare with the margins
+                    withUnsafeMutablePointer(to: &r) { $0.withMemoryRebound(to: POINT.self, capacity: 2) { _ = MapWindowPoints(popover, pageWindow, $0, 2) } }
+                } else {
+                    if kind == "EDIT" { InflateRect(&r, Int32(px(11)), Int32(px(6))) } // the box drawn around it
+                    if kind == "LISTBOX" { InflateRect(&r, Int32(px(4)), Int32(px(4))) }
+                }
                 return (name: "\(kind) \(text(control))", control: control, at: r)
             }
         }
@@ -63,7 +67,8 @@ extension HiddenSettings {
             if Int(one.at.left) < px(20) || Int(one.at.right) > Int(page.right) - px(20) { wrong.append("\(one.name) leaves the page") }
             for other in all[(index + 1)...] {
                 var (a, b, both) = (one.at, other.at, RECT())
-                if IntersectRect(&both, &a, &b) { wrong.append("\(one.name) is over \(other.name)") }
+                // What is in the popover is over the page on purpose.
+                if GetParent(one.control) == GetParent(other.control), IntersectRect(&both, &a, &b) { wrong.append("\(one.name) is over \(other.name)") }
             }
             if one.name.hasPrefix("STATIC"), Int(one.at.right - one.at.left) < px(150), width(of: text(one.control), in: one.control) > Int(one.at.right - one.at.left) {
                 wrong.append("\(one.name) has little room")
@@ -184,7 +189,7 @@ extension WindowsPillTests {
         await bench.take("provider.back\t", "provider.edit:anthropic\t", "provider.edit.models\t")
         await bench.settings.provider.activeTask?.value
         let searchLines = await bench.settings.lines
-        #expect(searchLines.contains { if case .search("provider.edit.modelSearch", _, _, _, _, _, _) = $0 { true } else { false } })
+        #expect(searchLines.contains { if case .search("provider.edit.modelSearch", _, _, _, _, _, _, _) = $0 { true } else { false } })
         // Add provider chooser.
         await bench.take("provider.back\t", "provider.add\t")
         let addLines = await bench.settings.lines
