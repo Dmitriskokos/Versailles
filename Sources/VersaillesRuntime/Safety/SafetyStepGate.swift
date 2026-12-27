@@ -7,7 +7,10 @@ import VersaillesCore
 /// `isShellSurface`, `isSystemSettingsSurface`, `isPasswordManagerSurface`) is derived inside
 /// `SafetyStepGate` from these raw facts.
 public struct SafetyStepGateInput: Sendable {
-    public var snapshot: AccessibilitySnapshot?
+    public var snapshot: AccessibilitySnapshot? {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     /// Raw observation facts collected by the observation layer's `ScreenObserver`.
     public var observationMetadata: ObservationMetadata?
     public var focusedApp: AppRef?
@@ -248,6 +251,7 @@ public struct SafetyStepGate: StepGate {
             speaker: context.speaker,
             isWebPage: context.isWebPage
         )
+        input.reading = context.reading
         input.frontApplicationWasOpenedByThisRequest = context.frontApplicationWasOpenedByThisRequest
         input.frontApplicationWasCopiedFromByThisRequest = context.frontApplicationWasCopiedFromByThisRequest
         input.followsSensitiveApplication = context.followsSensitiveApplication
@@ -536,8 +540,8 @@ public struct SafetyStepGate: StepGate {
         target.wasCopiedFromByThisRequest = input.frontApplicationWasCopiedFromByThisRequest
         target.followsSensitiveApplication = input.followsSensitiveApplication
         target.isInsidePage = input.isWebPage && Self.isInsidePage(element, in: input.snapshot)
-        target.dialogText = input.snapshot.flatMap { DialogText.around(element, in: $0) }
-        target.mayShowADialog = input.snapshot.map { $0.truncated || $0.elements.contains(where: DialogText.isDialog) } ?? true
+        target.mayShowADialog = input.snapshot.map { $0.truncated || input.reading.hasDialog(in: $0) } ?? true
+        if target.mayShowADialog { target.dialogText = input.snapshot.flatMap { DialogText.around(element, in: $0) } }
         target.opensAnotherPage = input.isWebPage && element?.role == .link && PageLink.opensAnotherPage(input.linkAddress, from: input.url)
         target.leadsToAnotherPage = target.opensAnotherPage && !PageLink.leadsToAPayment(input.linkAddress)
         target.system = system
@@ -551,7 +555,7 @@ public struct SafetyStepGate: StepGate {
             }
         }
         target.surroundings = StepSurroundingsReader.read(
-            known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot)
+            known, target: element, focus: focusedSnapshotElement, flows: input.sensitiveFlows, again: input.again, in: input.snapshot, reading: input.reading)
         if SubscriptionButton.opensAPlan(element) { target.mayTakeAPayment = Self.mayTakeAPayment(input.snapshot) }
         if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot) }
         let asksToPay = preferences.asks(before: .payOrBuy)
@@ -560,8 +564,9 @@ public struct SafetyStepGate: StepGate {
         }
         let typesReturn = KeyOnAButton.typesReturn(known.action), isPressed = typesReturn || element.map { KeyOnAButton.presses(known.action, $0) } == true || Self.isAClick(known.action)
         // What the person is writing says nothing of the page.
-        let seen = asksToPay && isPressed && PaymentReading.matters(at: target, byReturn: typesReturn) ? input.snapshot.map { DialogText.withoutTheDraft(in: focusedSnapshotElement, of: $0).elements } : nil
-        let reading = seen.map { PaymentReading($0) }
+        let mayPay = asksToPay && isPressed && PaymentReading.matters(at: target, byReturn: typesReturn)
+        let payment = mayPay ? input.snapshot.map { input.reading.payment(in: $0, focus: focusedSnapshotElement) } : nil
+        let reading = payment?.reading, seen = payment?.elements
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
@@ -572,7 +577,7 @@ public struct SafetyStepGate: StepGate {
             target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: seen ?? snapshot.elements, reading: reading)
         }
         // Return in a field presses its button. When none is known, or it says nothing of paying, the form may still be the one that pays.
-        if asksToPay, isPressed, PaymentReading.matters(at: target, byReturn: typesReturn), !target.onlyLeavesTheCart {
+        if mayPay, !target.onlyLeavesTheCart {
             if let button = target.returnButton {
                 var there = target
                 there.element = button

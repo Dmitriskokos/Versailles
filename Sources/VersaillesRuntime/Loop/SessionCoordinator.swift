@@ -7837,7 +7837,7 @@ public actor SessionCoordinator {
             let sending = question == nil ? askedAboutSending(step, asked, reasons: evaluation?.reasons ?? [], target: approvedTarget, context: gateContext) : nil
             async let hasChanged = watchFields(of: sending)
             // What it deletes is found again by itself, below: the name that a gallery shows over the one chosen is no dialog that answers for it.
-            let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext.snapshot, isSending: sending != nil, reasons: evaluation?.reasons ?? []), askedAt = timeSource.now()
+            let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext, isSending: sending != nil, reasons: evaluation?.reasons ?? []), askedAt = timeSource.now()
             // Behind the lock or a permission window, a question is one that nobody sees.
             if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
             let outcome = if let sending, sending.message != nil, sending == approved { ConfirmationOutcome.approved } else {
@@ -9220,15 +9220,20 @@ public actor SessionCoordinator {
 
     /// Nil when `step` presses nothing, or no dialog is there and nothing is charged. An item has its own way to be found again after the yes, and so does a message written
     /// in the dialog, where other words come and go ("Rascunho salvo").
-    private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in snapshot: AccessibilitySnapshot?, isSending: Bool, reasons: [SafetyReason]) -> DialogAsked? {
+    private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in context: StepGateContext, isSending: Bool, reasons: [SafetyReason]) -> DialogAsked? {
         switch step.action {
         case .click, .performElementAction, .press: break
         default: return nil
         }
-        guard itemStep?.id != step.id, let snapshot,
+        guard itemStep?.id != step.id, let snapshot = context.snapshot,
               let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }) else { return nil }
         let words = isSending && DialogText.holdsAField(around: pressed, in: snapshot) ? nil : DialogText.around(pressed, in: snapshot)
-        let charge = Set(reasons).isDisjoint(with: [.payment, .purchase]) ? [] : PaymentReading(snapshot.elements).toPay(around: pressed)
+        let charge: Set<String>
+        if Set(reasons).isDisjoint(with: [.payment, .purchase]) { charge = [] }
+        else {
+            let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
+            charge = context.reading.payment(in: snapshot, focus: focus).reading.toPay(around: pressed)
+        }
         return words == nil && charge.isEmpty ? nil : DialogAsked(words: words, charge: charge, pressed: pressed)
     }
 

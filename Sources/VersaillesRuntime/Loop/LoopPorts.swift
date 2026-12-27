@@ -323,7 +323,10 @@ public extension TurnRouter {
 /// safety classification (own UI, shell surface, secure field, security dialog and similar)
 /// is derived inside the safety adapter so upstream wiring cannot silently drop a boolean.
 public struct StepGateContext: Sendable {
-    public var snapshot: AccessibilitySnapshot?
+    public var snapshot: AccessibilitySnapshot? {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var focusedApp: AppRef?
     public var elementOwner: AppRef?
     public var focusedElement: ObservedFocusedElement?

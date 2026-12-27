@@ -19,11 +19,11 @@ struct StepSurroundingsReader {
 
     static func read(
         _ step: ActionStep, target: ScreenElement?, focus: ScreenElement?, flows: Set<SensitiveFlow>, again: StepReread?,
-        in snapshot: AccessibilitySnapshot?
+        in snapshot: AccessibilitySnapshot?, reading: GateReading? = nil
     ) -> StepSurroundings {
         guard let snapshot, let part = Part(step.action, on: target) else { return StepSurroundings() }
         return StepSurroundingsReader(
-            step: step, target: target, focus: focus, flows: flows, again: again, snapshot: snapshot, tree: ScreenTree(snapshot)
+            step: step, target: target, focus: focus, flows: flows, again: again, snapshot: snapshot, tree: reading?.tree(in: snapshot) ?? ScreenTree(snapshot)
         ).read(part)
     }
 

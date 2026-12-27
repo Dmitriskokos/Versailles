@@ -1,0 +1,45 @@
+import Foundation
+import Testing
+import VersaillesCore
+@testable import VersaillesRuntime
+
+@Suite("A payment belongs to the page as it was read", .timeLimit(.minutes(1)))
+struct PaymentOnThePageTests {
+    typealias Shop = LastStepOfAPurchaseTests
+    typealias Answer = Shop.Answer
+    private let total = "Total: R$ 76,30", card = "Visa •••• 8193"
+
+    private func answer(
+        _ name: String, _ texts: [String], in place: ButtonsOfAPurchase.Place = .page,
+        cart: Bool = false, distance: Double = 60, help: String? = nil, origin: ActionOrigin = .fastPath,
+        said: String? = nil, off: Bool = false, speaker: RequestSpeaker = .person
+    ) async -> Answer {
+        let nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1, at: 20, 700 - distance - Double(texts.count - $0 - 1) * 25) }
+        var screen = PostScreens.screen("Loja", nodes + [PostScreens.button("b", name, at: 20, 700)])
+        screen.elements[screen.elements.count - 1].help = help
+        let context = StepGateContext(
+            snapshot: screen, focusedApp: PostScreens.app, screenTextInPrompt: origin == .planner,
+            url: URL(string: cart ? "https://loja.example/cart" : "https://loja.example/item"),
+            sensitiveFlows: place == .checkout ? [.checkout] : place == .bank ? [.banking] : [],
+            userRequestText: said ?? "clica em \(name)", turnID: UUID(), speaker: speaker, isWebPage: true)
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(off ? .init(asksBefore: Shop.off) : .default))
+        return Answer(await gate.evaluate(step: LoopTestFixtures.step(.on("1/b"), origin: origin), context: context))
+    }
+
+    @Test func aReadingIsSharedUntilThePageChanges() async {
+        let screen = PostScreens.screen("Loja", [PostScreens.text("t", total, at: 10, 550), PostScreens.button("b", "Concluir", at: 10, 700), PostScreens.button("coupon", "Aplicar cupom", at: 10, 760)])
+        let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore())
+        let context = StepGateContext(snapshot: screen, focusedApp: PostScreens.app, userRequestText: "clica em Concluir", turnID: UUID(), speaker: .person, isWebPage: true)
+        let step = LoopTestFixtures.step(.on("1/b"), origin: .fastPath)
+        _ = await gate.evaluate(step: LoopTestFixtures.step(.on("1/coupon"), origin: .fastPath), context: context)
+        #expect(!context.reading.hasReadPayment)
+        #expect(Answer(await gate.evaluate(step: step, context: context)) == .runs)
+        #expect(context.reading.hasReadPayment)
+        var changed = context
+        #expect(changed.reading === context.reading)
+        changed.snapshot?.elements.append(PostScreens.screen("Loja", [PostScreens.text("pay", card, at: 10, 590)]).elements.last!)
+        #expect(!changed.reading.hasReadPayment)
+        #expect(Answer(await gate.evaluate(step: step, context: changed)) == .pays)
+        #expect(Answer(await gate.evaluate(step: step, context: context)) == .runs)
+    }
+}
