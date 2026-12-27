@@ -23,6 +23,7 @@ final class HiddenSettings: @unchecked Sendable {
     let host = WindowsUIHost()
     private let lock = NSLock()
     private var changes: [String] = []
+    private var answers: [(change: String, run: @Sendable () -> Void)] = []
 
     init(_ page: [SettingsLine], _ section: SettingsSection? = nil) {
         host.onAction = { [weak self] action in
@@ -35,7 +36,25 @@ final class HiddenSettings: @unchecked Sendable {
         open(page, section)
     }
 
-    private func note(_ change: String) { lock.withLock { changes.append(change) } }
+    private func note(_ change: String) {
+        let answer = lock.withLock { () -> (@Sendable () -> Void)? in
+            changes.append(change)
+            return answers.firstIndex { $0.change == change }.map { answers.remove(at: $0).run }
+        }
+        answer?()
+    }
+
+    /// What the app does the next time it hears that, before the window goes on: it is the window's thread that runs it.
+    func answer(_ change: String, _ run: @escaping @Sendable () -> Void) { lock.withLock { answers.append((change, run)) } }
+
+    /// In an answer: the window does what it was asked before the answer ends, as when a dialog is open over it.
+    func atOnce(_ ask: (WindowsUIHost) -> Void) {
+        ask(host)
+        var message = MSG()
+        while PeekMessageW(&message, nil, UINT(WM_APP) + 1, UINT(WM_APP) + 1, UINT(PM_REMOVE)) { DispatchMessageW(&message) }
+    }
+
+    func close() { SendMessageW(window, UINT(WM_CLOSE), 0, 0) }
 
     func open(_ page: [SettingsLine], _ section: SettingsSection? = nil) {
         host.openSettings(SettingsLine.encode(page), section: section, hidden: true)
@@ -185,6 +204,64 @@ private nonisolated(unsafe) var announced: [HWND?] = []
         #expect(SettingsLine.encode([.row("a\tb", "c\r\nd\u{2028}e\0f"), .text("id", value: "g\nh", width: 9)]) == "row\ta b\tc d e f\ntext\tid\tg h\t9\t")
         #expect(SettingsLine.encode([.list("id", value: "b", width: 9, [.init(value: "a", title: "A")])]) == "list\tid\tb\t9\nitem\ta\tA")
     }
+}
+
+private func words(_ value: String = "", more: Bool = false) -> [SettingsLine] {
+    [.page(.voice, title: "Voz"), .row("Palavras"), .text("word", value: value, width: 200), .adder("add", "Adicionar")]
+        + (more ? [.row("Mais uma"), .toggle("more", false)] : [])
+}
+
+/// Something the person does with a change on its way: what the app hears first, and then, when it answers with the same page made again.
+private struct Way: CustomTestStringConvertible, Sendable {
+    let testDescription: String
+    var isOfWords = false, value = ""
+    let first: String
+    var then: [String] = []
+    /// What closing the window still tells: another field was not told yet.
+    var left: [String] = []
+    let act: @Sendable (HiddenSettings) throws -> Void
+
+    func page(more: Bool = false) -> [SettingsLine] { isOfWords ? words(value, more: more) : sample(more: more) }
+
+    static let all = [
+        Way(testDescription: "leaving a field", first: "text=depois") {
+            let field = $0.controls("EDIT")[0]
+            $0.type("depois", in: field)
+            $0.leave(field)
+        },
+        Way(testDescription: "Enter", first: "text=depois", then: ["button="]) {
+            let field = $0.controls("EDIT")[0]
+            $0.enter(field)
+            $0.type("depois", in: field)
+            $0.press(VK_RETURN)
+        },
+        Way(testDescription: "another section", first: "text=depois", then: ["secret=chave"], left: ["secret=chave"]) {
+            $0.type("depois", in: $0.controls("EDIT")[0])
+            $0.type("chave", in: $0.controls("EDIT")[1])
+            SendMessageW($0.tabs[1], UINT(BM_CLICK), 0, 0)
+        },
+        Way(testDescription: "closing", first: "text=depois", then: ["secret=chave", "window.closed="], left: ["secret=chave"]) {
+            $0.type("depois", in: $0.controls("EDIT")[0])
+            $0.type("chave", in: $0.controls("EDIT")[1])
+            $0.close()
+        },
+        Way(testDescription: "an open list", first: "list=a") {
+            let list = $0.controls("COMBOBOX")[0]
+            $0.drop(list)
+            for key in [VK_UP, VK_RETURN] { SendMessageW(list, UINT(WM_KEYDOWN), WPARAM(key), 1) }
+        },
+        Way(testDescription: "a comma", isOfWords: true, first: "word=voz,") { $0.type("voz,", in: $0.controls("EDIT")[0]) },
+        Way(testDescription: "the button that adds", isOfWords: true, first: "word=voz", then: ["add="]) {
+            $0.type("voz", in: $0.controls("EDIT")[0])
+            try $0.click("Adicionar")
+        },
+        Way(testDescription: "Backspace in an empty field", isOfWords: true, value: "voz", first: "word=", then: ["add=newest"]) {
+            let field = $0.controls("EDIT")[0]
+            $0.enter(field)
+            $0.type("", in: field)
+            $0.press(VK_BACK)
+        },
+    ]
 }
 
 extension WindowsPillTests {
@@ -675,6 +752,76 @@ extension WindowsPillTests {
         }
         let (dark, light) = (try brightness(.dark), try brightness(.light))
         #expect(light > dark)
+    }
+
+    @Test(arguments: Way.all) private func theAppMayCloseTheWindowInTheMiddleOfWhatItHears(_ way: Way) throws {
+        let settings = HiddenSettings(way.page())
+        defer { settings.host.stop() }
+        settings.answer(way.first) { settings.close() }
+        try way.act(settings)
+        settings.settle()
+        #expect(settings.heard() == [way.first] + way.left + ["window.closed="])
+        #expect(settings.window == nil)
+        settings.open(way.page())
+        #expect(!settings.controls("EDIT").isEmpty, "and it opens again")
+    }
+
+    @Test(arguments: Way.all) private func theAppMayMakeThePageAgainInTheMiddleOfWhatItHears(_ way: Way) throws {
+        let settings = HiddenSettings(way.page())
+        defer { settings.host.stop() }
+        let before = settings.controls("EDIT")
+        settings.answer(way.first) { settings.atOnce { $0.updateSettings(SettingsLine.encode(way.page(more: true))) } }
+        try way.act(settings)
+        settings.settle()
+        #expect(settings.heard() == [way.first] + way.then, "each once, and what the person asked for is done")
+        if way.then.last == "window.closed=" { #expect(settings.window == nil); return }
+        #expect(settings.controls("EDIT") != before)
+        #expect(throws: Never.self) { try settings.button(way.testDescription == "another section" ? "Letra Y" : "Mais uma") }
+    }
+
+    @Test func anAnswerWithAnotherPageEndsWhatWasGoingOn() throws {
+        let other: [SettingsLine] = [.page(.general, title: "Outra"), .row("Outra"), .button("other", "Outro botão", .main)]
+        for way in Way.all.prefix(3) {
+            let settings = HiddenSettings(sample())
+            defer { settings.host.stop() }
+            settings.answer(way.first) { settings.atOnce { $0.updateSettings(SettingsLine.encode(other)) } }
+            try way.act(settings)
+            settings.settle()
+            #expect(settings.heard() == [way.first] + way.left, "\(way.testDescription)")
+            #expect(settings.tabs.map(settings.text) == ["Outra"], "\(way.testDescription)")
+            #expect(throws: Never.self) { try settings.button("Outro botão") }
+        }
+    }
+
+    @Test func theAppMayOpenItAgainAsSoonAsItHearsThatItClosed() throws {
+        let settings = HiddenSettings(sample())
+        defer { settings.host.stop() }
+        settings.answer("window.closed=") { settings.atOnce { $0.openSettings(SettingsLine.encode(sample()), section: nil, hidden: true) } }
+        settings.close()
+        settings.settle()
+        #expect(settings.heard() == ["window.closed="])
+        #expect(settings.controls("EDIT").count == 2)
+    }
+
+    /// The thread may have COM in the way Settings does not ask for. Then it is not of the window, and closing it leaves it there.
+    @Test func closingLeavesTheComOfTheThread() throws {
+        let settings = HiddenSettings(sample())
+        defer { settings.host.stop() }
+        nonisolated(unsafe) var started: HRESULT = -1
+        nonisolated(unsafe) var kind = APTTYPE_CURRENT
+        nonisolated(unsafe) var how = APTTYPEQUALIFIER_IMPLICIT_MTA
+        settings.answer("window.closed=") { started = CoInitializeEx(nil, 0) } // of many threads: the window asks for one
+        settings.close()
+        try #require(started >= 0)
+        settings.open(sample())
+        settings.close()
+        settings.open(sample())
+        settings.answer("window.closed=") {
+            _ = CoGetApartmentType(&kind, &how)
+            CoUninitialize()
+        }
+        settings.close()
+        #expect(kind == APTTYPE_MTA && how == APTTYPEQUALIFIER_NONE)
     }
 
     @Test func closingLeavesNothingBehind() throws {
