@@ -689,6 +689,7 @@ export class Interface {
         if (!this._bar.visible) return;
         this._layer.disconnectObject(this);
         this._layer.reactive = false;
+        // The keyboard goes back with it to the window that had it.
         if (this._grab) Main.popModal(this._grab);
         this._grab = null;
         // At once: a bar on its way out would still be there for the program's first look at the screen.
