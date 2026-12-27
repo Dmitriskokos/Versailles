@@ -37,6 +37,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         var selections: [ElementID: ElementSelection] = [:]
         var textFields: [ScreenElement]?
         var askedAgain: [ElementID] = []
+        var resolutions = 0
     }
 
     private let state: LockedState<State>
@@ -156,6 +157,16 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
             value.frontmost ?? value.snapshots.first?.app
         }
     }
+
+    /// The default answer, counted.
+    public func frontmostResolution() async throws -> FrontmostResolution {
+        let answer: FrontmostResolution = try await frontmostApplication().map { .external($0) } ?? .unknown
+        state.withValue { $0.resolutions += 1 }
+        return answer
+    }
+
+    /// How many times `frontmostResolution()` has been answered: a test changes what is in front only after that.
+    public var resolutionsAnswered: Int { state.withValue { $0.resolutions } }
 
     public func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
         try state.withValue { value in
