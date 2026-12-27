@@ -296,7 +296,7 @@ int readsOnlyNotices(IUIAutomationTreeWalker* walker, IUIAutomationElement* pare
     ComPtr<IUIAutomationElement> child;
     if (FAILED(walker->GetFirstChildElement(parent, child.out()))) return -1;
     while (child) {
-        if (--left < 0) return 0;
+        if (--left < 0) return -1; // not known to be only notices: cover the window whole
         if (isNotice(child.get())) {
             RECT at{};
             if (FAILED(child->get_CurrentBoundingRectangle(&at))) return -1;
@@ -354,6 +354,7 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
             if (!page) return true; // a menu or a bubble
         }
         if (FAILED(page->get_CurrentBoundingRectangle(&over))) return false;
+        if (IsRectEmpty(&over)) return false; // no place for the page: cover the window whole
         int left = 100;
         const int only = readsOnlyNotices(walker.get(), page.get(), notices, left);
         if (only < 0) return false;
@@ -377,14 +378,15 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
             && SUCCEEDED(uia->CreateOrCondition(isDialog.get(), isDialogBox.get(), either.out()));
         VariantClear(&name);
         int count = 0;
-        if (!isMade || FAILED(root->FindAll(TreeScope_Descendants, either.get(), dialogs.out())) || !dialogs
+        if (!isMade || FAILED(root->FindAll(TreeScope_Children, either.get(), dialogs.out())) || !dialogs
             || FAILED(dialogs->get_Length(&count)) || count <= 0) return false;
         for (int i = 0; i < count; ++i) {
             ComPtr<IUIAutomationElement> dialog;
             RECT at{};
             if (FAILED(dialogs->GetElement(i, dialog.out())) || !dialog || FAILED(dialog->get_CurrentBoundingRectangle(&at))) return false;
-            notices.push_back(at);
+            if (!IsRectEmpty(&at)) notices.push_back(at);
         }
+        if (notices.empty()) return false; // a notice with nowhere to be seen leaves the window covered whole
     }
     return notices.empty() || !IsRectEmpty(&over);
 }
@@ -396,6 +398,7 @@ bool coverAround(HWND window, const RECT& over, const std::vector<RECT>& notices
     if (!GetWindowRect(window, &all)) return false;
     covers.push_back(all);
     for (const RECT& notice : notices) {
+        if (IsRectEmpty(&notice) || IsRectEmpty(&over)) continue; // nothing that can be left in sight
         const bool isAllOfIt = notice.right - notice.left >= (over.right - over.left) * 9 / 10
             && notice.bottom - notice.top >= (over.bottom - over.top) * 9 / 10;
         if (!isAllOfIt) cutOut(covers, notice);
