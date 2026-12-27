@@ -529,6 +529,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         var dependencies = SessionCoordinator.Dependencies(
             router: hooks.router?(router) ?? router,
+            controls: listeningVolume.controls,
             gate: hooks.gate ?? gate,
             executor: hooks.executor ?? makeExecutor(),
             observer: hooks.observer ?? screenObserver,
@@ -584,7 +585,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             generator: generator,
             plannerPromptBuilder: PlannerPromptBuilder(configuration: Self.promptConfiguration),
             planParser: StreamingPlanParser(configuration: Self.parserConfiguration),
-            jevOnly: jevOnly
+            jevOnly: jevOnly,
+            settings: [.volume]
         )
         engine.onPlannerCall = { report in WindowsTrace.log(report.logLine) }
         engine.onDecisionCall = { report in WindowsTrace.log(report.logLine) }

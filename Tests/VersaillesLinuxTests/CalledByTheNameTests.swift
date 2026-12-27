@@ -84,7 +84,7 @@ private actor Planned: TurnRouter {
             if let router { assembly.test.router = { _ in router } }
             await assembly.setSilentMode(true)
             await assembly.start()
-            assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
+            await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
                                           InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
             await assembly.personReturned()
             assembly.applyWake(WakeSettings(isEnabled: name, phrases: ["Versailles"], followUpEnabled: window, followUpSeconds: 60, preferredLanguages: ["pt-BR"]))
