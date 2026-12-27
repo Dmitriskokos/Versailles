@@ -60,21 +60,27 @@ import VersaillesCore
 
     /// A speaker or a TV that holds the sound back 2 s, from the first sentence: what the microphone hears now was played long ago.
     /// `isFound`: the microphone has the sound of what played, late. Without it, nothing tells how late, and the words are looked for further back.
-    @Test("a video heard late is no person", arguments: [true, false])
-    func aVideoHeardLate(isFound: Bool) async {
-        let script = "hoje vamos ver uma coisa abre o Notas depois escolhe outra cor bonita pinta parede branca nova casa grande azul verde"
+    /// `moved`: it was another loudspeaker before, one that was heard in time: what was known of it says nothing of this one.
+    @Test("a video heard late is no person", arguments: [(true, false), (false, false), (true, true)])
+    func aVideoHeardLate(isFound: Bool, moved: Bool) async {
+        let script = "hoje vamos ver uma coisa abre o Notas depois escolhe outra cor bonita pinta parede branca nova casa grande azul verde rosa cinza"
             .split(separator: " ").map(String.init)
         // A word each 20 blocks of what plays, 0.32 s.
-        let each = 20, late = 125, blocks = 440
+        let each = 20, late = 125, first = moved ? 200 : 0, blocks = first + 440
         let sound = PlayedSound()
         for index in 0..<blocks {
             let samples = index * block..<(index + 1) * block
             let played = samples.map { FakeMusicMac.music($0) }
-            let microphone = samples.map { Int16(0.3 * FakeMusicMac.music(isFound ? $0 - late * block - 640 : $0 + 9_000_000) * 32_767) }
-            _ = microphone.withUnsafeBufferPointer { sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, endedAt: moment(index)) }
+            let microphone = samples.map { sample in
+                let heard = index < first ? sample - 640 : isFound ? sample - late * block - 640 : sample + 9_000_000
+                return Int16(0.3 * FakeMusicMac.music(heard) * 32_767)
+            }
+            _ = microphone.withUnsafeBufferPointer {
+                sound.take($0, reference: (played, played), volume: 1, loudspeaker: index < first ? 1 : 2, endedAt: moment(index))
+            }
         }
-        // The words heard from block 340 on were played 2 s before.
-        let heardAt = [340, 360, 380], said = heardAt.map { script[($0 - late) / each] }
+        // The words heard from here on were played 2 s before.
+        let heardAt = [340, 360, 380].map { first + $0 }, said = heardAt.map { script[($0 - late) / each] }
         let read: ParakeetHearing = { samples in
             guard let at = (0..<blocks * PlayedSound.block).first(where: { index in
                 (0..<4).allSatisfy { abs(FakeMusicMac.music(index + $0) - samples[$0]) < 1e-5 }
@@ -82,7 +88,7 @@ import VersaillesCore
             let words = script.enumerated().map { ($1, $0 * each * PlayedSound.block) }.filter { $0.1 >= at && $0.1 < at + samples.count }
             return ParakeetReading(text: words.map(\.0).joined(separator: " "), wordMarks: words.map { $0.1 - at } + [(words.last?.1 ?? at) - at + 1])
         }
-        #expect(await sound.whoSaid(said.joined(separator: " "), at: (heardAt + [400]).map(moment), read: read) == .loudspeaker)
+        #expect(await sound.whoSaid(said.joined(separator: " "), at: (heardAt + [first + 400]).map(moment), read: read) == .loudspeaker)
     }
 
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {
