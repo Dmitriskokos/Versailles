@@ -51,4 +51,11 @@ struct PaymentOnThePageTests {
         }
         #expect(await answer("Cancelar", [total, card]) == .runs)
     }
+
+    @Test func aNoticeBesideAnotherTextStillCounts() async {
+        for notice in ["você será cobrado agora", "your card will be charged now"] {
+            #expect(await answer("Continuar", ["Isto não cobra nada", notice], in: .checkout) == .pays)
+        }
+        #expect(await answer("Continuar", ["Isto não cobra nada"], in: .checkout) == .runs)
+    }
 }

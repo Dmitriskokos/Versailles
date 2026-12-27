@@ -220,6 +220,10 @@ public struct PaymentReading: Sendable {
             guard let text = texts.first else { continue }
             let isText = element.role == .staticText || element.role == .link
             if isText, goesOn, page(last) == page(index), Self.isInTheMiddle(text, after: found[found.count - 1].texts[0]), found[found.count - 1].texts[0].count + text.count <= longest, isRightAfter(element.frame, found[found.count - 1].frame) {
+                // A line may also stand on its own, even when the previous line runs into it.
+                let previous = found[found.count - 1].texts[0]
+                if last == found[found.count - 1].index { found[found.count - 1].texts.append(previous) }
+                found[found.count - 1].texts += texts
                 found[found.count - 1].texts[0] += " " + text
                 found[found.count - 1].frame = joined(found[found.count - 1].frame, element.frame)
             } else { found.append(Sentence(texts: texts, index: index, page: page(index), frame: element.frame)) }
