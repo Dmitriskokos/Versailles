@@ -89,11 +89,12 @@ extension WindowsSessionAssembly {
         await wake.controller?.settled()
     }
 
-    /// The screen locked, or somebody is here again: behind the lock nothing is heard.
+    /// The screen locked or only went dark, or somebody is here again: behind the lock, and with the screen off, nothing is heard.
     @MainActor func tellTheNameOfTheLock() async {
         guard let wake = voiceSession.wake else { return }
-        if voiceSession.isAway { wake.setTesting(false) }
+        if voiceSession.isAway || voiceSession.isDark { wake.setTesting(false) }
         // As it is now: the screen may have been unlocked before this had its turn.
+        voiceSession.tellsOfTheLock?(voiceSession.isDark ? .displayOff : .displayOn)
         voiceSession.tellsOfTheLock?(voiceSession.isAway ? .screenLocked : .screenUnlocked)
         await wake.controller?.settled()
     }
@@ -255,7 +256,7 @@ extension WindowsSessionAssembly {
         let controller = WakeController(status: wake.status, environment: environment, presence: SessionPresence(observe: { [voiceSession] tell in
                 voiceSession.tellsOfTheLock = tell
                 return { voiceSession.tellsOfTheLock = nil }
-            }, read: { [voiceSession] in .init(locked: !voiceSession.isMet, onScreen: true) }))
+            }, read: { [voiceSession] in .init(locked: !voiceSession.isMet, onScreen: true, displayAsleep: voiceSession.isDark) }))
 
         controller.open = { [weak self, weak wake] call in
             // Closed while it was being said: the person said no. Or said, in part, before the screen locked.

@@ -43,12 +43,16 @@ export default class Versailles extends Extension {
         this._programs = new Set();
         this._app = null;
         this._wayBack = new WayBack(PROGRAMS, metadata['version-name'], MessageTray);
+        // What is still to be told of why the person is away.
+        this._why = 0;
+        this._lockWatch = 0;
     }
 
     enable() {
         if (this._ending) GLib.source_remove(this._ending);
         this._ending = 0;
         this._turn = (this._turn ?? 0) + 1;
+        this._stopSayingWhy();
         // The buttons of the mouse a program holds down.
         this._held = new Map();
         const seat = global.stage.get_context().get_backend().get_default_seat();
@@ -79,7 +83,8 @@ export default class Versailles extends Extension {
         this._letGo();
         this._forgetDrawings();
         const isLocked = Main.sessionMode.isLocked;
-        for (const program of this._programs) program.tell('presence', {here: false, why: isLocked ? 'locked' : 'off'});
+        if (isLocked) this._sayWhy();
+        else this._tellAway('off');
         this._development?.destroy();
         this._watchers.clear();
         this._updateWatch();
@@ -93,6 +98,38 @@ export default class Versailles extends Extension {
             for (const program of [...this._programs]) program.close();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // MARK: Who is there
+
+    _tellAway(why) {
+        for (const program of this._programs) program.tell('presence', {here: false, why});
+    }
+
+    // The shield that locks also comes up when the screen only goes dark after a while. Which of the two it is shows once GNOME
+    // is done putting it up; a lock that comes later is told as it happens.
+    _sayWhy() {
+        this._why = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._why = 0;
+            const shield = Main.screenShield;
+            if (shield?.locked !== false) {
+                this._tellAway('locked');
+                return GLib.SOURCE_REMOVE;
+            }
+            this._tellAway('dark');
+            this._lockWatch = shield.connect('locked-changed', () => {
+                if (!shield.locked) return;
+                this._stopSayingWhy();
+                this._tellAway('locked');
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _stopSayingWhy() {
+        if (this._why) GLib.source_remove(this._why);
+        if (this._lockWatch) Main.screenShield.disconnect(this._lockWatch);
+        this._why = this._lockWatch = 0;
     }
 
     // MARK: The program

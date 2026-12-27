@@ -329,7 +329,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let transport: any HTTPTransport
     /// What the voice, and what tells whether the person is there, keep between sessions: a new thing to keep goes in them.
     let voiceSession = LinuxVoiceSession()
-    let presence = LinuxPresence()
+    /// What the system says of who is at the computer.
+    var presence = LinuxPresence.live
     /// The app leaves it empty.
     var test = TestHooks()
     /// Lowers the sound of the computer while the person speaks, and gives it back.
@@ -442,6 +443,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Builds a fresh coordinator (providers, router, voice) and starts it.
     /// No-op while a session is alive.
     public func start() async {
+        // Before any request: the name is heard without one, and it stops with the person gone.
+        await watchPresence()
         await ensureSession()
         await watchTheExtension()
     }
@@ -449,6 +452,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Stops the active session (terminal for that coordinator).
     /// The assembly can `start()` again.
     public func stop() async {
+        await MainActor.run { presence.stop() }
+        // Nobody hears the system from here on: what it last said must not outlive it.
+        voiceSession.comeBack(.system)
         let current = sessionLock.withLock { () -> SessionCoordinator? in
             let current = session
             session = nil

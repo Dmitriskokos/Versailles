@@ -11,9 +11,17 @@ final class LinuxVoiceSession: Sendable {
     let invocation = LinuxInvocation()
     let openWindow = LinuxOpenWindow()
 
+    /// Who says nobody is here: the GNOME extension (screen locked, or turned off) and the system (`LinuxPresence`). Each takes back
+    /// only its own word.
+    enum Who: Hashable, Sendable { case shell, system }
+
     private struct State {
+        var away: Set<Who> = []
+        var isAway: Bool { !away.isEmpty }
+        /// The screen went dark without locking.
+        var isDark = false
         /// `isMet`: somebody was here since the app opened, with somewhere to show that it listens.
-        var isAway = false, isMet = false
+        var isMet = false
         var locks = 0, lockedAt: ContinuousClock.Instant?
         /// So far, and the ones whose microphone is on its way.
         var presses = 0, opening = 0
@@ -47,8 +55,11 @@ final class LinuxVoiceSession: Sendable {
     var settings: WindowsSettings? { state.withLock { $0.settings } }
     func joins(_ settings: WindowsSettings) { state.withLock { $0.settings = settings } }
 
-    /// The screen is locked: no microphone opens, whoever asks.
+    /// Nobody is here: no microphone opens, whoever asks.
     var isAway: Bool { presence == nil }
+    /// The screen is dark and not locked. What runs goes on; nothing waits to hear the name.
+    var isDark: Bool { state.withLock { $0.isDark } }
+    func goesDark() { state.withLock { $0.isDark = true } }
     /// How many times it was: what was asked before one of them is not done after it.
     var locks: Int { state.withLock { $0.locks } }
     /// ``locks``, or nil while it is.
@@ -73,14 +84,15 @@ final class LinuxVoiceSession: Sendable {
     }
 
     /// Returns the microphone of the test in Settings, for whoever locks to close.
-    func leave(at moment: ContinuousClock.Instant = .now) -> (any AudioInput)? {
+    func leave(_ who: Who = .shell, at moment: ContinuousClock.Instant = .now) -> (any AudioInput)? {
         // What is held is over, and its release may never come.
         defer {
             hold.isHeard()
             invocation.state.withLock { $0.hands }?.heard(.invocationCancelled)
         }
         return state.withLock {
-            ($0.isAway, $0.locks, $0.lockedAt, $0.closings) = (true, $0.locks + 1, moment, $0.closings + 1)
+            $0.away.insert(who)
+            ($0.locks, $0.lockedAt, $0.closings) = ($0.locks + 1, moment, $0.closings + 1)
             defer { $0.test = nil }
             return $0.test
         }
@@ -96,7 +108,13 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    func comeBack() { state.withLock { ($0.isAway, $0.isMet) = (false, true) } }
+    func comeBack(_ who: Who = .shell) {
+        state.withLock {
+            $0.away.remove(who)
+            // The extension is on again: the screen is lit, and there is somewhere to show that it listens.
+            if who == .shell { ($0.isDark, $0.isMet) = (false, true) }
+        }
+    }
 
     /// The request of the person, told to the only one who waits for the next sentence.
     func requests(_ make: () -> RequestUnderWay) -> RequestUnderWay {
@@ -374,7 +392,17 @@ extension WindowsSessionAssembly {
             voiceSession.leaves { [self] in await close(test) }
         case .personReturned:
             voiceSession.comeBack()
-            Task { await tellTheNameOfTheLock() }
+            Task {
+                await presence.extensionSaysHere()
+                await tellTheNameOfTheLock()
+            }
+        case .screenDarkened:
+            // The screen only went off: what runs and what waits for it go on. Nothing waits for the name, and the sound kept goes.
+            voiceSession.goesDark()
+            Task {
+                await tellTheNameOfTheLock()
+                forgetSound()
+            }
         default: break
         }
     }
@@ -526,7 +554,9 @@ extension WindowsSessionAssembly {
     /// aloud. The request under way ends: it does not go on when somebody comes back, nor leaves them its question.
     public func personLeft() async { await close(leave()) }
 
-    private func leave() -> (any AudioInput)? { voiceSession.leave(at: (test.clock ?? ContinuousWakeClock()).now) }
+    private func leave(_ who: LinuxVoiceSession.Who = .shell) -> (any AudioInput)? {
+        voiceSession.leave(who, at: (test.clock ?? ContinuousWakeClock()).now)
+    }
 
     private func close(_ test: (any AudioInput)?) async {
         forgetSound()
@@ -566,6 +596,18 @@ extension WindowsSessionAssembly {
     public func personReturned() async {
         voiceSession.comeBack()
         await tellTheNameOfTheLock()
+    }
+
+    /// What the system says changed (`LinuxPresence`). It weighs as the extension's word does, and takes back only its own.
+    func presenceChanged(_ present: Bool) {
+        if present {
+            voiceSession.comeBack(.system)
+            Task { await tellTheNameOfTheLock() }
+        } else {
+            // Before the task has its turn: nothing opens meanwhile.
+            let test = leave(.system)
+            voiceSession.leaves { [self] in await close(test) }
+        }
     }
 
     /// The person closed the open microphone, or left: it goes quietly.

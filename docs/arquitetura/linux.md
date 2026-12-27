@@ -33,7 +33,7 @@ Para usar mais um arquivo do Mac ou do Windows sem mudar o `Package.swift`, bast
 | `LinuxSpeech` | Por que a voz falhou, nas palavras da pessoa: as do Windows, mais “sem servidor de som” |
 | `LinuxMicrophone` | O microfone daqui por trás dos nomes dos arquivos do Windows (`WindowsAudio`, `MicrophoneCircumstances`, `MicrophoneInUse`) |
 | `LinuxAgentTest` | O teste do microfone, com as palavras que o modelo deste computador ouve, e o que o teste falado do Assistente inicial pede daqui. O resto desse teste é o arquivo do Windows (`WindowsSessionAssembly+SpokenTest`) |
-| `LinuxPresence` | Se a pessoa está no computador (`confirmPresent`). Ainda vazio: só o aviso de bloqueio da extensão conta |
+| `LinuxPresence` | O que o `logind` diz de quem está no computador: tela bloqueada, sono, outra conta na tela. Há alguém quando nem ele nem a extensão dizem o contrário |
 | `LinuxScreenSession` | A leitura da tela, os programas instalados e abertos e quem executa cada passo |
 | `LinuxMenuCommand`, `LinuxItems`, `LinuxMedia` | Menus e tela cheia, item novo, e o que está tocando |
 | `LinuxTabSearch` | A busca de abas. Ainda não encontra nenhuma e não está ligada |
@@ -77,6 +77,8 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 - O GTK 4 esquece o recheio das caixas em volta quando diz onde um elemento está. A tarja vai do lugar informado até o verdadeiro, calculado pela sobra de cada caixa (`AccessibilityBus.cover`); às vezes cobre mais que o campo. Limite conhecido: recheio bem maior de um lado que do outro. O contorno do que vai ser clicado usa o lugar informado: numa lista do gerenciador de arquivos fica até uns 30 pontos acima e à esquerda. O `GetAccessibleAtPoint` do GTK faz a mesma conta e não serve de prova.
 - Na pílula, só aprova o clique ou o toque da mão da pessoa: aperto e soltura num aparelho de verdade, sobre o botão da mesma pergunta. Os botões só aparecem 850 ms depois da pergunta, como no Mac, e o app não aceita um “sim” dado antes disso. Um aperto feito antes, mesmo que o Shell só o ouça depois, não conta. Teclas, leitores de tela e mouses virtuais não aprovam; recusar vale de qualquer jeito. A pergunta sai do mesmo `ConfirmationGate` do Mac: uma por vez, sem senha nem chave no texto, e “Parar” a recusa na hora. Um “sim” escrito na barra por um teclado virtual, o da tela inclusive, também não aprova.
 - Com a tela bloqueada a extensão recusa tudo, e o app fecha o microfone, para de falar, interrompe o pedido em andamento com a pergunta dele e esquece a conversa. Nenhum microfone abre enquanto isso, nem o que já estava abrindo: a própria voz recusa, e descarta o que ouviu antes do bloqueio (`HeardSinceTheLock`). O canal continua, e no desbloqueio o app se mostra de novo. Se a pessoa desliga a extensão, o canal fecha e o app sai. O que ainda esperava a vez quando isso acontece não é mais feito, e um botão do mouse que o app segurava é solto. Com um pedido por terminar, a pílula já não existe: o app diz num aviso do sistema o que não foi feito ("O texto não foi escrito" quando era para escrever), e o `versailles-linux run` sai com código 1 (`ExtensionTurnedOff`).
+- **Tela que só apaga.** O GNOME sobe a mesma cortina e desliga a extensão, mas ninguém bloqueou: a extensão diz `dark`. O pedido em andamento e o que espera por ele continuam, e o app só para de esperar o nome e joga fora o som guardado. O bloqueio que vier depois é dito quando acontece.
+- **O que o `logind` diz** (`LinuxPresence`). A sessão é a que o `logind` mostra para a pessoa (`User.Display`): o app nasce do `systemd` do usuário, que não está em sessão nenhuma. Dela se ouvem `Lock`, `Unlock`, `LockedHint` e `Active`, e do sistema `PrepareForSleep`; bloqueio, sono e troca de conta fazem o mesmo que o aviso da extensão. Ao acordar ou voltar, a pessoa só conta como presente quando o `logind`, um sinal ou a extensão disserem como a tela está; até lá ele é perguntado de novo, cada vez com menos pressa. Parado, nada roda.
 - O motor das vozes fica na pasta da pessoa e roda dentro do app. `library.c` copia cada biblioteca para a memória, sela a cópia, confere o SHA-256 dela e só então a carrega. Custa cerca de 0,1 s, uma vez por execução do app.
 - Os programas chamados (`curl`, `tar`, `unzip`, `espeak-ng`) são os de `/usr/bin`, sem olhar o `PATH`.
 
@@ -160,7 +162,7 @@ Cada mensagem é um objeto JSON:
 | `kind` | `details` | Vale por | Quem manda hoje |
 |---|---|---|---|
 | `gesture` | `phase`: `pressed`, `repeated`, `released` ou `cancelled` (outra tecla entrou). As três últimas trazem em `about` o `id` do aperto | `pressed` 1,5 s | atalho. Com a barra aberta, o aperto a fecha e nada é contado |
-| `presence` | `here`; se falso, `why`: `locked` ou `off` (extensão desligada) | sempre | extensão |
+| `presence` | `here`; se falso, `why`: `locked`, `dark` (a tela só apagou) ou `off` (extensão desligada) | sempre | extensão |
 | `window` | `change`: `opened`, `changed` ou `closed`; `id`; `window`, igual a um item de `Windows`, menos em `closed`. `opened` vem no primeiro quadro desenhado, e `changed` no máximo a cada 50 ms | 1 s | extensão, depois de `Watch` |
 | `focus` | `id` da janela que tem o teclado ou nulo; `takesText`: um campo dela aceita texto | 1 s | extensão, depois de `Watch` |
 | `takenBack` | nada; `about` diz qual mensagem deixou de valer | sempre | ninguém ainda |

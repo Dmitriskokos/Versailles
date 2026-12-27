@@ -308,6 +308,30 @@ private actor Planned: TurnRouter {
         await app.end()
     }
 
+    /// The screen going off is no lock: the name stops being heard and what was kept of it goes, until the screen is lit.
+    @Test func aDarkScreenClosesTheMicrophoneOfTheName() async throws {
+        let app = try await App(), locks = app.assembly.voiceSession.locks
+        let forgotten = OSAllocatedUnfairLock(initialState: [Bool]())
+        app.assembly.test.soundForgotten = { [room = app.room] _ in forgotten.withLock { $0.append(room.isOpen) } }
+        app.assembly.heard(.screenDarkened)
+        await app.goesOn { !app.room.isOpen && forgotten.withLock { $0.contains(false) } }
+        #expect(app.assembly.voiceSession.locks == locks)
+        app.assembly.heard(.personReturned)
+        await app.goesOn { app.room.isOpen }
+        #expect(app.room.opens == 2)
+        await app.end()
+    }
+
+    @Test func whatTheSystemSaysClosesTheMicrophoneOfTheNameToo() async throws {
+        let app = try await App()
+        app.assembly.presenceChanged(false)
+        await app.goesOn { !app.room.isOpen }
+        app.assembly.presenceChanged(true)
+        await app.goesOn { app.room.isOpen }
+        #expect(app.room.opens == 2)
+        await app.end()
+    }
+
     @Test func turnedOffItHearsNothing() async throws {
         let app = try await App()
         app.assembly.applyWake(WakeSettings(isEnabled: false, phrases: ["Versailles"]))
