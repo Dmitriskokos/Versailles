@@ -17,8 +17,8 @@ import WinSDK
     private final class Bench: @unchecked Sendable {
         let device = FakeWindowsMicrophone()
         let microphone: SharedMicrophone
-        /// Half a second ago: what the device tells of must have happened.
-        let start = (WindowsAudioInput.hostTimeNanos() - 500 * WindowsHoldToTalkTests.ms) / 100 * 100
+        /// A second ago: what the device tells of must have happened. A sound still to come would be taken for one of now.
+        let start = (WindowsAudioInput.hostTimeNanos() - 1_000 * WindowsHoldToTalkTests.ms) / 100 * 100
         private let clock = Clock()
         private let lock = NSLock()
         private var acts: [ShortcutHold.Action] = []
@@ -69,17 +69,36 @@ import WinSDK
         }
 
         /// The sound comes on a thread of its own.
-        func isKept(until ms: UInt64) async {
-            while microphone.heldUntil.map({ $0 < start + ms * WindowsHoldToTalkTests.ms }) == true { try? await Task.sleep(for: .milliseconds(2)) }
+        func isKept(until ms: UInt64, _ place: SourceLocation = #_sourceLocation) async throws {
+            let end = start + ms * WindowsHoldToTalkTests.ms
+            await pollWhile { microphone.heldUntil.map { $0 < end } == true }
+            let kept = try #require(microphone.heldUntil, "nothing is kept", sourceLocation: place)
+            try #require(kept >= end, "kept only until \(Double(kept) / 1e6 - Double(start) / 1e6) ms", sourceLocation: place)
+        }
+        func isListenedTo(_ place: SourceLocation = #_sourceLocation) async throws {
+            try await ends(Task { [device] () async throws -> Void in await device.isListenedTo() }, place)
+        }
+
+        /// What `task` comes to. Waiting for a task goes on after the time limit of the test: one that never ends held the whole suite,
+        /// without a word about which.
+        @discardableResult
+        func ends<Value: Sendable>(_ task: Task<Value, any Error>, _ place: SourceLocation = #_sourceLocation) async throws -> Value {
+            let isOver = OSAllocatedUnfairLock(initialState: false)
+            Task { _ = await task.result; isOver.withLock { $0 = true } }
+            await pollWhile { !isOver.withLock { $0 } }
+            try #require(isOver.withLock { $0 }, "it never ended", sourceLocation: place)
+            return try await task.value
         }
 
         /// All that somebody who starts to listen now gets until the microphone closes.
-        func heard() async throws -> [Int16] {
-            let stream = try await microphone.requests.start(WindowsHoldToTalkTests.configuration)
-            await microphone.requests.stop()
-            var values: [Int16] = []
-            for try await chunk in stream { values.append(chunk.data.withUnsafeBytes { $0.load(as: Int16.self) }) }
-            return values
+        func heard(_ place: SourceLocation = #_sourceLocation) async throws -> [Int16] {
+            try await ends(Task { [microphone] in
+                let stream = try await microphone.requests.start(WindowsHoldToTalkTests.configuration)
+                await microphone.requests.stop()
+                var values: [Int16] = []
+                for try await chunk in stream { values.append(chunk.data.withUnsafeBytes { $0.load(as: Int16.self) }) }
+                return values
+            }, place)
         }
     }
 
@@ -173,26 +192,26 @@ import WinSDK
     }
 
     /// `turn` comes when the request before ends.
-    private func waiting(_ bench: Bench, during keys: () -> Void, turnComes: Bool = true) async -> Bool {
+    private func waiting(_ bench: Bench, during keys: () -> Void, turnComes: Bool = true, _ place: SourceLocation = #_sourceLocation) async throws -> Bool {
         let (turn, comes) = AsyncStream<Void>.makeStream(), (asked, ask) = AsyncStream<Void>.makeStream()
         bench.whenStopped { comes.finish() }
         bench.shortcut(.pressed, at: 0)
-        await bench.device.isListenedTo()
-        let waits = Task {
+        try await bench.isListenedTo(place)
+        let waits = Task { () async throws -> Bool in
             await bench.hold.waits {
                 ask.finish()
                 for await _ in turn {}
             }
         }
-        for await _ in asked {}
+        try await bench.ends(Task { () async throws -> Void in for await _ in asked {} }, place)
         keys()
         if turnComes { comes.finish() }
-        return await waits.value
+        return try await bench.ends(waits, place)
     }
 
     @Test func whatIsSaidWhileTheRequestBeforeEndsIsKeptWhole() async throws {
         let bench = Bench(), said = (1...40).map(Int16.init)
-        let itsTurnCame = await waiting(bench, during: {
+        let itsTurnCame = try await waiting(bench, during: {
             bench.say(said)
             bench.shortcut(.released, at: 400)
         })
@@ -208,7 +227,7 @@ import WinSDK
     /// As a press always does. What was said before it still has its turn, and goes on with what is said now.
     @Test func pressedAgainTheRequestBeforeStopsAndBothAreHeard() async throws {
         let bench = Bench(), said = (1...90).map(Int16.init)
-        let itsTurnCame = await waiting(bench, during: {
+        let itsTurnCame = try await waiting(bench, during: {
             bench.say(said)
             bench.shortcut(.released, at: 400)
             #expect(bench.stopped == 0)
@@ -220,7 +239,7 @@ import WinSDK
         bench.shortcut(.released, at: 1_000)
         bench.hold.opened()
         #expect(bench.acted() == [.open, .end(.talk)])
-        await bench.isKept(until: 900)
+        try await bench.isKept(until: 900)
         bench.microphone.theHoldIsNext()
         #expect(try await bench.heard() == said, "the second press reaches back over the end of the first, and nothing is said twice")
     }
@@ -228,7 +247,7 @@ import WinSDK
     @Test("a tap over what waits stops the request, and what waits is still heard", arguments: ["tap", "another key"])
     func onlyTheRequestBeforeStops(_ how: String) async throws {
         let bench = Bench(), said = (1...20).map(Int16.init)
-        let itsTurnCame = await waiting(bench, during: {
+        let itsTurnCame = try await waiting(bench, during: {
             bench.say(said)
             bench.shortcut(.released, at: 400)
             bench.shortcut(.pressed, at: 600)
@@ -236,7 +255,7 @@ import WinSDK
         }, turnComes: false)
         #expect(itsTurnCame)
         #expect(bench.stopped == 1)
-        await bench.isKept(until: 200)
+        try await bench.isKept(until: 200)
         bench.microphone.theHoldIsNext()
         #expect(try await bench.heard() == said)
         bench.hold.opened()
@@ -246,7 +265,7 @@ import WinSDK
     @Test("a tap, another key, a closed bar and a question end the wait at once", arguments: ["tap", "another key", "closed", "question"])
     func whatIsNotSaidWaitsForNothing(_ why: String) async throws {
         let bench = Bench()
-        let itsTurnCame = await waiting(bench, during: {
+        let itsTurnCame = try await waiting(bench, during: {
             switch why {
             case "tap": bench.shortcut(.released, at: 200)
             case "another key": bench.shortcut(.cancelled, at: 700)
