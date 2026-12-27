@@ -193,6 +193,10 @@ actor FakeObserver: Observer {
         reobserveError = error
     }
 
+    /// From here on a reading asked for by itself (`readNow`) is refused; the wait after a step is not.
+    private var readNowError: (any Error)?
+    func refuseReadNow(_ error: any Error) { readNowError = error }
+
     /// The sign `firstChange` gives once the latch opens; nil: this observer cannot watch.
     private var changeAnswer: (sign: ScreenChangeSign?, hold: LoopLatch)?
     private(set) var watched: [ElementID?] = []
@@ -311,6 +315,7 @@ actor FakeObserver: Observer {
 
     func reobserve(after action: Action) async throws -> ObservationUpdate {
         reobserveActions.append(action)
+        if let readNowError, action == .wait(milliseconds: 0) { throw readNowError }
         if let reobserveHold {
             await reobserveHold.enterAndWait()
             try Task.checkCancellation()
@@ -652,6 +657,9 @@ actor LoopFakeOverlay: Overlay {
     private(set) var invitations: [(text: String?, question: UUID)] = []
     func inviteSpokenAnswer(_ text: String?, to question: UUID) async { invitations.append((text, question)) }
 
+    private(set) var moreTime: [UUID] = []
+    func giveMoreTime(to question: UUID, until deadline: Date) async { moreTime.append(question) }
+
     func highlight(_ rect: Rect, style: HighlightStyle) async {
         highlights.append((rect, style))
     }
@@ -823,6 +831,7 @@ struct LoopTestHarness {
         recentRequest: RecentRequest = RecentRequest(),
         gateContextEnrichmentProvider: (any StepGateContextEnrichmentProvider)? = nil,
         clipboardChanges: (@Sendable () -> Int)? = nil,
+        frontWaiter: (any FrontApplicationWaiting)? = nil,
         system: HostSystem = .mac,
         journal: ActionJournal = ActionJournal()
     ) {
@@ -854,15 +863,26 @@ struct LoopTestHarness {
                 userActivity: activityStream,
                 gateContextEnrichmentProvider: gateContextEnrichmentProvider,
                 diagnostics: diagnostics,
+                frontWaiter: frontWaiter,
                 newItemMenuProbe: newItemMenuProbe,
                 mediaPlayback: mediaPlayback,
                 recentRequest: recentRequest,
+                hostTime: { time.host },
                 clipboardChanges: clipboardChanges
             ),
             configuration: configuration,
             system: system,
             timeSource: time.source
         )
+    }
+
+    /// `words`, said with the shortcut held a second after the question can be read.
+    func answer(_ words: String) async {
+        _ = await waitUntil { await !overlay.confirmationRequests.isEmpty }
+        time.advance(by: .seconds(1))
+        var said = LoopTestFixtures.transcript(words)
+        (said.origin, said.heardSince) = (.shortcut, time.host)
+        await coordinator.handleTranscript(said)
     }
 }
 
@@ -956,11 +976,13 @@ final class ManualTimeSource: @unchecked Sendable {
     var source: TextModelWaitClock {
         TextModelWaitClock(
             now: { [self] in lock.withLock { origin.advanced(by: offset) } },
-            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }
+            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }, leaps: true
         )
     }
 
     var elapsed: Duration { lock.withLock { offset } }
+    /// The same moment on the clock of `Transcript.wordTimes`, which began long before.
+    var host: UInt64 { 1_000_000_000_000 + UInt64(elapsed / .nanoseconds(1)) }
     var sleeperCount: Int { lock.withLock { sleepers.count } }
     /// When the earliest sleeper wakes, counted as `elapsed`.
     var nextWake: Duration? { lock.withLock { sleepers.map(\.wake).min() } }

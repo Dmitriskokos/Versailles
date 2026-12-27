@@ -25,13 +25,16 @@ public enum SavedSettings {
         }
     }
 
+    static var configFolder: URL {
+        let environment = ProcessInfo.processInfo.environment
+        let chosen = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+        return chosen ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+    }
+
     /// Before anything reads or saves a setting.
     public static func check() {
         bornClosed()
-        let environment = ProcessInfo.processInfo.environment
-        let chosen = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-        let folder = chosen ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
-        let file = folder.appendingPathComponent(ProcessInfo.processInfo.processName + ".plist")
+        let file = configFolder.appendingPathComponent(ProcessInfo.processInfo.processName + ".plist")
         check(file, .standard)
         close(file)
         areChecked.withLock { $0 = true }

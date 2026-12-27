@@ -186,12 +186,17 @@ struct MicrophoneWhileHere: AudioInput {
 
 // The voice of the session: what hears and says the answers, and what the person does with them.
 extension WindowsSessionAssembly {
+    /// Nobody measures here how low a voice came in.
+    func takeWasTooLow() -> Bool { false }
+
     // MARK: - In a session
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
-        dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
+        dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2) }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
         dependencies.sound = listeningVolume
+        dependencies.soundSilencer = listeningVolume
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
         // Behind a locked screen no microphone opens and no request begins.
         dependencies.confirmPresent = { [voiceSession] in voiceSession.isPresent() }
     }
@@ -217,7 +222,8 @@ extension WindowsSessionAssembly {
             audioOutput: assistantSpeakers,
             hostTime: { WindowsAudioInput.hostTimeNanos() },
             releasedAt: { [tail] in tail.releasedAt },
-            voiceHeard: { MicrophoneVoiceMemory().learn($0) }
+            voiceHeard: { MicrophoneVoiceMemory().learn($0) },
+            onTheirWay: onTheirWay
         )), soundPlaying: { [soundPlaying] in soundPlaying() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
@@ -226,11 +232,11 @@ extension WindowsSessionAssembly {
                 // The words said next wait behind it.
                 return await isDone(within: .milliseconds(250)) { await NamedInFront.isNamed(words, by: accessibility) } ?? false
             },
-            measure: { [weak self] in await self?.whoSaid($0.text, at: $0.wordTimes) },
+            measure: { [weak self] in await self?.whoSaid($0.text, at: $0.wordTimes, since: $0.earliestStart) },
             isItsTargetHere: { [weak self] in await self?.hasItsTarget($0, measured: $1) == true },
             wordsCount: { [uiHost] in uiHost?.invocationGivesWay() ?? true },
             heard: { [voiceSession] event in voiceSession.invocation.state.withLock { $0.hears }?(event) },
-            hears: { [voiceSession] in voiceSession.openWindow.hear($0) }, recognizer: recognizer)
+            hears: { [voiceSession] in voiceSession.openWindow.hear($0) }, recognizer: recognizer, onTheirWay: onTheirWay)
         // While a request runs, the same microphone hears only what stops it, and over a question its answer. Only with a
         // recognizer on this computer: nobody asked for that sound to go anywhere.
         let stopListener = parakeet.map { engine in
@@ -238,7 +244,7 @@ extension WindowsSessionAssembly {
                 audioInput: listening.commands, recognizer: ParakeetSentences(hear: engine.read),
                 mayOpenMicrophone: { [voiceSession] in !voiceSession.isAway && versailles_win_has_microphone() != 0 },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
-                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
+                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         }
         stateLock.withLock {
             let isHeard = !(speechToText is UnavailableSpeechToTextProvider)
@@ -255,7 +261,8 @@ extension WindowsSessionAssembly {
             await conversation?.handle(.stateChanged($0))
             await self?.names?.changed(to: $0)
         }
-        voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) }))
+        voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
+                              heard: { await coordinator.heard($0) }))
         if let voice { await actBeforeTheEnd(of: coordinator, over: voice, tell: tell) }
         let said = voice?.events
         followTheHands()
@@ -558,8 +565,8 @@ extension WindowsSessionAssembly {
 
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
-    func whoSaid(_ words: String, at times: [UInt64]?) async -> MeasuredVoice? {
-        await NativeMicrophone.whoSaid(words, at: times, read: parakeetInUse().map {
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil) async -> MeasuredVoice? {
+        await NativeMicrophone.whoSaid(words, at: times, since: began, read: parakeetInUse().map {
             ParakeetReader(hear: $0.read, reserve: nil, locale: Self.speechLocale()).readWhatPlayed
         })
     }

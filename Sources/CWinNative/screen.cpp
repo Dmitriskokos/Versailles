@@ -21,6 +21,11 @@ extern "C" int versailles_win_session_locked(void) {
     return state;
 }
 
+extern "C" int versailles_win_on_console(void) {
+    DWORD own = 0;
+    return ProcessIdToSessionId(GetCurrentProcessId(), &own) && WTSGetActiveConsoleSessionId() == own ? 1 : 0;
+}
+
 extern "C" int versailles_win_desktop_locked(void) {
     HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!desktop) return -1;

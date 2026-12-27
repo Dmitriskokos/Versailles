@@ -1155,6 +1155,8 @@ struct WalkState {
     bool isKept = true;
     bool includeOffscreen = true;
     bool leftOut = false;
+    // The same, of what is inside a page alone.
+    bool pageLeftOut = false;
     // The first window read: what is out of sight but partly in it still shows.
     RECT windowRect{};
     bool hasWindowRect = false;
@@ -1200,6 +1202,7 @@ void walkNode(WalkState& state, IUIAutomationElement* element, int depth, int pa
     // one only partly out of sight still shows its edge: the first result of a page, cut by the bottom of the window.
     if (!state.includeOffscreen && depth > 0 && node.offscreen) {
         state.leftOut = true;
+        if (state.readingPage) state.pageLeftOut = true;
         if (node.hasRect && node.rect.right > node.rect.left && node.rect.bottom > node.rect.top
             && !(state.hasWindowRect && intersectsWindow(node.rect, state.windowRect))) return;
     }
@@ -1266,6 +1269,7 @@ void walkChildren(WalkState& state, IUIAutomationElement* element, int depth, in
         if (!state.includeOffscreen && cachedBool(child.get(), UIA_IsOffscreenPropertyId, hidden) && hidden) {
             if (anyShown && ++outOfSight > kOutOfSightInARow) {
                 state.leftOut = true;
+                if (state.readingPage) state.pageLeftOut = true;
                 break;
             }
         } else {
@@ -1337,7 +1341,10 @@ bool readControls(WalkState& state, IUIAutomation* uia, const WalkState::Page& p
         NodeInfo node = readNode(control.get(), state.cache, page.depth + 1, state.focusedId, "", true, state.isKept);
         if (node.runtimeId.empty()) continue;
         if (!state.includeOffscreen && node.offscreen
-            && !(node.hasRect && hasPageRect && intersectsWindow(node.rect, pageRect))) continue;
+            && !(node.hasRect && hasPageRect && intersectsWindow(node.rect, pageRect))) {
+            state.pageLeftOut = true;
+            continue;
+        }
         node.parentIndex = page.index;
         state.nodes.push_back(std::move(node));
     }
@@ -1399,11 +1406,14 @@ bool isInRootTree(IUIAutomation* uia, IUIAutomationTreeWalker* walker, IUIAutoma
     return false;
 }
 
-std::string elementsJson(const std::vector<NodeInfo>& nodes, bool truncated = false, bool leftOut = false, const std::string& focusedId = "") {
+std::string elementsJson(const std::vector<NodeInfo>& nodes, bool truncated = false, bool leftOut = false, bool pageLeftOut = false,
+                         const std::string& focusedId = "") {
     std::string json = "{\"truncated\":";
     json += truncated ? "true" : "false";
     json += ",\"offscreen_left_out\":";
     json += leftOut ? "true" : "false";
+    json += ",\"page_left_out\":";
+    json += pageLeftOut ? "true" : "false";
     json += ",\"focused_id\":";
     json += focusedId.empty() ? "null" : "\"" + jsonEscape(focusedId) + "\"";
     json += ",\"elements\":[";
@@ -1484,7 +1494,7 @@ char* snapshotJson(IUIAutomationElement* root, const uintptr_t* over, int overCo
         }
     }
 
-    return dupJson(elementsJson(state.nodes, state.truncated, state.leftOut, state.focusedId));
+    return dupJson(elementsJson(state.nodes, state.truncated, state.leftOut, state.pageLeftOut, state.focusedId));
 }
 
 // `until`: looking through a window takes one question for each element there is.
@@ -2140,10 +2150,11 @@ static int chooseItem(IUIAutomationElement* element) {
     return SUCCEEDED(item->Select()) ? 0 : 3;
 }
 
-int versailles_uia_perform(const char* runtime_id, const char* action) {
+int versailles_uia_perform(const char* runtime_id, const char* action, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         if (!resolveElement(runtime_id ? runtime_id : "", element)) return 1;
+        if (may_act && !may_act(context)) return 4;
         std::string name = lowercased(action);
         if (name == "setfocus" || name == "focus" || name == "axfocus") {
             return SUCCEEDED(element->SetFocus()) ? 0 : 3;
@@ -2207,10 +2218,11 @@ int versailles_uia_perform(const char* runtime_id, const char* action) {
     }
 }
 
-int versailles_uia_set_value(const char* runtime_id, const char* value_utf8) {
+int versailles_uia_set_value(const char* runtime_id, const char* value_utf8, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         if (!resolveElement(runtime_id ? runtime_id : "", element)) return 1;
+        if (may_act && !may_act(context)) return 4;
         BSTR value = bstrFromUtf8(value_utf8 ? value_utf8 : "");
         int result = 2;
         ComPtr<IUIAutomationValuePattern> pattern;
@@ -2236,10 +2248,11 @@ int versailles_uia_set_value(const char* runtime_id, const char* value_utf8) {
     }
 }
 
-int versailles_uia_set_focus(const char* runtime_id) {
+int versailles_uia_set_focus(const char* runtime_id, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         if (!resolveElement(runtime_id ? runtime_id : "", element)) return 1;
+        if (may_act && !may_act(context)) return 4;
         return SUCCEEDED(element->SetFocus()) ? 0 : 3;
     } catch (...) {
         return 3;
@@ -2616,12 +2629,13 @@ char* versailles_uia_writing(const char* runtime_id) {
     }
 }
 
-int versailles_uia_select_text(const char* runtime_id, int start, int end) {
+int versailles_uia_select_text(const char* runtime_id, int start, int end, versailles_uia_gate may_act, void* context) {
     try {
         ComPtr<IUIAutomationElement> element;
         Writing writing;
         if (!resolveElement(runtime_id ? runtime_id : "", element, true) || !readWriting(element.get(), writing)) return 1;
         if (start < 0 || end < start || end > static_cast<int>(writing.text.size())) return 2;
+        if (may_act && !may_act(context)) return 4;
         if (writing.edit) {
             if (!ask(writing.edit, EM_SETSEL, static_cast<WPARAM>(start), static_cast<LPARAM>(end))) return 3;
             ask(writing.edit, EM_SCROLLCARET, 0, 0);

@@ -13,6 +13,9 @@ extern "C" {
 int versailles_win_session_locked(void);
 // What the active input desktop says: 1 a secure desktop, 0 the ordinary desktop, -1 could not answer.
 int versailles_win_desktop_locked(void);
+// 1 when this session is the one on the computer's own screen, 0 when it is another, a remote one or not known. Unlike the
+// session query, it needs no service to be running.
+int versailles_win_on_console(void);
 
 // 1 when Windows.Graphics.Capture can run on this machine.
 int versailles_win_capture_supported(void);

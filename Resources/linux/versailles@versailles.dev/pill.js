@@ -10,7 +10,7 @@ import St from 'gi://St';
 import {Answer} from './answer.js';
 import {Glass, reach, typeset} from './glass.js';
 import {DROP, css, drop, meter, ribbon, ring, shaded, smooth, symbol} from './look.js';
-import {CAPSULE, FALL, MOST_WIDE, Motion, barHeight, ease} from './motion.js';
+import {CAPSULE, FALL, MOST_WIDE, Motion, barHeight, ease, questionWidth} from './motion.js';
 
 /** The highest it gets. What does not fit in it is scrolled. */
 const MOST_HIGH = 148;
@@ -225,13 +225,22 @@ export class Pill {
     setHint(text, isHeard) {
         this._hint = text ?? '';
         this._detail.clutter_text.ellipsize = isHeard ? Pango.EllipsizeMode.START : Pango.EllipsizeMode.END;
-        this._lay();
+        this._resize();
     }
 
     /** How to answer it by voice: only when both fit in a line each. */
     setInvitation(text) {
         this._invitation = text ?? '';
-        this._lay();
+        this._resize();
+    }
+
+    /** A question takes the width of the line under it, so that the line is never cut. Other faces have no such line. */
+    _resize() {
+        if (!this.isOpen || this._face?.kind !== 'question') return this._lay();
+        const {width, height} = this._measure();
+        this._motion = Motion.to(this._motion, now(), width, {height, inPlace: true, reduced: !St.Settings.get().enable_animations});
+        this._dress();
+        this._go();
     }
 
     scroll(lines) {
@@ -283,7 +292,10 @@ export class Pill {
         const most = Math.min(MOST_WIDE, this._available);
         let width = detail ? Math.max(least, 350) : least;
         this._size15 = WORDS.size;
-        if (kind === 'question') width = Math.max(least, Math.ceil(this._size(title, WORDS.size)[0]) + 68 + buttons + 20);
+        if (kind === 'question') {
+            const line = this._hint || this._invitation || '';
+            width = questionWidth(this._size(title, WORDS.size)[0], this._size(line, WORDS.hint, -1, false)[0], buttons, least);
+        }
         else if (isMessage || isNotice) for (width = 396 + buttons; width < MOST_WIDE && this._size(isNotice ? detail : title, WORDS.small, width - 88 - buttons)[2] > 2;) width += 10;
         if (this._face.isWide && whole > width) width = whole + 8;
         // In the middle of the screen, an odd one would put everything between two pixels.

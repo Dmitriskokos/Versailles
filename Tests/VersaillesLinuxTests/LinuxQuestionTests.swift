@@ -21,19 +21,34 @@ struct LinuxQuestionTests {
         return question
     }
 
-    private func answer(_ kind: String, to question: ConfirmationRequest) {
-        gnome.tell(kind, #"{"id":"\#(question.id.uuidString)"}"#, lasts: .seconds(60))
+    private func answer(_ kind: String, to question: ConfirmationRequest, at: UInt64? = nil) {
+        gnome.tell(kind, #"{"id":"\#(question.id.uuidString)"}"#, lasts: .seconds(60), at: at)
+    }
+
+    /// A moment too soon to have read a question asked after `start`, however late a busy computer lets the test get here.
+    private func unread(since start: UInt64) -> UInt64 { min(DispatchTime.now().uptimeNanoseconds, start + 849_000_000) }
+
+    /// What reaches the app from here on, in the order it was told.
+    private func actions() -> AsyncStream<WindowsUIAction> {
+        let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
+        host.onAction = { [overlay] in overlay.handleAction($0); heard.yield($0) }
+        return actions
     }
 
     private var said: [String] { gnome.everythingAsked.filter { $0.method == "Say" }.map(\.arguments) }
 
     @Test("A yes that comes before the question could be read is none, and after that one is")
     func tooSoon() async throws {
+        let start = DispatchTime.now().uptimeNanoseconds
         let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
-        answer("approved", to: question)
+        var next = actions().makeAsyncIterator()
+        answer("approved", to: question, at: unread(since: start))
+        // Told after it and never held back: when this one is here, the yes was left out.
+        gnome.tell("quiet")
+        #expect(await next.next() == .invocationListeningStopped)
+        // The app's own wait, from a question already asked: a slower computer only makes it longer.
         try await Task.sleep(for: .milliseconds(860))
-        #expect(overlay.pendingConfirmationCount == 1)
         answer("approved", to: question)
         #expect(await approved.value)
         host.stop()
@@ -111,6 +126,21 @@ struct LinuxQuestionTests {
         host.stop()
     }
 
+    @Test("Somebody trying to answer has more time, and only for the question on the screen")
+    func moreTime() async {
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        await gnome.wasAsked("Ask")
+        await overlay.giveMoreTime(to: UUID(), until: Date().addingTimeInterval(60))
+        await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(20))
+        await gnome.wasAsked("MoreTime")
+        // The seconds are what is left when it is asked, which on a busy computer is a little later.
+        let asked = gnome.everythingAsked.filter { $0.method == "MoreTime" }.map { try? JSONDecoder().decode([String: Int].self, from: Data($0.arguments.utf8)) }
+        #expect(asked.count == 1 && asked.first??.keys.elementsEqual(["seconds"]) == true && (18...20).contains(asked.first??["seconds"] ?? 0), "\(asked)")
+        gnome.tell("stop")
+        _ = await approved.value
+        host.stop()
+    }
+
     @Test("A notice of the app is drawn and said without a secret in it, and is not when the place is taken")
     func notice() async {
         for (answer, isShown) in [("true", true), ("false", false)] {
@@ -171,15 +201,14 @@ struct LinuxQuestionTests {
 
     @Test("What was drawn in the place of a question stays when the question ends, and a word typed too soon answers nothing")
     func covered() async throws {
+        let start = DispatchTime.now().uptimeNanoseconds
         let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
-        let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
-        host.onAction = { [overlay] in overlay.handleAction($0); heard.yield($0) }
-        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60))
+        var next = actions().makeAsyncIterator()
+        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60), at: unread(since: start))
         await overlay.show(state: .acting, detail: "Enviando")
         answer("denied", to: question)
         #expect(await !approved.value)
-        var next = actions.makeAsyncIterator()
         #expect(await next.next() == .confirmationResolved(requestID: question.id.uuidString, approved: false))
         #expect(!gnome.everythingAsked.contains { $0.method == "Hide" })
         host.stop()

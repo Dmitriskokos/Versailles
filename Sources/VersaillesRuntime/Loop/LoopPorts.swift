@@ -770,6 +770,8 @@ public protocol StopOnlyListening: Sendable {
     func open(locale: String, during activity: StopListeningActivity) async -> AsyncStream<ContinuousVoiceCommand>
     /// A question waits on the screen: until this is nil again, an answer counts without the name before it.
     func expectAnswer(_ question: ExpectedAnswer?) async
+    /// The pill said how to answer the question `id`: what was said until then is no part of the next answer.
+    func hintWasShown(for id: UUID) async
     /// Whether it really hears now. False when the microphone or the recognizer could not open.
     var isListening: Bool { get async }
     /// Closes the microphone and ends the stream. Idempotent, also while `open` is still under way.
@@ -790,12 +792,14 @@ public enum StopListeningActivity: Hashable, Sendable {
 
 /// The question on the screen, for the microphone that hears its answer.
 public struct ExpectedAnswer: Hashable, Sendable {
+    /// Which question it is: an answer goes back to it, and to no other.
+    public var id: UUID?
     /// What the assistant reads out while the question waits; nil when it says nothing.
     public var aloud: String?
     /// What it asks to do to an item, which said back answers it.
     var act: ItemAct?
 
-    public init(aloud: String? = nil) { self.aloud = aloud }
+    public init(id: UUID? = nil, aloud: String? = nil) { (self.id, self.aloud) = (id, aloud) }
 }
 
 /// An answer to the question on the screen, as the stop-only microphone heard it.
@@ -806,19 +810,39 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var isByName: Bool
     /// The earliest it may have begun, the name included.
     public var began: ContinuousClock.Instant
+    /// Neither the recognizer nor the microphone says when, or what they say cannot be: `began` is only told by when the words were
+    /// written.
+    public var isGuessed: Bool
+    /// When its last word ended; nil when nobody says.
+    public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// When its first word began, on the same clock (`Transcript.earliestStart`).
+    public var earliestStart: UInt64?
+    /// As `Transcript.wasRaised`.
+    public var wasRaised = false
+    /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
+    public var question: UUID?
+    /// Whoever takes it says when a refusal in it is noted.
+    public var ticket: WordsOnTheirWay.Ticket?
 
-    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, wordTimes: [UInt64]? = nil) {
+    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
+                wordTimes: [UInt64]? = nil, earliestStart: UInt64? = nil, question: UUID? = nil) {
         self.words = words
         self.isByName = isByName
         self.began = began
+        self.ended = ended
+        self.isGuessed = isGuessed
         self.wordTimes = wordTimes
+        self.earliestStart = earliestStart
+        self.question = question
     }
 }
 
 extension StopOnlyListening {
     public func expectAnswer(_ question: ExpectedAnswer?) async {}
+
+    public func hintWasShown(for id: UUID) async {}
 
     public func close(leavingItFor next: MicrophoneHandover) async { await close() }
 

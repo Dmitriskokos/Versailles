@@ -24,16 +24,19 @@ struct PlayedSpeech: Sendable {
     var limit: Duration = .milliseconds(600)
     /// A word that starts right at the edge of the audio is not understood: seconds more of it.
     static let margin = 0.2
+    /// Seconds before the words that the second reading begins, when the first one has nothing of their moment. The same audio
+    /// cut in another place is often read whole.
+    static let closer = 0.35
 
     /// With `start`, the seconds of the first sample on the clock of the words. Empty when nobody speaks in it.
-    func words(in samples: [Float], startingAt start: Double) async -> [SpokenWord]? {
+    func words(in samples: [Float], startingAt start: Double, within limit: Duration? = nil) async -> [SpokenWord]? {
         // Not a task group: it would wait for a reading that cannot be stopped.
         let (answers, answer) = AsyncStream<Reading?>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let reading = Task(priority: .userInitiated) { [read] in
             answer.yield(await read(samples))
             answer.finish()
         }
-        let waiting = Task { [limit] in
+        let waiting = Task { [limit = limit ?? self.limit] in
             try? await Task.sleep(for: limit)
             answer.finish()
         }

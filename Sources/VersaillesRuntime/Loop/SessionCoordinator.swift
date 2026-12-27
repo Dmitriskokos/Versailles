@@ -148,13 +148,18 @@ public actor SessionCoordinator {
         public var stopListener: (any StopOnlyListening)?
         /// Whether something is playing, for the system's play/pause key. Nil: that is never known.
         public var mediaPlayback: (any MediaPlaybackProbing)?
+        /// Silences the computer under a question that only somebody in the room may answer; nil: nothing does.
+        public var soundSilencer: (any SoundSilencing)?
         /// The sound as it is, to put it back. Nil: a request that changed it at a pause cannot be taken back.
         public var sound: (any SoundLevelKeeping)?
         /// What the request before left to go on with. The app gives every session the same one.
         public var recentRequest: RecentRequest
         /// What the microphone says of words heard while this Mac had an output open, by when each one was said
-        /// (`Transcript.wordTimes`). Only asked of words nobody measured yet. Nil: nobody can tell.
-        public var measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)?
+        /// (`Transcript.wordTimes`) and by when the first one began (`Transcript.earliestStart`), which also tells what question they
+        /// answer. Only asked of words nobody measured yet. Nil: nobody can tell.
+        public var measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)?
+        /// Now, on the clock of `Transcript.wordTimes`: when the words of an answer began. Nil: nobody can tell.
+        public var hostTime: (@Sendable () -> UInt64)?
         /// Asked once, when the model says that words in doubt (`Transcript.goesOn`) are for the assistant, before anything of
         /// them shows or runs. False: somebody called meanwhile, and goes first. Nil: nobody can.
         public var mayTakeWordsInDoubt: (@Sendable () async -> Bool)?
@@ -164,6 +169,8 @@ public actor SessionCoordinator {
         public var applications: (any ApplicationController)?
         /// How many times something was put in the clipboard, never what is in it. Nil: nobody can tell whether a copy worked.
         public var clipboardChanges: (@Sendable () -> Int)?
+        /// What was said and nobody read yet, by every microphone and by hand.
+        public var onTheirWay: WordsOnTheirWay
         /// Optional platform-specific plain-language failure description for microphone/voice errors. Nil keeps the default detail.
         public var voiceFailureMessage: (@Sendable (any Error) -> String?)?
         /// Optional live check that the person is present at an unlocked session before listening or executing screen actions.
@@ -188,29 +195,35 @@ public actor SessionCoordinator {
             newItemMenuProbe: (any NewItemMenuProbing)? = nil,
             stopListener: (any StopOnlyListening)? = nil,
             mediaPlayback: (any MediaPlaybackProbing)? = nil,
+            soundSilencer: (any SoundSilencing)? = nil,
             sound: (any SoundLevelKeeping)? = nil,
             recentRequest: RecentRequest = RecentRequest(),
-            measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)? = nil,
+            measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
+            hostTime: (@Sendable () -> UInt64)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
             openApplications: (any OpenApplicationsListing)? = nil,
             applications: (any ApplicationController)? = nil,
             clipboardChanges: (@Sendable () -> Int)? = nil,
             voiceFailureMessage: (@Sendable (any Error) -> String?)? = nil,
             confirmPresent: (@Sendable () async -> Bool)? = nil,
-            keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil
+            keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil,
+            onTheirWay: WordsOnTheirWay = WordsOnTheirWay()
         ) {
+            self.onTheirWay = onTheirWay
             self.router = router
             self.controls = controls
             self.openApplications = openApplications
             self.applications = applications
             self.recentRequest = recentRequest
             self.measureVoice = measureVoice
+            self.hostTime = hostTime
             self.mayTakeWordsInDoubt = mayTakeWordsInDoubt
             self.clipboardChanges = clipboardChanges
             self.voiceFailureMessage = voiceFailureMessage
             self.confirmPresent = confirmPresent
             self.keepsMicrophoneOnVoiceStop = keepsMicrophoneOnVoiceStop
             self.mediaPlayback = mediaPlayback
+            self.soundSilencer = soundSilencer
             self.sound = sound
             self.gate = gate
             self.executor = executor
@@ -239,25 +252,62 @@ public actor SessionCoordinator {
         var id: UUID
         var request: ConfirmationRequest
         var evaluation: SafetyEvaluation?
-        var voiceAllowed: Bool
         var expectedTerms: [String]
         var continuation: AsyncStream<ConfirmationOutcome>.Continuation?
         /// Nil when nobody can tell whether this Mac plays sound.
         var quiet: QuietWatch?
-        /// When it was asked.
+        /// When it was asked. It is on the screen a moment later (`shown`).
         var since: ContinuousClock.Instant
-        /// The pill already said how to answer.
-        var gaveHint = false
+        let shown = ShownMoment()
+        /// No answer that began before then counts: the question was asked again, or the answer was given another way and set aside.
+        var notBefore: ContinuousClock.Instant?
+        /// When its time is over, by the clock: from then on nothing approves it. An answer that does not count gives it the whole time
+        /// again, once.
+        var deadline: ContinuousClock.Instant
+        var hadMoreTime = false
         /// The question, when the assistant reads it out, and when it was over: the microphone hears it back.
         var aloud: String?
         var aloudUntil: ContinuousClock.Instant?
         /// What it asks to do to an item, which said back answers it.
         var act: ItemAct?
+        /// The refusals that stand, by their words: on their way (`WordsOnTheirWay`) until those say something else.
+        var refusals: [UUID: WordsOnTheirWay.Ticket] = [:]
+        /// The refusals heard since it was asked that were said to the one before.
+        var late: Set<UUID> = []
+        /// What was on its way when it was asked (`WordsOnTheirWay.now`) says nothing of it: the first time, and the last.
+        let firstHeardBefore: UInt64
+        var heardBefore: UInt64
+
+        /// What a yes to it is held to.
+        var asked: AnswerGate.Question {
+            AnswerGate.Question(terms: expectedTerms, act: act, shownAt: shown.at.map { max($0, notBefore ?? $0) },
+                                takesTyping: AnswerGate.takesTyping(evaluation))
+        }
+    }
+
+    /// A question that is over. What was said while it was there was said to it, however late it gets here.
+    private struct PastQuestion {
+        var id: UUID
+        var act: ItemAct?
+        var since: ContinuousClock.Instant
+        var until: ContinuousClock.Instant
+        /// What was written meanwhile, by the numbers of `WordsOnTheirWay`: after the first and up to the last.
+        var heard: (after: UInt64, upTo: UInt64)
+    }
+
+    /// When a question was first on the screen, told by who drew it.
+    private final class ShownMoment: @unchecked Sendable {
+        private let lock = NSLock()
+        private var moment: ContinuousClock.Instant?
+        var at: ContinuousClock.Instant? { lock.withLock { moment } }
+        func isNow(_ now: ContinuousClock.Instant) { lock.withLock { moment = moment ?? now } }
     }
 
     /// The person talking to a panel that has its own microphone (`beginPanelSpeech`).
     private struct PanelSpeech {
         let id = UUID()
+        /// When it opened: nothing said to it began before.
+        let since: ContinuousClock.Instant
         /// The panel hands its partials over itself (`speculate(partial:)`); those arriving as voice events are
         /// only published.
         let handsOverPartials: Bool
@@ -410,6 +460,8 @@ public actor SessionCoordinator {
     private var turnPageLookedAt: UInt64?
     /// The page of the item came cut and was read once more. It is not read over and over.
     private var turnReadItsPageAgain = false
+    /// The page in front never showed anything in this turn, however long it was read again for: it is not waited for twice.
+    private var turnPageNeverCame = false
     /// A dialog changed under a question of this turn, which was asked once more. It is not asked over and over.
     private var turnDialogChanged = false
     /// The request, when it is for one thing on the screen it was said on (`AskedHere`), and whether that screen has it. Read once, before anything is pressed.
@@ -469,8 +521,8 @@ public actor SessionCoordinator {
     private var observationLacksPicture = false
     /// Something came over what a step was about to click: whatever was read before it is not used again.
     private var observationIsOutdated = false
-    /// `currentObservation` is what the system knows of a browser that did not answer the glance: no element of it can be
-    /// found again.
+    /// `currentObservation` is what the system knows of a browser that did not answer the glance, or of the window to be placed: no element of
+    /// it can be found again.
     private var observationIsUnanswered = false
     /// What the person would be told of the step that failed and had the request decided again, until something says it.
     private var turnUntoldFailure: String?
@@ -501,10 +553,17 @@ public actor SessionCoordinator {
     private var pendingConfirmation: PendingConfirmation?
     /// The last question that ended, and how: an answer that comes late is told from one that was already given.
     private var endedQuestion: (id: UUID, outcome: ConfirmationOutcome, act: ItemAct?)?
+    /// The last questions that ended, the latest at the end. An answer that comes late may be to one of them.
+    private var pastQuestions: [PastQuestion] = []
+    private static let pastQuestionsKept = 8
+    /// How long after a question ended words may still come that were said to it, when nobody knows when they began.
+    static let longestToWrite: Duration = .seconds(2)
     /// The listening for "pare" that an answer with the shortcut held closed, to open again after it.
     private var stopListeningPaused: (transcript: Transcript, generation: UInt64)?
     /// The shortcut is held over a question: its microphone is the only one.
     private var isAnsweringHeld = false
+    /// When the shortcut went down for that answer.
+    private var heldAnswerSince: ContinuousClock.Instant?
     /// The words the running turn began with.
     private var turnRequest: (transcript: Transcript, generation: UInt64)?
     /// A panel's own microphone is open for what the person is saying.
@@ -715,6 +774,8 @@ public actor SessionCoordinator {
     private var openingBefore: Opening?
     /// The same, for the one request it was told for.
     private var openingToTakeBack: (request: UUID, opening: Opening)?
+    /// The person's last click or key: an app they touched is theirs, and is not closed for them.
+    private var lastTouch: Date?
 
     /// M8: the kind of new item the turn's request asks for, when it asks for one (`NewItemRequest.requestedKind`).
     private var turnRequestedNewItem: NewItemKind?
@@ -763,6 +824,11 @@ public actor SessionCoordinator {
         var offer: ShownByName.Offer?
         /// `RecentConversation.timesLeft` when the request that asked it began.
         var timesLeft: Int
+        /// Since when it can be read.
+        var shownAt: ContinuousClock.Instant?
+        /// Listens for sound of this computer until it is answered: a video that says "sim" agrees to nothing.
+        var quiet: QuietWatch?
+        let id = UUID()
     }
 
     /// A new item that the request asks for, made by its own shortcut.
@@ -884,7 +950,7 @@ public actor SessionCoordinator {
         // Not monitoring: whoever reads the voice already is its only reader. Taking `events` here would
         // start a second reading on a voice that begins one on access, and the two would split what is said.
         if monitorVoice {
-            let voiceEvents = dependencies.voice.events
+            let voiceEvents = dependencies.voice.events.telling(dependencies.onTheirWay) { [weak self] in await self?.heard($0) }
             voiceMonitorTask = Task { [weak self] in
                 for await event in voiceEvents {
                     if Task.isCancelled { break }
@@ -941,7 +1007,7 @@ public actor SessionCoordinator {
         warmUpTask = nil
         endVerification()
 
-        resolvePendingConfirmation(.cancelled)
+        cancelPendingConfirmation()
         let observes = activeTurnTask != nil || panelSpeech != nil
         await cancelActiveTurnAndWait()
         guard !quietly else {
@@ -1076,7 +1142,7 @@ public actor SessionCoordinator {
         guard panelSpeech == nil else { return }
         panelSpeechWasCancelled = false
         endVerification()
-        var speech = PanelSpeech(handsOverPartials: handsOverPartials, hasScreen: activeTurnTask != nil)
+        var speech = PanelSpeech(since: timeSource.now(), handsOverPartials: handsOverPartials, hasScreen: activeTurnTask != nil)
         let id = speech.id
         let router = dependencies.router
         let observer = dependencies.observer
@@ -1170,10 +1236,18 @@ public actor SessionCoordinator {
     /// - Partials trigger router speculation only (never execute actions).
     /// - Finals during a pending confirmation are checked for yes/no before barge-in.
     /// - Finals during an active turn (without yes/no confirmation) barge in by cancelling the previous turn.
-    public func handleTranscript(_ transcript: Transcript) async {
+    public nonisolated func handleTranscript(_ transcript: Transcript) async {
+        // Before its turn in the actor comes: a yes may be about to count there.
+        dependencies.onTheirWay.came(transcript)
+        await takeUp(transcript)
+    }
+
+    private func takeUp(_ transcript: Transcript) async { await handleTranscript(transcript, saidTo: pendingConfirmation?.id) }
+
+    private func handleTranscript(_ transcript: Transcript, saidTo question: UUID?) async {
         if !transcript.isFinal, transcript.text.contains(where: \.isLetter) { speechStart.heardWords(at: timeSource.now()) }
-        let saidSince = transcript.isFinal ? speechStart.end() : nil
-        await processIncomingTranscript(transcript, awaitCompletion: false, saidSince: saidSince)
+        let hadBegun = transcript.isFinal ? speechStart.end() : nil
+        await processIncomingTranscript(transcript, awaitCompletion: false, saidTo: question, during: span(of: transcript, hadBegun: hadBegun))
     }
 
     /// The words heard so far ended in a request that came here by another way (`runTurn`).
@@ -1190,15 +1264,37 @@ public actor SessionCoordinator {
     /// Convenient for text triggers and deterministic tests. `createdItemApplication`: the app in which a new
     /// note, window or tab of this same request was already created while the person spoke (live speech). The
     /// rest of the request may then be written straight into it, as when the turn's own Cmd+N ran.
-    public func runTurn(transcript: Transcript, createdItemApplication: AppRef? = nil) async {
-        await processIncomingTranscript(transcript, awaitCompletion: true, createdItemApplication: createdItemApplication)
+    public nonisolated func runTurn(transcript: Transcript, createdItemApplication: AppRef? = nil) async {
+        dependencies.onTheirWay.came(transcript)
+        await takeUp(transcript, createdItemApplication: createdItemApplication)
+    }
+
+    /// Words that are about to come here (`runTurn`), and that something is waited for before: a "não" that is typed is one from the moment
+    /// it is sent.
+    public nonisolated func isComing(_ transcript: Transcript) { dependencies.onTheirWay.came(transcript) }
+
+    /// The words of the answer said with the shortcut held, and of any other microphone the session does not read by itself.
+    public nonisolated var onTheirWay: WordsOnTheirWay { dependencies.onTheirWay }
+
+    private func takeUp(_ transcript: Transcript, createdItemApplication: AppRef?) async {
+        await processIncomingTranscript(transcript, awaitCompletion: true, saidTo: pendingConfirmation?.id, createdItemApplication: createdItemApplication,
+                                        during: span(of: transcript))
+    }
+
+    /// When the words of `transcript`, which came just now, were said. `pressed`: when the shortcut they are said with went down.
+    private func span(of transcript: Transcript, pressed: ContinuousClock.Instant?, hadBegun: ContinuousClock.Instant? = nil) -> SpeechSpan {
+        SpeechSpan(transcript, now: timeSource.now(), host: dependencies.hostTime?(), pressed: pressed, hadBegun: hadBegun)
+    }
+
+    private func span(of transcript: Transcript, hadBegun: ContinuousClock.Instant? = nil) -> SpeechSpan {
+        span(of: transcript, pressed: panelSpeech?.since, hadBegun: hadBegun)
     }
 
     /// A clause said while the shortcut is still held, as a turn of its own. A plan drafted from what was said so far is
     /// for the final alone: the clause makes its own, and the draft ends here.
     public func runClauseTurn(transcript: Transcript) async {
         pendingPreparedRoute = nil
-        await processIncomingTranscript(transcript, awaitCompletion: true)
+        await processIncomingTranscript(transcript, awaitCompletion: true, saidTo: pendingConfirmation?.id, during: span(of: transcript))
     }
 
     /// Immediately cancels the active turn root task, transitions to `.interrupted`,
@@ -1258,7 +1354,7 @@ public actor SessionCoordinator {
         activeTurnTask = nil
         if let taskToCancel { stoppedTurnTask = taskToCancel }
 
-        resolvePendingConfirmation(.cancelled)
+        cancelPendingConfirmation()
         taskToCancel?.cancel()
         // The stop-only microphone closes with the loop, before anything else may open the microphone.
         if closesStopListener { await dependencies.stopListener?.close() }
@@ -1306,6 +1402,7 @@ public actor SessionCoordinator {
 
     /// Exposed for `InputDriver.userActivity` consumers and unit tests.
     public func handleUserInputEvent(_ event: UserInputEvent) async {
+        if event == .mouseClicked || event == .keyPressed { lastTouch = Date() }
         // Always track Escape presses so Esc×2 stays accurate across rapid transitions.
         if case .escapePressed = event {
             // A continuous loop stops on the first Esc: it only repeats a step the person asked for, and stopping
@@ -1379,6 +1476,9 @@ public actor SessionCoordinator {
     /// What ran last was stopped, and nothing began since: true from the first moment of the stop.
     public var wasStopped: Bool { lastInterruptedGeneration == activeTurnGeneration }
 
+    /// A request runs (read by tests).
+    var hasTurn: Bool { activeTurnTask != nil }
+
     /// Returns whether a confirmation request is currently pending.
     public var hasPendingConfirmation: Bool {
         pendingConfirmation != nil
@@ -1399,9 +1499,7 @@ public actor SessionCoordinator {
         guard let pending = pendingConfirmation, pending.id == question else {
             return ConfirmationMatcher.isAnswer(text, to: endedQuestion?.id == question ? endedQuestion?.act : nil)
         }
-        return pending.act?.isRefused(by: text) == true || ConfirmationMatcher.classify(
-            text, to: pending.act, evaluation: pending.evaluation, voiceAllowed: pending.voiceAllowed, expectedTerms: pending.expectedTerms
-        ) != .bargeIn
+        return pending.act?.isRefused(by: text) == true || classify(text, to: pending) != .bargeIn
     }
 
     /// Whether `text` can only be an answer to that question.
@@ -1475,14 +1573,13 @@ public actor SessionCoordinator {
             return nil
         }
         let before = activeTurnGeneration
-        await handleTranscript(transcript)
+        await handleTranscript(transcript, saidTo: id)
         return activeTurnGeneration == before ? nil : activeTurnTask
     }
 
     /// Resolves the currently pending confirmation from a physical/UI action if one is active.
     public func resolveConfirmation(id: UUID, approved: Bool) {
-        guard pendingConfirmation?.id == id else { return }
-        resolvePendingConfirmation(approved ? .approved : .declined)
+        resolveConfirmation(id, approved ? .approved : .declined)
     }
 
     // MARK: - Turn Dispatch
@@ -1633,10 +1730,24 @@ public actor SessionCoordinator {
         currentObservation = observation
     }
 
+    /// `question`: the one on the screen as the words were said, which is the only one they answer. What is asked by the time they were
+    /// weighed may be another. `span`: when they were said. `isARequest`: they answer no question that is over.
     private func processIncomingTranscript(
-        _ transcript: Transcript, awaitCompletion: Bool, createdItemApplication: AppRef? = nil,
-        saidSince: ContinuousClock.Instant? = nil
+        _ transcript: Transcript, awaitCompletion: Bool, saidTo question: UUID?, createdItemApplication: AppRef? = nil,
+        during span: SpeechSpan, isARequest: Bool = false
     ) async {
+        // Before anything is waited for: a refusal waits for nothing.
+        if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
+        let number = dependencies.onTheirWay.number(of: transcript)
+        let isLate = pendingConfirmation.map { wasSaidToTheOneBefore(transcript, $0, during: span, number: number) } ?? false
+        dependencies.onTheirWay.isRead(transcript)
+        var span = span, past: PastQuestion?
+        if let pending = pendingConfirmation {
+            // Written before it was asked, as what was typed to the one before: it answers this one no more than words said then.
+            if let number, number <= pending.heardBefore { span.hadBegun = min(span.hadBegun ?? pending.since, pending.since) - SpeechSpan.slack }
+        } else if question == nil, !isARequest {
+            past = pastQuestion(for: transcript, during: span, number: number)
+        }
         // Words in doubt that were left before their turn began, too.
         guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
@@ -1754,29 +1865,22 @@ public actor SessionCoordinator {
 
         // 2. Check pending confirmation rule ("sim"/"não") BEFORE treating a final utterance as barge-in.
         let answer: (PendingConfirmation) async -> StretchEnd = { [self] pending in
-            var transcript = transcript
-            // Said with the name, in a microphone that heard the name too: the rest is the answer.
-            if transcript.origin == .openMicrophone,
-               let words = WakePhraseDetector(settings: .load()).wordsAfterTheName(in: transcript.text),
-               ConfirmationMatcher.isAnswer(words, to: pending.act) || pending.act?.isCorrected(by: words) == true {
-                transcript.text = words
-                transcript.origin = .wakePhrase
+            let transcript = withoutTheName(transcript, to: pending), classification = classify(transcript.text, to: pending)
+            // A request is one all the same.
+            if pending.id != question || isLate && classification != .approve, classification != .bargeIn || pending.act?.isRefused(by: transcript.text) == true
+                || another(transcript, than: pending.act) != nil {
+                diagnose("confirmation answer ignored reason=anotherQuestion")
+                return .turnOver
             }
-            let classification = ConfirmationMatcher.classify(
-                transcript.text,
-                to: pending.act,
-                evaluation: pending.evaluation,
-                voiceAllowed: pending.voiceAllowed,
-                expectedTerms: pending.expectedTerms
-            )
             if classification == .approve || classification == .reject, transcript.origin != .shortcut, transcript.origin != .typed,
-               isOwnVoice(transcript.text, began: saidSince, over: pending) {
+               isOwnVoice(transcript.text, began: span.earliest ?? span.hadBegun, over: pending) {
                 diagnose("confirmation answer ignored reason=ownVoice")
                 return .turnOver
             }
             // What this Mac said answers nothing, not even no.
             if transcript.measured == .loudspeaker {
-                diagnose("confirmation answer ignored reason=loudspeaker")
+                takeBackTheRefusal(in: transcript.id)
+                if classification == .approve { await setAside(.loudspeaker, pending.id) } else { diagnose("confirmation answer ignored reason=loudspeaker") }
                 return .turnOver
             }
             // A request that a video may have made does not take the place of the question.
@@ -1784,38 +1888,35 @@ public actor SessionCoordinator {
                 diagnose("confirmation answer ignored reason=soundPlaying")
                 return .turnOver
             }
-            // With the shortcut held, the question is the one there was when it went down (`answer(_:to:)`).
-            if classification == .approve, transcript.origin != .shortcut, transcript.origin != .typed,
-               let saidSince, saidSince < pending.since {
-                await sayHowToAnswer(pending.id, reason: "saidBeforeTheQuestion")
-                return .turnOver
-            }
-            if classification == .approve, let missing = await missing(transcript, pending) {
-                await sayHowToAnswer(pending.id, reason: missing.rawValue)
-                return .turnOver
-            }
             guard pendingConfirmation?.id == pending.id else { return .turnOver }
             switch classification {
             case .approve:
-                await dependencies.eventBus.publish(.transcript(transcript))
-                resolvePendingConfirmation(.approved)
+                if await weigh(AnswerGate.Answer(transcript, during: span), transcript.wordTimes, transcript.earliestStart, for: pending.id) == .approves {
+                    await dependencies.eventBus.publish(.transcript(transcript))
+                }
                 return .turnOver
             case .reject:
                 await dependencies.eventBus.publish(.transcript(transcript))
-                resolvePendingConfirmation(.declined)
+                resolveConfirmation(pending.id, .declined)
                 return .turnOver
             case .nonAuthorizingAffirmative:
-                // Never barge in on an affirmative that policy refuses to accept via voice.
+                // Never barge in on an affirmative that does not say what it has to.
                 await dependencies.eventBus.publish(.transcript(transcript))
-                await sayHowToAnswer(pending.id, reason: "notByVoice")
+                await setAside(whyNot(AnswerGate.Answer(transcript, during: span), to: pending), pending.id)
                 return .turnOver
             case .bargeIn:
+                // A cough read louder may be any request: it takes no question away. A no does, whatever comes after it.
+                if whyNot(AnswerGate.Answer(transcript, during: span), to: pending) == .tooLow, !ConfirmationMatcher.opensWithARefusal(transcript.text),
+                   pending.act?.isRefused(by: transcript.text) != true {
+                    await setAside(.tooLow, pending.id)
+                    return .turnOver
+                }
                 // Words that may be for somebody else choose nothing.
                 whichOne = isUnaddressed ? nil : another(transcript, than: pending.act)
                 // "Não, obrigado", "não reposta": it is only a no, and asks for nothing else.
                 if whichOne == nil, pending.act?.isRefused(by: transcript.text) == true {
                     await dependencies.eventBus.publish(.transcript(transcript))
-                    resolvePendingConfirmation(.declined)
+                    resolveConfirmation(pending.id, .declined)
                     return .turnOver
                 }
                 // Compound or unrelated text counts as "não" for the pending action and then
@@ -1824,7 +1925,7 @@ public actor SessionCoordinator {
                 // post-confirmation guard returns `.stopTurnInterrupted` ahead of the journal
                 // record and the decline would be lost.
                 let declinedStep = pending.request.step
-                resolvePendingConfirmation(.declined)
+                resolveConfirmation(pending.id, .declined)
                 await dependencies.journal.record(
                     step: declinedStep,
                     outcome: .skipped(reason: "confirmation declined"),
@@ -1844,11 +1945,23 @@ public actor SessionCoordinator {
             case .goesOn: break
             case .turnOver: return
             }
+        } else if question != nil || past != nil && !stops, whichOne == nil,
+                  let rest = afterTheAnswer(in: transcript, to: (past ?? pastQuestions.last { $0.id == question })?.act) {
+            // Said to a question that is over, it is no request: who said no would be asked again.
+            diagnose("confirmation answer ignored reason=theQuestionIsGone more=\(!rest.text.isEmpty)")
+            await dependencies.router.cancelSpeculation()
+            guard rest.text.isEmpty else {
+                return await processIncomingTranscript(rest, awaitCompletion: awaitCompletion, saidTo: nil, createdItemApplication: createdItemApplication, during: span,
+                                                             isARequest: true)
+            }
+            // What stopped says so for a moment, and then goes away by itself.
+            if activeTurnTask == nil, pendingConfirmation == nil, state != .interrupted { await endRequestWithNothingToDo() }
+            return
         }
 
         await take(
             transcript, awaitCompletion: awaitCompletion, createdItemApplication: createdItemApplication, pendingSpeculation: pendingSpeculation,
-            isUnaddressed: isUnaddressed, way: way, whichOne: whichOne, pausesPlayer: pausesPlayer, stops: stops)
+            isUnaddressed: isUnaddressed, way: way, whichOne: whichOne, pausesPlayer: pausesPlayer, stops: stops, during: span)
     }
 
     /// The second part of `processIncomingTranscript`: the words are no answer to a question of the screen. They stop what runs, or are a request.
@@ -1861,16 +1974,28 @@ public actor SessionCoordinator {
         way: Action?,
         whichOne: ItemAnswered?,
         pausesPlayer: Bool,
-        stops: Bool
+        stops: Bool,
+        during span: SpeechSpan
     ) async {
+        // A yes to the model's question goes through the same door. One that does not approve still answers, as words that may have come out
+        // of this computer: whatever the request does then is asked about.
+        var isProven = true
+        if !isUnaddressed, way == nil, whichOne == nil, !pausesPlayer, let asked = openQuestion, ConfirmationMatcher.beginsAsAYes(transcript.text) {
+            isProven = await isProvenAnswer(transcript, during: span, to: asked)
+            guard openQuestion?.id == asked.id, !hasStopped else { return diagnose("answer ignored reason=theQuestionIsGone") }
+        }
         // 3. Remaining stop phrases (e.g. "cancela", "pode parar") interrupt when no confirmation is pending.
         // Said to the model's question, "cancela" and "espera" drop the request: the turn says so and ends.
         // Words that may be for somebody else are no answer, and the question still waits for one.
         let continuedQuestion = isUnaddressed || way != nil ? nil : openQuestion.flatMap { asked -> OpenQuestion? in
             let engine = FastPathEngine(appResolver: applicationResolver)
             if let offer = asked.offer, RecentConversation.isAnotherOrder(transcript, than: offer, with: engine) { return nil }
-            return timeSource.now() < asked.expiresAt
-                && !RecentConversation.isAnotherRequest(transcript.text, than: asked.request, question: asked.question, with: engine) ? asked : nil
+            guard timeSource.now() < asked.expiresAt,
+                  !RecentConversation.isAnotherRequest(transcript.text, than: asked.request, question: asked.question, with: engine) else { return nil }
+            var answered = asked
+            answered.quiet = nil
+            if !isProven { answered.speaker = .loudspeaker }
+            return answered
         }
         let refusesQuestion = continuedQuestion != nil && RequestRefusal.dropsRequest(transcript.text)
         if !pausesPlayer, !refusesQuestion, whichOne == nil, stops {
@@ -1988,112 +2113,252 @@ public actor SessionCoordinator {
         return transcript
     }
 
-    /// What a yes that does not count is short of.
-    private enum MissingProof: String {
-        case notKnownToBeThePerson
-        /// Said with the name before it, it would count.
-        case theName
+    // MARK: - A refusal waits for nothing
+
+    /// What was just heard, told before it waits its turn behind words still being weighed: a refusal needs no proof of who said it, and
+    /// closes the question the moment it comes. One still being written, or that goes on into another request, keeps every yes from approving
+    /// until its own words say something else, or the question is asked again.
+    public func heard(_ transcript: Transcript) {
+        guard let pending = pendingConfirmation else { return }
+        guard transcript.measured != .loudspeaker else { return takeBackTheRefusal(in: transcript.id) }
+        guard !wasSaidToTheOneBefore(transcript, pending, during: span(of: transcript), number: dependencies.onTheirWay.number(of: transcript))
+        else {
+            // One that is no refusal yet may still end as one of this question.
+            if ConfirmationMatcher.isRefusal(transcript.text) { pendingConfirmation?.late.insert(transcript.id) }
+            return
+        }
+        let said = withoutTheName(transcript, to: pending)
+        guard transcript.origin == .shortcut || transcript.origin == .typed
+                || !isOwnVoice(said.text, began: span(of: transcript).earliest, over: pending) else { return }
+        heardARefusal(in: said)
     }
 
-    /// What a yes in `transcript` lacks to answer `pending` (`SpokenApproval`), if anything. The transcript knows what was
-    /// heard while its words were said; when nobody watched, the question did.
-    private func missing(_ transcript: Transcript, _ pending: PendingConfirmation) async -> MissingProof? {
-        if transcript.origin == .shortcut || transcript.origin == .typed { return nil }
-        // Who measured the words when they were heard knows best; only words nobody measured are measured here.
-        var measured = transcript.measured
-        if measured == nil {
-            let quiet: Bool = switch (transcript.conversation, transcript.soundWhileSaid) {
-            case (.silence, _), (nil, false): true
-            case (.playing, _), (nil, true): false
-            case (nil, nil): await pending.quiet?.wasQuiet() ?? false
+    private func heardARefusal(in transcript: Transcript) {
+        guard let pending = pendingConfirmation, pending.continuation != nil else { return }
+        let said = [transcript.text, WakePhraseDetector(settings: .load()).wordsAfterTheName(in: transcript.text)].compactMap(\.self)
+        let refuses = said.contains {
+            classify($0, to: pending) == .reject || pending.act?.isRefused(by: $0) == true || StopPhrases.stopsTheAssistant($0)
+        }
+        guard refuses || said.contains(where: ConfirmationMatcher.opensWithARefusal) else {
+            // Its first words were written as a refusal, and the whole is none.
+            return takeBackTheRefusal(in: transcript.id)
+        }
+        // "Não, o da Débora" refuses this one and asks about hers.
+        if refuses, transcript.isFinal, another(transcript, than: pending.act) == nil { return resolveConfirmation(pending.id, .declined) }
+        if pending.refusals[transcript.id] == nil { pendingConfirmation?.refusals[transcript.id] = dependencies.onTheirWay.came() }
+    }
+
+    /// Only the words that seemed to refuse take it back: what somebody says next, or in another microphone, says nothing of them.
+    private func takeBackTheRefusal(in words: UUID) {
+        dependencies.onTheirWay.isRead(pendingConfirmation?.refusals.removeValue(forKey: words))
+    }
+
+    /// Why words that are no yes do not answer.
+    private func whyNot(_ answer: AnswerGate.Answer, to pending: PendingConfirmation) -> AnswerSetAside {
+        if case let .asksAgain(reason) = AnswerGate.decide(answer, to: pending.asked) { reason } else { .notTheWords }
+    }
+
+    /// The only way a voice, or what is typed, approves: `AnswerGate` decides, on all that is known of the answer. A question is approved
+    /// only when, since it was asked, no refusal stands and nothing heard is still to be read. That is waited for until `longestWait`; then
+    /// it is asked again, and nothing said to it until then counts. Nil when the question is gone.
+    @discardableResult
+    private func weigh(_ answer: AnswerGate.Answer, _ times: [UInt64]?, _ began: UInt64?, for id: UUID) async -> AnswerGate.Verdict? {
+        guard let pending = pendingConfirmation, pending.id == id else { return nil }
+        // One wait for all: what else was heard is read while the sound and the voice are looked at.
+        let words = dependencies.onTheirWay, limit = timeSource.now().advanced(by: Self.longestWait)
+        let known = await looked(into: answer, times, began, for: pending.asked, watchedBy: pending.quiet)
+        while let pending = pendingConfirmation, pending.id == id, pending.continuation != nil {
+            var asked = pending.asked
+            asked.mayBeRefused = words.hasWords(since: pending.heardBefore)
+            let verdict = AnswerGate.decide(known, to: asked)
+            switch verdict {
+            case .approves: resolveConfirmation(id, .approved)
+            case .refuses: resolveConfirmation(id, .declined)
+            case .asksAgain(.heardMore) where timeSource.now() < limit:
+                await words.areRead(since: pending.heardBefore, by: limit, on: timeSource)
+                continue
+            case let .asksAgain(reason):
+                if reason == .heardMore {
+                    // Asked again: nothing said to it until now counts, and whoever else waited looks at it again.
+                    pendingConfirmation?.notBefore = timeSource.now()
+                    pendingConfirmation?.refusals = [:]
+                    pendingConfirmation?.heardBefore = words.now
+                    words.lookAgain(since: pending.heardBefore)
+                }
+                await setAside(reason, id)
             }
-            measured = quiet ? .silence : await measure(transcript.text, transcript.wordTimes)
+            return verdict
         }
-        return missing(transcript.origin, transcript.text, measured: measured, pending)
+        return nil
     }
 
-    private func missing(_ origin: RequestOrigin, _ words: String, measured: MeasuredVoice?, _ pending: PendingConfirmation) -> MissingProof? {
-        func counts(_ origin: RequestOrigin) -> Bool {
-            SpokenApproval.counts(origin, inSilence: measured == .silence, inTheRoom: measured == .room, requestedBy: currentSpeaker,
-                                  evaluation: pending.evaluation, words: words, act: pending.act)
+    /// How long a yes waits for what else was heard, counted from before the sound is looked at and its voice measured. The microphone of
+    /// the answer may take `StopOnlyListener.unfinishedStopDelay` to know that a word was the last.
+    static let longestWait: Duration = .seconds(2)
+
+    /// `answer` with what the question heard meanwhile. Its words are compared with what this computer played only when something may have
+    /// played: that takes a moment.
+    private func looked(into answer: AnswerGate.Answer, _ times: [UInt64]?, _ began: UInt64?, for question: AnswerGate.Question,
+                        watchedBy quiet: QuietWatch?) async -> AnswerGate.Answer {
+        guard answer.origin != .typed else { return answer }
+        var answer = answer
+        if let quiet { (answer.sound, answer.call) = await quiet.during(answer.span) }
+        guard answer.voice == nil else { return answer }
+        let mayHavePlayed = switch AnswerGate.decide(answer, to: question) {
+        case let .asksAgain(reason): reason.isAboutSound
+        // With the shortcut held, where the system does not say what plays: the measure may.
+        case .approves: (answer.sound, answer.call) != (.no, .no)
+        case .refuses: false
         }
-        if counts(origin) { return nil }
-        return pending.evaluation?.voiceApproval == .byName && counts(.wakePhrase) ? .theName : .notKnownToBeThePerson
+        if mayHavePlayed { answer.voice = await measure(answer.words, times, began) }
+        return answer
+    }
+
+    /// Whether a yes to the model's question passes `AnswerGate`.
+    private func isProvenAnswer(_ transcript: Transcript, during span: SpeechSpan, to asked: OpenQuestion) async -> Bool {
+        var answer = AnswerGate.Answer(transcript, during: span)
+        // What it goes on to say is for the model to read.
+        answer.words = AnswerGate.words(portuguese: true)
+        let question = AnswerGate.Question(shownAt: asked.shownAt)
+        let known = await looked(into: answer, transcript.wordTimes, transcript.earliestStart, for: question, watchedBy: asked.quiet)
+        let verdict = AnswerGate.decide(known, to: question)
+        if case let .asksAgain(reason) = verdict { diagnose("answer not proven reason=\(reason.rawValue)") }
+        return verdict == .approves
+    }
+
+    /// Said with the name, in a microphone that heard the name too: the rest is the answer.
+    private func withoutTheName(_ transcript: Transcript, to pending: PendingConfirmation) -> Transcript {
+        guard transcript.origin == .openMicrophone, let words = WakePhraseDetector(settings: .load()).wordsAfterTheName(in: transcript.text),
+              ConfirmationMatcher.isAnswer(words, to: pending.act) || ConfirmationMatcher.isRefusal(words)
+                || pending.act?.isCorrected(by: words) == true else { return transcript }
+        let no = ConfirmationMatcher.refusal(before: words, in: transcript.text)
+        // "Não acho que era outro. Versailles, sim": it is read whole.
+        guard no != nil || !ConfirmationMatcher.opensWithARefusal(transcript.text) else { return transcript }
+        var transcript = transcript
+        (transcript.text, transcript.origin) = (no ?? words, .wakePhrase)
+        return transcript
+    }
+
+    /// The question that was on the screen when `transcript` was said, and that is over. `number`: when it was written, for whoever keeps
+    /// count (`WordsOnTheirWay`): what is typed has no other time. When nobody knows when it was said, only words that ask for nothing are
+    /// of the question: "comenta no post da Débora: boa semana", right after another comment on it, is the next request.
+    private func pastQuestion(for transcript: Transcript, during span: SpeechSpan, number: UInt64?) -> PastQuestion? {
+        let isKnown = span.began != nil && transcript.earliestStart != nil
+        guard var past = pastQuestions.last(where: { asked in
+            if let number, number > asked.heard.after, number <= asked.heard.upTo { return true }
+            guard transcript.origin != .typed else { return false }
+            // The shortcut may have gone down long before the words, which then have no time of their own.
+            if let began = span.began, transcript.earliestStart != nil || began >= asked.since {
+                let first = min(began, span.hadBegun ?? began)
+                return first + SpeechSpan.slack >= asked.since && first - SpeechSpan.slack <= asked.until
+            }
+            let hadBegun = span.hadBegun ?? timeSource.now()
+            return hadBegun >= asked.since && hadBegun < asked.until + Self.longestToWrite
+        }) else { return nil }
+        if !isKnown, number.map({ $0 <= past.heard.upTo }) != true { past.act = nil }
+        return past
+    }
+
+    /// Whether `transcript` was written, or all said, before `pending` was asked, to a question that is over.
+    private func wasSaidToTheOneBefore(_ transcript: Transcript, _ pending: PendingConfirmation, during span: SpeechSpan, number: UInt64?) -> Bool {
+        pending.late.contains(transcript.id) || pastQuestion(for: transcript, during: span, number: number) != nil
+            && (number.map { $0 <= pending.firstHeardBefore } == true || span.began != nil && span.end <= pending.since)
+    }
+
+    /// What `transcript` says besides an answer, empty when it says nothing else; nil when it opens with no answer.
+    private func afterTheAnswer(in transcript: Transcript, to act: ItemAct?) -> Transcript? {
+        let words = WakePhraseDetector(settings: .load()).wordsAfterTheName(in: transcript.text)
+        guard let rest = ConfirmationMatcher.afterTheAnswer(in: words ?? transcript.text, to: act) else { return nil }
+        var transcript = transcript
+        func count(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+        if let times = transcript.wordTimes, times.count == count(transcript.text) + 1 { transcript.wordTimes = times.suffix(count(rest) + 1) }
+        transcript.text = rest
+        if words != nil, transcript.origin == .openMicrophone { transcript.origin = .wakePhrase }
+        return transcript
+    }
+
+    private func classify(_ words: String, to pending: PendingConfirmation) -> ConfirmationUtteranceClassification {
+        ConfirmationMatcher.classify(words, to: pending.act, expectedTerms: pending.expectedTerms)
     }
 
     /// An output left open that plays nothing, as a paused video's, is silence.
-    private func measure(_ words: String, _ times: [UInt64]?) async -> MeasuredVoice? {
+    private func measure(_ words: String, _ times: [UInt64]?, _ began: UInt64?) async -> MeasuredVoice? {
         guard let times, !times.isEmpty else { return nil }
-        return await dependencies.measureVoice?(words, times)
+        return await dependencies.measureVoice?(words, times, began)
     }
-
-    /// The loudspeaker's last word is still in the room this long after it.
-    private static let echoTail: Duration = .milliseconds(500)
 
     /// Whether an answer may be the assistant's own voice: the question it reads out has these very words, and it was
     /// not over when they began.
     private func isOwnVoice(_ words: String, began: ContinuousClock.Instant?, over pending: PendingConfirmation) -> Bool {
         guard let aloud = pending.aloud else { return false }
-        if let end = pending.aloudUntil, let began, began >= end + Self.echoTail { return false }
+        if let end = pending.aloudUntil, let began, began >= end + QuietWatch.echoTail { return false }
         func spaced(_ text: String) -> String { " " + WakeText.tokens(in: text).map(\.normalized).joined(separator: " ") + " " }
         return spaced(aloud).contains(spaced(words))
     }
 
-    private func questionWasRead(_ id: UUID) {
+    private func questionWasRead(_ id: UUID) async {
         guard pendingConfirmation?.id == id else { return }
         pendingConfirmation?.aloudUntil = timeSource.now()
+        guard let quiet = pendingConfirmation?.quiet, await quiet.isAboutToSilence else { return }
+        await quiet.wasRead()
+        await inviteSpokenAnswer(to: id)
     }
 
-    /// The question says what answers it by voice: the word, alone or after the name, once a microphone hears it and only if a
-    /// yes could count; or the shortcut.
+    /// The question says what answers it by voice, once a microphone hears it, or what keeps a voice from answering.
     private func inviteSpokenAnswer(to id: UUID) async {
         guard let pending = pendingConfirmation, pending.id == id, turnRequest?.transcript.origin != .typed else { return }
-        let needed = SpokenApproval.needed(pending.evaluation, voiceAllowed: pending.voiceAllowed)
-        guard needed >= .byName else { return await inviteTheShortcut(to: id) }
-        let hears: Bool
-        if turnRequest?.transcript.conversation != nil || hearsByItself {
-            hears = true
-        } else if requestStop != nil {
-            hears = await dependencies.stopListener?.isListening == true
-        } else {
-            hears = false
+        if turnRequest?.transcript.conversation == nil, !hearsByItself {
+            guard requestStop != nil else { return await inviteTheShortcut(to: id) }
+            // Opening: it says so itself.
+            guard await dependencies.stopListener?.isListening == true else { return }
         }
-        guard hears else { return }
-        // A request made over sound is not approved in silence (`SpokenApproval.counts`).
-        if currentSpeaker == .loudspeaker, await dependencies.mediaPlayback?.isAnySoundPlaying() == false {
-            return await inviteTheShortcut(to: id)
-        }
+        // It is asked again when the question was read and the sound is gone.
+        if await pending.quiet?.isAboutToSilence == true { return }
+        let obstacle = await obstacle(under: pending)
         guard pendingConfirmation?.id == id else { return }
-        await dependencies.overlay.inviteSpokenAnswer(SpokenMessages.answerByVoice(after: needed == .alone ? nil : calledName), to: id)
+        await dependencies.overlay.inviteSpokenAnswer(obstacle.map { line($0) } ?? SpokenMessages.answerByVoice(saying: wordsOfAYes), to: id)
     }
 
-    /// Nothing is said when no shortcut can be held, or when only the button answers.
+    /// Without anybody to listen for sound, nobody can tell.
+    private func obstacle(under pending: PendingConfirmation) async -> AnswerSetAside? {
+        guard let quiet = pending.quiet else { return .onlyWithTheShortcut }
+        return await quiet.obstacle()
+    }
+
+    private func line(_ reason: AnswerSetAside) -> String { reason.line(saying: wordsOfAYes, shortcut: configuration.answerShortcut) }
+
+    private var wordsOfAYes: String { AnswerGate.words(portuguese: SpokenMessages.isPortuguese(Locale.preferredLanguages)) }
+
+    /// No microphone hears the answer. Nothing is said when no shortcut can be held.
     private func inviteTheShortcut(to id: UUID) async {
+        guard pendingConfirmation?.id == id, let shortcut = configuration.answerShortcut else { return }
+        await dependencies.overlay.inviteSpokenAnswer(SpokenMessages.answerWithTheShortcut(shortcut, saying: wordsOfAYes), to: id)
+    }
+
+    /// A yes that does not count leaves the question where it is. The pill says why, each time, and the first one of somebody
+    /// gives the question its whole time again.
+    private func setAside(_ reason: AnswerSetAside, _ id: UUID) async {
+        diagnose("confirmation answer ignored reason=\(reason.rawValue)")
+        // Answered meanwhile, there is nothing to say again.
+        guard let pending = pendingConfirmation, pending.id == id, pending.continuation != nil else { return }
+        // Nobody has more time for what is over, nor for what nobody could read yet.
+        guard !isOver(id) else { return resolveConfirmation(id, .expired) }
+        guard pending.shown.at != nil else { return }
+        if reason.isSomebodyTrying, !pending.hadMoreTime {
+            pendingConfirmation?.hadMoreTime = true
+            pendingConfirmation?.deadline = max(pending.deadline, timeSource.now().advanced(by: configuration.confirmationTimeout))
+            await dependencies.overlay.giveMoreTime(to: id, until: Date().addingTimeInterval(configuration.confirmationTimeout / .seconds(1)))
+        }
+        // Said again, it is heard over the same sound, unless that is gone by now.
+        let willBeGone = await pending.quiet?.isAboutToSilence == true
+        let left = reason == .saidOverSound && !willBeGone ? await obstacle(under: pending) : nil
         guard pendingConfirmation?.id == id else { return }
-        let text = configuration.answerShortcut.flatMap { shortcut in
-            wordsWithTheShortcut().map { SpokenMessages.answerWithTheShortcut(shortcut, saying: $0) }
-        }
-        if let text { await dependencies.overlay.inviteSpokenAnswer(text, to: id) }
+        await showHint(line(left ?? reason), of: id)
     }
 
-    /// The name the person chose to call by.
-    private var calledName: String { WakeSettings.load().phrases.first ?? "Versailles" }
-
-    /// A yes that does not count leaves the question where it is; the pill says, once, what answers it.
-    private func sayHowToAnswer(_ id: UUID, reason: String) async {
-        diagnose("confirmation answer ignored reason=\(reason)")
-        guard pendingConfirmation?.id == id, pendingConfirmation?.gaveHint == false else { return }
-        pendingConfirmation?.gaveHint = true
-        await dependencies.overlay.showConfirmationHint(
-            reason == MissingProof.theName.rawValue ? SpokenMessages.howToConfirm(calling: calledName)
-                : SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsWithTheShortcut()))
-    }
-
-    private func wordsWithTheShortcut() -> String? {
-        pendingConfirmation.flatMap {
-            SpokenApproval.example(evaluation: $0.evaluation, voiceAllowed: $0.voiceAllowed, terms: $0.expectedTerms,
-                                   portuguese: SpokenMessages.isPortuguese(Locale.preferredLanguages))
-        }
+    private func showHint(_ text: String, of id: UUID) async {
+        await dependencies.overlay.showConfirmationHint(text)
+        await dependencies.stopListener?.hintWasShown(for: id)
     }
 
     // MARK: - Answer with the shortcut held
@@ -2103,8 +2368,8 @@ public actor SessionCoordinator {
     /// it is not `expected`.
     public func beginHeldAnswer(for expected: UUID? = nil) async -> UUID? {
         guard let id = pendingConfirmation?.id, endedQuestion?.id != id, expected == nil || expected == id else { return nil }
-        pendingConfirmation?.gaveHint = false
         isAnsweringHeld = true
+        heldAnswerSince = timeSource.now()
         if let requestStop, requestStop.activity == .request { stopListeningPaused = (requestStop.transcript, requestStop.generation) }
         await dependencies.voice.stopSpeaking()
         await endListeningForStop(leavingItFor: .heldAnswer)
@@ -2123,18 +2388,18 @@ public actor SessionCoordinator {
                 || StopPhrases.isRequestAtRest(normalized: normalized, config: .default))
         if let pending = pendingConfirmation, isAsked {
             guard said else {
-                await sayHowToAnswer(id, reason: "noWords")
+                diagnose("confirmation answer ignored reason=noWords")
+                await showHint(SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsOfAYes), of: id)
                 return .taken
             }
-            let reading = ConfirmationMatcher.classify(transcript.text, to: pending.act, evaluation: pending.evaluation,
-                                                       voiceAllowed: pending.voiceAllowed, expectedTerms: pending.expectedTerms)
+            let reading = classify(transcript.text, to: pending)
             let refuses = pending.act?.isRefused(by: transcript.text) == true && another(transcript, than: pending.act) == nil
             guard stops || refuses || reading != .bargeIn else { return .request }
-            await processIncomingTranscript(transcript, awaitCompletion: false)
+            await processIncomingTranscript(transcript, awaitCompletion: false, saidTo: id, during: span(of: transcript, pressed: heldAnswerSince))
             return .taken
         }
         guard questionExpired(id) else { return .closed }
-        return !said || stops || ConfirmationMatcher.isAnswer(transcript.text, to: endedQuestion?.act) ? .expired : .request
+        return !said || stops || ConfirmationMatcher.afterTheAnswer(in: transcript.text, to: endedQuestion?.act) == "" ? .expired : .request
     }
 
     /// Whether the question ended because nobody answered in time.
@@ -2148,7 +2413,7 @@ public actor SessionCoordinator {
     public func endHeldAnswer() {
         isAnsweringHeld = false
         // What was said with it down and did not count then is not an answer said without it either.
-        pendingConfirmation?.since = timeSource.now()
+        pendingConfirmation?.notBefore = timeSource.now()
         defer { listenForAnswer() }
         guard let paused = stopListeningPaused else { return }
         stopListeningPaused = nil
@@ -2338,7 +2603,10 @@ public actor SessionCoordinator {
         guard let app = brought else { return nil }
         let typing = if case .typeText = next { true } else { false }
         let started = ContinuousClock().now
-        guard let readiness = await dependencies.observer.readiness(of: app, forTyping: typing) else { return nil }
+        var readiness: StepReadiness?
+        if WindowPlace.isMovedByTheSystem(next, on: system) { readiness = await windowInFront(of: app).map { .ready($0) } }
+        if readiness == nil { readiness = await dependencies.observer.readiness(of: app, forTyping: typing) }
+        guard let readiness else { return nil }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
         guard case let .ready(update) = readiness else {
             // Brought forward with no window, or still coming: the full wait and reading, as for any other step.
@@ -2364,6 +2632,14 @@ public actor SessionCoordinator {
         diagnose("ready next=\(LoopDiagnostics.verb(of: next)) ready=yes read=\(shortCheck ? "no" : "yes") ms=\(milliseconds)")
         await emitTiming(stage: .snapshotUpdated, detail: "ready")
         return screen == nil ? nil : .continueTurn
+    }
+
+    /// `app` in front with a window, as the system says, with nothing asked of the application. One that is still opening was told without its
+    /// process, and is waited for a little more.
+    private func windowInFront(of app: AppRef) async -> ObservationUpdate? {
+        if app.pid == 0 { _ = await dependencies.frontWaiter?.waitUntilFront(app, timeout: .seconds(3)) }
+        guard let front = await dependencies.observer.frontNow(), Self.sameApplication(front.snapshot.app, app), !front.snapshot.elements.isEmpty else { return nil }
+        return front
     }
 
     private static func onlyMovesTheWindow(_ action: Action) -> Bool {
@@ -2476,6 +2752,11 @@ public actor SessionCoordinator {
 
     /// The glance; for a request that loses nothing by it, what the system knows when the browser takes too long to answer.
     private func glance(for need: ScreenNeed) async -> (update: ObservationUpdate, isUnanswered: Bool)? {
+        if need == .windowInFront {
+            // What was just asked may still be bringing its application forward, whose window is the one meant: its screen is waited for.
+            guard verification == nil, let front = await dependencies.observer.frontNow(), ScreenlessRequest.isEnough(front.snapshot, for: need) else { return nil }
+            return (front, true)
+        }
         guard need.goesOnUnanswered else { return await dependencies.observer.glance().map { ($0, false) } }
         enum Answer: Sendable { case came(ObservationUpdate?), late }
         let first = ObserverValueWaiter<Answer>()
@@ -2903,12 +3184,10 @@ public actor SessionCoordinator {
     /// are over, when a newer request or an interruption cuts them, or after `noticeLimit`.
     private func sayNotice(_ text: String) async {
         let (over, end) = AsyncStream.makeStream(of: Void.self)
-        let voice = dependencies.voice
-        let locale = configuration.defaultLocale
         let speech = Task {
             // Told apart from the voice: one that never answers a cut must not keep the turn.
             await withTaskCancellationHandler {
-                if !Task.isCancelled { try? await voice.speak(text, voice: nil, locale: locale) }
+                if !Task.isCancelled { await say(text) }
                 end.finish()
             } onCancel: {
                 end.finish()
@@ -2977,7 +3256,13 @@ public actor SessionCoordinator {
         turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
         }
-        if let (taken, stillOpen) = await openingTakenBack(by: transcript) {
+        let wentBack: (taken: OpeningTakenBack, stillOpen: String?)?
+        do throws(ScreenOutOfReach) {
+            wentBack = try await openingTakenBack(by: transcript)
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let (taken, stillOpen) = wentBack {
             guard let request = taken.request else {
                 launchDetachedTeardownIfActive(generation: generation)
                 await presentNotice(stillOpen.map { appText("Voltei atrás, mas o app \($0) continua aberto.", "I went back, but \($0) is still open.") }
@@ -3525,6 +3810,12 @@ public actor SessionCoordinator {
                 turnUntoldFailure = reason.message()
                 return await endWithUntoldFailure(generation: generation)
             }
+            if error is UnreadPage.NotRead {
+                await dependencies.router.cancelSpeculation()
+                if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                // Nothing is decided here on a page that was not read. A model may still see it in the picture.
+                return await handOffToPlanner(transcript: transcript, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+            }
             launchDetachedTeardownIfActive(generation: generation)
             await publishFailure(error, detail: appText("Não consegui concluir o pedido.", "I couldn't complete the request."), expectedGeneration: generation)
             await emitTiming(stage: .turnFinished, turnID: turnID, detail: "error")
@@ -3549,6 +3840,7 @@ public actor SessionCoordinator {
         turnTimesForgotten = dependencies.recentRequest.conversation.timesForgotten
         turnReply = nil
         turnReadItsPageAgain = false
+        turnPageNeverCame = false
         turnDialogChanged = false
         (turnAskedHere, turnAskedHereIsRead, turnOnlyChecks) = (nil, false, false)
         (turnScreenAsked, lastLook, turnPressOpened) = (nil, nil, false)
@@ -3614,7 +3906,57 @@ public actor SessionCoordinator {
             observationLacksPicture = screen.lacksPicture
             await emitTiming(stage: .snapshotUpdated, detail: "initial")
         }
-        return (initialObservation, mayBeAPlayers)
+        return (try await pageRead(initialObservation, for: transcript), mayBeAPlayers)
+    }
+
+    /// `screen`, or the first reading after it that shows something of its page, when that decides `transcript` (`UnreadPage`).
+    private func pageRead(_ screen: ObservationUpdate, for transcript: Transcript) async throws -> ObservationUpdate {
+        guard !observationIsPartial, UnreadPage.isMissing(on: screen.snapshot, for: transcript) else { return screen }
+        // What is heard is paused by the key, with any window in front.
+        if !screen.snapshot.isPageUnread, PlayerControls.playOrPauseOfTheVideo(transcript) == .pause,
+           await dependencies.mediaPlayback?.isAudioPlaying() == true { return screen }
+        guard !turnPageNeverCame else { throw UnreadPage.NotRead() }
+        let started = timeSource.now()
+        let read = try await UnreadPage.read(for: transcript, on: timeSource, by: dependencies.observer)
+        try Task.checkCancellation()
+        diagnose("page not read yet; found=\(read == nil ? "no" : "yes") ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))")
+        guard let read else {
+            turnPageNeverCame = true
+            throw UnreadPage.NotRead()
+        }
+        currentObservation = read
+        await emitTiming(stage: .snapshotUpdated, detail: "reobserve")
+        return read
+    }
+
+    /// Whether the screen in hand can decide `transcript`. False: its page never showed anything, and the turn ended here, told.
+    /// `byPicture`: a model decides, and some browsers never give their page: the picture is enough for it.
+    private func pageIsRead(for transcript: Transcript, acted: Bool, byPicture: Bool = false, generation: UInt64) async -> Bool {
+        do throws(ScreenOutOfReach) {
+            if try await isPageRead(for: transcript) { return true }
+        } catch {
+            await endHeld(by: error, generation: generation)
+            return false
+        }
+        if byPicture {
+            await takePictureIfMissing(generation: generation)
+            if currentObservation?.image != nil { return true }
+        }
+        await finishHere(telling: SpokenMessages.pageNotRead(acted: acted), generation: generation)
+        return false
+    }
+
+    /// A screen out of reach is no page that never came: the request ends saying why.
+    private func isPageRead(for transcript: Transcript) async throws(ScreenOutOfReach) -> Bool {
+        guard let screen = currentObservation else { return true }
+        do {
+            _ = try await pageRead(screen, for: transcript)
+            return true
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return false
+        }
     }
 
     /// "E menos 200?", "e em Londres?": goes on with what this Mac has just answered, with no screen and no model. False:
@@ -3894,11 +4236,17 @@ public actor SessionCoordinator {
         routingContext.plannerHint = await newItemHint(for: transcript, generation: generation)
         try Task.checkCancellation()
 
-        let route = try await dependencies.router.route(
-            transcript: transcript,
-            context: routingContext,
-            preparedRoute: preparedRoute
-        )
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(
+                transcript: transcript,
+                context: routingContext,
+                preparedRoute: preparedRoute
+            )
+        } catch let reason as ScreenOutOfReach where !(transcript.goesOn == .perhaps && state == .idle) {
+            await endHeld(by: reason, generation: generation)
+            return nil
+        }
         try Task.checkCancellation()
 
         switch route {
@@ -5184,7 +5532,13 @@ public actor SessionCoordinator {
         var rest = transcript
         rest.text = left
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
-        if let steps = await localSteps(for: rest) {
+        let steps: [ActionStep]?
+        do throws(ScreenOutOfReach) {
+            steps = try await isPageRead(for: rest) ? localSteps(for: rest) : nil
+        } catch {
+            return await endHeld(by: error, generation: generation)
+        }
+        if let steps {
             _ = await executeBatchRoute(
                 transcript: rest, steps: steps, spokenReply: nil, turnDeadline: turnDeadline,
                 executedSteps: &executedSteps, mayRedecide: false, generation: generation)
@@ -5195,15 +5549,22 @@ public actor SessionCoordinator {
     }
 
     /// The router's own steps for words that need no model, on the screen in hand; nil when they do.
-    private func localSteps(for transcript: Transcript) async -> [ActionStep]? {
+    private func localSteps(for transcript: Transcript) async throws(ScreenOutOfReach) -> [ActionStep]? {
         guard let local = dependencies.router as? any LeftoverRouting, local.hasLocalPath(transcript) else { return nil }
         let observation = currentObservation
         let context = RoutingContext(
             snapshot: typedIntoHiddenFields.annotating(observation?.snapshot), screenImage: observation?.image,
             history: await currentTurnHistory(), sessionOpen: true, snapshotGeneration: observation?.generation,
             screenImageFrameInPoints: observation?.imageFrameInPoints, observationMetadata: observation?.metadata)
-        guard case let .local(steps, _)? = try? await dependencies.router.route(
-            transcript: transcript, context: context), !steps.isEmpty else { return nil }
+        let route: TurnRoute
+        do {
+            route = try await dependencies.router.route(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
+        } catch {
+            return nil
+        }
+        guard case let .local(steps, _) = route, !steps.isEmpty else { return nil }
         return steps
     }
 
@@ -5469,6 +5830,7 @@ public actor SessionCoordinator {
             || LongerSentence.asksForWords(transcript.text) || turnEarlier.last.map { $0.isAboutAnAnswer || $0.asks } == true
         // What the model ends with is held against what was seen: one new round for the whole request.
         var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
+                                  isAPlace: { [applicationResolver] in LaterPart.isAPlace($0, in: applicationResolver) },
                                   locale: transcript.locale)
         var clocksForgiven = false
 
@@ -5684,6 +6046,7 @@ public actor SessionCoordinator {
                             expiresAt: timeSource.now().advanced(by: Self.openQuestionLifetime),
                             timesLeft: turnTimesLeft
                         )
+                        await watchForSoundUnderTheOpenQuestion()
                         await speakReply(shown, generation: generation)
                         break
 
@@ -5703,6 +6066,7 @@ public actor SessionCoordinator {
 
                     case let .action(step) where wasDoneWhileSpeaking(step):
                         foundDoneWhileSpeaking = true
+                        ends.ranAhead(step.action)
                         continue
 
                     case let .action(step) where excuse(in: step, for: transcript.text) != nil:
@@ -5835,7 +6199,9 @@ public actor SessionCoordinator {
                             step.action, scene: scene(of: step.action, on: currentObservation),
                             focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
                             request: transcript.text
-                        ) {
+                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
+                                          element: Self.elementReferences(in: step.action).first,
+                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
@@ -5965,6 +6331,8 @@ public actor SessionCoordinator {
                                 // An address it was let open is the one of what was asked for.
                                 if case .openURL = step.action, here?.isOn == true { isOpen = true } else if isTheAct, lastStepChangedScreen { isOpen = true }
                             }
+                            // Also after a wait: the page may have come only then.
+                            if !worked.isEmpty, LaterPart.leads(from: screenBeforeLastActed, to: currentObservation?.snapshot) { worked[worked.count - 1].leads = true }
                             if let copiesBeforeStep, onlyAnswer == nil, await !wasCopied(since: copiesBeforeStep) {
                                 // The rest of the answer would paste, somewhere else, what was in the clipboard before.
                                 guard canContinueGeneration(generation) else { return .turnOver }
@@ -6172,6 +6540,7 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return }
                 // With no model to tell, they are for nobody here, as they were.
                 if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                if let reason = error as? ScreenOutOfReach { return await endHeld(by: reason, generation: generation) }
                 var message = SpokenMessages.textModelFailure(error, on: system)
                 if TextModelRetry.isLate(error) {
                     if lateRetryRound == replyRound {
@@ -6336,6 +6705,7 @@ public actor SessionCoordinator {
                     // The question stays in the listening pill until the person answers or closes it.
                     await transition(to: .listening, detail: askedQuestion, expectedGeneration: generation)
                     guard canContinueGeneration(generation) else { return }
+                    openQuestionIsShown()
                     do {
                         try await openMicrophone(locale: configuration.defaultLocale)
                     } catch {
@@ -6350,6 +6720,7 @@ public actor SessionCoordinator {
                     // (It was already spoken when it was asked.)
                     if let askedQuestion {
                         await presentNotice(askedQuestion, generation: generation, state: .interrupted, speak: false)
+                        openQuestionIsShown()
                     }
                     guard canContinueGeneration(generation) else { return }
                     await transition(to: .idle, detail: nil, expectedGeneration: generation)
@@ -6466,7 +6837,7 @@ public actor SessionCoordinator {
                     guard canContinueGeneration(generation) else { return .turnOver }
                 }
                 let found = doubt(.done, ends, worked: worked)
-                if let found, !ends.isSpent {
+                if let found, ends.mayAsk(for: found) {
                     diagnose("planner round=\(iteration) done doubted reason=\(found.name); one new round")
                     if case .nothingWritten = found, let step = EndCheck.writing(worked)?.stepID, let at = worked.lastIndex(where: { $0.stepID == step }) {
                         // It may be tried again, in the right place this time.
@@ -6482,14 +6853,21 @@ public actor SessionCoordinator {
                 }
                 return .goesOn
             }
+            // "Done" over a page that was not read yet says nothing of the page.
+            if sawTerminal, onlyAnswer == nil, soundBefore == nil || !PlaybackRequest.asks(transcript.text, opened: opened), untoldRefusal == nil, unrecoveredFailure == nil,
+               await !pageIsRead(for: transcript, acted: !worked.isEmpty, generation: generation) { return }
+            var plays = false
             if sawTerminal, let soundBefore, untoldRefusal == nil, unrecoveredFailure == nil,
                PlaybackRequest.asks(transcript.text, opened: opened) {
+                plays = true
                 switch await seeThatItPlays(soundBefore, executedSteps) {
                 case .goesOn: break
                 case .turnOver: return
                 }
-            } else if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil, !foundDoneWhileSpeaking,
-                      let first = doubt(.done, ends, worked: worked) {
+            }
+            // Once it plays, only what was asked for after it is left to see.
+            if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
+               let first = doubt(.done, ends, worked: worked), !foundDoneWhileSpeaking && !plays || first.isPartLeft {
                 switch await seeThatItIsDone(first) {
                 case .goesOn: break
                 case .turnOver: return
@@ -6628,6 +7006,7 @@ public actor SessionCoordinator {
                 _ = await readScreenAnew(generation: generation)
                 guard canContinueGeneration(generation) else { return }
             }
+            guard await pageIsRead(for: transcript, acted: !worked.isEmpty, byPicture: !isUnaddressed, generation: generation) else { return }
             var (nextContext, nextStreamScreenTextInPrompt) = await plannerRoundContext(
                 iteration: nextIteration, replanReason: replanReason, note: plannerNote,
                 executedSteps: executedSteps, turnDeadline: turnDeadline
@@ -6696,6 +7075,7 @@ public actor SessionCoordinator {
             } catch {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return }
                 if isUnaddressed { return await endUnaddressed(refused: false, generation: generation) }
+                if let reason = error as? ScreenOutOfReach { return await endHeld(by: reason, generation: generation) }
                 launchDetachedTeardownIfActive(generation: generation)
                 if replanReason != nil {
                     await presentFailure(appText("Não consegui recuperar o plano depois dessa falha.", "I couldn't recover the plan after that failure."), generation: generation)
@@ -6744,8 +7124,9 @@ public actor SessionCoordinator {
 
     /// Whether every part of the request was seen done (`SeenDone`).
     private func isSeenDone(_ parts: SeenDone?, _ worked: [RepeatedStepGuard.Worked], before: AccessibilitySnapshot?) -> Bool {
-        parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
-                            before: before, now: currentObservation?.snapshot)) == true
+        (observationIsPartial || currentObservation?.snapshot.isPageUnread != true)
+            && parts?.isDone(.init(local: turnLocalSteps, worked: worked, written: lastStepWrittenField, opened: turnOpenedApplication,
+                                   before: before, now: currentObservation?.snapshot)) == true
     }
 
     /// Whether the screen in front is the one an answer that went on by name was written for (`NamesAhead`).
@@ -7576,7 +7957,7 @@ public actor SessionCoordinator {
         case .allow:
             break
 
-        case let .confirm(request, evaluation, voiceAllowed, expectedTerms):
+        case let .confirm(request, evaluation, _, expectedTerms):
             if hasItsYes(step, for: evaluation) { break }
             if turnOnlyChecks, step.origin == .planner {
                 diagnose("step skipped action=\(LoopDiagnostics.verb(of: step.action)) reason=onlyChecks")
@@ -7610,7 +7991,6 @@ public actor SessionCoordinator {
                 await runConfirmation(
                     request: asked,
                     evaluation: evaluation,
-                    voiceAllowed: voiceAllowed,
                     expectedTerms: expectedTerms,
                     generation: generation
                 )
@@ -7826,7 +8206,7 @@ public actor SessionCoordinator {
         marked.mayBreakTheLine = mayBreakTheLine
         marked.deletedItem = deleted?.proof
         // Nothing on Windows puts back a window that its application moves as it opens (`MenuCommandPressing.keepWindow`).
-        if system == .mac, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
+        if system != .windows, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
@@ -8203,7 +8583,7 @@ public actor SessionCoordinator {
     private func listen(during activity: StopListeningActivity, of transcript: Transcript, generation: UInt64) {
         guard let listener = dependencies.stopListener else { return }
         let opening = timeSource.now().advanced(by: Self.requestStopDelay)
-        let task = Task { [weak self, timeSource, voice = dependencies.voice, closing = answerMicrophoneClosing] in
+        let task = Task { [weak self, timeSource, voice = dependencies.voice, closing = answerMicrophoneClosing, onTheirWay = dependencies.onTheirWay] in
             if activity == .request {
                 guard (try? await timeSource.sleep(opening)) != nil, !Task.isCancelled else { return }
                 await voice.stopListening()
@@ -8216,9 +8596,22 @@ public actor SessionCoordinator {
                 return
             }
             await self?.answerMicrophoneOpened()
+            var weighed: Task<Void, Never>?
             for await command in commands {
-                if case let .answer(answer) = command { await self?.answerPendingConfirmation(answer, of: generation) }
-                guard command == .stop, let self, await self.obeysStop(of: generation) else { continue }
+                if case let .answer(answer) = command {
+                    let id = UUID(), span = SpeechSpan(answer, now: timeSource.now())
+                    await self?.heard(answer, id, of: generation)
+                    onTheirWay.isRead(answer.ticket)
+                    // Behind the answers before it, and never in the way of what comes next.
+                    weighed = Task { [weak self, before = weighed] in
+                        await before?.value
+                        await self?.answerPendingConfirmation(answer, id, during: span, of: generation)
+                    }
+                }
+                guard command == .stop, let self else { continue }
+                let obeys = await self.obeysStop(of: generation)
+                onTheirWay.theStopIsRead()
+                guard obeys else { continue }
                 // A task of its own: interrupting ends this one.
                 Task { await self.interrupt(source: .voice) }
                 return
@@ -8240,57 +8633,54 @@ public actor SessionCoordinator {
         if turnRequest?.transcript.origin != .typed { await inviteTheShortcut(to: id) }
     }
 
+    private func heard(_ answer: SpokenAnswer, _ id: UUID, of generation: UInt64) {
+        // A "não" with no name, said before there was a question, was to somebody else.
+        guard activeTurnGeneration == generation, let pending = pendingConfirmation, answer.question == pending.id,
+              answer.isByName || answer.began >= pending.since, !isOwnVoice(answer.words, began: answer.began, over: pending) else { return }
+        heardARefusal(in: transcript(of: answer, id))
+    }
+
+    private func transcript(of answer: SpokenAnswer, _ id: UUID) -> Transcript {
+        var said = Transcript(
+            id: id, text: answer.words, isFinal: true, locale: turnRequest?.transcript.locale ?? configuration.defaultLocale, startedAt: Date(),
+            updatedAt: Date(), providerID: "stop-listening", origin: answer.isByName ? .wakePhrase : .openMicrophone, wordTimes: answer.wordTimes)
+        said.wasRaised = answer.wasRaised
+        return said
+    }
+
     /// What voice may not approve still waits for the button, and an answer to nothing is nothing.
-    private func answerPendingConfirmation(_ answer: SpokenAnswer, of generation: UInt64) async {
+    private func answerPendingConfirmation(_ answer: SpokenAnswer, _ id: UUID, during span: SpeechSpan, of generation: UInt64) async {
         guard activeTurnGeneration == generation, let pending = pendingConfirmation else { return }
+        guard answer.question == pending.id else { return diagnose("confirmation answer ignored reason=anotherQuestion") }
         guard !isOwnVoice(answer.words, began: answer.began, over: pending) else {
             return diagnose("confirmation answer ignored reason=ownVoice")
         }
-        switch ConfirmationMatcher.classify(answer.words, to: pending.act, evaluation: pending.evaluation, voiceAllowed: pending.voiceAllowed,
-                                            expectedTerms: pending.expectedTerms) {
-        case .approve:
-            guard answer.began >= pending.since else {
-                return await sayHowToAnswer(pending.id, reason: "saidBeforeTheQuestion")
-            }
-            let quiet = await pending.quiet?.wasQuiet(since: answer.began) ?? false
-            guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
-            let measured = quiet ? .silence : await measure(answer.words, answer.wordTimes)
-            // Answered, or gone, while the words were being compared.
-            guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
-            if let missing = missing(answer.isByName ? .wakePhrase : .openMicrophone, answer.words, measured: measured, pending) {
-                return await sayHowToAnswer(pending.id, reason: missing.rawValue)
-            }
-            resolvePendingConfirmation(.approved)
-        case .reject:
-            // A "não" with no name, said before there was a question, was to somebody else.
-            guard answer.isByName || answer.began >= pending.since else {
-                return diagnose("confirmation answer ignored reason=saidBeforeTheQuestion")
-            }
-            if !StopPhrases.stopsTheAssistant(answer.words), await measure(answer.words, answer.wordTimes) == .loudspeaker {
-                return diagnose("confirmation answer ignored reason=loudspeaker")
-            }
-            guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
-            resolvePendingConfirmation(.declined)
-        case .nonAuthorizingAffirmative: await sayHowToAnswer(pending.id, reason: "notByVoice")
+        let heard = AnswerGate.Answer(transcript(of: answer, id), during: span)
+        switch classify(answer.words, to: pending) {
+        case .approve: await weigh(heard, answer.wordTimes, answer.earliestStart, for: pending.id)
+        // It closed the question as it was heard, unless it was said to somebody else, before there was one.
+        case .reject: diagnose("confirmation answer ignored reason=saidBeforeTheQuestion")
+        case .nonAuthorizingAffirmative: await setAside(whyNot(heard, to: pending), pending.id)
         case .bargeIn:
-            guard answer.isByName, pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
-            let measured = await measure(answer.words, answer.wordTimes)
+            guard answer.isByName else { return await setAside(.notTheWords, pending.id) }
+            guard pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
+            let measured = await measure(answer.words, answer.wordTimes, answer.earliestStart)
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             // "Versailles, não, o da Débora": the question about hers is asked as after the same words with the shortcut held.
-            var said = Transcript(
-                id: UUID(), text: answer.words, isFinal: true, locale: turnRequest?.transcript.locale ?? configuration.defaultLocale,
-                startedAt: Date(), updatedAt: Date(), providerID: "stop-listening", origin: .wakePhrase, wordTimes: answer.wordTimes)
+            var said = transcript(of: answer, id)
             said.measured = measured
-            guard another(said, than: pending.act) != nil else { return resolvePendingConfirmation(.declined) }
-            await processIncomingTranscript(said, awaitCompletion: false)
+            guard another(said, than: pending.act) != nil else { return resolveConfirmation(pending.id, .declined) }
+            await processIncomingTranscript(said, awaitCompletion: false, saidTo: pending.id, during: span)
         }
     }
 
     private func obeysStop(of generation: UInt64) -> Bool {
         guard activeTurnGeneration == generation, activeTurnTask != nil else { return false }
         // The assistant's own voice, heard back.
-        guard let speakingNow else { return true }
-        return RequestStopSpotter.reading(of: speakingNow, isFinal: true) == .nothing
+        if let speakingNow, RequestStopSpotter.reading(of: speakingNow, isFinal: true) != .nothing { return false }
+        // It stands, however long the stop takes to come.
+        _ = dependencies.onTheirWay.came()
+        return true
     }
 
     /// Closes what `listenForStop` opened, and returns when nothing of it is left open. Nil: of any turn.
@@ -8615,6 +9005,13 @@ public actor SessionCoordinator {
         if reason != .locked { await speakReply(reason.message(), generation: generation) }
         scheduleInterruptedReset(hold: max(configuration.interruptedDisplayDuration, configuration.explanationDisplayDuration))
         return .stopTurnInterrupted
+    }
+
+    /// A request to a model was held because nobody can see the screen now: the turn ends as one interrupted by that.
+    private func endHeld(by reason: ScreenOutOfReach, generation: UInt64) async {
+        guard canContinueGeneration(generation) else { return }
+        _ = await stopOutOfReach(reason, generation: generation)
+        launchDetachedTeardownIfActive(generation: generation)
     }
 
     // MARK: - Suspicious page
@@ -9015,7 +9412,6 @@ public actor SessionCoordinator {
     private func runConfirmation(
         request asked: ConfirmationRequest,
         evaluation: SafetyEvaluation?,
-        voiceAllowed: Bool,
         expectedTerms: [String],
         generation: UInt64
     ) async -> ConfirmationOutcome {
@@ -9032,39 +9428,35 @@ public actor SessionCoordinator {
             bufferingPolicy: .bufferingNewest(1)
         )
         // Install BEFORE publishing .confirmationRequested so immediate replies never race.
+        let confirmationDeadline = timeSource.now().advanced(by: Self.effectiveConfirmationTimeout(
+            expiresAt: request.expiresAt, fallback: configuration.confirmationTimeout))
         installPendingConfirmation(
             request: request,
+            deadline: confirmationDeadline,
             evaluation: evaluation,
-            voiceAllowed: voiceAllowed,
-            expectedTerms: SpokenApproval.terms(for: request, evaluation: evaluation, given: expectedTerms),
+            expectedTerms: AnswerGate.terms(for: request, evaluation: evaluation, given: expectedTerms),
             continuation: voiceContinuation
         )
+        let quiet = pendingConfirmation?.quiet, moment = pendingConfirmation?.shown
         let shouldSpeak = configuration.speakReplies && !configuration.silentMode
         pendingConfirmation?.aloud = shouldSpeak ? request.summary : nil
         let act = itemStep.flatMap { $0.id == asked.step.id ? $0.flow.act(askedAs: asked.summary) : nil }
             ?? SafetyStepGate.resolveElement(for: asked.step, in: currentObservation?.snapshot).flatMap(ItemAct.init(of:))
         pendingConfirmation?.act = act
-        var expected = ExpectedAnswer(aloud: shouldSpeak ? request.summary : nil)
+        var expected = ExpectedAnswer(id: request.id, aloud: shouldSpeak ? request.summary : nil)
         expected.act = act
         await dependencies.stopListener?.expectAnswer(expected)
 
         await transition(to: .awaitingConfirmation, detail: request.summary, expectedGeneration: generation)
         await dependencies.eventBus.publish(.confirmationRequested(request))
 
-        let timeoutDuration = Self.effectiveConfirmationTimeout(
-            expiresAt: request.expiresAt,
-            fallback: configuration.confirmationTimeout
-        )
-
         let overlay = dependencies.overlay
-        let voice = dependencies.voice
-        let locale = configuration.defaultLocale
 
         // Start confirmation prompt speech without blocking overlay/voice resolution.
         speakingNow = shouldSpeak ? request.summary : nil
         let speechTask: Task<Void, Never>? = shouldSpeak ? Task {
-            try? await voice.speak(request.summary, voice: nil, locale: locale)
-            questionWasRead(request.id)
+            await say(request.summary)
+            await questionWasRead(request.id)
         } : nil
 
         // The coordinator owns the expiration timer. Overlay, voice and timeout feed an
@@ -9072,9 +9464,9 @@ public actor SessionCoordinator {
         // abandoned rather than awaited, so a non-cooperative overlay cannot delay expiration.
         let (outcomeStream, outcomeContinuation) = AsyncStream.makeStream(of: ConfirmationOutcome.self)
 
-        let overlayTask = Task {
-            let approved = await overlay.requestConfirmation(drawn)
-            outcomeContinuation.yield(Task.isCancelled ? .cancelled : (approved ? .approved : .declined))
+        let overlayTask = Task { [timeSource] in
+            let approved = await overlay.requestConfirmation(drawn) { moment?.isNow(timeSource.now()) }
+            outcomeContinuation.yield(Task.isCancelled ? .cancelled : approved ? isOver(request.id) ? .expired : .approved : .declined)
         }
         listenForAnswer()
         let invitation = Task { await inviteSpokenAnswer(to: request.id) }
@@ -9085,10 +9477,11 @@ public actor SessionCoordinator {
             }
         }
         let confirmationClock = timeSource
-        let confirmationDeadline = confirmationClock.now().advanced(by: timeoutDuration)
         let timeoutTask = Task {
             do {
                 try await confirmationClock.sleep(confirmationDeadline)
+                // Once more, when somebody tried to answer.
+                if let later = pendingConfirmation, later.id == request.id, later.hadMoreTime { try await confirmationClock.sleep(later.deadline) }
                 outcomeContinuation.yield(.expired)
             } catch {
                 // Cancellation of the loser needs no outcome.
@@ -9108,7 +9501,9 @@ public actor SessionCoordinator {
         }
 
         endedQuestion = (request.id, outcome, act)
+        noteTheEnd(of: request.id)
         turnAsked.append(act)
+        Task { await quiet?.end() }
         overlayTask.cancel()
         invitation.cancel()
         endListeningForAnswer()
@@ -9135,11 +9530,12 @@ public actor SessionCoordinator {
 
     private func installPendingConfirmation(
         request: ConfirmationRequest,
+        deadline: ContinuousClock.Instant,
         evaluation: SafetyEvaluation?,
-        voiceAllowed: Bool,
         expectedTerms: [String],
         continuation: AsyncStream<ConfirmationOutcome>.Continuation
     ) {
+        let heardBefore = dependencies.onTheirWay.now
         // Finish any stale continuation defensively.
         pendingConfirmation?.continuation?.yield(.cancelled)
         pendingConfirmation?.continuation?.finish()
@@ -9147,20 +9543,51 @@ public actor SessionCoordinator {
             id: request.id,
             request: request,
             evaluation: evaluation,
-            voiceAllowed: voiceAllowed,
             expectedTerms: expectedTerms,
             continuation: continuation,
-            quiet: dependencies.mediaPlayback.map { [timeSource] in QuietWatch($0, now: timeSource.now) },
-            since: timeSource.now()
+            // Who typed the request reads the question, and answers it with the hands.
+            quiet: watchForSound(silencer: turnRequest?.transcript.origin == .typed ? nil : dependencies.soundSilencer, for: request.id,
+                                 isReading: configuration.speakReplies && !configuration.silentMode),
+            since: timeSource.now(),
+            deadline: deadline,
+            firstHeardBefore: heardBefore, heardBefore: heardBefore
         )
         if let quiet = pendingConfirmation?.quiet { Task { await quiet.start() } }
     }
 
-    private func resolvePendingConfirmation(_ outcome: ConfirmationOutcome) {
-        guard let continuation = pendingConfirmation?.continuation else { return }
+    private func watchForSound(silencer: (any SoundSilencing)? = nil, for question: UUID, isReading: Bool = false, every interval: Duration = QuietWatch.interval) -> QuietWatch? {
+        dependencies.mediaPlayback.map {
+            QuietWatch($0, silencer: silencer, for: question, isReading: isReading, every: interval,
+                       longestPause: timeSource.leaps ? .seconds(86_400) : QuietWatch.longestPause, now: timeSource.now)
+        }
+    }
+
+    /// Whether the time of the question `id` is over, by the clock: its timer may be late.
+    private func isOver(_ id: UUID) -> Bool {
+        pendingConfirmation.map { $0.id == id && timeSource.now() >= $0.deadline } ?? false
+    }
+
+    /// Ends the question `id`, and never the one on the screen for being there: who answers knows what it answered.
+    private func resolveConfirmation(_ id: UUID, _ outcome: ConfirmationOutcome) {
+        guard let pending = pendingConfirmation, pending.id == id, let continuation = pending.continuation else { return }
         pendingConfirmation?.continuation = nil
-        continuation.yield(outcome)
+        diagnose("confirmation answered outcome=\(outcome)")
+        noteTheEnd(of: id)
+        continuation.yield(outcome == .approved && isOver(id) ? .expired : outcome)
         continuation.finish()
+    }
+
+    /// From the moment it is answered: the turn that asked may take a while to know.
+    private func noteTheEnd(of id: UUID) {
+        guard let pending = pendingConfirmation, pending.id == id, pastQuestions.last?.id != id else { return }
+        pastQuestions.append(PastQuestion(id: id, act: pending.act, since: pending.since, until: timeSource.now(),
+                                          heard: (pending.firstHeardBefore, dependencies.onTheirWay.now)))
+        dependencies.onTheirWay.lookAgain(since: pending.heardBefore)
+        if pastQuestions.count > Self.pastQuestionsKept { pastQuestions.removeFirst() }
+    }
+
+    private func cancelPendingConfirmation() {
+        if let id = pendingConfirmation?.id { resolveConfirmation(id, .cancelled) }
     }
 
     private func clearPendingConfirmation(id: UUID) {
@@ -9537,6 +9964,7 @@ public actor SessionCoordinator {
         hint: String? = nil,
         onlyAnswer: String? = nil
     ) async {
+        guard await pageIsRead(for: transcript, acted: executedSteps > 0, byPicture: true, generation: generation) else { return }
         await takePictureIfMissing(generation: generation)
         let observation = currentObservation
         turnSkip = await MediaSkip(transcript, on: observation?.snapshot, at: timeSource.now(),
@@ -9562,7 +9990,15 @@ public actor SessionCoordinator {
         context.plannerHint = hint
         turnMissingItemNotice = nil
         let screenTextInPrompt = observation.map(observationCarriesScreenText) ?? false
-        guard let stream = try? await dependencies.router.continuePlanner(transcript: transcript, context: context) else {
+        let stream: AsyncThrowingStream<PlannedStep, Error>?
+        do {
+            stream = try await dependencies.router.continuePlanner(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            return await endHeld(by: reason, generation: generation)
+        } catch {
+            stream = nil
+        }
+        guard let stream else {
             launchDetachedTeardownIfActive(generation: generation)
             await presentFailure(SpokenMessages.plannerGaveNoAction(), generation: generation)
             guard canContinueGeneration(generation) else { return }
@@ -9865,6 +10301,10 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopped }
                 if let untyped = error as? UntypedText {
                     await tell(untyped, asked: asked, generation: generation)
+                    return .stopped
+                }
+                if let reason = error as? ScreenOutOfReach {
+                    await endHeld(by: reason, generation: generation)
                     return .stopped
                 }
                 // All that came is typed, and it stays.
@@ -10472,21 +10912,23 @@ public actor SessionCoordinator {
     // MARK: - The rest of a speech whose beginning ran
 
     /// The person changed their mind about what the beginning of this sentence opened: it goes, and what they were in comes back.
-    /// `stillOpen`: the name of an app that could not be closed.
-    private func openingTakenBack(by transcript: Transcript) async -> (taken: OpeningTakenBack, stillOpen: String?)? {
+    /// `stillOpen`: the name of an app that could not be closed. Throws when the screen went out of reach, and then the request ends there.
+    private func openingTakenBack(by transcript: Transcript) async throws(ScreenOutOfReach) -> (taken: OpeningTakenBack, stillOpen: String?)? {
         let before = openingOfThisSentence(transcript)
         openingToTakeBack = nil
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
         // First, and only while what this opened is still in front: closing it here would bring any other.
         if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) {
-            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
-                try? await applications.activate(before)
+            if try await dependencies.observer.isInFront(opening.app) {
+                do { try await applications.activate(before) } catch let reason as ScreenOutOfReach { throw reason } catch {}
             }
         }
         var stillOpen: String?
-        if let start = opening.launchedSince {
-            do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
+        // Nobody asked for this one to go: with the person in it since, it stays, and the right one comes over it.
+        let theirs = transcript.replacedOpening != nil && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
+        if !theirs, let start = opening.launchedSince {
+            do { try await applications.quit(opening.app, launchedSince: start) } catch let reason as ScreenOutOfReach { throw reason } catch { stillOpen = opening.app.name }
         }
         diagnoseMark("takenBack")
         return (taken, stillOpen)
@@ -10501,7 +10943,9 @@ public actor SessionCoordinator {
     }
 
     private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {
-        OpeningTakenBack(transcript.text, opened: opening.app, locale: transcript.locale, fastPath: FastPathEngine(appResolver: applicationResolver))
+        // A final that comes late may find what another sentence opened: only the app it says it replaces goes.
+        if let replaced = transcript.replacedOpening { return Self.sameApplication(opening.app, replaced) ? .replaced(by: transcript.text) : nil }
+        return OpeningTakenBack(transcript.text, opened: opening.app, locale: transcript.locale, fastPath: FastPathEngine(appResolver: applicationResolver))
     }
 
     /// What the beginning of the same speech left, for the clause cut right after it, or for the final it was cut from.
@@ -10783,6 +11227,18 @@ public actor SessionCoordinator {
         configuration.reopenListeningOnAsk && turnRequest?.transcript.origin != .typed
     }
 
+    /// Less often than under a confirmation, which is there for a moment.
+    private func watchForSoundUnderTheOpenQuestion() async {
+        guard let asked = openQuestion else { return }
+        openQuestion?.quiet = watchForSound(for: asked.id, every: .milliseconds(300))
+        await openQuestion?.quiet?.start(for: Self.openQuestionLifetime)
+    }
+
+    /// From now on it can be read.
+    private func openQuestionIsShown() {
+        if openQuestion?.shownAt == nil { openQuestion?.shownAt = timeSource.now() }
+    }
+
     /// Ends the turn with a question of the assistant's own: as after one of the model's, the next request is its answer.
     /// With an `offer`, its titles are for the person alone: what is kept for the model is that it was asked which one.
     private func endAsking(_ question: String, asked request: String, hint: String?, offer: ShownByName.Offer? = nil, generation: UInt64) async {
@@ -10791,6 +11247,7 @@ public actor SessionCoordinator {
         openQuestion = OpenQuestion(request: request, exchanges: [], question: kept, speaker: currentSpeaker,
                                     expiresAt: timeSource.now().advanced(by: Self.openQuestionLifetime), hint: hint, offer: offer,
                                     timesLeft: turnTimesLeft)
+        await watchForSoundUnderTheOpenQuestion()
         await speakReply(question, generation: generation)
         guard canContinueGeneration(generation) else { return }
         await emitTiming(stage: .turnFinished, detail: "ask")
@@ -10799,10 +11256,12 @@ public actor SessionCoordinator {
             launchDetachedTeardownIfActive(generation: generation)
             await presentNotice(question, generation: generation, speak: false)
             guard canContinueGeneration(generation) else { return }
+            openQuestionIsShown()
             return await transition(to: .idle, detail: nil, expectedGeneration: generation)
         }
         await transition(to: .listening, detail: question, expectedGeneration: generation)
         guard canContinueGeneration(generation) else { return }
+        openQuestionIsShown()
         do {
             try await openMicrophone(locale: configuration.defaultLocale)
         } catch {
@@ -11248,7 +11707,7 @@ public actor SessionCoordinator {
         let task = activeTurnTask
         activeTurnTask = nil
         activeTurnClock?.isStopped = true
-        resolvePendingConfirmation(.cancelled)
+        cancelPendingConfirmation()
         task?.cancel()
         drawing?.cancel()
         if let task {
@@ -11371,8 +11830,18 @@ public actor SessionCoordinator {
         guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
-        try? await dependencies.voice.speak(trimmed, voice: nil, locale: configuration.defaultLocale)
+        await say(trimmed)
         if speakingNow == trimmed { speakingNow = nil }
+    }
+
+    /// Whatever is read aloud goes through here. Behind the lock no sentence begins, even before the notice of it arrives: anyone
+    /// near would hear it, and its words may go to a service that reads them.
+    private func say(_ text: String) async {
+        if let confirm = dependencies.confirmPresent {
+            guard await confirm() else { return diagnose("speech skipped: session is not present") }
+            guard !Task.isCancelled else { return }
+        }
+        try? await dependencies.voice.speak(text, voice: nil, locale: configuration.defaultLocale)
     }
 
     // speakTerminalReply removed (R6/L-R5-6): it had no callers. The watchdog publishes its

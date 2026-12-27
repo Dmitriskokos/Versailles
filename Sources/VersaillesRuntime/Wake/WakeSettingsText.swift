@@ -152,6 +152,10 @@ public enum WakeSettingsText {
                 : pick("Não posso ouvir: este PC não reconhece voz em \(language).",
                        "I can’t listen: this PC does not recognize \(language) speech.", preferredLanguages)
         case .requiresNewerSystem:
+            if system == .linux {
+                return pick("Não posso ouvir: acionar pela voz precisa de um sistema mais novo.",
+                            "I can’t listen: wake by voice needs a newer system.", preferredLanguages)
+            }
             return system == .mac
                 ? pick("Não posso ouvir: acionar pela voz precisa do macOS 26 ou mais novo.",
                        "I can’t listen: wake by voice needs macOS 26 or later.", preferredLanguages)
@@ -201,13 +205,18 @@ public enum WakeSettingsText {
     private static func missing(_ reason: WakeUnavailability, _ preferredLanguages: [String], _ system: HostSystem) -> String {
         let computer = SystemNames.on(system).computer
         return switch reason {
-        case .microphonePermission: pick("falta permitir o microfone", "the microphone is not allowed", preferredLanguages)
+        case .microphonePermission:
+            system == .linux
+                ? pick("falta um microfone", "there is no microphone", preferredLanguages)
+                : pick("falta permitir o microfone", "the microphone is not allowed", preferredLanguages)
         case .speechModelNotInstalled: pick("falta o modelo de voz", "the speech model is missing", preferredLanguages)
         case .languageNotSupported: pick("este \(computer) não tem voz no seu idioma", "this \(computer) has no speech for your language", preferredLanguages)
         case .requiresNewerSystem:
-            system == .mac
-                ? pick("precisa do macOS 26", "it needs macOS 26", preferredLanguages)
-                : pick("precisa de um Windows mais novo", "it needs a newer Windows", preferredLanguages)
+            switch system {
+            case .mac: pick("precisa do macOS 26", "it needs macOS 26", preferredLanguages)
+            case .windows: pick("precisa de um Windows mais novo", "it needs a newer Windows", preferredLanguages)
+            case .linux: pick("precisa de um sistema mais novo", "it needs a newer system", preferredLanguages)
+            }
         case .microphoneUnavailable: pick("o microfone não abriu", "the microphone did not open", preferredLanguages)
         case .recognizerFailed:
             system == .mac

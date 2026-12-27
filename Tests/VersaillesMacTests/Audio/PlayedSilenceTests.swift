@@ -374,12 +374,20 @@ struct OpenOutputTests {
         #expect(SystemOutput.isSilent(isMuted: isMuted, slider: slider, decibels: decibels) == isSilent)
     }
 
-    /// An app may play on another output than the one of the system. Here only the number 1 is muted.
-    @Test("muted is every output that something plays on", arguments: [
+    /// An app may play on another output than the one of the system. Here only the number 1 is muted, or in the ears.
+    @Test("nobody hears what plays when it is so on every output that something plays on", arguments: [
         ([[1]], true), ([[1], [1]], true), ([], true), ([[1], [2]], false), ([[1, 2]], false), ([[1], []], false), ([nil], false), (nil, false),
     ] as [([[AudioObjectID]?]?, Bool)])
-    func whereItPlays(devices: [[AudioObjectID]?]?, isMuted: Bool) {
-        #expect(CoreAudioPlaybackProbe.isMuted(devices, isSilent: { $0 == 1 }) == isMuted)
+    func whereItPlays(devices: [[AudioObjectID]?]?, isUnheard: Bool) {
+        #expect(CoreAudioPlaybackProbe.isUnheard(devices, by: { $0 == 1 }) == isUnheard)
+        for playing in [true, nil] as [Bool?] {
+            for isWorn in [true, false] {
+                #expect(CoreAudioPlaybackProbe.isAudible(
+                    playing, inTheEars: { isWorn && CoreAudioPlaybackProbe.isUnheard(devices, by: { $0 == 1 }) },
+                    silence: { !isWorn && CoreAudioPlaybackProbe.isUnheard(devices, by: { $0 == 1 }) ? "muted" : nil },
+                    told: MacLockedState(false), log: { _ in }) == (isUnheard ? false : playing))
+            }
+        }
     }
 
     @Test func onlyTheLoudspeakerOfTheMacIsSurelyInTime() {
@@ -387,6 +395,147 @@ struct OpenOutputTests {
         #expect(!SystemOutput.isInside(source: 0x6864_706E, transport: kAudioDeviceTransportTypeBuiltIn), "the jack")
         #expect(!SystemOutput.isInside(source: nil, transport: kAudioDeviceTransportTypeHDMI))
         #expect(!SystemOutput.isInside(source: nil, transport: nil))
+    }
+
+    /// Some apps for calls keep an output open the whole day, and with music on that is no call.
+    @Test("an app for calls is on one while it hears the microphone or keeps the Mac awake, and not for being open", arguments: [
+        ("com.tinyspeck.slackmacgap.helper", false, false, false), ("com.tinyspeck.slackmacgap.helper", true, false, true),
+        ("com.tinyspeck.slackmacgap.helper", false, true, true), ("us.zoom.xos", false, false, false), ("us.zoom.xos", false, true, true),
+        ("com.apple.FaceTime", false, false, true), ("com.apple.Music", true, true, false), (nil, true, true, false),
+    ] as [(String?, Bool, Bool, Bool)])
+    func anAppForCalls(bundleID: String?, isHeard: Bool, isAwake: Bool, isOnACall: Bool) {
+        var asked: [String] = []
+        for capturing in [false, true] {
+            #expect(CoreAudioPlaybackProbe.isOnACall(bundleID: bundleID, capturing: capturing, isHeardByItsApp: {
+                asked.append($0)
+                return isHeard
+            }, keepsTheMacAwake: { isAwake }) == (isOnACall || capturing), "whoever plays and captures is on one, whatever it is")
+        }
+        #expect(asked.allSatisfy { bundleID?.hasPrefix($0) == true })
+    }
+
+    /// The page of a call may have the microphone closed: the person only listens.
+    @Test("a browser is on a call while a page of it is connected to somebody, and may be on one when it does not say", arguments: [
+        ("com.google.Chrome.helper", true as Bool?, true as Bool?), ("com.google.Chrome.helper", false, false), ("com.google.Chrome.helper", nil, nil),
+        ("com.brave.Browser.helper", true, true), ("com.microsoft.edgemac.helper", false, false), ("company.thebrowser.Browser.helper", nil, nil),
+        ("com.apple.WebKit.GPU", false, nil), ("com.apple.Safari", false, nil), ("org.mozilla.firefox", false, nil), ("app.zen-browser.zen", false, nil),
+        ("com.exemplo.Conversa.helper", true, true), ("com.apple.Music", false, false), ("com.spotify.client", nil, false), (nil, true, true), (nil, nil, false),
+    ] as [(String?, Bool?, Bool?)])
+    func aCallInABrowser(bundleID: String?, isConnected: Bool?, isOnACall: Bool?) {
+        #expect(CoreAudioPlaybackProbe.isOnACall(bundleID: bundleID, capturing: false, isHeardByItsApp: { _ in false }, keepsTheMacAwake: { false },
+                                                 isConnected: { isConnected }) == isOnACall)
+        #expect(CoreAudioPlaybackProbe.isOnACall(bundleID: bundleID, capturing: true, isHeardByItsApp: { _ in false }, keepsTheMacAwake: { false },
+                                                 isConnected: { isConnected }) == true)
+    }
+
+    @Test("what may be a call counts only while it can be heard in the room, and what is one counts always", arguments: [
+        ([], true, false), ([false], true, false), ([true], false, true), ([nil, true], true, true),
+        ([nil], true, nil), ([nil], nil, nil), ([nil, false], false, false),
+    ] as [([Bool?], Bool?, Bool?)])
+    func whatMayBeACall(playing: [Bool?], isAudible: Bool?, isInACall: Bool?) {
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { false }, isAudible: { isAudible }, showsAMeeting: { false }) == isInACall)
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { true }, isAudible: { isAudible }, showsAMeeting: { false }) == (isInACall ?? false), "a video")
+    }
+
+    /// Asked of the list of the processes itself, with this one in it, as when it reads the question aloud and listens to the answer.
+    @available(macOS 14.2, *)
+    @Test("a video in a browser is told from a call by the processes that Core Audio lists", arguments: [
+        ([.page], [], false, false), ([.page], [.service], false, false), ([.page], [.call], false, nil), ([.page], [.page], false, true),
+        ([.page], [], true, nil), ([.call], [.call], false, true), ([], [.call], true, false), ([.music], [.call], true, false),
+    ] as [([Listed], [Listed], Bool, Bool?)])
+    func theProcessesOfTheSystem(playing: [Listed], capturing: [Listed], showsAMeeting: Bool, isInACall: Bool?) {
+        let source = Listed.source(playing: playing, capturing: capturing, showsAMeeting: showsAMeeting)
+        CoreAudioPlaybackProbe.$source.withValue(source) {
+            #expect(CoreAudioPlaybackProbe.isInACall() == isInACall)
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        var mute = source
+        mute.read = { _, _, _, _ in kAudioHardwareUnspecifiedError }
+        CoreAudioPlaybackProbe.$source.withValue(mute) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
+    }
+
+    /// A process, by its number in the list.
+    enum Listed: AudioObjectID, CaseIterable {
+        case own = 901, page, call, music, service
+
+        private var pid: pid_t { self == .own ? ProcessInfo.processInfo.processIdentifier : pid_t(rawValue) }
+        private var bundleID: String {
+            switch self {
+            case .own: "dev.versailles.app"
+            case .page: "com.apple.WebKit.GPU"
+            case .call: "us.zoom.xos"
+            case .music: "com.apple.Music"
+            case .service: "com.exemplo.servico"
+            }
+        }
+        private var path: String {
+            switch self {
+            case .page: OpenOutputTests.webProcess
+            case .service: OpenOutputTests.service
+            case .own, .call, .music: "/Applications/\(self).app/Contents/MacOS/\(self)"
+            }
+        }
+
+        @available(macOS 14.2, *)
+        static func source(playing: [Listed], capturing: [Listed], showsAMeeting: Bool) -> CoreAudioPlaybackProbe.Source {
+            CoreAudioPlaybackProbe.Source(read: { object, property, size, answer in
+                func give<Value>(_ values: [Value]) -> OSStatus {
+                    let length = values.count * MemoryLayout<Value>.stride
+                    if let answer {
+                        guard Int(size) >= length else { return kAudioHardwareBadPropertySizeError }
+                        values.withUnsafeBytes { answer.copyMemory(from: $0.baseAddress!, byteCount: length) }
+                    }
+                    size = UInt32(length)
+                    return noErr
+                }
+                if object == AudioObjectID(kAudioObjectSystemObject), property.mSelector == kAudioHardwarePropertyProcessObjectList {
+                    return give(allCases.map(\.rawValue))
+                }
+                guard let process = Listed(rawValue: object) else { return kAudioHardwareBadObjectError }
+                return switch property.mSelector {
+                case kAudioProcessPropertyPID: give([process.pid])
+                case kAudioProcessPropertyIsRunningOutput: give([UInt32(process == .own || playing.contains(process) ? 1 : 0)])
+                case kAudioProcessPropertyIsRunningInput: give([UInt32(process == .own || capturing.contains(process) ? 1 : 0)])
+                case kAudioProcessPropertyBundleID: give([Unmanaged.passRetained(process.bundleID as CFString)])
+                // An output that nobody knows: it may be heard.
+                case kAudioProcessPropertyDevices: give([AudioObjectID(999)])
+                default: kAudioHardwareUnknownPropertyError
+                }
+            }, path: { pid in allCases.first { $0.pid == pid }?.path }, showsAMeeting: { _ in showsAMeeting })
+        }
+    }
+
+    /// The Mac waits for its own name with a service that hears the microphone the whole day.
+    @Test("the microphone is free while no other app hears it", arguments: [
+        ([], true), ([(1, nil)], true), ([(2, OpenOutputTests.service)], true), ([(1, OpenOutputTests.page), (2, OpenOutputTests.service)], true),
+        ([(2, OpenOutputTests.page)], false), ([(1, nil), (2, OpenOutputTests.webProcess)], false), ([(2, nil)], false), ([(nil, nil)], false), (nil, false),
+    ] as [([(pid_t?, String?)]?, Bool)])
+    func whoHearsTheMicrophone(capturing: [(pid_t?, String?)]?, isFree: Bool) {
+        #expect(CoreAudioPlaybackProbe.isMicrophoneFree(capturing?.map { (pid: $0.0, path: $0.1) }, ownPID: 1) == isFree)
+    }
+
+    /// A browser with a tab in front, others behind it, and the page: what is written there is not looked at.
+    @Test("a meeting is found by the title of a window or of a tab, never inside the page", arguments: [
+        (["Notícias"], ["Notícias", "Meet - abc-defg-hij"], true), (["Meet - abc-defg-hij"], [], true), (["Notícias"], ["Notícias", "Receitas - YouTube"], false),
+        ([], [], false),
+    ] as [([String], [String], Bool)])
+    func whereAMeetingIsOpen(windows: [String], tabs: [String], isOpen: Bool) {
+        struct Element { var title: String?, role = "group", children: [Element] = [] }
+        let page = Element(title: nil, role: "page", children: [Element(title: "Meet - abc-defg-hij", role: "tab")])
+        let shown = windows.map { Element(title: $0, children: [page, Element(title: "Meet - barra", children: tabs.map { Element(title: $0, role: "tab") })]) }
+        func isFound(until most: Int) -> Bool {
+            var asked = 0
+            return AXMeetingPage.isOpen(in: shown, title: { asked += 1; return $0.title }, isTab: { $0.role == "tab" }, isPage: { $0.role == "page" },
+                                        children: { $0.children }, isPastDeadline: { asked >= most })
+        }
+        #expect(isFound(until: 100) == isOpen)
+        #expect(!isFound(until: 0), "with no time left nothing is asked")
+    }
+
+    @Test func aHelperIsAPartOfItsApp() {
+        #expect(CoreAudioPlaybackProbe.app(of: Self.page) == "/Applications/Navegador.app/")
+        #expect(CoreAudioPlaybackProbe.app(of: "/Applications/Navegador.app/Contents/MacOS/Navegador") == "/Applications/Navegador.app/")
+        #expect(CoreAudioPlaybackProbe.app(of: Self.service) == nil && CoreAudioPlaybackProbe.app(of: nil) == nil)
     }
 
     private static let page = "/Applications/Navegador.app/Contents/Frameworks/Ajudante.app/Contents/MacOS/Ajudante"
@@ -398,7 +547,7 @@ struct OpenOutputTests {
     @Test("a film that has just begun may be one that the capture does not hear", arguments: [1.0, 4, 9.9])
     func aFilmThatHasJustBegun(openFor: Double) {
         let reading = PlayedSilence.Reading(verdict: .silence(loudest: 0, gap: 0), openFor: openFor, heardLately: false, heardSince: false)
-        #expect(CoreAudioPlaybackProbe.mayBeUnheard([(usesMicrophone: false, path: Self.page)], reading, displayStaysOn: { true }) != nil)
+        #expect(CoreAudioPlaybackProbe.mayBeUnheard([(isACall: false, path: Self.page)], reading, displayStaysOn: { true }) != nil)
     }
 
     @Test("a capture may be deaf to some of what plays", arguments: [
@@ -417,7 +566,7 @@ struct OpenOutputTests {
     func whatACaptureMayMiss(playing: [(Bool, String?)], openFor: Double, heardBefore: Double?, displayStaysOn: Bool, why: String?) {
         let reading = PlayedSilence.Reading(verdict: .silence(loudest: 0, gap: 0), openFor: openFor,
                                             heardLately: heardBefore.map { $0 < PlayedSilence.lately } == true, heardSince: heardBefore != nil)
-        #expect(CoreAudioPlaybackProbe.mayBeUnheard(playing.map { (usesMicrophone: $0.0, path: $0.1) }, reading,
+        #expect(CoreAudioPlaybackProbe.mayBeUnheard(playing.map { (isACall: $0.0, path: $0.1) }, reading,
                                                     displayStaysOn: { displayStaysOn }) == why)
     }
 }

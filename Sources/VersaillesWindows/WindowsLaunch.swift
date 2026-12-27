@@ -22,7 +22,7 @@ public struct WindowsLaunch: Sendable {
     static let window = "VersaillesTray"
 
     private let arguments: [String]
-    var isQuiet: Bool { arguments.contains(Self.quiet) }
+    public var isQuiet: Bool { arguments.contains(Self.quiet) }
 
     public init(arguments: [String] = CommandLine.arguments) { self.arguments = Array(arguments.dropFirst()) }
 

@@ -110,8 +110,9 @@ struct InvocationLiveSpeechTests {
             session = Session(holdingTheFirst: holdingTheFirst)
             live = InvocationLiveSpeech(coordinator: session, speechTime: clock.time, frontmostLimit: .zero, frontmostApplication: { "com.example.Notes" })
             live.host = host
-            let catalog = InstalledAppsCatalog(initialApps: [InstalledApp(displayName: "Notas", bundleID: "com.example.Notes", path: "/Notas")])
-            live.configure((FastPathEngine(appResolver: catalog), { ["Notas"] }, nil))
+            let catalog = InstalledAppsCatalog(initialApps: [InstalledApp(displayName: "Notas", bundleID: "com.example.Notes", path: "/Notas"),
+                                                             InstalledApp(displayName: "Safari", bundleID: "com.example.Safari", path: "/Safari")])
+            live.configure((FastPathEngine(appResolver: catalog), { ["Notas", "Safari"] }, nil))
         }
 
         /// `pause`: the recognizer heard the person stop for a moment.
@@ -120,6 +121,12 @@ struct InvocationLiveSpeechTests {
                                    providerID: "teste", endsSegment: !final && pause)
             words.conversation = sound
             live.hear(words)
+        }
+
+        /// The final as the panel hands it over: with the queue still its to change.
+        func release(_ text: String) {
+            let words = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "teste")
+            live.enqueue(live.requests(ofTheFinal: words, isRequest: true))
         }
 
         /// Everything that was to run ran.
@@ -183,6 +190,30 @@ struct InvocationLiveSpeechTests {
         await bench.settle()
         #expect(await bench.session.turns == ["take me to X"])
         #expect(bench.host.corrections.count == 1)
+    }
+
+    /// The scroll down never ran: the way back would roll the page up for nothing, twice.
+    @Test func aScrollStillWaitingWhenTheFinalTurnsItIsNeverRun() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("abre as notas, rola pra baixo")
+        await bench.session.reached(1)
+        bench.release("Abre as notas, rola pra cima.")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["abre as notas", "rola pra cima."])
+        #expect(bench.host.corrections.isEmpty)
+    }
+
+    /// The app heard wrong had not opened yet: it never does, and nothing has to be closed.
+    @Test func aWrongAppStillWaitingWhenTheFinalNamesAnotherNeverOpens() async {
+        let bench = Bench(holdingTheFirst: true)
+        bench.say("rola pra baixo, abre o Notas")
+        await bench.session.reached(1)
+        bench.release("Rola pra baixo, abre o Safari.")
+        await bench.session.letGo()
+        await bench.settle()
+        #expect(await bench.session.turns == ["rola pra baixo", "abre o Safari."])
+        #expect(bench.host.corrections.isEmpty)
     }
 
     @Test func whatClosesOrDeletesWaitsForTheWholeSentence() async {

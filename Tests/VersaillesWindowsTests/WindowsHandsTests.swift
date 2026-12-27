@@ -46,7 +46,7 @@ private final class Hands: @unchecked Sendable {
             focusedWindow: { HWND(bitPattern: focused) },
             letInputThrough: { self.lock.withLock { self.inputThroughCount += 1 } },
             pause: { pause in self.lock.withLock { self.recorded.append(.pause(pause)) } },
-            runMouseSequence: { work in try work { Task.isCancelled } }, checkReach: checkReach)
+            runMouseSequence: { work in try work { Task.isCancelled } }, checkReach: checkReach, checkKeys: { try checkReach() })
     }
 
     private func take(_ input: INPUT) {
@@ -336,11 +336,60 @@ private final class Hands: @unchecked Sendable {
 
     // MARK: typing
 
+    @Test(arguments: [200, Int.max], [true, false])
+    func keysWaitOnlyForAMissingWindow(arrival: Int, text: Bool) async throws {
+        let elapsed = Locked(Duration.zero), sent = Locked<[Duration]>([])
+        let start = ContinuousClock.now
+        let driver = WindowsInputDriver(
+            sink: { _ in sent.update { $0.append(elapsed.value) } }, modifiers: .init(down: { [] }, held: { [] }),
+            focusedWindow: { nil }, letInputThrough: {}, checkKeys: {
+                try await WindowsInputDriver.waitForKeyWindow(check: {
+                    if elapsed.value < .milliseconds(arrival) { throw ScreenOutOfReach.noForegroundWindow }
+                }, now: { start + elapsed.value }, sleep: { delay in elapsed.update { $0 += delay } })
+            })
+        let input: InputPrimitive = text ? .typeText("a") : .press(try KeyCombo(key: "a"))
+        if arrival == 200 {
+            try await driver.execute(input)
+            #expect(sent.value == [.milliseconds(200)])
+        } else {
+            await #expect(throws: ScreenOutOfReach.noForegroundWindow) { try await driver.execute(input) }
+            #expect(sent.value.isEmpty && elapsed.value == .milliseconds(500))
+        }
+    }
+
+    @Test(arguments: [ScreenOutOfReach.locked, .unknownScreen, .systemWindow])
+    func aRefusalWhileWaitingStopsTheKey(_ reason: ScreenOutOfReach) async {
+        let pauses = Locked(0)
+        await #expect(throws: reason) {
+            try await WindowsInputDriver.waitForKeyWindow(check: {
+                throw pauses.value == 0 ? ScreenOutOfReach.noForegroundWindow : reason
+            }, sleep: { _ in pauses.update { $0 += 1 } })
+        }
+        #expect(pauses.value == 1)
+    }
+
+    @Test func aWindowThatLostItsOwnerCannotReceiveKeys() {
+        #expect(throws: ScreenOutOfReach.unknownScreen) {
+            try WindowsInputDriver.refuseFront(program: nil, frontElevated: false, selfElevated: false)
+        }
+    }
+
+    /// Volume, media and the keys that go with the Windows key are taken by the system, so an empty desktop takes them too.
+    @Test(arguments: ["volume-up", "media-play-pause", "show-desktop"])
+    func aKeyOfTheSystemWaitsForNoWindow(_ key: String) async throws {
+        let sent = Locked(0)
+        let driver = WindowsInputDriver(sink: { _ in sent.update { $0 += 1 } }, modifiers: .init(down: { [] }, held: { [] }),
+                                        focusedWindow: { nil }, letInputThrough: {}, checkReach: {},
+                                        checkKeys: { throw ScreenOutOfReach.noForegroundWindow })
+        try await driver.execute(.press(KeyCombo(key: key)))
+        #expect(sent.value == 1)
+    }
+
     /// A long text can be stopped, and a figure of two halves goes out whole.
     @Test func aLongTextGoesInPiecesWithEachFigureWhole() async throws {
         let sizes = OSSizes(), text = String(repeating: "ação ", count: 30) + String(repeating: "🥛", count: 15)
         let driver = WindowsInputDriver(sink: { sizes.add($0) }, modifiers: .init(down: { [] }, held: { [] }),
-                                        focusedWindow: { nil }, letInputThrough: {})
+                                        focusedWindow: { nil }, letInputThrough: {}, checkKeys: {})
         try await driver.execute(.typeText(text))
         #expect(sizes.text == text)
         #expect(sizes.pieces.allSatisfy { $0.count <= UnicodeTypingChunker.defaultMaxUTF16Units && String(validating: $0, as: UTF16.self) != nil })

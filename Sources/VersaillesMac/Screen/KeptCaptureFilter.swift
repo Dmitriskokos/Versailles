@@ -18,6 +18,10 @@ struct CaptureSurroundings: Equatable, Sendable {
     var leftOut: [CGWindowID: pid_t]
 }
 
+/// One whole picture, listing included. The worst normal one takes about half a second: a slow Mac
+/// has ten times that, and a silent system never holds the request longer.
+let pictureTimeout: Duration = .seconds(5)
+
 /// The filter of the last picture, kept for the next one. Listing the windows for a new filter takes 70 to 190 ms, as long
 /// as the picture itself.
 ///
@@ -42,25 +46,43 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
 
     private let make: @Sendable (CaptureFilterRequest) async throws -> Made
     private let surroundings: @Sendable (CaptureFilterRequest) -> CaptureSurroundings?
-    private let kept = MacLockedState<Kept?>(nil)
-    private let making = MacLockedState<(request: CaptureFilterRequest, task: Task<Made, any Error>)?>(nil)
+    private struct FilterState {
+        var kept: Kept?
+        var current: (id: UUID, request: CaptureFilterRequest, task: Task<Made, any Error>)?
+        /// A make abandoned at its deadline that has not come back yet holds
+        /// its thread. While set, no new listing is started, so abandoned
+        /// calls never pile up (one stuck call at most). Cleared by that
+        /// make itself when it finally returns.
+        var stuckID: UUID?
+    }
+    private let filterState = MacLockedState(FilterState())
+    private let timeout: Duration
+    private let clock: any Clock<Duration>
 
     init(
         surroundings: @escaping @Sendable (CaptureFilterRequest) -> CaptureSurroundings?,
-        make: @escaping @Sendable (CaptureFilterRequest) async throws -> Made
+        make: @escaping @Sendable (CaptureFilterRequest) async throws -> Made,
+        timeout: Duration = pictureTimeout,
+        clock: any Clock<Duration> = SuspendingClock()
     ) {
         self.surroundings = surroundings
         self.make = make
+        self.timeout = timeout
+        self.clock = clock
     }
 
     /// Runs `capture` with a filter that is good before and after it.
-    func capture<Image>(_ request: CaptureFilterRequest, _ capture: (Filter) async throws -> Image) async throws -> Image {
+    func capture<Image>(_ request: CaptureFilterRequest, deadline: Deadline? = nil, _ capture: (Filter) async throws -> Image) async throws -> Image {
+        // One deadline for the whole picture, counted from here unless the
+        // caller opened it: every listing and image below waits only for
+        // the time that is left.
+        let deadline = deadline ?? Deadline(clock: clock, budget: timeout)
         // With no list of the windows, nobody can tell what would be in the picture.
         guard let now = surroundings(request) else { throw Self.unseen }
         // One being made is waited for only when the one kept is no longer good.
         var good = usable(for: request, in: now)
         if good == nil {
-            _ = try await renewed(for: request)
+            _ = try await renewed(for: request, deadline: deadline)
             good = usable(for: request, in: surroundings(request))
         }
         if let good {
@@ -76,8 +98,8 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
             try Task.checkCancellation()
         }
         // A window came while the picture was taken, or the filter failed: listed again, once.
-        kept.withValue { $0 = nil }
-        let made = try await renewed(for: request)
+        filterState.withValue { $0.kept = nil }
+        let made = try await renewed(for: request, deadline: deadline)
         let image = try await capture(made.filter)
         // The same can happen during this one, and nobody looks at it again: better no picture than a password in it. A
         // new window of a process the filter leaves out is not in the picture.
@@ -89,31 +111,60 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
 
     /// Makes the filter again, behind, when the one kept is no longer good.
     func renewIfNeeded(for request: CaptureFilterRequest) async {
-        if usable(for: request, in: surroundings(request)) == nil { _ = try? await renewed(for: request) }
+        if usable(for: request, in: surroundings(request)) == nil {
+            _ = try? await renewed(for: request, deadline: Deadline(clock: clock, budget: timeout))
+        }
     }
 
     /// Lists the windows; whoever asks while they are being listed gets the same answer.
-    private func renewed(for request: CaptureFilterRequest) async throws -> Made {
-        let task = making.withValue { current -> Task<Made, any Error> in
-            if let current, current.request == request { return current.task }
-            let task = Task {
+    /// A make past the caller's deadline is abandoned, never kept: the caller
+    /// gives up the picture (a timeout is an ordinary failure) and the next
+    /// one starts from a fresh listing. While the abandoned make is still
+    /// out, no new call is started.
+    private func renewed(for request: CaptureFilterRequest, deadline: Deadline) async throws -> Made {
+        if deadline.spent { throw FinalizeTimeout() }
+        if filterState.read({ $0.stuckID != nil }) { throw FinalizeTimeout() }
+        let (id, task) = filterState.withValue { state -> (UUID, Task<Made, any Error>) in
+            if let current = state.current, current.request == request { return (current.id, current.task) }
+            let id = UUID()
+            let task = Task<Made, any Error> {
                 // The displays as they were before the windows were listed: a change in between shows as a difference.
                 let before = surroundings(request)
                 let result: Result<Made, any Error>
                 do { result = .success(try await make(request)) } catch { result = .failure(error) }
                 let made = try? result.get()
-                kept.withValue { $0 = before.flatMap { before in made.map { Kept(request: request, made: $0, displays: before.displays) } } }
-                making.withValue { $0 = nil }
+                // Kept only if this make is still the current one when it
+                // answers. One abandoned at the deadline (current cleared,
+                // stuckID set) is thrown away with its filter; answering
+                // clears its own stuckID, so the next picture lists again.
+                filterState.withValue { state in
+                    if state.stuckID == id { state.stuckID = nil }
+                    guard state.current?.id == id else { return }
+                    state.current = nil
+                    state.kept = before.flatMap { before in made.map { Kept(request: request, made: $0, displays: before.displays) } }
+                }
                 return try result.get()
             }
-            current = (request, task)
-            return task
+            state.current = (id, request, task)
+            return (id, task)
         }
-        return try await task.value
+        do {
+            return try await withTimeout(deadline.remaining(), clock: deadline.clock) { try await task.value }
+        } catch is FinalizeTimeout {
+            // Abandon it: forget the make and mark its id. The timeout path
+            // only marks a make that was still current, so a make that
+            // answered at the deadline leaves no stuck mark behind.
+            filterState.withValue { state in
+                guard state.current?.id == id else { return }
+                state.current = nil
+                state.stuckID = id
+            }
+            throw FinalizeTimeout()
+        }
     }
 
     private func usable(for request: CaptureFilterRequest, in now: CaptureSurroundings?) -> Kept? {
-        kept.read { $0 }.flatMap { isGood($0, for: request, in: now) ? $0 : nil }
+        filterState.read { $0.kept }.flatMap { isGood($0, for: request, in: now) ? $0 : nil }
     }
 
     private func isGood(_ kept: Kept, for request: CaptureFilterRequest, in now: CaptureSurroundings?) -> Bool {
@@ -133,8 +184,7 @@ extension CaptureSurroundings {
         let displays = ids.prefix(Int(count)).map { id in
             "\(id) \(CGDisplayBounds(id)) \(CGDisplayCopyDisplayMode(id)?.pixelWidth ?? 0) \(CGDisplayIsMain(id))"
         }
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        guard let windows = WindowList.onScreen() else { return nil }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let ownBundleID = Bundle.main.bundleIdentifier
         var isLeftOut: [pid_t: Bool] = [:]
