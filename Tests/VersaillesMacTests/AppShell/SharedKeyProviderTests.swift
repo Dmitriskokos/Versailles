@@ -170,7 +170,7 @@ struct SharedKeyProviderTests {
         #expect(!model.issues.contains { ["meu-qg", "quebragalho-decision"].contains($0.providerID.rawValue) })
     }
 
-    /// An entry of another host that took the name and the reference first.
+    /// An entry of another host may take the name first, never the reference.
     @Test func aKeyOfAnotherHostIsNeverSentToTheService() async throws {
         let harness = try Harness()
         defer { harness.clean() }
@@ -178,7 +178,7 @@ struct SharedKeyProviderTests {
         let model = harness.model
         let other = try model.newProvider(.openAI, title: "OpenCode", address: "https://proxy.example.com/v1", name: "m")
         try await model.save(other, key: Secret("other-host-key-123"))
-        #expect(other.secretRef == SharedKeyService.openCode.secretRef)
+        #expect(other.secretRef != SharedKeyService.openCode.secretRef)
         #expect(await model.hasSavedKey(for: .openCodeDecision(), of: .openCode) == false)
         try await harness.add(.openCode, key: nil)
         for use in SharedKeyService.Use.allCases {
