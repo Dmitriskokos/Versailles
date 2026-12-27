@@ -1,4 +1,6 @@
 /* The pill, the answer and the bar draw themselves (`glass.js`), with the colours of `look.js`. The numbers here are the same ones. */
+#versailles { font-family: "Adwaita Sans", sans-serif; }
+
 .versailles-button { font-weight: 500; font-size: 14px; border-radius: 18px; padding: 0 4px; height: 36px; }
 .versailles-button:active { opacity: 0.7; }
 .versailles-round { padding: 0; width: 36px; }

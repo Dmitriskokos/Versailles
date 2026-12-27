@@ -16,11 +16,13 @@ final class AccessibilityBus: Sendable {
 
     /// The coordinates of the object's own window: on Wayland no program knows where its window is on the screen.
     private static let ofWindow = BusArgument.unsigned(1)
-    /// So that a long page does not fill the queue of the bus.
-    private static let atOnce = 300
+    /// A sweep can outlive the wait for it. Leave room for the checks just before a click.
+    @TaskLocal static var sweeping = false
+    static var atOnce: Int { sweeping ? 20 : 300 }
 
     private actor Connection {
         private var opening: Task<SessionBus, Error>?
+        init(_ way: SessionBus?) { opening = way.map { way in Task { way } } }
         /// Windows that had nothing inside even after they were asked for it.
         var empty: Set<Accessible> = []
         func leave(_ window: Accessible) { empty.insert(window) }
@@ -77,9 +79,9 @@ final class AccessibilityBus: Sendable {
 
     /// One for the whole program: each has a connection of its own to the bus, and knows which windows are awake.
     static let shared = AccessibilityBus()
-    private init() {}
-
-    private let connection = Connection()
+    private let connection: Connection
+    /// - Parameter way: of a test, to a program of its own. Nil: the accessibility bus of the desktop.
+    init(way: SessionBus? = nil) { connection = Connection(way) }
 
     // MARK: One question
 
@@ -330,7 +332,10 @@ final class AccessibilityBus: Sendable {
         }
         // The last level was not asked what it holds.
         tree.unread = tree.unread || tree.truncated || !level.isEmpty
-        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0, listed: listing?.items[$0.object]) })
+        let filled = onlyPlaces ? nodes : await together(nodes) { await self.filled($0, listed: listing?.items[$0.object]) }
+        tree.nodes = Self.inReadingOrder(filled + nodes.dropFirst(filled.count))
+        // A question that was cancelled is not told apart from one with nothing to say.
+        if Self.sweeping, Task.isCancelled { tree.truncated = true }
         return tree
     }
 
@@ -430,10 +435,12 @@ final class AccessibilityBus: Sendable {
         return ordered
     }
 
-    /// Asks about all of them at the same time, and gives the answers in the same order.
+    /// Asks about all of them at the same time, and gives the answers in the same order. A cancelled sweep goes no further than the group
+    /// it is in, and gets the answers up to there.
     func together<Item: Sendable, Answer: Sendable>(_ items: [Item], _ ask: @escaping @Sendable (Item) async -> Answer) async -> [Answer] {
         var answers: [(Int, Answer)] = []
         for start in stride(from: 0, to: items.count, by: Self.atOnce) {
+            if Self.sweeping, Task.isCancelled { break }
             await withTaskGroup(of: (Int, Answer).self) { group in
                 for index in start..<min(items.count, start + Self.atOnce) { group.addTask { (index, await ask(items[index])) } }
                 for await answer in group { answers.append(answer) }

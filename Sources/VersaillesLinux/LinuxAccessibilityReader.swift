@@ -108,9 +108,11 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
             return AccessibilitySnapshot(app: app, windowTitle: window.title, elements: [alone], capturedAt: Date())
         }
         lock.withLock { homes[root.object] = window.id }
-        let tree = await bus.tree(from: root.object, maxElements: max(1, query.maxElements), maxInPage: query.maxShownInPage,
-                                  maxDepth: query.maxDepth, includeOffscreen: query.includeOffscreen, isEnlarged: state.isEnlarged,
-                                  listing: await bus.listing(of: root.object))
+        let tree = await AccessibilityBus.$sweeping.withValue(query.sweep != nil) {
+            await bus.tree(from: root.object, maxElements: max(1, query.maxElements), maxInPage: query.maxShownInPage,
+                           maxDepth: query.maxDepth, includeOffscreen: query.includeOffscreen, isEnlarged: state.isEnlarged,
+                           listing: await bus.listing(of: root.object))
+        }
         // An answer to say so, not an empty screen, which would look like one to the gate.
         guard !tree.nodes.isEmpty else { throw VersaillesError.system(operation: "accessibility.snapshot", code: 0) }
         let layout = window.layout(root: tree.nodes[0].extents)

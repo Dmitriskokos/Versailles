@@ -8,7 +8,7 @@ Só Ubuntu 26.04 com o GNOME dele (GNOME Shell 50, Wayland). O app é o mesmo n�
 |---|---|---|
 | App em Swift | `Sources/VersaillesLinux`, `Sources/VersaillesLinuxApp` | Tudo o que decide: sessão, trava de segurança, voz, Ajustes |
 | Extensão do GNOME | `Resources/linux/versailles@versailles.dev` | O que o Wayland só deixa ao shell: janelas, mouse, teclas, foto da tela, atalho, pílula, barra e perguntas |
-| Janela de Ajustes | `Resources/linux/settings.js` | Desenha as páginas que o app descreve. É outro processo, só enquanto está aberta. Traz a letra dela, a Adwaita Sans: a do Ubuntu é outra |
+| Janela de Ajustes | `Resources/linux/settings.js` | Desenha as páginas que o app descreve. É outro processo, só enquanto está aberta. Traz a letra dela, a Adwaita Sans: a do Ubuntu é outra. A pílula usa o mesmo arquivo, numa lista de fontes só dela (`letters.js`): o resto do GNOME não a vê |
 
 A leitura da tela é por AT-SPI, o barramento dos leitores de tela, falado direto pelo D-Bus (`AccessibilityBus`).
 

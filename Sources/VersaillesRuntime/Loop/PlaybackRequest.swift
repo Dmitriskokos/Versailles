@@ -20,13 +20,13 @@ enum PlaybackRequest {
 
     /// Whether the words hold a verb that may ask for playback; `asks` decides once it is known what was opened.
     static func mightAsk(_ text: String) -> Bool {
-        verb(in: words(text)) != nil
+        verb(in: words(played(text))) != nil
     }
 
     /// "toca" and "play" ask for playback by themselves. "coloca", "bota", "põe" and "put on" put anything
     /// anywhere: they count with a word for something played, or once a media site or app was opened.
     static func asks(_ text: String, opened: [Action]) -> Bool {
-        let words = words(text)
+        let words = words(played(text))
         guard let verb = verb(in: words) else { return false }
         if verb == .play { return true }
         return !putsSomewhere(words) && (!mediaWords.isDisjoint(with: words) || opened.contains(where: opensMedia))
@@ -35,8 +35,15 @@ enum PlaybackRequest {
     /// What is asked for after the playing, as written: "toca Queen e abre o Notas". While there is something left, sound does
     /// not end the request.
     static func orderAfterPlaying(_ text: String) -> String? {
-        guard let asked = verb(in: words(text)) else { return nil }
-        return NextOrder.after(text) { verb(in: words($0)) == asked }
+        // "Toca Queen e aumenta o volume": the volume is what is left, and the playing is asked for all the same.
+        let asked = verb(in: words(text))
+        return NextOrder.after(text) { first in verb(in: words(first)).map { asked == nil || $0 == asked } == true }
+    }
+
+    /// The request without what is left for after the playing, when only that makes it look like one about the player ("… e aumenta o volume").
+    private static func played(_ text: String) -> String {
+        guard verb(in: words(text)) == nil, let rest = orderAfterPlaying(text), let start = text.range(of: rest, options: .backwards) else { return text }
+        return String(text[..<start.lowerBound])
     }
 
     /// Whether the request is only to play something, so that the sound is all there is to wait for: after the verb, just a name and
