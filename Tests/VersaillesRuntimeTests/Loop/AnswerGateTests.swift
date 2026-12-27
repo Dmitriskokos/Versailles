@@ -14,15 +14,15 @@ struct AnswerGateTests {
         case byItsWords, byTheMicrophone, byTheShortcut
         case nobodyKnows, backwards, oneBackwards, stillToCome, endsLater, withNoClock
         case beforeTheQuestion, acrossTheQuestion, theVoiceCameBefore, thePartialCameBefore, justAfterTheQuestion
-        case theQuestionIsNotThere, refusedSince, refusedBefore
+        case theQuestionIsNotThere, mayBeRefused
 
         /// Nothing in it keeps a yes from counting.
         func isGood(for origin: RequestOrigin) -> Bool {
             switch self {
-            case .theQuestionIsNotThere: false
+            case .theQuestionIsNotThere, .mayBeRefused: false
             // It is said as it arrives.
             case _ where origin == .typed: true
-            case .byItsWords, .byTheMicrophone, .refusedBefore: true
+            case .byItsWords, .byTheMicrophone: true
             // Nothing was said to it before it went down.
             case .byTheShortcut: origin == .shortcut
             default: false
@@ -36,7 +36,7 @@ struct AnswerGateTests {
                                   updatedAt: Date(timeIntervalSince1970: 0), providerID: "test", origin: origin, conversation: conversation, soundWhileSaid: sound)
             said.measured = voice
             switch self {
-            case .byItsWords, .theQuestionIsNotThere, .refusedSince, .refusedBefore, .thePartialCameBefore, .withNoClock: said.wordTimes = [at(18), at(18.4), at(18.9)]
+            case .byItsWords, .theQuestionIsNotThere, .mayBeRefused, .thePartialCameBefore, .withNoClock: said.wordTimes = [at(18), at(18.4), at(18.9)]
             case .byTheMicrophone: said.heardSince = at(18)
             case .byTheShortcut, .nobodyKnows: break
             case .backwards: said.wordTimes = [at(18.9), at(18.4), at(18)]
@@ -74,13 +74,13 @@ struct AnswerGateTests {
         let span = SpeechSpan(said, now: moment(20), host: time == .withNoClock ? nil : 20_000_000_000, pressed: time == .byTheShortcut ? moment(17) : nil,
                               hadBegun: time == .thePartialCameBefore ? moment(9) : nil)
         var answer = AnswerGate.Answer(said, during: span)
-        (answer.sound, answer.call, answer.hasMoreOnItsWay) = (sound, call, hasMore)
+        (answer.sound, answer.call) = (sound, call)
         return AnswerGate.decide(answer, to: AnswerGate.Question(
             terms: kind.terms, shownAt: time == .theQuestionIsNotThere ? nil : moment(10),
-            refusedAt: time == .refusedSince ? moment(19) : time == .refusedBefore ? moment(12) : nil, takesTyping: kind.takesTyping))
+            mayBeRefused: hasMore || time == .mayBeRefused, takesTyping: kind.takesTyping))
     }
 
-    /// 228,480 rows in all: none may approve with something wrong in it, and none may ask again with nothing wrong.
+    /// 215,040 rows in all: none may approve with something wrong in it, and none may ask again with nothing wrong.
     @Test("the whole table: origin, sound, call, measure, times, kind of question", arguments: origins)
     func theTable(origin: RequestOrigin) {
         var rows = 0, approved = 0, wronglyApproved: [String] = [], wronglyAsked: [String] = []
@@ -136,9 +136,7 @@ struct AnswerGateTests {
                         let verdict = Self.decide(words, origin, time, kind, voice: voice)
                         let withMore = Self.decide(words, origin, time, kind, voice: voice, hasMore: true)
                         #expect(withMore != .approves, "\(time), \(kind)")
-                        // What was typed for the screen, or cannot be told from sound, is asked again for one reason or the other.
-                        if verdict == .refuses || verdict == .asksAgain(.notTheWords) { #expect(withMore == verdict) }
-                        if verdict == .approves { #expect(withMore == .asksAgain(.heardMore)) }
+                        if verdict == .approves || verdict == .refuses { #expect(withMore == (verdict == .refuses ? .refuses : .asksAgain(.heardMore))) }
                     }
                 }
             }
@@ -200,7 +198,7 @@ struct AnswerGateTests {
         }
         #expect(reason(.nobodyKnows) == .asksAgain(.unknownStart) && reason(.backwards) == .asksAgain(.unknownStart))
         #expect(reason(.beforeTheQuestion) == .asksAgain(.saidBeforeTheQuestion) && reason(.theQuestionIsNotThere) == .asksAgain(.saidBeforeTheQuestion))
-        #expect(reason(.refusedSince) == .asksAgain(.refusedToo))
+        #expect(reason(.mayBeRefused) == .asksAgain(.heardMore))
         #expect(reason(sound: .yes) == .asksAgain(.saidOverSound) && reason(voice: .mixed) == .asksAgain(.saidOverSound))
         #expect(reason(call: .yes) == .asksAgain(.mayBeTheCall) && reason(sound: .yes, call: .yes) == .asksAgain(.mayBeTheCall))
         #expect(reason(sound: .unknown) == .asksAgain(.cannotTell) && reason(sound: .unseen, call: .unseen) == .asksAgain(.cannotTell))

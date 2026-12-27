@@ -50,7 +50,7 @@ struct OneStretchOfSpeechTests {
     static func expected(_ row: Row, _ refusal: Refusal) -> Outcome {
         if case .no = refusal { return .refused }
         if row.start == .nobodyKnows { return .asksAgain(.unknownStart) }
-        if refusal == .hesitation(.during) || refusal == .hesitation(.after) { return .asksAgain(.refusedToo) }
+        if refusal != .none { return .asksAgain(.heardMore) }
         // Neither the name nor a hand on the keys says that the voice is not this computer's.
         return row.sound == .during ? .asksAgain(.saidOverSound) : .approved
     }
@@ -199,8 +199,12 @@ struct OneStretchOfSpeechTests {
             next.isFinal = true
             await bench.coordinator.heard(next)
         }
-        await yes.deliver()
-        #expect(await waitUntil { await bench.overlay.hints == [Self.line(.refusedToo)] })
+        let answering = Task { await yes.deliver() }
+        #expect(await waitUntil {
+            Self.passesWhileItWaits(bench)
+            return await bench.overlay.hints == [Self.line(.heardMore)]
+        })
+        await answering.value
         #expect(await bench.coordinator.isUnanswered(question))
         #expect(await bench.executor.executedSteps.isEmpty)
         await bench.end(turn)
@@ -273,7 +277,7 @@ struct OneStretchOfSpeechTests {
     func aNoOnItsWay(way: Way?, who: NoFrom) async throws {
         let latch = LoopLatch()
         let (bench, turn, question, yes) = try await Self.yesAgainstAHeldNo("não", way, who, until: latch)
-        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.isWaitedFor })
+        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.waitersForTesting > 0 })
         #expect(await bench.coordinator.isUnanswered(question), "nothing is decided with words still to be read")
         await latch.open()
         await yes.value
@@ -287,7 +291,7 @@ struct OneStretchOfSpeechTests {
     func wordsThatGetLost(way: Way?, who: NoFrom) async throws {
         let latch = LoopLatch()
         let (bench, turn, question, yes) = try await Self.yesAgainstAHeldNo("não", way, who, until: latch)
-        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.isWaitedFor })
+        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.waitersForTesting > 0 })
         #expect(await waitUntil {
             bench.time.advance(by: .milliseconds(100))
             let isOver = await !bench.coordinator.isUnanswered(question), isTold = await !bench.overlay.hints.isEmpty
@@ -317,7 +321,7 @@ struct OneStretchOfSpeechTests {
         await bench.listener.holdWhatIsHeard(until: latch)
         if words == "pare" { await bench.listener.hearStop() } else { await bench.listener.hearAnswer(words, isByName: false) }
         let answering = Task { await yes.deliver() }
-        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.isWaitedFor })
+        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.waitersForTesting > 0 })
         #expect(await bench.coordinator.isUnanswered(question))
         await latch.open()
         await answering.value
@@ -462,6 +466,11 @@ struct OneStretchOfSpeechTests {
         return reason.line(saying: isPortuguese ? "sim" : "yes")
     }
 
+    /// Time goes on only for a yes that waits for what else was heard.
+    private static func passesWhileItWaits(_ bench: Bench) {
+        if bench.onTheirWay.waitersForTesting > 0 { bench.time.advance(by: .milliseconds(100)) }
+    }
+
     /// The stop-only microphone opens a moment into the request.
     private static func opens(_ bench: Bench) async {
         #expect(await waitUntil {
@@ -535,24 +544,26 @@ struct OneStretchOfSpeechTests {
         }
         let no = refusal.when == .during ? await refuse() : nil
         bench.time.advance(by: .milliseconds(500))
+        let weighed: Task<Void, Never>
         if refusal.when == .after {
             let weighing = LoopLatch(), latch = row.way == .listener ? bench.measuring : bench.presence
             latch.value = weighing
-            let weighed = Task { await yes.deliver() }
+            weighed = Task { await yes.deliver() }
             #expect(await weighing.waitUntilEntered(), "\(row), \(refusal)")
             latch.value = nil
             _ = await refuse()
             if refusal == .no(.after) { #expect(await !bench.coordinator.isUnanswered(question), "\(row): at once") }
             await weighing.open()
-            await weighed.value
         } else {
-            await yes.deliver()
+            weighed = Task { await yes.deliver() }
         }
         if refusal == .no(.during), let no { await bench.coordinator.handleTranscript(no) }
         #expect(await waitUntil {
+            passesWhileItWaits(bench)
             let isOver = await bench.coordinator.pendingQuestion == nil, isTold = await !bench.overlay.hints.isEmpty
             return if case .no = refusal { isOver } else { isOver || isTold }
         }, "\(row), \(refusal)")
+        await weighed.value
         let outcome: Outcome
         if await bench.coordinator.pendingQuestion != nil {
             let hints = await bench.overlay.hints

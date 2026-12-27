@@ -25,7 +25,11 @@ public final class WordsOnTheirWay: @unchecked Sendable {
     private var waiting: Set<UInt64> = []
     private var transcripts: [Words: UInt64] = [:]
     private var stops: [UInt64] = []
-    private var readers: [(since: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+    private var readers: [UUID: Reader] = [:]
+
+    private struct Reader {
+        var since: UInt64?, continuation: CheckedContinuation<Void, Never>, timer: Task<Void, Never>
+    }
 
     public init() {}
 
@@ -64,36 +68,28 @@ public final class WordsOnTheirWay: @unchecked Sendable {
 
     func hasWords(since moment: UInt64) -> Bool { lock.withLock { holds(since: moment) } }
 
-    /// Returns with none left of those that came since `moment`.
-    func areRead(since moment: UInt64) async {
+    /// Returns with none left of those that came since `moment`, at `limit`, or when whoever waits is to look again.
+    func areRead(since moment: UInt64, by limit: ContinuousClock.Instant, on clock: TextModelWaitClock, isolation: isolated (any Actor)? = #isolation) async {
         await withCheckedContinuation { continuation in
             let isDone = lock.withLock {
                 guard holds(since: moment) else { return true }
-                readers.append((moment, continuation))
+                let id = UUID()
+                readers[id] = Reader(since: moment, continuation: continuation, timer: Task {
+                    if (try? await clock.sleep(limit)) != nil { self.change { self.readers[id]?.since = nil } }
+                })
                 return false
             }
             if isDone { continuation.resume() }
         }
     }
 
-    /// Nobody waits any more, now or later, for those that came since `moment`. `isLate` is told before anybody goes on, if there was one.
-    func giveUp(since moment: UInt64, _ isLate: Late) {
-        change {
-            guard holds(since: moment) else { return }
-            isLate.set()
-            waiting = waiting.filter { $0 <= moment }
-        }
+    /// Whoever waits for those that came since `moment` looks again at what it waits for. They are no less on their way.
+    func lookAgain(since moment: UInt64) {
+        change { for (id, reader) in readers where reader.since == moment { readers[id]?.since = nil } }
     }
 
-    final class Late: @unchecked Sendable {
-        private let lock = NSLock()
-        private var late = false
-        var isSet: Bool { lock.withLock { late } }
-        fileprivate func set() { lock.withLock { late = true } }
-    }
-
-    /// Somebody waits for them (read by tests).
-    var isWaitedFor: Bool { lock.withLock { !readers.isEmpty } }
+    /// How many wait for them (read by tests).
+    var waitersForTesting: Int { lock.withLock { readers.count } }
 
     // With the lock held.
 
@@ -108,10 +104,13 @@ public final class WordsOnTheirWay: @unchecked Sendable {
     private func change(_ body: () -> Void) {
         let done = lock.withLock {
             body()
-            let done = readers.filter { !holds(since: $0.since) }
-            readers.removeAll { !holds(since: $0.since) }
-            return done
+            let done = readers.filter { !($0.value.since.map(holds) ?? false) }
+            for id in done.keys { readers[id] = nil }
+            return done.values
         }
-        for reader in done { reader.continuation.resume() }
+        for reader in done {
+            reader.timer.cancel()
+            reader.continuation.resume()
+        }
     }
 }

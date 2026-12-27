@@ -9,7 +9,7 @@ import VersaillesCore
 ///
 /// A yes is worth the same whoever says it and whatever it approves, a payment or a deletion for good included. What is asked of it:
 /// - all of it approves (`ConfirmationMatcher`): "sim, mas não" refuses;
-/// - it began with its question on the screen, and nobody refused since, nor may have in words still on their way (`WordsOnTheirWay`);
+/// - it began with its question on the screen, and since then no refusal stands and nothing heard is still to be read (`WordsOnTheirWay`);
 /// - nothing of this computer and nobody on a call was to be heard meanwhile, or the voice was measured to be in the room. The name and
 ///   the shortcut are no such proof: a video says the name, and the microphone of the shortcut hears the video too.
 ///
@@ -38,8 +38,8 @@ enum AnswerGate {
         var act: ItemAct?
         /// Since when it can be read; nil while it is still on its way to the screen.
         var shownAt: ContinuousClock.Instant?
-        /// The last time somebody refused.
-        var refusedAt: ContinuousClock.Instant?
+        /// A refusal stands since it came, or something heard since then is still to be read.
+        var mayBeRefused = false
         /// The screen tried to give orders, or nobody knows what the step acts on: what is typed may come from there as well.
         var takesTyping = true
     }
@@ -56,8 +56,6 @@ enum AnswerGate {
         var call = Sign.unknown
         /// What the words were measured to be, against what this computer played.
         var voice: MeasuredVoice?
-        /// Something else was heard since the question came, and nobody read it in time.
-        var hasMoreOnItsWay = false
     }
 
     static func decide(_ answer: Answer, to question: Question) -> Verdict {
@@ -74,8 +72,7 @@ enum AnswerGate {
         if let hadBegun = answer.span.hadBegun, hadBegun < shownAt { return .asksAgain(.saidBeforeTheQuestion) }
         guard let start = answer.span.earliest else { return .asksAgain(.unknownStart) }
         if start < shownAt { return .asksAgain(.saidBeforeTheQuestion) }
-        if let refusedAt = question.refusedAt, start <= refusedAt { return .asksAgain(.refusedToo) }
-        if answer.hasMoreOnItsWay { return .asksAgain(.heardMore) }
+        if question.mayBeRefused { return .asksAgain(.heardMore) }
 
         if answer.origin == .typed { return question.takesTyping ? .approves : .asksAgain(.onlyByHand) }
         if answer.voice == .room { return .approves }

@@ -50,6 +50,8 @@ struct AnswerToItsOwnQuestionTests {
         let measure = Box<MeasuredVoice?>(.room)
         /// What was asked for, in the words that got there.
         let router: FakeTurnRouter
+        /// What the session says of itself.
+        let notes = Box<[String]>([])
         private let observer: FakeObserver, screen: ObservationUpdate
 
         /// `labels`: the buttons the plan clicks, one after the other. Each asks.
@@ -79,6 +81,7 @@ struct AnswerToItsOwnQuestionTests {
                     router: router,
                     gate: SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: executor, observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                    diagnostics: { [notes, time] line in notes.update { $0.append("\(time.elapsed) \(line)") } },
                     stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback, isSlow: silencing) : nil,
                     measureVoice: { [measuring, measure] _, _ in
                         await measuring.value?.enterAndWait()

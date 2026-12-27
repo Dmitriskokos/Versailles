@@ -30,7 +30,7 @@ struct AnswerAloneTests {
     }
 
     @Test("a yes the recognizer made up, or said before the word, changes nothing", arguments: [
-        ("Sim. Confirmar", "Confirmar"), ("yes, confirm", "confirm"), ("ok, pode mandar", "pode mandar"), ("Sim. Sim. Cancelar", "Cancelar"), ("sim, mas não", "mas não"),
+        ("Sim. Confirmar", "Confirmar"), ("yes, confirm", "confirm"), ("ok, pode mandar", "pode mandar"), ("Sim. Sim. Cancelar", "Cancelar"), ("sim, mas não", "sim, mas não"),
     ])
     func afterAYes(_ text: String, words: String) {
         #expect(answer(text) == words)

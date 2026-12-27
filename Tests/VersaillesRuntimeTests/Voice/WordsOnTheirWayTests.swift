@@ -13,31 +13,35 @@ struct WordsOnTheirWayTests {
     }
 
     @Test func theyWaitUntilRead() async {
-        let words = WordsOnTheirWay(), no = Self.said("não"), before = words.now
+        let words = WordsOnTheirWay(), time = ManualTimeSource(), limit = time.source.now() + .seconds(2), no = Self.said("não"), before = words.now
         #expect(!words.hasWords(since: before))
         words.came(no)
         words.came(no)
         let other = words.came()
         #expect(words.hasWords(since: before) && !words.hasWords(since: words.now))
-        let reading = Task { await words.areRead(since: before) }
-        #expect(await SignalWait.poll { words.isWaitedFor })
+        let reading = Task { await words.areRead(since: before, by: limit, on: time.source) }
+        #expect(await SignalWait.poll { words.waitersForTesting > 0 })
         words.isRead(no)
-        #expect(words.isWaitedFor)
+        #expect(words.waitersForTesting > 0)
         words.isRead(other)
         await reading.value
         #expect(!words.hasWords(since: before))
     }
 
-    @Test func givenUpTheyAreWaitedForNoMore() async {
-        let words = WordsOnTheirWay(), isLate = WordsOnTheirWay.Late()
-        words.giveUp(since: 0, isLate)
-        #expect(!isLate.isSet, "there was none")
+    /// Each waits by itself, and what one gave up is no less on its way for the others.
+    @Test func whoeverWaitsLooksAgainByItself() async {
+        let words = WordsOnTheirWay(), time = ManualTimeSource(), start = time.source.now(), before = words.now
         words.came(Self.said("não"))
-        let reading = Task { await words.areRead(since: 0) }
-        #expect(await SignalWait.poll { words.isWaitedFor })
-        words.giveUp(since: 0, isLate)
-        await reading.value
-        #expect(isLate.isSet && !words.hasWords(since: 0))
+        let first = Task { await words.areRead(since: before, by: start + .seconds(2), on: time.source) }
+        let second = Task { await words.areRead(since: before, by: start + .seconds(3), on: time.source) }
+        #expect(await SignalWait.poll { words.waitersForTesting == 2 && time.sleeperCount == 2 })
+        time.advance(by: .seconds(2))
+        await first.value
+        #expect(words.waitersForTesting == 1 && words.hasWords(since: before))
+        words.lookAgain(since: before)
+        await second.value
+        #expect(words.hasWords(since: before))
+        #expect(await SignalWait.poll { time.sleeperCount == 0 }, "nobody is left to be woken")
     }
 
     @Test("the microphone of a request says so before its words can be read")
