@@ -469,6 +469,21 @@ struct ConfigurationTests {
         #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "Provider.Custom.Key")))
         #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "sk-proj-forbiddenvalue123456")))
         #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "has space")))
+        for end in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "provider.quebragalho.apiKey" + end)))
+            #expect(!ConfigurationValidator.isValidSecretRef(SecretRef(name: "provider.custom.key" + end)))
+            #expect(!ConfigurationValidator.isValidIdentifier("quebragalho" + end))
+        }
+
+        // However short, a key of QuebraGalho is no name.
+        for text in ["qg-sk-a", "x-qg-sk-a.b"] {
+            var named = ConfiguredProvider.openAI()
+            named.model = text
+            #expect(ConfigurationValidator.validate(named) != nil)
+            named = .openAI()
+            named.displayName = text
+            #expect(ConfigurationValidator.validate(named) != nil)
+        }
 
         // model format: no spaces, max 128 chars, valid chars.
         var spaceModel = ConfiguredProvider.openAI()

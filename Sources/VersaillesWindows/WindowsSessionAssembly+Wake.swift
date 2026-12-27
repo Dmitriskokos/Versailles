@@ -4,25 +4,6 @@ import VersaillesPlatform
 import VersaillesProviders
 import VersaillesRuntime
 
-/// What the Voice page shows of the listening for the name: its test, and what keeps it from running.
-struct WindowsWakeTestSnapshot: Equatable, Sendable {
-    var isTesting = false
-    var canTest = false
-    var test = WakeVoiceTest()
-    var unavailability: WakeUnavailability?
-    var downloadProgress: Double?
-    var downloadProblem: WakeDownloadProblem?
-
-    /// The Mac asks its spelling dictionary whether a word is ordinary. Windows has no
-    /// equivalent shared dictionary, so only the app's own spoken vocabulary counts here.
-    /// A proper name outside it may still be offered as another way to call the app.
-    static func isCommonWord(_ word: String) -> Bool {
-        let normalized = TextNormalizer.normalize(word)
-        return WakeLexicon.standard.leadIns.contains(normalized)
-            || WakeLexicon.standard.greetings.contains(normalized)
-    }
-}
-
 /// The listening for the name, connected to the same session, microphone tail and pill as a request.
 /// Off by default: nothing is made until `applyWake(_:)` turns it on.
 extension WindowsSessionAssembly {
@@ -277,6 +258,8 @@ extension WindowsSessionAssembly {
         wake.testChanged = { [weak self] on in self?.stateLock.withLock { self?.voiceState.testsTheName = on } }
         wake.keyWatchingChanged = { [weak self] on in self?.input.setKeyWatching(on) }
         wake.hearsHere = { [weak self] in self?.hearsHere == true }
+        controller.isAnswerToTheLastRequest = { [weak self] in await self?.currentSession()?.lastTurnDid.isAnswered(by: $0) == true }
+        controller.takeBackTheLastRequest = { [weak self] in await self?.currentSession()?.lastTurnDid.takeBack() ?? false }
         wake.lastRequestOpened = { [weak self] in await self?.currentSession()?.lastTurnDid.hasOpened ?? false }
         wake.tellHow = { [weak self] in
             if let session = self?.currentSession() { await self?.tellHowToSpeakAgain(session) }
@@ -325,7 +308,7 @@ extension WindowsSessionAssembly {
         }
         controller.personLeft = { [weak self, weak wake] in
             wake?.inDoubt.leave()
-            self?.recentRequest.conversation.forget()
+            self?.recentRequest.conversation.personLeft()
             Task { await self?.leaveConversation() }
         }
         controller.passesWhenNobodyCanTell = { [weak self] (request: String) in
