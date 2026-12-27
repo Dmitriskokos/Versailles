@@ -24,6 +24,10 @@ public struct CommandGrammar: Sendable {
     let system: HostSystem
     /// Whether the request asks back or quotes, "open Sound settings?" (`FastPathEngine.isAskedBackOrQuoted`).
     var isAskedBack = false
+    /// The words are still being said (`FastPathEngine.byNameOnly`).
+    var isByNameOnly = false
+    /// The words are finished and were said to the app: typed, after its shortcut, or with its name.
+    var isAddressedToApp = false
 
     public init(
         config: FastPathConfig = .default,
@@ -641,6 +645,10 @@ public struct CommandGrammar: Sendable {
 
         guard !rest.isEmpty else { return .noMatch(.incompleteUtterance) }
         let object = rest.joined(separator: " ")
+        // "Abre o meu…": whose it is, and what it is still to be said.
+        if isOpen, Self.isOnlyWhose(rest), appResolver?.application(wholeNamed: object) == nil {
+            return .noMatch(.incompleteUtterance)
+        }
         // The object as it was written or said, with its own spelling, punctuation and dots; nil when the
         // original cannot be cut cleanly.
         let originalObject = OriginalAlignment(words: words, original: originalRemainder)
@@ -702,8 +710,8 @@ public struct CommandGrammar: Sendable {
         let bare = isOpen ? Self.withoutApplicationNoun(rest) : nil
         if bare == nil, !isSaidToBeOfAnApplication, let action = urlFromNormalizedObject(rest: rest, originalRest: nil) {
             // ... except that an installed app of that name wins, and one that only sounds like it opens too.
-            if let appResolver, rest.first != "https", rest.first != "http" {
-                if let app = appResolver.resolveApplication(named: object) ?? similarApplication(to: object) {
+            if appResolver != nil, rest.first != "https", rest.first != "http" {
+                if let app = application(said: object) ?? similarApplication(to: object) {
                     return .local([.openApplication(name: app.displayName)])
                 }
             }
@@ -723,19 +731,27 @@ public struct CommandGrammar: Sendable {
 
         // An injected installed-app catalog resolves locally. The display name
         // stays in the action so RiskClassifier sees installers/password managers.
-        let isCommonWord = Self.isCommonWord(object)
+        let isCommonWord = Self.isCommonWord(object), isOrdinaryWord = Self.ordinaryWords.contains(object)
         if let appResolver {
-            let whole = appResolver.application(wholeNamed: object)
+            let whole = isOrdinaryWord ? applicationCalled(object) : appResolver.application(wholeNamed: object)
             // "Gmail" is no spelling of Mail.
             if whole == nil, let service = SearchSites.service(named: rest) { return .local([.openURL(service)]) }
-            if let app = isCommonWord ? whole : appResolver.resolveApplication(named: object) {
+            if let app = isCommonWord || isOrdinaryWord ? whole : application(said: object) {
                 return .local([.openApplication(name: app.displayName)])
             }
             // "Vai para o meio", "abre um app": no app is meant by a word that only resembles its name.
-            if isCommonWord { return .decision(.unresolvedTarget) }
+            if isCommonWord {
+                // Said to the app, which has no such program: it says so instead of going quiet. A thing of that name
+                // in the window in front is still looked for, and "abre um app" names none.
+                if isOpen, isAddressedToApp, !Self.applicationNouns.contains(object), !Self.isNamed(object, in: snapshot),
+                   let name = missingApplicationName(rest: rest, original: originalObject) {
+                    return .clarify(.applicationNotFound(name: name))
+                }
+                return .decision(.unresolvedTarget)
+            }
             // A legacy alias is only a fallback for spellings absent from the
             // catalog's own alias table; an explicit catalog rejection is final.
-            if !appResolver.hasApplicationAlias(object) {
+            if !isOrdinaryWord, !appResolver.hasApplicationAlias(object) {
                 // Two or more apps answer to the name equally well ("System" for System Settings and System
                 // Information): ask which, never pick one for the person. A name that is clearly closer to one
                 // app has already opened it above.
@@ -944,9 +960,20 @@ public struct CommandGrammar: Sendable {
         commonWords.contains(word) || OpenMicrophoneFilter.house.contains(word) || OpenMicrophoneFilter.family.contains(word)
     }
 
+    /// The installed application `object` is taken for. While it is still being said, only one called so: its name, an
+    /// alias, or whole words of its name, never one it only resembles.
+    func application(said object: String) -> FastPathApplication? {
+        guard let app = appResolver?.resolveApplication(named: object) else { return nil }
+        guard isByNameOnly else { return app }
+        let name = TextNormalizer.normalize(app.displayName)
+        // Whole words of the name, or all its letters heard with other spaces ("ar dia").
+        return applicationCalled(object) != nil || " \(name) ".contains(" \(object) ")
+            || name.filter { $0 != " " } == object.filter { $0 != " " } ? app : nil
+    }
+
     /// The installed app whose name sounds most like `object` when it is none for sure, or nil.
     private func similarApplication(to object: String) -> FastPathApplication? {
-        guard let appResolver, !Self.positionWords.contains(object) else { return nil }
+        guard !isByNameOnly, let appResolver, !Self.positionWords.contains(object) else { return nil }
         return appResolver.similarApplications(to: object).first
     }
 
@@ -997,6 +1024,12 @@ public struct CommandGrammar: Sendable {
     private static let aboutWords: Set<String> = ["sobre", "about"]
 
     // MARK: - an application that is not installed
+
+    private static func isNamed(_ object: String, in snapshot: AccessibilitySnapshot?) -> Bool {
+        snapshot?.elements.contains { element in
+            [element.title, element.label].contains { $0.map(TextNormalizer.normalize) == object }
+        } == true
+    }
 
     /// Nouns that name a kind of thing to open, or a kind of app, and never one app: with one of them first,
     /// the request is not "open the app called X" and goes on as before ("abre a nota Compras", "abre o site do
@@ -1186,12 +1219,15 @@ public struct CommandGrammar: Sendable {
     }
 
     private func fuzzyAlias(_ object: String) -> String? {
-        // STT-error tolerance for known aliases (edit distance <= 3 on the key).
+        // STT-error tolerance for known aliases, by the length of what was heard: three letters off "meu" is "mail".
+        // In four letters another consonant is another word ("main").
+        let tolerance = object.count <= 5 ? 1 : object.count <= 8 ? 2 : 3
         var bestDistance = Int.max
         var bestTargets: Set<String> = []
-        for (key, target) in effectiveAppAliases where key.count >= 4 {
+        for (key, target) in effectiveAppAliases where !isByNameOnly && key.count >= 4 {
             let distance = editDistance(object, key)
-            guard distance <= 3 else { continue }
+            guard distance <= tolerance,
+                  object.count > 4 || TextNormalizer.consonants(object) == TextNormalizer.consonants(key) else { continue }
             if distance < bestDistance {
                 bestDistance = distance
                 bestTargets = [target]
