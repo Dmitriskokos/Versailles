@@ -48,6 +48,39 @@ struct LinuxTreeTests {
         }
     }
 
+    @Test("The tree keeps an open tab the strip has no room for, and reads the strip's hidden children")
+    func offscreenTabKeptInTheTree() {
+        let strip = node(AccessibleKind.tabs, AccessibleStates(.visible, .showing))
+        let openTab = node(AccessibleKind.tab, AccessibleStates(.visible, .enabled), name: "Maps")
+        let hiddenTab = node(AccessibleKind.tab, AccessibleStates(.enabled), name: "Hidden")
+        let button = node(43, AccessibleStates(.visible, .enabled), name: "New tab")
+        let panel = node(AccessibleKind.panel, AccessibleStates(.visible, .showing))
+
+        // The strip's children are read even when the program hides them: a strip scrolls.
+        #expect(AccessibilityBus.readsHiddenChildren(includeOffscreen: false, onlyPlaces: false, parentRole: AccessibleKind.tabs),
+                "a tab strip reads its hidden children")
+        #expect(AccessibilityBus.readsHiddenChildren(includeOffscreen: true, onlyPlaces: true, parentRole: 0),
+                "includeOffscreen reads everything hidden")
+        #expect(!AccessibilityBus.readsHiddenChildren(includeOffscreen: false, onlyPlaces: false, parentRole: AccessibleKind.panel),
+                "a panel does not read its hidden children")
+        #expect(!AccessibilityBus.readsHiddenChildren(includeOffscreen: false, onlyPlaces: true, parentRole: AccessibleKind.tabs),
+                "onlyPlaces reads no hidden children")
+
+        // An open tab outside the window stays in the tree, apart from the element limit.
+        #expect(AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: openTab, parent: strip),
+                "an open tab of the strip stays")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: hiddenTab, parent: strip),
+                "a tab the program hides does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: button, parent: strip),
+                "a button of the strip does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: openTab, parent: panel),
+                "a tab outside a strip does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: true, node: openTab, parent: strip),
+                "a tab inside a page does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: true, isInPage: false, node: openTab, parent: strip),
+                "onlyPlaces keeps no offscreen tab")
+    }
+
     @Test("A password inside boxes with padding, which GTK leaves out of its place, is covered where it is")
     func padding() {
         func tree(_ rects: [Rect]) -> [AccessibleNode] {

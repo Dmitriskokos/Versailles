@@ -275,7 +275,9 @@ final class AccessibilityBus: Sendable {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
                 let read = await together(part) { [nodes] in
-                    await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen || !onlyPlaces && nodes[$0.0].role == AccessibleKind.tabs)
+                    await self.outline($0.1, parent: $0.0, depth: depth,
+                                       hiddenToo: Self.readsHiddenChildren(includeOffscreen: includeOffscreen, onlyPlaces: onlyPlaces,
+                                                                          parentRole: nodes[$0.0].role))
                 }
                 tree.unread = tree.unread || read.contains { $0 == nil }
                 for case var node? in read {
@@ -288,7 +290,7 @@ final class AccessibilityBus: Sendable {
                     if !includeOffscreen, isOffscreen(node, in: area) {
                         // A tab the strip has no room for is still asked for, by its name or its number. It is apart from the limit: with
                         // some left out, another would be taken for the last one.
-                        if !onlyPlaces, !page, node.isOpenTab(of: nodes[node.parent!]) {
+                        if Self.keepsOffscreenTab(onlyPlaces: onlyPlaces, isInPage: page, node: node, parent: nodes[node.parent!]) {
                             nodes.append(node)
                             pages.append(nil)
                             continue
@@ -380,6 +382,18 @@ final class AccessibilityBus: Sendable {
         guard node.states.contains(.showing) else { return true }
         guard let area, let extents = node.extents, extents.size.width > 0, extents.size.height > 0 else { return false }
         return extents.intersection(area) == nil
+    }
+
+    /// Whether the children of a node are read even when the program hides them: a tab strip scrolls, and the tabs it has
+    /// no room for are still asked for by name or by number.
+    static func readsHiddenChildren(includeOffscreen: Bool, onlyPlaces: Bool, parentRole: Int) -> Bool {
+        includeOffscreen || !onlyPlaces && parentRole == AccessibleKind.tabs
+    }
+
+    /// Whether a node outside the window stays in the tree: an open tab of a strip, which is asked for by name or number.
+    /// It is apart from the element limit, for with some left out another would be taken for the last one.
+    static func keepsOffscreenTab(onlyPlaces: Bool, isInPage: Bool, node: AccessibleNode, parent: AccessibleNode) -> Bool {
+        !onlyPlaces && !isInPage && node.isOpenTab(of: parent)
     }
 
     private static func inReadingOrder(_ nodes: [AccessibleNode]) -> [AccessibleNode] {
