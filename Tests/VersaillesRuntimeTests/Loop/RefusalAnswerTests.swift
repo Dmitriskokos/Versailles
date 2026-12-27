@@ -25,7 +25,8 @@ struct RefusalAnswerTests {
                 router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 userActivity: activity, mediaPlayback: FakeMediaPlayback()),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
+            timeSource: ManualTimeSource().source)
         await coordinator.runTurn(transcript: LoopTestFixtures.asked("manda oi pra Ana"))
         _ = await waitUntil { await coordinator.state == .idle }
         // The shortcut goes down again, for the answer.
@@ -74,7 +75,8 @@ struct RefusalAnswerTests {
                 router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 userActivity: activity),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false),
+            timeSource: ManualTimeSource().source)
         await coordinator.runTurn(transcript: LoopTestFixtures.asked("manda oi pra Ana"))
         let finished = Counter()
         let rest = Task {
