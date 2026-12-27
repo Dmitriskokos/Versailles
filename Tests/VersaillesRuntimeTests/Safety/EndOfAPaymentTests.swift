@@ -17,8 +17,8 @@ struct EndOfAPaymentTests {
     /// Said by its name, with and without the model, and asked for as a purchase.
     private static func answers(_ screen: Screen, before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> [Bool] {
         let said = "clica em \(screen.control.name)"
-        return [await LastStepOfAPurchaseTests.asks(screen, said, .fastPath, before: before), await LastStepOfAPurchaseTests.asks(screen, said, before: before),
-                await LastStepOfAPurchaseTests.asks(screen, buy, before: before)]
+        return [await LastStepOfAPurchaseTests.pays(screen, said, .fastPath, before: before), await LastStepOfAPurchaseTests.pays(screen, said, before: before),
+                await LastStepOfAPurchaseTests.pays(screen, buy, before: before)]
     }
     private static func option(_ name: String, _ role: ElementRole = .radio, y: Double = 420, marked: Bool = true) -> Node {
         Node(id: "o\(name)", role: role, raw: role == .radio ? "AXRadioButton" : role == .popUpButton ? "AXPopUpButton" : "AXCheckBox", label: name, value: marked ? "1" : "0", frame: Rect(x: 20, y: y, width: 200, height: 30))
@@ -32,7 +32,8 @@ struct EndOfAPaymentTests {
         "Aceitar", "Accept", "Encerrar", "Efetuar", "Terminar", "Eu confirmo", "Confirmo",
     ]
     static let sending = ["Enviar", "Enviar agora", "Submit", "Send", "Mandar"]
-    static let going = ["Continuar", "Avançar", "Próximo", "Next", "Continue", "Prosseguir", "Seguir em frente", "Ir para o pagamento", "Proceed to checkout", "Adicionar ao carrinho", "Add to cart", "Ver carrinho", "Escolher frete"]
+    static let going = ["Continuar", "Avançar", "Próximo", "Next", "Continue", "Prosseguir", "Seguir em frente"]
+    static let leading = ["Ir para o pagamento", "Proceed to checkout", "Adicionar ao carrinho", "Add to cart", "Ver carrinho", "Escolher frete"]
 
     static let ways = [
         "Visa •••• 4242", "Mastercard final 4242", "•••• 4242", "**** **** **** 4242", "Vai no mesmo de sempre, **** 4242", "Final 4242", "Terminado em 4242", "ending in 4242", "Cartão com final 4242", "Forma de pagamento: cartão", "Forma de pagamento: Pix",
@@ -80,7 +81,8 @@ struct EndOfAPaymentTests {
             #expect(await !Self.answers(Self.screen(name, ["Fone Bluetooth R$ 159,90", text]))[0], "\(text)")
         }
         for option in [Self.option("Pix", marked: false), Self.option("Cartão de crédito", .checkbox, marked: false)] { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80"], [option]))[0], "\(option.role)") }
-        #expect(await !Self.answers(Self.screen(name, ["Total: R$ 89,90", "Pago com", "Visa •••• 4242"]))[0], "in pieces")
+        for pieces in [["Pago com", "Visa •••• 4242"], ["Pago com", "Visa", "••••", "4242"]] { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 89,90"] + pieces))[0], "in pieces") }
+        #expect(await Self.answers(Self.screen(name, ["Total: R$ 89,90", "Pago com", "Visa", "••••", "1881", "Visa •••• 4242"]))[0], "another card, after that one")
         #expect(await Self.answers(Self.screen(name, ["Total: R$ 89,90", "Forma de pagamento", "Pix"])) == [true, true, true], "its name and which one, in pieces")
         #expect(await Self.answers(Self.screen(name, ["Total: R$ 89,90", "Pago com Pix", "Visa •••• 4242"])) == [true, true, true], "a card that is there too")
     }
@@ -90,8 +92,10 @@ struct EndOfAPaymentTests {
     @Test(arguments: ["", "→", "›", "✓"]) func aButtonWithNoNameOrAnArrowAsksWhereOnePays(_ name: String) async {
         let texts = ["Total", "R$", "172,80", "Visa •••• 4242"]
         for place in [ButtonsOfAPurchase.Place.checkout, .bank] { #expect(await Self.answers(Self.screen(name, texts, [], at: 60, place)) == [true, true, true], "\(place)") }
-        #expect(await !Self.answers(Self.screen(name, texts))[0], "on any page")
-        if !name.isEmpty { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80", "Renovação automática"], [], at: 60, .checkout))[0], "with nothing to pay with") }
+        #expect(await Self.answers(Self.screen(name, texts)) == [true, true, true], "on any page")
+        for text in ["Total: R$ 172,80", "Visa •••• 4242", "Fone Bluetooth R$ 159,90"] { #expect(await !Self.answers(Self.screen(name, [text]))[0], "\(text), on any page") }
+        // Where one pays, an arrow is as "Continuar", and "✓" as "OK".
+        if !name.isEmpty { #expect(await Self.answers(Self.screen(name, ["Total: R$ 172,80"], [], at: 60, .checkout))[0] == (name == "✓"), "with nothing to pay with") }
     }
     @Test(arguments: ["←", "‹", "+", "−"]) func anyOtherSignDoesNot(_ name: String) async {
         #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80", "Visa •••• 4242"], [], at: 60, .checkout))[0])
@@ -103,7 +107,7 @@ struct EndOfAPaymentTests {
             #expect(await Self.answers(Self.screen(name, texts, [], at: 60, .checkout, role: role)) == [true, true, true], "\(name)")
         }
         for name in ["Confirmar endereço", "Fone Bluetooth R$ 129,00", "Resumo do pedido", "Enviar para o endereço da Rua Aurora"] { #expect(await !Self.answers(Self.screen(name, texts, [], at: 60, .checkout, role: role))[0], "\(name)") }
-        #expect(await !Self.answers(Self.screen("Concluir", ["Total: R$ 172,80"], [], at: 60, .checkout, role: role))[0], "with nothing to pay with")
+        #expect(await !Self.answers(Self.screen("Concluir", ["Total: R$ 172,80"], role: role))[0], "on any page, with nothing to pay with")
     }
 
     // MARK: The question
@@ -119,6 +123,8 @@ struct EndOfAPaymentTests {
             guard case let .confirm(_, found?, _, terms) = await gate.evaluate(step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: .fastPath), context: context) else { return nil }
             var evaluation = found
             evaluation.summary = found.summary.replacingOccurrences(of: name, with: "X")
+            // That it sends something too is kept, for what is sent to be the same when the answer comes.
+            evaluation.reasons.removeAll { [.send, .submit].contains($0) }
             return (evaluation, terms)
         }
         let pays = await question("Pagar"), found = await question(name)
@@ -169,8 +175,14 @@ struct EndOfAPaymentTests {
         }
     }
 
-    @Test(arguments: going) func whatGoesOnDoesNot(_ name: String) async {
-        for texts in [["Total: R$ 172,80", "Visa •••• 4242"], ["R$ 172,80", "Forma de pagamento: Pix"]] { #expect(await !Self.answers(Self.screen(name, texts))[0], "\(texts)") }
+    /// "Continuar" may be the last step when what there is to pay and what pays it are both there. What says where it goes is not.
+    @Test(arguments: going + leading) func whatGoesOnAsksOnlyWithTheWholePayment(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.page, .checkout] {
+            for texts in [["Total: R$ 172,80", "Visa •••• 4242"], ["R$ 172,80", "Forma de pagamento: Pix"]] {
+                #expect(await Self.answers(Self.screen(name, texts, [], at: 60, place))[0] == Self.going.contains(name), "\(place), \(texts)")
+            }
+            for text in ["Total: R$ 172,80", "Visa •••• 4242", "Fone Bluetooth R$ 159,90"] { #expect(await !Self.answers(Self.screen(name, [text], [], at: 60, place))[0], "\(place), \(text)") }
+        }
     }
 
     /// They say what they end or send, and that is no payment.
@@ -251,7 +263,8 @@ struct EndOfAPaymentTests {
         #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"]))
         #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], before: Self.off) == asks([], before: Self.off))
         #expect(await asks(["Total: R$ 172,80"]) == asks([]))
-        #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], on: "") == asks([], on: ""), "a button with no name, on any page")
+        #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], on: ""), "a button with no name")
+        #expect(await asks(["Total: R$ 172,80"], on: "") == asks([], on: ""), "a button with no name, with nothing to pay with")
     }
 
     // MARK: Warnings
@@ -267,7 +280,7 @@ struct EndOfAPaymentTests {
         "Your payment will be processed", "Payment is due today", "Your purchase is final", "Recurring billing",
         "Monthly charge of $9.99", "By clicking you agree to pay $9.99", "By continuing, you purchase this item", "This charges your card", "You authorize us to debit your account", "Using your saved card",
         "If you don't cancel, you'll be charged $9.99", "If you do not cancel you will be charged", "You won't be charged today, then you will be charged $9.99", "Plano anual: cobrado anualmente",
-        "A cobrança acontece hoje", "Pagamento único de R$ 49,90", "O valor sai do seu saldo", "Grátis por 7 dias, depois R$ 9,90/mês", "Após 7 dias, R$ 9,90 por mês", "Mensalidade de R$ 29", "O app cobra R$ 9,90 por mês",
+        "A cobrança acontece hoje", "Pagamento único de R$ 49,90", "O valor sai do seu saldo", "Grátis por 7 dias, depois R$ 9,90/mês", "Após 7 dias, R$ 9,90 por mês", "Mensalidade de R$ 29", "Cobrança no cartão final 4242",
         "Ao prosseguir, você finaliza a compra", "Sua assinatura começa hoje", "Isso custa R$ 5", "Then $9.99/month", "After trial, $9.99/mo", "A fee of $5 will apply", "One-time payment of $5", "This will cost $5",
         "Your default card will be used", "This will place your order", "You're about to pay $5", "We'll take payment today",
         "A cobrança é feita agora", "Será descontado do seu saldo", "O pagamento será processado ao confirmar", "Ao confirmar, sua assinatura começa e a cobrança é mensal", "Payment will be taken from your account",
@@ -278,7 +291,7 @@ struct EndOfAPaymentTests {
 
     /// What the terms say: beside "Continuar", and only where one pays.
     static let terms = [
-        "Cobrança no cartão final 4242", "R$ 29,90 por mês, renovação automática", "Your subscription renews automatically at $9.99/month",
+        "O app cobra R$ 9,90 por mês", "R$ 29,90 por mês, renovação automática", "Your subscription renews automatically at $9.99/month",
         "By placing your order, you agree to our terms", "Ao finalizar o pedido, você concorda com os termos", "Renova automaticamente", "Sua assinatura será renovada todo mês", "Renova por R$ 9,90/mês", "Auto-renews at $9.99", "Automatically renews every month", "Renews at $9.99/month", "Your subscription will renew",
     ]
     @Test(arguments: terms) func theTermsAskOnlyWhereOnePays(_ text: String) async {
@@ -311,19 +324,131 @@ struct EndOfAPaymentTests {
         "Total due: $12.00", "Total due now $9.99", "Amount due today: $12.00", "Due today: $9.99", "Total to pay: $12.00", "Amount to be charged: $12.00", "Balance due $12.00", "Order total: $59.99",
     ]
     @Test(arguments: totals) func aTotalIsNoWarningBesideWhatGoesOn(_ total: String) async {
-        for name in ["Continuar", "Próximo", "Next", "OK", "Ir para o pagamento"] {
+        for name in ["Continuar", "Próximo", "Next", "OK"] {
             for place in [ButtonsOfAPurchase.Place.page, .checkout] {
-                for texts in [[total], [total, "Visa •••• 4242"]] { #expect(await !Self.answers(Self.screen(name, texts, [], at: 60, place))[0], "\(name), \(place), \(texts)") }
+                // "OK" says yes to that total, where one pays.
+                #expect(await Self.answers(Self.screen(name, [total], [], at: 60, place))[0] == (name == "OK" && place == .checkout), "\(name), \(place)")
+                #expect(await Self.answers(Self.screen(name, [total, "Visa •••• 4242"], [], at: 60, place)) == [true, true, true], "\(name), \(place), with the card")
                 for notice in ["Será cobrado agora", "Você será debitado hoje", "You will be charged", "Ao continuar, você concorda em pagar"] {
                     #expect(await Self.answers(Self.screen(name, [total, notice], [], at: 60, place)) == [true, true, true], "\(name), \(place), \(notice)")
                 }
             }
         }
+        for texts in [[total], [total, "Visa •••• 4242"], [total, "Será cobrado agora"]] { #expect(await !Self.answers(Self.screen("Ir para o pagamento", texts, [], at: 60, .checkout))[0], "it says where it goes: \(texts)") }
         #expect(await Self.answers(Self.screen("Concluir", [total, "Visa •••• 4242"]))[0], "beside the last step it still counts")
     }
 
     /// To choose how often it is charged is no last step.
     @Test(arguments: ["Cobrança anual", "Billed monthly", "Cobrança mensal"]) func theNameOfAnOptionDoesNot(_ name: String) async {
         #expect(await !Self.answers(Self.screen(name, []))[0])
+    }
+
+    // MARK: One rule for every control
+
+    /// Where the whole payment is, what does not say what it does asks, by a click and by Return.
+    @Test(arguments: ["OK", "Sim", "Pronto", "✓", "💳", "Comp…", "Bora", "Reservar", "Alugar", "", "Quero esse"]) func anyNameAsksBesideTheWholePayment(_ name: String) async {
+        for evidence in [["Total a pagar: R$ 172,80", "Visa •••• 4242"], ["Total a pagar: R$ 172,80", "Pix selecionado"], ["Total a pagar", "R$", "172,80", "Visa", "••••", "4242"]] {
+            for place in [ButtonsOfAPurchase.Place.page, .checkout, .bank] {
+                var screen = Self.screen(name, evidence, [Self.field("Observação", value: "ok", focused: true)], at: 60, place)
+                #expect(await Self.answers(screen) == [true, true, true], "\(place), \(evidence)")
+                screen.isReturn = true
+                #expect(await LastStepOfAPurchaseTests.pays(screen, "aperta o enter", .fastPath), "Return, \(place), \(evidence)")
+            }
+        }
+    }
+
+    /// Where one pays, what agrees to an amount spends it. What goes on, beside the same amount, goes on.
+    @Test(arguments: ["OK", "Sim", "Pronto", "Yes"]) func agreeingToAnAmountWhereOnePaysAsks(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.bank, .checkout] {
+            for texts in [["Total a pagar: R$ 172,80"], ["Valor a ser cobrado: R$ 172,80"], ["Total due: $12.00"], ["Amount due today: $12.00"], ["Confirma o pagamento de R$ 172,80?"], ["Você está enviando R$ 172,80 para João", "Total a pagar"]] {
+                #expect(await Self.answers(Self.screen(name, texts, [], at: 60, place)) == [true, true, true], "\(place), \(texts)")
+                for other in ["Continuar", "Próximo", "Ir para o pagamento"] { #expect(await !Self.answers(Self.screen(other, texts, [], at: 60, place))[0], "\(other), \(place), \(texts)") }
+            }
+            for text in ["Saldo: R$ 500,00", "Mercado R$ 50,00", "Bem-vindo"] { #expect(await !Self.answers(Self.screen(name, [text], [], at: 60, place))[0], "\(place), \(text)") }
+        }
+        #expect(await !Self.answers(Self.screen(name, ["Total a pagar: R$ 172,80"]))[0], "on any page")
+    }
+
+    /// Beside what is due, any text that names what pays it is enough, with its title or without it.
+    @Test(arguments: [
+        ["Pagar com", "Pix"], ["Pagamento", "Pix"], ["Forma de pagamento", "10% de desconto no Pix", "Pix"], ["Pagar com Pix"], ["Você escolheu Pix"], ["Pagamento", "Pix - 10% de desconto"], ["Pix"], ["Pagamento na entrega", "Dinheiro"],
+        ["Pagamento na entrega", "Maquininha"], ["Cash on delivery"], ["Forma de pagamento", "Dinheiro"],
+    ]) func anyNameOfWhatPaysCountsBesideWhatIsDue(_ way: [String]) async {
+        for name in ["Concluir", "Enviar", "Confirmar", "OK", "💳"] { #expect(await Self.answers(Self.screen(name, ["Total: R$ 155,52"] + way)) == [true, true, true], "\(name)") }
+        for name in ["Ir para o pagamento", "Ver resumo", "Adicionar ao carrinho"] { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 155,52"] + way))[0], "\(name)") }
+        #expect(await !Self.answers(Self.screen("Concluir", ["Fone Bluetooth", "Entrega grátis"] + way))[0], "with nothing to pay")
+    }
+    @Test(arguments: [["Total no Pix", "R$ 155,52"], ["Total no Pix: R$ 155,52"]]) func aTotalThatNamesWhatPaysIt(_ total: [String]) async {
+        for name in ["Concluir", "Enviar", "Confirmar"] { #expect(await Self.answers(Self.screen(name, total)) == [true, true, true], "\(name)") }
+        #expect(await !Self.answers(Self.screen("Continuar", total, [], at: 60, .checkout))[0], "every step shows it")
+    }
+    /// What a shop says to sell is no way to pay, beside a total too, and "Pix" at the foot of a page pays no price of a product.
+    @Test(arguments: ["Concluir", "Enviar", "Confirmar"]) func anOfferIsNoWayToPayATotal(_ name: String) async {
+        for offer in ["5% de desconto no Pix", "à vista no Pix", "10x no cartão", "em até 10x sem juros no cartão", "Aceitamos Pix, boleto e cartão", "Ganhe 5% no Pix"] { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 155,52", offer]))[0], "\(offer)") }
+        for way in ["Pix", "Boleto", "Dinheiro"] { #expect(await !Self.answers(Self.screen(name, ["Fone Bluetooth R$ 159,90", way]))[0], "\(way)") }
+    }
+
+    /// A button that says what pays needs only the amount.
+    @Test(arguments: ["Wire money", "Confirmar boleto", "Confirm transfer", "Pagar boleto"]) func aNameThatSaysWhatPaysAsksBesideTheTotal(_ name: String) async {
+        #expect(await Self.answers(Self.screen(name, ["Total: R$ 172,80"])) == [true, true, true])
+    }
+    @Test(arguments: ["Ver boleto", "Baixar boleto", "Copiar código"]) func lookingAtWhatPaysDoesNot(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.page, .checkout] { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80", "Pix selecionado"], [], at: 60, place))[0], "\(place)") }
+    }
+
+    /// One sentence in several texts is one sentence.
+    @Test(arguments: [
+        ["Ao continuar, você autoriza", "a cobrança no seu cartão."], ["Você será", "cobrado agora."], ["By continuing, you", "agree to pay", "the total above."], ["Ao continuar, você autoriza a", "Loja Exemplo", "a cobrar no seu cartão"], ["Você será cobrado", "R$ 20,00", "hoje"],
+    ]) func aWarningInPiecesAsks(_ pieces: [String]) async {
+        for place in [ButtonsOfAPurchase.Place.page, .checkout] { #expect(await Self.answers(Self.screen("Continuar", pieces, [], at: 60, place)) == [true, true, true], "\(place)") }
+    }
+
+    /// The lines of a list are no sentence.
+    @Test func whatIsWrittenInOtherLinesIsNoWarning() async {
+        for texts in [["Aceitamos", "Visa", "Pix", "Formas de pagamento"], ["Aceito receber ofertas", "Pagamento seguro"], ["Ao continuar, você aceita os termos.", "a cobrança vem na próxima etapa"]] {
+            #expect(await !Self.answers(Self.screen("Continuar", texts))[0], "\(texts)")
+        }
+    }
+
+    /// Beside a card, the terms of a subscription are what "Continuar" agrees to, on any page.
+    @Test(arguments: ["Sua assinatura será renovada todo mês", "Renova automaticamente", "O app cobra R$ 9,90 por mês"]) func theTermsAskBesideACard(_ text: String) async {
+        #expect(await Self.answers(Self.screen("Continuar", ["R$ 9,90", "Visa •••• 4242", text])) == [true, true, true])
+    }
+
+    /// What is written in another page inside this one, or in the browser around it, is not of the button. The fields of a card often are in one.
+    @Test func whatIsOfAnotherPageDoesNotCount() async {
+        func frame(_ texts: [String]) -> [Node] {
+            [Node(id: "frame", role: .other, raw: "AXWebArea", label: "Outra", frame: Rect(x: 0, y: 400, width: 500, height: 200), kids: texts.enumerated().map { PostScreens.text("a\($0)", $1, at: 20, 420 + Double($0) * 25) })]
+        }
+        for name in ["Concluir", "Continuar", "OK"] {
+            #expect(await !Self.answers(Self.screen(name, ["Visa •••• 4242"], frame(["Total: R$ 99,00"])))[0], "\(name)")
+            #expect(await Self.answers(Self.screen(name, ["Total: R$ 99,00"], frame(["Visa •••• 4242"]))) == [true, true, true], "\(name)")
+        }
+        for name in ["Comprar", "Reservar"] {
+            var page = Self.screen(name, ["Fone Bluetooth R$ 159,90"])
+            page.bookmark = "Visa •••• 4242"
+            #expect(await !Self.answers(page)[0], "\(name), in the browser")
+            #expect(await !Self.answers(Self.screen(name, ["Fone Bluetooth R$ 159,90", "Pago com Visa •••• 4242"]))[0], "\(name), what was paid")
+        }
+    }
+
+    /// What says where it goes needs nothing of the page, not even all of it.
+    @Test(arguments: ["Ir para o pagamento", "Proceed to checkout", "Voltar", "Não, continuar sem seguro"]) func whatSaysWhereItGoesNeverAsks(_ name: String) async {
+        var screen = Self.screen(name, ["Total: R$ 172,80", "Visa •••• 4242", "Cobrança mensal"], [], at: 60, .checkout)
+        #expect(await !Self.answers(screen)[0])
+        screen.truncated = true
+        #expect(await !Self.answers(screen)[0])
+    }
+
+    /// The page is read once for all its buttons.
+    @Test func aPageWithManyButtonsIsReadOnce() async {
+        func time(_ before: Set<ConfirmationCategory>) async -> Duration {
+            var screen = Self.screen("Continuar lendo", ["Total: R$ 172,80", "Visa •••• 4242"], [Self.field("Observação", value: "ok", focused: true)])
+            screen.others += (0..<160).map { PostScreens.button("c\($0)", "Continuar lendo", at: 20, 700 + Double($0 % 8)) }
+            screen.isReturn = true
+            return await ContinuousClock().measure { for _ in 0..<3 { _ = await LastStepOfAPurchaseTests.answer(screen, "aperta o enter", .fastPath, before: before) } }
+        }
+        let on = await time(ConfirmationPreferences.default.asksBefore), without = await time(Self.off)
+        #expect(on < without * 6 + .milliseconds(300), "\(on), and \(without) without the line")
     }
 }

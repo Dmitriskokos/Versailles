@@ -31,8 +31,8 @@ struct CartOfAShopTests {
     /// Said by its name with and without the model, and asked for as a purchase.
     private static func answers(_ screen: Screen, before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> [Bool] {
         let said = "clica em \(screen.control.name)"
-        return [await LastStepOfAPurchaseTests.asks(screen, said, .fastPath, before: before), await LastStepOfAPurchaseTests.asks(screen, said, before: before),
-                await LastStepOfAPurchaseTests.asks(screen, LastStepOfAPurchaseTests.buy, before: before)]
+        return [await LastStepOfAPurchaseTests.pays(screen, said, .fastPath, before: before), await LastStepOfAPurchaseTests.pays(screen, said, before: before),
+                await LastStepOfAPurchaseTests.pays(screen, LastStepOfAPurchaseTests.buy, before: before)]
     }
 
     @Test(arguments: leaving) func leavingAProvenCartDoesNotAsk(_ name: String) async {
@@ -84,9 +84,20 @@ struct CartOfAShopTests {
 
     @Test(arguments: [
         "Visa •••• 4242", "Mastercard final 4242", "Cartão terminado em 4242", "Forma de pagamento", "Forma de pagamento: Pix", "Pagamento: Pix", "Pagamento: boleto", "Boleto selecionado", "Pix escolhido",
-        "Payment method: card", "PayPal", "Google Pay", "Apple Pay", "Mercado Pago", "Carteira digital", "Carteira", "Saldo: R$ 500,00", "Você será cobrado agora", "Your card will be charged",
+        "Pagamento na entrega", "Pagar com", "Pagar com Pix", "Você escolheu Pix", "Cash on delivery", "Payment method: card", "PayPal", "Google Pay", "Apple Pay", "Mercado Pago", "Carteira digital", "Carteira", "Saldo: R$ 500,00", "Você será cobrado agora", "Your card will be charged",
     ]) func whatPaysWrittenOnItAsks(_ text: String) async {
         #expect(await Self.answers(Self.cart("Finalizar compra", ["Meu carrinho", text])) == [true, true, true])
+    }
+
+    /// With the total and what pays it, in texts of their own, the order may be closed here.
+    @Test(arguments: [["Pagamento na entrega", "Dinheiro"], ["Pagamento na entrega", "Maquininha"], ["Pagar com", "Pix"], ["Pagamento", "Pix"], ["Forma de pagamento", "Dinheiro"], ["Visa", "••••", "4242"]]) func whatPaysInPiecesAsks(_ way: [String]) async {
+        for name in ["Fechar pedido", "Finalizar compra"] {
+            #expect(await Self.answers(Self.cart(name, way + ["Total: R$ 52,00"], title: "Sacola", url: "https://loja.example/sacola")) == [true, true, true], "\(name)")
+        }
+    }
+    /// The steps of the purchase, over the cart.
+    @Test func theStepsOverTheCartDoNot() async {
+        #expect(await Self.answers(Self.cart("Finalizar compra", ["Carrinho", "Entrega", "Pagamento", "Fone Bluetooth", "Total: R$ 52,00"])) == [false, false, false])
     }
 
     private static let controls = [
