@@ -71,6 +71,20 @@ struct LinuxPrivacyTests {
         #expect(!AccessibilityBus.passwords(in: [Part(role: page, shows: false, isEmpty: false, place: whole)]).sawAPage, "the page of another tab")
     }
 
+    @Test("Around a notice over a page everything is hidden, and what the notice says is not")
+    func aroundANotice() {
+        let page = Rect(x: 0, y: 100, width: 1000, height: 800), words = Rect(x: 400, y: 400, width: 200, height: 100)
+        func shows(_ x: Double, _ y: Double, _ told: Rect...) -> Bool {
+            !AccessibilityBus.untold(in: [page], told: told).contains { $0.intersection(Rect(x: x, y: y, width: 1, height: 1)) != nil }
+        }
+        #expect(shows(500, 450, words) && !shows(500, 300, words) && !shows(200, 450, words) && !shows(800, 450, words) && !shows(500, 800, words))
+        #expect(!shows(500, 450), "a notice with nothing told")
+        #expect(!shows(200, 450, words, page), "what dims the page is as large as it")
+        let button = Rect(x: 400, y: 550, width: 80, height: 30)
+        #expect(shows(500, 450, words, button) && shows(420, 560, words, button) && !shows(440, 525, words, button), "two words with the page between them")
+        #expect(AccessibilityBus.untold(in: [], told: [words]).isEmpty)
+    }
+
     @Test("Only a window with the size the shell gives is taken for it, and all the ones that may be it")
     func alike() throws {
         let shell = try window(1)

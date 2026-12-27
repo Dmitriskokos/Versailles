@@ -805,15 +805,73 @@ final class AccessibilityBus: Sendable {
         if ["Gecko", "Chromium"].contains(toolkit), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
             guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
                   told.count < Self.mostInAWindow else { return nil }
+            async let untold = isNormal ? behindNotices(in: window, isEnlarged: isEnlarged) : []
             let found = Self.passwords(in: await together(objects) { await self.browserPart($0, isEnlarged: isEnlarged) })
+            guard let untold = await untold else { return nil }
             // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
-            if found.sawAPage { return found.fields }
+            let fields = found.sawAPage ? found.fields
+                : await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && (toolkit == "Chromium" || untold.isEmpty))
+            return fields.map { $0 + untold }
         }
         return await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && toolkit == "Chromium")
     }
 
+    private static let notices = matches([AccessibleKind.alert, AccessibleKind.dialog, AccessibleKind.panel, AccessibleKind.notification],
+                                         [.modal, .showing], most: 20)
+
+    /// What is seen around the notices that let nothing behind them be used. Browsers leave that out of what they tell: the page of the notice, or
+    /// everything when the notice is of the browser itself. Nil when it does not say.
+    private func behindNotices(in window: Accessible, isEnlarged: Bool) async -> [Rect]? {
+        guard let answer = try? await ask(window, Interface.collection, "GetMatches", Self.notices, timeout: .seconds(2)),
+              case let .list(told)? = answer[0], case let notices = told.compactMap(Accessible.init), notices.count == told.count else { return nil }
+        guard !notices.isEmpty else { return [] }
+        let read = await together(notices) { notice in
+            async let holder = self.holder(ofNotice: notice, in: window), page = isEnlarged ? self.page(around: notice) : nil
+            let scale = await page?.scale ?? 1, tree = await self.tree(
+                from: notice, maxElements: 300, maxDepth: 40, includeOffscreen: false, isEnlarged: false, onlyPlaces: true)
+            let full = Set(tree.nodes.compactMap(\.parent)), saying = await self.together(Array(tree.nodes.indices)) { index in
+                await self.says(tree.nodes[index], isWhole: !full.contains(index)) ? tree.nodes[index].extents?.divided(by: scale) : nil
+            }
+            return (holder: await holder, told: saying.compactMap { $0 })
+        }
+        let holders = read.compactMap(\.holder)
+        return holders.count == read.count ? Self.untold(in: holders, told: read.flatMap(\.told)) : nil
+    }
+
+    /// Where the page a notice is in is drawn, or the whole window when it is in none.
+    private func holder(ofNotice notice: Accessible, in window: Accessible) async -> Rect? {
+        var current = notice
+        for _ in 0..<80 where current != window {
+            let here = current
+            async let told = role(of: here), above = parent(of: here)
+            let role = await told
+            guard role != nil, let parent = await above else { return nil }
+            if role == AccessibleKind.webDocument { return await placed(parent) }
+            current = parent
+        }
+        return current == window ? await placed(window) : nil
+    }
+
+    /// Whether an element has words of its own to show, and not only places for others.
+    private func says(_ node: AccessibleNode, isWhole: Bool) async -> Bool {
+        guard !node.isSecret, node.extents != nil else { return false }
+        let text = node.offers(Interface.text) ? await text(of: node.object, limit: 200) : nil
+        if text?.unicodeScalars.contains(where: { !$0.properties.isWhitespace && $0 != TextNode.mark && $0 != FieldText.filling }) == true { return true }
+        guard isWhole else { return false }
+        return await !name(of: node.object).isEmpty
+    }
+
+    /// The parts of `holders` with nothing of what was told. What takes most of its holder is what dims the rest, and tells nothing of what is seen.
+    static func untold(in holders: [Rect], told: [Rect]) -> [Rect] {
+        func size(_ rect: Rect) -> Double { rect.size.width * rect.size.height }
+        return holders.flatMap { holder in
+            told.filter { size($0) < size(holder) / 2 }.map { Rect(x: $0.minX - 4, y: $0.minY - 4, width: $0.size.width + 8, height: $0.size.height + 8) }
+                .reduce([holder]) { left, seen in left.flatMap { uncovered($0, by: seen) } }
+        }
+    }
+
     /// The places of the passwords in a window, read object by object when a few questions do not tell that it has none.
-    /// - Parameter hasAPage: a window of Chrome is there for a page: one that names none did not tell it yet.
+    /// - Parameter hasAPage: a window of a browser is there for a page: one that names none did not tell it yet.
     private func passwords(in window: Accessible, toolkit: String, isEnlarged: Bool, hasAPage: Bool = false, pastItsEdges: Bool = false) async -> [Rect]? {
         var passwords: [Accessible] = [], unread: [Accessible] = []
         // Where a password is matters as soon as the picture is taken: with one there, no question goes before the ones about its place.
@@ -825,7 +883,9 @@ final class AccessibilityBus: Sendable {
             }
         }
         let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: pastItsEdges)
-        if hasAPage, !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
+        // Firefox also has windows with no page, as the one of the history: those have no tabs.
+        if hasAPage, toolkit == "Chromium" || tree.nodes.contains(where: { $0.role == AccessibleKind.tabs }),
+           !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
         let fields = Self.passwords(in: tree)
         if toolkit == "GTK", !passwords.isEmpty || !unread.isEmpty || fields?.isEmpty == false { await connection.keep(window) }
         return Self.missing(from: tree, passwords: passwords, unread: unread).isEmpty ? fields : nil
