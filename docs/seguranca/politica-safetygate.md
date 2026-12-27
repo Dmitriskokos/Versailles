@@ -510,7 +510,42 @@ Fora desses lugares, não pergunta o que só leva adiante: produto com preço no
 
 O que a linha não pergunta segue exatamente como se ela estivesse desligada: a pergunta de quem fala sem o atalho e a do passo que ninguém pediu continuam iguais.
 
+**Com a linha desligada, dizer o que se aperta é pedir** (27/12/2026). Com “Comprar ou pagar” ou “Apagar para sempre” desligada (e, na de pagar, também ligada quando o controle não é o último passo), não pergunta quando a pessoa disse o nome do botão, mesmo sem o preço ou o “para sempre” do fim (“clica em pagar” em “Pagar R$ 120,00”, “clica em apagar” em “Apagar para sempre”; “clica em comprar” não é “Comprar agora com 1 clique”), as teclas que apagam, ou, só com a linha desligada, pediu para seguir um perfil que cobra num botão que segue (“segue esse perfil” em “Seguir por 9,90/mês”). Pedir para seguir não é assinar nem comprar: “Inscrever-se”, “Assinar” e “Seguir e comprar” continuam perguntando. Quem pede para se inscrever ou assinar (“se inscreve no canal”) não é perguntado num botão de assinatura paga, e depois de “finalizar” pode faltar “pedido” ou “compra” no nome. O botão cujo nome paga e também envia, publica ou compartilha (“Comprar e compartilhar”) é das duas linhas. O botão que envia e paga é das duas linhas: só deixa de perguntar com “Comprar ou pagar” desligada e sem a pergunta de enviar. “Ok”, “sim” e “continuar” não nomeiam botão nenhum, e Return ou espaço também não: numa janela que pergunta se apaga ou se paga, continuam perguntando. Quem falou, o texto da tela que dá ordens, o sinal de injeção e o passo de origem não confiável não mudam.
+
 As categorias continuam separadas por dentro do SafetyGate. Nada aqui libera um bloqueio absoluto (seção 5), um passo de origem não confiável ou vindo de texto da tela, um sinal de injeção, nem um passo cujo motivo fica fora das categorias. Um pedido com o atalho, dito pela pessoa, não pergunta antes de enviar quando "Enviar ou publicar" está no padrão.
+
+### 6.15 Formulário simples, compartilhar, anexar e limpar o histórico (26/12/2026)
+
+Decisão de produto: pedido com o atalho, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Vale com “Enviar ou publicar” (6.14) no padrão ou desligada. Quem ficou com a escolha antiga de perguntar sempre continua com a pergunta.
+
+“Comprar ou pagar” ligada manda antes desta seção: o botão que envia **e** paga (“Enviar e pagar”, “Pagar para responder”) pergunta por essa linha, mesmo com a de enviar desligada.
+
+A regra (`PlainForm`) é uma lista curta do que é conhecido. O que não está nela pergunta.
+
+- **O pedido:** a última frase é só a ordem, como “envia o formulário”, “faz a inscrição”, “faz o cadastro”, “submit the form” e “sign me up”. Só uma cortesia (“por favor”, “agora”) pode vir junto. Hora, condição, outra tarefa (“antes”, “depois”, “se”, “quando”, “e avisa a Ana”), pergunta ou citação tira o pedido desta seção, e ele segue as regras de antes. Só vale para `person` (6.6).
+- **O botão** é um botão da página que diz só isso: “Enviar”, “Inscrever”, “Cadastrar”, “Submit”. O que aparece dentro dele tem de ser o nome dele. Item de menu, tecla e janela de aviso perguntam.
+- **Os campos** têm todos um nome conhecido: nome, sobrenome, e-mail, telefone, cidade, estado, país, empresa, cargo, mensagem, comentário, assunto, quantidade de pessoas e data do evento, e os mesmos em inglês. Um deles é o nome da pessoa, ou há um e-mail e uma mensagem. Campo com outro nome, sem nome, protegido ou com um valor que não deu para ler pergunta, e caixa marcada também. Uma mensagem que autoriza uma cobrança, aceita alguma coisa ou fala em valor pergunta; perguntar o preço não.
+- **A página e o título da janela** não falam de dinheiro nem de cancelar uma assinatura ou excluir uma conta, em nenhum lugar. O texto que diz o que o envio faz (“ao enviar, você contrata…”, “o envio gera um boleto”) conta na página inteira, longe do botão também. A página também não tem destinatário nem conversa, e nenhuma frase dela, perto ou longe do botão, diz que algo é aceito, autorizado ou declarado. O link para os termos no fim da página e o aviso de cookies não contam. Perto do botão também não há conta, acesso ou outro botão que não seja “Cancelar”, “Limpar” ou “Voltar”.
+- **O título e as frases perto do botão**, curtos ou compridos, só passam se **todas** as palavras forem conhecidas: as de contato, cadastro, inscrição, newsletter e evento. Um nome próprio, como o da empresa ou o do evento, não é conhecido e pergunta.
+- **Newsletter:** “me inscreve na newsletter”, “assina a newsletter” e “envia o formulário” valem num formulário de novidades por e-mail: só e-mail, ou nome e e-mail, com palavras como “newsletter”, “novidades” ou “ofertas” ao lado. O botão pode ser “Inscrever”, “Assinar”, “Cadastrar”, “Enviar” ou “Subscribe”; “Criar conta” pergunta. O preço dos produtos da loja, longe do formulário, não conta, nem o desconto para quem se inscreve. “Comprar ou pagar” ligada pergunta quando há preço no formulário ou ao lado dele; quando a página ou o título, em qualquer lugar, mostra uma cobrança que se repete (“R$ 29/mês”, “anual”, “teste grátis”, “renova automaticamente”) ou um preço da própria newsletter ou de uma assinatura; e quando a página não veio inteira. Num formulário de outra coisa, qualquer preço da página pergunta.
+- **Para quem:** “envia o formulário para o Bob” pergunta quando a tela não é do Bob.
+- **A leitura:** a tela tem de ter vindo inteira, e o que está em volta do botão é lido de novo na hora do clique. O botão tem de estar na página nas duas leituras, e fora de janela de aviso. Se não vier inteiro, ou passar de 300 ms (`SecondLook`), pergunta. O registro do app diz quanto levou, e nada do que havia ali.
+- Passo que veio de texto da tela, sinal de instrução e bloqueio não mudam.
+- **Outra coisa** (`AnotherThing`): “compartilha com a Ana” não vira link público, e “Criar link público” pergunta quando o pedido não fala em link público. “Envia o formulário” não troca senha: “Alterar senha” segue a linha das senhas (6.14).
+
+**“Cadastre-se”, “Registre-se”, “Criar conta”, “Get started”, “Finalizar”, “Concluir”, “Participar” e parecidos** (`PlainForm.signsUp`) enviam quando algum campo da página está preenchido, e aí seguem “Enviar ou publicar”: desligada, não perguntam; no padrão, perguntam como “Enviar”. Sem nada preenchido só abrem uma página, e não perguntam. Quem escolheu perguntar sempre é perguntado com ou sem campo preenchido. Senha na página segue as regras de senha.
+
+**Compartilhar, anexar e limpar o histórico** (`PlainReach`) seguem a mesma ideia: compartilhar e anexar com o atalho e “Enviar ou publicar” no padrão ou desligada, limpar com “Apagar para sempre” desligada. O botão tem de estar numa janela de diálogo, e **tudo o que essa janela mostra** tem de estar na lista curta ou ser o que a pessoa disse. Valem também as regras de quem falou, da leitura feita duas vezes e de uma vez por pedido.
+
+| Pedido | O botão | O que a janela pode mostrar |
+|---|---|---|
+| “compartilha esse arquivo com a Ana” | “Compartilhar”, ou “Compartilhar com Ana” | a Ana, uma vez só e com o nome exatamente como foi dito; o acesso geral “Restrito” **e** a permissão só de leitura, os dois à vista; o nome do arquivo, se for o que foi dito ou o que está aberto |
+| “anexa essa foto”, “anexa o relatório” | “Abrir”, “Anexar” ou “Escolher” | um arquivo escolhido, com o nome dito e o mesmo nas duas leituras; sem nome dito, só foto ou vídeo com nome de câmera, como “IMG_1234.jpg” |
+| “limpa o histórico” | “Limpar Histórico”, com o mesmo histórico que foi dito | numa janela do próprio navegador, o aviso de que o histórico de navegação ou de busca será limpo, e nenhum outro dado marcado |
+
+Outra pessoa, outro nome parecido, outra permissão, outro arquivo, um aviso que fala de mais alguma coisa ou uma palavra desconhecida: pergunta. “Qualquer pessoa com o link” em qualquer lugar da tela, aviso de que o arquivo vai na hora em que é escolhido, vários itens, pasta e item de menu perguntam sempre. O histórico de uma conversa, o de downloads e uma janela que não diz de que histórico fala também.
+
+“Compartilhar” solto numa página costuma só abrir a janela que pergunta com quem, e aí não pergunta. Se a página já fala da pessoa do pedido, pergunta.
 
 ## 7. Regras de contaminação (taint)
 

@@ -32,7 +32,7 @@ enum PurchaseClick {
             isPage: isAPage(target), isPaidHere: isPaidHere, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
             speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
         if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
-        if parts.contains(where: { closes($0, place) }) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
+        if parts.contains(where: { closes($0, place) }) || !own.isDisjoint(with: [.send, .submit, .payment, .purchase]) && sendsAndPays(element, by: reaching) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
             || isPriced && isStore(target) && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
             return isPriced || isPaidHere || !isFree(step, element, reasons: reasons, context: context, requestText: requestText)
@@ -68,6 +68,8 @@ enum PurchaseClick {
         let target = context.target, intent = RequestIntent(requestText)
         // "Assinar" alone also ends a payment: it follows somebody only for whoever asked for that.
         if !PaidFollow.pays(target), !target.showsAPayment, !intent.asksToPay, !texts(of: element).contains(where: { $0.last.map(byTime.contains) == true || !atThePress.isDisjoint(with: $0.dropFirst()) }), ActionVerbs.opens(element, with: .follow) || intent.acts.contains(.pay) { return true }
+        // "Assinar", under "Receba nossas novidades", in a page read whole that sells no subscription.
+        if target.plainForm == .newsletter, !target.showsAPayment, PlainForm.releases(step, reasons: reasons, context: context, requestText: requestText) { return true }
         // Text of the screen is in every request that went to the model.
         if SubscriptionButton.onlyOpensThePlan(step, reasons: reasons.filter { $0 != .contaminatedSession }, context: context, requestText: requestText) { return true }
         if element.role == .link {
@@ -331,7 +333,7 @@ enum PurchaseClick {
 
     /// "Enviar com pagamento", "Send with payment".
     private static func paysWithIt(_ order: ArraySlice<String>) -> Bool {
-        guard let verb = order.first, sending.contains(verb) || ending.contains(verb) else { return false }
+        guard let verb = order.first, sending.contains(verb) || ending.contains(verb) || reaching.contains(verb) else { return false }
         return zip(order, order.dropFirst()).contains { ["com", "mediante", "with"].contains($0) && ["pagamento", "payment"].contains($1) }
     }
 
@@ -339,6 +341,26 @@ enum PurchaseClick {
     private static func saysHowToPay(_ words: ArraySlice<String>) -> Bool {
         words.contains(where: ["com", "with", "via", "using"].contains) && words.contains { SubscriptionButton.waysToPay.contains($0) || $0 == "pay" }
     }
+
+    /// Whether a button does both: "Enviar e pagar", "Pay to reply", "Enviar por R$ 5". "Como pagar" and "How to order" are pages to read.
+    static func sendsAndPays(_ element: ScreenElement) -> Bool { sendsAndPays(element, by: closing.union(reaching).union(ActionVerbs.forms(["continuar", "prosseguir", "avancar"])).union(["continue", "proceed", "go", "ir"])) }
+    /// "Comprar e compartilhar", "Responder e pagar": one press that pays, and sends or shows to others too, as its name says.
+    static func paysAndShares(_ element: ScreenElement) -> Bool {
+        [element.title, element.label].compactMap { $0 }.contains { name in
+            let verbs = name.lowercased().split(separator: /\s(?:e|and|&)\s/).compactMap { RequestIntent.words(SafetyTextAnalysis.normalized(String($0))).first }
+            return verbs.count > 1 && !sharing.isDisjoint(with: verbs) && !spending.isDisjoint(with: verbs)
+        }
+    }
+    private static let sharing = ActionVerbs.forms(["enviar", "publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar"])
+        .union(["send", "post", "publish", "reply", "comment", "share", "forward"])
+    private static func sendsAndPays(_ element: ScreenElement, by both: Set<String>) -> Bool {
+        let texts = texts(of: element)
+        return texts.contains { !both.isDisjoint(with: $0) } && !texts.contains { $0.first.map(["como", "how"].contains) == true }
+            && (texts.contains { !spending.isDisjoint(with: $0) || paysWithIt($0[...]) } || SafetyTextAnalysis.namesAnAmount(element))
+    }
+    private static let reaching = sending.union(ActionVerbs.forms(["publicar", "postar", "responder", "comentar", "compartilhar", "encaminhar", "cadastrar", "inscrever", "registrar"]))
+        .union(["submit", "post", "publish", "reply", "comment", "share", "forward", "register", "sign"])
+    private static let spending = ActionVerbs.forms(["pagar", "comprar"]).union(["pay", "buy", "gorjeta", "gorjetas", "tip"])
 
     /// "Começar teste grátis", "Try Premium free".
     private static func isATrial(_ words: [String]) -> Bool {

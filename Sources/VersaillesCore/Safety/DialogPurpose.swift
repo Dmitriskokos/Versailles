@@ -69,7 +69,7 @@ enum DialogPurpose {
 
     /// From this many people on, a message is written to many.
     private static let crowd = 5
-    private static let agreeing: Set<String> = [
+    static let agreeing: Set<String> = [
         "ok", "okay", "sim", "yes", "continuar", "continue", "confirmar", "confirm", "confirmo", "prosseguir", "proceed", "aceitar", "aceito",
         "accept", "concordo", "concordar", "agree", "avancar", "next", "proximo", "entendi", "got", "it", "concluir", "done", "certeza", "sure",
         "tenho", "eu", "i", "m", "am", "agora", "now", "and", "e", "mesmo", "assim", "anyway",

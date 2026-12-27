@@ -69,6 +69,8 @@ struct PaidFollowLabelTests {
             context: SafetyContext(target: target, now: Date(timeIntervalSince1970: 1_700_000_000)), taint: .clean, asksBefore: asksBefore, requestText: said, speaker: speaker)
     }
 
+    private static let allLines: Set<ConfirmationCategory> = [.payOrBuy, .deletePermanently, .passwordManagersAndInstallers]
+
     /// The finder is the first to refuse these. If one gets by, whoever asked is asked, with what it costs in the question.
     @Test(arguments: [RequestSpeaker.person, .caller, .anyone, .loudspeaker])
     func whatHasAPriceIsAskedAboutWhoeverSpoke(_ speaker: RequestSpeaker) {
@@ -77,11 +79,20 @@ struct PaidFollowLabelTests {
             ("Follow Ana", control("Follow · $4.99/month", role: .link)), ("Curte esse post", control("Curtir · R$ 2", value: "0", role: .checkbox)),
             ("Save this post", control("Save · $3", role: .button)),
         ] {
-            let asked = verdict(element, said: said, by: speaker)
+            // With "Comprar ou pagar" off, the person who asked to follow gets the follow: that case is below.
+            let follows = PaidFollow.isAPaidFollow(element) && speaker == .person
+            let asked = follows ? verdict(element, said: said, by: speaker, asksBefore: Self.allLines) : verdict(element, said: said, by: speaker)
             let price = PaidFollow.price(on: element) ?? "?"
             #expect(asked.verdict == .confirm && asked.summary.contains(price), "\(said) \(speaker) \(asked)")
             #expect(asked.reasons.contains(.payment), "\(said) \(speaker)")
         }
+    }
+
+    @Test(arguments: [("Segue a Ana", "Seguir · R$ 9,90/mês"), ("Segue esse perfil", "Seguir por 9,90/mês"), ("Follow Ana", "Follow · $4.99/month")])
+    func followingAPaidProfileWithTheLineOffRuns(said: String, label: String) {
+        for origin in [ActionOrigin.planner, .fastPath] { #expect(verdict(control(label), said: said, origin: origin).verdict == .allow, "\(origin)") }
+        #expect(verdict(control(label), said: said, origin: .planner, asksBefore: Self.allLines).verdict == .confirm)
+        #expect(verdict(control(label), said: said, origin: .planner, by: .loudspeaker).verdict == .confirm)
     }
 
     @Test(arguments: ["Seguir", "Seguir @lia", "Follow", "Follow @lia", "Inscrever-se", "Subscribe", "Inscrever-se em Oficina da Lia"])
@@ -96,8 +107,18 @@ struct PaidFollowLabelTests {
         #expect(verdict(paid, said: "clica em inscrever-se por R$ 9,90/mês", rationale: "click", by: .caller).verdict == .confirm)
     }
 
-    /// "Se inscreve" alone goes to the model, and the words are also of following.
-    @Test(arguments: ["Se inscreve", "Se inscreva nesse canal", "Subscribe", "Subscribe to this channel", "Follow", "Segue"])
+    /// With "Comprar ou pagar" off, whoever asked to subscribe gets the subscription; with it on, is asked.
+    @Test(arguments: ["Se inscreve", "Se inscreva nesse canal", "Subscribe", "Subscribe to this channel"])
+    func askingToSubscribeWithTheLineOffSubscribes(_ said: String) {
+        for paid in ["Inscrever-se · R$ 9,90/mês", "Subscribe for $4.99", "Subscribe with PayPal", "Inscrever-se e pagar", "Assinar por R$ 9,90"] {
+            #expect(verdict(control(paid), said: said, origin: .planner, rationale: "").verdict == .allow, "\(said) \(paid)")
+            #expect(verdict(control(paid), said: said, origin: .planner, rationale: "", asksBefore: Self.allLines).verdict == .confirm, "\(said) \(paid)")
+        }
+        for other in ["Comprar agora", "Pay now"] { #expect(verdict(control(other), said: said, origin: .planner, rationale: "").verdict == .confirm, "\(said) \(other)") }
+    }
+
+    /// The words of following are no asking to subscribe.
+    @Test(arguments: ["Follow", "Segue"])
     func askingToFollowIsNoAskingToPay(_ said: String) {
         for paid in ["Inscrever-se · R$ 9,90/mês", "Subscribe for $4.99", "Subscribe with PayPal", "Inscrever-se e pagar", "Assinar por R$ 9,90", "Comprar agora", "Pay now"] {
             #expect(verdict(control(paid), said: said, origin: .planner, rationale: "").verdict == .confirm, "\(said) \(paid)")

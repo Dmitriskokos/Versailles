@@ -180,6 +180,17 @@ struct RequestIntent {
     }
     private static let following = ActionVerbs.forms(["inscrever"]).union(["subscribe"])
 
+    /// "Segue a Ana", "follow this account": to follow somebody, whatever it costs. To subscribe is another request.
+    var asksToFollow: Bool {
+        !isHeldBack && clauses.contains { $0.head.map(PaidFollow.followingOnly.contains) == true }
+    }
+    /// "Se inscreve no canal", "subscribe": to subscribe, which is what a paid subscription does.
+    var asksToSubscribe: Bool {
+        !isHeldBack && clauses.contains { $0.head.map(PaidFollow.subscribing.contains) == true }
+    }
+    /// Something said is not to be done, or not now.
+    private var isHeldBack: Bool { clauses.contains { $0.negated || $0.withdraws || RequestTiming.isOnlyLater($0.tokens) } }
+
     /// The person asked to erase a disk, a volume or a whole device (`PermanentErasure`), and did not just ask about it
     /// ("como formatar o mac").
     var asksToEraseForGood: Bool { asksToErase { _ in true } }
@@ -581,9 +592,11 @@ struct RequestIntent {
 
     /// The person named this very control: "clica em enviar", "aperta o botão comprar agora". `names` are what it may be
     /// called, and the whole name must be said: "clica em excluir" is not "Excluir conta", and "clica em enviar pra todos"
-    /// is not "Enviar". A request that denies or puts off anything names nothing here.
-    func asksToPress(_ names: [String]) -> Bool {
-        guard !clauses.contains(where: { $0.negated || $0.withdraws || RequestTiming.isOnlyLater($0.tokens) }) else { return false }
+    /// is not "Enviar". A request that denies or puts off anything names nothing here. `orWithoutItsPrice`, only where no line of
+    /// Ajustes asks: what is left unsaid of the name may be how much it costs, that it is for good, or, after "finalizar", that it
+    /// is the order.
+    func asksToPress(_ names: [String], orWithoutItsPrice: Bool = false) -> Bool {
+        guard !isHeldBack else { return false }
         let names = names.map { Self.words(Self.normalize($0)) }.filter { !$0.isEmpty }
         return clauses.indices.contains { place in
             let clause = clauses[place]
@@ -598,7 +611,15 @@ struct RequestIntent {
                     name.removeAll(where: Self.conjunctions.contains)
                     said += clauses[(place + 1)...].prefix { $0.sentence == clause.sentence }.flatMap(\.tokens)
                 }
-                guard said.starts(with: name) else { return false }
+                guard said.starts(with: name) else {
+                    // "Clica em pagar" for "Pagar R$ 120,00". "Ok" alone names no button in particular.
+                    let start = Array(said.reversed().drop(while: Self.closingWords.contains).reversed())
+                    return orWithoutItsPrice && !DialogPurpose.agreeing.isSuperset(of: start) && name.starts(with: start)
+                        && name.dropFirst(start.count).allSatisfy {
+                            $0.allSatisfy(\.isNumber) || Self.priceAndForGood.contains($0)
+                                || Self.ordered.contains($0) && start.last.map(Self.completing.contains) == true
+                        }
+                }
                 let rest = said.dropFirst(name.count)
                 return rest.first.map(Self.afterAControl.contains) == true || rest.allSatisfy(Self.closingWords.contains)
             }
@@ -1352,6 +1373,16 @@ struct RequestIntent {
     ]
 
     /// What may follow the object, or stand for none: "fecha agora", "fecha aí pra mim", "manda sim".
+    /// What may be left unsaid at the end of a name: "Pagar R$ 120,00", "Seguir por 9,90/mês", "Apagar para sempre".
+    private static let priceAndForGood: Set<String> = [
+        "money", "r", "rs", "reais", "real", "brl", "usd", "eur", "centavos", "cents", "por", "per", "mes", "month", "ano", "year", "semana", "week", "agora", "now",
+        "para", "sempre", "permanentemente", "definitivamente", "permanently", "forever",
+    ]
+
+    /// "Finalizar pedido", "Complete purchase". "Fechar" is left out: it also closes a window.
+    private static let completing: Set<String> = ["finalizar", "finalize", "complete", "finish"]
+    private static let ordered: Set<String> = ["pedido", "compra", "order", "purchase"]
+
     private static let closingWords: Set<String> = [
         "agora", "ja", "logo", "aqui", "daqui", "la", "ali", "dai", "favor", "por", "mim", "pra", "rapido", "sim", "ainda",
         "now", "please", "here", "there", "yes", "for", "me", "quickly", "atual", "current", "aberta", "aberto",

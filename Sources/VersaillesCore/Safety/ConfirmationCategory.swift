@@ -134,6 +134,7 @@ public enum ConfirmationCategoryPolicy {
     ///   - strongContamination: An injection signal or any contamination stronger than screen reading.
     ///   - requestText: The person's own words for this turn.
     ///   - applicationNameFromUserRequest: For terminals and System Settings, whether the person named the app.
+    ///   - speaker: Who may have said those words.
     /// - Returns: The new verdict and whether it was changed by a preference.
     public static func adjustedVerdict(
         _ verdict: SafetyVerdictKind,
@@ -145,18 +146,30 @@ public enum ConfirmationCategoryPolicy {
         asksBefore: Set<ConfirmationCategory>,
         strongContamination: Bool,
         requestText: String?,
-        applicationNameFromUserRequest: Bool
+        applicationNameFromUserRequest: Bool,
+        speaker: RequestSpeaker = .person
     ) -> (verdict: SafetyVerdictKind, changed: Bool) {
         if verdict != .block, asksBefore.contains(.sendOrPublish), reasons.contains(.send) {
             // On: whatever sends asks, also by a key and also when the step does something more.
+            return (.confirm, verdict != .confirm)
+        }
+        // On: so does a button whose name says that it sends or shows to others as it pays ("Comprar e compartilhar").
+        if verdict != .block, asksBefore.contains(.sendOrPublish), isClickLike(step.action), context.target.element.map(PurchaseClick.paysAndShares) == true {
             return (.confirm, verdict != .confirm)
         }
         // On: a page of the settings asks like the settings themselves. The address has no reason that says so.
         if verdict != .block, asksBefore.contains(.terminalAndSystemSettings), KnownPlace.isASettingsPage(step.action, on: context.target.system) {
             return (.confirm, verdict != .confirm)
         }
+        if verdict != .block, context.target.goesToSomebodyNotHere, reasons.contains(.send) || reasons.contains(.submit) { return (.confirm, verdict != .confirm) }
+        if verdict != .block, AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.confirm, verdict != .confirm) }
+        // Before what lets a sending go: a button that sends and pays ("Enviar e pagar") is asked by this line, whatever the one above says.
         if verdict != .block, asksBefore.contains(.payOrBuy),
            PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }
+        if verdict == .confirm, speaker == .person, !asksBefore.contains(.sendOrPublish), !strongContamination,
+           PlainForm.releases(step, reasons: reasons, context: context, requestText: requestText) { return (.allow, true) }
+        if verdict == .confirm, speaker == .person, !strongContamination, let reach = PlainReach.releases(step, reasons: reasons, context: context, requestText: requestText),
+           !asksBefore.contains(reach.category) { return (.allow, true) }
         guard verdict != .block,
               let category = category(of: step, risk: risk, reasons: reasons, context: context,
                                       bundleIdentifier: bundleIdentifier) else {
@@ -175,6 +188,8 @@ public enum ConfirmationCategoryPolicy {
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
         }
+        // What no line asks runs when the person named it.
+        if isNamedWithNoLineToAsk(category, step: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.allow, true) }
         let askedByPerson: Bool
         switch step.origin {
         case .user:
@@ -412,6 +427,34 @@ public enum ConfirmationCategoryPolicy {
             return category(of: step, risk: risk, reasons: reasons, context: alone, bundleIdentifier: nil) == wanted
         }
         return committing.isEmpty ? names : committing
+    }
+
+    /// Whether no line of Ajustes asks and the person named what is done: the button by its name, which may lack its price, the keys, or
+    /// following a profile that charges. A button that sends and pays is of two lines, and both have to let it go.
+    private static func isNamedWithNoLineToAsk(
+        _ category: ConfirmationCategory, step: ActionStep, context: SafetyContext, requestText: String?, asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        switch category {
+        case .payOrBuy:
+            // With the line on, this is only what does not charge: the last step of a purchase was asked above.
+            break
+        case .deletePermanently:
+            guard !asksBefore.contains(category) else { return false }
+        case .sendOrPublish:
+            guard !asksBefore.contains(.payOrBuy), context.target.element.map(PurchaseClick.sendsAndPays) == true else { return false }
+        default: return false
+        }
+        let intent = RequestIntent(requestText)
+        // Return and space alone say nothing of what the window does.
+        if case let .press(combo) = step.action { return category == .deletePermanently && !combo.modifiers.isEmpty && context.target.isDictated(combo, by: intent) }
+        guard isClickLike(step.action), let element = context.target.element,
+              !DialogPurpose.agreeing.isSuperset(of: RequestIntent.words(SafetyTextAnalysis.visibleLabel(element))) else { return false }
+        if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidFollow(element), intent.asksToFollow { return true }
+        if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidSubscription(context.target), intent.asksToSubscribe { return true }
+        var names = committingNames(of: step, category: category, context: context)
+        // "Clica em responder" on "Responder e pagar": with both lines off, what it does first names it.
+        if category == .sendOrPublish || !asksBefore.contains(.payOrBuy) && PurchaseClick.paysAndShares(element) { names += names.compactMap { $0.split(separator: /\s(?:e|and|&)\s/).first.map(String.init) } }
+        return intent.asksToPress(names, orWithoutItsPrice: true)
     }
 
     /// Whether the person's own words ask for this step's kind of action (clause-initial verbs,
