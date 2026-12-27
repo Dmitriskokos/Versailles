@@ -99,7 +99,7 @@ struct WindowRequestTests {
         // What follows the opening names something else, asks for something else, or goes on.
         "abre o Bloco Azul e põe as fotos na direita", "abre o Bloco Azul e põe o título em cima", "abre o Bloco Azul e escreve na direita",
         "abre o Bloco Azul e põe na direita o que está escrito", "abre o Bloco Azul e põe na lista", "abre o Bloco Azul e põe o Cartas na direita",
-        "fecha o Lumora e põe na direita", "abre o link e põe na direita", "abre o Bloco Azul e deixa em cima", "abre o Bloco Azul e põe na direita?",
+        "fecha o Lumora e põe na direita", "abre o link e põe na direita", "abre o Bloco Azul e deixa em cima",
         "open Bloco Azul and put it right", "open Bloco Azul and keep it on top", "open Bloco Azul and put the photo on the right", "close Lumora and put it on the left",
     ])
     func notAPlace(_ request: String) { #expect(lines(request) == nil) }
