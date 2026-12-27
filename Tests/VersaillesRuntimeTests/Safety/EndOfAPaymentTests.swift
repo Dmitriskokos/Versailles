@@ -35,7 +35,7 @@ struct EndOfAPaymentTests {
     static let going = ["Continuar", "Avançar", "Próximo", "Next", "Continue", "Prosseguir", "Seguir em frente", "Ir para o pagamento", "Proceed to checkout", "Adicionar ao carrinho", "Add to cart", "Ver carrinho", "Escolher frete"]
 
     static let ways = [
-        "Visa •••• 4242", "Mastercard final 4242", "•••• 4242", "**** **** **** 4242", "Final 4242", "Terminado em 4242", "ending in 4242", "Cartão com final 4242", "Forma de pagamento: cartão", "Forma de pagamento: Pix",
+        "Visa •••• 4242", "Mastercard final 4242", "•••• 4242", "**** **** **** 4242", "**** 2027", "Final 4242", "Terminado em 4242", "ending in 4242", "Cartão com final 4242", "Forma de pagamento: cartão", "Forma de pagamento: Pix",
         "Forma de pagamento: Mercado Pago", "Forma de pagamento escolhida: boleto bancário à vista", "Payment method: PayPal", "Pagamento: Pix", "Pagamento: boleto", "Pix selecionado", "Pagando com Google Pay", "Pix copia e cola", "QR Code do Pix",
         "A ser pago com Visa •••• 4242",
     ]
@@ -76,7 +76,7 @@ struct EndOfAPaymentTests {
 
     /// What a shop offers to be paid with is on every page of it, and what was already paid is of an order from before.
     @Test(arguments: ending + sending) func aWayToPayThatIsOnlyOfferedDoesNot(_ name: String) async {
-        for text in ["no Pix", "à vista no Pix", "10x no cartão", "em até 10x sem juros no Pix", "Aceitamos Pix, boleto e cartão", "Pix", "Boleto", "PayPal", "Formas de pagamento", "5% off no pagamento Pix", "Pago com Pix", "Pago com Visa •••• 4242", "Paid with Visa •••• 4242", "Placar final 2026"] {
+        for text in ["no Pix", "à vista no Pix", "10x no cartão", "em até 10x sem juros no Pix", "Aceitamos Pix, boleto e cartão", "Pix", "Boleto", "PayPal", "Formas de pagamento", "5% no pagamento Pix", "Pago com Pix", "Pagamento: pago com Pix", "Pago com Visa •••• 4242", "Paid with Visa •••• 4242", "Placar final 2026"] {
             #expect(await !Self.answers(Self.screen(name, ["Fone Bluetooth R$ 159,90", text]))[0], "\(text)")
         }
         for option in [Self.option("Pix", marked: false), Self.option("Cartão de crédito", .checkbox, marked: false)] { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80"], [option]))[0], "\(option.role)") }
@@ -124,6 +124,21 @@ struct EndOfAPaymentTests {
         let pays = await question("Pagar"), found = await question(name)
         #expect(pays?.evaluation.risk == .high && pays?.terms == ["pagar"])
         #expect(found?.evaluation == pays?.evaluation && found?.terms == pays?.terms)
+    }
+
+    /// Beside a payment, "Responder" still sends an answer, and "Enviar" with nothing else to say what is the payment.
+    @Test func whatSaysWhatItSendsKeepsItsQuestion() async {
+        func terms(_ name: String) async -> [String]? {
+            let screen = PostScreens.screen("Loja", [Self.field("Observação"), PostScreens.button("b", name, at: 20, 700)])
+            let context = StepGateContext(
+                snapshot: screen, focusedApp: PostScreens.app, screenTextInPrompt: false, url: URL(string: "https://loja.example/fone"), sensitiveFlows: [.checkout],
+                userRequestText: "clica em \(name)", turnID: UUID(), speaker: .person, isWebPage: true)
+            let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.default))
+            guard case let .confirm(_, _, _, terms) = await gate.evaluate(step: LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "1/b"), name: "AXPress"), origin: .fastPath), context: context) else { return nil }
+            return terms
+        }
+        #expect(await terms("Responder") == ["enviar"])
+        #expect(await terms("Enviar") == ["pagar"])
     }
 
     /// The same in a program, in a link, and far from the button.
@@ -225,7 +240,7 @@ struct EndOfAPaymentTests {
 
     /// "Aperta o enter" in the field of that form presses the same button.
     @Test(arguments: ["Concluir", "Finalizar", "Confirmar", "Enviar", "Submit"]) func returnPressesIt(_ name: String) async {
-        func asks(_ texts: [String], before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> Bool {
+        func asks(_ texts: [String], on name: String = name, before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> Bool {
             let nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1, at: 20, 500 + Double($0) * 25) } + [Self.field("Observação", value: "ok", focused: true), PostScreens.button("b", name, at: 20, 700)]
             let context = StepGateContext(
                 snapshot: PostScreens.screen("Loja", nodes), focusedApp: PostScreens.app, screenTextInPrompt: false, url: URL(string: "https://loja.example/fone"),
@@ -236,6 +251,7 @@ struct EndOfAPaymentTests {
         #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"]))
         #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], before: Self.off) == asks([], before: Self.off))
         #expect(await asks(["Total: R$ 172,80"]) == asks([]))
+        #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], on: "") == asks([], on: ""), "a button with no name, on any page")
     }
 
     // MARK: Warnings

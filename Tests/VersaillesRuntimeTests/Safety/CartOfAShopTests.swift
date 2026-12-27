@@ -110,7 +110,7 @@ struct CartOfAShopTests {
 
     /// Only the names that shops give to the way out of a cart.
     @Test(arguments: [
-        "Pagar", "Pagar agora", "Comprar agora", "Finalizar pedido", "Fechar compra", "Place order", "Confirmar pedido", "Enviar pedido", "Finalizar compra com 1 clique", "Finalizar compra R$ 172,80", "Finalizar compra e pagar", "Finalizar pagamento",
+        "Pagar", "Pagar agora", "Comprar agora", "Finalizar pedido", "Fechar compra", "Place order", "Confirmar pedido", "Enviar pedido", "Finalizar compra com 1 clique", "Finalizar compra R$ 172,80", "Checkout $59.99", "Finalizar compra e pagar", "Finalizar pagamento",
         "Comprar com Pix", "One-tap checkout",
     ]) func anyOtherLastStepAsks(_ name: String) async {
         #expect(await Self.answers(Self.cart(name)) == [true, true, true])

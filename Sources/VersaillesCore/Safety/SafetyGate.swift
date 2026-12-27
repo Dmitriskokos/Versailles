@@ -184,13 +184,6 @@ public struct SafetyGate: Sendable {
             // The question of "Comprar ou pagar": nothing below takes it back.
             closesAPurchase = verdict == .confirm && asksBefore.contains(.payOrBuy)
                 && PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText)
-            // "Concluir" that pays is "Pagar" by another name: the same risk, the same question and the same answers.
-            if closesAPurchase {
-                risk = max(risk, .high)
-                if Set(reasons).isDisjoint(with: [.payment, .purchase]) {
-                    reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons.filter { ![.send, .submit].contains($0) }
-                }
-            }
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
                ConfirmationCategoryPolicy.isDictatedPersonalData(step, reasons: reasons, requestText: requestText, target: context.target, speaker: speaker) {
@@ -242,6 +235,15 @@ public struct SafetyGate: Sendable {
         if verdict == .allow, step.mayBeAnotherItem || asAQuestion {
             verdict = .confirm
             preferenceChanged = true
+        }
+        // "Concluir" that pays is "Pagar" by another name: the same risk, the same question and the same answers. "Responder" beside a payment
+        // still sends an answer.
+        if verdict == .confirm, closesAPurchase, context.target.tellsItCharges || Set(reasons).isDisjoint(with: [.send, .submit])
+            || context.target.element.flatMap(PurchaseClick.unsaid)?.ends == true {
+            risk = max(risk, .high)
+            if Set(reasons).isDisjoint(with: [.payment, .purchase]) {
+                reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons.filter { ![.send, .submit].contains($0) }
+            }
         }
         let forcePhysicalNoVoice = SafetyTextAnalysis.isDragWithSecureFocus(step.action, target: context.target)
             || (context.target.app == nil

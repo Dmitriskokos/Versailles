@@ -186,6 +186,7 @@ struct LastStepOfAPurchaseTests {
         for text in ["Depois, R$ 34,90/mês. Cancele quando quiser.", "Then $9.99/month after 7 days.", "Visa •••• 4242"] {
             #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [(text, 400)]), "clica em \(name)"), "\(text)")
         }
+        #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [("Depois", 300), ("R$", 280), ("34,90", 260), ("/mês", 240)]), "clica em \(name)", .fastPath), "a price in pieces")
         #expect(await !Self.asks(Screen(control: Self.control(name, .page), texts: [("Sem cartão de crédito.", 60)]), "clica em \(name)", .fastPath))
         #expect(await Self.asks(Screen(control: Self.control(name, .page), truncated: true), "clica em \(name)", .fastPath), "nobody saw the rest of the page")
     }
