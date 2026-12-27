@@ -26,6 +26,8 @@ public struct CommandGrammar: Sendable {
     var isAskedBack = false
     /// The words are still being said (`FastPathEngine.byNameOnly`).
     var isByNameOnly = false
+    /// The words are finished and were said to the app: typed, after its shortcut, or with its name.
+    var isAddressedToApp = false
 
     public init(
         config: FastPathConfig = .default,
@@ -738,7 +740,15 @@ public struct CommandGrammar: Sendable {
                 return .local([.openApplication(name: app.displayName)])
             }
             // "Vai para o meio", "abre um app": no app is meant by a word that only resembles its name.
-            if isCommonWord { return .decision(.unresolvedTarget) }
+            if isCommonWord {
+                // Said to the app, which has no such program: it says so instead of going quiet. A thing of that name
+                // in the window in front is still looked for, and "abre um app" names none.
+                if isOpen, isAddressedToApp, !Self.applicationNouns.contains(object), !Self.isNamed(object, in: snapshot),
+                   let name = missingApplicationName(rest: rest, original: originalObject) {
+                    return .clarify(.applicationNotFound(name: name))
+                }
+                return .decision(.unresolvedTarget)
+            }
             // A legacy alias is only a fallback for spellings absent from the
             // catalog's own alias table; an explicit catalog rejection is final.
             if !isOrdinaryWord, !appResolver.hasApplicationAlias(object) {
@@ -1014,6 +1024,12 @@ public struct CommandGrammar: Sendable {
     private static let aboutWords: Set<String> = ["sobre", "about"]
 
     // MARK: - an application that is not installed
+
+    private static func isNamed(_ object: String, in snapshot: AccessibilitySnapshot?) -> Bool {
+        snapshot?.elements.contains { element in
+            [element.title, element.label].contains { $0.map(TextNormalizer.normalize) == object }
+        } == true
+    }
 
     /// Nouns that name a kind of thing to open, or a kind of app, and never one app: with one of them first,
     /// the request is not "open the app called X" and goes on as before ("abre a nota Compras", "abre o site do

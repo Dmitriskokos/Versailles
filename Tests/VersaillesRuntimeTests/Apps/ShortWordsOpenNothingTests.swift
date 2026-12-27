@@ -81,6 +81,60 @@ struct ShortWordsOpenNothingTests {
         if case .chooseApplication = decision.clarification { Issue.record("\(text): \(decision)") }
     }
 
+    /// The small words of talk are no name either, however close one is.
+    @Test(arguments: [
+        ("abre o tá", "Tao"), ("abre o aí", "Air"), ("abre o bora", "Boro"), ("abre o ué", "Uer"), ("abre o né", "Neo"),
+        ("abre o eita", "Eite"), ("abre o opa", "Opal"), ("abre o hein", "Heino"), ("abre o peraí", "Perau"),
+        ("open nope", "Nopa"), ("open yeah", "Yeha"), ("open hey", "Hex"), ("open uh", "Uhu"),
+    ])
+    func aWordOfTalkOpensNothing(_ text: String, _ near: String) {
+        #expect(!decide(text, with: installed([near])).actions.contains(.openApplication(name: near)), "\(text)")
+    }
+
+    /// "Word", "News", "Teams" and "Zoom" asked for still open, the first three while they are said too.
+    @Test(arguments: [
+        ("abre o Word", "Microsoft Word"), ("open Word", "Microsoft Word"), ("abre o Teams", "Microsoft Teams"),
+        ("vai para o Teams", "Microsoft Teams"), ("abre o Zoom", "zoom.us"), ("open News", "News"),
+    ])
+    func aWordThatNamesAProgramStillOpensIt(_ said: String, _ app: String) {
+        let apps = installed(["Microsoft Word", "Microsoft Teams", "zoom.us", "News", "Mail"])
+        #expect(decide(said, with: apps).actions == [.openApplication(name: app)])
+        // "Zoom" is no whole word of "zoom.us", so it waits for the end of the sentence.
+        if app != "zoom.us" { #expect(Self.opened(midSpeech: said, with: apps, system: .mac) == [app]) }
+    }
+
+    /// Said to the app (typed, after its shortcut, with its name), a program that is not there is said to be missing.
+    @Test(arguments: [("abre o meio", "meio"), ("open the middle", "middle"), ("abre o trabalho", "trabalho")])
+    func saidToTheAppAMissingProgramIsSaid(_ text: String, _ name: String) {
+        for decision in [
+            decide(text, origin: .shortcut), decide(text, origin: .typed),
+            decide("Versailles, " + text, origin: .openMicrophone), decide("Versailles, " + text, origin: .wakePhrase),
+        ] {
+            #expect(decision.actions.isEmpty && decision.clarification == .applicationNotFound(name: name), "\(text): \(decision)")
+        }
+    }
+
+    /// Heard by an open microphone with no name called, it may be for somebody else: nothing is said.
+    @Test(arguments: ["abre o meio", "open the middle", "abre o trabalho"])
+    func overheardItStaysQuiet(_ text: String) {
+        let decision = decide(text, origin: .openMicrophone)
+        #expect(decision.actions.isEmpty && decision.clarification == nil, "\(text): \(decision)")
+    }
+
+    /// "Abre um app" names none, and what the window in front calls so is looked for there.
+    @Test func aCommonWordThatIsNoProgramGoesOn() {
+        #expect(decide("abre um app").clarification == nil)
+        let safari = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 1)
+        let button = ScreenElement(id: ElementID(rawValue: "1"), role: .button, rawRole: "AXButton", title: "Início", app: safari)
+        let screen = AccessibilitySnapshot(app: safari, elements: [button], capturedAt: Date())
+        let now = Date()
+        let transcript = Transcript(id: UUID(), text: "abre o início", isFinal: true, locale: "pt-BR", startedAt: now,
+                                    updatedAt: now, providerID: "apple-speech", origin: .shortcut)
+        let decision = FastPathEngine(appResolver: shipped, system: .mac)
+            .evaluate(transcript: transcript, sessionOpen: true, snapshot: screen, lastActionLine: nil)
+        #expect(decision.clarification == nil, "\(decision)")
+    }
+
     /// The same by the rules alone, with words and applications that are on no list.
     @Test func aShortWordIsAWholeWordOfANameOrNothing() {
         let apps = installed(["Zimbro", "Lume", "T3 Code (Nightly)"])

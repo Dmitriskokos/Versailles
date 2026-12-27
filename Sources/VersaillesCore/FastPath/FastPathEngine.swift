@@ -620,6 +620,7 @@ public struct FastPathEngine: Sendable {
         // 3) Grammar (§3). Composite -> planner (multiple dependent steps).
         var grammar = self.grammar
         grammar.isAskedBack = Self.isAskedBackOrQuoted(stripped.originalRemainder ?? original)
+        grammar.isAddressedToApp = transcript.isFinal && (transcript.origin.isDeliberate || stripped.hasWakeWord)
         let bodyNormalized = Self.stripRequestLeadIns(joinedAfter)
         if !grammar.isAskedBack, let setting = SystemSetting.request(TextNormalizer.words(bodyNormalized), original: original),
            config.settings.contains(setting.kind) {

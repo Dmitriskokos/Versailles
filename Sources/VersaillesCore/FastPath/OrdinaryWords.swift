@@ -64,5 +64,6 @@ extension CommandGrammar {
         dog cat horse cow pig bird fish bear lion tiger wolf snake frog bee ant fly mouse rat duck hen goat sheep deer
         fox food meat bread rice egg milk tea coffee juice beer wine salt sugar fruit pear grape lemon lime melon corn
         wheat bean soup sauce cake pie meal lunch dinner snack drink eat
+        ta ai bora o ne ue eita opa hein perai uh nope news word
         """
 }
