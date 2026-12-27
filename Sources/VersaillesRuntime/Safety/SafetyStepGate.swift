@@ -345,7 +345,7 @@ public struct SafetyStepGate: StepGate {
         // may decide: for the button of a field, whoever speaks.
         let isCut = snapshot.truncated || snapshot.offscreenLeftOut == true
         let isLookingForIt = isCut && maySend && target.returnButton == nil && target.element.map(ComposerNeighborhood.mayHaveAButton) == true
-        var piece = isLookingForIt ? await around(target.element) : nil
+        var piece = isLookingForIt ? await look(around: target.element) : nil
         if let piece { target.returnButton = ComposerNeighborhood.returnButton(for: target, in: piece, charges: charges) }
         if let click = KeyOnAButton.click(for: step, on: target, requestText: nil) { own += reasons(click.step, click.target) }
         let before = KeyOnAButton.clickBeforeTyping(step, on: target)
@@ -354,7 +354,7 @@ public struct SafetyStepGate: StepGate {
 
         target.mayDoMoreThanSend = target.returnButton != nil || Self.sendingMayDoMore(around: target.element, on: snapshot, focused: focused)
         guard isCut, !target.mayDoMoreThanSend else { return target }
-        if !isLookingForIt { piece = await around(target.element) }
+        if !isLookingForIt { piece = await look(around: target.element) }
         // In doubt about something in sight it asks. What is out of sight never comes whole in a heavy page: only what was read of it counts.
         target.mayDoMoreThanSend = snapshot.truncated && piece?.truncated != false
             || piece.map { Self.sendingMayDoMore(around: target.element, on: $0, focused: nil) } == true
@@ -371,7 +371,7 @@ public struct SafetyStepGate: StepGate {
             // The fields of a card are often in a page of their own, that nobody reads.
             guard snapshot.truncated && reading.mayHideAPayment(at: target, byReturn: byReturn) || first == .half && (snapshot.offscreenLeftOut == true || UnreadParts.areWith(target.element, in: snapshot)) else { return false }
         }
-        if let piece = await around(target.element), !piece.truncated {
+        if let piece = await look(around: target.element), !piece.truncated {
             return first == .half || PaymentReading(seen ?? [], again: piece.elements).answer(at: target, byReturn: byReturn) == .charges
         }
         return first == .half || PaymentReading.isATrial(target) || PaymentReading.matters(at: target, byReturn: byReturn) && !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
@@ -382,7 +382,7 @@ public struct SafetyStepGate: StepGate {
         return await readAround(element)
     }
 
-    private func look(around button: ScreenElement) async -> AccessibilitySnapshot? {
+    private func look(around button: ScreenElement?) async -> AccessibilitySnapshot? {
         let look = await SecondLook.read(within: longestSecondLook) { await around(button) }
         diagnostics?(look.logLine)
         return look.piece
