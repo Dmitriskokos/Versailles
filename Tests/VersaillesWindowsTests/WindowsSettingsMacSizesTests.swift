@@ -41,14 +41,29 @@ private extension HiddenSettings {
     }
 }
 
+/// Whether a control draws anything, and whether what it draws still goes on at its last line, where it would be cut.
+private func ends(_ control: HWND) -> (drawn: Bool, cut: Bool) {
+    var r = RECT()
+    GetClientRect(control, &r)
+    let screen = GetDC(nil), dc = CreateCompatibleDC(screen), bitmap = CreateCompatibleBitmap(screen, r.right, r.bottom)
+    defer { DeleteDC(dc); DeleteObject(bitmap); ReleaseDC(nil, screen) }
+    SelectObject(dc, bitmap)
+    SendMessageW(control, UINT(WM_PRINTCLIENT), WPARAM(UInt(bitPattern: dc)), LPARAM(PRF_CLIENT | PRF_ERASEBKGND))
+    let page = GetPixel(dc, 0, 0)
+    let line = { (y: LONG) in (0..<r.right).contains { GetPixel(dc, $0, y) != page } }
+    return ((0..<r.bottom).contains(where: line), line(r.bottom - 1))
+}
+
 extension WindowsPillTests {
     @Test(arguments: [96, 144]) func theRowOfTheKeysIsAsHighAsTheMacs(_ scale: Int) throws {
         let keys = SettingsLine.keys(["Ctrl", "Alt", "Espaço"])
         let settings = HiddenSettings([.page(.shortcut, title: "Atalho"), keys, .row("Um nome")])
         defer { settings.host.stop() }
         settings.size(760, 560, scale: scale)
-        func high() throws -> LONG { let r = try settings.rect(settings.named("Ctrl + Alt + Espaço", "STATIC")); return r.bottom - r.top }
+        // The control is the row and 8 points under it, where the shadow goes; what comes next starts from the row.
+        func high() throws -> LONG { let r = try settings.rect(settings.named("Ctrl + Alt + Espaço", "STATIC")); return r.bottom - r.top - settings.pixels(8) }
         #expect(try high() == settings.pixels(128))
+        #expect(try ends(settings.named("Ctrl + Alt + Espaço", "STATIC")) == (drawn: true, cut: false))
         // Where the guide tries the voice, the Mac gives them more room.
         settings.open([.page(.shortcut, title: "Atalho"), keys, .row("Ouvindo…", "Continue", mark: .microphone, on: .heard)])
         #expect(try high() == settings.pixels(156))
