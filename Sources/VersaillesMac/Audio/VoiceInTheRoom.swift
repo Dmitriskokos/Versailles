@@ -48,9 +48,9 @@ public enum VoiceInTheRoom {
         await MusicFilter.shared.whoSaid(words, at: times, since: began, from: .request, comparingWith: player(for: .request))
     }
 
-    /// The same by the sound alone, at once.
+    /// The same by the sound alone, at once, of a whole sentence.
     public static func measureBySound(_ words: Transcript) -> MeasuredVoice? {
-        MusicFilter.shared.voiceOrigin(ofWordsAt: words.wordTimes, since: words.earliestStart, from: .request).measured
+        MusicFilter.shared.whoSaidBySound(words.text, at: words.wordTimes, since: words.earliestStart, from: .request)
     }
 
     /// Of the microphone that waits for the name, in the open window after a request.

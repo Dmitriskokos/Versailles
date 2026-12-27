@@ -244,12 +244,26 @@ final class MusicFilter: @unchecked Sendable {
     /// `WakeController` says when they are ``decided(_:from:)``. The same words asked about again with their sound gone have the answer
     /// they had: the panel asks for the conversation, and then for the question they answer.
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
-        let said = words.hashValue, known = flagLock.withLock { answers[microphone] }
-        let measured = await measured(words, at: times, since: began, from: microphone, comparingWith: player)
-            ?? (times != nil && known?.times == times && known?.words == said ? known?.measured : nil)
-        if let measured, let times { flagLock.withLock { answers[microphone] = (times, said, measured) } }
-        if measured != nil, microphone == .request { decided(times, from: microphone) }
-        return measured
+        settled(await measured(words, at: times, since: began, from: microphone, comparingWith: player), of: words, at: times, from: microphone)
+    }
+
+    /// The same by the sound alone, at once, of words that ask for nothing: when it tells, nobody else asks about them.
+    func whoSaidBySound(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone) -> MeasuredVoice? {
+        settled(voiceOrigin(ofWordsAt: times, since: began, from: microphone).measured, of: words, at: times, from: microphone)
+    }
+
+    /// Keeps the answer, and lets the sound of a request go.
+    private func settled(_ measured: MeasuredVoice?, of words: String, at times: [UInt64]?, from microphone: Microphone) -> MeasuredVoice? {
+        guard let times else { return measured }
+        let said = words.hashValue
+        let answer = flagLock.withLock { () -> MeasuredVoice? in
+            let known = answers[microphone]
+            guard let answer = measured ?? (known?.times == times && known?.words == said ? known?.measured : nil) else { return nil }
+            answers[microphone] = (times, said, answer)
+            return answer
+        }
+        if answer != nil, microphone == .request { decided(times, from: microphone) }
+        return answer
     }
 
     private func measured(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
