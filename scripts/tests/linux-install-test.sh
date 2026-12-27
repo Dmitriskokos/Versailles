@@ -6,9 +6,22 @@ umask 022
 
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 for tool in fakeroot dpkg-deb openssl; do command -v "$tool" > /dev/null || { echo "SKIP: $tool is not here"; exit 0; }; done
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/versailles-install-test.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
-export WORK ROOT="$WORK/computer"
+if [[ "${1:-}" != in-session ]]; then
+    # In a session of its own, which ends with this one, however it ends: one of its tests kills the installer and leaves orphans. And
+    # with nothing open that came from outside: an orphan would hold the lock of whoever runs this.
+    for open in /proc/$$/fd/*; do
+        open="${open##*/}"
+        if (( open > 2 && open != 255 )); then eval "exec $open>&-"; fi
+    done
+    export WORK="$(mktemp -d "${TMPDIR:-/tmp}/versailles-install-test.XXXXXX")"
+    setsid "$0" in-session &
+    session=$!
+    trap 'pkill -KILL -s "$session" || true; rm -rf "$WORK"' EXIT
+    trap 'exit 1' HUP INT TERM
+    wait "$session"
+    exit
+fi
+export ROOT="$WORK/computer"
 PROGRAMS="$ROOT/usr/lib/versailles" KEPT="$ROOT/var/lib/versailles"
 mkdir -p "$WORK/bin"
 
@@ -30,15 +43,18 @@ cat > "$WORK/bin/apt-get" <<END
 echo "\$*" >> "$WORK/asked"
 [ ! -e "$WORK/is-busy" ] || { echo "E: Could not get lock /var/lib/dpkg/lock-frontend."; exit 100; }
 [ ! -e "$WORK/is-offline" ] || { echo "E: Failed to fetch something"; exit 100; }
+[ ! -e "$WORK/is-interrupted" ] || { echo "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem."; exit 100; }
 for package; do case "\$package" in *.deb) break ;; esac; done
-if [ -e "$WORK/power-goes" ]; then rm "$WORK/power-goes"; $real --unpack "\$package"; 
-    parent=\$PPID
-    while tr '\\0' ' ' < /proc/\$parent/cmdline | grep -q '^/bin/bash -p'; do next=\$(cut -d' ' -f4 /proc/\$parent/stat); kill -9 \$parent; parent=\$next; done
-    exit 1
-fi
+if [ -e "$WORK/power-goes" ]; then rm "$WORK/power-goes"; $real --unpack "\$package"; exec env -u LD_PRELOAD timeout 20 "$WORK/bin/cuts-the-power" "\$PPID"; fi
 if [ -e "$WORK/fills-the-disk" ]; then rm "$WORK/fills-the-disk"; $real -i "\$package"; code=\$?; env -u LD_PRELOAD chmod -R a-w "$KEPT"; exit \$code; fi
 if [ -e "$WORK/stops-halfway" ]; then rm "$WORK/stops-halfway"; [ ! -e "$WORK/is-offline-after" ] || mv "$WORK/is-offline-after" "$WORK/is-offline"; $real --unpack "\$package"; exit 100; fi
 exec $real -i "\$package"
+END
+# Kills the installer. Without the library of fakeroot: it waits forever for an answer of a fakeroot that ended.
+cat > "$WORK/bin/cuts-the-power" <<'END'
+#!/bin/sh
+parent=$1
+while tr '\0' ' ' < "/proc/$parent/cmdline" | grep -q '^/bin/bash -p'; do next=$(cut -d' ' -f4 "/proc/$parent/stat"); kill -9 "$parent"; parent=$next; done
 END
 cat > "$WORK/bin/df" <<END
 #!/bin/sh
@@ -83,7 +99,7 @@ computer_with() {
 }
 asks() {
     CODE=0
-    PKEXEC_UID="${PERSON-1000}" fakeroot "$WORK/versailles-install" "$@" < "${INPUT:-/dev/null}" > "$WORK/log" 2>&1 || CODE=$?
+    PKEXEC_UID="${PERSON-1000}" timeout -k 5 60 fakeroot "$WORK/versailles-install" "$@" < "${INPUT:-/dev/null}" > "$WORK/log" 2>&1 || CODE=$?
 }
 updates_to() { INPUT="$WORK/versailles_${2:-$1}_amd64.deb" asks install "$1" "$list" "$signature"; }
 
@@ -204,6 +220,15 @@ asks back
 check "back after that too" ended 0 1.0.0
 touch "$WORK/stops-halfway"; updates_to 1.0.1; updates_to 1.0.1; cp "$KEPT/previous-1.0.0.deb" "$KEPT/previous-1.0.1.deb"; touch "$WORK/stops-halfway"; asks back
 check "stopped halfway, with the system still able to end it, it ends at once" ended 0 1.0.0
+updates_to 1.0.1
+touch "$WORK/is-interrupted"; asks back
+check "apt refuses all until the system is put in order: dpkg alone goes back" ended 0 1.0.0
+rm "$WORK/is-interrupted"; updates_to 1.0.1
+touch "$WORK/is-interrupted" "$WORK/is-stuck"; asks back; rm "$WORK/is-interrupted" "$WORK/is-stuck"
+check "neither of the two works: nothing changed" ended 14 1.0.1
+check "and the copy waits" keeps 1.0.0
+touch "$WORK/is-busy"; asks back; rm "$WORK/is-busy"
+check "nor with another installer at work" ended 13 1.0.1
 computer_with 1.0.0
 touch "$WORK/power-goes"; updates_to 1.0.1
 check "the power went as the new one went in" is_half 1.0.1
@@ -218,4 +243,6 @@ head -c 400 "$KEPT/previous-1.0.0.deb" > "$WORK/half"; cat "$WORK/half" > "$KEPT
 check "or half of it" ended 14 1.0.1
 fakeroot "$WORK/bin/dpkg" -r versailles > "$WORK/log" 2>&1
 check "taken out, nothing of it stays" test ! -e "$KEPT"
+ends_alone() { ! pgrep -s 0 -f "^/bin/sh $WORK/bin/|^faked" > "$WORK/log"; }
+check "and nothing of these tests is still running" ends_alone
 exit "$FAIL"

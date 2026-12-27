@@ -79,12 +79,16 @@ starts() {
 
 is_in() { [[ "$(state)" == "installed $1" ]] && starts "$1"; }
 
-# Puts a version that was here before in its place again, whatever is there now. What it needs of the system is here already: with
-# `apt` in trouble too, `dpkg` alone does it.
+# Puts a version that was here before in its place again, whatever is there now. What it needs of the system is here already, so `dpkg`
+# alone does it when `apt` is in trouble too: it refuses everything after an exchange that stopped in the middle.
 restore() {
-    put_in "$1" --allow-downgrades --reinstall || true
-    is_in "$2" || dpkg -i "$1" > /dev/null 2>&1 < /dev/null 9>&- || true
-    is_in "$2"
+    local result=0
+    put_in "$1" --allow-downgrades --reinstall || result=$?
+    if is_in "$2"; then return 0; fi
+    # That one has the lock of the system: `dpkg` would not go in either.
+    if (( result == BUSY )); then return "$BUSY"; fi
+    dpkg -i "$1" > /dev/null 2>&1 < /dev/null 9>&- || true
+    is_in "$2" || return "$FAILED"
 }
 
 # A copy that serves. Its version is in its name: there is never one without the other.
@@ -161,12 +165,12 @@ put_back() {
     needs_room "$(size "$(dpkg-deb -f "$copy" Installed-Size)")"
     printf '%s\n' "$here" > "$work/refused"
 
-    put_in "$copy" --allow-downgrades --reinstall || result=$?
+    # The copy stays until the version is whole and starts: what stopped in the middle is asked for again.
+    restore "$copy" "$version" || result=$?
     if (( result == BUSY )) || { (( result != 0 )) && [[ "$before" == "installed "* ]]; }; then
         if [[ "$(state)" == "$before" ]]; then refuse "$result" "nothing changed"; fi
     fi
-    # The copy stays until the version is whole and starts: what stopped in the middle is asked for again.
-    is_in "$version" || restore "$copy" "$version" || refuse "$STUCK" "neither version is whole"
+    (( result == 0 )) || refuse "$STUCK" "neither version is whole"
     if [[ "$version" != "$here" ]]; then mv -f "$work/refused" "$KEPT/refused" || true; fi
     rm -f "$copy" || true
 }
