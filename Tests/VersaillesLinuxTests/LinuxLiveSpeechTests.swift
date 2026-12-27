@@ -111,8 +111,8 @@ private final class UnansweredOverlay: Overlay {
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
             await assembly.setSilentMode(true)
             await assembly.start()
-            assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
-                                          InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
+            await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
+                                    InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
         }
 
         /// The person goes on talking until something happens. Half a second of it at most once they are heard: a test hears faster than the

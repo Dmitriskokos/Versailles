@@ -148,7 +148,7 @@ private struct Echo: SpeechToTextProvider {
         assembly.test = .init(observer: EditorInFront(), executor: hands)
         await assembly.setSilentMode(true)
         await assembly.start()
-        assembly.catalog.replaceApps(["Calculadora", "Relógio"].map { InstalledApp(displayName: $0, bundleID: "org.example.\($0)", path: "/usr/bin/true") })
+        await assembly.hasOnly(["Calculadora", "Relógio"].map { InstalledApp(displayName: $0, bundleID: "org.example.\($0)", path: "/usr/bin/true") })
         let events = await assembly.eventBus.subscribe()
         let request = Task { await assembly.submitText("abra a calculadora e abra o relógio") }
         await hands.isWorking()
@@ -173,7 +173,7 @@ private struct Echo: SpeechToTextProvider {
         assembly.test = .init(observer: EditorInFront(), executor: hands)
         await assembly.setSilentMode(true)
         await assembly.start()
-        assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculadora", path: "/usr/bin/true")])
+        await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculadora", path: "/usr/bin/true")])
         hands.letGo()
         await assembly.personLeft()
         await assembly.submitText("abra a calculadora")
