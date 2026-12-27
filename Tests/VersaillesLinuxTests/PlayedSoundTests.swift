@@ -120,6 +120,16 @@ import VersaillesCore
         #expect(await sound.whoSaid(said.joined(separator: " "), at: (heardAt + [first + 400]).map(moment), read: read) == .loudspeaker)
     }
 
+    /// A likeness to what played that is only within the words is chance: what the microphone heard before them decides. The
+    /// words that were playing are still looked for.
+    @Test(arguments: [("abre janela", .room), ("sim agora", .loudspeaker)] as [(String, MeasuredVoice)])
+    func inTheEarsALikenessWithinTheWordsIsChance(played: String, who: MeasuredVoice) async {
+        let read: ParakeetHearing = { _ in ParakeetReading(text: played, wordMarks: [14_400, 14_400 + 10 * PlayedSound.block, 14_400 + 20 * PlayedSound.block]) }
+        let said = await heard(blocks: 380, saidFrom: 300, words: "sim", outputs: { _ in Int32(VERSAILLES_LINUX_AUDIO_FOR_THE_EARS) },
+                               delay: { $0 >= 300 ? 640 : nil }, read: read)
+        #expect(said.who == who)
+    }
+
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {
         let sound = PlayedSound()
         let samples = (0..<block).map { Int16($0) }

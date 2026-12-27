@@ -21,6 +21,9 @@ final class PlayedSound: @unchecked Sendable {
     /// The last block heard while another output played, and whether the usual one says it is for the ears.
     private var elsewhereAt: UInt64?
     private var isForTheEars = false
+    /// Since when this loudspeaker is compared, and the blocks of the last seconds in which the microphone gave anything.
+    private var comparedSince: UInt64 = 0
+    private var soundAt: [UInt64] = []
 
     /// One block of the microphone, and what comes out for it: itself with nothing playing, and otherwise one of some blocks
     /// before, clean, with the moment it was heard. `reference`, `volume`, `loudspeaker`, `outputs` and `endedAt`:
@@ -38,6 +41,13 @@ final class PlayedSound: @unchecked Sendable {
         if loudspeaker != self.loudspeaker {
             if self.loudspeaker != 0 { room.forget() }
             self.loudspeaker = loudspeaker
+            lock.withLock { (comparedSince, soundAt) = (endedAt, []) }
+        }
+        if samples.contains(where: { abs($0) > Self.quietest }) {
+            lock.withLock {
+                soundAt.removeAll { $0 + Self.stretch * UInt64(Self.stretchesBefore) < endedAt }
+                soundAt.append(endedAt)
+            }
         }
         if !hasPlayed, let reference { hasPlayed = reference.left.contains { $0 != 0 } || reference.right.contains { $0 != 0 } }
         let speech = speech ?? CleanSpeech(room: room, rehearses: false, evidence: evidence)
@@ -91,21 +101,29 @@ final class PlayedSound: @unchecked Sendable {
         switch comparison.origin {
         case .loudspeaker: return .loudspeaker
         case .partly: return .mixed
-        // One word may be the played one written another way ("OK" for "Okay").
-        case .room where comparison.compared < 2 && !comparison.isOneClearWord && !spoken.isEmpty
-            && !(lock.withLock { isForTheEars } && !knowsTheDelay && heardNothing(of: played, upTo: times)): return .partly
-        // Asked over what has no words too, unlike on the Mac: this reader wrote nothing of some pieces of a film, whose own words
-        // had a rhythm of 0.7 to 0.9 with it. Nobody's over music went above 0.3.
-        case .room: return VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: comparison.compared) ? .room : .partly
+        case .room:
+            // In an output for the ears, with nothing of what played heard before the words, a likeness within them is chance.
+            if lock.withLock({ isForTheEars }), !knowsTheDelay, heardNothing(before: times) { return .room }
+            // One word may be the played one written another way ("OK" for "Okay").
+            if comparison.compared < 2, !comparison.isOneClearWord, !spoken.isEmpty { return .partly }
+            // Asked over what has no words too, unlike on the Mac: this reader wrote nothing of some pieces of a film, whose own
+            // words had a rhythm of 0.7 to 0.9 with it. Nobody's over music went above 0.3.
+            return VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: comparison.compared) ? .room : .partly
         }
     }
 
-    /// Whether the microphone heard nothing of what played, at any delay, in the seconds up to the words, with a second of
-    /// sound or more before them to hear. It asks more of an output than what it says it is.
-    private func heardNothing(of played: (samples: [Float], start: Double), upTo times: [UInt64]) -> Bool {
-        guard let first = times.min(), var end = times.max() else { return false }
-        let before = max(0, Int((Double(first) / 1e9 - played.start) * EchoCanceller.sampleRate))
-        guard played.samples.prefix(before).count(where: { $0 != 0 }) >= Int(EchoCanceller.sampleRate) else { return false }
+    /// Whether the microphone heard nothing of what played before the words, at any delay, with a second of sound or more there
+    /// to hear. It asks more of an output than what it says it is.
+    private func heardNothing(before times: [UInt64]) -> Bool {
+        guard let first = times.min(), let played = evidence.played(around: times, lead: PlayedWords.beforeWhenLate + Self.margin,
+                                                                     trail: PlayedWords.after) else { return false }
+        let count = max(0, Int((Double(first) / 1e9 - played.start) * EchoCanceller.sampleRate))
+        guard played.samples.prefix(count).count(where: { $0 != 0 }) >= Int(EchoCanceller.sampleRate) else { return false }
+        var end = first - min(first, Self.voiceBefore)
+        // A microphone that gave nothing all that time did not hear it.
+        let (since, sounds) = lock.withLock { (comparedSince, soundAt) }
+        let from = end - min(end, Self.stretch * UInt64(Self.stretchesBefore))
+        if since + Self.stretch <= end, !sounds.contains(where: { $0 > from && $0 <= end }) { return true }
         var isTold = false
         // As many stretches as ``VoiceEvidence/delay(ofWordsAt:after:)`` looks at in one.
         for _ in 0..<Self.stretchesBefore where end > Self.stretch {
@@ -121,6 +139,10 @@ final class PlayedSound: @unchecked Sendable {
     private static let stretch: UInt64 = 3_200_000_000
     private static let stretchesBefore = 3
     private static let elsewhereStays: UInt64 = 3_000_000_000
+    /// A voice may begin a little before the time of its first word.
+    private static let voiceBefore: UInt64 = 300_000_000
+    /// Less than this is no sound of anything.
+    private static let quietest: Float = 1e-3
     /// Seconds more of what played: a word that starts right at its edge is not understood.
     private static let margin = 0.2
 }
