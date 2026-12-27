@@ -479,6 +479,13 @@ actor CountingHands: StepExecutor {
         let app = try await App(hears: "abra a calculadora"), before = Before()
         before.session = app.assembly.currentSession()
         #expect(before.session != nil)
+        // With a request behind it: what hears and follows the session has had its part.
+        app.keys(.pressed, at: 0)
+        try await app.listens()
+        app.say()
+        app.keys(.released, at: 2_000)
+        try await app.acts()
+        try await app.rests()
         await app.assembly.sessionPartsChanged().value
         try await eventually("the one before is gone") { before.session == nil }
         await app.end()
