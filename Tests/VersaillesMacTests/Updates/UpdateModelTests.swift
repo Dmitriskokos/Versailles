@@ -64,6 +64,24 @@ final class UpdateModelTests {
         }
     }
 
+    /// Time that only passes when the test says so.
+    @MainActor private final class Hands {
+        private(set) var now = Date(timeIntervalSinceReferenceDate: 0)
+        private var waiting: [(until: Date, resume: CheckedContinuation<Void, Never>)] = []
+        var isAwaited: Bool { !waiting.isEmpty }
+
+        func pause(_ seconds: TimeInterval) async {
+            await withCheckedContinuation { waiting.append((now.addingTimeInterval(seconds), $0)) }
+        }
+
+        func pass(_ seconds: TimeInterval) {
+            now.addTimeInterval(seconds)
+            let due = waiting.filter { $0.until <= now }
+            waiting.removeAll { $0.until <= now }
+            due.forEach { $0.resume.resume() }
+        }
+    }
+
     private let bench = Bench()
     private let settings: UpdateSettings
     private let old = AppVersionNumber("0.2.1")!, new = AppVersionNumber("0.2.2")!
@@ -100,6 +118,11 @@ final class UpdateModelTests {
 
     private func model(canReplace: Bool = true, now: @escaping () -> Date = Date.init) -> UpdateModel {
         UpdateModel(current: old, canReplace: canReplace, settings: settings, work: bench.work(), now: now)
+    }
+
+    private func model(on hands: Hands) -> UpdateModel {
+        UpdateModel(current: old, canReplace: true, settings: settings, work: bench.work(), now: { hands.now },
+                    pause: { await hands.pause($0) })
     }
 
     @Test func bringsANewVersionAndPutsItInWhenLeaving() async throws {
@@ -331,6 +354,62 @@ final class UpdateModelTests {
         bench.state.withLock { $0.offer = next }
         await model.look(asked: false)
         #expect(told.count == 2)
+    }
+
+    @Test func aVersionFoundAsThePersonSignsInIsToldOnceAfterTheQuiet() async throws {
+        let offer = try offer()
+        bench.state.withLock { $0.offer = offer }
+        let hands = Hands(), model = model(on: hands)
+        var told: [String] = []
+        model.announce = { told.append($0); return true }
+        model.openedAtSignIn()
+        await model.look(asked: false)
+        await pollWhile { !hands.isAwaited }
+        hands.pass(UpdateModel.quietAfterSignIn - 1)
+        model.settled()
+        #expect(told.isEmpty && settings.announced == nil)
+        hands.pass(1)
+        await pollWhile { told.isEmpty }
+        model.settled()
+        #expect(told == [UpdateText().notice(.ready(new))] && settings.announced == new)
+    }
+
+    @Test func theFirstUseEndsTheQuietAndTheNoticeComesAfterIt() async throws {
+        let offer = try offer()
+        bench.state.withLock { $0.offer = offer }
+        let hands = Hands(), model = model(on: hands)
+        var free = true, told: [String] = []
+        model.isFree = { free }
+        model.announce = { told.append($0); return true }
+        model.openedAtSignIn()
+        await model.look(asked: false)
+        await pollWhile { !hands.isAwaited }
+        free = false
+        model.personUsedTheApp()
+        #expect(told.isEmpty, "not over what the person just started")
+        free = true
+        model.settled()
+        #expect(told == [UpdateText().notice(.ready(new))])
+        hands.pass(UpdateModel.quietAfterSignIn)
+        #expect(told.count == 1)
+    }
+
+    @Test func aNoticeWithNoRoomWhenTheQuietEndsIsTriedAgain() async throws {
+        let offer = try offer()
+        bench.state.withLock { $0.offer = offer }
+        let hands = Hands(), model = model(on: hands)
+        var room = false, tries = 0
+        model.announce = { _ in tries += 1; return room }
+        model.openedAtSignIn()
+        await model.look(asked: false)
+        await pollWhile { !hands.isAwaited }
+        hands.pass(UpdateModel.quietAfterSignIn)
+        await pollWhile { tries == 0 || !hands.isAwaited }
+        #expect(settings.announced == nil)
+        room = true
+        hands.pass(10)
+        await pollWhile { settings.announced == nil }
+        #expect(tries == 2 && settings.announced == new)
     }
 
     @Test func saysOnceThatItWasUpdated() async throws {

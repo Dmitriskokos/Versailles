@@ -45,11 +45,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         super.init()
     }
 
-    private var wasLaunchedAtLogin = false
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         let atLogin = MacLoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
-        wasLaunchedAtLogin = atLogin
         if !testing, AppLocation.mustMove() {
             mustMove = true
             if !atLogin { AppLocation.askToMove() }
@@ -156,6 +153,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             app.recoverVolume()
             let updates = UpdateModel.live()
+            if atLogin { updates.openedAtSignIn() }
             self.updates = updates
             app.model.updates = updates
             updates.isFree = { [weak self] in self?.demo == nil && self?.app.isFree == true }
@@ -204,6 +202,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The app lives in the menu bar: opening it again from Applications shows its window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !mustMove, !automatic, demo == nil else { return false }
+        updates?.personUsedTheApp()
         show(ReopenedApp.window(ready: app.model.ready, loading: app.model.busy, step: app.model.state.currentStep))
         return false
     }
@@ -283,14 +282,15 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Not over what the person is typing, and never for opening the session: an update found at sign-in waits for the menu.
+    /// Not over what the person is typing.
     private func announce(_ text: String) -> Bool {
-        guard !wasLaunchedAtLogin, configured, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 5
+        guard configured, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 5
         else { return false }
         return overlay.showNotice(UpdateText().noticeTitle, text)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        updates?.personUsedTheApp()
         showUpdate()
         let wake = app.model.wake
         let missing = wake.unavailability ?? (wake.downloadProgress == nil ? nil : .speechModelNotInstalled)
@@ -334,6 +334,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.image = MenuIcon.image(for: state)
         item.button?.toolTip = "Versailles · \(state.dobraTitle)"
         if state == .idle { app.settled() }
+        if ![.idle, .interrupted, .error].contains(state) { updates?.personUsedTheApp() }
         if once { print("Dobra state=\(state.rawValue) template=\(item.button?.image?.isTemplate == true)") }
     }
 
