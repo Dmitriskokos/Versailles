@@ -5419,6 +5419,7 @@ public actor SessionCoordinator {
         var screenBeforeLastActed: AccessibilitySnapshot?
         var repeatRefused = false
         var pictureRefused = false
+        var playKeyRefused = false
         // The click on the picture of a media that may not have been started: one, and then its bar is looked for.
         var pictureClick: UUID?
         // The screen before the last page was opened, and whether its results were already waited for.
@@ -5806,6 +5807,23 @@ public actor SessionCoordinator {
                             pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                 pendingPlannerNote, RepeatedStepGuard.note(for: step.action, request: transcript.text)
                             )
+                            shouldReplan = true
+                            return .goesOn
+                        }
+                        if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey, !observationIsPartial,
+                           currentObservation?.snapshot.isPageUnread == true,
+                           UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()) {
+                            // Never run and never in the journal: it would play something else.
+                            diagnose("step refused action=press reason=pageNotRead\(playKeyRefused ? " again; turn finished" : "; one new round")")
+                            guard !playKeyRefused else {
+                                await finishHere(telling: SpokenMessages.pageNotRead(acted: !worked.isEmpty), generation: generation)
+                                return .turnOver
+                            }
+                            playKeyRefused = true
+                            // The page may have come while the model answered.
+                            _ = await readScreenAnew(generation: generation)
+                            guard canContinueGeneration(generation) else { return .turnOver }
+                            pendingPlannerNote = PlannerRoundPolicy.joinedNotes(pendingPlannerNote, UnreadPage.playKeyNote)
                             shouldReplan = true
                             return .goesOn
                         }

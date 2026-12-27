@@ -48,14 +48,19 @@ struct UnreadPageTests {
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
-        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
+        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false, opens: AccessibilitySnapshot? = nil
     ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
         let rounds = Rounds(answers)
         let image = picture ? ImagePayload(data: Data([1]), mimeType: "image/jpeg", pixelWidth: 800, pixelHeight: 600) : nil
+        let isOpen = Flag()
         let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
+            if let opens {
+                if action != .wait(milliseconds: 0) { isOpen.raise() }
+                if isOpen.isUp { return ObservationUpdate(snapshot: opens, image: image, generation: UInt64(index + 2)) }
+            }
             // Only another reading shows the page, never the wait after a step.
             if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), image: image, generation: UInt64(index + 2)) }
             return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
@@ -87,7 +92,7 @@ struct UnreadPageTests {
         await turn.value
         let pressed = await harness.executor.executedSteps.map { step -> String in
             switch step.action {
-            case let .performElementAction(id, _): PostScreens.name(id)
+            case let .performElementAction(id, _): id.rawValue.contains("/") ? PostScreens.name(id) : id.rawValue
             case ScreenIntentResolver.mediaKey: "key"
             default: "\(step.action)"
             }
@@ -178,6 +183,56 @@ struct UnreadPageTests {
         let play = await say("toca o vídeo", over: never, then: never, answers: [[reload]] + Array(repeating: [.control(.done)], count: 4), picture: true)
         #expect(play.shown.count >= 2 && play.pressed.count == 1 && !play.pressed.contains("key"), "\(play)")
         #expect(play.told.contains(PlaybackRequest.notPlayingMessage(opened: true)), "nothing plays, and it says so: \(play)")
+    }
+
+    // MARK: - The play key goes to whatever plays media, not to the page
+
+    private static let key = PlannedStep.action(LoopTestFixtures.step(ScreenIntentResolver.mediaKey))
+    private static let place = PlannedStep.action(LoopTestFixtures.step(.click(target: .point(Point(x: 700, y: 400)), button: .left, count: 1)))
+
+    /// With nothing playing, the key opens the music application. The model is told once, and then the person is.
+    @Test(arguments: ["toca o vídeo", "play the video", "pausa o vídeo"])
+    func aModelDoesNotPressThePlayKeyOverAPageThatNeverCame(said: String) async {
+        let never = Self.unread(.noPage)
+        let did = await say(said, over: never, then: never, answers: [[Self.key], [Self.key], [Self.key]], picture: true)
+        #expect(did.pressed.isEmpty && did.shown == [true, true], "\(did)")
+        #expect(did.told.contains(SpokenMessages.pageNotRead()), "\(did)")
+    }
+
+    /// Told that the key was not pressed, it presses what it sees.
+    @Test func itStillActsOnThePlayerOfThePicture() async {
+        let never = Self.unread(.noPage)
+        let did = await say("toca o vídeo", over: never, then: never, answers: [[Self.key], [Self.place]] + Array(repeating: [.control(.done)], count: 4), picture: true)
+        #expect(did.pressed.count == 1 && did.pressed.first?.contains("click") == true, "\(did)")
+    }
+
+    /// The music that is asked for by its name, and a pause of what is heard, are what the key is for.
+    @Test(arguments: [("toca a música", false), ("pausa a música", true), ("pausa o vídeo", true)])
+    func theKeyIsStillPressedForWhatIsHeard(said: String, sound: Bool) async {
+        let never = Self.unread(.noPage)
+        let did = await say(said, over: never, then: never, sound: sound, answers: [[Self.key]] + Array(repeating: [.control(.done)], count: 4), picture: true)
+        #expect(did.pressed == ["key"], "\(said) \(did)")
+    }
+
+    @Test(arguments: [
+        ("toca o vídeo", false, true), ("toca o vídeo", true, true), ("play the video", nil, true), ("dá play", false, true), ("pausa o vídeo", false, true),
+        ("pause the video", nil, true), ("pause the video", true, false), ("toca a música", false, false), ("pausa a música", nil, false), ("toca Queen", false, false),
+    ] as [(String, Bool?, Bool)])
+    func whenTheKeyIsRefused(said: String, sound: Bool?, isRefused: Bool) {
+        #expect(UnreadPage.refusesThePlayKey(for: LoopTestFixtures.transcript(said), audioPlaying: sound) == isRefused)
+    }
+
+    // MARK: - A video of a list, by its name
+
+    /// Measured on the real thing: asked over the first reading, the model pointed at places of the picture. Four of five were refused as covered, and
+    /// one fell on a part of the card with no link, so there was a second click. Read first, the video is pressed once, and no model is asked.
+    @Test(arguments: Way.allCases)
+    func theVideoOfAListIsPressedOnceAndNoPlaceOfThePictureIs(way: Way) async {
+        var list = VideoGrid.page()
+        list.app = PostScreens.app
+        let did = await say("abre o vídeo do gato astronauta", over: Self.unread(way), then: list, picture: true, opens: Self.page(plays: true, generation: 3))
+        #expect(did.pressed.count == 1 && did.shown.isEmpty, "\(way) \(did)")
+        #expect(["p0", "t0"].contains { did.pressed.first?.contains($0) == true }, "\(way) \(did)")
     }
 
     @Test(arguments: ["toca o vídeo", "clica no botão azul"])

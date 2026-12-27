@@ -22,6 +22,19 @@ enum UnreadPage {
         return decision.actions.isEmpty && AskedHere(transcript, on: nil)?.isOnlyHere == true
     }
 
+    /// Whether a model may not press the play key for `transcript` over a page that was not read. The key goes to whatever plays media in the system,
+    /// not to the page: with nothing playing, it opens the music application. It stays for the music or the sound, by its name, and for a pause of
+    /// what is heard.
+    static func refusesThePlayKey(for transcript: Transcript, audioPlaying: Bool?) -> Bool {
+        let words = FastPathEngine()
+        guard decides(transcript), !words.namesWhatIsHeard(transcript) else { return false }
+        let intent = words.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).intent
+        return !(intent == .media(.pause) && audioPlaying == true)
+    }
+
+    static let playKeyNote = "Your press of the play key was not run: the page in front was not read, and that key goes to any application that plays "
+        + "media, not to this page. Act on the player you see on this screen, or say it cannot be done."
+
     /// The first reading that shows something of the page. Nil when none does before the ceiling.
     static func read(on clock: TextModelWaitClock, by observer: any Observer) async throws -> ObservationUpdate? {
         let end = clock.now().advanced(by: ceiling)
