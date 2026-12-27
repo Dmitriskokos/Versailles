@@ -49,6 +49,14 @@ import VersaillesCore
         return (updates, model, kept)
     }
 
+    /// The page, once it was told of the updates: what they tell it waits for its turn there, and so does this.
+    private func page(of settings: WindowsSettings) async -> [SettingsLine] {
+        let turns = await settings.turns
+        await withCheckedContinuation { done in _ = turns.yield { _ in done.resume() } }
+        await settings.show(welcome: false)
+        return await settings.lines
+    }
+
     @Test func aNewVersionIsToldOnceAndSettingsOpenItsPage() async throws {
         let bench = try Bench()
         defer { bench.end() }
@@ -62,8 +70,8 @@ import VersaillesCore
         await updates.change(to: .idle)
         await updates.personReturned()
         #expect(computer.notices.count == 1 && computer.looks == 1)
-        await bench.settings.show(welcome: false)
-        #expect(await bench.settings.lines.contains(.button("general.updates.page", UpdateText(preferredLanguages: ["pt-BR"]).openPage, .main)))
+        let lines = await page(of: bench.settings)
+        #expect(lines.contains(.button("general.updates.page", UpdateText(preferredLanguages: ["pt-BR"]).openPage, .main)))
         center.post(name: .versaillesUpdatePage, object: nil)
         for _ in 0..<1_000 where pages.isEmpty { await Task.yield() }
         #expect(pages == [UpdateSource.page(of: try #require(AppVersionNumber("0.3.1")))])
@@ -177,8 +185,7 @@ import VersaillesCore
         let bench = try Bench(languages: [language]) { $0.version = "0.3.0" }
         defer { bench.end() }
         _ = try opened(bench, offering: nil)
-        await bench.settings.show(welcome: false)
-        let lines = await bench.settings.lines, words = UpdateText(preferredLanguages: [language])
+        let lines = await page(of: bench.settings), words = UpdateText(preferredLanguages: [language])
         #expect(lines.contains(.button("general.updates.look", words.lookNow, .plain)))
         #expect(lines.contains(.toggle("general.updates.automatic", true, side: .left)))
         #expect(!SettingsLine.encode(lines).contains(words.automaticDetail), "nothing goes in by itself here")
