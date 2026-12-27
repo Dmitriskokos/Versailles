@@ -353,6 +353,8 @@ void versailles_win_ui_close_settings(void* handle);
 // Brightness of the main screen from 0 to 1; -1 when no screen says it.
 float versailles_win_brightness(void);
 int versailles_win_set_brightness(float level);
+// The levels the screen says it has, from 0 to 1 and in order. 0 when no screen says them.
+int versailles_win_brightness_levels(float *levels, int capacity);
 // Light or dark: 1 dark, 0 light, 2 when the apps and the system differ.
 int versailles_win_dark_mode(void);
 int versailles_win_set_dark_mode(int dark);

@@ -6,7 +6,9 @@ extension SystemControls {
     static func windows(volume: ListeningVolume) -> SystemControls {
         var controls = volume.controls
         controls.setBrightness = { change in
-            await SystemControls.brightness(change, read: {
+            var levels = [Float](repeating: 0, count: 256)
+            let count = versailles_win_brightness_levels(&levels, 256)
+            return await SystemControls.brightness(change, levels: Array(levels.prefix(Int(count))), read: {
                 let level = versailles_win_brightness()
                 return level >= 0 ? level : nil
             }, write: { versailles_win_set_brightness($0) != 0 })

@@ -116,6 +116,79 @@ struct SystemControlsTests {
         #expect(await SystemControls.settle({ $0 }, read: { false }, write: { false }, pause: {}) == .failed)
     }
 
+    /// A screen with a few levels of its own: what is written lands on one of them.
+    private final class Stepped {
+        let levels: [Float]
+        var level: Float
+        var writes = 0
+        private let roundsDown: Bool
+        init(_ count: Int, at level: Float, roundsDown: Bool = false) {
+            levels = (0..<count).map { Float($0) / Float(count - 1) }
+            (self.level, self.roundsDown) = (level, roundsDown)
+        }
+        func write(_ value: Float) -> Bool {
+            writes += 1
+            level = roundsDown ? levels.last { $0 <= value + 0.001 } ?? 0 : levels.min { abs($0 - value) < abs($1 - value) } ?? level
+            return true
+        }
+        func change(_ change: BrightnessChange, saysItsLevels: Bool) async -> SettingResult {
+            await SystemControls.brightness(change, levels: saysItsLevels ? levels : [],
+                                            read: { self.level }, write: { self.write($0) }, pause: {})
+        }
+    }
+
+    @Test(arguments: [true, false], [false, true])
+    func aScreenOfElevenLevelsGoesOneOfItsOwnAndSaysItDid(saysItsLevels: Bool, roundsDown: Bool) async {
+        let screen = Stepped(11, at: 0.5, roundsDown: roundsDown)
+        #expect(await screen.change(.up, saysItsLevels: saysItsLevels) == .changed)
+        #expect(abs(screen.level - 0.6) < 0.001)
+        #expect(await screen.change(.down, saysItsLevels: saysItsLevels) == .changed)
+        #expect(abs(screen.level - 0.5) < 0.001)
+        // Nearer to where it is than to any other level.
+        #expect(await screen.change(.percent(52), saysItsLevels: saysItsLevels) == .already)
+        let top = Stepped(11, at: 1)
+        #expect(await top.change(.up, saysItsLevels: saysItsLevels) == .already)
+        #expect(top.writes == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func aNumberIsTheNearestLevelTheScreenHas(saysItsLevels: Bool) async {
+        let coarse = Stepped(11, at: 0.5)
+        #expect(await coarse.change(.percent(33), saysItsLevels: saysItsLevels) == .changed)
+        #expect(abs(coarse.level - 0.3) < 0.001)
+        let fine = Stepped(101, at: 0.5)
+        #expect(await fine.change(.percent(33), saysItsLevels: saysItsLevels) == .changed)
+        #expect(abs(fine.level - 0.33) < 0.001)
+        #expect(await fine.change(.up, saysItsLevels: saysItsLevels) == .changed)
+        #expect(abs(fine.level - 0.39) < 0.001)
+    }
+
+    /// Some monitors claim a hundred levels and keep ten.
+    @Test func aScreenThatKeepsFewerLevelsThanItSaysStillDidWhatWasAsked() async {
+        var level: Float = 0.5
+        let claimed = (0...100).map { Float($0) / 100 }
+        let result = await SystemControls.brightness(.percent(33), levels: claimed, read: { level }, write: {
+            level = ($0 * 10).rounded() / 10
+            return true
+        }, pause: {})
+        #expect(result == .changed)
+        #expect(level == 0.3)
+    }
+
+    @Test func aScreenThatDoesNotMoveIsSaidSoAfterOneBiggerStep() async {
+        var writes: [Float] = []
+        let result = await SystemControls.brightness(.up, read: { 0.5 }, write: {
+            writes.append($0)
+            return true
+        }, pause: {})
+        #expect(result == .failed)
+        #expect(writes == [0.5625, 0.625])
+        // Far from what was asked, a screen that stayed put did not do it.
+        #expect(await SystemControls.brightness(.percent(30), read: { 0.5 }, write: { _ in true }, pause: {}) == .failed)
+        // A write the system refused is not excused by being near.
+        #expect(await SystemControls.brightness(.percent(53), read: { 0.5 }, write: { _ in false }, pause: {}) == .failed)
+    }
+
     /// "Automatic" that happens to be dark now would turn light at sunrise, so asking for dark still changes it.
     @Test func anAppearanceThatChangesByItselfIsNotYetTheOneAskedFor() async {
         var screen = (isDark: true, isAutomatic: true)

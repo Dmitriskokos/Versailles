@@ -8,6 +8,7 @@
 #include <physicalmonitorenumerationapi.h>
 #include <highlevelmonitorconfigurationapi.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace {
@@ -75,6 +76,29 @@ int builtInBrightness() {
     return percent;
 }
 
+int builtInLevels(float* into, int capacity) {
+    ComPtr<IWbemServices> services;
+    ComPtr<IWbemClassObject> screen;
+    if (!wmi(services) || !firstOf(services.get(), L"WmiMonitorBrightness", screen)) return 0;
+    VARIANT levels;
+    VariantInit(&levels);
+    int count = 0;
+    BYTE* values = nullptr;
+    LONG first = 0, last = -1;
+    if (SUCCEEDED(screen->Get(L"Level", 0, &levels, nullptr, nullptr)) && levels.vt == (VT_ARRAY | VT_UI1)
+        && SUCCEEDED(SafeArrayGetLBound(levels.parray, 1, &first)) && SUCCEEDED(SafeArrayGetUBound(levels.parray, 1, &last))
+        && SUCCEEDED(SafeArrayAccessData(levels.parray, reinterpret_cast<void**>(&values)))) {
+        while (count <= last - first && count < capacity) {
+            into[count] = static_cast<float>(values[count]) / 100.0f;
+            ++count;
+        }
+        SafeArrayUnaccessData(levels.parray);
+    }
+    VariantClear(&levels);
+    std::sort(into, into + count);
+    return count;
+}
+
 bool setBuiltInBrightness(int percent) {
     ComPtr<IWbemServices> services;
     ComPtr<IWbemClassObject> screen, kind, shape, asked;
@@ -124,6 +148,18 @@ float versailles_win_brightness(void) {
     if (level >= 0) return level;
     const int percent = builtInBrightness();
     return percent >= 0 ? static_cast<float>(percent) / 100.0f : -1.0f;
+}
+
+int versailles_win_brightness_levels(float* levels, int capacity) {
+    int count = 0;
+    const bool isExternal = onExternalScreen([&](HANDLE, DWORD least, DWORD, DWORD most) {
+        const DWORD steps = most - least;
+        for (DWORD step = 0; step <= steps && steps < static_cast<DWORD>(capacity); ++step) {
+            levels[count++] = static_cast<float>(step) / static_cast<float>(steps);
+        }
+        return true;
+    });
+    return isExternal ? count : builtInLevels(levels, capacity);
 }
 
 int versailles_win_set_brightness(float level) {
