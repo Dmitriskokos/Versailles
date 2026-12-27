@@ -137,6 +137,15 @@ public enum ConfirmationPreferencesStrings: Sendable {
         locale == .ptBR ? "Restaurar padrão" : "Restore defaults"
     }
 
+    /// The switch under the questions: ``StopOnUserInput``.
+    public static func stopOnInputTitle(locale: OnboardingLocale) -> String {
+        locale == .ptBR ? "Parar quando eu usar o mouse ou o teclado" : "Stop when I use the mouse or keyboard"
+    }
+
+    public static func stopOnInputDetail(locale: OnboardingLocale) -> String {
+        locale == .ptBR ? "Esc e “Versailles, para” sempre param." : "Esc and “Versailles, stop” always stop it."
+    }
+
     public static func blockedTitle(locale: OnboardingLocale) -> String {
         locale == .ptBR ? "Sempre bloqueado" : "Always blocked"
     }

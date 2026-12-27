@@ -160,6 +160,7 @@ Wayland, on virtual machines.
   click.
 - **Stops when told.** Say "stop" (or "pare"), press Escape twice (or once to
   close the bar or an open conversation), move or click the mouse, or press a key.
+  The mouse and keyboard part can be turned off in Settings, under Confirmations.
 
 Simple commands run on your computer without calling a model. Everything else
 needs a decision model.

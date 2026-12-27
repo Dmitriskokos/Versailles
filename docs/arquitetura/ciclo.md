@@ -136,7 +136,7 @@ Tudo o que compõe protocolos de plataforma fica no alvo portátil `VersaillesRu
 - O coordenador é um `actor`. Cada turno é **uma** `Task` raiz com filhas estruturadas: roteamento, geração, execução e fala.
 - **Interromper = cancelar a raiz.** A interrupção chega:
   - pelo Esc×2 (detector vivo durante a sessão);
-  - pelo mouse ou teclado do usuário (eventos não sintéticos);
+  - pelo mouse ou teclado do usuário (eventos não sintéticos), a não ser que a pessoa desligue isso nos Ajustes (`StopOnUserInput`, lido a cada evento pelo detector que o coordenador e o executor usam);
   - pela voz;
   - pela UI;
   - pelo `SafetyGate`.

@@ -42,28 +42,32 @@ public struct ExecutionInterruptDetector: Sendable {
     public var interruptOnMouseMove: Bool
     public var interruptOnMouseClick: Bool
     public var interruptOnKeyPress: Bool
+    /// What the person chose (``StopOnUserInput``), asked at each event of the mouse or the keyboard. Esc is never asked about.
+    public var stopsOnUserInput: @Sendable () -> Bool
 
     public init(
         doubleEscapeWindow: Duration = .seconds(1),
         interruptOnMouseMove: Bool = true,
         interruptOnMouseClick: Bool = true,
-        interruptOnKeyPress: Bool = true
+        interruptOnKeyPress: Bool = true,
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { StopOnUserInput.isOn() }
     ) {
         self.doubleEscapeTracker = DoubleEscapeTracker(window: doubleEscapeWindow)
         self.interruptOnMouseMove = interruptOnMouseMove
         self.interruptOnMouseClick = interruptOnMouseClick
         self.interruptOnKeyPress = interruptOnKeyPress
+        self.stopsOnUserInput = stopsOnUserInput
     }
 
     /// Evaluates one real user event and returns the interruption source when execution must stop.
     public mutating func consume(_ event: UserInputEvent) -> InterruptSource? {
         switch event {
         case .mouseMoved:
-            return interruptOnMouseMove ? .userMouse : nil
+            return interruptOnMouseMove && stopsOnUserInput() ? .userMouse : nil
         case .mouseClicked:
-            return interruptOnMouseClick ? .userMouse : nil
+            return interruptOnMouseClick && stopsOnUserInput() ? .userMouse : nil
         case .keyPressed:
-            return interruptOnKeyPress ? .userKeyboard : nil
+            return interruptOnKeyPress && stopsOnUserInput() ? .userKeyboard : nil
         case let .escapePressed(timestamp):
             return doubleEscapeTracker.recordEscape(at: timestamp) ? .escapeKey : nil
         }

@@ -7,6 +7,7 @@ struct ConfirmationSettingsView: View {
     let locale: OnboardingLocale
     @State private var model: ConfirmationSettingsModel
     @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage(StopOnUserInput.key) private var stopsOnUserInput = true
 
     init(locale: OnboardingLocale, store: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore()) {
         self.locale = locale
@@ -32,11 +33,12 @@ struct ConfirmationSettingsView: View {
                         row(Strings.title(category, locale: locale), detail, Binding(
                             get: { isOn(for: category) },
                             set: { model.set($0, for: category) }
-                        ))
+                        ), word: Strings.ask(locale: locale))
                     }
                 }
                 Text(Strings.sectionFooter(locale: locale)).font(.caption).foregroundStyle(.secondary)
             }
+            row(Strings.stopOnInputTitle(locale: locale), Strings.stopOnInputDetail(locale: locale), $stopsOnUserInput)
             VStack(alignment: .leading, spacing: 8) {
                 Label(Strings.blockedTitle(locale: locale), systemImage: "lock.fill").font(.headline)
                 Text(Strings.blockedDetails(locale: locale)).font(.callout)
@@ -50,9 +52,9 @@ struct ConfirmationSettingsView: View {
         category == .sendOrPublish ? model.preferences.asksWhenSaidWithoutShortcut : model.preferences.asks(before: category)
     }
 
-    private func row(_ title: String, _ example: String, _ isOn: Binding<Bool>) -> some View {
-        let selected = isOn.wrappedValue
-        let ask = Strings.ask(locale: locale)
+    /// `word`: beside the switch, what it does when it is on. Its card is then marked as chosen, as on Windows and Linux.
+    private func row(_ title: String, _ example: String, _ isOn: Binding<Bool>, word: String = "") -> some View {
+        let selected = isOn.wrappedValue && !word.isEmpty
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13.5, weight: .semibold))
@@ -61,10 +63,10 @@ struct ConfirmationSettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityHidden(true)
             Spacer(minLength: 10)
-            Toggle(ask, isOn: isOn)
+            Toggle(isOn: isOn) { if !word.isEmpty { Text(word) } }
             .toggleStyle(SetupSwitch())
             .fixedSize()
-            .accessibilityLabel("\(title), \(ask)")
+            .accessibilityLabel(word.isEmpty ? title : "\(title), \(word)")
             .accessibilityHint(Text(example))
         }
         .padding(.horizontal, 12)

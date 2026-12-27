@@ -55,6 +55,10 @@ const word = bounds('Ask before that');
 check(place(asked).get_x() > bounds('Send').get_x() && word.get_x() - place(asked).get_x() - place(asked).get_width() === 9, 'The word goes after its switch, 9 away, at the end of the row');
 check(asked.get_ancestor(Gtk.ListBoxRow).has_css_class('chosen'), 'What is asked before is marked');
 check(place(plain).get_x() < bounds('History').get_x() && !plain.get_ancestor(Gtk.ListBoxRow).has_css_class('chosen'), 'Other switches go before their words');
+draw(`window\tExample\npage\tasking\tAsking\nrow\tStop\tWhen the mouse moves\nswitch\tstop\t1\t\t\tright\n${close}`, 'asking');
+const [ending] = [...all(window.content, Gtk.Switch)];
+check(place(ending).get_x() > bounds('Stop').get_x() && !ending.get_ancestor(Gtk.ListBoxRow).has_css_class('chosen'), 'A switch that asks for the end of its row goes there, unmarked');
+draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk before that\nrow\tHistory\tOf the browser\nswitch\thistory\t1\n${close}`, 'asking');
 const button = [...all(window.content, Gtk.Button)].find(b => b.name === 'window.close'), end = place(button);
 check(Math.abs(end.get_x() + end.get_width() - 822) < 1 && end.get_height() === 32, 'The button that closes stays 42 from the edge');
 

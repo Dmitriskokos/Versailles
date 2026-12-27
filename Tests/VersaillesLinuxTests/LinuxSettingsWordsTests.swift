@@ -108,8 +108,10 @@ import VersaillesPlatform
         defer { bench.end() }
         typealias Shared = ConfirmationPreferencesStrings
         let locale = OnboardingLocale.system(preferredLanguages: [language])
-        #expect(await bench.settings.confirmationsPage.suffix(4) == [
-            .note(Shared.sectionFooter(locale: locale)), .group(Shared.blockedTitle(locale: locale), mark: .lock),
+        #expect(await bench.settings.confirmationsPage.suffix(6) == [
+            .note(Shared.sectionFooter(locale: locale)),
+            .row(Shared.stopOnInputTitle(locale: locale), Shared.stopOnInputDetail(locale: locale)), .toggle("confirm.stopOnInput", true, side: .right),
+            .group(Shared.blockedTitle(locale: locale), mark: .lock),
             .row("", Shared.blockedDetails(locale: locale), on: .bare), .note(Shared.blockedFooter(locale: locale)),
         ])
     }

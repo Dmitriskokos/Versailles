@@ -12,7 +12,7 @@ import VersaillesRuntime
 @Suite struct WindowsConfirmationsPageTests {
     private static func line(_ id: String, _ bench: Bench) async -> SettingsLine? { await bench.settings.confirmationsPage.first { $0.id == id } }
 
-    /// Under the choices and before what is always blocked, as on the Mac.
+    /// Under the choices and before the stop switch and what is always blocked, as on the Mac.
     @Test(arguments: ["pt-BR", "en-US"]) func thePageSaysWhatTheChoicesAreFor(_ language: String) async throws {
         let bench = try Bench(languages: [language])
         defer { bench.end() }
@@ -20,6 +20,8 @@ import VersaillesRuntime
         let words = try #require(page.firstIndex(of: .note(ConfirmationPreferencesStrings.sectionFooter(locale: locale))))
         #expect(page[words - 1].id?.hasPrefix("confirm.") == true)
         #expect(Array(page[(words + 1)...]) == [
+            .row(ConfirmationPreferencesStrings.stopOnInputTitle(locale: locale), ConfirmationPreferencesStrings.stopOnInputDetail(locale: locale)),
+            .toggle("confirm.stopOnInput", true, side: .right),
             .group(ConfirmationPreferencesStrings.blockedTitle(locale: locale), mark: .lock),
             .row("", ConfirmationPreferencesStrings.blockedDetails(locale: locale), on: .bare),
             .note(ConfirmationPreferencesStrings.blockedFooter(locale: locale)),
@@ -32,11 +34,24 @@ import VersaillesRuntime
         let ids = await bench.settings.confirmationsPage.compactMap(\.id)
         #expect(ids.filter { $0.hasPrefix("confirm.") } == [
             "confirm.restore", "confirm.payOrBuy", "confirm.sendOrPublish",
-            "confirm.deletePermanently", "confirm.passwordManagersAndInstallers",
+            "confirm.deletePermanently", "confirm.passwordManagersAndInstallers", "confirm.stopOnInput",
         ])
         #expect(await Self.line("confirm.sendOrPublish", bench) == .toggle("confirm.sendOrPublish", true, word: "Perguntar antes"))
         #expect(await Self.line("confirm.withoutShortcut", bench) == nil)
         #expect(await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .plain, enabled: false))
+    }
+
+    @Test func theStopSwitchSavesAtOnceAndRestoringTheQuestionsLeavesIt() async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        await bench.take("confirm.stopOnInput\t0")
+        #expect(await Self.line("confirm.stopOnInput", bench) == .toggle("confirm.stopOnInput", false, side: .right))
+        #expect(!StopOnUserInput.isOn(in: bench.defaults))
+        #expect(await Self.line("confirm.restore", bench) == .button("confirm.restore", "Restaurar padrão", .plain, enabled: false))
+        await bench.take("confirm.restore")
+        #expect(!StopOnUserInput.isOn(in: bench.defaults))
+        await bench.take("confirm.stopOnInput\t1")
+        #expect(StopOnUserInput.isOn(in: bench.defaults))
     }
 
     @Test(arguments: [true, false])

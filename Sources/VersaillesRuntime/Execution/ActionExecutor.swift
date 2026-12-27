@@ -359,12 +359,13 @@ private final class InterruptSession: @unchecked Sendable {
     func endChange() { lock.withLock { changes -= 1 } }
     func resultWasRead() { lock.withLock { isUnread = false } }
 
-    init(configuration: ActionExecutorConfiguration) {
+    init(configuration: ActionExecutorConfiguration, stopsOnUserInput: @escaping @Sendable () -> Bool) {
         let detector = ExecutionInterruptDetector(
             doubleEscapeWindow: configuration.doubleEscapeWindow,
             interruptOnMouseMove: configuration.interruptOnMouseMove,
             interruptOnMouseClick: configuration.interruptOnMouseClick,
-            interruptOnKeyPress: configuration.interruptOnKeyPress
+            interruptOnKeyPress: configuration.interruptOnKeyPress,
+            stopsOnUserInput: stopsOnUserInput
         )
         self.state = ExecutorInterruptState(detector: detector)
     }
@@ -471,7 +472,8 @@ public struct ActionExecutor: Sendable {
         logSink: (any LogSink)? = nil,
         players: (any PlayerTelling)? = nil,
         mediaPlayback: (any MediaPlaybackProbing)? = nil,
-        system: HostSystem = .current
+        system: HostSystem = .current,
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { StopOnUserInput.isOn() }
     ) {
         self.system = system
         self.input = input
@@ -491,7 +493,7 @@ public struct ActionExecutor: Sendable {
         self.logSink = logSink
         self.players = players
         self.mediaPlayback = mediaPlayback
-        self.interruptSession = InterruptSession(configuration: configuration)
+        self.interruptSession = InterruptSession(configuration: configuration, stopsOnUserInput: stopsOnUserInput)
     }
 
     /// Clears any remembered Escape press on this executor's interrupt detector.
