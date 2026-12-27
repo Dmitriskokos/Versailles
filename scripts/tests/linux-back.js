@@ -11,12 +11,15 @@ const root = GLib.dir_make_tmp('versailles-back-XXXXXX');
 const programs = `${root}/programs/`, kept = `${root}/kept/`;
 for (const folder of [programs, kept]) GLib.mkdir_with_parents(folder, 0o700);
 const write = (path, text) => GLib.file_set_contents(path, `${text}\n`);
-const asks = `${root}/asks`;
-/** What stands in for `pkexec`: it writes down what it was asked, and ends with that code. */
-const answers = code => {
-    write(asks, `#!/bin/sh\necho "$@" > ${root}/asked\nexit ${code}`);
-    GLib.spawn_command_line_sync(`chmod 755 ${asks}`);
+const asks = `${root}/asks`, query = `${root}/query`;
+const script = (path, text) => {
+    write(path, `#!/bin/sh\n${text}`);
+    GLib.spawn_command_line_sync(`chmod 755 ${path}`);
 };
+/** What stands in for `dpkg-query`: how the package is on this computer. */
+const system = said => script(query, said ? `echo "${said}"` : 'exit 1');
+/** What stands in for `pkexec`: it writes down what it was asked, and ends with that code. */
+const answers = code => script(asks, `echo "$@" > ${root}/asked\nexit ${code}`);
 
 let shown = [];
 const source = {addNotification: notice => shown.push(notice)};
@@ -35,7 +38,7 @@ const check = (what, isRight) => {
 /** Openings that end, some of them after they were whole. */
 const after = (loaded, openings) => {
     shown = [];
-    const way = new WayBack(programs, loaded, tray, {kept, asks});
+    const way = new WayBack(programs, loaded, tray, {kept, asks, query});
     for (const isWhole of openings) {
         way.began();
         if (isWhole) way.opened();
@@ -45,6 +48,7 @@ const after = (loaded, openings) => {
 };
 
 write(`${programs}version.txt`, '1.0.1');
+system('installed 1.0.1');
 const copy = `${kept}previous-1.0.0.deb`;
 write(copy, 'a package');
 check('two openings that fall say nothing', after('1.0.1', [false, false]) === 0);
@@ -88,8 +92,34 @@ for (const [code, what] of [[0, 'back: it asks for a login'], [126, 'the person 
     told.add(shown[0]?.title + shown[0]?.body);
 }
 check('each end in its own words', told.size === 7);
+
+/** One opening, and the notice it brought. */
+const opening = async () => {
+    shown = [];
+    new WayBack(programs, '1.0.1', tray, {kept, asks, query}).began();
+    await wait(300);
+    return shown.splice(0);
+};
+GLib.unlink(`${kept}previous-1.0.1.deb`);
+check('with the package whole, an opening says nothing', (await opening()).length === 0);
+system('');
+check('nor when the system does not say how it is', (await opening()).length === 0);
+for (const [state, what] of [['unpacked 1.0.1', 'a new one'], ['half-installed 1.0.1', 'one still being written'], ['half-configured 1.0.0', 'going back']]) {
+    system(state);
+    const notices = await opening();
+    check(`what stopped in the middle is offered at the next opening: ${what}`, notices.length === 1 && notices[0].actions[0]?.label.includes('1.0.0'));
+    answers(0);
+    GLib.unlink(`${root}/asked`);
+    notices[0]?.actions[0].act();
+    await wait(300);
+    check('and one click ends it', shown.length === 1 && GLib.file_test(`${root}/asked`, GLib.FileTest.EXISTS));
+}
+system('installed 1.0.1');
 const late = await click();
 GLib.unlink(copy);
 check('no password is asked for a copy that went away', await late() === '' && shown.length === 1);
+GLib.spawn_command_line_sync(`rm -rf ${kept}`);
+system('unpacked 1.0.1');
+check('nor is anything offered with no copy at all', (await opening()).length === 0);
 GLib.spawn_command_line_sync(`rm -rf ${root}`);
 System.exit(failed);

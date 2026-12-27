@@ -5,7 +5,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 // Where the installer keeps the version before, which only the administrator can write to.
-const KEPT = '/var/lib/versailles/', ASKS = '/usr/bin/pkexec';
+const KEPT = '/var/lib/versailles/', ASKS = '/usr/bin/pkexec', QUERY = '/usr/bin/dpkg-query';
 const OPENINGS = 3;
 
 export const read = path => {
@@ -36,6 +36,24 @@ export function previous(here, isHalf = false, kept = KEPT) {
         return null;
     }
     return found.sort(compare).pop()?.join('.') ?? null;
+}
+
+/**
+ * How the package is on this computer, as the system says it. An exchange that stopped in the middle leaves it neither in nor out.
+ * @returns {Promise<{here: ?string, isHalf: boolean}>}
+ */
+export async function installed(query = QUERY) {
+    try {
+        const process = Gio.Subprocess.new([query, '-W', '-f', '${db:Status-Status} ${Version}', 'versailles'],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        const said = await new Promise((done, fail) => process.communicate_utf8_async(null, null, (_process, result) => {
+            try { done(process.communicate_utf8_finish(result)[1]); } catch (error) { fail(error); }
+        }));
+        const [status, here] = said.trim().split(' ');
+        return {here: here ?? null, isHalf: /^(half-|unpacked)/.test(status)};
+    } catch {
+        return {here: null, isHalf: false};
+    }
 }
 
 /** Asks the system, which asks for the password. Gives what to tell the person. */
@@ -79,11 +97,15 @@ export class WayBack {
      * @param {?string} loaded the version this extension came in
      * @param {object} tray where the shell shows its notices (`messageTray.js`)
      */
-    constructor(programs, loaded, tray, {kept = KEPT, asks = ASKS} = {}) {
-        Object.assign(this, {_programs: programs, _loaded: loaded, _tray: tray, _kept: kept, _asks: asks, _openings: 0});
+    constructor(programs, loaded, tray, {kept = KEPT, asks = ASKS, query = QUERY} = {}) {
+        Object.assign(this, {_programs: programs, _loaded: loaded, _tray: tray, _kept: kept, _asks: asks, _query: query, _openings: 0});
     }
 
-    began() { this._openings++; }
+    began() {
+        this._openings++;
+        this._offerToEnd();
+    }
+
     opened() { this._openings = 0; }
 
     /** The program ended. Said again only after as many more that did not open. */
@@ -92,9 +114,22 @@ export class WayBack {
         this._openings = 0;
         const version = this._previous();
         if (!version) return;
-        const notice = this._notice(says(`O Versailles ${this._loaded} não abre`, `Versailles ${this._loaded} does not open`),
-            says(`A versão ${version} ainda está neste computador.`, `Version ${version} is still on this computer.`));
-        notice.addAction(says(`Voltar à ${version}`, `Go back to ${version}`), () => this._goBack(version));
+        this._offer(version, says(`O Versailles ${this._loaded} não abre`, `Versailles ${this._loaded} does not open`), () => this._previous());
+    }
+
+    /** The power went, or the installer was ended, in the middle of an exchange: the next opening is the time to finish it. */
+    async _offerToEnd() {
+        const find = async () => {
+            const {here, isHalf} = await installed(this._query);
+            return isHalf ? previous(here, true, this._kept) : null;
+        };
+        const version = await find();
+        if (version) this._offer(version, says('A troca de versão do Versailles parou no meio', 'Changing the version of Versailles stopped halfway'), find);
+    }
+
+    _offer(version, title, find) {
+        const notice = this._notice(title, says(`A versão ${version} ainda está neste computador.`, `Version ${version} is still on this computer.`));
+        notice.addAction(says(`Voltar à ${version}`, `Go back to ${version}`), () => this._goBack(version, find));
         this._show(notice);
     }
 
@@ -107,9 +142,9 @@ export class WayBack {
 
     _show(notice) { this._tray.getSystemSource().addNotification(notice); }
 
-    async _goBack(version) {
+    async _goBack(version, find) {
         // The notice may have waited for hours: no password is asked for a copy that went away.
-        if (this._previous() !== version) {
+        if (await find() !== version) {
             this._show(this._notice(...gone()));
             return;
         }
