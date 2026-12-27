@@ -191,6 +191,18 @@ public struct AppNameMatcher: Sendable {
         indexedApps.first { $0.app.bundleID == bundleID }?.app.alternateNames ?? []
     }
 
+    /// The apps `isWanted` with a name that is `input` or goes on from it with another word: the ones shown by it, and with none, the ones
+    /// with another name of the kind. One row for each identifier.
+    func apps(beginningWith input: String, where isWanted: (InstalledApp) -> Bool) -> [InstalledApp] {
+        let query = Self.normalize(input)
+        guard !query.isEmpty else { return [] }
+        func begins(_ name: IndexedName) -> Bool { name.text == query || name.text.hasPrefix(query + " ") }
+        let wanted = indexedApps.filter { isWanted($0.app) }
+        let shown = wanted.filter { begins($0.names[0]) }
+        var seen: Set<String> = []
+        return (shown.isEmpty ? wanted.filter { $0.names.contains(where: begins) } : shown).map(\.app).filter { seen.insert($0.bundleID).inserted }
+    }
+
     /// Exact identity lookup for execution: no aliases, prefixes, or edit distance.
     ///
     /// Several apps can answer to one exact name (an installed app and a development copy whose file has the

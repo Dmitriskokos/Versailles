@@ -39,6 +39,8 @@ public struct TextPlace: Hashable, Sendable {
     /// It goes on with one of these: "nas notas da reunião".
     fileprivate static let ofSomething: Set<String> = ["de", "do", "da", "dos", "das", "of", "from"]
     fileprivate static let pointers: Set<String> = ["isso", "isto", "aquilo", "tudo", "it", "this", "that", "everything", "all"]
+    /// Things that also begin the name of a program, "Bloco de Notas" and "Processador de Texto": "te vejo no bloco" is of the thing.
+    fileprivate static let thingsThatBeginNames: Set<String> = ["bloco", "processador"]
 }
 
 extension FastPathEngine {
@@ -128,7 +130,28 @@ extension FastPathEngine {
                 return found(made.0, made.1)
             }
         }
+        // "No editor", for the Editor de Texto. Only once no name of those words is whole.
+        guard !isAnyOne else { return nil }
+        for end in (index + 1...min(words.count, index + 4)).reversed() {
+            if let made = begun(words[index..<end], before: end < words.count ? words[end] : nil) {
+                return (TextPlace(kind: made.0, application: made.1, name: words[index..<end].joined(separator: " "), content: .lastText), end)
+            }
+        }
         return nil
+    }
+
+    /// The one program that takes a text and whose name `said` begins, in whole words; of several, the one that is open. Nil when the words go
+    /// on to name something else ("o editor de vídeo"), and of a thing that is also the start of a name.
+    private func begun(_ said: ArraySlice<String>, before next: String?) -> (NewItemKind, FastPathApplication)? {
+        guard let appResolver, let last = said.last, !TextPlace.ofSomething.contains(last), next.map(TextPlace.ofSomething.contains) != true,
+              said.count > 1 || !CommandGrammar.isCommonWord(last) && !TextPlace.thingsThatBeginNames.contains(last) else { return nil }
+        func kind(_ application: FastPathApplication) -> NewItemKind? {
+            [.note, .document].first(where: ItemApplications.kinds(madeBy: application.bundleID, on: system).contains)
+        }
+        var found = appResolver.applications(beginningWith: said.joined(separator: " ")) { kind($0) != nil }
+        if found.count > 1 { found = found.filter { appResolver.isApplicationRunning(bundleID: $0.bundleID) == true } }
+        guard found.count == 1, let made = kind(found[0]) else { return nil }
+        return (made, found[0])
     }
 
     /// "Anota nas notas: comprar pão", "anota comprar pão nas notas", "write this down in my notes: call the bank".

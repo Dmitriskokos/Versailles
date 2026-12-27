@@ -55,6 +55,9 @@ public protocol FastPathApplicationResolving: Sendable {
     func application(wholeNamed name: String) -> FastPathApplication?
     /// The names `application` answers to besides the one it shows ("Sticky Notes" for "Notas Autoadesivas").
     func otherNames(of application: FastPathApplication) -> [String]
+    /// The installed applications `isWanted` with a name that is `name` or begins with it, in whole words ("Editor de Texto" for
+    /// "editor"): those shown by such a name, and with none, those that only also answer to one.
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication]
 }
 
 public extension FastPathApplicationResolving {
@@ -71,6 +74,7 @@ public extension FastPathApplicationResolving {
     func isBrowserInFront() -> Bool? { frontBundleID().map { KnownApplications.isBrowser($0) } }
     func application(wholeNamed name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
     func otherNames(of application: FastPathApplication) -> [String] { [] }
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] { [] }
 }
 
 /// `base`, plus the system's default web browser and the sites its history knows, which only the platform can read.
@@ -139,4 +143,7 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func tiedApplications(for name: String) -> [FastPathApplication] { base.tiedApplications(for: name) }
     public func application(wholeNamed name: String) -> FastPathApplication? { base.application(wholeNamed: name) }
     public func otherNames(of application: FastPathApplication) -> [String] { base.otherNames(of: application) }
+    public func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        base.applications(beginningWith: name, where: isWanted)
+    }
 }
