@@ -4,10 +4,13 @@ import Foundation
 public struct FastPathApplication: Hashable, Sendable {
     public var displayName: String
     public var bundleID: String
+    /// An editor of text by its own declaration, for one that no table knows (`ItemApplications`). Only Linux says it.
+    public var writesText: Bool
 
-    public init(displayName: String, bundleID: String) {
+    public init(displayName: String, bundleID: String, writesText: Bool = false) {
         self.displayName = displayName
         self.bundleID = bundleID
+        self.writesText = writesText
     }
 }
 

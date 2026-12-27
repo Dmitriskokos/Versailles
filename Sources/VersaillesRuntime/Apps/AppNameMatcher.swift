@@ -363,7 +363,7 @@ public struct AppNameMatcher: Sendable {
         let app = candidate.entry.app
         return InstalledApp(
             displayName: label.text, bundleID: app.bundleID, path: app.path,
-            alternateNames: app.alternateNames + [app.displayName]
+            alternateNames: app.alternateNames + [app.displayName], writesText: app.writesText
         )
     }
 
