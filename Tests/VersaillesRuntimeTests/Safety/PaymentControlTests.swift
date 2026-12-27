@@ -41,4 +41,13 @@ struct PaymentControlTests {
             await check(name, pays: false)
         }
     }
+
+    @Test func addingCreditAtAPrice() async {
+        for name in ["Recarregar agora por R$ 12,90", "Recarregar 900 gemas · R$ 27,90", "Top up 400 gems for $7.50", "Recharge $8.40"] {
+            await check(name, pays: true, texts: ["Visa •••• 8192"])
+        }
+        for name in ["Recarregar página", "Recarregar por R$ 0,00", "400 gems · $7.50", "900 gemas · R$ 27,90"] {
+            await check(name, pays: false)
+        }
+    }
 }

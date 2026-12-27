@@ -32,6 +32,7 @@ enum PurchaseClick {
             isPage: isAPage(target), isPaidHere: isPaidHere, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
             speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
         if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
+        if isPriced, orders(in: parts).contains(where: topsUp), PaidFollow.price(on: element) != nil { return true }
         if parts.contains(where: { closes($0, place) }) || !own.isDisjoint(with: [.send, .submit, .payment, .purchase]) && sendsAndPays(element, by: reaching) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
             || isPriced && isStore(target) && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
@@ -41,6 +42,14 @@ enum PurchaseClick {
         let says = says(element, place, target)
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
+
+    /// A command to buy credit, as opposed to a pack of credits in a list.
+    private static func topsUp(_ order: ArraySlice<String>) -> Bool {
+        guard let verb = order.first else { return false }
+        if verb == "top" { return order.dropFirst().first == "up" }
+        return recharging.contains(verb) && !order.contains("pagina")
+    }
+    private static let recharging = ActionVerbs.forms(["recarregar"]).union(["recharge"])
 
     private static func exchangesMoney(_ name: String) -> Bool {
         let text = SafetyTextAnalysis.normalized(name)
