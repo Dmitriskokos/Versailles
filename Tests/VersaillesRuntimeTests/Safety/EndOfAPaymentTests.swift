@@ -35,7 +35,7 @@ struct EndOfAPaymentTests {
     static let going = ["Continuar", "Avançar", "Próximo", "Next", "Continue", "Prosseguir", "Seguir em frente", "Ir para o pagamento", "Proceed to checkout", "Adicionar ao carrinho", "Add to cart", "Ver carrinho", "Escolher frete"]
 
     static let ways = [
-        "Visa •••• 4242", "Mastercard final 4242", "•••• 4242", "**** **** **** 4242", "**** 2027", "Final 4242", "Terminado em 4242", "ending in 4242", "Cartão com final 4242", "Forma de pagamento: cartão", "Forma de pagamento: Pix",
+        "Visa •••• 4242", "Mastercard final 4242", "•••• 4242", "**** **** **** 4242", "Vai no mesmo de sempre, **** 4242", "Final 4242", "Terminado em 4242", "ending in 4242", "Cartão com final 4242", "Forma de pagamento: cartão", "Forma de pagamento: Pix",
         "Forma de pagamento: Mercado Pago", "Forma de pagamento escolhida: boleto bancário à vista", "Payment method: PayPal", "Pagamento: Pix", "Pagamento: boleto", "Pix selecionado", "Pagando com Google Pay", "Pix copia e cola", "QR Code do Pix",
         "A ser pago com Visa •••• 4242",
     ]
@@ -91,7 +91,7 @@ struct EndOfAPaymentTests {
         let texts = ["Total", "R$", "172,80", "Visa •••• 4242"]
         for place in [ButtonsOfAPurchase.Place.checkout, .bank] { #expect(await Self.answers(Self.screen(name, texts, [], at: 60, place)) == [true, true, true], "\(place)") }
         #expect(await !Self.answers(Self.screen(name, texts))[0], "on any page")
-        if !name.isEmpty { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80"], [], at: 60, .checkout))[0], "with nothing to pay with") }
+        if !name.isEmpty { #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80", "Renovação automática"], [], at: 60, .checkout))[0], "with nothing to pay with") }
     }
     @Test(arguments: ["←", "‹", "+", "−"]) func anyOtherSignDoesNot(_ name: String) async {
         #expect(await !Self.answers(Self.screen(name, ["Total: R$ 172,80", "Visa •••• 4242"], [], at: 60, .checkout))[0])
@@ -164,7 +164,7 @@ struct EndOfAPaymentTests {
 
     /// One of the two is on many pages, and pays nothing.
     @Test(arguments: ending + sending) func oneOfThemIsNotEnough(_ name: String) async {
-        for texts in [[], ["Total: R$ 172,80"], ["Visa •••• 4242"], ["Pix"], ["Saldo: R$ 500,00"], ["Total: R$ 0,00", "Visa •••• 4242"], ["Total", "R$", "0,00", "Visa •••• 4242"], ["Seu nome", "Seu telefone"]] {
+        for texts in [[], ["Total: R$ 172,80"], ["Visa •••• 4242"], ["Pix"], ["Saldo: R$ 500,00"], ["Saldo: R$ 500,00", "Visa •••• 4242"], ["Total: R$ 0,00", "Visa •••• 4242"], ["Total", "R$", "0,00", "Visa •••• 4242"], ["Seu nome", "Seu telefone"]] {
             #expect(await !Self.answers(Self.screen(name, texts))[0], "\(texts)")
         }
     }
@@ -191,7 +191,7 @@ struct EndOfAPaymentTests {
 
     /// The notice about cookies is over the page of any product.
     @Test(arguments: ["Aceitar", "Aceitar tudo", "Accept all", "Accept"]) func theNoticeAboutCookiesDoesNotAsk(_ name: String) async {
-        let shop = ["Fone Bluetooth R$ 159,90", "Pix ou boleto"]
+        let shop = ["Fone Bluetooth R$ 159,90", "Forma de pagamento: Pix"]
         #expect(await !Self.answers(Self.screen(name, ["Usamos cookies para melhorar sua experiência"] + shop))[0])
         #expect(await !Self.answers(Self.screen(name, ["We use cookies"] + shop))[0])
         #expect(await Self.answers(Self.screen(name, ["Usamos cookies", "Você será cobrado hoje"]))[0], "a warning still counts")
@@ -201,7 +201,7 @@ struct EndOfAPaymentTests {
     /// The bookmarks of the browser are over every page, and a list of things to do has bills in it.
     @Test func whatIsNotOfThePageDoesNotAsk() async {
         var page = Self.screen("Concluir", ["Total: R$ 172,80"])
-        page.bookmark = "PayPal"
+        page.bookmark = "QR Code do Pix"
         #expect(await !Self.answers(page)[0])
         var tasks = Self.screen("Concluir", ["Pagar boleto R$ 120,00", "Forma de pagamento: Pix"], [], at: 60, .program)
         #expect(await Self.answers(tasks)[0])
@@ -211,7 +211,7 @@ struct EndOfAPaymentTests {
 
     /// People tell each other of money.
     @Test func aMessageAboutMoneyIsSentAsBefore() async {
-        let texts = ["o total deu R$ 50,00", "te mando no pix"], box = Self.field("Digite uma mensagem", value: "ok", role: .textArea)
+        let texts = ["o total deu R$ 50,00", "Pix copia e cola"], box = Self.field("Digite uma mensagem", value: "ok", role: .textArea)
         var known = Self.screen("Enviar", texts), told = known
         (known.isMessaging, told.others) = (true, [box])
         for screen in [known, told] { #expect(await Self.answers(screen)[0] == false) }
