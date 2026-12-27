@@ -16,6 +16,8 @@ struct WindowsVoiceModel: Equatable, Sendable {
     let name: String
     let folderName: String
     let files: [File]
+    /// Made on this computer from the encoder, when that one has its weights inside. The model is whole without it.
+    var index: VoiceModelIndex? = nil
 
     var downloadBytes: Int64 { files.reduce(Self.engine.bytes) { $0 + $1.bytes } }
 
@@ -42,13 +44,15 @@ struct WindowsVoiceModel: Equatable, Sendable {
 
     private static let tokensHash = "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
 
+    private static let parakeetEncoder: File = parakeet("encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8")
+
     /// The encoder comes last in each: with it there, everything is.
-    static let parakeet = WindowsVoiceModel(id: "parakeet-v3", name: "Parakeet v3", folderName: "parakeet-tdt-0.6b-v3", files: [
+    static let parakeet: WindowsVoiceModel = WindowsVoiceModel(id: "parakeet-v3", name: "Parakeet v3", folderName: "parakeet-tdt-0.6b-v3", files: [
         parakeet("tokens.txt", 93_939, tokensHash),
         parakeet("joiner.int8.onnx", 6_355_277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
         parakeet("decoder.int8.onnx", 11_845_274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
-        parakeet("encoder.int8.onnx", 653_312_901, "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
-    ])
+        parakeetEncoder,
+    ], index: VoiceModelIndex(bytes: 42_459_843, sha256: "e05bd2a9b77cd1579364a98baa047a68b0cc6f0b8e6ee98c2107baf86e48c337", model: parakeetEncoder.sha256))
 
     /// The `.data` names are written inside the `.onnx` files, so those keep theirs.
     static let fluidPro = WindowsVoiceModel(id: "fluid-speech-pro", name: "Fluid Speech Pro", folderName: "fluid-speech-pro", files: [
@@ -241,7 +245,7 @@ actor WindowsVoiceModels {
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
         let files = FileManager.default
-        for name in model.files.reversed().flatMap({ [$0.name, $0.name + ".part"] }) + WindowsVoiceModel.engineParts.keys + [WindowsVoiceModel.engine.name + ".part"] {
+        for name in model.files.reversed().flatMap({ [$0.name, $0.name + ".part"] }) + VoiceModelIndex.files + WindowsVoiceModel.engineParts.keys + [WindowsVoiceModel.engine.name + ".part"] {
             let url = folder.appendingPathComponent(name)
             for _ in 0..<10 where files.fileExists(atPath: url.path) {
                 if (try? files.removeItem(at: url)) != nil || WindowsVoiceModel.engineParts[name] != nil { break }
@@ -305,6 +309,7 @@ actor WindowsVoiceModels {
         let files = FileManager.default
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
+        for name in VoiceModelIndex.files { try? files.removeItem(at: folder.appendingPathComponent(name)) }
         for (name, sha) in WindowsVoiceModel.engineParts {
             let url = folder.appendingPathComponent(name)
             if files.fileExists(atPath: url.path), Self.sha256(url) != sha {
@@ -398,7 +403,7 @@ actor WindowsVoiceModels {
         return versailles_win_sha256(file.path, &hex) == 1 ? String(decoding: hex.prefix(64).map(UInt8.init(bitPattern:)), as: UTF8.self) : nil
     }
 
-    private static func bytes(at file: URL) -> Int64 {
+    static func bytes(at file: URL) -> Int64 {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
