@@ -71,6 +71,7 @@ extension WindowsSettings {
             saveReportFile: { host.save(String(decoding: $0, as: UTF8.self), as: "Versailles.json") ? nil : false },
             test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
             testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) })
+        outside.device = onLinux(outside.device)
         outside.testBySpeaking(on: assembly)
         self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: outside,
                   transport: transport)
@@ -151,6 +152,12 @@ extension WindowsSettings {
 
     var ownMicrophoneLines: [SettingsLine] {
         own.heard.isEmpty ? [] : [.row(text("Ouvi", "Heard"), "“\(own.heard)”")]
+    }
+
+    /// As on the Mac: the first provider that decides is the one most often changed.
+    func openOnTheMain() async {
+        guard !provider.isUnreadable, let first = provider.configuration.groupedForUI(preferredLanguages: languages).first?.entries.first?.provider else { return }
+        await openProviderEditor(first.id)
     }
 
     func ownLines(of section: SettingsSection) -> [SettingsLine] {

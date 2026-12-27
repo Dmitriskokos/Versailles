@@ -39,6 +39,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// V41: what to say when sound alone made the conversation set words aside. Once for each conversation.
     private let soundHint: (@Sendable (_ words: String) -> String?)?
     private let showSoundHint: (@Sendable (_ hint: String) -> Void)?
+    private let onTheirWay: WordsOnTheirWay?
     private let lock = NSLock()
     private var opening = Next.answer
     private var origin = RequestOrigin.shortcut
@@ -75,6 +76,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         var pending: @Sendable () async -> UUID?
         /// Whether these words can only be an answer to it.
         var isAnswer: @Sendable (String) async -> Bool
+        /// Told of all words as they come, before they are judged (`SessionCoordinator.heard`).
+        var heard: @Sendable (Transcript) async -> Void = { _ in }
     }
 
     init(_ base: any WindowsRequestVoice, soundPlaying: @escaping @Sendable () async -> Bool = { false },
@@ -84,7 +87,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
          isItsTargetHere: @escaping @Sendable (String, MeasuredVoice?) async -> Bool = { _, _ in false },
          wordsCount: @escaping @Sendable () -> Bool = { true }, heard: (@Sendable (VoiceEvent) async -> Void)? = nil,
          soundHint: (@Sendable (_ words: String) -> String?)? = nil,
-         showSoundHint: (@Sendable (_ hint: String) -> Void)? = nil) {
+         showSoundHint: (@Sendable (_ hint: String) -> Void)? = nil, onTheirWay: WordsOnTheirWay? = nil) {
+        self.onTheirWay = onTheirWay
         self.base = base
         self.soundPlaying = soundPlaying
         self.isRequest = isRequest
@@ -189,8 +193,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     var events: AsyncStream<VoiceEvent> {
         let (events, passed) = AsyncStream<VoiceEvent>.makeStream()
-        let forwarding = Task { [source = base.events, weak self] in
-            for await event in source {
+        let told = base.events.telling(onTheirWay) { [weak self] in await self?.tell($0) }
+        let forwarding = Task { [weak self] in
+            for await event in told {
                 guard let self else { break }
                 for event in await passEvents(event) { passed.yield(event) }
             }
@@ -200,12 +205,18 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         return events
     }
 
+    private func tell(_ transcript: Transcript) async { await lock.withLock({ question })?.heard(transcript) }
+
     private func passEvents(_ event: VoiceEvent) async -> [VoiceEvent] {
+        let final: Bool = if case let .transcript(transcript) = event { transcript.isFinal } else { false }
+        let before = final ? lock.withLock { (next, talksOver, saidOver) } : nil
         guard let event = await pass(event) else { return [] }
         return lock.withLock {
             guard var call = unfinishedCall else { return [event] }
             let forwarded = call.take(event)
             unfinishedCall = call
+            // A final that the call keeps back is no request yet: it must not spend whose turn is next, nor one said over a reply.
+            if forwarded.isEmpty, let before { (next, talksOver, saidOver) = before }
             return forwarded
         }
     }
@@ -285,14 +296,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
         guard saidFor == .anybody, heard.isFinal else { return transcript }
         if StopPhrases.isStop(normalized: TextNormalizer.normalize(heard.text), config: .default) { return transcript }
-        let playsNow = await soundPlaying()
-        let playing = lock.withLock { heardSound } || playsNow
         if isAnswer {
-            // An answer keeps its own proof of who said it: over sound, what the microphone says of these very words. In silence it is
-            // the question that knows, which listened the whole time it was there.
-            if playing { (transcript.soundWhileSaid, transcript.measured) = (true, await measure(heard)) }
+            // An answer keeps its own proof of who said it: over sound, what the microphone says of these very words. What plays by now is
+            // no sound of theirs, and what began while they were said is for the question to know, which listened the whole time it was there.
+            if lock.withLock({ heardSound }) { (transcript.soundWhileSaid, transcript.measured) = (true, await measure(heard)) }
             return transcript
         }
+        let playsNow = await soundPlaying()
+        let playing = lock.withLock { heardSound } || playsNow
         // What ran of a sentence is not judged again: only the rest is, by `live`.
         let isForIt = acted ? true : await isRequest(heard.text, playing)
         // The conversation ended meanwhile: what was said in it is let go.

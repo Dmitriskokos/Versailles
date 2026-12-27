@@ -7,6 +7,8 @@ import VersaillesPlatform
 import VersaillesRuntime
 import VersaillesLinux
 
+leaveIfOnlyAsked()
+
 // Only the program the extension starts sees the screen and acts on it. Opened from the icon, this one asks for that one and leaves;
 // without an extension to ask, it stays, once, to say in Settings what is missing.
 let waitsForLogin = ShellChannel.waitsForLogin

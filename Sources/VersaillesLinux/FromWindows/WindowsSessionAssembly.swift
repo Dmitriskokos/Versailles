@@ -279,6 +279,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let listening: SharedMicrophone
     public let tail: MicrophoneTail
     let soundPlaying: @Sendable () -> Bool?
+    let inACall: @Sendable () -> Bool?
     public let speakers: WindowsAudioOutput
     let assistantSpeakers: AssistantSpeakers
     /// The overlay the coordinator drives (native pill or a custom one).
@@ -292,6 +293,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let journal = ActionJournal()
     let pointerTrail = PointerTrail()
     public let recentRequest = RecentRequest()
+    /// Of every microphone of the app, and of what is typed.
+    let onTheirWay = WordsOnTheirWay()
     public let eventBus = EventBus()
     public let catalog: InstalledAppsCatalog
     public let screenObserver: ScreenObserver
@@ -345,6 +348,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     ///   - transport: what asks the providers.
     ///   - microphone: one that hears what a test says.
     ///   - soundPlaying: whether something plays on the computer; nil when nobody can tell.
+    ///   - inACall: whether what plays may be somebody on a call; nil when nobody can tell.
     public init(
         uiHost: WindowsUIHost? = nil,
         includeConsoleHostsAsOwn: Bool = true,
@@ -356,9 +360,10 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         failureLog: FailureLogStore? = nil,
         microphone: WindowsAudioInput = WindowsAudioInput(),
         defaults: UserDefaults = .standard,
-        soundPlaying: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.anotherProcessIsAudible() }
+        soundPlaying: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
+        inACall: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.isInACall() }
     ) {
-        self.soundPlaying = soundPlaying
+        (self.soundPlaying, self.inACall) = (soundPlaying, inACall)
         self.uiHost = uiHost
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
         self.configurationStore = configurationStore
@@ -508,7 +513,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             userActivity: filteredActivity(),
             diagnostics: { WindowsTrace.log($0) },
             stopListener: stopListener,
-            recentRequest: recentRequest
+            recentRequest: recentRequest,
+            onTheirWay: onTheirWay
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
@@ -620,6 +626,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         // The screen is read as the bar opens, and the bar takes the keyboard: that reading has no field in focus, and "corrige o
         // texto" would find none. On the Mac the panel leaves the focus where it is.
+        session.isComing(transcript)
         await screenObserver.forgetReading()
         await session.runTurn(transcript: transcript)
     }

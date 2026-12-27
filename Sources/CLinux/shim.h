@@ -113,6 +113,27 @@ static inline void versailles_sha256(const void *bytes, size_t count, unsigned c
     versailles_crypto_ready();
     gcry_md_hash_buffer(GCRY_MD_SHA256, digest, count ? bytes : "", count);
 }
+/// ECDSA P-256 of a SHA-256 digest: X and Y of the key, and r and s of the signature, 32 bytes each. Only public values too.
+static inline int versailles_p256_signed(const unsigned char key[64], const unsigned char digest[32], const unsigned char signature[64]) {
+    versailles_crypto_ready();
+    unsigned char point[65] = {4};
+    memcpy(point + 1, key, 64);
+    gcry_mpi_t numbers[3] = {NULL, NULL, NULL};
+    const unsigned char *const bytes[3] = {digest, signature, signature + 32};
+    int is_valid = 1;
+    // As numbers without a sign: the first bit of any of them may be on.
+    for (int i = 0; i < 3; ++i) is_valid = is_valid && gcry_mpi_scan(&numbers[i], GCRYMPI_FMT_USG, bytes[i], 32, NULL) == 0;
+    gcry_sexp_t public_key = NULL, data = NULL, signed_data = NULL;
+    is_valid = is_valid && gcry_sexp_build(&public_key, NULL, "(public-key (ecc (curve \"NIST P-256\") (q %b)))", 65, point) == 0
+        && gcry_sexp_build(&data, NULL, "(data (flags raw) (value %m))", numbers[0]) == 0
+        && gcry_sexp_build(&signed_data, NULL, "(sig-val (ecdsa (r %m) (s %m)))", numbers[1], numbers[2]) == 0
+        && gcry_pk_verify(signed_data, data, public_key) == 0;
+    gcry_sexp_release(public_key);
+    gcry_sexp_release(data);
+    gcry_sexp_release(signed_data);
+    for (int i = 0; i < 3; ++i) gcry_mpi_release(numbers[i]);
+    return is_valid;
+}
 /// RSASSA-PKCS1-v1_5 of a SHA-256 digest. Only public values come in here. Anything that is not a yes is a no.
 static inline int versailles_rsa_signed(const unsigned char *modulus, int modulus_count, const unsigned char *exponent, int exponent_count,
                                         const unsigned char digest[32], const unsigned char *signature, int signature_count) {

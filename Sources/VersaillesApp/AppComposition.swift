@@ -153,7 +153,8 @@ final class AppComposition {
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), sound: listeningVolume)
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), soundSilencer: listeningVolume,
+        sound: listeningVolume)
 
     private func systemControls() -> SystemControls {
         var controls = SystemControls.mac(volume: listeningVolume)
@@ -697,7 +698,8 @@ final class AppComposition {
                     let called = CalledVoice(await InvocationVoiceAdapter(pipeline: pipeline), origin: origin,
                                              soundPlaying: activation == nil ? nil : { @Sendable in CoreAudioPlaybackProbe.anotherProcessIsAudible() },
                                              soundBefore: activation?.soundWhileSaid, measure: { await VoiceInTheRoom.measure($0) },
-                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere)
+                                             call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere,
+                                             onTheirWay: assembly.onTheirWay, heard: { [current] in await current.heard($0) })
                     secondHearing.follow(called)
                     voice = called
                 }
@@ -837,7 +839,7 @@ final class AppComposition {
                     // verb of the action (never its text) and the executor's own wording, which names
                     // element ids and attributes, not what is on the screen.
                     let verb = (try? step.action.line)?.split(separator: " ").first.map(String.init) ?? "?"
-                    ShortcutTrace.log("step failed action=\(verb) origin=\(step.loggedOrigin) reason=\(reason.prefix(200))",
+                    ShortcutTrace.log("step failed action=\(verb) origin=\(step.loggedOrigin) reason=\(PrivacyRedactor.recorded(reason).prefix(200))",
                                       level: .warning)
                 }
             }

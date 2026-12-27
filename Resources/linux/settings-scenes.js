@@ -45,10 +45,11 @@ function pointer(cr, scale) {
         else cr.lineTo(...end);
     }
     cr.closePath();
-    cr.setSource(fade(new Cairo.LinearGradient(0, 0, 24, 32), [0xe8ffff, 0x63f2ff, 0x0f52f7, 0x1a26c4, 0x29abff]));
-    cr.fillPreserve();
+    const shape = cr.copyPath();
     cr.setLineJoin(Cairo.LineJoin.ROUND);
-    edge(cr, WHITE, .9, 1.2);
+    edge(cr, WHITE, 1, 5);
+    cr.appendPath(shape);
+    fill(cr, fade(new Cairo.LinearGradient(0, 0, 24, 32), [0xe8ffff, 0x63f2ff, 0x0f52f7, 0x1a26c4, 0x29abff]));
 }
 
 function sheet(cr, art, day, number) {
@@ -60,9 +61,9 @@ function sheet(cr, art, day, number) {
     cr.rectangle(-109, -118.5, 218, 62);
     fill(cr, down(-118.5, 62, 0x3f4b69, GRAPHITE));
     paint(cr, WHITE);
-    write(cr, art, day, 21, 600, 0, -87.5, false, 1.6);
+    write(cr, art, day, 21, 600, 4.8, -86.5, false, 2.4);
     paint(cr, INK);
-    write(cr, art, number, 144, 500, -3, 31, false, -6);
+    write(cr, art, number, 141, 500, 6, 35, false, 1.5);
     cr.restore();
 }
 
@@ -87,7 +88,7 @@ function calendar(cr, art, friday, now) {
         cr.paintWithAlpha(1 - turned);
         cr.restore();
     }
-    for (const x of [-61, 47]) {
+    for (const x of [-62, 48.5]) {
         for (let i = 0; i < 4; i++) {
             box(cr, x - i * .7, -127 - i * .7, 14 + i * 1.4, 36 + i * 1.4, 7 + i * .7);
             fill(cr, 0, .2);
@@ -142,7 +143,7 @@ function calculator(cr, art, now, success, there) {
     // A key is pressed once the pointer is on it.
     const at = Math.floor(steps), inside = (steps - at) * STEP, count = Math.min(4, at + (at < 4 && inside > 320 ? 1 : 0));
     box(cr, -121, -156.5, 242, 313, 32);
-    fill(cr, fade(new Cairo.LinearGradient(0, -156.5, 0, 156.5), [0x3f4850, 0x202a34], there));
+    fill(cr, fade(new Cairo.LinearGradient(0, -156.5, 0, 156.5), [0x444d56, 0x323b45, 0x202a34, 0x202a34], there < 1 ? there * .92 : 1));
     box(cr, -120.5, -156, 241, 312, 31.5);
     edge(cr, WHITE, .22 * there);
     paint(cr, WHITE, there);
@@ -169,6 +170,15 @@ function overKeys(now, success) {
     return [across(x, toX, part), across(y, toY, part)];
 }
 
+/** The calendar turned in depth, as a flat picture: the sheet it is drawn on stays level, so that it can lean with the rest. */
+function turned() {
+    const deep = new Gsk.Transform().perspective(740)
+        .rotate_3d(-14, new Graphene.Vec3().init(0, 1, 0)).rotate_3d(10, new Graphene.Vec3().init(1, 0, 0)).to_matrix();
+    const level = [0, 1, 2, 3].flatMap(from => [0, 1, 2, 3].map(to =>
+        from === 2 || to === 2 ? Number(from === to) : deep.get_value(from, to)));
+    return new Gsk.Transform().matrix(new Graphene.Matrix().init_from_float(level));
+}
+
 const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
     start(kind, extra) {
         this.kind = kind;
@@ -192,7 +202,7 @@ const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
         return orientation === Gtk.Orientation.HORIZONTAL ? [Math.min(200, width), width, -1, -1] : [height, height, -1, -1];
     }
 
-    /** One piece, around the origin, with the soft shadow under it when it has one. */
+    /** One piece, around the origin, with the soft shadow under it when it has one. `isHidden`: the shadow is not seen through the piece. */
     piece(snapshot, draw, soft = null) {
         const bounds = new Graphene.Rect().init(-240, -240, 480, 480);
         const put = () => {
@@ -201,7 +211,15 @@ const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
             cr.$dispose();
         };
         if (soft) {
-            const {x = 0, y, radius, alpha, shape} = soft;
+            const {x = 0, y, radius, alpha, shape, isHidden} = soft;
+            if (isHidden) {
+                snapshot.push_mask(Gsk.MaskMode.INVERTED_ALPHA);
+                const cr = snapshot.append_cairo(bounds);
+                box(cr, ...shape);
+                fill(cr, 0);
+                cr.$dispose();
+                snapshot.pop();
+            }
             snapshot.save();
             snapshot.translate(point(x, y));
             snapshot.push_blur(radius * 2);
@@ -211,6 +229,7 @@ const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
             cr.$dispose();
             snapshot.pop();
             snapshot.restore();
+            if (isHidden) snapshot.pop();
         }
         put();
     }
@@ -218,21 +237,30 @@ const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
     vfunc_snapshot(snapshot) {
         const width = this.get_width(), {kind, now} = this;
         const scale = Math.min(1, width / SIZE[kind].width);
-        snapshot.translate(point(width / 2, this.get_height() / 2));
+        // As high as the one of the last step, which is smaller: the page leaves them lower.
+        snapshot.translate(point(width / 2, this.get_height() / 2 - 5.7));
         snapshot.scale(scale, scale);
-        if (kind === 'calculator') this.calculator(snapshot, now);
-        else this.calendar(snapshot, now);
+        if (kind === 'calculator') {
+            this.calculator(snapshot, now);
+            return;
+        }
+        // All of it leans a little towards the light of the guide, which is up there, right of the middle.
+        if (this.hasDepth && this.get_settings().gtk_enable_animations) {
+            snapshot.perspective(SIZE.calendar.width);
+            snapshot.rotate_3d(4.11, new Graphene.Vec3().init(1, 0, 0));
+            snapshot.rotate_3d(1.26, new Graphene.Vec3().init(0, 1, 0));
+        }
+        this.calendar(snapshot, now);
     }
+
+    /** Without a graphics card there is no depth, and the program would draw a plain colour in its place. */
+    get hasDepth() { return !(this.get_native().get_renderer() instanceof Gsk.CairoRenderer); }
 
     calendar(snapshot, now) {
         snapshot.save();
         snapshot.translate(point(-4, -18));
-        // Without a graphics card there is no depth, and the program would draw a plain colour in its place.
-        if (!(this.get_native().get_renderer() instanceof Gsk.CairoRenderer)) {
-            const x = new Graphene.Vec3().init(1, 0, 0), y = new Graphene.Vec3().init(0, 1, 0);
-            snapshot.perspective(740);
-            snapshot.rotate_3d(-14, y);
-            snapshot.rotate_3d(10, x);
+        if (this.hasDepth) {
+            snapshot.transform(turned());
         }
         snapshot.rotate(7);
         this.piece(snapshot, cr => calendar(cr, this, this.day, now), {x: 8, y: 18, radius: 15, alpha: .19, shape: [-109, -118, 218, 246, 31]});
@@ -254,8 +282,9 @@ const Scene = GObject.registerClass(class VersaillesScene extends Gtk.Widget {
     calculator(snapshot, now) {
         snapshot.rotate(-5);
         const there = this.isDone ? 1 : .53;
-        this.piece(snapshot, cr => calculator(cr, this, now, this.isDone, there), {y: 16, radius: 11, alpha: .24 * there, shape: [-121, -156.5, 242, 313, 32]});
-        snapshot.translate(point(...overKeys(now, this.isDone)));
+        this.piece(snapshot, cr => calculator(cr, this, now, this.isDone, there), {y: 16, radius: 11, alpha: .24 * there, shape: [-121, -156.5, 242, 313, 32], isHidden: !this.isDone});
+        const [x, y] = overKeys(now, this.isDone);
+        snapshot.translate(point(x - 7, y + 2));
         this.piece(snapshot, cr => pointer(cr, 1.1));
     }
 });
