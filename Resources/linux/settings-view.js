@@ -8,7 +8,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 import {scene} from './settings-scenes.js';
-import {dial, grip, keycaps, mark, minus, padlock, ribbonArt, themePreview, tick, wave} from './settings-art.js';
+import {dial, grip, guideGlass, keycaps, mark, minus, padlock, ribbonArt, themePreview, tick, wave} from './settings-art.js';
 import {Rows} from './settings-rows.js';
 
 // `height` is what is under the title bar, the whole window on the Mac. The guide has no title bar and uses all of it.
@@ -434,6 +434,7 @@ export class Settings {
         this.setup = new Adw.ToolbarView({content: this.steps});
         this.setup.add_top_bar(this.guideHeader());
         this.setup.add_bottom_bar(this.footer);
+        this.guide = guideGlass(this.setup);
         this.heights = {main: SHELL.height + SHELL.titleBar, setup: SHELL.height};
         this.window = new Adw.ApplicationWindow({
             application: app, default_width: SHELL.width, default_height: this.heights.main, content: this.main,
@@ -509,7 +510,7 @@ export class Settings {
     /** Settings and the guide are the same window with other clothes. */
     wear(content) {
         if (this.window.content === content) return false;
-        const isGuide = content === this.setup, {main, setup} = this.heights;
+        const isGuide = content === this.guide, {main, setup} = this.heights;
         this.window.content = content;
         if (isGuide) this.window.add_css_class('guide');
         else this.window.remove_css_class('guide');
@@ -569,7 +570,7 @@ export class Settings {
 
     /** One step of the setup takes the whole window. */
     showStep({setup, pages: [page], footer, at}) {
-        const isNew = this.wear(this.setup);
+        const isNew = this.wear(this.guide);
         if (this.progressLabel !== setup.label) {
             this.progressLabel = setup.label;
             this.progress.update_property([Gtk.AccessibleProperty.LABEL], [setup.label]);
@@ -1120,9 +1121,9 @@ export class Settings {
         for (const {kind, fields, items} of row.controls) {
             // The guide says it with the drawing and the words.
             if (isHeard && kind === 'status') continue;
-            // On its page the keys already say it.
+            // The one in force is at the end of the title, with its sign.
             if (recorder && kind === 'status' && fields[0] === 'ok') {
-                if (page.story) [, now] = fields;
+                [, now] = fields;
                 continue;
             }
             const control = kind === 'level' && isVoiceTest ? this.known(wave(title), 'level') : this.control({kind, fields, items});

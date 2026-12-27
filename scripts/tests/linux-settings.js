@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
-import {keysIn} from '../../Resources/linux/settings-art.js';
+import {gleam, guideGlass, keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -196,6 +196,19 @@ GLib.log_set_writer_default();
 check(!complaints.length, `Nothing is laid in less than no room: ${complaints}`);
 window.content.allocate(864, 554, -1, null);
 
+// The glass can be asked to draw before its window is on the screen, or with no window at all.
+for (const isInside of [false, true]) {
+    const all = guideGlass(new Gtk.Label({label: 'Inside'})), glass = all.get_child(), around = isInside ? new Gtk.Window({child: all}) : null;
+    all.allocate(400, 300, -1, null);
+    const snapshot = new Gtk.Snapshot();
+    glass.vfunc_snapshot(snapshot);
+    check(glass.get_width() === 400 && !snapshot.to_node(), 'It waits for the window');
+    around?.destroy();
+}
+
+// The rim of the guide shines most where its edge looks at the light, and what is inside it does not.
+check(gleam(516, 1, 0, -1, 1) > 0.8 && gleam(60, 1, 0, -1, 1) < 0.4 && gleam(516, 24, 0, -1, 24) < 0.001, 'The rim shines over its light');
+
 // What is said on the page has its links after it, and its note near.
 draw(`window\tExample\npage\tkeys\tKeys\nrow\tIt needs a key.\t\t\tbare\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\nnote\tOne is free.\nrow\tAlpha\tOne\t\tline\nbutton\tprovider.edit:a\tEdit\n${close}`, 'keys');
 const before = bounds('Get a key:'), link = place(named('get')), needs = bounds('It needs a key.');
@@ -238,10 +251,10 @@ named('words').text = 'Notion';
 check(named('words.add').sensitive, 'What was written can be added');
 named('words').emit('activate');
 
-// The shortcut in use is said once: by the keys, and in the setup beside the title too.
+// The shortcut in use is said by the keys, and at the end of the title.
 const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
-check(!words.some(w => w.label === 'Ctrl+Space'), 'The page of the shortcut does not repeat it');
+check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The page of the shortcut says it beside the title');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 
