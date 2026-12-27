@@ -62,7 +62,7 @@ enum DialogText {
     private static func words(of elements: [ScreenElement], leavingOut written: Set<String> = []) -> String? {
         let words = elements.flatMap { [$0.title, $0.label, $0.value] }.compactMap { $0 }.filter { !$0.isEmpty }
         var seen = written
-        let text = words.filter { seen.insert($0).inserted }.joined(separator: " ")
+        let text = words.filter { seen.insert($0).inserted }.joined(separator: " \n")
         return text.isEmpty ? nil : String(text.prefix(limit))
     }
 

@@ -50,7 +50,7 @@ enum DialogPurpose {
     }
 
     static func read(_ dialog: String) -> DialogPurpose? {
-        let text = SafetyTextAnalysis.normalized(withoutNames(dialog))
+        let own = withoutNames(dialog), text = SafetyTextAnalysis.normalized(own)
         let words = RequestIntent.words(text)
         let all = Set(words)
         if PermanentErasure.names(words) { return .erase }
@@ -59,13 +59,31 @@ enum DialogPurpose {
         if !all.isDisjoint(with: ending), !all.isDisjoint(with: PermanentErasure.accounts) { return .erase }
 
         let isOver = !all.isDisjoint(with: finished)
-        if !isOver, !all.isDisjoint(with: paying) || (RiskClassifier.namesAnAmount(text) && !all.isDisjoint(with: withAnAmount)) { return .pay }
+        if namesPayment(all, in: text), !isOver || hasPendingPayment(own) { return .pay }
         if !isOver, !all.isDisjoint(with: sending), !all.isDisjoint(with: people) {
             let many = words.contains { Int($0).map { $0 >= crowd } ?? false } || !all.isDisjoint(with: ["todos", "todas", "all", "everyone"])
             if many { return .sendToMany }
         }
         return nil
     }
+
+    private static func namesPayment(_ words: Set<String>, in text: String) -> Bool {
+        if !words.isDisjoint(with: paying) { return true }
+        guard RiskClassifier.namesAnAmount(text) else { return false }
+        return !words.isDisjoint(with: withAnAmount) || words.contains("debito") && !text.contains("cartao de debito")
+    }
+
+    /// "Cupom aprovado" can stand beside a request to pay. A receipt can also have a heading ("Apple Pay") and a total.
+    private static func hasPendingPayment(_ dialog: String) -> Bool {
+        dialog.split(whereSeparator: { $0.isNewline || ".!;".contains($0) }).contains { sentence in
+            let text = SafetyTextAnalysis.normalized(String(sentence)), words = RequestIntent.words(text)
+            guard let first = words.first, finished.isDisjoint(with: words), namesPayment(Set(words), in: text) else { return false }
+            return text.contains("?") || requesting.contains(first)
+        }
+    }
+
+    private static let requesting = ActionVerbs.forms(["pagar", "comprar", "debitar", "confirmar", "autorizar"])
+        .union(["pay", "buy", "confirm", "authorize"])
 
     /// From this many people on, a message is written to many.
     private static let crowd = 5
@@ -91,7 +109,7 @@ enum DialogPurpose {
         "pagamento", "cobranca", "cobrado", "cobrada", "pix", "pay", "payment", "purchase", "buy", "charged", "charge",
     ])
     /// Words that pay only beside an amount: "transferir arquivos" moves files.
-    private static let withAnAmount: Set<String> = ActionVerbs.forms(["transferir", "assinar", "renovar", "doar"]).union([
+    private static let withAnAmount: Set<String> = ActionVerbs.forms(["transferir", "assinar", "renovar", "doar", "debitar"]).union([
         "transferencia", "assinatura", "renovada", "total", "valor", "transfer", "subscription", "subscribe", "renew", "renews", "donate", "send",
         "enviar",
     ])

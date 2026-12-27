@@ -91,4 +91,21 @@ struct PaymentControlTests {
             await check(name, pays: false, at: .program)
         }
     }
+
+    @Test func aSheetWithAStatusAndAQuestion() async {
+        for lines in [
+            ["Cupom aprovado", "Pagar R$ 83,60?"], ["Desconto aplicado com sucesso", "Confirmar pagamento de R$ 83,60?"],
+            ["Apple Pay", "Pagar R$ 83,60", "Código recebido"], ["Shipping address approved", "Pay $17.50?"],
+            ["Confirmar débito de R$ 83,60?"], ["Debitar R$ 83,60 agora?"], ["Confirme sua compra", "Cadastro concluído"],
+            ["Pagamento concluído"], ["Apple Pay", "Pagamento aprovado", "Total R$ 83,60"], ["Payment completed", "Receipt sent"],
+        ] {
+            let words = lines.enumerated().map { StepScreen.text("t\($0.offset)", $0.element, at: 100, 40 + 30 * Double($0.offset)) }
+            let screen = StepScreen(app: StepScreen.other, title: "Aurora", nodes: [
+                StepScreen.group("sheet", "AXSheet", words + [StepScreen.button("go", "Continuar", at: 100, 200)]),
+            ]).snapshot
+            let receipt = lines.contains("Pagamento concluído") || lines.contains("Pagamento aprovado") || lines.contains("Payment completed")
+            #expect(await answer(screen, said: "avança", on: true) == (receipt ? .runs : .pays), "\(lines)")
+            #expect(await answer(screen, said: "avança", on: false) == .runs, "\(lines)")
+        }
+    }
 }
