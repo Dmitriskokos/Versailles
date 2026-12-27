@@ -247,9 +247,11 @@ final class MusicFilter: @unchecked Sendable {
         settled(await measured(words, at: times, since: began, from: microphone, comparingWith: player), of: words, at: times, from: microphone)
     }
 
-    /// The same without letting the sound go: these words, or the rest of their sentence, may be asked about again.
+    /// The same for a request made with the shortcut held: only strong proof says that the words were the loudspeaker's
+    /// (``VoiceEvidence/isSurelyWhatPlayed(_:margin:rhythm:knowsTheDelay:)``). It does not let the sound go: these words, or the rest
+    /// of their sentence, may be asked about again.
     func peek(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
-        await measured(words, at: times, since: began, from: microphone, comparingWith: player)
+        await measured(words, at: times, since: began, from: microphone, comparingWith: player, forTheShortcut: true)
     }
 
     /// The same by the sound alone, at once, of words that ask for nothing: when it tells, nobody else asks about them.
@@ -271,7 +273,8 @@ final class MusicFilter: @unchecked Sendable {
         return answer
     }
 
-    private func measured(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
+    private func measured(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?,
+                          forTheShortcut: Bool = false) async -> MeasuredVoice? {
         let elsewhere = environment.playsElsewhere(), timed = times?.isEmpty == false
         var reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: elsewhere)
         if let measured = reading.origin.measured {
@@ -313,6 +316,8 @@ final class MusicFilter: @unchecked Sendable {
             (spoken, comparison) = (spoken + more, again)
         }
         let measured: MeasuredVoice = switch comparison.origin {
+        case .loudspeaker where forTheShortcut && !VoiceEvidence.isSurelyWhatPlayed(
+            comparison, margin: reading.margin, rhythm: reading.rhythm, knowsTheDelay: knowsTheDelay): .mixed
         case .loudspeaker: .loudspeaker
         case .partly: .mixed
         case .room where comparison.isMadeUp: .partly
@@ -324,7 +329,8 @@ final class MusicFilter: @unchecked Sendable {
             VoiceEvidence.isSomebody(rhythm: reading.rhythm, margin: reading.margin, knowsTheDelay: knowsTheDelay,
                                      knowsTheRoom: reading.margin != nil, words: comparison.compared, nothingRead: spoken.isEmpty) ? .room : .partly
         }
-        log(reading, origin: measured.rawValue, by: "words compared=\(comparison.compared)", timed: timed)
+        let delay = knowsTheDelay ? "known" : late.map { String(format: "%.1f", $0) } ?? "unknown"
+        log(reading, origin: measured.rawValue, by: "words compared=\(comparison.compared) found=\(comparison.found)/\(comparison.content) delay=\(delay)", timed: timed)
         // The words may be of what the capture does not have.
         return measured == .room && elsewhere && !environment.hearsEveryOutput ? nil : measured
     }

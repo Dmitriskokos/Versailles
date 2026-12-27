@@ -58,6 +58,47 @@ import VersaillesCore
         #expect(await heard(blocks: 380, saidFrom: 380, read: read).who == who)
     }
 
+    /// Whoever holds the key is nearly always who speaks: there only strong proof says that the words were the loudspeaker's.
+    /// `isPlain`: what is left is plainly a copy of what played, as after the laptop is moved. Where the canceller takes it all
+    /// out, there is too little to tell by.
+    @Test(arguments: [
+        ("abre agenda", true, .loudspeaker), ("abre agenda", false, .mixed), ("abre agenda agora", true, .mixed),
+        ("agenda", true, .mixed),
+    ] as [(String, Bool, MeasuredVoice)])
+    func theShortcutAsksMoreProof(said: String, isPlain: Bool, withTheKey: MeasuredVoice) async {
+        let sound = PlayedSound()
+        // Louder and quieter, as speech is.
+        func playing(_ index: Int) -> Float { FakeMusicMac.music(index) * (0.1 + 0.9 * abs(sin(Float(index) / 3_000))) }
+        for index in 0..<380 {
+            let samples = index * block..<(index + 1) * block, played = samples.map(playing)
+            // From block 250 on the sound takes another way to the microphone, one the canceller did not learn.
+            let late = isPlain && index >= 250 ? 900 : 640
+            _ = samples.map { Int16(0.3 * playing($0 - late) * 32_767) }.withUnsafeBufferPointer {
+                sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, endedAt: moment(index))
+            }
+        }
+        let read: ParakeetHearing = { _ in
+            ParakeetReading(text: "abre agenda", wordMarks: [14_400, 14_400 + 20 * PlayedSound.block, 14_400 + 40 * PlayedSound.block])
+        }
+        let count = said.split(separator: " ").count, times = (0...count).map { moment(322 + $0 * 40 / count) }
+        #expect(await sound.whoSaid(said, at: times, read: read) == .loudspeaker)
+        #expect(await sound.whoSaid(said, at: times, read: read, forTheShortcut: true) == withTheKey)
+    }
+
+    /// Each condition of it, one short at a time: all the words, two at least, the delay and the room known, what is left far
+    /// under a voice and with the rhythm of the sound.
+    @Test(arguments: [
+        (2, 2, -9 as Float?, 0.8 as Float?, true, true), (2, 3, -12, 1, true, false), (1, 1, -12, 1, true, false),
+        (2, 2, -8.9, 1, true, false), (2, 2, -12, 0.79, true, false), (2, 2, -12, 1, false, false), (2, 2, nil, 1, true, false),
+        (2, 2, -12, nil, true, false),
+    ] as [(Int, Int, Float?, Float?, Bool, Bool)])
+    func whatIsSurelyWhatPlayed(found: Int, content: Int, margin: Float?, rhythm: Float?, knowsTheDelay: Bool, isProof: Bool) throws {
+        let words = ["alface", "martelo", "girafa"]
+        func said(_ count: Int) -> [SpokenWord] { words.prefix(count).enumerated().map { SpokenWord($1, at: Double($0)) } }
+        let comparison = try #require(PlayedWords.compare(said(content), played: said(found)))
+        #expect(VoiceEvidence.isSurelyWhatPlayed(comparison, margin: margin, rhythm: rhythm, knowsTheDelay: knowsTheDelay) == isProof)
+    }
+
     /// Some blocks wait inside for the ones after them: they would come out after it, and their moments would go to the next.
     @Test func nothingHeardBeforeForgettingComesOutAfter() {
         let sound = PlayedSound()
@@ -104,6 +145,9 @@ import VersaillesCore
             return ParakeetReading(text: words.map(\.0).joined(separator: " "), wordMarks: words.map { $0.1 - at } + [(words.last?.1 ?? at) - at + 1])
         }
         #expect(await sound.whoSaid(said.joined(separator: " "), at: (heardAt + [first + 400]).map(moment), read: read) == .loudspeaker)
+        // How late it was had to be looked for: with the key held that is not proof enough.
+        #expect(await sound.whoSaid(said.joined(separator: " "), at: (heardAt + [first + 400]).map(moment), read: read,
+                                    forTheShortcut: true) == .mixed)
     }
 
     @Test func withNothingPlayingTheMicrophoneIsLeftAsItIs() {

@@ -236,7 +236,7 @@ extension WindowsSessionAssembly {
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2) }
-        dependencies.peekVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2, letsGo: false) }
+        dependencies.peekVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2, forTheShortcut: true) }
         dependencies.voiceFailureMessage = { [weak self] in
             // The words were kept for a model that never came: nobody read them.
             LinuxSpeech.whyItFailed($0) ?? (self?.voiceModelFailed == true ? VoiceProblem.preparationFailed.message(on: .linux) : nil)
@@ -664,10 +664,10 @@ extension WindowsSessionAssembly {
 
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
-    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, letsGo: Bool = true) async -> MeasuredVoice? {
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, forTheShortcut: Bool = false) async -> MeasuredVoice? {
         var read: ParakeetHearing?
         if let engine = parakeetInUse() { read = { try await LinuxParakeet.whatPlayed($0, by: engine) } }
-        return await NativeMicrophone.whoSaid(words, at: times, since: began, read: read, letsGo: letsGo)
+        return await NativeMicrophone.whoSaid(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut)
     }
 
     // MARK: - What hears and what speaks

@@ -109,8 +109,31 @@ struct MusicFilterTests {
         // With nothing in the first reading there is a second one.
         #expect(reads.value == (proof == "by=sound" && measured != nil ? 0 : played == "" ? 2 : 1), "nothing is read when the sound is enough")
         let line = try #require(mac.log.value.last { $0.hasPrefix("voice origin=") })
-        #expect(line.contains(origin) && line.hasSuffix(proof))
+        #expect(line.contains(origin) && line.contains(proof))
         #expect(!line.lowercased().contains("notas"))
+        lane.close()
+    }
+
+    /// Whoever holds the key is nearly always who speaks: there only strong proof says that the words were the loudspeaker's.
+    @Test("with the shortcut held only strong proof says the words were the loudspeaker's", arguments: [
+        ("abre as Notas", 3 as Float, 0.9 as Float, "abre as Notas", MeasuredVoice.loudspeaker),
+        ("abre as Notas", 3, 0.7, "abre as Notas", .mixed), ("abre as Notas", 10, 0.9, "abre as Notas", .mixed),
+        ("abre as Notas agora", 3, 0.9, "abre as Notas", .mixed), ("Notas", 3, 0.9, "Notas", .mixed),
+    ])
+    func theShortcutAsksMoreProof(words: String, loudness: Float, rhythm: Float, played: String, withTheKey: MeasuredVoice) async throws {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value = .init(loudness: loudness, restSwing: 90, referenceSwing: 90, commonSwing: rhythm * 90)
+        for _ in 0..<30 { hear(lane, filter) }
+        let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos), count = words.split(separator: " ").count
+        let times = (0...count).reversed().map { end - UInt64(300 + 300 * $0) * 1_000_000 }
+        let player = PlayedSpeech { samples in
+            // Where the heard words are, as in `whoSaidIt`.
+            let said = played.split(separator: " ").count, lead = Double(samples.count) / 16_000 - 0.3 - 0.3 * Double(count)
+            return .init(text: played, times: (0...said).map { lead + 0.3 * Double($0) })
+        }
+        #expect(await filter.peek(words, at: times, from: .request, comparingWith: player) == withTheKey)
+        #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == .loudspeaker)
         lane.close()
     }
 
@@ -183,6 +206,8 @@ struct MusicFilterTests {
             let first = Double(samples.count) / 16_000 - 1.2 - 2
             return first < 0 ? .init(text: "", times: []) : .init(text: "abre as Notas", times: (0...3).map { first + 0.3 * Double($0) })
         }
+        // How late it was had to be looked for: with the key held that is not proof enough.
+        #expect(await filter.peek("abre as Notas", at: times, from: .request, comparingWith: player) == .mixed)
         #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
         lane.close()
     }
