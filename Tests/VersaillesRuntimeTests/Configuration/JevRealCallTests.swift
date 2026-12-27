@@ -119,7 +119,7 @@ struct JevRealCallTests {
 
         let r400 = await tester.testJevWithRealCall(jev(baseURL: server.url("/bad400")))
         #expect(r400.failure == .requestRejected)
-        #expect(r400.messagePtBR == appText("O provedor recusou o pedido de teste (400): Invalid image request. Confira a chave e o endereço do provedor.", "The provider rejected the test request (400): Invalid image request. Check the key and the provider address."))
+        #expect(r400.messagePtBR == appText("O provedor recusou o pedido de teste (400): Invalid image request. Confira a chave, o endereço e o modelo do provedor.", "The provider rejected the test request (400): Invalid image request. Check the key, the address and the model of the provider."))
     }
 
     @Test func status429And503AreTransient() async throws {
@@ -196,7 +196,7 @@ struct JevRealCallTests {
         for body in ["", "<html><body>Bad Request</body></html>"] {
             let transport = StubTransport { _ in HTTPResponse(statusCode: 422, body: Data(body.utf8)) }
             let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
-            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (422). Confira a chave e o endereço do provedor.", "The provider rejected the test request (422). Check the key and the provider address."))
+            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (422). Confira a chave, o endereço e o modelo do provedor.", "The provider rejected the test request (422). Check the key, the address and the model of the provider."))
         }
     }
 
@@ -206,7 +206,7 @@ struct JevRealCallTests {
             let body = "{\"detail\":\"Modelo inválido\(ending)\"}"
             let transport = StubTransport { _ in HTTPResponse(statusCode: 400, body: Data(body.utf8)) }
             let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
-            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (400): Modelo inválido. Confira a chave e o endereço do provedor.", "The provider rejected the test request (400): Modelo inválido. Check the key and the provider address."), "\(label)")
+            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (400): Modelo inválido. Confira a chave, o endereço e o modelo do provedor.", "The provider rejected the test request (400): Modelo inválido. Check the key, the address and the model of the provider."), "\(label)")
             #expect(!report.messagePtBR.contains(".."), "\(label): \(report.messagePtBR)")
         }
     }

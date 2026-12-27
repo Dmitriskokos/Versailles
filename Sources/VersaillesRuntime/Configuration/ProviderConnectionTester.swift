@@ -871,7 +871,7 @@ public struct ProviderConnectionTester: Sendable {
             // Not transient: the provider refused this exact request, so retrying cannot help.
             failure = .requestRejected
             let reason = Self.serverReason(from: response.body, secret: secret)
-            let hint = appText("Confira a chave e o endereço do provedor.", "Check the key and the provider address.")
+            let hint = appText("Confira a chave, o endereço e o modelo do provedor.", "Check the key, the address and the model of the provider.")
             // Many servers already end the reason with punctuation: strip it, or the sentence doubles it.
             let bare = reason.map { $0.hasSuffix(".") || $0.hasSuffix("!") || $0.hasSuffix("?") ? String($0.dropLast()) : $0 }
             message = appText("O provedor recusou o pedido de teste (\(status))", "The provider rejected the test request (\(status))")
