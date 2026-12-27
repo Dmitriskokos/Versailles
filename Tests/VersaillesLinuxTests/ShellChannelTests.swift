@@ -302,7 +302,8 @@ struct ShellChannelTests {
         let began = ContinuousClock.now
         asking.cancel()
         await #expect(throws: CancellationError.self) { try await asking.value }
-        #expect(began.duration(to: .now) < .seconds(2))
+        // Waiting for the answer, it would end only with the time of the call, 20 s. A busy computer took 2.4 s to give up.
+        #expect(began.duration(to: .now) < .seconds(15))
         never.signal()
         shell.close()
     }

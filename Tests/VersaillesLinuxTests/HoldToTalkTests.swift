@@ -8,9 +8,10 @@ import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
-/// Waits for it, ten seconds at most: a test that waits for ever keeps the others from running.
+/// Waits for it, not for ever: a test that waits for ever keeps the others from running.
 func eventually(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
-    let limit = ContinuousClock.now + .seconds(10)
+    // Only so that a test of a broken app ends. The whole suite starts at once: on a busy computer, waits that end well took 12 s.
+    let limit = ContinuousClock.now + .seconds(30)
     while await !isDone() {
         try #require(ContinuousClock.now < limit, what, sourceLocation: sourceLocation)
         try await Task.sleep(for: .milliseconds(2))
