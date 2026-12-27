@@ -1128,7 +1128,7 @@ export class Settings {
             const heading = new Gtk.Box({spacing: 6});
             heading.append(new Gtk.Label({label: title, wrap: true, xalign: 0, hexpand: true, css_classes: ['heading']}));
             if (now) {
-                heading.append(mark('check', 23));
+                heading.append(mark('done', 23, 1.4, true));
                 heading.append(new Gtk.Label({label: now, css_classes: ['now']}));
             }
             box.append(heading);

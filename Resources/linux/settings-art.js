@@ -63,6 +63,13 @@ const SIGNS = {
         cr.setSource(light(1));
         stroke(cr, [[-.29, .03], [-.08, .28], [.29, -.25]]);
     },
+    /** What is in use now: a full circle in the flat colour, and its sign cut out of it. */
+    done(cr) {
+        cr.arc(0, 0, .53, 0, TURN);
+        cr.fill();
+        paint(cr, NIGHT);
+        stroke(cr, [[-.23, .03], [-.06, .2], [.23, -.2]]);
+    },
     ring(cr) {
         cr.arc(0, 0, .6, 0, TURN);
         cr.stroke();
