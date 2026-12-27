@@ -6,7 +6,7 @@ import {drawnFor} from '../../Resources/linux/versailles@versailles.dev/asked.js
 import {dress} from '../../Resources/linux/versailles@versailles.dev/letters.js';
 import {smooth} from '../../Resources/linux/versailles@versailles.dev/look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from '../../Resources/linux/versailles@versailles.dev/marks.js';
-import {FIELD, below} from '../../Resources/linux/versailles@versailles.dev/motion.js';
+import {FIELD, MOST_WIDE, below, questionWidth} from '../../Resources/linux/versailles@versailles.dev/motion.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
 // A screen of 1280 under a panel of 32, with the notice of GNOME in the middle of it.
@@ -87,6 +87,40 @@ check(drawn(350, 56, 28).arcs.length === 4, 'The pill has no room for them, and 
 const [, style] = Gio.File.new_for_uri(import.meta.url).resolve_relative_path('../../../Resources/linux/versailles@versailles.dev/stylesheet.css').load_contents(null);
 const side = Number(new TextDecoder().decode(style).match(/^\.versailles-entry[^{]*\{[^}]*padding: \d+px (\d+)px/m)[1]);
 check(FIELD.width - 2 - 2 * side === 368 - 2 * 2, 'Long words go on in the next line where they do on the Mac');
+
+// The line under a question is whole, at its own size, in the pill as wide as it makes it. The words are the ones of `AnswerSetAside`,
+// `SpokenMessages` and `ui.js`, with the words “sim” and “yes” and the widest shortcut of Linux. Measured with the face of the pill.
+const pill = PangoCairo.FontMap.get_default().create_context();
+const measure = (text, size, weight) => {
+    const layout = Pango.Layout.new(pill), font = Pango.FontDescription.from_string('Adwaita Sans');
+    font.set_absolute_size(size * Pango.SCALE);
+    font.set_weight(weight);
+    layout.set_font_description(font);
+    layout.set_text(text, -1);
+    return layout.get_pixel_size()[0];
+};
+const LINES = [
+    'Isso saiu do computador. Diga você: “sim”', 'Ouvi antes da pergunta. Diga de novo: “sim”', 'Não ouvi o começo. Diga de novo: “sim”',
+    'Ouvi outra fala junto. Diga de novo: “sim”', 'Ouvi. Para confirmar, diga “sim”', 'Havia som tocando. Diga de novo: “sim”',
+    'Silencie o som e diga “sim”, ou clique', 'Silencie a chamada e diga “sim”, ou clique', 'Não sei se há som tocando. Diga “sim” ou clique',
+    'Clique no botão ou segure Ctrl+Alt+Espaço e diga “sim”', 'Para isto, clique no botão', 'Diga “sim” ou “cancelar”',
+    'Segure Ctrl+Alt+Espaço e diga “sim”', 'Para confirmar, clique no botão', 'Clique ou responda “sim” na barra',
+    'That came from the computer. Say “yes” yourself', 'I heard that too early. Say again: “yes”', 'I missed the beginning. Say again: “yes”',
+    'I heard more than that. Say again: “yes”', 'I heard you. To confirm, say “yes”', 'Sound was playing. Say again: “yes”',
+    'Mute the sound and say “yes”, or click', 'Mute the call and say “yes”, or click', 'I can\'t tell if sound is playing. Say “yes” or click',
+    'Click the button, or hold Ctrl+Alt+Space and say “yes”', 'For this one, click the button', 'Say “yes” or “cancel”',
+    'Hold Ctrl+Alt+Space and say “yes”', 'To confirm, click the button', 'Click, or answer “yes” in the bar',
+];
+const BUTTONS = 200, LEAST = 360;
+for (const title of ['Enviar?', 'Posso apagar?', 'Apagar o arquivo?', 'Apagar a pasta Documentos e os 1.200 arquivos que tem dentro?']) {
+    const wide = measure(title, 15, Pango.Weight.SEMIBOLD);
+    for (const line of LINES) {
+        // As the pill does: no wider than `MOST_WIDE`, and a long title is scrolled, not the line under it.
+        const pillWide = Math.min(MOST_WIDE, questionWidth(wide, measure(line, 12, Pango.Weight.NORMAL), BUTTONS, LEAST));
+        const roomForLine = pillWide - 58 - 20 - BUTTONS;
+        check(roomForLine >= measure(line, 12, Pango.Weight.NORMAL), `Cut under “${title}”: ${line}`);
+    }
+}
 
 // The letters of the pill: all that is in it has them, now or later, and nothing else of the desktop does.
 const desktop = PangoCairo.FontMap.new(), file = Gio.File.new_for_uri(import.meta.url).resolve_relative_path('../../../Resources/linux/AdwaitaSans-Regular.ttf');

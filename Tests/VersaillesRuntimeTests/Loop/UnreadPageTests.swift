@@ -69,7 +69,7 @@ struct UnreadPageTests {
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, between: [AccessibilitySnapshot] = [], after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
-        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
+        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false, refused: ScreenOutOfReach? = nil
     ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
@@ -83,6 +83,7 @@ struct UnreadPageTests {
             return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
         })
         if picture { await observer.setObservation(ObservationUpdate(snapshot: first, image: image, generation: 1)) }
+        if let refused { await observer.refuseReadNow(refused) }
         var front = first
         front.elements = []
         await observer.answerGlance(ObservationUpdate(snapshot: front, generation: 1))
@@ -177,6 +178,15 @@ struct UnreadPageTests {
         #expect(did.pressed.count == 1 && did.shown.count >= 2 && did.shown.allSatisfy { $0 == false }, "\(did)")
         let never = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(), after: nil, answers: answers, unreadOnceItActed: true)
         #expect(never.pressed.count == 1 && never.shown == [false] && never.told.contains(SpokenMessages.pageNotRead(acted: true)), "\(never)")
+    }
+
+    /// A screen out of reach while the page is read again is not a page that never came: the request ends saying why, and no model is asked again.
+    @Test func aScreenOutOfReachWhileThePageIsReadAgainEndsTheRequest() async throws {
+        let answers: [[PlannedStep]] = [[.action(LoopTestFixtures.step(.press(try KeyCombo(key: "r", modifiers: [.command]))))], [.control(.done)]]
+        let did = await say("toca o vídeo da Ana", over: Self.page(), then: Self.page(generation: 2), answers: answers, unreadOnceItActed: true,
+                            refused: .systemWindow)
+        #expect(did.pressed.count == 1 && did.shown == [false], "\(did)")
+        #expect(did.told.contains(ScreenOutOfReach.systemWindow.message()) && !did.told.contains(SpokenMessages.pageNotRead(acted: true)), "\(did)")
     }
 
     // MARK: - Nobody knows whether the page came

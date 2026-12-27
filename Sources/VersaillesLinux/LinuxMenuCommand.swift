@@ -13,9 +13,9 @@ struct LinuxWindowCommand: MenuCommandPressing {
     /// `part`: x, y, width and height, from 0 to 1, of what is free in the screen of the window.
     private struct Place: Encodable, Sendable { var id: UInt64, part: [Double] }
 
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
         placed.forget()
-        guard let on = Self.entersFullScreen(titles), let window = try? await shell.state().front, window.pid == app.pid,
+        guard let on = Self.entersFullScreen(titles), let window = try await shell.state().front, window.pid == app.pid,
               (try? await shell.call(
                 "FullScreen", FullScreen(id: window.id, on: on, byKey: KnownApplications.isBrowser(app.bundleID)), as: Bool.self)) == true
         else { return .notPressed }
@@ -29,7 +29,7 @@ struct LinuxWindowCommand: MenuCommandPressing {
 
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
-    ) async -> MenuCommandOutcome {
+    ) async throws -> MenuCommandOutcome {
         let halves = [("Left", [0, 0, 0.5, 1]), ("Right", [0.5, 0, 0.5, 1])]
         guard let (side, part) = halves.first(where: { titles.contains($0.0) }) else { return .notPressed }
         do {
@@ -42,6 +42,8 @@ struct LinuxWindowCommand: MenuCommandPressing {
                 return .notPressed
             }
             placed.wasPlaced(front.id, on: part)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             WindowsTrace.log("window: not put on the half \(side): \(error)")
             return .notPressed

@@ -39,6 +39,7 @@ public actor WindowsSettings {
         var computer: @Sendable () async -> HardwareInfo? = { nil }
         /// Of an installed app; a build made by hand has none.
         var version: String?
+        var loginItem: (any LoginItemSystem)?
         /// Provider, words, voice and language are parts the session is built with. The task ends when it is built again.
         var sessionPartsChanged: @Sendable () -> Task<Void, Never> = { Task {} }
         /// The person's yes to the notice about their Claude plan.
@@ -180,6 +181,7 @@ public actor WindowsSettings {
     init(store: ConfigurationStore, secrets: any SecretStore, voice: WindowsVoiceModels, outside: Outside, settings: String? = nil,
          languages: [String] = Locale.preferredLanguages, transport: any HTTPTransport = URLSessionTransport()) {
         (self.store, self.secrets, self.voice, self.outside, self.languages, self.transport) = (store, secrets, voice, outside, languages, transport)
+        general.login = LoginItem(system: outside.version == nil ? nil : outside.loginItem, preferredLanguages: languages)
         let folder = store.fileURL.deletingLastPathComponent()
         self.onboardingStore = OnboardingStateStore(fileURL: folder.appendingPathComponent(OnboardingStateStore.defaultURL.lastPathComponent))
         defaults = settings.flatMap { UserDefaults(suiteName: $0) } ?? .standard
@@ -294,7 +296,9 @@ public actor WindowsSettings {
             if welcome { await refreshWelcomeState() }
         case "window.section":
             guard value != SettingsSection.voice.rawValue else { return }
-            if await stopVoiceTests() { showChanges() }
+            let stopped = await stopVoiceTests()
+            if value == SettingsSection.general.rawValue { general.login.refresh() }
+            if stopped || value == SettingsSection.general.rawValue { showChanges() }
             return
         case "window.close": return outside.close() // and then the window says that it closed
         case "window.closed": return await close()

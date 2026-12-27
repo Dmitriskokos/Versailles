@@ -165,6 +165,8 @@ public struct SessionAssembly: Sendable {
     private let mediaPlayback: any MediaPlaybackProbing
     private let soundSilencer: (any SoundSilencing)?
     private let sound: (any SoundLevelKeeping)?
+    /// Asked as a request begins, before each step and before each sentence read aloud: nothing of the sort happens behind the lock.
+    private let isLocked: @Sendable () -> Bool
 
     /// Replaces the microphone-permission question of the stop-only microphone when the audio does not come
     /// from a device (agent test mode with a recording).
@@ -181,7 +183,9 @@ public struct SessionAssembly: Sendable {
                 confirmationPreferences: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
                 mayOpenStopMicrophone: (@Sendable () -> Bool)? = nil,
                 mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), soundSilencer: (any SoundSilencing)? = nil,
-                sound: (any SoundLevelKeeping)? = nil) {
+                sound: (any SoundLevelKeeping)? = nil,
+                isLocked: @escaping @Sendable () -> Bool = { SessionPresence.Facts.current().locked }) {
+        self.isLocked = isLocked
         self.controls = controls
         self.mediaPlayback = mediaPlayback
         self.soundSilencer = soundSilencer
@@ -268,9 +272,9 @@ public struct SessionAssembly: Sendable {
             diagnostics: { ShortcutTrace.log($0) }, frontWaiter: WorkspaceFrontApplicationWaiter(),
             newItemMenuProbe: AXNewItemMenuProbe(), stopListener: stopListener,
             mediaPlayback: mediaPlayback, soundSilencer: soundSilencer, sound: sound, recentRequest: recentRequest,
-            measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
+            measureVoice: { await VoiceInTheRoom.measure($0, at: $1, from: $2) }, hostTime: { EngineAudioInput.hostTimeNanos() }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
-            clipboardChanges: { NSPasteboard.general.changeCount }, onTheirWay: onTheirWay),
+            clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }, onTheirWay: onTheirWay),
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
                                  answerShortcut: answerShortcut),
             applicationResolver: installedApplications.map(RoutingServices.resolver), system: .mac)

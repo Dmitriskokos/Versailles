@@ -7,6 +7,14 @@ export const CAPSULE = 56;
 export const FALL = 36;
 export const MOST_WIDE = 640;
 
+/**
+ * How wide a question is: its title, with the buttons, and the line under it whole at its own size. A pill as wide as its title cut the
+ * line to fit, and the word to say was the first thing cut. `least`: the narrowest a pill is. All widths in points.
+ */
+export function questionWidth(title, line, buttons, least) {
+    return Math.max(least, Math.ceil(title) + 68 + buttons + 20, Math.ceil(line) + 58 + 20 + buttons);
+}
+
 export const BAR_WIDTH = 420;
 /** Where the person types: its width with its outline, and what is around the words. */
 export const FIELD = {width: 392, padding: 12, above: 10};

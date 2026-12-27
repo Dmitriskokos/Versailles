@@ -138,9 +138,9 @@ extension WindowsSessionAssembly {
             return trouble.why
         }
         dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
-        dependencies.measureVoice = { words, times in
+        dependencies.measureVoice = { words, times, began in
             if let measured = test.measured { return measured }
-            return await VoiceInTheRoom.measure(words, at: times)
+            return await VoiceInTheRoom.measure(words, at: times, from: began)
         }
         // The same microphone as the request, only for "para", the answer to a question, and a long scroll.
         // Recognition stays on this computer: a cloud recognizer cannot serve `StopOnlyListener`. As on the Mac,
@@ -258,7 +258,7 @@ extension WindowsSessionAssembly {
             isForeign: { HeardLanguage.isForeign($0) }, measure: { heard in
                 guard let times = heard.wordTimes, !times.isEmpty else { return nil }
                 if let measured = test.measured { return measured }
-                return await VoiceInTheRoom.measure(heard.text, at: times)
+                return await VoiceInTheRoom.measure(heard.text, at: times, from: heard.earliestStart)
             },
             isItsTargetHere: { [weak self] words, measured in
                 await self?.isItsTargetHere(words, measured: measured) ?? false

@@ -457,6 +457,7 @@ final class AppComposition {
         controller.takeBackTheLastRequest = { [weak self] in await self?.lastTurnDid?.takeBack() ?? false }
         controller.measure = { await VoiceInTheRoom.measure(inTheWindow: $0) }
         controller.measureBySound = { VoiceInTheRoom.measureBySound(inTheWindow: $0) }
+        controller.decided = { VoiceInTheRoom.decided($0) }
         // Measured: only the local model writes the whole request then. Apple's writes half of it, and half a request done is
         // worse than one said again.
         controller.hearsCallsAgain = { [weak self] in self?.model.state.selectedSpeechEngine == .parakeetLocal }

@@ -221,6 +221,23 @@ struct EchoCancellerTests {
         #expect(reopened(isTold: true) > reopened(isTold: false) + 6)
     }
 
+    /// With nothing more played, all it could still take out is of the sound it had.
+    @Test func theSoundIsForgottenAndTheRoomIsNot() {
+        let recording = Recording(seconds: 4, delay: 752), silence = [Float](repeating: 0, count: Self.block)
+        func leftInSilence(forgets: Bool) -> Float {
+            let canceller = EchoCanceller()
+            _ = run(canceller, Recording(seconds: 2, delay: 752))
+            if forgets { canceller.forgetTheSound() }
+            var output = silence
+            _ = canceller.process(microphone: silence, left: silence, right: silence, output: &output)
+            return output.map(abs).max() ?? 0
+        }
+        #expect(leftInSilence(forgets: false) > 0.001 && leftInSilence(forgets: true) == 0)
+        let canceller = EchoCanceller(), half = 2 * Self.rate / Self.block
+        let result = run(canceller, recording) { if $0 == half { canceller.forgetTheSound() } }
+        #expect(taken(recording, result, 2.4..<3) > 15, "0.3 s of echo of what it no longer has, and it goes on")
+    }
+
     @Test("reset starts from nothing, exactly like a new canceller")
     func resetForgets() {
         let used = EchoCanceller()

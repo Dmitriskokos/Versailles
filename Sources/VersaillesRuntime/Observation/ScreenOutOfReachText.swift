@@ -19,6 +19,9 @@ extension ScreenOutOfReach {
             appText("O \(SystemNames.system) está pedindo a sua permissão. Responda e peça de novo.",
                     "\(SystemNames.system) is asking for your permission. Answer it and ask again.",
                     preferredLanguages: preferredLanguages)
+        case .noForegroundWindow:
+            appText("Não há janela para digitar. Abra uma e peça de novo.",
+                    "There is no window to type in. Open one and ask again.", preferredLanguages: preferredLanguages)
         case .unknownScreen:
             appText("Não consegui confirmar se a tela está livre. Tente de novo.",
                     "I could not confirm that the screen is available. Try again.",

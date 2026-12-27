@@ -70,10 +70,17 @@ public final class AppleSpeechProvider: SpeechToTextProvider, SpeechPrewarming, 
     }
 
     /// Checks whether the system transcriber can serve a locale at all.
+    /// Past the inventory deadline the answer is "not available", exactly
+    /// what an unsupported locale already answers.
     @available(macOS 26, *)
     public static func isSystemLocaleAvailable(_ bcp47: String) async -> Bool {
         let identifier = AppleSpeechLocales.speechIdentifier(forBCP47: bcp47)
-        let supported = await SpeechTranscriber.supportedLocales
+        let supported: [Locale]
+        do {
+            supported = try await AppleSpeechInventory.slot.run(timeout: appleSpeechInventoryTimeout, clock: SuspendingClock()) { await SpeechTranscriber.supportedLocales }
+        } catch {
+            return false
+        }
         return supported.contains { $0.identifier == identifier }
     }
 
