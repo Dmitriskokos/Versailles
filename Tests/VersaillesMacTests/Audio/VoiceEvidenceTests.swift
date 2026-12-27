@@ -202,9 +202,31 @@ struct VoiceEvidenceTests {
 
     // MARK: What is kept at rest
 
-    /// The name and the request come in one breath, and are asked about some tenths after the last word.
-    @Test func atRestOnlyTheLastSecondsAreKept() {
+    @Test func atRestOnlyTheLastMomentIsKept() {
         let evidence = VoiceEvidence(keepsAudio: false)
+        func hear(_ blocks: Range<Int>) {
+            for index in blocks {
+                let range = index * Self.block..<(index + 1) * Self.block, played = Array(reference[range])
+                evidence.add(rest: Array(voice[range]), reference: (played, played), voice: .init(loudness: 18, restSwing: 90, referenceSwing: 90,
+                             commonSwing: index.isMultiple(of: 2) ? 5 : -5), isKnown: true)
+                evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
+            }
+        }
+        hear(0..<130)
+        #expect(evidence.reading(ofWordsAt: words) == .unknown)
+        evidence.clear()
+        evidence.keepsAudio(true)
+        hear(0..<150)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room, "the window is open")
+        evidence.keepsAudio(false)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room, "the last words are asked for after it closes")
+        for _ in 0..<4 { hear(150..<200) }
+        #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
+    }
+
+    /// The name and the request come in one breath, and are asked about some tenths after the last word.
+    @Test func whereTheyComeInOneBreathTheLastSecondsAreKeptAtRest() {
+        let evidence = VoiceEvidence(keepsAudio: false, secondsAtRest: VoiceEvidence.secondsOfOneBreath)
         func hear(_ blocks: Range<Int>) {
             for index in blocks {
                 let range = index * Self.block..<(index + 1) * Self.block, played = Array(reference[range])

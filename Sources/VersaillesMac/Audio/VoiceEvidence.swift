@@ -38,8 +38,8 @@ enum VoiceOrigin: String, Sendable {
 ///   some milliseconds: their correlation has a peak. A voice in the room has none.
 /// - **Its own rhythm.** What is left of a loudspeaker rises and falls with the reference, even distorted.
 ///
-/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and ``secondsAtRest``
-/// while ``keepsAudio(_:)`` says no. Any thread.
+/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and `secondsAtRest`
+/// of the initializer while ``keepsAudio(_:)`` says no. Any thread.
 final class VoiceEvidence: @unchecked Sendable {
     struct Reading: Equatable {
         var origin: VoiceOrigin
@@ -72,8 +72,11 @@ final class VoiceEvidence: @unchecked Sendable {
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
     static let seconds = 20.0
-    /// For the name and a request in one breath. With 4 s hardly any long one could be judged, and more than this changes nothing.
-    static let secondsAtRest = 5.0
+    /// Half a second, for the call just heard.
+    static let secondsAtRest = 0.64
+    /// Where the name and a request in one breath are asked about at rest, as on Linux. With 4 s hardly any long one could be
+    /// judged, and more than this changes nothing.
+    static let secondsOfOneBreath = 5.0
 
     private static let block = EchoCanceller.blockSize
     private static let capacity = Int(seconds * EchoCanceller.sampleRate) / block
@@ -96,7 +99,6 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let longestVoice = 12
     /// 3 s.
     private static let forgottenAfter = 188
-    private static let recent = Int(secondsAtRest * EchoCanceller.sampleRate) / block
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -134,6 +136,8 @@ final class VoiceEvidence: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    /// Blocks whose audio stays at rest.
+    private let recent: Int
     private var blocks: [Block] = []
     /// Blocks not sent out yet, at the end.
     private var waiting = 0
@@ -142,7 +146,10 @@ final class VoiceEvidence: @unchecked Sendable {
     private var unkept = forgottenAfter
     private var nextFollowsSilence = false
 
-    init(keepsAudio: Bool = true) { keeps = keepsAudio }
+    init(keepsAudio: Bool = true, secondsAtRest: Double = VoiceEvidence.secondsAtRest) {
+        keeps = keepsAudio
+        recent = Int(secondsAtRest * EchoCanceller.sampleRate) / Self.block
+    }
 
     // MARK: - From the microphone
 
@@ -154,7 +161,7 @@ final class VoiceEvidence: @unchecked Sendable {
             let isKnown = isKnown && reference != nil
             if !keeps {
                 unkept += 1
-                let old = blocks.count - Self.recent
+                let old = blocks.count - recent
                 if old > 0, unkept >= Self.forgottenAfter {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
