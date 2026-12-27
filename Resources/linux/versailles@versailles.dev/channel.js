@@ -11,12 +11,14 @@ const VERSION = 1;
 const PROGRAM_END = 3;
 export const PATH = '/dev/versailles/Shell';
 export const NAME = 'dev.versailles.Shell';
-const INTERFACE = `<node><interface name="${NAME}">
+// Read once, and never for each program: GJS keeps a table of the methods of an interface by its address and lets none go. One
+// read where another was collected would find the old table, answer "No such method" to all, or take the shell down.
+const INTERFACE = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NAME}">
   <method name="Call"><arg type="s" direction="in" name="method"/><arg type="s" direction="in" name="arguments"/>
     <arg type="s" direction="out" name="answer"/></method>
   <method name="Picture"><arg type="h" direction="in" name="file"/><arg type="b" direction="in" name="cursor"/></method>
   <signal name="Event"><arg type="s" name="message"/></signal>
-</interface></node>`;
+</interface></node>`);
 
 // How long, in ms, what the person did may still be acted on. What stops or refuses something is not here: it never grows old.
 const LASTS = {shortcut: 2000, voice: 2000, text: 30000, pressed: 1500, window: 1000, focus: 1000};
