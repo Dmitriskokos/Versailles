@@ -57,7 +57,7 @@ private struct AsksFirst: StepGate {
     func evaluate(step: ActionStep, context: StepGateContext) async -> StepGateDecision {
         .confirm(request: ConfirmationRequest(id: UUID(), summary: "Abrir o programa?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(limit)),
                  evaluation: SafetyEvaluation(verdict: .confirm, risk: .medium, reasons: [], summary: "Abrir o programa?", requiresPhysicalConfirmation: false,
-                                              voiceConfirmationAllowed: true, sessionRememberAllowed: false, voiceApproval: .alone))
+                                              voiceConfirmationAllowed: true, sessionRememberAllowed: false))
     }
 }
 
