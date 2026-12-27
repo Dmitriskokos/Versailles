@@ -63,14 +63,44 @@ struct WindowsScreenLockTests {
         let free = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
         let noSession = WindowsScreenLock.decide(session: { -1 }, desktop: { 0 })
         func now(_ lock: WindowsScreenLock.Report, program: String? = "exemplo", desktop: String? = "Default") -> ScreenOutOfReach? {
-            .now(lock: lock, front: (program, nil), desktop: desktop, pause: {})
+            .now(lock: lock, front: (program, nil), desktop: desktop, isOnTheConsole: true, pause: {})
         }
         #expect(now(free) == nil)
-        #expect(now(noSession) == .unknownScreen)
+        #expect(now(noSession, program: nil) == .unknownScreen)
+        #expect(now(noSession, desktop: "") == .unknownScreen)
         #expect(now(free, program: nil) == .unknownScreen)
         #expect(now(free, desktop: "") == .unknownScreen)
         // What one source says for certain goes before what another could not.
         #expect(now(noSession, desktop: nil) == .systemWindow)
+    }
+
+    /// With the Remote Desktop service off the session never answers, and the app has to work all the same: each request
+    /// goes on at once, with the failure counted.
+    @Test func aSessionThatNeverAnswersStopsNothingOnTheScreenOfTheComputer() {
+        var failures = 0, pauses = 0
+        for _ in 0..<3 {
+            let lock = WindowsScreenLock.decide(session: { -1 }, desktop: { 0 })
+            #expect(ScreenOutOfReach.now(lock: lock, front: ("exemplo", "Edit"), desktop: "Default", isOnTheConsole: true,
+                                         pause: { pauses += 1 }) == nil)
+            #expect(lock.sessionFailures > failures)
+            failures = lock.sessionFailures
+        }
+        #expect(pauses == 0)
+        let missing = WindowsScreenLock.decide(session: { -1 }, desktop: { 0 })
+        for program in ["LockApp", "LogonUI", "consent"] {
+            #expect(ScreenOutOfReach.now(lock: missing, front: (program, nil), desktop: "Default", isOnTheConsole: true, pause: {}) == .systemWindow)
+        }
+        #expect(ScreenOutOfReach.now(lock: missing, front: nil, desktop: "Default", isOnTheConsole: true, pause: {}) == .unknownScreen)
+    }
+
+    /// Of a session that was left (another user in front, a remote one closed) Windows opens the desktop that comes back with
+    /// it, "Default", and its programs are as they were. Nobody sees it.
+    @Test func aSessionThatWasLeftAndDoesNotAnswerStops() {
+        let missing = WindowsScreenLock.decide(session: { -1 }, desktop: { 0 })
+        #expect(ScreenOutOfReach.now(lock: missing, front: ("exemplo", "Edit"), desktop: "Default", isOnTheConsole: false, pause: {}) == .unknownScreen)
+        // A remote session in use says that it is unlocked, and is not the one of the computer's own screen.
+        let free = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
+        #expect(ScreenOutOfReach.now(lock: free, front: ("exemplo", "Edit"), desktop: "Default", isOnTheConsole: false, pause: {}) == nil)
     }
 
     @Test func onlyAnUnlockedDefaultDesktopCanBeEmpty() {

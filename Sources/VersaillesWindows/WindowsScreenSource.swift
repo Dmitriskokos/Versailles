@@ -205,14 +205,18 @@ extension ScreenOutOfReach {
         lock askLock: @autoclosure () -> WindowsScreenLock.Report = WindowsScreenLock.decide(),
         front: @autoclosure () -> Foreground? = GetForegroundWindow().map { (program(of: $0), windowClass($0)) },
         desktop: @autoclosure () -> String? = inputDesktop(),
+        isOnTheConsole: @autoclosure () -> Bool = versailles_win_on_console() == 1,
         pause: () -> Void = { Thread.sleep(forTimeInterval: 0.05) }
     ) -> ScreenOutOfReach? {
         func ask() -> ScreenOutOfReach? {
             let lock = askLock()
             if lock.decision == .locked { return .locked }
             if lock.decision == .unknown { return .unknownScreen }
-            return reason(desktop: desktop(), front: front())
-                ?? (lock.session == .unknown ? .unknownScreen : nil)
+            let shown = front()
+            if let reason = reason(desktop: desktop(), front: shown) { return reason }
+            // With its service off the session never answers. The desktop alone is not enough then: of a session that was left,
+            // Windows opens the one that comes back with it.
+            return lock.session != .unknown || shown != nil && isOnTheConsole() ? nil : .unknownScreen
         }
         let first = ask()
         guard first == .unknownScreen else { return first }

@@ -7,7 +7,8 @@ enum ScreenLockAnswer: Equatable, Sendable {
 }
 
 /// Either source can report a lock. The combined answer alone cannot authorize an action:
-/// ScreenOutOfReach.now also requires an unlocked session and checks the input desktop by name.
+/// ScreenOutOfReach.now also checks the input desktop by name and, when the session does not answer, that it is the one on
+/// the computer's own screen.
 /// Every failure of either source is counted and written to the trace.
 enum WindowsScreenLock {
     /// A three-way reading of one source: `-1` could not answer, `0` unlocked, `1` locked.
