@@ -41,6 +41,7 @@ struct LinuxWindowCommand: MenuCommandPressing {
                 WindowsTrace.log("window: did not go to the half \(side)")
                 return .notPressed
             }
+            placed.wasPlaced(front.id, on: part)
         } catch {
             WindowsTrace.log("window: not put on the half \(side): \(error)")
             return .notPressed
@@ -56,11 +57,5 @@ struct LinuxWindowCommand: MenuCommandPressing {
 
     func forgetWindows() async { placed.forget() }
 
-    func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {
-        guard let front = try? await shell.state().front, front.pid == app.pid else { return }
-        placed.keep(front, by: shell) {
-            let outcome = await pressMenuItem(titledAnyOf: place.itemTitles, inSubmenuTitledAnyOf: WindowPlace.menuTitles, in: app, timeout: .seconds(1))
-            WindowsTrace.log("window put again place=\(place.rawValue) there=\(outcome == .pressed)")
-        }
-    }
+    func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { placed.keep(by: shell) }
 }
