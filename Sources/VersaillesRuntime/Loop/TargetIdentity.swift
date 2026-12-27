@@ -38,8 +38,14 @@ enum TargetIdentity {
         guard let was, let item else { return !repeated }
         // In a list, the whole of what the item says: "Fatura 12 min" and "Outro 12 min" share their number, "Alice 12" and "Beto 12" too.
         if repeated || was.kind == .row {
+            let oldTexts = old.texts(of: was), newTexts = new.texts(of: item)
             func compared(_ texts: [String]) -> [String] { (clocksForgiven ? texts.map(DraftScreen.withoutClocks) : texts).sorted() }
-            if compared(old.texts(of: was)) != compared(new.texts(of: item)) { return wroteIn(was, item, old: old, new: new, written: written) }
+            if compared(oldTexts) != compared(newTexts) {
+                // A button that steps a number ("+", "−", "Aumentar") is still the same when only the numbers on its line
+                // changed: pressing it changes the number itself. Any other button may now belong to the next item.
+                if isStepButton(old.target), isStepButton(new.target), withoutNumbers(oldTexts) == withoutNumbers(newTexts) { return true }
+                return wroteIn(was, item, old: old, new: new, written: written)
+            }
         }
         if was.names.isEmpty, !repeated { return true }
 
@@ -64,6 +70,29 @@ enum TargetIdentity {
         if ownBefore.intersection(ownNow).count > moved.count { return true }
         if moved.isEmpty, ownBefore.isEmpty, ownNow.isEmpty, old.everyItemStayed(was, on: new, item) { return true }
         return wroteIn(was, item, old: old, new: new, written: written)
+    }
+
+    /// The names of a button that steps a number, folded: "Aumentar", "Mais um", "Increase", "Increment".
+    private static let stepNames: Set<String> = [
+        "aumentar", "diminuir", "mais um", "menos um", "increase", "decrease", "increment", "decrement",
+    ]
+
+    /// The symbols a step button shows: plus, minus sign, hyphen.
+    private static let stepSymbols: Set<String> = ["+", "−", "-"]
+
+    /// Whether the control steps a number: a step symbol, a step name, or the system's stepper role (`AXIncrementor`).
+    private static func isStepButton(_ element: ScreenElement) -> Bool {
+        if ["AXIncrementor", "AXStepper"].contains(element.rawRole) || ["AXIncrementor", "AXStepper"].contains(element.subrole ?? "") {
+            return true
+        }
+        let names = [element.label, element.title].compactMap { clean($0) }
+        if names.contains(where: { stepSymbols.contains($0) }) { return true }
+        return names.contains { stepNames.contains(ControlName.normalized($0)) }
+    }
+
+    /// Every text with its numbers replaced: "Pedido 1234" and "Pedido 1235" read the same.
+    private static func withoutNumbers(_ texts: [String]) -> [String] {
+        texts.map { $0.replacingOccurrences(of: #"\d+"#, with: "#", options: .regularExpression) }.sorted()
     }
 
     /// Whether another control of the screen has its role and name.

@@ -125,17 +125,20 @@ struct TargetIdentityTests {
         #expect(Self.carried("b", from: page("Rascunho"), to: page("Salvo às 18:40")) != nil)
     }
 
-    /// Two "+" in a form: each is told by the name on its line, whatever its number says.
-    @Test func aRepeatedButtonKeepsItsLineWhenAnotherLineChanges() {
-        func form(_ adults: String, _ children: String) -> AccessibilitySnapshot {
+    /// Two "+" in a form: each is told by the name on its line. A number on the line changing is the step button's own
+    /// doing, so it keeps the click; any other button ("Excluir") is told by its whole line and the number is part of it.
+    @Test func aRepeatedButtonKeepsItsLineWhenItsNumberChanges() {
+        func form(_ adults: String, _ children: String, button: String = "+") -> AccessibilitySnapshot {
             Self.screen([("Adultos", adults, 100.0), ("Crianças", children, 200.0)].enumerated().flatMap { index, line in
                 [Self.element("l\(index)", .staticText, "AXStaticText", value: line.0, y: line.2),
                  Self.element("n\(index)", .staticText, "AXStaticText", value: line.1, x: 200, y: line.2),
-                 Self.element("b\(index)", .button, "AXButton", label: "+", x: 300, y: line.2)]
+                 Self.element("b\(index)", .button, "AXButton", label: button, x: 300, y: line.2)]
             })
         }
         #expect(Self.carried("b1", from: form("1", "0"), to: form("2", "0")) != nil)
-        #expect(Self.carried("b0", from: form("1", "0"), to: form("2", "0")) == nil, "its own number is part of what its line says")
+        #expect(Self.carried("b0", from: form("1", "0"), to: form("2", "0")) != nil, "the step button changes its own number")
+        #expect(Self.carried("b0", from: form("1", "0", button: "Excluir"), to: form("2", "0", button: "Excluir")) == nil,
+                "the number is part of what any other button's line says")
     }
 
     @Test func aTextALinkAndACellWithoutANameAreTheirValue() {
