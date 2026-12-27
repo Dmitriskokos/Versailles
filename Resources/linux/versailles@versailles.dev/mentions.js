@@ -8,7 +8,7 @@ import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
-import {Glass} from './glass.js';
+import {Glass, typeset} from './glass.js';
 import {css, smooth, symbol} from './look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from './marks.js';
 import {BAR_WIDTH} from './motion.js';
@@ -403,10 +403,7 @@ export class Mentions {
 
     /** How wide one blank of the room is. */
     _blank() {
-        const measure = new Clutter.Text({font_description: this._entry.get_theme_node().get_font(), text: '\u00a0'.repeat(100)});
-        const [, width] = measure.get_preferred_width(-1);
-        measure.destroy();
-        return width / 100;
+        return typeset(this._entry, '\u00a0'.repeat(100), 16, Pango.Weight.NORMAL).size[0] / 100;
     }
 
     _paintTag({actor, label}) {
