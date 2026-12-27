@@ -211,8 +211,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
 
     private func forwarded(_ event: VoiceEvent) async -> [VoiceEvent] {
+        let saidFor = lock.withLock { next }
         guard let event = await pass(event) else { return [] }
-        return lock.withLock { unfinishedCall?.take(event) } ?? [event]
+        return lock.withLock {
+            guard let events = unfinishedCall?.take(event) else { return [event] }
+            // Only the name, heard again: the request is still to come.
+            if events.isEmpty, case let .transcript(said) = event, said.isFinal { next = saidFor }
+            return events
+        }
     }
 
     private func pass(_ event: VoiceEvent) async -> VoiceEvent? {

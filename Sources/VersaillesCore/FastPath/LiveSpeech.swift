@@ -50,6 +50,8 @@ struct LiveSpeechTokens: Sendable {
             }
             let word = TextNormalizer.normalize(String(text[start..<index]))
             guard !word.isEmpty else { continue }
+            // "Notepad++": the signs of a name go with it when a clause is cut.
+            while index < text.endIndex, "+#".contains(text[index]) { index = text.index(after: index) }
             tokens.append(LiveSpeechToken(word: word, range: start..<index, punctuationAfter: false))
         }
         self.tokens = tokens
@@ -90,10 +92,11 @@ public struct LiveSpeechSegmenter: Sendable {
     /// The words came to rest.
     public static let stabilityDelay: Duration = .milliseconds(300)
     /// Apple writes a burst of partials, each under 100 ms after the one before, and the next burst comes 0.5 s later or more
-    /// (86 recordings, 26/12/2026): waiting longer than the burst corrects nothing. Any other recognizer may still correct what it
-    /// just wrote: Parakeet reads again 0.2 s into a pause.
+    /// (86 recordings, 26/12/2026): waiting longer than the burst corrects nothing. Nor does it with Parakeet on the Mac, which
+    /// says when its last word may go on: 300, 200 and 150 ms gave the same mistakes in 162 recordings (26/12/2026). Any other
+    /// recognizer may still correct what it just wrote.
     public static func stabilityDelay(writtenBy providerID: String) -> Duration {
-        providerID == "apple-speech" ? .milliseconds(150) : stabilityDelay
+        ["apple-speech", "parakeet-local"].contains(providerID) ? .milliseconds(150) : stabilityDelay
     }
     /// No new word for this long is a pause, not the gap between two bursts of partials (Apple sends one about
     /// every 0.96 s while someone speaks, measured 20/12/2026): a new note/window/tab said last may run.
@@ -593,6 +596,8 @@ public struct LiveSpeechCoordinator: Sendable {
     /// They paused after `lastPartial` and are talking again, with the new words not read yet: a clause that waits for
     /// a pause does not run on the words from before it.
     private var speaksAgain = false
+    /// `Transcript.lastWordMayGoOn` of `lastPartial`.
+    private var lastWordMayGoOn = false
     private var acted: [Acted] = []
     private var openedApplication: FastPathApplication?
     /// The last local action that ran early, as a line: "desce mais" after a scroll goes on with it.
@@ -611,6 +616,8 @@ public struct LiveSpeechCoordinator: Sendable {
     private let fastPath: FastPathEngine
     private let applicationNames: (@Sendable () -> [String])?
     private let createsAfterPause: Bool
+    /// Whether the System Settings and the like open early too: the safety gate asks nothing about one the person named.
+    var opensSystemTools = false
     private let now: @Sendable () -> ContinuousClock.Instant
     /// The date at one moment of that clock: a clause is dated by it.
     private let start: (date: Date, instant: ContinuousClock.Instant)
@@ -680,7 +687,10 @@ public struct LiveSpeechCoordinator: Sendable {
                         isJudgedRequest: transcript.isJudgedRequest, measured: transcript.measured)
         var transcript = transcript
         transcript.text = SpokenImperatives.canonical(transcript.text)
-        if transcript.isFinal { return finish(transcript) }
+        if transcript.isFinal {
+            if transcript.origin.isDeliberate { transcript.text = SpokenWindow.withTheVerbHeardWrong(transcript.text, using: fastPath) }
+            return finish(transcript)
+        }
         stabilityDelay = LiveSpeechSegmenter.stabilityDelay(writtenBy: transcript.providerID)
         if transcript.text != lastPartial {
             lastPartial = transcript.text
@@ -695,6 +705,7 @@ public struct LiveSpeechCoordinator: Sendable {
             speaksAgain = true
         }
         segmentEnded = transcript.endsSegment
+        lastWordMayGoOn = transcript.lastWordMayGoOn
         return []
     }
 
@@ -704,8 +715,10 @@ public struct LiveSpeechCoordinator: Sendable {
         guard !finished, let lastChange,
               segmentEnded || lastChange.duration(to: now()) >= stabilityDelay else { return [] }
         let unread = segmenter
+        // A request that ends in a word that may go on waits for the next words, or for a pause.
+        let isCut = lastWordMayGoOn && !segmentEnded && lastChange.duration(to: now()) < LiveSpeechSegmenter.pauseDelay
         source.said = (date(of: wordsSince ?? lastChange), date(of: now()))
-        if let app = acted.last?.application, acted.last?.clause == .open, !hasDeferred {
+        if !isCut, let app = acted.last?.application, acted.last?.clause == .open, !hasDeferred {
             let said = LiveSpeechTokens(lastPartial), read = segmenter.consumedWords
             if said.words.starts(with: read),
                OpeningTakenBack.site(in: said, from: read.count, for: app.displayName, isOver: false, locale: source.locale, fastPath: fastPath) != nil {
@@ -751,7 +764,7 @@ public struct LiveSpeechCoordinator: Sendable {
         if let tail = ingested.tail, acted.last?.stop.map({ saysMore(of: $0, tail.words) }) != true {
             let opening: LiveSpeechRequest? = hasDeferred || stopsTheWork(tail)
                 ? (paused ? pausedStop(tail) : nil)
-                : completed(tail).flatMap { immediate($0, clause: classify($0.text, lastActionLine: lastLocalActionLine)) }
+                : isCut ? tailOfWholeWords(tail) : completed(tail).flatMap { immediate($0, clause: classify($0.text, lastActionLine: lastLocalActionLine)) }
                     ?? stableTailOpening(tail, paused: paused) ?? reversibleTailClause(tail)
                     ?? (segmentEnded ? fullScreenTailClause(tail) : nil)
                     ?? (paused ? pausedTailClause(tail) : nil)
@@ -773,7 +786,8 @@ public struct LiveSpeechCoordinator: Sendable {
         let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
         guard !windows.isEmpty else { return nil }
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
-        guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
+        guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale),
+              SpokenWindow.stop(after: lastPartial, using: fastPath) == nil else { return [] }
         // "Abre o Terminal" ran before "na direita" was written.
         let begun = hasJustOpened ? windows.first { $0.start < read && read < $0.end && $0.application == acted.last?.application } : nil
         // Never dispatch a second opening when a previous pause cut the request anywhere else.
@@ -882,9 +896,11 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     /// Closing a tab, a window or an app, leaving it, deleting, or cancelling something: by the shortcut the grammar
-    /// reads in the clause, or by its verb, whoever would run it. Leaving full screen is none of these.
+    /// reads in the clause, or by its verb, whoever would run it. Leaving full screen is none of these. Turning Wi-Fi off
+    /// is one of them: it may carry the rest of the sentence, and its warning is not said over the person.
     private static func closesOrDeletes(_ segment: LiveSpeechSegment, clause: Reading, on system: HostSystem) -> Bool {
         if case let .press(combo)? = clause.action {
+            if case .wifi(false)? = SystemSetting(key: combo.key) { return true }
             if combo.modifiers.contains(.command), ["w", "q"].contains(combo.key) { return true }
             if ["delete", "backspace", "forward-delete"].contains(combo.key) { return true }
         }
@@ -1025,17 +1041,31 @@ public struct LiveSpeechCoordinator: Sendable {
     /// name as heard, or written the way a recognizer writes it) and no installed app's name continues it
     /// ("abre o Safari" waits: "Safari Technology Preview" might follow). A name of one or two letters waits for a
     /// longer pause: "abre o X" is also how "x ponto com" starts.
-    private mutating func stableTailOpening(_ tail: LiveSpeechSegment, paused: Bool) -> LiveSpeechRequest? {
+    /// In "abre o Word e…" the "e" begins the next order: a whole name before it opens, unless an installed one goes on with that "e".
+    private mutating func stableTailOpening(_ said: LiveSpeechSegment, paused: Bool) -> LiveSpeechRequest? {
         guard let names = applicationNames?() else { return nil }
+        let joiner = said.words.last.flatMap { ["e", "and"].contains($0) ? $0 : nil }, words = said.words.dropLast(joiner == nil ? 0 : 1)
+        let tail = joiner == nil ? said : LiveSpeechSegment(text: LiveSpeechTokens(said.text).text(of: 0..<words.count), words: Array(words))
         let clause = classify(tail.text, lastActionLine: lastLocalActionLine)
         guard clause.kind == .open, case let .openApplication(name)? = clause.action,
               let app = lowRiskApplication(named: name, action: .openApplication(name: name)), app.displayName == name else { return nil }
+        // "Abre o Word aí": what may go on is "Word aí", and a longer "Word …" no more.
         let object = Self.object(of: tail.words)
-        let spoken = object.joined(separator: " ")
+        let loose = object.dropFirst().reversed().prefix(while: CommandGrammar.looseEnds.contains).count
+        let spoken = object.dropLast(loose).joined(separator: " "), after = said.words.suffix(said.words.count - words.count + loose)
+        if joiner != nil {
+            let isWhole = [tail.words, tail.words.dropLast(loose)].contains { words in
+                (1..<words.count).contains {
+                    let last = Array(words.suffix($0))
+                    return last.joined(separator: " ") == LiveSpeechSegmenter.identity(name) || fastPath.grammar.wholeName(last) == name
+                }
+            }
+            guard isWhole else { return nil }
+        }
         // "abre o WhatsApp no…" resembles the name enough to be read as it, and the browser may come next.
         if object.count > 1, ["no", "em", "in", "on"].contains(object.last), spoken != LiveSpeechSegmenter.identity(app.displayName) { return nil }
         guard paused || spoken.count > 2 else { return nil }
-        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)]
+        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)].map { ([$0] + after).joined(separator: " ") }
         // The resolver knows which names count (a build folder's copy never continues the installed app's
         // name); without it, any installed name that goes on from the spoken one does.
         let answers = probes.compactMap { fastPath.isApplicationNameContinued($0) }
@@ -1047,6 +1077,18 @@ public struct LiveSpeechCoordinator: Sendable {
             : answers.contains(true)
         guard !continued else { return nil }
         return immediate(tail, clause: clause)
+    }
+
+    /// A request whose last word is whole although the voice goes on: a way to scroll, or the whole name of an application that no
+    /// other installed name begins with. The top and the end are not: Parakeet read the "to" of "topo" as "fim" (26/12/2026).
+    private mutating func tailOfWholeWords(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
+        guard case let .openApplication(name)? = classify(tail.text, lastActionLine: lastLocalActionLine).action else {
+            return tail.words.last.map(Self.wholeWords.contains) == true ? reversibleTailClause(tail) : nil
+        }
+        let said = (1..<tail.words.count).lazy.map { tail.words.suffix($0).joined(separator: " ") }
+            .first { fastPath.appResolver?.application(wholeNamed: $0)?.displayName == name }
+        guard let said, applicationNames?().map(LiveSpeechSegmenter.identity).contains(where: { $0 != said && $0.hasPrefix(said) }) == false else { return nil }
+        return stableTailOpening(tail, paused: false)
     }
 
     /// A stop said last, about what was asked before it or with a clause held for the release: it still runs after a pause.
@@ -1085,6 +1127,7 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     private static let directionWords: Set<String> = ["baixo", "cima", "abaixo", "acima", "down", "up"]
+    private static let wholeWords = directionWords.union(["pagina", "page"])
     private static let edgeWords: Set<String> = [
         "topo", "fim", "final", "inicio", "comeco", "top", "bottom", "end", "beginning", "start",
     ]
@@ -1147,7 +1190,7 @@ public struct LiveSpeechCoordinator: Sendable {
         let classified = RiskClassifier.classify(step: step, context: SafetyContext(target: TargetContext(), now: Date()),
                                                  bundleIdentifier: app.bundleID)
         guard classified.risk == .low else { return nil }
-        if classified.reasons.isEmpty { return app }
+        if classified.reasons.isEmpty || opensSystemTools && classified.reasons == [.systemSettings] { return app }
         // An explicit placement names the window itself. The session still judges both steps on the real screen.
         guard placing, classified.reasons == [.remoteCodeExecution],
               !RiskClassifier.openApplicationNeedsConfirmation(step: step, bundleIdentifier: app.bundleID, applicationNameFromUserRequest: true) else { return nil }
@@ -1176,6 +1219,12 @@ public struct LiveSpeechCoordinator: Sendable {
         let transcript = Self.transcript(Self.canonical(text), like: Source(origin: .openMicrophone))
         let decision = decide?(transcript, lastActionLine)
             ?? fastPath.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: lastActionLine)
+        // Before the sentence is over nothing opens by resemblance ("abre o meil"): that waits for the whole of it.
+        if !finished, decision.actions.contains(where: { if case .openApplication = $0 { true } else { false } }),
+           fastPath.byNameOnly.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: lastActionLine)
+               .actions != decision.actions {
+            return Reading(kind: .other, isUnread: true)
+        }
         if decision.route == .local, decision.stop { return Reading(kind: .other, isStop: true) }
         if decision.route == .ignore { return Reading(kind: .other, isUnread: true) }
         guard decision.route == .local, !decision.stop, decision.clarification == nil else {
@@ -1230,6 +1279,14 @@ public struct LiveSpeechCoordinator: Sendable {
         finished = true
         finalTranscript = transcript
         var placed: [LiveSpeechRequest] = []
+        if !hasDeferred, hasJustOpened || acted.contains(where: { $0.window != nil }),
+           LiveSpeechTokens(transcript.text).words.starts(with: segmenter.consumedWords), let said = SpokenWindow.stop(after: transcript.text, using: fastPath) {
+            // The windows it did not get to stay where they are.
+            var stop = transcript
+            stop.text = said.text
+            return [LiveSpeechRequest(kind: .stop(stop), detail: localizedText("Parando", "Stopping"), clause: .other),
+                    LiveSpeechRequest(kind: .finalHandled, detail: localizedText("Pedido concluído", "Request finished"), skippedClauses: acted.count)]
+        }
         if hasJustOpened {
             // Its side came with the end of the sentence.
             lastPartial = transcript.text
@@ -1277,6 +1334,14 @@ public struct LiveSpeechCoordinator: Sendable {
                 // The final is a new transcription of the whole utterance: it may write a clause that already ran
                 // with other words ("abra" for "abre"). Asking for the same thing, it is that clause; go on.
                 end = rewritten
+            } else if starts.count == acted.count - 1, goesToAPageEnd(clause.action),
+                      goesToAPageEnd(classify(tokens.text(of: cursor..<LiveSpeechSegmenter.clauseEnd(in: tokens, from: cursor)),
+                                              lastActionLine: clause.lineBefore).action) {
+                // "Volta para o fim" read for "volta para o topo": both name a place, so the final one is where to go.
+                var tail = transcript
+                tail.text = tokens.text(from: cursor)
+                return [LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"),
+                                          skippedClauses: starts.count)]
             } else {
                 return [LiveSpeechRequest(
                     kind: .corrected(alreadyActed: clause.segment.text, final: transcript.text),
@@ -1444,6 +1509,12 @@ public struct LiveSpeechCoordinator: Sendable {
             $0 == "don" || WithheldRequestData.negations.contains($0) || LiveSpeechSegmenter.actionVerbs.contains($0)
         }
         return differing.count <= 1 && !isAnotherRequest ? sameLength : nil
+    }
+
+    /// The top or the bottom of the page: pressed again, or after the other one, it ends where it says.
+    private func goesToAPageEnd(_ action: Action?) -> Bool {
+        guard case let .press(combo)? = action else { return false }
+        return combo.modifiers.isEmpty && ["home", "end"].contains(combo.key)
     }
 
     /// What already ran, in the person's terms, then why nothing more runs.

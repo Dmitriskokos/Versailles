@@ -138,6 +138,15 @@ private actor Planned: TurnRouter {
         #expect(!app.room.isOpen)
     }
 
+    @Test("the mark after the name changes nothing", arguments: ["Versailles abre a calculadora", "Versalhes, abre a calculadora.", "Versailles. Abre a calculadora."])
+    func theMarkAfterTheName(said: String) async throws {
+        let app = try await App()
+        await app.says(said)
+        await app.goesOn { await !app.opened.isEmpty }
+        #expect(await app.opened == ["Calculadora"] && app.request.opens == 0)
+        await app.end()
+    }
+
     @Test func afterOnlyTheNameTheMicrophoneOfTheRequestHearsTheRest() async throws {
         let app = try await App()
         await app.says("Versailles")
@@ -249,22 +258,17 @@ private actor Planned: TurnRouter {
         await app.end()
     }
 
-    /// Of words said after an exchange, the model says whether they are for the app. Until then nobody sees anything.
-    @Test(arguments: [true, false]) func wordsInDoubtAreARequestOnlyIfTheModelSaysSo(isForIt: Bool) async throws {
-        let router = Planned(.control(isForIt ? .answer(PlannerAnswer(text: "Foi o Brasil.")) : .notForIt))
-        let app = try await App(window: true, router: router), wake = try app.wake, before = app.assembly.currentSession()
-        var words = WakeActivation(source: .followUp, phrase: nil, request: "e quem ganhou?")
-        words.goesOn = .perhaps
-        #expect(try app.controller.open(words))
-        await app.goesOn { await !router.heard.isEmpty && !wake.inDoubt.areJudged }
+    /// Words said after an exchange that may go on with it or not: with nobody but a model to tell, they are told to nobody.
+    @Test(arguments: ["mais para a esquerda", "tá ficando tarde, muda o alarme pras sete"]) func wordsInDoubtStayOnThisComputer(said: String) async throws {
+        let router = Planned(.control(.answer(PlannerAnswer(text: "Foi a Argentina."))))
+        let app = try await App(window: true, router: router), wake = try app.wake, recent = app.assembly.recentRequest
+        await app.assembly.submitText("quem ganhou a copa de 2022?")
+        await app.goesOn { wake.windowIsOpen && app.room.isOpen }
+        let isTaken = try app.controller.isForTheAssistant(said, false)
+        try #require(!isTaken && recent.conversation.mayGoOn(said, locale: "pt-BR"), "these are in doubt")
+        for _ in 0..<9 { await app.says(said) }
         await app.rests()
-        #expect((app.assembly.currentSession() === before) == !isForIt)
-        #expect(app.overlay.recordedStates().contains { $0.state == .thinking } == isForIt)
-        #expect(await router.heard.map(\.goesOn) == [.perhaps])
-
-        // Whichever it is, it hears the next one.
-        await app.assembly.submitText("abre a calculadora")
-        #expect(await router.heard.count == 2)
+        #expect(await router.heard.map(\.text) == ["quem ganhou a copa de 2022?"])
         await app.end()
     }
 

@@ -84,10 +84,7 @@ extension WindowsSessionAssembly {
     /// The screen locked, or somebody is here again: behind the lock nothing is heard.
     @MainActor func tellTheNameOfTheLock() async {
         guard let wake = voiceSession.wake else { return }
-        if voiceSession.isAway {
-            wake.inDoubt.leave()
-            wake.setTesting(false)
-        }
+        if voiceSession.isAway { wake.setTesting(false) }
         // As it is now: the screen may have been unlocked before this had its turn.
         voiceSession.tellsOfTheLock?(voiceSession.isAway ? .screenLocked : .screenUnlocked)
         await wake.controller?.settled()
@@ -268,11 +265,6 @@ extension WindowsSessionAssembly {
             // Closed while it was being said: the person said no. Or said, in part, before the screen locked.
             guard let self, let wake, !wake.earlyCall.refuses(call),
                   let locks = voiceSession.presence(ofAVoiceSince: call.voiceSince) else { return false }
-            if call.goesOn == .perhaps {
-                guard let ticket = wake.inDoubt.begin() else { return false }
-                Task { await self.judge(call, ticket, for: wake, locks: locks) }
-                return true
-            }
             let presses = voiceSession.presses
             Task { await self.answer(call, for: wake, locks: locks, presses: presses) }
             return true
@@ -297,16 +289,10 @@ extension WindowsSessionAssembly {
                                              lastActionLine: line, conversation: recentRequest.conversation, question: recentRequest.question())
             }
         }
-        controller.mayGoOn = { [weak self] in
-            guard let self, stateLock.withLock({ hasTextModel }) else { return false }
-            return recentRequest.conversation.mayGoOn($0, locale: WakeSettings.recognizerLocale())
-        }
-        controller.takenBack = { [weak wake] in wake?.inDoubt.takeBack() == true }
         controller.measure = { [weak self] in await self?.whoSaid([$0.phrase, $0.request].compactMap { $0 }.joined(separator: " "), at: $0.wordTimes) }
         controller.secondReader = makeSecondReader()
         controller.measureBySound = { NativeMicrophone.voice(at: $0.wordTimes) }
-        controller.personLeft = { [weak self, weak wake] in
-            wake?.inDoubt.leave()
+        controller.personLeft = { [weak self] in
             self?.recentRequest.conversation.forget()
             Task { await self?.leaveConversation() }
         }
@@ -439,29 +425,5 @@ extension WindowsSessionAssembly {
         }
         return UnwrittenCall(names: WakePhraseDetector(settings: .load(), isOrder: { [weak self] in self?.isOrder($0) == true }),
                              isInTheSound: { [tail] in tail.gaveTheCall }, requestWithoutTheName: withoutTheName)
-    }
-
-    /// Words said after an exchange that only the model can tell whom they are for: a session of their own asks it, and shows nothing.
-    /// Theirs is the app's once the model says that they are a request.
-    @MainActor private func judge(_ call: WakeActivation, _ ticket: WordsInDoubt.Ticket, for wake: WindowsWakeState, locks: Int) async {
-        guard let request = Self.request(of: call), !wake.isLate(call), await !requests.isRunning,
-              await (currentSession()?.state ?? .idle) == .idle else { return wake.inDoubt.end(ticket) }
-        await wake.inDoubt.gone()
-        let events = EventBus()
-        let parts = await makeSession(events: events) { [weak wake] in
-            guard let wake else { return false }
-            return await wake.inDoubt.take(ticket) { await wake.controller?.nobodyCalls() == true }
-        }
-        let session = parts.coordinator, told = await events.subscribe()
-        await session.start(monitorVoice: false)
-        let isWanted = wake.inDoubt.judge(ticket, taken: { [weak self, weak wake] in
-            // It outlives this request, and what is asked later is not refused for a lock in between.
-            LinuxVoiceSession.$asked.withValue(nil) { self?.goOn(with: parts, told: told) }
-            wake?.controller?.wordsInDoubtTaken()
-        }, stop: { await session.stop(quietly: true) })
-        guard isWanted else { return }
-        await LinuxVoiceSession.$asked.withValue(locks) { await session.runTurn(transcript: Self.transcript(of: call, saying: request)) }
-        guard currentSession() === session else { return wake.inDoubt.end(ticket) }
-        if await requests.isRunning { await requests.cameBack(goesOn: true) } else { await wake.requestEnded(goesOn: true) }
     }
 }

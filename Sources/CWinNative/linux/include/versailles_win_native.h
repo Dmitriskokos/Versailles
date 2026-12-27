@@ -165,7 +165,7 @@ char* versailles_win_default_output(int for_listening);
 float versailles_win_output_volume(const char* device_id_utf8);
 int versailles_win_set_output_volume(const char* device_id_utf8, float level);
 int versailles_win_output_muted(const char* device_id_utf8);
-int versailles_win_unmute_output(const char* device_id_utf8);
+int versailles_win_set_output_muted(const char* device_id_utf8, int muted);
 
 #ifdef __cplusplus
 }

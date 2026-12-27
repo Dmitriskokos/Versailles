@@ -237,4 +237,19 @@ struct ShellChannelTests {
         guard case .shortcut(.released, _) = await next.next() else { Issue.record("The release did not arrive"); return }
         host.stop()
     }
+
+    /// The other end, with the `channel.js` of the extension itself: `scripts/tests/linux-channel.js`.
+    @Test("Every program the extension starts is answered",
+          .enabled(if: ["/usr/bin/gjs", "/usr/lib/x86_64-linux-gnu/girepository-1.0/GnomeDesktop-4.0.typelib"].allSatisfy(FileManager.default.fileExists)))
+    func everyProgramIsAnswered() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let program = Process(), output = Pipe()
+        program.executableURL = URL(fileURLWithPath: "/usr/bin/gjs")
+        program.arguments = ["-m", root.appendingPathComponent("scripts/tests/linux-channel.js").path]
+        (program.standardOutput, program.standardError) = (output, output)
+        try program.run()
+        let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        program.waitUntilExit()
+        #expect(program.terminationStatus == 0, "\(said.suffix(600))")
+    }
 }

@@ -203,6 +203,24 @@ struct CalledVoiceIOTests {
         guard case let .transcript(heard)? = await events.next() else { return #expect(Bool(false)) }
         #expect(heard.origin == origin && heard.soundWhileSaid == isPlaying && heard.isJudgedRequest == isJudged)
     }
+
+    @Test("the name heard again by the microphone of the request is not the request, which is still to come",
+          arguments: [.wakePhrase, .openMicrophone] as [RequestOrigin])
+    func theNameHeardAgain(origin: RequestOrigin) async throws {
+        let source = Source(), voice = CalledVoiceIO(source, isRequest: { _, _ in false })
+        let events = voice.events
+        let call = UnwrittenCall(names: WakePhraseDetector(settings: WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"])),
+                                 isInTheSound: { true })
+        try await voice.press(by: origin, unfinishedCall: call) { try await voice.startListening(locale: "pt-BR", format: format) }
+        for words in ["Vê-se a Ilhes.", "Abri os arquivos.", "e depois ele foi embora"] {
+            source.input.yield(.userSpeechStarted)
+            source.say(words)
+            source.input.yield(.endpointReached)
+        }
+        source.input.finish()
+        let heard: [Transcript] = await events.reduce(into: []) { if case let .transcript(said) = $1 { $0.append(said) } }
+        #expect(heard.map(\.text) == ["Abri os arquivos."] && heard.first?.origin == origin)
+    }
 }
 
 private final class Flag: @unchecked Sendable {

@@ -148,9 +148,9 @@ export const Rows = GObject.registerClass(class VersaillesRows extends Gtk.Box {
                 this.lift = low + (high - low) * part;
                 this.queue_allocate();
             })});
-        motion.connect('done', () => {
-            // It holds the rows, and would keep them.
-            if (this.motion === motion) this.motion = null;
+        motion.connect('done', finished => {
+            // It holds the rows, and would keep them. Named here, it would keep itself too.
+            if (this.motion === finished) this.motion = null;
             done();
         });
         motion.play();
