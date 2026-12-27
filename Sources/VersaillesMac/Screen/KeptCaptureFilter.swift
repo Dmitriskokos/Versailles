@@ -133,8 +133,7 @@ extension CaptureSurroundings {
         let displays = ids.prefix(Int(count)).map { id in
             "\(id) \(CGDisplayBounds(id)) \(CGDisplayCopyDisplayMode(id)?.pixelWidth ?? 0) \(CGDisplayIsMain(id))"
         }
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        guard let windows = WindowList.onScreen() else { return nil }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let ownBundleID = Bundle.main.bundleIdentifier
         var isLeftOut: [pid_t: Bool] = [:]

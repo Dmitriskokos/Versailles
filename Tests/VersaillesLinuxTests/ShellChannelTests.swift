@@ -135,6 +135,25 @@ struct ShellChannelTests {
         await #expect(throws: VersaillesError.self) { try await GnomeShell(bus: broken.way).picture(cursor: false) }
     }
 
+    @Test("Only one screen is asked for, already small; an older extension does not know how, and one that refuses is not an older one")
+    func pictureOfAScreen() async throws {
+        let area = Rect(x: 1600, y: 0, width: 1920, height: 1080), drawn = Data([1, 2, 3])
+        let extensionOfGnome = FakeShell(picture: drawn)
+        #expect(try await GnomeShell(bus: extensionOfGnome.way).picture(of: area, scale: 0.5, cursor: false)?.value == drawn)
+        #expect(extensionOfGnome.everythingAsked == [.init(method: "PictureOf", arguments: "1600 0 1920 1080 0.5")])
+        #expect(try await GnomeShell(bus: FakeShell(picture: drawn, isOld: true).way).picture(of: area, scale: 0.5, cursor: false) == nil)
+        await #expect(throws: VersaillesError.self) { try await GnomeShell(bus: FakeShell().way).picture(of: area, scale: 0.5, cursor: false) }
+    }
+
+    @Test("The picture of a screen is there to check against before it is written down")
+    func paintedBeforeWritten() async throws {
+        let drawn = Data([1, 2, 3]), whenToWrite = DispatchSemaphore(value: 0)
+        let extensionOfGnome = FakeShell(picture: drawn, whenToWrite: whenToWrite)
+        let picture = try #require(try await GnomeShell(bus: extensionOfGnome.way).picture(of: Rect(x: 0, y: 0, width: 800, height: 600), scale: 0.5, cursor: false))
+        whenToWrite.signal()
+        #expect(await picture.value == drawn)
+    }
+
     @Test("A socket of another program is not taken for the extension")
     func impostor() {
         var ends: [Int32] = [-1, -1]
@@ -260,5 +279,38 @@ struct ShellChannelTests {
         let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         program.waitUntilExit()
         #expect(program.terminationStatus == 0, "\(said.suffix(600))")
+    }
+
+    @Test("The time of a question counts from when it is asked, also when the loop of the bus never got to it")
+    func timeWithNoLoop() async {
+        let waiting = SessionBus.Waiting("Call", timeout: .milliseconds(50))
+        await #expect(throws: VersaillesError.system(operation: "Call", code: 24)) { try await withCheckedThrowingContinuation { _ = waiting.begin($0) } }
+        #expect(waiting.isOver)
+        await #expect(throws: CancellationError.self, "asked after it was over") { try await withCheckedThrowingContinuation { _ = waiting.begin($0) } }
+    }
+
+    @Test("Who gives up on a question does not wait for its answer")
+    func cancelled() async throws {
+        // A picture is written down away from the loop, which the other tests need.
+        let never = DispatchSemaphore(value: 0), shell = FakeShell(picture: Data(), whenToWrite: never), file = Pipe()
+        let asking = Task {
+            try await shell.way.call(GnomeShell.name, GnomeShell.path, GnomeShell.name, "Picture", [.handle(0), .flag(false)],
+                                     files: [file.fileHandleForWriting.fileDescriptor], timeout: .seconds(20))
+        }
+        await shell.wasAsked("Picture")
+        let began = ContinuousClock.now
+        asking.cancel()
+        await #expect(throws: CancellationError.self) { try await asking.value }
+        #expect(began.duration(to: .now) < .seconds(2))
+        never.signal()
+        shell.close()
+    }
+
+    @Test("Of the questions that come together only the first wakes the loop")
+    func gathered() {
+        var gathered = SessionBus.Gathered<Int>()
+        #expect([1, 2, 3].map { gathered.add($0) } == [true, false, false])
+        #expect(gathered.take() == [1, 2, 3])
+        #expect(gathered.add(4) && gathered.take() == [4] && gathered.take().isEmpty)
     }
 }

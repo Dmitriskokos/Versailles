@@ -5,6 +5,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -13,7 +14,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
 import {WayBack} from './back.js';
 import {Interface, isVirtual} from './ui.js';
-import {WindowNews, box, describe} from './windows.js';
+import {Drawings, WindowNews, box, describe} from './windows.js';
 
 // All that is on the bus for everyone: to ask for the Versailles program, or for its Settings when it is open. Whoever asks gets
 // nothing back, and what the two say to each other never passes there (`channel.js`).
@@ -55,6 +56,9 @@ export default class Versailles extends Extension {
         this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         this._lastInput = 0;
+        // When the person last clicked or typed, on the clock the program counts on too, and up to which attempt each program gave up.
+        this._touched = 0;
+        this._left = new WeakMap();
         this._watchers = new Set();
         this._copies = 0;
         this._copied = global.display.get_selection().connect('owner-changed', (_selection, kind) => {
@@ -74,6 +78,7 @@ export default class Versailles extends Extension {
         // Also when the screen locks: nobody uses the computer through here meanwhile.
         this._isOn = false;
         this._letGo();
+        this._forgetDrawings();
         const isLocked = Main.sessionMode.isLocked;
         for (const program of this._programs) program.tell('presence', {here: false, why: isLocked ? 'locked' : 'off'});
         this._development?.destroy();
@@ -142,19 +147,33 @@ export default class Versailles extends Extension {
         return METHODS[method].call(this, args, program);
     }
 
-    async picture(program, stream, cursor) {
+    /**
+     * The whole desktop, or only `area` of it already at `scale`: most of the time of a picture goes in writing it down.
+     * @returns {{writing: Promise}} once it is painted
+     */
+    async picture(program, stream, cursor, area, scale) {
         if (!this._isOn) throw new Error('Nobody is at the computer');
         // In the overview the windows are drawn small and elsewhere: what is painted over the passwords would miss them.
         await this._leaveOverview(program, false);
+        // It paints before it returns, and only the writing goes on after: what we show is not in it, and does not blink.
+        const unseen = paint => {
+            program.pictured = GLib.get_monotonic_time();
+            return this._ui ? this._ui.whileHidden(paint) : paint();
+        };
+        if (area) {
+            const [x, y, width, height] = area, {FORCE_CURSORS, NO_CURSORS} = Clutter.PaintFlag;
+            const texture = unseen(() => global.stage.paint_to_content(new Mtk.Rectangle({x, y, width, height}), scale, null,
+                cursor ? FORCE_CURSORS : NO_CURSORS)).get_texture();
+            return {writing: new Promise((done, failed) => Shell.Screenshot.composite_to_stream(texture, 0, 0, -1, -1, 1, null, 0, 0, 1, stream, (_s, result) => {
+                try { done(Shell.Screenshot.composite_to_stream_finish(result)); } catch (e) { failed(e); }
+            }))};
+        }
         const camera = new Shell.Screenshot();
-        await new Promise((done, failed) => {
-            const take = () => camera.screenshot(cursor, stream, (_c, result) => {
+        return {writing: new Promise((done, failed) => {
+            unseen(() => camera.screenshot(cursor, stream, (_c, result) => {
                 try { done(camera.screenshot_finish(result)); } catch (e) { failed(e); }
-            });
-            // It paints before it returns, and only the writing goes on after: what we show is not in it, and does not blink.
-            if (this._ui) this._ui.whileHidden(take);
-            else take();
-        });
+            }));
+        })};
     }
 
     // MARK: What the person does
@@ -168,7 +187,7 @@ export default class Versailles extends Extension {
             this._ui = new Interface((kind, details, life) => {
                 if (kind === 'stop') this._letGo(program);
                 return program.tell(kind, details, life);
-            }, event => this._isOwnInput(event), () => this._updateWatch(), this.path, options);
+            }, event => this._isOwnInput(event), () => this._updateWatch(), this.path, `${PROGRAMS}AdwaitaSans-Regular.ttf`, options);
         }
     }
 
@@ -180,6 +199,7 @@ export default class Versailles extends Extension {
             this._news?.destroy();
             this._news = isWatched ? new WindowNews((kind, details) => { for (const program of this._watchers) program.tell(kind, details); }) : null;
         }
+        if (isWatched) this._rememberDrawings();
         // The keys that joined the ones of the shortcut are heard here too.
         const on = isWatched || !!this._ui?.isShortcutDown || !!this._ui?.wantsEscape;
         if (on === !!this._captured) return;
@@ -192,6 +212,25 @@ export default class Versailles extends Extension {
             return Clutter.EVENT_PROPAGATE;
         });
         this._waitForActivity();
+    }
+
+    /** What the windows draw is remembered while a program watches or takes pictures, and for a moment after. */
+    _rememberDrawings() {
+        this._drawings ??= new Drawings();
+        if (this._forgetting) GLib.source_remove(this._forgetting);
+        this._forgetting = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 5000, () => {
+            if (this._watchers.size > 0) return GLib.SOURCE_CONTINUE;
+            this._forgetting = 0;
+            this._forgetDrawings();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _forgetDrawings() {
+        if (this._forgetting) GLib.source_remove(this._forgetting);
+        this._forgetting = 0;
+        this._drawings?.destroy();
+        this._drawings = null;
     }
 
     _waitForActivity() {
@@ -222,6 +261,7 @@ export default class Versailles extends Extension {
         const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
         // What is done on the pill or in the bar is said by them.
         if (this._ui?.holds(x, y)) return;
+        this._touched = GLib.get_monotonic_time();
         for (const program of this._watchers) program.tell(kind, {x, y});
     }
 
@@ -287,9 +327,25 @@ const APPS = () => Shell.AppSystem.get_default();
  *  just typed the request, and then the window stays where it is and a notice says that it is ready. */
 const NOW = () => Math.floor(GLib.get_monotonic_time() / 1000) >>> 0;
 
+/** Where `part` of the screen of a window is: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there. */
+const spot = (window, [x, y, width, height]) => {
+    const area = window.get_work_area_current_monitor();
+    const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
+    const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
+    return [left, top, right - left, bottom - top];
+};
+const isOn = (window, [left, top, width, height]) => {
+    // A terminal keeps to whole letters, and so stays a little smaller.
+    const letter = 40 * global.display.get_monitor_scale(window.get_monitor()), frame = window.get_frame_rect();
+    return Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
+        && Math.abs(frame.width - width) <= letter && Math.abs(frame.height - height) <= letter;
+};
+
 const METHODS = {
     /** Every window, the one in front first, with the screens and the mouse, all at the same instant. */
     Windows() {
+        // Pictures come after it.
+        this._rememberDrawings();
         const primary = Main.layoutManager.primaryIndex;
         return {
             windows: global.get_window_actors().reverse().map(describe),
@@ -303,6 +359,11 @@ const METHODS = {
 
     /** It got to the end of its opening. */
     Opened(_none, program) { if (program === this._app) this._wayBack.opened(); },
+
+    /** When the last picture of this program was painted, and what the windows drew before and after it, in microseconds. */
+    Drawn(_none, program) {
+        return {now: GLib.get_monotonic_time(), pictured: program.pictured ?? 0, ...this._drawings?.told ?? {since: GLib.get_monotonic_time(), drawn: []}};
+    },
 
     Watch({on}, program) {
         this._watchers[on ? 'add' : 'delete'](program);
@@ -381,13 +442,14 @@ const METHODS = {
     /** Puts a window on a part of its own screen: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there, so
      *  that no number falls outside it, whatever the screen and its scale. Without a key: the person may be holding the shortcut to talk,
      *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. False when the
-     *  window is in full screen, does not go, or needs more room: it is then as it was. */
-    async Place({id, part}, program) {
+     *  window is in full screen, does not go, or needs more room: it is then as it was. `isLeft`, only for `PlaceAgain`: asked before every
+     *  move, and once it says so the window stays as it is by then. */
+    async Place({id, part}, program, isLeft = () => false) {
         const [x, y, width, height] = Array.isArray(part) && part.length === 4 && part.every(Number.isFinite) ? part : [];
         if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
         await this._leaveOverview(program, false);
         const window = this._window(id);
-        if (window.is_fullscreen()) return false;
+        if (window.is_fullscreen() || isLeft()) return false;
         const flags = window.get_maximize_flags(), before = window.get_frame_rect();
         const stays = () => {
             if (flags) window.set_maximize_flags(flags);
@@ -397,24 +459,37 @@ const METHODS = {
         // Maximized, no window takes another size.
         if (flags) window.unmaximize();
         if (!window.allows_move() || !window.allows_resize()) return stays();
-        const area = window.get_work_area_current_monitor();
-        const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
-        const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
-        const go = () => window.move_resize_frame(true, left, top, right - left, bottom - top);
+        const there = spot(window, part), go = () => window.move_resize_frame(true, ...there);
         go();
-        // A terminal keeps to whole letters, and so stays a little smaller.
-        const letter = 40 * global.display.get_monitor_scale(window.get_monitor());
         const began = GLib.get_monotonic_time() / 1000;
         for (let asked = began, now = began; now < began + PLACED_MS; now = GLib.get_monotonic_time() / 1000) {
             await later(16);
-            const frame = this._window(id).get_frame_rect();
-            if (Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
-                && Math.abs(frame.width - right + left) <= letter && Math.abs(frame.height - bottom + top) <= letter) return true;
+            if (isLeft()) return false;
+            if (isOn(this._window(id), there)) return true;
             // One that was maximized takes its old size first, and that comes after what was asked.
             if (now - asked >= 100) { asked = now; go(); }
         }
         return stays();
     },
+
+    /** Puts back a window that just opened, whose program changed it after it was placed. Only that one: never another that took its place in
+     *  front, as a dialog of the same program. And only while it is the program's: `since` is when it opened, and a click or a key after
+     *  that makes it the person's. All of it is asked here, with nothing in between that and the move. `attempt` is what `LeavePlaced`
+     *  gives up, and `seen` where the program last heard that the window was. "there" when it never left its place, "changing" when it is
+     *  not as it was heard of, and the news is on its way, "put" when it is back, "left" when it was left alone or did not go. */
+    async PlaceAgain({id, part, since, attempt, seen}, program) {
+        const window = this._window(id);
+        const isLeft = () => !this._isOn || this._touched >= since || attempt <= (this._left.get(program) ?? 0)
+            || global.display.focus_window !== window || Main.overview.visible || this._systemAsks();
+        if (isLeft()) return 'left';
+        if (isOn(window, spot(window, part))) return 'there';
+        const {x, y, width, height} = window.get_frame_rect();
+        if ([x, y, width, height].some((value, i) => value !== seen[i])) return 'changing';
+        return await METHODS.Place.call(this, {id, part}, program, isLeft) ? 'put' : 'left';
+    },
+
+    /** The person said to stop, or asked for something else. */
+    LeavePlaced({attempt}, program) { this._left.set(program, attempt); },
 
     /** Brings a program to the front, opening it first when it is not open. The shell gives it the right to come to the front;
      *  opened by another program, Wayland leaves it behind the others. */

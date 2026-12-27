@@ -205,12 +205,9 @@ void versailles_win_parakeet_unload(void* handle);
 char* versailles_win_detect_language(const char* text_utf8);
 
 // --- Downloads --------------------------------------------------------------
-// Runs a program of Windows' own System32 (curl.exe, tar.exe) in folder_utf8, with no window. It ends with this
-// process. NULL when it did not start; release with versailles_win_tool_end, which stops it if it still runs.
-void* versailles_win_tool_start(const char* program_utf8, const char* arguments_utf8, const char* folder_utf8);
-// The exit code, or -1 when it still runs after wait_ms.
-int versailles_win_tool_wait(void* handle, int wait_ms);
-void versailles_win_tool_end(void* handle);
+// Reads the voice archive into an empty staging directory. Only the two expected libraries can be written.
+// Discard the directory on failure (0). On success (1) verify both hashes before installation.
+int versailles_win_unpack_voice(const char* archive, const char* staging, const char* source);
 // SHA-256 of a file, in lowercase hex. 0 when it cannot be read.
 int versailles_win_sha256(const char* path_utf8, char hex[65]);
 // SHA-256 of a byte buffer, in lowercase hex. 0 on failure.

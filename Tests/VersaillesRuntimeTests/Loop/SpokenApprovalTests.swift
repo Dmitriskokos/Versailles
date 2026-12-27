@@ -235,14 +235,14 @@ struct SpokenApprovalTests {
         }
     }
 
-    @Test("the same words with no question mark answer, also after somebody else's question", arguments: [
+    @Test("the same words with no question mark answer, also after the question read aloud", arguments: [
         ("Confirma.", "Confirma"), ("Confirmar", "Confirmar"), ("pode mandar", "pode mandar"), ("Confirm!", "Confirm"),
     ])
     func withNoQuestionMark(said: String, answer: String) {
         #expect(ConfirmationMatcher.isAnswerAlone(said))
         for (text, pauses) in [(said, Set<Int>()), ("Posso mandar? \(said)", [2])] {
             guard case let .answer(heard, isOver: true) = RequestStopSpotter.reading(
-                of: text, isFinal: true, names: Self.names, pauses: pauses, question: ExpectedAnswer()) else {
+                of: text, isFinal: true, names: Self.names, pauses: pauses, question: ExpectedAnswer(aloud: "Posso mandar?")) else {
                 Issue.record("\(text)")
                 continue
             }
@@ -293,14 +293,29 @@ struct SpokenApprovalTests {
                          voiceConfirmationAllowed: !onlyForTheRoom, sessionRememberAllowed: false)
     }
 
+    @Test("a sentence ending like an approval leaves the question open with a hint", .timeLimit(.minutes(1)))
+    func asksAgain() async throws {
+        let bench = AnswerToItsOwnQuestionTests.Bench(["Enviar"])
+        let turn = await bench.ask()
+        let id = try #require(await bench.coordinator.pendingQuestion)
+        try #require(await waitUntil { await bench.listener.isOpen })
+        await bench.listener.hearAnswer("eu não disse sim", isByName: false, to: id)
+        #expect(await waitUntil { await !bench.overlay.hints.isEmpty })
+        #expect(await waitUntil { await bench.listener.hinted == [id] })
+        #expect(await bench.coordinator.isUnanswered(id))
+        #expect(await bench.executor.executedSteps.isEmpty)
+        await bench.end(turn)
+    }
+
     @Test("any whole yes approves any question, by its words")
     func theWordsOfAYes() {
         #if os(Windows)
-        let saidMoreWays = ["Sim, sim, confirmo.", "Confirmo! Confirmo!", "Sim, eu confirmo."]
+        let saidMoreWays = ["Sim, sim, confirmo.", "Confirmo! Confirmo!"]
         #else
         let saidMoreWays: [String] = []
         #endif
-        for words in ["sim", "Pode.", "yes", "confirmar", "Confirma.", "confirmo", "pode confirmar", "sim, confirmar", "confirm", "Yes, confirm."] + saidMoreWays {
+        for words in ["sim", "Pode.", "yes", "confirmar", "Confirma.", "confirmo", "pode confirmar", "sim, confirmar", "confirm", "Yes, confirm.",
+                      "Sim, por favor", "yes please", "eu confirmo", "confirmo sim", "sim, eu confirmo", "please confirm", "obrigado, sim", "por favor, pode"] + saidMoreWays {
             #expect(ConfirmationMatcher.isAnswer(words), "\(words)")
             for terms in [[], ["enviar"], ["apagar"], ["enviar", "pagar"]] {
                 #expect(ConfirmationMatcher.classify(words, expectedTerms: terms) == .approve, "\(words), \(terms)")
@@ -425,6 +440,81 @@ struct SpokenApprovalTests {
         await bench.coordinator.stop()
         #expect(SpokenMessages.howToConfirm(shortcut: nil, saying: "pode", preferredLanguages: ["pt-BR"]) == "Para confirmar, clique no botão")
         #expect(SpokenMessages.howToConfirm(shortcut: nil, saying: "pode", preferredLanguages: ["en-US"]) == "To confirm, click the button")
+    }
+
+    // MARK: A voice read louder
+
+    private static let origins: [RequestOrigin] = [.wakePhrase, .shortcut, .openMicrophone]
+
+    private static func louder(_ words: String, _ origin: RequestOrigin, _ bench: Bench) -> Transcript {
+        var heard = bench.said(words, origin, sound: false)
+        (heard.wasRaised, heard.confidence) = (true, 1)
+        return heard
+    }
+
+    /// A cough read louder may be any word, however sure the model is: the question asks for it again, and stays.
+    @Test("a voice too low, read louder, approves nothing and takes no question away", arguments: ["pode mandar", "sim", "ok", "abre a Calculadora"])
+    func aVoiceReadLouder(words: String) async {
+        for origin in Self.origins {
+            let bench = await Bench("Enviar", playing: false)
+            let turn = await bench.ask("Enviar", sound: false)
+            await bench.coordinator.handleTranscript(Self.louder(words, origin, bench))
+            #expect(await !bench.runs(), "\(origin)")
+            #expect(await bench.overlay.hints == [SpokenMessages.voiceTooLow()], "\(origin)")
+            await bench.coordinator.handleTranscript(bench.said("pode mandar", .shortcut, sound: false))
+            #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty }, "said louder, it counts")
+            await turn.value
+            await bench.coordinator.stop()
+        }
+    }
+
+    @Test("nor does it in the microphone of the answer, by name or not", arguments: [("sim", true), ("sim", false), ("pode mandar", true), ("ok", true)])
+    func aVoiceReadLouderInTheMicrophoneOfTheAnswer(words: String, isByName: Bool) async {
+        let bench = await Bench("Enviar", playing: false)
+        let turn = await bench.ask("Enviar", sound: false)
+        await bench.plays(false)
+        #expect(await waitUntil { await bench.listener.isOpen })
+        await bench.listener.hearAnswer(words, isByName: isByName, wasRaised: true)
+        #expect(await !bench.runs())
+        #expect(await bench.overlay.hints == [SpokenMessages.voiceTooLow()])
+        await bench.listener.hearAnswer("sim")
+        #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty }, "said louder, it counts")
+        await turn.value
+        await bench.coordinator.stop()
+    }
+
+    /// Not doing it is safe, however little was heard.
+    @Test("a no refuses all the same, read louder or not", arguments: ["não", "cancela", "para", "não, obrigado"], [true, false])
+    func aNoReadLouder(words: String, isLouder: Bool) async {
+        for origin in Self.origins {
+            let bench = await Bench("Enviar", playing: false)
+            let turn = await bench.ask("Enviar", sound: false)
+            await bench.coordinator.handleTranscript(isLouder ? Self.louder(words, origin, bench) : bench.said(words, origin, sound: false))
+            await Self.isRefused(bench, turn, "\(origin)")
+        }
+    }
+
+    @Test("so does one in the microphone of the answer, and one with more after it", arguments: ["não", "cancela"])
+    func aNoReadLouderElsewhere(words: String) async {
+        for isAlone in [true, false] {
+            let bench = await Bench("Enviar", playing: false)
+            let turn = await bench.ask("Enviar", sound: false)
+            if isAlone {
+                #expect(await waitUntil { await bench.listener.isOpen })
+                await bench.listener.hearAnswer(words, wasRaised: true)
+            } else {
+                await bench.coordinator.handleTranscript(Self.louder("não, abre a Calculadora", .shortcut, bench))
+            }
+            await Self.isRefused(bench, turn, "alone=\(isAlone)")
+        }
+    }
+
+    private static func isRefused(_ bench: Bench, _ turn: Task<Void, Never>, _ comment: String) async {
+        #expect(await waitUntil { await bench.coordinator.pendingQuestion == nil }, "\(comment)")
+        await turn.value
+        #expect(await bench.overlay.hints.isEmpty, "\(comment)")
+        await bench.coordinator.stop()
+        #expect(await !bench.executor.executedSteps.contains { if case .click = $0.action { true } else { false } }, "\(comment)")
     }
 
     // MARK: The name in the middle

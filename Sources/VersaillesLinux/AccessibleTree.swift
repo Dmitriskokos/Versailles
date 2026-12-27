@@ -87,8 +87,9 @@ struct AccessibleKind: Equatable, Sendable {
         (self.rawRole, self.role, self.subrole) = (rawRole, role, subrole)
     }
 
+    static let animation = 3, canvas = 6, image = 27, progressBar = 42, video = 107
     static let application = 75, frame = 23, window = 69, webDocument = 95, webFrame = 28, passwordText = 40, menuBar = 34, terminal = 60, cell = 56, document = 94
-    static let comboBox = 11, menu = 33, panel = 39
+    static let comboBox = 11, menu = 33, tab = 37, tabs = 38, panel = 39, alert = 2, dialog = 16, notification = 101
     /// Roles whose words are only in their text, not in their name.
     static let wordsInText: Set<Int> = [29, 73, 81, 83, 85, 109, 116, 122, 123, 32, 56, 88, 105, 108]
     static let withRange: Set<Int> = [42, 48, 51, 52, 103]
@@ -117,8 +118,8 @@ struct AccessibleKind: Equatable, Sendable {
         case 7: return AccessibleKind("AXCheckBox", .checkbox)
         case 130: return AccessibleKind("AXCheckBox", .checkbox, "AXSwitch")
         case 44: return AccessibleKind("AXRadioButton", .radio)
-        case 37: return AccessibleKind("AXRadioButton", .tab, "AXTabButton")
-        case 38: return AccessibleKind("AXTabGroup", .group)
+        case tab: return AccessibleKind("AXRadioButton", .tab, "AXTabButton")
+        case tabs: return AccessibleKind("AXTabGroup", .group)
         case 88: return AccessibleKind("AXLink", .link)
         case 8, 35, 45, 59: return AccessibleKind("AXMenuItem", .menuItem)
         // What opens from the bar of the menus is, in the bar, one of its items.
@@ -190,6 +191,10 @@ struct AccessibleNode: Sendable {
 
     func offers(_ interface: String) -> Bool { interfaces.contains(interface) }
     var isSecret: Bool { role == AccessibleKind.passwordText }
+    /// In sight or not: a strip with many tabs scrolls. One that the program hides says that it is not visible.
+    func isOpenTab(of strip: AccessibleNode) -> Bool {
+        role == AccessibleKind.tab && strip.role == AccessibleKind.tabs && states.contains(.visible)
+    }
 
     func element(kind: AccessibleKind, frame: Rect?, parent: ElementID?, app: AppRef?) -> ScreenElement {
         let isToggle = [.checkbox, .radio].contains(kind.role)
@@ -213,7 +218,9 @@ struct AccessibleNode: Sendable {
             : [73, 81, 83].contains(role) ? appText("Parágrafo", "Paragraph") : nil
         var element = ScreenElement(
             id: object.id, role: kind.role, rawRole: kind.rawRole, subrole: kind.subrole, title: title, label: label, value: value,
-            placeholder: placeholder, help: description.isEmpty || description == title ? nil : description, frame: frame,
+            placeholder: placeholder, help: description.isEmpty || description == title ? nil : description,
+            // A tab the strip has no room for has no place to click at.
+            frame: role == AccessibleKind.tab && !states.contains(.showing) ? nil : frame,
             isEnabled: states.contains(.sensitive) || states.contains(.enabled), isFocused: states.contains(.focused),
             isSelected: states.contains(.selected) || (role == 62 && (states.contains(.pressed) || states.contains(.checked))),
             actions: names, parent: parent, depth: depth, app: app)
