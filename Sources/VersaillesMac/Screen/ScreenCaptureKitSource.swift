@@ -13,6 +13,12 @@ import VersaillesPlatform
 /// is interpreted as an output pixel budget, and `ScreenFrame.scale` is the effective pixels-per-point
 /// scale of the encoded image after that budget is applied.
 public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
+    /// How long the system may take to take one picture before it is given
+    /// up. A normal listing takes 70 to 190 ms and most screenshots measure
+    /// 196 to 330 ms; a cold first query on a slow Mac is measured in
+    /// hundreds of milliseconds. Ten seconds leaves a slow Mac its time
+    /// without letting one silent system hold the request forever.
+    static let imageTimeout: Duration = .seconds(10)
     private struct State {
         var activity: CaptureActivity = .active
         var sessions: [UUID: ScreenStreamSession] = [:]
@@ -28,16 +34,23 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     }
     private let oneShots: KeptCaptureFilter<OneShot>
 
-    public init() {
+    private let clock: any Clock<Duration>
+    /// One screenshot call at a time: a picture the system never answers
+    /// for is given up at `imageTimeout`, and until it comes back no second
+    /// screenshot is started on top of it.
+    private let imageSlot = TimeoutCallSlot()
+
+    public init(clock: any Clock<Duration> = SuspendingClock()) {
+        self.clock = clock
         self.oneShotProcessor = ScreenFrameProcessor(ids: ids)
-        oneShots = KeptCaptureFilter(surroundings: CaptureSurroundings.now) { request in
+        oneShots = KeptCaptureFilter(surroundings: CaptureSurroundings.now, make: { request in
             let content = try await Self.shareableContent()
             let display = try Self.selectDisplay(from: content, requested: request.display)
             let (filter, leftOut) = Self.makeContentFilter(
                 display: display, content: content, excludeOwnWindows: request.excludeOwnWindows)
             let windows = content.windows.filter { $0.owningApplication.map { leftOut.contains($0.processID) } ?? false }
             return .init(filter: OneShot(display: display, filter: filter), windows: Set(windows.map(\.windowID)), processes: leftOut)
-        }
+        }, timeout: Self.imageTimeout, clock: clock)
     }
 
     public var isCaptureAllowed: Bool { CGPreflightScreenCaptureAccess() }
@@ -52,7 +65,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     }
 
     public func displays() async throws -> [DisplayInfo] {
-        let content = try await Self.shareableContent()
+        let content = try await shareableContent(timeout: Self.imageTimeout)
         let mainDisplayID = CGMainDisplayID()
         return content.displays.compactMap { display in
             guard let frame = displayFrameInPoints(for: display) else { return nil }
@@ -210,6 +223,17 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
         }
     }
 
+    /// Same deadline as the picture, on the injected clock: listing the
+    /// displays is given up instead of waiting for a system that never
+    /// answers. The error is an ordinary failure, like any other.
+    private func shareableContent(timeout: Duration) async throws -> SCShareableContent {
+        struct ContentBox: @unchecked Sendable { let value: SCShareableContent }
+        let boxed = try await withTimeout(timeout, clock: clock) {
+            ContentBox(value: try await Self.shareableContent())
+        }
+        return boxed.value
+    }
+
     private func validate(_ config: CaptureConfiguration) throws {
         guard config.maxDimension > 0 else {
             throw VersaillesError.invalidInput("CaptureConfiguration.maxDimension must be greater than zero")
@@ -332,14 +356,22 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     }
 
     private func captureImage(contentFilter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> CGImage {
-        try await withCheckedThrowingContinuation { continuation in
-            SCScreenshotManager.captureImage(contentFilter: contentFilter, configuration: configuration) { image, error in
-                if let error {
-                    continuation.resume(throwing: ScreenCaptureErrorMapper.map(error))
-                } else if let image {
-                    continuation.resume(returning: image)
-                } else {
-                    continuation.resume(throwing: VersaillesError.unsupported("SCScreenshotManager returned neither an image nor an error"))
+        // Past the deadline the caller goes on with no picture, exactly as
+        // when the picture fails; an image that arrives late is dropped by
+        // the gate and never reaches anyone.
+        struct FilterBox: @unchecked Sendable { let value: SCContentFilter }
+        struct ConfigurationBox: @unchecked Sendable { let value: SCStreamConfiguration }
+        let filter = FilterBox(value: contentFilter), config = ConfigurationBox(value: configuration)
+        return try await imageSlot.run(timeout: Self.imageTimeout, clock: clock) {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CGImage, any Error>) in
+                SCScreenshotManager.captureImage(contentFilter: filter.value, configuration: config.value) { image, error in
+                    if let error {
+                        continuation.resume(throwing: ScreenCaptureErrorMapper.map(error))
+                    } else if let image {
+                        continuation.resume(returning: image)
+                    } else {
+                        continuation.resume(throwing: VersaillesError.unsupported("SCScreenshotManager returned neither an image nor an error"))
+                    }
                 }
             }
         }

@@ -194,3 +194,49 @@ struct KeptCaptureFilterTests {
         if let now = CaptureSurroundings.now(Self.request) { #expect(!now.displays.isEmpty) }
     }
 }
+
+/// A make that never answers is given up at the deadline: no picture, and no
+/// second listing is started while the first is still out. Without the
+/// deadline this test never finishes (the suite time limit ends it).
+struct StuckListingTests {
+    @Test func aListingThatNeverAnswersIsGivenUpOnce() async throws {
+        let clock = HandClock()
+        let calls = MacLockedState(0)
+        let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+        let filters = KeptCaptureFilter<Int>(
+            surroundings: { _ in CaptureSurroundings(displays: ["1 main"], leftOut: [:]) },
+            make: { _ in
+                // The system that never answers: held until the test lets go.
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    release.withValue { $0.append(done) }
+                }
+                calls.withValue { $0 += 1 }
+                return KeptCaptureFilter<Int>.Made(filter: calls.read { $0 }, windows: [], processes: [])
+            },
+            timeout: .seconds(2), clock: clock)
+        let request = CaptureFilterRequest(excludeOwnWindows: true)
+
+        let first = Task { try? await filters.capture(request) { $0 } }
+        try await waitUntil("the listing was started") { calls.read { $0 } == 0 && !release.read { $0.isEmpty } }
+        clock.move(by: .seconds(3))
+        #expect(await first.value == nil, "past the deadline there is no picture")
+        #expect(calls.read { $0 } == 0, "the listing never answered")
+
+        // The next picture does not start a second listing while the first is out.
+        let second = Task { try? await filters.capture(request) { $0 } }
+        #expect(await second.value == nil)
+        #expect(release.read { $0.count } == 1, "no new call while the stuck one is out")
+
+        // When the system finally answers, its late filter is thrown away.
+        let late = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in late { done.resume() }
+        try await waitUntil("the stuck make came back") { calls.read { $0 } == 1 }
+        let third = Task { try? await filters.capture(request) { $0 } }
+        try await waitUntil("a fresh listing started") { !release.read { $0.isEmpty } }
+        let fresh = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in fresh { done.resume() }
+        #expect(await third.value == 2, "the next picture tries again with a fresh filter, not the late one")
+    }
+}

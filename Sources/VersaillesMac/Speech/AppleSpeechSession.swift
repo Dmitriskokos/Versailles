@@ -571,8 +571,15 @@ private final class TimeoutResumeOnce<Value: Sendable>: @unchecked Sendable {
 
 /// Runs `operation` in an unstructured race against `duration`, throwing
 /// `FinalizeTimeout` promptly when the budget expires even if `operation`
-/// does not cooperate with cancellation.
-func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendable () async throws -> T) async throws -> T {
+/// does not cooperate with cancellation. The one deadline helper of
+/// VersaillesMac: speech, picture and inventory all wait through it, never
+/// through a second copy. `clock` is the seam the tests drive; production
+/// reads the default `Task.sleep`.
+func withTimeout<T: Sendable>(
+    _ duration: Duration,
+    clock: any Clock<Duration> = SuspendingClock(),
+    operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
     let gate = TimeoutResumeOnce<T>()
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
@@ -586,7 +593,7 @@ func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendab
             }
             let timerTask = Task {
                 do {
-                    try await Task.sleep(for: duration)
+                    try await clock.sleep(for: duration)
                     _ = gate.finish(.failure(FinalizeTimeout()))
                 } catch {
                     // Timer cancelled because workTask finished first.
@@ -596,5 +603,38 @@ func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendab
         }
     } onCancel: {
         gate.cancelAll()
+    }
+}
+
+
+/// Gives one system call a deadline and a seat belt: past the deadline the
+/// caller is released with `FinalizeTimeout`, and while that abandoned call
+/// has not come back no other call starts through this slot. One abandoned
+/// call holds one thread; failed calls must never pile up behind it. The
+/// slot is cleared by the abandoned call itself when it finally returns.
+final class TimeoutCallSlot: @unchecked Sendable {
+    private let stuckToken = MacLockedState<UUID?>(nil)
+
+    func run<T: Sendable>(
+        timeout: Duration, clock: any Clock<Duration>,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        if stuckToken.read({ $0 != nil }) { throw FinalizeTimeout() }
+        let task = Task { try await operation() }
+        do {
+            return try await withTimeout(timeout, clock: clock) { try await task.value }
+        } catch is FinalizeTimeout {
+            abandon(task: task)
+            throw FinalizeTimeout()
+        } catch is CancellationError {
+            abandon(task: task)
+            throw CancellationError()
+        }
+    }
+
+    private func abandon<T: Sendable>(task: Task<T, any Error>) {
+        let token = UUID()
+        stuckToken.withValue { $0 = token }
+        Task { _ = await task.result; stuckToken.withValue { if $0 == token { $0 = nil } } }
     }
 }
