@@ -192,6 +192,16 @@ struct SystemWordsTests {
         #expect(DecisionKeyHelp.text(.key, preferredLanguages: ["en-US"], on: system).contains("“\(english)”"))
     }
 
+    @Test func a404DoesNotClaimTheModelDoesNotExist() {
+        let notFound = VersaillesError.http(status: 404, bodyPreview: "")
+        let pt = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .mac)
+        let en = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["en-US"], on: .mac)
+        #expect(pt == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Ajustes › Provedores.")
+        #expect(en == "The provider couldn't find that model or address. Check both in Settings › Providers.")
+        #expect(SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .windows)
+            == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Configurações › Provedores.")
+    }
+
     @Test func windowsLocalModeOnlyDoesNotSendToTheDecisionGroup() {
         let pt = SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .windows)
         let en = SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .windows)
@@ -249,6 +259,17 @@ struct SystemWordsTests {
             == "Microphone permission is off. Turn it on in System Settings › Privacy & Security › Microphone.")
         #expect(VoiceProblem.permissionMissing(.inputMonitoring).message(preferredLanguages: ["pt-BR"], on: .mac)
             == "Falta a permissão de Monitoração de Entrada. Ative em Ajustes do Sistema › Privacidade e Segurança.")
+    }
+
+    @Test func theRecoverableDeleteNamesEachSystemBinInPortuguese() {
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .mac) == "Mover para o Lixo")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .ptBR, on: .windows) == "Mover para a Lixeira")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .mac)
+            == "Ex.: mandar um arquivo ou um e-mail para o Lixo.")
+        #expect(ConfirmationPreferencesStrings.example(.deleteRecoverably, locale: .ptBR, on: .windows)
+            == "Ex.: mandar um arquivo ou um e-mail para a Lixeira.")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .mac) == "Move to Trash")
+        #expect(ConfirmationPreferencesStrings.title(.deleteRecoverably, locale: .en, on: .windows) == "Move to the Recycle Bin")
     }
 
     @Test func windowsClaudeSignInRequiredOffersTerminalOrPowerShell() {
