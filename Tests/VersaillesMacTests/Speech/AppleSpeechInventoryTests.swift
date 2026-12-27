@@ -111,6 +111,36 @@ struct StuckInventoryTests {
         #expect(await third.value == .installed, "the next question asks again")
     }
 
+    /// A model that is on this Mac reads as "to be downloaded" until reserved: only the list of what is installed
+    /// tells them apart, so its silence is "the system did not say", never a model to download.
+    @Test(.timeLimit(.minutes(1))) func silenceOnInstalledIsNotAModelToDownload() async throws {
+        let clock = HandClock()
+        let held = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+        func inventory() -> AppleSpeechInventory {
+            AppleSpeechInventory(
+                slot: TimeoutCallSlot(), timeout: .seconds(2), clock: clock,
+                isSupported: { _ in true },
+                status: { _ in .needsDownload },
+                installed: {
+                    await withCheckedContinuation { done in held.withValue { $0.append(done) } }
+                    return ["pt_BR"]
+                },
+                reserved: { [] }, reserve: { _ in }, release: { _ in })
+        }
+        func silent<T: Sendable>(_ question: @escaping @Sendable () async -> T, asked: Int) async throws -> T {
+            let answer = Task { await question() }
+            try await waitUntil("installed was asked and timer armed") {
+                held.read { $0.count } == asked && clock.sleepers == 1
+            }
+            clock.move(by: .seconds(3))
+            return await answer.value
+        }
+        let first = inventory(), second = inventory()
+        #expect(try await silent({ await first.state(ofBCP47: "pt-BR") }, asked: 1) == .unknown)
+        #expect(try await silent({ await second.reported(ofBCP47: "pt-BR") }, asked: 2) == .unsupported)
+        for done in held.read({ $0 }) { done.resume() }
+    }
+
     /// "No" is not silence: a language the system does not offer reads as
     /// `.unsupported`, exactly as before the deadline existed, so callers
     /// never try it as if usable. Only the unanswered question is

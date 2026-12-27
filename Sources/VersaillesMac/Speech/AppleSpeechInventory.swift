@@ -17,10 +17,9 @@ let appleSpeechInventoryTimeout: Duration = .seconds(10)
 /// per app, so a Mac where another app uses the language still needs it.
 struct AppleSpeechInventory: Sendable {
     /// The one slot every inventory question asks through: a question the
-    /// system never answers is given up at `appleSpeechInventoryTimeout`,
-    /// and until it comes back no other question starts on top of it. It
-    /// is the shared `TimeoutCallSlot` the picture uses too, never a
-    /// second copy; cancellation does not mark it, only the deadline does.
+    /// system never answers is given up at `appleSpeechInventoryTimeout`.
+    /// It is the shared `TimeoutCallSlot` the picture uses too, never a
+    /// second copy, and that says when another question may be asked.
     static let slot = TimeoutCallSlot()
     /// The slot every question of this inventory asks through, with the
     /// deadline and clock it waits under. The system inventory uses the
@@ -63,13 +62,15 @@ struct AppleSpeechInventory: Sendable {
         guard supported else { return .unsupported }
         let status = await Self.timed(slot, timeout: timeout, clock: clock, fallback: AppleSpeechAssetStatus.unknown) { await status(identifier) }
         guard status == .needsDownload else { return status }
-        let installedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await installed() }
+        // Silence is not "not on this Mac": that would start a download.
+        let installedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]?.none) { await installed() }
+        guard let installedList else { return .unknown }
         guard installedList.contains(where: { Self.isSame($0, identifier) }) else { return status }
         do {
             try await Self.timed(slot, timeout: timeout, clock: clock) { try await reserve(identifier) }
         } catch {
             // There is a limit of languages for each app, and this one uses one at a time.
-            for other in await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await reserved() } where !Self.isSame(other, identifier) {
+            for other in await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String](), { await reserved() }) where !Self.isSame(other, identifier) {
                 _ = await Self.timed(slot, timeout: timeout, clock: clock, fallback: ()) { await release(other) }
             }
             do {
@@ -91,7 +92,8 @@ struct AppleSpeechInventory: Sendable {
         let identifier = AppleSpeechLocales.speechIdentifier(forBCP47: locale)
         let supported = await Self.timed(slot, timeout: timeout, clock: clock) { await isSupported(identifier) }
         guard supported == true else { return .unsupported }
-        let installedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await installed() }
+        let installedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]?.none) { await installed() }
+        guard let installedList else { return .unsupported }
         guard installedList.contains(where: { Self.isSame($0, identifier) }) else { return .missing }
         let reservedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await reserved() }
         return reservedList.contains { Self.isSame($0, identifier) } ? .reserved : .ready

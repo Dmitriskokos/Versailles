@@ -92,9 +92,8 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
 
     /// The one slot the session-opening questions ask through. A question
     /// the system never answers is given up at the opening deadline, and
-    /// until it comes back no new opening starts another on top of it, so
-    /// stuck openings never pile up thread after thread. Cancellation
-    /// does not mark it, only the deadline does.
+    /// `TimeoutCallSlot` says when another may be asked, so stuck openings
+    /// never pile up thread after thread.
     static let sessionOpenSlot = TimeoutCallSlot()
 
     /// One opening question under the opening deadline: the time left of
@@ -131,8 +130,7 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         // One deadline from entry for the three system questions, through
         // the shared slot: whichever of them never answers, the init gives
         // up at the budget and the caller falls back as it already does
-        // when Apple speech is unavailable. While an abandoned question is
-        // still out, no new opening starts another on top of it.
+        // when Apple speech is unavailable.
         let deadline = Deadline(clock: clock, budget: sessionInitTimeout)
         let supported = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
             await SpeechTranscriber.supportedLocales
