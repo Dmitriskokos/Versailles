@@ -8,7 +8,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Answer} from './answer.js';
-import {Glass, reach} from './glass.js';
+import {Glass, reach, typeset} from './glass.js';
 import {DROP, css, drop, meter, ribbon, ring, shaded, smooth, symbol} from './look.js';
 import {CAPSULE, FALL, MOST_WIDE, Motion, barHeight, ease} from './motion.js';
 
@@ -270,13 +270,8 @@ export class Pill {
     }
 
     _size(text, size, width = -1, isBold = true) {
-        const layout = this.actor.create_pango_layout(text), font = this.actor.get_theme_node().get_font().copy();
-        font.set_absolute_size(size * Pango.SCALE);
-        font.set_weight(isBold ? Pango.Weight.SEMIBOLD : Pango.Weight.NORMAL);
-        layout.set_font_description(font);
-        layout.set_wrap(Pango.WrapMode.WORD_CHAR);
-        layout.set_width(width < 0 ? -1 : width * Pango.SCALE);
-        return [...layout.get_pixel_size(), layout.get_line_count()];
+        const {layout, size: [wide, high]} = typeset(this.actor, text, size, isBold ? Pango.Weight.SEMIBOLD : Pango.Weight.NORMAL, width);
+        return [wide, high, layout.get_line_count()];
     }
 
     /** How wide and how high this face is, with its words where they go. */

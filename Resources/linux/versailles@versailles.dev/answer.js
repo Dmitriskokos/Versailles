@@ -6,7 +6,7 @@ import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
-import {reach} from './glass.js';
+import {reach, typeset} from './glass.js';
 import {ribbon, shaded, symbol} from './look.js';
 import {CAPSULE, Spring, ease} from './motion.js';
 
@@ -198,13 +198,7 @@ export class Answer {
         return {width: 2 * Math.ceil(Math.max(NARROWEST, LEFT + this._widest + RIGHT) / 2), height: shown + CAPSULE - LINE};
     }
 
-    _layout(text, width = -1) {
-        const layout = this._sheet.create_pango_layout(text);
-        layout.set_font_description(this._font());
-        layout.set_wrap(Pango.WrapMode.WORD_CHAR);
-        layout.set_width(width < 0 ? -1 : width * Pango.SCALE);
-        return layout;
-    }
+    _typeset(text, width = -1) { return typeset(this._sheet, text, SIZE, Pango.Weight.MEDIUM, width); }
 
     _font() {
         const font = this._sheet.get_theme_node().get_font().copy();
@@ -218,8 +212,8 @@ export class Answer {
      * the rest is still being written.
      */
     _lay(text, isComplete) {
-        const layout = this._layout(text, this._room), raw = new TextEncoder().encode(text), words = new TextDecoder();
-        const wide = row => this._layout(row.trim()).get_pixel_size()[0];
+        const {layout} = this._typeset(text, this._room), raw = new TextEncoder().encode(text), words = new TextDecoder();
+        const wide = row => this._typeset(row.trim()).size[0];
         let rows = [], at = 0;
         for (let i = 0; i < layout.get_line_count(); i++) {
             const {start_index: start, length} = layout.get_line_readonly(i), next = layout.get_line_readonly(i + 1)?.start_index ?? raw.length;
