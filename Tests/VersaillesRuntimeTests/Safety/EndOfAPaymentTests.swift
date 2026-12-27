@@ -242,8 +242,10 @@ struct EndOfAPaymentTests {
             (cut.truncated, leftOut.leftOut, plain.truncated, plain.leftOut) = (true, true, true, true)
             for screen in [cut, leftOut] { #expect(await Self.answers(screen)[0]) }
             #expect(await !Self.answers(plain)[0])
-            cut.again = ["Boleto"]
-            #expect(await Self.answers(cut)[0])
+            for around in ["Boleto", "Fone Bluetooth"] {
+                cut.again = [around]
+                #expect(await Self.answers(cut)[0], "\(around)")
+            }
             // The fields of a card are a page of their own, that nobody reads.
             let frame = Node(id: "frame", role: .other, raw: "AXWebArea", frame: Rect(x: 20, y: 600, width: 400, height: 90))
             #expect(await Self.answers(Self.screen(name, ["Total: R$ 172,80"], [frame]))[0])
@@ -439,6 +441,60 @@ struct EndOfAPaymentTests {
         screen.truncated = true
         #expect(await !Self.answers(screen)[0])
     }
+
+    // MARK: What each part of the reading is for
+
+    @Test(arguments: [
+        ("Começar teste grátis", ["Depois do teste", "R$", "9,90", "/mês"]), ("Concluir", ["R$ 90,00", "Terminado em 4242"]), ("Continuar para o pagamento R$ 90,00", ["Total: R$ 90,00", "Visa •••• 4242"]),
+        ("Continuar", ["Total: R$ 90,00", "Forma de pagamento", "10% de desconto no Pix", "Pix"]),
+    ]) func itAsksBeside(_ name: String, _ texts: [String]) async {
+        #expect(await Self.answers(Self.screen(name, texts))[0])
+    }
+
+    @Test(arguments: [
+        ("Continuar", ["Total: R$ 90,00", "Pix com 10% de desconto", "Forma de pagamento: 5% no Pix"]), ("Continuar", ["Total: R$ 90,00", "Pagamento em até 10x no cartão"]), ("Continuar", ["Total: R$ 90,00", "Pagamento: pago com Pix"]),
+        ("Continuar", ["Ao continuar, você concorda.", "pagamento em até 10x"]),
+    ]) func itDoesNotAskBeside(_ name: String, _ texts: [String]) async {
+        #expect(await !Self.answers(Self.screen(name, texts))[0])
+    }
+
+    @Test func aNoticeGoesOnOnlyInTheTextRightAfterIt() async {
+        func screen(_ second: Node) -> Screen { Self.screen("Continuar", [], [PostScreens.text("one", "Ao continuar, você autoriza", at: 20, 640), second]) }
+        let charge = PostScreens.text("two", "a cobrança no cartão da loja", at: 20, 660)
+        #expect(await Self.answers(screen(charge))[0])
+        #expect(await !Self.answers(screen(PostScreens.text("two", "a cobrança no cartão da loja", at: 20, 300)))[0], "far from it")
+        #expect(await !Self.answers(screen(Node(id: "ad", role: .other, raw: "AXWebArea", label: "Anúncio", frame: Rect(x: 0, y: 650, width: 500, height: 40), kids: [charge])))[0], "of another page")
+    }
+
+    /// The part out of sight may hold the rest of a payment that is half seen. "Continuar" is on every page with a card.
+    @Test func halfOfAPaymentOnAPageWithAPartOutOfSight() async {
+        for (name, texts, asks) in [("Concluir", ["Visa •••• 4242"], true), ("Concluir", ["Forma de pagamento: Pix"], true), ("Concluir", ["Fone Bluetooth"], false), ("Continuar", ["Visa •••• 4242"], false)] {
+            var screen = Self.screen(name, texts)
+            screen.leftOut = true
+            #expect(await Self.answers(screen)[0] == asks, "\(name) \(texts)")
+        }
+    }
+
+    /// "Arquivar" is about the e-mail with the receipt. The "Pix" of a form where one writes a message is a word of it.
+    @Test func aReceiptInAMessage() async {
+        var screen = Self.screen("Arquivar", ["Total: R$ 90,00", "Visa •••• 4242"])
+        screen.isMessaging = true
+        #expect(await !Self.answers(screen)[0])
+        #expect(await Self.answers(Self.screen("Enviar", ["Total: R$ 90,00", "Pix"]))[0])
+        #expect(await !Self.answers(Self.screen("Enviar", ["Total: R$ 90,00", "Pix"], [Self.field("Mensagem", role: .textArea)]))[0])
+    }
+
+    /// In these Return looks for something, or begins another line.
+    @Test func returnThatSendsNoForm() async {
+        for (name, role, asks) in [("Observação", ElementRole.textField, true), ("CEP", .textField, false), ("Quantidade", .textField, false), ("Observação", .textArea, false)] {
+            var screen = Self.screen("Voltar", ["Total: R$ 90,00", "Visa •••• 4242"], [Self.field(name, value: "1", role: role, focused: true)])
+            screen.isReturn = true
+            #expect(await LastStepOfAPurchaseTests.pays(screen, "aperta o enter", .fastPath) == asks, "\(name) \(role)")
+        }
+    }
+
+    /// Of "Comprar" cut short may be left a word that says nothing else.
+    @Test func aNameCutInAWordThatJoins() async { #expect(await Self.answers(Self.screen("Com…", [], [], .checkout))[0]) }
 
     /// The page is read once for all its buttons.
     @Test func aPageWithManyButtonsIsReadOnce() async {

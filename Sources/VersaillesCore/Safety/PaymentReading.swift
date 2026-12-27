@@ -101,9 +101,24 @@ public struct PaymentReading: Sendable {
     /// The same for what is pressed at `target`, by a click or by Return in a field.
     public func answer(at target: TargetContext, byReturn: Bool) -> Answer {
         guard let pressed = target.element, !target.editsDocuments else { return .no }
-        let isAField = [.textField, .textArea, .comboBox].contains(pressed.role) || KeyOnAButton.sendsItsForm(pressed), flows = target.sensitiveFlows
-        let says = byReturn && isAField ? PurchaseClick.saysOfReturn(in: pressed) : PurchaseClick.says(pressed, on: target)
-        return answer(for: pressed, saying: says, isPaidHere: !flows.isDisjoint(with: [.checkout, .banking]), isMessaging: flows.contains(.messaging))
+        let flows = target.sensitiveFlows
+        return answer(for: pressed, saying: Self.says(at: target, byReturn: byReturn), isPaidHere: !flows.isDisjoint(with: [.checkout, .banking]), isMessaging: flows.contains(.messaging))
+    }
+
+    private static func says(at target: TargetContext, byReturn: Bool) -> PurchaseClick.Says {
+        guard let pressed = target.element else { return .leads }
+        let isAField = [.textField, .textArea, .comboBox].contains(pressed.role) || KeyOnAButton.sendsItsForm(pressed)
+        return byReturn && isAField ? PurchaseClick.saysOfReturn(in: pressed) : PurchaseClick.says(pressed, on: target)
+    }
+
+    /// Whether what a cut page left out around `target` may be a payment, and is worth reading again. Most pages are cut, and "Curtir" on one that
+    /// shows nothing to pay stays as it was read. So does Return in a field.
+    public func mayHideAPayment(at target: TargetContext, byReturn: Bool) -> Bool {
+        guard let pressed = target.element, !target.editsDocuments else { return false }
+        let says = Self.says(at: target, byReturn: byReturn), mine = inReach(of: pressed)
+        guard says != .leads else { return false }
+        return !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking]) || signs.contains { [.total, .card, .chosen, .way, .named].contains($0.kind) && mine.contains($0) }
+            || !byReturn && (says != .unknown || PurchaseClick.mayPay(pressed) || PurchaseClick.hasNoName(pressed))
     }
 
     /// Whether what `target` says leaves it to the page. Only then is the page worth reading.
@@ -128,10 +143,9 @@ public struct PaymentReading: Sendable {
         return signs.contains { [.card, .chosen, .way].contains($0.kind) && mine.contains($0) }
     }
 
-    /// Whether `button` is on a page, and what each element after another says together with it.
+    /// Whether `button` is on a page.
     func hasRead(_ button: ScreenElement) -> Bool { places[button.id].map { pages[$0] != Self.outside } == true }
     func isOnAPage(_ index: Int) -> Bool { pages[index] != Self.outside }
-    func together(_ index: Int) -> String? { pieced[index] }
 
     /// What is said of a button: on its own page and on those around that one. An advertisement is a page of its own, and so are often the fields
     /// of a card, which no advertisement has. The bookmarks of the browser are of no page.

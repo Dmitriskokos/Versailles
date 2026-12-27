@@ -167,9 +167,12 @@ struct DialogChangedUnderTheQuestionTests {
     @Test("the same payment goes with one yes, whatever else changes on the page")
     func theSamePayment() async {
         let screens = ["Sua sessão expira em 4:59", "Sua sessão expira em 4:47"].map { Self.payment("R$ 20,00", with: "Visa •••• 4242", and: $0) }
+        let counting = ["4:59", "4:47"].map { Self.payment("R$ 20,00", with: "Forma de pagamento: Pix, expira em \($0)") }
         for action in Self.agreeing {
             let told = await answering(action, on: screens, wait: .seconds(12))
             #expect(told.steps == 1 && told.questions.count == 1, "\(action): \(told)")
+            let timed = await answering(action, on: counting, wait: .seconds(12))
+            #expect(timed.steps == 1 && timed.questions.count == 1, "\(action): \(timed)")
         }
     }
 }

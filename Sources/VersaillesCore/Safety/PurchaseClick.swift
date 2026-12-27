@@ -320,6 +320,7 @@ enum PurchaseClick {
     static func endsSomething(_ element: ScreenElement) -> Bool { opens(element, with: finishing.union(submitting)) }
     /// The same, and "Sign up", which subscribes where one pays.
     static func mayPay(_ element: ScreenElement) -> Bool { opens(element, with: finishing.union(submitting).union(["sign"])) }
+    static func hasNoName(_ element: ScreenElement) -> Bool { texts(of: element).isEmpty }
     static func sendsSomething(_ element: ScreenElement) -> Bool { opens(element, with: submitting) }
     private static func opens(_ element: ScreenElement, with verbs: Set<String>) -> Bool {
         parts(of: element).contains { part in

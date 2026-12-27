@@ -48,14 +48,15 @@ public enum ChargeNotice {
         #"(?:cobrad|debitad|faturad|descontad)[oa]s? (?:hoje|agora|imediatamente|automaticamente|no|na|do|da|em)"#,
         #"(?:hoje|agora)[: ]+(?:sera )?cobrad[oa]"#, #"voce (?:pagara|paga|esta pagando|compra|esta comprando|contrata|assina)(?! menos)"#, #"voce (?:gastara|gasta)"#,
         #"(?:pagamento|cobranca|debito|compra|pedido) (?:sera|e|vai ser) (?:\w+mente )?(?:feit|finalizad|concluid|efetuad|efetivad|realizad|processad|confirmad|enviad|lancad)[oa]"#,
-        #"(?:autoriz|concord|aceit|consent|contrat)\w*\b.{0,60}\b(?:cobranca|cobrancas|cobrar|debitar|debito|pagar|pagamento|compra|plano pago|assinatura paga)"#,
+        // "Aceitamos Pix no fim da compra" is what the shop takes.
+        #"(?:autoriz|concord|aceit(?!amos)|consent|contrat)\w*\b.{0,60}\b(?:cobranca|cobrancas|cobrar|debitar|debito|pagar|pagamento|compra|plano pago|assinatura paga)"#,
         #"(?:usaremos|vamos usar|usamos) (?:o |a )?(?:seu |sua )?(?:cartao|saldo|forma de pagamento)"#,
         // "You'll be billed", "We will bill your card", "Your order will be placed".
         #"(?<!amount to )(?<!total to )(?:be|is|are|get|being) (?:\w+ly )?(?:charged|billed|debited|deducted|invoiced)"#, #"(?:will|'ll|going to|may|are) (?:\w+ly )?(?:charge|charging|bill|billing|debit|deduct|pay|paying|purchase|buy)"#,
         #"(?:charged|billed|debited|deducted) (?:today|now|immediately|automatically|to|from)"#,
         #"(?:charge|bill|debit)s? (?:your|the|my) (?:card|account|credit|debit|payment|wallet|paypal|balance)"#, #"you (?:pay|buy|purchase)(?! less)"#, #"(?:we|we'll) (?:charge|bill|debit)"#,
         #"(?:payment|order|purchase|charge|transaction) (?:will be|is|gets) (?:\w+ly )?(?:placed|completed|final|made|taken|processed|submitted|collected|due|applied)"#,
-        #"(?:authoriz|authoris|agree|consent|accept)\w*\b.{0,60}\b(?:charge|charges|pay|payment|payments|purchase|bill|debit)"#, #"(?:pay|paying) \S*\d\S* (?:today|now)"#,
+        #"(?:authoriz|authoris|agree|consent|(?<!we )accept)\w*\b.{0,60}\b(?:charge|charges|pay|payment|payments|purchase|bill|debit)"#, #"(?:pay|paying) \S*\d\S* (?:today|now)"#,
         #"(?:uses?|using) your (?:saved )?(?:card|balance|payment method)"#,
         // "A cobrança acontece na hora", "Sai do seu saldo", "Depois, R$ 9,90/mês", "Ao continuar, você finaliza a compra".
         #"(?:cobranca|debito|pagamento) (?:acontece|ocorre|no ato|na hora|unico|unica|imediat[oa])"#, #"(?:sai|saira|sairao) d[oa] (?:seu|sua) (?:saldo|conta|cartao|limite)"#,

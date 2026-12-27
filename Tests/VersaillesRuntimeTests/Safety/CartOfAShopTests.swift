@@ -102,7 +102,7 @@ struct CartOfAShopTests {
 
     private static let controls = [
         node("Pix", .radio, value: "1"), node("Pix", .radio, value: "0"), node("Boleto bancário", .radio, value: "1"), node("Cartão de crédito", .popUpButton), node("Pagamento", .popUpButton, value: "Pix"), node("Usar saldo", .checkbox, value: "0"),
-        node("Pagar com Pix", .button), node("PayPal", .button), node("Google Pay", .button), node("PayPal", .image), node("Número do cartão", .textField), node("CVV", .textField), node("Validade do cartão", .textField),
+        node("Pagar com Pix", .button), node("Pix", .button), node("PayPal", .button), node("Google Pay", .button), node("PayPal", .image), node("Número do cartão", .textField), node("CVV", .textField), node("Validade do cartão", .textField),
     ]
     @Test(arguments: controls.indices) func aControlToPayWithAsks(_ index: Int) async {
         #expect(await Self.answers(Self.cart("Fechar pedido", ["Meu carrinho"], [Self.controls[index]])) == [true, true, true])

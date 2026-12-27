@@ -11,7 +11,7 @@ public enum CartPage {
     public static func isLeft(by button: ScreenElement, url: URL?, title: String?, elements: [ScreenElement], reading: PaymentReading) -> Bool {
         guard matters(for: button), isACart(url: url, title: title), reading.hasRead(button), reading.answer(for: button, saying: .goesOn) != .charges, !reading.hasWhatPays(around: button) else { return false }
         // The bookmarks of the browser are over every page.
-        return !elements.enumerated().contains { index, element in element.id != button.id && reading.isOnAPage(index) && isToPayWith(element, reading.together(index)) }
+        return !elements.enumerated().contains { index, element in element.id != button.id && reading.isOnAPage(index) && isToPayWith(element) }
     }
 
     // MARK: The page
@@ -51,8 +51,8 @@ public enum CartPage {
     // MARK: What there is to pay with
 
     /// The end of a card, its field, a wallet, and Pix or a boleto already chosen or there to choose. "5% de desconto no Pix" is of any product.
-    private static func isToPayWith(_ element: ScreenElement, _ together: String?) -> Bool {
-        let texts = [element.title, element.label, element.value, element.placeholder, element.help, together].compactMap { $0 }
+    private static func isToPayWith(_ element: ScreenElement) -> Bool {
+        let texts = [element.title, element.label, element.value, element.placeholder, element.help].compactMap { $0 }
         if texts.contains(where: { SubscriptionButton.showsACard($0) || SubscriptionButton.isACard($0) || SubscriptionButton.namesACard($0) || PaymentReading.namesAWallet($0) }) { return true }
         switch element.role {
         case .textField, .textArea: return PaymentAndIdentityData.isBlockedField(element, flows: [.checkout]) || ConfirmationCategoryPolicy.isPaymentDetail(element)

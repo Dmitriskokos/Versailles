@@ -338,16 +338,16 @@ public struct SafetyStepGate: StepGate {
 
     /// Whether pressing what is at `target` may charge. A page that was cut is read again around it, and what still nobody sees may charge where one
     /// pays, or beside half of a payment.
-    private func tellsItCharges(_ target: TargetContext, byReturn: Bool, reading: PaymentReading?, input: SafetyStepGateInput) async -> Bool {
+    private func tellsItCharges(_ target: TargetContext, byReturn: Bool, reading: PaymentReading?, of seen: [ScreenElement]?, input: SafetyStepGateInput) async -> Bool {
         var first = PaymentReading.Answer.no
         if let snapshot = input.snapshot, let reading {
             first = reading.answer(at: target, byReturn: byReturn)
             if first == .charges { return true }
             // The fields of a card are often in a page of their own, that nobody reads.
-            guard snapshot.truncated || first == .half && (snapshot.offscreenLeftOut == true || UnreadParts.areWith(target.element, in: snapshot)) else { return false }
+            guard snapshot.truncated && reading.mayHideAPayment(at: target, byReturn: byReturn) || first == .half && (snapshot.offscreenLeftOut == true || UnreadParts.areWith(target.element, in: snapshot)) else { return false }
         }
         if let piece = await around(target.element), !piece.truncated {
-            return first == .half || PaymentReading(input.snapshot?.elements ?? [], again: piece.elements).answer(at: target, byReturn: byReturn) == .charges
+            return first == .half || PaymentReading(seen ?? [], again: piece.elements).answer(at: target, byReturn: byReturn) == .charges
         }
         return first == .half || PaymentReading.isATrial(target) || PaymentReading.matters(at: target, byReturn: byReturn) && !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
     }
@@ -557,7 +557,9 @@ public struct SafetyStepGate: StepGate {
             target.paysOnlyInTheDraft = !ChargeNotice.asksToPay(DialogText.around(element, in: DialogText.withoutTheDraft(in: focusedSnapshotElement, of: snapshot)))
         }
         let typesReturn = KeyOnAButton.typesReturn(known.action), isPressed = typesReturn || element.map { KeyOnAButton.presses(known.action, $0) } == true || Self.isAClick(known.action)
-        let reading = asksToPay && isPressed && PaymentReading.matters(at: target, byReturn: typesReturn) ? input.snapshot.map { PaymentReading($0.elements) } : nil
+        // What the person is writing says nothing of the page.
+        let seen = asksToPay && isPressed && PaymentReading.matters(at: target, byReturn: typesReturn) ? input.snapshot.map { DialogText.withoutTheDraft(in: focusedSnapshotElement, of: $0).elements } : nil
+        let reading = seen.map { PaymentReading($0) }
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
@@ -565,16 +567,16 @@ public struct SafetyStepGate: StepGate {
         }
         // A page that nobody read whole may hold the card.
         if asksToPay, input.isWebPage, let element, let reading, CartPage.matters(for: element), let snapshot = input.snapshot, !snapshot.truncated, snapshot.offscreenLeftOut != true, UnreadParts.silentFrames(snapshot.elements).isEmpty {
-            target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: snapshot.elements, reading: reading)
+            target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: seen ?? snapshot.elements, reading: reading)
         }
         // Return in a field presses its button. When none is known, or it says nothing of paying, the form may still be the one that pays.
         if asksToPay, isPressed, PaymentReading.matters(at: target, byReturn: typesReturn), !target.onlyLeavesTheCart {
             if let button = target.returnButton {
                 var there = target
                 there.element = button
-                target.tellsItCharges = await tellsItCharges(there, byReturn: false, reading: reading, input: input)
+                target.tellsItCharges = await tellsItCharges(there, byReturn: false, reading: reading, of: seen, input: input)
             }
-            if !target.tellsItCharges { target.tellsItCharges = await tellsItCharges(target, byReturn: typesReturn, reading: reading, input: input) }
+            if !target.tellsItCharges { target.tellsItCharges = await tellsItCharges(target, byReturn: typesReturn, reading: reading, of: seen, input: input) }
         }
         return SafetyContext(
             target: target,
