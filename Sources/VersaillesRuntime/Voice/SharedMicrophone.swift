@@ -288,6 +288,8 @@ public actor SharedMicrophone {
 
     private func gaveUp(on capture: Capture) async {
         guard self.capture === capture, !capture.hasListener else { return }
+        // Behind the next one, which hears already: closed now, what was said in between would be lost.
+        if tail.waits(for: .request) { return wait(limits.handover, for: capture) }
         await close(capture)
     }
 
