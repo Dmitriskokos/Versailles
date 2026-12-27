@@ -1616,6 +1616,11 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         if let rest = restOfTheStop(of: transcript, in: tokens, starts: starts, from: cursor)
             ?? stopAtTheRelease(of: transcript, in: tokens, from: cursor) { return rest }
+        if let done = acted.last, let start = starts.last, let after = orderAfter(done, saidAgain: start..<restStart, goingOnAt: cursor, in: tokens) {
+            var tail = transcript
+            tail.text = tokens.text(from: after)
+            return [LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"), skippedClauses: acted.count)]
+        }
         var skipped = acted.count
         // The rest keeps the connector the person said before it ("e preencha uma lista"): the session's local
         // grammar reads "e …" as a request, and "preencha …" alone it would ignore.
@@ -1669,6 +1674,33 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         tail.text = tokens.text(from: start)
         return [LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"), skippedClauses: skipped)]
+    }
+
+    /// "Abre o Finder | aí aperta enter", "rola pra baixo | e minimiza a janela": the final says again what ran, and then another order.
+    /// Where that order begins, with the word that joins it, which is then all there is left to do; nil when the final says no such thing.
+    /// It is joined by a word or a stop ("abre as notas para" goes on to say what for), and no later than where the words that ran end
+    /// ("rola pra baixo do começo" says more of the same). Only after an opening, a scroll or a key, which done twice is not the same as
+    /// once. Said twice on purpose ("abre o Finder e abre o Finder"), the second one is what is left.
+    /// `goingOnAt`: the first word after those that ran and the words that join what follows.
+    private func orderAfter(_ done: Acted, saidAgain ran: Range<Int>, goingOnAt cursor: Int, in tokens: LiveSpeechTokens) -> Int? {
+        guard done.window == nil, let action = done.action else { return nil }
+        switch action {
+        case .openApplication, .scroll, .press: break
+        default: return nil
+        }
+        // Inside of what ran too: "scroll down and minimize", stopped there, only scrolled.
+        var joints = FastPathEngine.joints(of: tokens).filter { $0.end > ran.lowerBound && $0.end <= ran.upperBound }
+        if cursor > ran.upperBound { joints.append((ran.upperBound, cursor)) }
+        for (end, next) in joints where next < tokens.words.count {
+            let rest = Array(tokens.words[next...])
+            // A site said after the browser is opened by the request said whole.
+            guard CalledByName.imperatives.contains(rest[0]), SearchSites.request(words: rest, original: nil) == nil,
+                  classify(tokens.text(of: ran.lowerBound..<end), lastActionLine: done.lineBefore).action == action,
+                  !classify(tokens.text(from: next), lastActionLine: done.lineBefore).isUnread else { continue }
+            // A loose word that ran with the order ("abre o Notas aí e …") is not said again.
+            return next < ran.upperBound ? end : max(end, ran.upperBound)
+        }
+        return nil
     }
 
     /// What is left opens with a stop, and there is something to stop: it goes ahead of the queue, as at a pause, and only what

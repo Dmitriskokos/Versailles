@@ -85,4 +85,23 @@ struct SaidInOneSentenceTests {
     func afterTheQuote(_ text: String, _ order: String) {
         #expect(NextOrder.after(text, firstPart: { _ in true }) == order, "\(text)")
     }
+
+    // MARK: - The final of a held sentence
+
+    @Test("an application opened by the partial is not opened again by the final", arguments: [
+        "abre o Finder aí aperta enter", "abre o Safari e depois aperta enter", "abre o Safari aí aumenta o volume",
+        "open Finder then press enter", "open Safari and then press enter", "open Safari and then turn up the volume",
+    ])
+    func openedOnce(_ sentence: String) {
+        for (cut, actions, given) in Self.everyCut(sentence) {
+            #expect(actions.count(where: Self.isOpening) <= 1, "\(cut): \(given)")
+        }
+    }
+
+    @Test("two openings asked for are two", arguments: ["abre o Finder e abre o Finder", "open Finder and open Finder"])
+    func askedTwice(_ sentence: String) {
+        let name = sentence.hasPrefix("abre") ? "abre o Finder" : "open Finder"
+        let all = Self.given(name, sentence, paused: true)
+        #expect(all.early == [name] && all.all.map(\.text).count == 2 && all.all.last?.text.hasSuffix(name) == true, "\(all)")
+    }
 }

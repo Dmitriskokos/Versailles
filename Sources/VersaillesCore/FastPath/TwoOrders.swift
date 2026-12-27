@@ -85,7 +85,7 @@ extension FastPathEngine {
     }
 
     /// Where a clause ends and the next one begins: at a joining word, or after a comma or a stop, and never between quotes.
-    private static func joints(of said: LiveSpeechTokens) -> [(end: Int, next: Int)] {
+    static func joints(of said: LiveSpeechTokens) -> [(end: Int, next: Int)] {
         let tokens = said.tokens
         var joints: [(end: Int, next: Int)] = [], index = 1
         while index < tokens.count {
