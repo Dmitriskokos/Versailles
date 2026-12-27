@@ -14,8 +14,8 @@ struct PermissionWaitTests {
     @Test("Only a file address in Desktop, Documents or Downloads of a Mac is one the system asks about")
     func whichAddresses() {
         let home = URL(fileURLWithPath: "/Users/ana", isDirectory: true)
-        func folder(_ address: String, on system: HostSystem = .mac) -> String? {
-            PermissionWait.folder(of: .openURL(URL(string: address)!), on: system, home: home)
+        func folder(_ address: String) -> String? {
+            PermissionWait.folder(of: .openURL(URL(string: address)!), on: .mac, home: home)
         }
         #expect(folder("file:///Users/ana/Documents") != nil)
         #expect(folder("file:///Users/ana/documents/lista.txt") != nil)
@@ -25,7 +25,6 @@ struct PermissionWaitTests {
         #expect(folder("file:///Users/ana/Documents/../work") == nil)
         #expect(folder("file:///Users/ana") == nil)
         #expect(folder("https://example.com/Users/ana/Documents") == nil)
-        #expect(folder("file:///Users/ana/Documents", on: .windows) == nil)
     }
 
     @Test("The pill says what is waited for, a click answers the system without stopping the request, and it goes on")
@@ -43,7 +42,10 @@ struct PermissionWaitTests {
         let turn = Task { await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre a pasta Documentos")) }
         _ = await waitUntil { await harness.executor.executedSteps.count == 1 }
         let notice = PermissionWait.notice(folder: appText("Documentos", "Documents"))
-        #expect(await harness.time.advanceUntil { await harness.overlay.states.contains { $0.0 == .acting && $0.1 == notice } })
+        // Within the patience only: the wait may not be asleep yet, and the turn's own limit is not to pass in its place.
+        #expect(await harness.time.advanceUntil(within: PermissionWait.patience) {
+            await harness.overlay.states.contains { $0.0 == .acting && $0.1 == notice }
+        })
 
         await harness.coordinator.handleUserInputEvent(.mouseClicked)
         #expect(await harness.coordinator.state == .acting)

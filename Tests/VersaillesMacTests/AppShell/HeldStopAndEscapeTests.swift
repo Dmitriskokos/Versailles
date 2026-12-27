@@ -192,7 +192,7 @@ struct HeldStopAndEscapeTests {
         let voice = Voice(), coordinator = Coordinator(holdFirst: true, ignored: []), screen = Screen()
         let controller = InvocationPanelController(
             model: model, voice: voice, coordinator: coordinator,
-            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: .milliseconds(30),
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: UnexercisedClocks.voiceLimit,
             audioLimit: .seconds(600), watchdogSleep: UnexercisedClocks.watchdogSleep,
             present: {}, dismiss: { screen.dismissed() }, announce: { screen.announced($0) },
             frontmostApplication: { "com.apple.Safari" }, frontmostLimit: .zero)
