@@ -101,7 +101,7 @@ enum SystemQuestion {
     }
 
     private static func windows() -> some Sequence<Window> {
-        let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let listed = WindowList.onScreen() ?? []
         return listed.lazy.compactMap { window in
             guard let owner = window[kCGWindowOwnerPID as String] as? pid_t, (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
