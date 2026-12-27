@@ -40,8 +40,10 @@ extension WindowsSettings {
             return [.row(Shared.title(category, locale: locale), detail),
                     .toggle("confirm.\(category.rawValue)", isOn, word: Shared.ask(locale: locale))]
         } + [
-            .group(Shared.blockedTitle(locale: locale)),
-            .row(Shared.blockedDetails(locale: locale), Shared.blockedFooter(locale: locale)),
+            .note(Shared.sectionFooter(locale: locale)),
+            .group(Shared.blockedTitle(locale: locale), mark: .lock),
+            .row("", Shared.blockedDetails(locale: locale), on: .bare),
+            .note(Shared.blockedFooter(locale: locale)),
         ]
     }
 }
