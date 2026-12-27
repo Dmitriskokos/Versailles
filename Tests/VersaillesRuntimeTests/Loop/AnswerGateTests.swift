@@ -122,6 +122,10 @@ struct AnswerGateTests {
         ("pode apagar e depois abre o Safari", "abre o Safari"), ("sim abre o Safari", "abre o Safari"), ("sim, pode apagar, e abre o Safari", "abre o Safari"),
         ("yes, and open Safari", "open Safari"), ("pode apagar o arquivo de ontem", nil), ("pode abrir o Safari", nil), ("confirmar presença no evento", nil),
         ("pode apagar, mas só o de ontem", nil), ("não, abre o Safari", nil), ("abre o Safari", nil), ("apaga o arquivo", nil),
+        ("sim, digita a palavra não", "digita a palavra não"), ("sim, abre o Notas e digita não", "abre o Notas e digita não"),
+        ("yes, type the word never", "type the word never"), ("sim, não esquece de abrir o Safari", "não esquece de abrir o Safari"),
+        ("pode apagar, e depois pode fechar", "pode fechar"), ("pode apagar, pode sim", ""), ("sim, espera eu ver", ""), ("sim, acho que não", ""),
+        ("sim, não abre o Safari", ""), ("yes, but don't", ""), ("pode… espera", ""), ("sim, não apaga o arquivo", ""), ("ok, não", ""),
     ] as [(String, String?)])
     func afterTheAnswer(text: String, rest: String?) {
         #expect(ConfirmationMatcher.afterTheAnswer(in: text, to: nil) == rest)

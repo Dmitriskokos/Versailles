@@ -104,7 +104,9 @@ public enum ConfirmationMatcher: Sendable {
     /// ontem"). A refusal with more is read whole: "não, o de ontem".
     static func afterTheAnswer(in text: String, to act: ItemAct?) -> String? {
         let whole = Courtesy.without(text, isWhole: true)
-        if isAnswer(whole, to: act) || ["ok", "okay"].contains(normalize(whole)) { return "" }
+        // Of "sim, digita a palavra não" the order is left, and nothing of "sim, mas não".
+        let isTakenBack = isAYesTakenBack(normalize(whole))
+        if !isTakenBack, isAnswer(whole, to: act) || ["ok", "okay"].contains(normalize(whole)) { return "" }
         let words = text.split { !$0.isLetter && !$0.isNumber }
         for count in stride(from: min(words.count - 1, longestAnswer), to: 0, by: -1) {
             let answer = String(text[..<words[count - 1].endIndex])
@@ -114,11 +116,27 @@ public enum ConfirmationMatcher: Sendable {
             // "Pode apagar o arquivo" is all one sentence. "Sim" is never the beginning of an order.
             guard pause || more.count < words.count - count || ["sim", "yes"].contains(normalize(answer)) else { continue }
             guard let first = more.first else { return "" }
-            guard !limits.contains(normalize(String(first))) else { return nil }
             let rest = String(text[first.startIndex...])
+            if isTakenBack { return isAnOrder(rest) ? rest : "" }
+            guard !limits.contains(normalize(String(first))) else { return nil }
+            // "Pode apagar, e depois pode fechar" asks for another thing.
+            if let act = actNamed(in: answer), let other = actNamed(in: rest), act != other { return rest }
             return afterTheAnswer(in: rest, to: act) ?? rest
         }
-        return nil
+        return isTakenBack ? "" : nil
+    }
+
+    /// Not "espera eu ver" nor "não abre o Safari". "Não esquece de abrir o Safari" is one.
+    private static func isAnOrder(_ rest: String) -> Bool {
+        let words = normalize(rest).split(separator: " ").map(String.init)
+        if insisting.contains(where: { words.count > $0.count && words.starts(with: $0) }) { return true }
+        return words.first.map(takesBack.contains) == false && !isRefusal(rest) && CalledByName.reading(of: rest, paused: true) == .request
+    }
+    private static let insisting = [["nao", "esquece"], ["nao", "esqueca"], ["don", "t", "forget"], ["dont", "forget"]]
+
+    private static func actNamed(in text: String) -> String? {
+        let words = normalize(text)
+        return acts.first { approves(words, naming: [$0], first: true) }
     }
 
     private static let joiners: Set<String> = ["e", "and", "depois", "entao", "ai", "then"]

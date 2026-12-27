@@ -1725,10 +1725,10 @@ public actor SessionCoordinator {
     }
 
     /// `question`: the one on the screen as the words were said, which is the only one they answer. What is asked by the time they were
-    /// weighed may be another. `span`: when they were said.
+    /// weighed may be another. `span`: when they were said. `isARequest`: they answer no question that is over.
     private func processIncomingTranscript(
         _ transcript: Transcript, awaitCompletion: Bool, saidTo question: UUID?, createdItemApplication: AppRef? = nil,
-        during span: SpeechSpan
+        during span: SpeechSpan, isARequest: Bool = false
     ) async {
         // Before anything is waited for: a refusal waits for nothing.
         if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
@@ -1739,7 +1739,7 @@ public actor SessionCoordinator {
         if let pending = pendingConfirmation {
             // Written before it was asked, as what was typed to the one before: it answers this one no more than words said then.
             if let number, number <= pending.heardBefore { span.hadBegun = min(span.hadBegun ?? pending.since, pending.since) - SpeechSpan.slack }
-        } else if question == nil {
+        } else if question == nil, !isARequest {
             past = pastQuestion(for: transcript, during: span, number: number)
         }
         // Words in doubt that were left before their turn began, too.
@@ -1939,7 +1939,8 @@ public actor SessionCoordinator {
             diagnose("confirmation answer ignored reason=theQuestionIsGone more=\(!rest.text.isEmpty)")
             await dependencies.router.cancelSpeculation()
             guard rest.text.isEmpty else {
-                return await processIncomingTranscript(rest, awaitCompletion: awaitCompletion, saidTo: nil, createdItemApplication: createdItemApplication, during: span)
+                return await processIncomingTranscript(rest, awaitCompletion: awaitCompletion, saidTo: nil, createdItemApplication: createdItemApplication, during: span,
+                                                             isARequest: true)
             }
             // What stopped says so for a moment, and then goes away by itself.
             if activeTurnTask == nil, pendingConfirmation == nil, state != .interrupted { await endRequestWithNothingToDo() }
@@ -2379,7 +2380,7 @@ public actor SessionCoordinator {
             return .taken
         }
         guard questionExpired(id) else { return .closed }
-        return !said || stops || ConfirmationMatcher.isAnswer(transcript.text, to: endedQuestion?.act) ? .expired : .request
+        return !said || stops || ConfirmationMatcher.afterTheAnswer(in: transcript.text, to: endedQuestion?.act) == "" ? .expired : .request
     }
 
     /// Whether the question ended because nobody answered in time.

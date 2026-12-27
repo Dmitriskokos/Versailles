@@ -286,6 +286,29 @@ struct AnswerToItsOwnQuestionTests {
         }
     }
 
+    @Test("what a question out of time leaves of a request is done, with the shortcut or without it, and never what it asked", arguments: [
+        ("sim, digita a palavra não", 1), ("sim, abre o Notas e digita não", 1), ("sim, não esquece de abrir o Safari", 1),
+        ("yes, type the word never", 1), ("pode apagar, e depois pode fechar", 1), ("pode apagar, e abre o Safari", 1),
+        ("sim", 0), ("pode apagar", 0), ("não", 0), ("sim, mas não", 0),
+    ])
+    func afterItsTime(words: String, requests: Int) async throws {
+        for isHeld in [false, true] {
+            let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask(), coordinator = bench.coordinator
+            let question = try #require(await coordinator.pendingQuestion)
+            bench.time.advance(by: .seconds(12))
+            if isHeld { #expect(await coordinator.beginHeldAnswer(for: question) == question) }
+            let late = bench.said(words, .shortcut, conversation: nil)
+            bench.time.advance(by: .seconds(4))
+            await turn.value
+            #expect(await coordinator.questionExpired(question))
+            if isHeld { #expect(await coordinator.answer(late, to: question) == (requests == 0 ? .expired : .request)) }
+            if !isHeld || requests > 0 { await coordinator.handleTranscript(late) }
+            #expect(await waitUntil { await bench.router.routedTranscripts.count == 1 + requests })
+            #expect(await bench.executor.executedSteps.isEmpty)
+            await bench.end(turn)
+        }
+    }
+
     // MARK: Its whole length
 
     enum Mark: CaseIterable { case conversation, sound, measured }
