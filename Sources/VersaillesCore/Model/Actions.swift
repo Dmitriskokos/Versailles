@@ -159,15 +159,21 @@ public struct KeyCombo: Hashable, Codable, Sendable {
         try container.encode(modifiers, forKey: .modifiers)
     }
 
-    /// Returns whether a string is one of the documented canonical key names. The ones of `WindowsCommand` are only there.
+    /// Returns whether a string is one of the documented canonical key names. The ones of `WindowsCommand` are only there, but for the
+    /// places of a window (`WindowsCommand.isOnAMac`).
     public static func isValidKeyName(_ key: String) -> Bool { isValidKeyName(key, on: .current) }
 
     static func isValidKeyName(_ key: String, on system: HostSystem) -> Bool {
-        KeyName(rawValue: key.lowercased()) != nil || system == .windows && WindowsCommand(rawValue: key.lowercased()) != nil
+        KeyName(rawValue: key.lowercased()) != nil || SystemSetting(key: key) != nil
+            || WindowsCommand(rawValue: key.lowercased()).map { system == .windows || $0.isOnAMac } == true
     }
 
     /// A key named in the code.
     public init(_ key: KeyName, _ modifiers: Set<Modifier> = []) { (self.key, self.modifiers) = (key.rawValue, modifiers) }
+
+    package init(_ setting: SystemSetting) { (key, modifiers) = (setting.key, []) }
+
+    package var systemSetting: SystemSetting? { modifiers.isEmpty ? SystemSetting(key: key) : nil }
 
     /// What Windows does by itself, by its name.
     public init(_ command: WindowsCommand) { (key, modifiers) = (command.rawValue, []) }
@@ -176,7 +182,7 @@ public struct KeyCombo: Hashable, Codable, Sendable {
     public var windowsCommand: WindowsCommand? { modifiers.isEmpty ? WindowsCommand(rawValue: key) : nil }
 
     /// Whether it is a key of the system's own (`KeyName.isSystemKey`, `WindowsCommand`): it goes to the system, and types nothing anywhere.
-    public var isSystemKey: Bool { modifiers.isEmpty && KeyName(rawValue: key)?.isSystemKey == true || windowsCommand != nil }
+    public var isSystemKey: Bool { modifiers.isEmpty && KeyName(rawValue: key)?.isSystemKey == true || windowsCommand != nil || systemSetting != nil }
 }
 
 /// The target of a high-level action.
@@ -317,8 +323,8 @@ public enum Action: Hashable, Codable, Sendable {
         case let .press(combo):
             if !KeyCombo.isValidKeyName(combo.key, on: system) { return "key is not a documented canonical key name" }
             if combo.key != combo.key.lowercased() { return "key must be normalized to lowercase" }
-            if KeyName(rawValue: combo.key)?.isSystemKey == true
-                || system == .windows && WindowsCommand(rawValue: combo.key) != nil, !combo.modifiers.isEmpty {
+            if KeyName(rawValue: combo.key)?.isSystemKey == true || SystemSetting(key: combo.key) != nil
+                || WindowsCommand(rawValue: combo.key) != nil, !combo.modifiers.isEmpty {
                 return "a media key takes no modifiers"
             }
             return nil

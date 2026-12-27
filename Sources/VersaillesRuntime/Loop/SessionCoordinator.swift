@@ -123,6 +123,7 @@ public enum SessionCoordinatorStartError: Error, Hashable, Sendable {
 public actor SessionCoordinator {
     /// All injected ports required by the coordinator.
     public struct Dependencies: Sendable {
+        public var controls: SystemControls
         public var router: any TurnRouter
         public var gate: any StepGate
         public var executor: any StepExecutor
@@ -170,6 +171,7 @@ public actor SessionCoordinator {
 
         public init(
             router: any TurnRouter,
+            controls: SystemControls = .init(),
             gate: any StepGate,
             executor: any StepExecutor,
             observer: any Observer,
@@ -195,6 +197,7 @@ public actor SessionCoordinator {
             keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil
         ) {
             self.router = router
+            self.controls = controls
             self.openApplications = openApplications
             self.applications = applications
             self.recentRequest = recentRequest
@@ -2260,7 +2263,7 @@ public actor SessionCoordinator {
     private func awaitReady(
         for next: Action, after action: Action, result: ActionExecutionResult, generation: UInt64
     ) async -> StepFlowResult? {
-        let brought: AppRef? = if case let .activate(app) = action { app } else { result.openedApplication }
+        let brought: AppRef? = if let opened = result.openedApplication { opened } else if case let .activate(app) = action { app } else { nil }
         guard let app = brought else { return nil }
         let typing = if case .typeText = next { true } else { false }
         let started = ContinuousClock().now
@@ -2273,9 +2276,10 @@ public actor SessionCoordinator {
         }
         var screen: ObservationUpdate?
         // Typing and opening an address are judged on the screen as it is (page instructions, payment fields): it is
-        // read, without the wait. A shortcut is judged on the application, window and focus alone.
+        // read, without the wait. A shortcut is judged on the application, window and focus alone, and so is one that
+        // only moves the window.
         var shortCheck = false
-        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) {
+        if case let .press(combo) = next, SuspiciousPagePolicy.leavesThePage(combo) || Self.onlyMovesTheWindow(next) {
             screen = update
             shortCheck = true
         } else {
@@ -2289,6 +2293,10 @@ public actor SessionCoordinator {
         diagnose("ready next=\(LoopDiagnostics.verb(of: next)) ready=yes read=\(shortCheck ? "no" : "yes") ms=\(milliseconds)")
         await emitTiming(stage: .snapshotUpdated, detail: "ready")
         return screen == nil ? nil : .continueTurn
+    }
+
+    private static func onlyMovesTheWindow(_ action: Action) -> Bool {
+        if case let .press(combo) = action { CommonCommand.onlyMovesTheWindow(combo, on: .current) } else { false }
     }
 
     /// The last step of a local plan went out: the request ends now, and the screen is read behind it. Only a failure
@@ -7089,7 +7097,9 @@ public actor SessionCoordinator {
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                 currentObservation = whole
             }
-            if !observationIsGlance { await readWholePageIfNeeded() }
+            // Nor is the whole page read for a window that moves right after its application opens: the next step that acts
+            // on the page has it read then, as it is by that time.
+            if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) { await readWholePageIfNeeded() }
             if stepActsOnSuspiciousPage(step) {
                 return await refuseForSafety(step, reason: SuspiciousPagePolicy.refusal, generation: generation)
             }
@@ -7710,6 +7720,10 @@ public actor SessionCoordinator {
             isExecutingStep = false
             diagnose("step stopped: session is not present")
             return .stopTurnInterrupted
+        }
+        if case let .press(keys) = step.action, let setting = keys.systemSetting {
+            executedSteps += 1
+            return await changeSetting(setting, step: step, generation: generation)
         }
         if reobserveAfter, !SettleListening.mayOpenSomething(step.action, target: resolvedElement) {
             await dependencies.observer.listenBeforeAction()
@@ -11113,6 +11127,37 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return }
         await dependencies.overlay.show(state: shown, detail: message)
         if speak { await speakReply(spoken ?? message, generation: generation) }
+    }
+
+    // The gate has approved this step. A replay or a key from a model still cannot change a setting.
+    private func changeSetting(_ setting: SystemSetting, step: ActionStep, generation: UInt64) async -> StepFlowResult {
+        let start = ContinuousClock.now
+        await dependencies.eventBus.publish(.stepProposed(step))
+        let result: SettingResult
+        if step.origin == .fastPath, let transcript = turnRequest?.transcript,
+           FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions == [step.action],
+           canContinueGeneration(generation) {
+            switch setting {
+            case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            }
+        } else {
+            result = .failed
+        }
+        isExecutingStep = false
+        let outcome: ActionOutcome = result == .changed || result == .already ? .success : .failed(reason: "system setting")
+        await dependencies.eventBus.publish(.stepFinished(step, outcome))
+        await emitTiming(stage: .actionFinished, detail: Self.outcomeDetail(for: outcome))
+        await dependencies.journal.record(step: step, outcome: outcome, duration: start.duration(to: .now), effectApplied: result == .changed)
+        guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
+        switch result {
+        case .changed: return .continueTurn
+        case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
+        case .unavailable:
+            await presentFailure(appText("Essa saída não tem controle de volume.", "This output has no volume control."), generation: generation)
+        case .failed:
+            await presentFailure(appText("Não consegui ajustar o volume.", "I couldn't set the volume."), generation: generation)
+        }
+        return .stopTurnCleanly
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {

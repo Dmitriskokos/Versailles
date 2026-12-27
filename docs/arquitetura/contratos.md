@@ -399,6 +399,17 @@ Com som saindo do Mac, uma ordem sem o nome cuja voz ficou em dúvida (`Measured
 - `Transcript.isJudgedRequest` com `measured` em dúvida é essa ordem. Para a trava ela é `loudspeaker`: pergunta também antes de um botão que não se sabe inofensivo, e "pode mandar" dito em silêncio não a aprova. Aprovam o atalho, o clique ou uma voz medida como de alguém na sala. As palavras são lidas como foram ditas (`mayBeTheLoudspeaker`), sem conserto. Uma resposta a uma pergunta nunca ganha essa marca.
 - `loudspeaker` continua de fora, menos "pare".
 
+### 6.4 Volume por número
+
+O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modificadores.
+A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
+devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
+(já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
+Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
+acima de zero tira o mudo (`unmute`), e tirar o mudo conta como `changed`.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
+hoje), o pedido segue para o modelo como qualquer outro.
+
 ## 7. VersaillesTestSupport
 
 Um alvo portátil, só usado pelos testes, com um fake de cada protocolo:
@@ -574,7 +585,8 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `StepScene.targetFrame` (Core): onde estava o elemento do passo, para reconhecer o mesmo controle quando o nome dele muda com o estado (uma caixa marcada).
 - `SessionCoordinator.Dependencies.clipboardChanges` (Runtime): quantas vezes algo foi copiado, nunca o quê. Serve para saber se um `cmd+c` copiou mesmo. Sem ele, ninguém duvida da cópia.
 - `MenuCommandPressing.pressMenuItem(titledAnyOf:inSubmenuTitledAnyOf:in:timeout:)` (Runtime): o mesmo para um item de um submenu ("Mover e Redimensionar" → "Esquerda"). Quem não implementa responde `notPressed`.
-- `ActionExecutor(menuCommand:)` (Runtime): põe a janela na metade da tela pelo item do menu Janela quando o passo é a tecla do macOS para isso (`WindowHalf`). Sem ele, a tecla é enviada.
+- `WindowPlace` (Core, 26/12/2026): os oito lugares da tela para uma janela, com um nome só para cada um: `left`, `right`, `top`, `bottom` e os quatro cantos. `frame(in:)` recebe a área livre da tela, com a origem em cima à esquerda, e diz onde a janela fica; `frame(in:keeping:)` faz o mesmo com uma janela que tem o tamanho dela. `said(in:from:)` é a única lista das palavras, usada pelo pedido inteiro (`WindowRequest`) e pela frase ainda sendo dita (`SpokenWindow`). O passo é o `CommonCommand` do lugar: no Mac, a esquerda e a direita são as teclas do macOS, e os outros vão pelo nome (`window-top-left`), que o Windows usa para todos.
+- `ActionExecutor(menuCommand:)` (Runtime): no Mac, põe a janela no lugar pedido pelo item do menu Janela (`WindowPlace.place`). Sem o item, `MenuCommandPressing.moveWindow(of:to:)` escreve a posição e o tamanho na própria janela e confere onde ela parou; quem não implementa responde que não deu. Com o item apertado, `watchWindow(of:goingTo:)` volta na hora e a conferência fica atrás do pedido (`WindowPlace.check`): `windowRests(at:of:)` diz se a janela parou no lugar, e a que não parou é movida direto; se nem assim, a pessoa é avisada (`WindowsOnTheirWay`). `mayPlaceWindow(of:)` recusa os dois jeitos com uma pergunta do sistema na frente, de senha ou de permissão. Sem `menuCommand`, a tecla da esquerda ou da direita é enviada, menos num terminal.
 - `RoutingMetrics.pressedMenuItem` (Runtime): um item de menu já fez o pedido, ou o começo dele. Sem passos a dar, não há o que explicar.
 - `TextPlacement.atEnd` (Core): numa linha só dele, depois de tudo o que o campo tem, onde quer que esteja o cursor.
 - `FastPathDecision.textPlacement` (Core): onde entra o ditado que disse um lugar antes dos dois-pontos ("embaixo: ligar pro João"). `nil` é onde está o cursor. O roteador copia para o `ActionStep.textPlacement`.
