@@ -45,9 +45,63 @@ struct OpenThenAct {
 
     var pauses: Bool { intent == .media(.pause) }
 
-    /// Whether the page that opened has a player: not the one of the page before it, nor a video its list plays by itself.
-    static func isOpen(_ now: AccessibilitySnapshot, since before: AccessibilitySnapshot?) -> Bool {
-        AskedHere.hasAPlayer(now) && before.map { PlaybackRequest.isAnotherScreen(now, than: $0) || !AskedHere.hasAPlayer($0) } != false
+    /// The video that was pressed, and the page it was pressed on. It may take seconds to open, and the person may go to another tab meanwhile,
+    /// where something else plays: only a page with the name of the video, or one that opened in the very tab it was pressed in, is its own.
+    struct Opened: Sendable {
+        let name: String?
+        let before: AccessibilitySnapshot
+        /// Whether its player was seen, and whether something was done to it already.
+        var wasSeen = false, isActedOn = false
+
+        /// `same`: the page it was pressed on, where it is still to open or opens over the list. `untold`: one that opens and has no name yet, or
+        /// one that nothing tells apart.
+        enum Front { case its, same, untold, another }
+
+        func front(on now: AccessibilitySnapshot) -> Front {
+            guard now.app.pid == before.app.pid else { return .another }
+            guard PlaybackRequest.isAnotherScreen(now, than: before) else { return now.windowTitle?.isEmpty == false ? .same : .untold }
+            if let name, AskedHere.title(of: now, isOf: name) { return .its }
+            let tabs = Self.tabs(now), were = Self.tabs(before)
+            if let front = tabs.firstIndex(where: TabStrip.isSelected), let was = were.firstIndex(where: TabStrip.isSelected) {
+                if tabs.count == were.count { return front == was ? .its : .another }
+                let title = Self.title(tabs[front])
+                return were.contains { Self.title($0) == title } ? .another : .untold
+            }
+            // The address may change before the title does.
+            return AskedHere.hasAPlayer(now) && OnePressRequest.isAnotherWindow(now, than: before) ? .another : .untold
+        }
+
+        /// Whether `now` has the player of the video: not the one of another page, nor one that the list plays by itself.
+        func hasItsPlayer(_ now: AccessibilitySnapshot) -> Bool {
+            guard AskedHere.hasAPlayer(now) else { return false }
+            return switch front(on: now) {
+            case .its: true
+            case .same: !AskedHere.hasAPlayer(before)
+            case .untold, .another: false
+            }
+        }
+
+        /// Whether the person is on another page. One that nothing tells apart may still be opening, until the player was seen: then it is another.
+        func isLeft(on now: AccessibilitySnapshot) -> Bool {
+            switch front(on: now) {
+            case .another: true
+            case .untold: wasSeen && now.windowTitle?.isEmpty == false
+            case .its, .same: false
+            }
+        }
+
+        private static func tabs(_ screen: AccessibilitySnapshot) -> [ScreenElement] {
+            TabStrip.main(of: TabStrip.strips(in: screen), inPageCounts: false)?.tabs ?? []
+        }
+
+        private static func title(_ tab: ScreenElement) -> [String] { TabSearch.comparable(tab.title ?? tab.label ?? "") }
+
+        /// What the person is told when its page is no longer in front.
+        var leftMessage: String {
+            isActedOn
+                ? appText("Mexi no vídeo, mas você saiu da página dele antes de eu conferir.", "I used the video's controls, but you left its page before I could check.")
+                : appText("Abri o vídeo, mas você saiu da página dele. Não mexi em mais nada.", "I opened the video, but you left its page. I touched nothing else.")
+        }
     }
 
     /// Whether the player on `snapshot` has the control that does it. Its own: the window has a full screen too, which is not the video's.

@@ -411,6 +411,8 @@ public actor SessionCoordinator {
     /// The request, when it is for one thing on the screen it was said on (`AskedHere`), and whether that screen has it. Read once, before anything is pressed.
     private var turnAskedHere: (request: AskedHere, isOn: Bool)?
     private var turnAskedHereIsRead = false
+    /// The video this request opened and acts on (`OpenThenAct`): the player of no other page is touched for it.
+    private var turnOpenedVideo: OpenThenAct.Opened?
     /// The screen the request was said on, as it was before this application moved the pointer over it.
     private var turnScreenAsked: AccessibilitySnapshot?
     /// What was found by its name was pressed, and opened, before the model was asked.
@@ -3474,6 +3476,7 @@ public actor SessionCoordinator {
         turnReadItsPageAgain = false
         turnDialogChanged = false
         (turnAskedHere, turnAskedHereIsRead, turnOnlyChecks) = (nil, false, false)
+        turnOpenedVideo = nil
         (turnScreenAsked, lastLook, turnPressOpened) = (nil, nil, false)
         (turnChosenItem, turnWrongItem) = (nil, nil)
         turnPointer = nil
@@ -4605,6 +4608,7 @@ public actor SessionCoordinator {
         guard var goal = asked else { return .untold }
         defer { asked = goal }
         var reading = await look(for: goal, generation: generation)
+        guard await isOnTheVideo(generation: generation) else { return nil }
         if reading == .untold, goal.mayHideItsButtons, canContinueGeneration(generation), let screen = currentObservation?.snapshot,
            let player = PlayerControls.playerThatSaysNothing(in: screen), await !goal.isHeard(dependencies.mediaPlayback?.isAudioPlaying()) {
             do {
@@ -4612,6 +4616,7 @@ public actor SessionCoordinator {
                 else { return nil }
             } catch { return canContinueGeneration(generation) ? reading : nil }
             reading = await look(for: goal, generation: generation)
+            guard await isOnTheVideo(generation: generation) else { return nil }
         }
         if reading == .notSo, !goal.isPressed, canContinueGeneration(generation),
            let screen = currentObservation?.snapshot, let action = goal.action(on: screen, at: timeSource.now()) {
@@ -4625,6 +4630,7 @@ public actor SessionCoordinator {
                 own, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
             guard await goesOn(after: done, generation: generation) else { return nil }
             reading = await look(for: goal, generation: generation)
+            guard await isOnTheVideo(generation: generation) else { return nil }
         }
         guard canContinueGeneration(generation) else { return nil }
         guard reading == .unsure || reading == .notSo && tells else { return reading }
@@ -5222,6 +5228,10 @@ public actor SessionCoordinator {
             return
         }
         guard await goesOn(after: opened, generation: generation) else { return }
+        if let before {
+            let pressed: ElementID? = if case let .click(.element(id), _, _) = opening.action { id } else { nil }
+            turnOpenedVideo = OpenThenAct.Opened(name: before.elements.first { $0.id == pressed }.map(PlayByName.shownTitle), before: before)
+        }
 
         var isThere = false, isReady = false, isRevealed = false
         var ceiling = min(turnDeadline, timeSource.now().advanced(by: OpenThenAct.pageWait))
@@ -5229,14 +5239,17 @@ public actor SessionCoordinator {
             if let now = await treeAsItIs(), canContinueGeneration(generation) {
                 currentObservation = now
                 observationLacksPicture = true
-                if !isThere, OpenThenAct.isOpen(now.snapshot, since: before) {
+                guard await isOnTheVideo(generation: generation) else { return }
+                if !isThere, turnOpenedVideo?.hasItsPlayer(now.snapshot) ?? AskedHere.hasAPlayer(now.snapshot) {
                     isThere = true
+                    turnOpenedVideo?.wasSeen = true
                     ceiling = min(turnDeadline, timeSource.now().advanced(by: OpenThenAct.startWait))
                 }
                 if isThere {
                     if chain.pauses {
                         isReady = await playbackStarted(soundBefore: soundBefore == true, screenBefore: before, acted: true, turnDeadline: turnDeadline,
                                                         generation: generation, wait: timeSource.now().duration(to: ceiling))
+                        guard await isOnTheVideo(generation: generation) else { return }
                         break
                     }
                     isReady = chain.hasItsControl(now.snapshot)
@@ -5257,6 +5270,11 @@ public actor SessionCoordinator {
         }
         guard canContinueGeneration(generation) else { return }
         diagnose("open then act player=\(isThere ? "yes" : "no") ready=\(isReady ? "yes" : "no")")
+        if !isThere, let now = currentObservation?.snapshot, turnOpenedVideo?.front(on: now) == .untold {
+            // Whatever is asked now would be done to a page that may not be the video's.
+            await finishHere(telling: AskedHere.notSureMessage, generation: generation)
+            return
+        }
 
         if isThere, chain.pauses {
             guard await pauses(isPlaying: isReady, wasSilent: soundBefore == false, chain.rest, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) else { return }
@@ -5264,6 +5282,7 @@ public actor SessionCoordinator {
             return
         }
         if isReady, let steps = await localSteps(for: chain.rest) {
+            turnOpenedVideo?.isActedOn = true
             _ = await executeBatchRoute(
                 transcript: chain.rest, steps: steps, spokenReply: nil, turnDeadline: turnDeadline,
                 executedSteps: &executedSteps, mayRedecide: false, generation: generation)
@@ -5272,6 +5291,16 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return }
         // The video is open: only the rest is left, on its page.
         await handOffToPlanner(transcript: chain.rest, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
+    }
+
+    /// Whether the video this request opened is still in front, on the screen in hand; true for every other request. When the person went to another
+    /// page, the turn ends here and nothing is touched there.
+    private func isOnTheVideo(generation: UInt64) async -> Bool {
+        guard canContinueGeneration(generation) else { return false }
+        guard let video = turnOpenedVideo, let now = currentObservation?.snapshot, video.isLeft(on: now) else { return true }
+        diagnose("open then act: another page in front; nothing done there")
+        await finishHere(telling: video.leftMessage, generation: generation)
+        return false
     }
 
     /// Stops the player of the page that just opened, by its own button, brought up when it is away. Says so when it was stopped already. False
@@ -5290,11 +5319,13 @@ public actor SessionCoordinator {
             // It started, and its button may be a moment late.
             look(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false))
         }
+        guard await isOnTheVideo(generation: generation) else { return false }
         if let screen = currentObservation?.snapshot, goal.reading(on: screen, at: timeSource.now()) == .untold,
            let player = PlayerControls.playerThatSaysNothing(in: screen) {
             do {
                 guard try await bringUpControls(of: player, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) else { return false }
             } catch { return canContinueGeneration(generation) }
+            guard await isOnTheVideo(generation: generation) else { return false }
         }
         guard let screen = currentObservation?.snapshot else { return true }
         if goal.reading(on: screen, at: timeSource.now()) == .notSo {
@@ -5302,6 +5333,7 @@ public actor SessionCoordinator {
             let sound = await dependencies.mediaPlayback?.isAudioPlaying()
             if !wasSilent || sound != true {
                 let started = await self.look(for: PlayerGoal(.playing, heard: sound, isNameProof: false, at: timeSource.now()), generation: generation)
+                guard await isOnTheVideo(generation: generation) else { return false }
                 guard started == .so else {
                     await tellMissed(goal, isKnown: false, generation: generation)
                     return false
@@ -5314,6 +5346,7 @@ public actor SessionCoordinator {
             goal.press(goal.button(on: screen), heard: await dependencies.mediaPlayback?.isAudioPlaying())
             var press = step(on: action, origin: .fastPath)
             press.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.pause), on: screen)
+            turnOpenedVideo?.isActedOn = true
             let pressed = await runSingleStep(
                 press, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
             guard await goesOn(after: pressed, generation: generation) else { return false }
@@ -5329,6 +5362,7 @@ public actor SessionCoordinator {
                 }
                 return false
             }
+            turnOpenedVideo?.isActedOn = true
             let pressed = await runSingleStep(
                 step(on: ScreenIntentResolver.mediaKey, origin: .fastPath), turnDeadline: turnDeadline, executedSteps: &executedSteps,
                 generation: generation, reobserveAfter: false, picture: false)
@@ -7025,6 +7059,8 @@ public actor SessionCoordinator {
             let soundNow = await dependencies.mediaPlayback?.isAudioPlaying()
             if soundBefore { _ = await readScreenAnew(generation: generation) }
             let screen = newestLook
+            // What is heard, and what plays on a page the person went to, say nothing of the video that was opened.
+            if let screen, turnOpenedVideo?.isLeft(on: screen) == true { return false }
             if PlaybackRequest.isPlaying(soundBefore: soundBefore, soundNow: soundNow, acted: acted,
                                          screenBefore: screenBefore, screen: screen, pressed: pressed, earlier: earlier) {
                 return true

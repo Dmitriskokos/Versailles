@@ -275,7 +275,7 @@ struct AskedHere {
             .filter { $0.subrole != ScreenElement.floatingPlayerSubrole }
     }
 
-    private static func title(of screen: AccessibilitySnapshot, isOf pressed: String) -> Bool {
+    static func title(of screen: AccessibilitySnapshot, isOf pressed: String) -> Bool {
         let name = Set(PlayByName.terms(PlayByName.shownTitle(pressed))), title = Set(PlayByName.terms(screen.windowTitle ?? ""))
         return !name.isEmpty && name.intersection(title).count * 3 >= name.count * 2
     }

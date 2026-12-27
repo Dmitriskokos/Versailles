@@ -148,6 +148,13 @@ actor VideoStand: Observer {
         /// Its bar says the whole too ("1:00 / 10:32"), as a page writes on its own.
         var barSaysTheWhole = false
         var muted = false
+        /// The person goes to the tab of a radio that plays, this long after the video was pressed, and whether the window shows its tabs.
+        var leaves: Duration?
+        var showsTabs = false
+        /// The radio opens in a tab that was not there.
+        var inANewTab = false
+        /// What the page of the video is called, where that is not its name.
+        var pageTitle = VideoStand.title
     }
 
     private(set) var page: Page
@@ -161,6 +168,10 @@ actor VideoStand: Observer {
 
     static let frame = Rect(x: 0, y: 140, width: 960, height: 540)
     static let title = "Gato astronauta aprende a miar em órbita"
+    static let radio = "Rádio Cidade ao vivo"
+    private(set) var radioPlays = true
+    private var openedAt: Duration?
+    private var isAway: Bool { page.leaves.flatMap { leaves in openedAt.map { time.elapsed >= $0 + leaves } } == true }
 
     init(_ page: Page, time: PassingTime) { (self.page, self.time, anotherPlays, shown) = (page, time, page.another == true, page.staleSecond ?? (page.barStaysOld ? page.second : nil)) }
 
@@ -238,6 +249,7 @@ actor VideoStand: Observer {
             guard id == "title0" || id == "cover0" else { return }
             (page.isList, page.plays, page.second, hovers) = (false, page.startsByItself, 0, false)
             arrives = time.elapsed + page.takes
+            openedAt = time.elapsed
             since = arrives
         } else if page.obeys, id == "video-play" {
             toggle()
@@ -245,12 +257,32 @@ actor VideoStand: Observer {
             isFullScreen.toggle()
         } else if id == "another-play" {
             anotherPlays.toggle()
+        } else if id == "radio-play" {
+            radioPlays.toggle()
         }
     }
 
     var snapshot: AccessibilitySnapshot {
+        let front = pageInFront
+        guard page.showsTabs else { return front }
+        var shown = front
+        let group = ScreenElement(id: ElementID(rawValue: "tabs"), role: .group, rawRole: "AXTabGroup", frame: Rect(x: 0, y: 0, width: 1_300, height: 28),
+                                  isEnabled: true, depth: 1, app: front.app)
+        let first = isAway ? page.pageTitle : front.windowTitle ?? ""
+        let tabs = [(first, !isAway), (Self.radio, isAway)].prefix(page.inANewTab && !isAway ? 1 : 2).enumerated().map { index, tab in
+            ScreenElement(id: ElementID(rawValue: "tab\(index)"), role: .radio, rawRole: "AXRadioButton", title: tab.0, value: tab.1 ? "1" : "0",
+                          frame: Rect(x: Double(index) * 650, y: 0, width: 650, height: 28), isEnabled: true, actions: ["AXPress"], depth: 2, app: front.app)
+        }
+        shown.elements.insert(contentsOf: [group] + tabs, at: 1)
+        return shown
+    }
+
+    private var pageInFront: AccessibilitySnapshot {
         applyToggles()
         let browser = page.browser
+        if isAway {
+            return browser.page(Self.radio, browser.player("radio", Self.frame, second: 40 + Int(time.elapsed / .seconds(1)), of: 3_600, playing: radioPlays, shows: true, fullScreen: false))
+        }
         if page.isList {
             let titles = [Self.title, "Pão de ervas sem sovar em vinte minutos", "Como montar um telescópio caseiro", "O jardim que cresce na janela",
                           "Gatos que odeiam segunda-feira", "Dez dobraduras fáceis de papel"]
@@ -261,7 +293,7 @@ actor VideoStand: Observer {
                         browser.link("channel\(index)", "Canal \(index)", Rect(x: x, y: y + 196, width: 140, height: 16))]
             })
         }
-        guard isThere else { return browser.page(Self.title, []) }
+        guard isThere else { return browser.page(page.pageTitle, []) }
         let shows = !page.hidesControls || hovers || !page.plays
         var elements = browser.player("video", Self.frame, second: shown ?? second, of: page.total, playing: page.plays, shows: shows, fullScreen: isFullScreen)
         if let name = page.alwaysSaysPlay, let at = elements.firstIndex(where: { $0.id.rawValue == "video-play" }) {
@@ -276,7 +308,7 @@ actor VideoStand: Observer {
         if page.another != nil {
             elements += browser.player("another", Rect(x: 980, y: 140, width: 304, height: 171), second: 12, of: 90, playing: anotherPlays, shows: true, fullScreen: false)
         }
-        return browser.page(Self.title, elements)
+        return browser.page(page.pageTitle, elements)
     }
 
     private func reading() -> ObservationUpdate {
@@ -325,6 +357,7 @@ struct VideoSession {
         var isList: Bool
         var isFullScreen: Bool
         var anotherPlays: Bool
+        var radioPlays: Bool
         /// Requests that reached the model, and rounds after the first.
         var asked: Int
         var errors: [String]
@@ -394,6 +427,7 @@ struct VideoSession {
         let states = await overlay.states
         return await Outcome(
             done: stand.done, second: stand.second, plays: stand.plays, isList: stand.isList, isFullScreen: stand.isFullScreen, anotherPlays: stand.anotherPlays,
+            radioPlays: stand.radioPlays,
             asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), took: took, readings: readings, after: after, lines: lines.all)
     }
 }

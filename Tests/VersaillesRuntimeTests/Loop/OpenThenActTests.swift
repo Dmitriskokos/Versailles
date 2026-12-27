@@ -50,6 +50,48 @@ struct OpenThenActTests {
         #expect(did.asked == 0 && !did.plays && did.done == ["title0", "video-play"] && did.errors.isEmpty, "\(did)")
     }
 
+    /// The radio's own page has a player too, which is not the one that was opened.
+    @Test("a radio in the tab the person went to meanwhile is never touched", arguments: VideoBrowser.all)
+    func thePersonGoesToAnotherTab(browser: VideoBrowser) async {
+        for text in [Self.pausing[0], "abre o vídeo do gato astronauta e avança 1 minuto", "abre o vídeo do gato astronauta e coloca em tela cheia"] {
+            for leaves in [Duration.zero, .milliseconds(500), .seconds(1), .seconds(3)] {
+                for showsTabs in [false, true] {
+                    let page = VideoStand.Page(browser: browser, isList: true, takes: .seconds(4), keyReachesIt: false, leaves: leaves, showsTabs: showsTabs)
+                    let did = await VideoSession.say(text, page, soundElsewhere: true)
+                    #expect(did.radioPlays && did.done == ["title0"] && did.asked == 0, "\(text) \(leaves) \(showsTabs) \(did)")
+                    #expect(did.errors.count == 1 && did.errors.first?.contains(appText("você saiu da página", "you left its page")) == true, "\(did)")
+                    #expect(did.took <= leaves + .seconds(1), "waits no more once the person is elsewhere: \(did.took)")
+                }
+            }
+        }
+    }
+
+    /// The player is there and has not started yet, so it is still waited for.
+    @Test("a radio is not touched either once the player was there", arguments: VideoBrowser.all)
+    func thePersonGoesAwayFromThePlayer(browser: VideoBrowser) async {
+        for elsewhere in [true, false] {
+            for leaves in [Duration.milliseconds(1_200), .seconds(2), .milliseconds(3_500)] {
+                for (showsTabs, isNew) in [(false, false), (true, false), (true, true)] {
+                    let page = VideoStand.Page(browser: browser, isList: true, takes: .seconds(1), startsByItself: false, keyReachesIt: false,
+                                               leaves: leaves, showsTabs: showsTabs, inANewTab: isNew)
+                    let did = await VideoSession.say(Self.pausing[0], page, soundElsewhere: elsewhere)
+                    #expect(did.radioPlays && did.done == ["title0"] && did.asked == 0 && did.errors.count == 1, "\(elsewhere) \(leaves) \(showsTabs) \(isNew) \(did)")
+                }
+            }
+        }
+    }
+
+    /// Some sites call every page the same: the tab it was pressed in tells.
+    @Test("a page that does not say the name of the video is its own in the same tab, and in doubt with no tabs in sight", arguments: VideoBrowser.all)
+    func aPageWithAnotherName(browser: VideoBrowser) async {
+        for showsTabs in [true, false] {
+            let page = VideoStand.Page(browser: browser, isList: true, takes: .seconds(1), showsTabs: showsTabs, pageTitle: "Meus vídeos")
+            let did = await VideoSession.say(Self.pausing[0], page)
+            #expect(did.asked == 0 && did.done == (showsTabs ? ["title0", "video-play"] : ["title0"]) && did.plays != showsTabs, "\(showsTabs) \(did)")
+            #expect(did.errors.isEmpty == showsTabs, "\(did)")
+        }
+    }
+
     @Test("goes to full screen by the video's own button", arguments: VideoBrowser.all)
     func fullScreen(browser: VideoBrowser) async {
         for text in ["abre o vídeo do gato astronauta e coloca em tela cheia", "open the gato astronauta video and put it in full screen"] {
