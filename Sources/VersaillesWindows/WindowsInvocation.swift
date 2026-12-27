@@ -95,10 +95,10 @@ public final class WindowsInvocation: @unchecked Sendable {
             host.showInvocation(focusVoice: true)
             Task {
                 guard let keys else { return }
-                let listens = await assembly.listenForTheBar(held: true, inTurn: { [weak self] in
+                let listens = await assembly.listenForTheBar(held: true, inTurn: {
                     if await keys.waits(for: $0) { return true }
                     // Still said, and there is no waiting for its turn: the request asks something, or it was too long.
-                    if keys.isSpeaking { self?.missedWords() }
+                    if keys.isSpeaking { self.missedWords() }
                     return false
                 })
                 if listens { keys.opened() } else { keys.closed() }
@@ -154,7 +154,7 @@ public final class WindowsInvocation: @unchecked Sendable {
     public func open() {
         let listens = assembly.hearsSpeech
         host.showInvocation(focusVoice: listens)
-        if listens { Task { await assembly.listenForTheBar(inTurn: { [weak self] _ in self?.missedWords(); return false }) } }
+        if listens { Task { await assembly.listenForTheBar(inTurn: { _ in self.missedWords(); return false }) } }
     }
 
     private func type() {
