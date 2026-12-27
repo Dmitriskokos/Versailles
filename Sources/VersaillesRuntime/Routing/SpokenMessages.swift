@@ -836,8 +836,10 @@ public enum SpokenMessages: Sendable {
 
     /// The same, when part of the page was not read: only what other people see is in doubt then (`ItemButtonFinder.mayBeAnother`).
     static func itemSeenAlreadySo(_ request: ItemRequest, _ item: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        if isPortuguese(preferredLanguages) { return "Você \(request.undoes ? "não" : "já") repostou \(item). Pode haver outro." }
-        return "\(request.undoes ? "You haven't reposted" : "You already reposted") \(item). There may be another one."
+        let said = itemAlreadySo(request, item, preferredLanguages: preferredLanguages)
+        guard said.hasSuffix(".") else { return said }
+        let doubt = isPortuguese(preferredLanguages) ? "Pode haver outro." : "There may be another one."
+        return String(said.dropLast()) + ". " + doubt
     }
 
     /// Several items fit as well: nothing is pressed until the person says which.
