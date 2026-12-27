@@ -52,19 +52,14 @@ struct UnreadPageTests {
     /// `after`: how many readings after the first one still show nothing; nil: all of them.
     private func say(
         _ said: String, over first: AccessibilitySnapshot, then next: AccessibilitySnapshot, after: Int? = 0, sound: Bool? = false, asTree: Bool = false,
-        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false, opens: AccessibilitySnapshot? = nil
+        answers: [[PlannedStep]] = [], unreadOnceItActed: Bool = false, picture: Bool = false
     ) async -> (pressed: [String], readings: Int, told: [String], shown: [Bool?]) {
         let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: InstalledAppsCatalog(initialApps: [
             InstalledApp(displayName: "Notas", bundleID: "test.notes", path: "/Applications/Notas.app"),
         ])))
         let rounds = Rounds(answers)
         let image = picture ? ImagePayload(data: Data([1]), mimeType: "image/jpeg", pixelWidth: 800, pixelHeight: 600) : nil
-        let isOpen = Flag()
         let observer = FakeObserver(snapshot: first, reobserveHandler: { action, index in
-            if let opens {
-                if action != .wait(milliseconds: 0) { isOpen.raise() }
-                if isOpen.isUp { return ObservationUpdate(snapshot: opens, image: image, generation: UInt64(index + 2)) }
-            }
             // Only another reading shows the page, never the wait after a step.
             if unreadOnceItActed { return ObservationUpdate(snapshot: after != nil && action == .wait(milliseconds: 0) ? next : Self.unread(), image: image, generation: UInt64(index + 2)) }
             return ObservationUpdate(snapshot: after.map { index >= $0 } == true ? next : first, image: image, generation: UInt64(index + 2))
@@ -236,7 +231,7 @@ struct UnreadPageTests {
     func theVideoOfAListIsPressedOnceAndNoPlaceOfThePictureIs(way: Way) async {
         var list = VideoGrid.page()
         list.app = PostScreens.app
-        let did = await say("abre o vídeo do gato astronauta", over: Self.unread(way), then: list, picture: true, opens: Self.page(plays: true, generation: 3))
+        let did = await say("abre o vídeo do gato astronauta", over: Self.unread(way), then: list, sound: nil, picture: true)
         #expect(did.pressed.count == 1 && did.shown.isEmpty, "\(way) \(did)")
         #expect(["p0", "t0"].contains { did.pressed.first?.contains($0) == true }, "\(way) \(did)")
     }
