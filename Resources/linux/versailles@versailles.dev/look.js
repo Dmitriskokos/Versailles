@@ -265,19 +265,23 @@ export function symbol(context, name, side, colour) {
         context.arcNegative(-5.5, 0.5, 3, Math.PI, 0.6 * Math.PI);
         context.stroke();
     } else if (name === 'enter') {
-        context.setLineWidth(1.6);
-        context.moveTo(4.6, -3.8);
-        context.lineTo(4.6, 1.4);
-        context.lineTo(-4.4, 1.4);
-        context.moveTo(-1.6, -1.4);
-        context.lineTo(-4.6, 1.4);
-        context.lineTo(-1.6, 4.2);
+        // Down from the end of the line above, and back to the beginning of the next one.
+        context.setLineWidth(1.4);
+        context.moveTo(0.4, -3.6);
+        context.lineTo(3.6, -3.6);
+        context.curveTo(4.6, -3.6, 5.2, -3, 5.2, -2);
+        context.lineTo(5.2, 0);
+        context.curveTo(5.2, 1, 4.6, 1.6, 3.6, 1.6);
+        context.lineTo(-4.8, 1.6);
+        context.moveTo(-2.2, -1);
+        context.lineTo(-4.8, 1.6);
+        context.lineTo(-2.2, 4.2);
         context.stroke();
     } else if (name === 'search') {
-        context.setLineWidth(1.6);
-        context.arc(-1, -1, 4.2, 0, 2 * Math.PI);
-        context.moveTo(2.2, 2.2);
-        context.lineTo(5.4, 5.4);
+        context.setLineWidth(1.4);
+        context.arc(-1.1, -1.1, 4.9, 0, 2 * Math.PI);
+        context.moveTo(2.6, 2.6);
+        context.lineTo(6.2, 6.2);
         context.stroke();
     } else if (name === 'copied') {
         context.arc(0, 0, 10, 0, 2 * Math.PI);

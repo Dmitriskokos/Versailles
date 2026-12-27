@@ -8,12 +8,13 @@ import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
-import {Glass, typeset} from './glass.js';
+import {DEEP, Glass, typeset} from './glass.js';
 import {css, smooth, symbol} from './look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from './marks.js';
 import {BAR_WIDTH} from './motion.js';
 
 const EDGE = 6, HEAD = 26, ROW = {width: BAR_WIDTH - 2 * EDGE, height: 36, gap: 2, padding: 10, icon: 22}, MOST = 6;
+const LENS = 16;
 const TAG = {height: 22, icon: 15, before: 5, gap: 4.5, after: 8, words: 240};
 const APPEARS_MS = 180;
 // How long Enter waits for the list. The program answers in a few: this is for one that does not.
@@ -65,12 +66,12 @@ export class Mentions {
         this.actor = new St.Widget({layout_manager: fixed(), visible: false, reactive: true, width: BAR_WIDTH, accessible_name: words.suggested,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY});
         this.actor.set_pivot_point(0.5, 0);
-        this._glass = new Glass(this.actor, [BAR_WIDTH, listHeight(MOST)], 20, [[28, 10], [6, 3]], smooth);
+        this._glass = new Glass(this.actor, [BAR_WIDTH, listHeight(MOST)], 20, {shadows: [[28, 10], [6, 3]], shape: smooth, depth: DEEP});
         this._at = new St.Label({text: '@', x: EDGE + 12, y: 8});
         this._head = new St.Label({text: words.programs, y: 8});
-        this._none = new St.Label({text: words.none, x: EDGE + 33});
-        this._lens = this._drawing('search', 13);
-        this._lens.set_position(EDGE + 12, HEAD + ROW.gap + (ROW.height - 13) / 2);
+        this._none = new St.Label({text: words.none, x: EDGE + 36});
+        this._lens = this._drawing('search', LENS);
+        this._lens.set_position(EDGE + 12, HEAD + ROW.gap + (ROW.height - LENS) / 2);
         this._band = new St.Widget({x: EDGE, width: ROW.width, height: ROW.height});
         this._enter = this._drawing('enter', 12);
         this._rows = Array.from({length: MOST}, (_, i) => this._row(i));
