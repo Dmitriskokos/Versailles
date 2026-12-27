@@ -61,7 +61,7 @@ import Testing
         #expect(quiet.hear(said, for: LiveSpeechSegmenter.pauseDelay).count == 1, "no new word for that long is a pause too")
     }
 
-    @Test(arguments: ["Rola para baixo", "Rola para cima", "Vai para o fim da página", "Pausa a música", "Pause the video", "Abre o Notas", "Abre o Calendário", "Versailles abre o Google Chrome"])
+    @Test(arguments: ["Rola para baixo", "Rola para cima", "Vai para o fim da página", "Abre o Notas", "Abre o Calendário", "Versailles abre o Google Chrome"])
     func aWholeWordActsAtOnce(_ said: String) {
         var speech = Speech(Self.installed)
         #expect(speech.hear(said).count == 1)
@@ -111,10 +111,9 @@ import Testing
         #expect(speech.hear("Abre o Terminal na direita e") == ["põe Terminal na direita"])
     }
 
-    /// Nothing after the "e" can be read as a request yet.
-    @Test(arguments: [("Abre o Notas e", "Abre o Notas"), ("Abre o Google Chrome e cri", "Abre o Google Chrome"), ("Open Notas and create", "Open Notas"),
-                      ("Pausa a música e além", "Pausa a música"), ("Aumenta o volume e a", "Aumenta o volume"), ("Rola para baixo e", "Rola para baixo"),
-                      ("Coloca em tela cheia e pa", "Coloca em tela cheia"), ("Vai para o topo e", "Vai para o topo")])
+    @Test(arguments: [("Aumenta o volume e abaixa o", "Aumenta o volume"), ("Pausa a música e minimiza a", "Pausa a música"), ("Vai para o topo e clica em", "Vai para o topo"),
+                      ("Coloca em tela cheia e aumenta o", "Coloca em tela cheia"), ("Turn up the volume and minimize the", "Turn up the volume"),
+                      ("Abre o Google Chrome e minimiza a", "Abre o Google Chrome")])
     func anotherRequestBegunEndsTheOneBefore(_ said: (all: String, first: String)) {
         var speech = Speech(Self.installed)
         #expect(speech.hear(said.all) == [said.first])
@@ -122,12 +121,26 @@ import Testing
 
     @Test func theOtherRequestRunsWhenItIsRead() {
         var speech = Speech(Self.installed)
-        #expect(speech.hear("Abre o Notas e") == ["Abre o Notas"])
-        #expect(speech.hear("Abre o Notas e rola para") == [])
-        #expect(speech.hear("Abre o Notas e rola para baixo") == ["rola para baixo"])
+        #expect(speech.hear("Vai para o topo e aumenta o") == ["Vai para o topo"])
+        #expect(speech.hear("Vai para o topo e aumenta o volume") == [])
+        #expect(speech.hear("Vai para o topo e aumenta o volume e minimiza a") == ["aumenta o volume"])
     }
 
-    @Test(arguments: ["Avança vinte e", "Toca a música e", "Abre o not e", "Aumenta o volume em vinte e", "Fecha o Notas e", "Escreve bom dia e", "Abre a loja e", "e"])
+    /// Said letter by letter and word by word: the "e" of "em" is no joint, and what comes after one may need the verb before it.
+    @Test(arguments: [
+        "Aumenta o volume em vinte", "Abaixa o volume em cinco", "Abaixa o volume em cinquenta", "Aumenta o volume e o brilho", "Aumenta o som e o brilho para cinquenta",
+        "Abaixa o volume e o brilho pela metade", "Tira o som e o microfone", "Coloca em tela cheia e com legenda", "Vai para o topo e não, para o fim", "Vai para o topo e para o fim",
+        "Turn up the volume and brightness", "Turn up the volume and the brightness", "Pause the video and audio", "Pausa o vídeo e a música", "Pausa a música e o vídeo também",
+        "Pausa a música em dez minutos", "Pausa a música daqui a dez minutos", "Pause the music in ten minutes", "Pausa a música, quer dizer, o vídeo",
+    ])
+    func aRequestStillBeingSaidWaits(_ said: String) {
+        var letters = Speech(Self.installed + ["Música"]), words = letters
+        for end in said.indices.dropFirst() { #expect(letters.hear(String(said[..<end])) == [], "\(said[..<end])") }
+        for end in said.indices where said[end] == " " { #expect(words.hear(String(said[..<end])) == [], "\(said[..<end])") }
+    }
+
+    @Test(arguments: ["Avança vinte e", "Toca a música e", "Abre o not e", "Aumenta o volume em vinte e", "Fecha o Notas e", "Escreve bom dia e", "Abre a loja e", "e",
+                      "Aumenta o volume e", "Aumenta o volume e abaixa", "Vai para o topo e", "Coloca em tela cheia e pa", "Pausa a música e além", "Avança vinte e minimiza a"])
     func whatMayGoOnAfterTheJointWaits(_ said: String) {
         var speech = Speech(Self.installed)
         #expect(speech.hear(said) == [])
@@ -137,6 +150,7 @@ import Testing
     @Test func aNameThatGoesOnAfterTheJointWaits() {
         var speech = Speech(Self.installed + ["Notas e Listas"])
         #expect(speech.hear("Abre o Notas e") == [])
+        #expect(speech.hear("Abre o Notas e Listas") == ["Abre o Notas e Listas"])
     }
 
     @Test func aRecognizerThatDoesNotSayActsAsBefore() {
