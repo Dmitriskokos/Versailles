@@ -259,7 +259,7 @@ struct LinuxSystemTests {
         defer { bench.end() }
         let off = await bench.settings.permissions(.unknown, reads: false).page, on = await bench.settings.permissions(.granted, reads: true).page
         #expect(off.contains(.status(.bad, "Desligada")) && off.contains(.status(.plain, "Sem microfone")))
-        #expect(off.contains { if case let .note(text) = $0 { text.contains("Saia da sua conta") } else { false } })
+        #expect(off.contains { if case let .note(text, _) = $0 { text.contains("Saia da sua conta") } else { false } })
         #expect(on.filter { $0 == .status(.ok, "Concedida") }.count == 2)
         #expect(!on.contains { if case .note = $0 { true } else { false } })
     }

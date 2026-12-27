@@ -238,11 +238,11 @@ int versailles_win_set_output_volume(const char *name, float level) {
     return done;
 }
 
-int versailles_win_unmute_output(const char *name) {
+int versailles_win_set_output_muted(const char *name, int muted) {
     Server server = {0};
     if (!name || !enter(&server)) return 0;
     int done = 0;
-    finish(&server, pa_context_set_sink_mute_by_name(server.context, name, 0, on_done, &done));
+    finish(&server, pa_context_set_sink_mute_by_name(server.context, name, muted != 0, on_done, &done));
     leave(&server);
     return done;
 }

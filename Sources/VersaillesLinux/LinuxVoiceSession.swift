@@ -191,6 +191,7 @@ extension WindowsSessionAssembly {
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
+        dependencies.sound = listeningVolume
         // Behind a locked screen no microphone opens and no request begins.
         dependencies.confirmPresent = { [voiceSession] in voiceSession.isPresent() }
     }
@@ -299,9 +300,9 @@ extension WindowsSessionAssembly {
                 // Who types instead lets the part that runs end. Who closed the bar stops it too (`closeTheRequest`).
                 if !isTyping { await voiceOfTheSession?.live?.leave() }
             }
-        case .invocationTextSubmitted(let text):
+        case let .invocationTextSubmitted(text, apps):
             voiceSession.closes()
-            Task { await submitText(text) }
+            Task { await submitText(text, mentioning: apps) }
         case .invocationVoiceToggle:
             let closings = voiceSession.pressBegins(tail)
             Task { await toggleListening(closings) }
@@ -451,7 +452,7 @@ extension WindowsSessionAssembly {
     private func close(_ test: (any AudioInput)?) async {
         await test?.stop()
         await cancelSpokenTestListening(forRequest: true)
-        recentRequest.conversation.forget()
+        recentRequest.conversation.personLeft()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
         await tellTheName()
@@ -463,7 +464,8 @@ extension WindowsSessionAssembly {
         // The rest of a sentence that ran in part.
         await voice?.live?.giveUp()
         await listening.closeIfUnused()
-        await currentSession()?.interrupt(source: .safety)
+        // The extension turned off gets here too, and is not called a lock.
+        await currentSession()?.interrupt(for: nil)
         // With its question gone, what is said to it is nobody's.
         await answerSettles()
     }
