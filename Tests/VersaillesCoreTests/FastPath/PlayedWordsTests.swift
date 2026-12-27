@@ -41,6 +41,16 @@ struct PlayedWordsTests {
         }
     }
 
+    /// "Thank you. Sim." is one word heard, not three.
+    @Test("what a recognizer makes up proves nothing for the words next to it", arguments: [
+        ("Thank you. Sim.", 1, false), ("Okay. Yes.", 1, false), ("Hum, confirmar.", 1, true), ("Obrigado. Yeah. Abre o Notas.", 2, false),
+        ("Thank you.", 2, false),
+    ])
+    func madeUpNextToWords(heard: String, compared: Int, isOneClearWord: Bool) throws {
+        let comparison = try #require(PlayedWords.compare(said(heard), played: said("o preço subiu no último ano")))
+        #expect(comparison.origin == .room && comparison.compared == compared && comparison.isOneClearWord == isOneClearWord)
+    }
+
     /// "Last week. Send the message." may be read as "Last week." alone.
     @Test("it says whether anything was read of the moment of the words", arguments: [(9.0, false), (9.8, true), (10.4, true), (12.0, false)])
     func readsAroundTheWords(at moment: Double, isRead: Bool) throws {

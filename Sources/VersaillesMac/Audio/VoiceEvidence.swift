@@ -183,10 +183,13 @@ final class VoiceEvidence: @unchecked Sendable {
     /// The Mac was silent until now: nothing is missing before the next block.
     func nothingPlayedBefore() { lock.withLock { nextFollowsSilence = true } }
 
-    /// Whether what the Mac plays was heard within 0.3 s when the words were. True too with nothing here.
-    func knowsTheDelay(ofWordsAt times: [UInt64]) -> Bool {
-        guard let latest = times.max() else { return true }
-        return sentOut.last { ($0.end ?? 0) - Self.nanosPerBlock <= Double(latest) }?.knowsTheDelay ?? true
+    /// Whether what the Mac plays was heard within 0.3 s when the words were, by this microphone or by the one open before it. With
+    /// nothing of that moment, nobody knows.
+    func knowsTheDelay(ofWordsAt times: [UInt64], after before: VoiceEvidence? = nil) -> Bool {
+        guard let latest = times.max() else { return false }
+        let own = sentOut
+        func last(_ blocks: [Block]) -> Block? { blocks.last { ($0.end ?? 0) - Self.nanosPerBlock <= Double(latest) } }
+        return (last(own) ?? before.flatMap { last($0.leading(to: own.first)) })?.knowsTheDelay ?? false
     }
 
     /// The next `count` blocks went out, the last one ending at `end`, on the clock of `AudioChunk.hostTimeNanos`.

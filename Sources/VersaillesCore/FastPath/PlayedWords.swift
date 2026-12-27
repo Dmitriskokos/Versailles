@@ -39,7 +39,7 @@ public enum PlayedWords {
 
     public struct Comparison: Hashable, Sendable {
         public var origin: Origin
-        /// Words of the request that were looked for.
+        /// Words of the request that were looked for and prove something: next to others, what a recognizer makes up does not count.
         public var compared: Int
         /// One word was heard, and it is proof by itself: long, and like nothing that was played. A short one ("ok", "yeah",
         /// "não") is what a recognizer makes up, or writes in another way.
@@ -83,9 +83,12 @@ public enum PlayedWords {
             }
         }
         let moment = heard.map(\.at.lowerBound).min()! - goingOn...heard.map(\.at.upperBound).max()! + after
-        return Comparison(origin: found == 0 ? .room : found * 2 > content.count ? .loudspeaker : .partly, compared: content.count,
-                          isOneClearWord: heard.count == 1 && isClear(heard[0].text, over: played.map(\.text)),
-                          isMadeUp: heard.allSatisfy { madeUp.contains($0.text) }, isOverWords: played.contains { moment.overlaps($0.at) })
+        // "Thank you. Sim." is a noise and one word.
+        let said = heard.filter { !madeUp.contains($0.text) }
+        return Comparison(origin: found == 0 ? .room : found * 2 > content.count ? .loudspeaker : .partly,
+                          compared: said.isEmpty ? content.count : content.count { !madeUp.contains(heard[$0].text) },
+                          isOneClearWord: said.count == 1 && isClear(said[0].text, over: played.map(\.text)),
+                          isMadeUp: said.isEmpty, isOverWords: played.contains { moment.overlaps($0.at) })
     }
 
     private static func isClear(_ word: String, over played: [String]) -> Bool {

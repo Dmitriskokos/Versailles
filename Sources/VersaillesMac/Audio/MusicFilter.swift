@@ -231,7 +231,7 @@ final class MusicFilter: @unchecked Sendable {
         let evidence = evidence(of: microphone), former = self.evidence(of: microphone == .request ? .wake : .request)
         // Sound that comes out late looks like nothing the Mac plays now: what it played before is read, at the moment the
         // sound itself shows. With none in it, all that may still be on its way.
-        let knowsTheDelay = !elsewhere && evidence.knowsTheDelay(ofWordsAt: times ?? [])
+        let knowsTheDelay = !elsewhere && evidence.knowsTheDelay(ofWordsAt: times ?? [], after: former)
         let found = knowsTheDelay ? nil : evidence.delay(ofWordsAt: times ?? [], after: former)
         // Of a sound the canceller has just started to follow, what it leaves is too little to look for a delay in: a wrong one has
         // no rhythm of the sound, as somebody's voice has none.
@@ -281,14 +281,14 @@ final class MusicFilter: @unchecked Sendable {
 
     /// The sound proves somebody near only where the canceller follows the loudspeaker: `playsElsewhere`, another one plays too.
     private func soundReading(ofWordsAt times: [UInt64]?, since began: UInt64?, from microphone: Microphone, playsElsewhere: Bool) -> VoiceEvidence.Reading {
-        var reading = evidence(of: microphone)
-            .reading(ofWordsAt: times ?? [], since: began, after: evidence(of: microphone == .request ? .wake : .request))
+        let evidence = evidence(of: microphone), former = self.evidence(of: microphone == .request ? .wake : .request)
+        var reading = evidence.reading(ofWordsAt: times ?? [], since: began, after: former)
         if playsElsewhere, !environment.hearsEveryOutput {
             // Nor is what the capture did not hear silence.
             if reading.origin != .loudspeaker { reading.origin = .unknown }
             return reading
         }
-        if reading.origin == .room, playsElsewhere || !evidence(of: microphone).knowsTheDelay(ofWordsAt: times ?? []) { reading.origin = .unknown }
+        if reading.origin == .room, playsElsewhere || !evidence.knowsTheDelay(ofWordsAt: times ?? [], after: former) { reading.origin = .unknown }
         // Nobody near is proven, but there may have been nothing else to hear.
         if reading.origin.measured == nil, let times {
             reading.quiet = quiet(whileSaid: times.sorted().map { Double($0) / 1e9 })

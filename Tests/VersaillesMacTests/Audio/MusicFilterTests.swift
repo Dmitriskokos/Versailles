@@ -83,6 +83,7 @@ struct MusicFilterTests {
         ("abre as Notas", 3, 0.5, "", .room, "origin=room", "by=words compared=2"),
         ("abre as Notas", 3, 0.7, "", .partly, "origin=partly", "by=words compared=2"),
         ("Thank you", 3, 0, "o preço subiu", .partly, "origin=partly", "by=words compared=2"),
+        ("Thank you, sim", 3, 0, "o preço subiu", .partly, "origin=partly", "by=words compared=1"),
         ("abre as Notas", 3, 0, "abre as Notas", .loudspeaker, "origin=loudspeaker", "by=words compared=2"),
         ("abre as Notas", 3, 0, "abre a porta", .mixed, "origin=mixed", "by=words compared=2"),
         ("abre as Notas", 3, 0.7, "o preço subiu", .partly, "origin=partly", "by=words compared=2"),
@@ -290,6 +291,29 @@ struct MusicFilterTests {
         let player = PlayedSpeech(read: { _ in .init(text: "", times: []) }, wordsForProof: needed)
         #expect(await filter.whoSaid(words, at: times, from: .request, comparingWith: player) == measured)
         lane.close()
+    }
+
+    /// The request's microphone opened with the words over, and it knows how late the sound comes out by then. The one before it, which
+    /// heard them, did not.
+    @Test("how late the sound came out is asked of the microphone that heard the words")
+    func theDelayOfTheMicrophoneBefore() async throws {
+        let (filter, _) = start(), block = EchoCanceller.blockSize, late = 24_000
+        filter.setWindowOpen(true)
+        filter.settle()
+        for index in 0..<330 {
+            let samples = index * block..<(index + 1) * block, played = samples.map { FakeMusicMac.music($0) }, isBefore = index < 270
+            let evidence = filter.evidence(of: isBefore ? .wake : .request)
+            evidence.add(rest: samples.map { 0.3 * FakeMusicMac.music($0 - late) }, reference: (played, played),
+                         voice: .init(loudness: 3, restSwing: 90, referenceSwing: 90, commonSwing: 0), isKnown: true, knowsTheDelay: !isBefore)
+            evidence.sent(1, endingAt: 1e12 + Double(index + 1) * 16e6)
+        }
+        // The video said it 1.5 s before it was heard, and something else as it was.
+        let player = PlayedSpeech { samples in
+            let isWhatWasHeard = (0..<150 * block).contains { FakeMusicMac.music($0) == samples.first }
+            return .init(text: isWhatWasHeard ? "abre as Notas" : "o preço subiu", times: [0.9, 1.2, 1.5, 1.8])
+        }
+        let times = [220, 235, 250, 265].map { UInt64(1e12 + Double($0) * 16e6) }
+        #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
     }
 
     /// The same recognizer writes "Send the message." of a piece of a video, and nothing when the piece begins half a second earlier.
