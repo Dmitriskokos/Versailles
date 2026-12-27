@@ -554,7 +554,9 @@ extension WindowsSessionAssembly {
         lastVoiceTrouble.forget()
         await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation) {
             if held { listening.theHoldIsNext() }
-            return await currentSession()?.beginListening(locale: nil) ?? true
+            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: false) ?? true
+            if held, !isOver { listening.theHoldIsNext(false) }
+            return isOver
         }
         await requests.cameBack(goesOn: false)
     }

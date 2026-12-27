@@ -814,6 +814,9 @@ struct HeldSpeechTests {
         limits.continuation.yield()
         limits.continuation.yield()
         #expect(await eventually { device.opens == ["open", "close"] })
+        // Another request came first, and it asks something.
+        shared.theHoldIsNext()
+        shared.theHoldIsNext(false)
         let answer = Ear(try await shared.requests.start(configuration))
         speak(1_000, 1_100)
         #expect(await eventually { answer.heard == all(1_000, 1_100) })

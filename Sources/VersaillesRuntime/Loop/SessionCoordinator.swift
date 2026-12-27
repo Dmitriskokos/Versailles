@@ -919,13 +919,15 @@ public actor SessionCoordinator {
 
     /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening. False: a request said
     /// meanwhile goes on, and the microphone did not open (``whenTheRequestEnds()``). Any other failure is told on the pill.
+    /// `cutsARequest`: also the one that runs already. Without it, only a reply being read aloud gives way.
     @discardableResult
-    public func beginListening(locale: String? = nil) async -> Bool {
+    public func beginListening(locale: String? = nil, cutsARequest: Bool = true) async -> Bool {
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("listening skipped: session is not present")
             return true
         }
         guard !hasStopped else { return true }
+        guard cutsARequest || activeTurnTask == nil || isReadingAloud else { return false }
         // New turn opens: fence off any detached terminal cleanup still in flight from a
         // previous turn so its late steps never reach the shared ports (L-R5-3).
         invalidateTerminalCleanups()

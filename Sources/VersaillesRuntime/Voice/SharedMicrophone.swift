@@ -286,8 +286,9 @@ public actor SharedMicrophone {
     public nonisolated func holdEnds() { if let ends = tail.endOfThePress { held.end(at: ends) } }
     /// Nothing said with it is for anybody any more.
     public nonisolated func dropTheHold() { held.drop() }
-    /// Who listens to the requests next does it for what is said with it: they hear it from the press on.
-    public nonisolated func theHoldIsNext() { held.isNext() }
+    /// Who listens to the requests next does it for what is said with it: they hear it from the press on. False: their turn did not come
+    /// after all, and whoever listens next may ask something else.
+    public nonisolated func theHoldIsNext(_ isNext: Bool = true) { held.isNext(isNext) }
     /// All of it was said already: who listens next hears nobody that still talks, and may have no microphone open.
     public nonisolated var theHoldIsOver: Bool { held.isOver }
     /// It waited for too long, and can no longer be handed over.

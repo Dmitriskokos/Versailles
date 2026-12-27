@@ -105,6 +105,19 @@ struct RequestMeanwhileTests {
         await session.coordinator.stop()
     }
 
+    /// The session still looked at rest a moment ago: whoever asked could not know of it.
+    @Test("nor is a request that just began cut by whoever would rather wait")
+    func waitsForOneThatJustBegan() async {
+        await say("pedido antigo")
+        #expect(await oldAnswer.waitUntilEntered())
+        #expect(await !session.coordinator.beginListening(cutsARequest: false))
+        #expect(!oldIsStopped.value)
+        #expect(await session.coordinator.state == .thinking)
+        #expect(await session.voice.startListeningCount == 0)
+        await oldAnswer.open()
+        await session.coordinator.stop()
+    }
+
     @Test("who gives up waiting is let go at once, and the request goes on")
     func givesUpItsTurn() async {
         await say("pedido antigo")
