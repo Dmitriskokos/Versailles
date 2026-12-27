@@ -269,14 +269,19 @@ extension WindowPlace {
     func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
         guard await menu.mayPlaceWindow(of: app) else { return false }
         let movesFirst = await menu.movesWindowsFirst(of: app)
-        if movesFirst, await menu.moveWindow(of: app, to: self) { return true }
+        if movesFirst, await menu.moveWindow(of: app, to: self) {
+            _ = await menu.keepWindow(of: app, at: self, isThere: true)
+            return true
+        }
         guard !Task.isCancelled else { return false }
         if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
-        guard !movesFirst, !Task.isCancelled else { return false }
-        return await menu.moveWindow(of: app, to: self)
+        let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self)
+        guard !Task.isCancelled else { return isThere }
+        let isKept = await menu.keepWindow(of: app, at: self, isThere: isThere)
+        return isThere || isKept
     }
 
     /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too.

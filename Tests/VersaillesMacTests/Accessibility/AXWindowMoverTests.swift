@@ -157,7 +157,7 @@ struct AXWindowMoverTests {
 
     @Test("A window that did not get there is moved behind the request, and only one that still did not is told") func watched() async {
         let watch = WindowsOnTheirWay(), menu = Menu(), told = OSAllocatedUnfairLock(initialState: [WindowPlace]())
-        watch.whenNotPlaced { place in told.withLock { $0.append(place) } }
+        watch.whenNotPlaced { place, _ in told.withLock { $0.append(place) } }
         for (pid, place) in [(pid_t(7), WindowPlace.left), (8, .right)] {
             watch.watch(AppRef(name: "Lumora", pid: pid), goingTo: place, by: menu)
             await watch.settled(pid)
@@ -181,13 +181,51 @@ struct AXWindowMoverTests {
             }
         }
         let watch = WindowsOnTheirWay(), menu = Sliding(), told = OSAllocatedUnfairLock(initialState: 0)
-        watch.whenNotPlaced { _ in told.withLock { $0 += 1 } }
+        watch.whenNotPlaced { _, _ in told.withLock { $0 += 1 } }
         for pid in [pid_t(7), 8] { watch.watch(AppRef(name: "Lumora", pid: pid), goingTo: .left, by: menu) }
         let looks = watch.looks
         watch.forgetAll()
         for look in looks { await look.value }
         #expect(looks.count == 2 && watch.looks.isEmpty && menu.moved.withLock { $0 } == 0 && told.withLock { $0 } == 0)
     }
+
+    /// What an application that has just opened does by itself, a reading at a time: nil while it has no ordinary window. `ends`: how many times it is placed.
+    @Test("A window that goes back by itself is placed again once, and one that the person touched is theirs", arguments: [
+        ("stays", true, [placed, placed, placed, placed], nil, 0, true),
+        ("goes back to where it was", true, [placed, placed, saved, saved, saved, saved], nil, 1, true),
+        ("goes back twice", true, [placed, saved, saved, saved, saved, saved, saved, saved], nil, 1, true),
+        ("takes the place of a splash screen", true, [nil, nil, saved, saved, saved, saved], nil, 1, true),
+        ("back to a larger one on the same edges", true, [placed, placed, wide, wide, wide, wide], nil, 1, true),
+        ("moved by hand", true, [placed, placed, saved, saved, saved, saved], 1, 0, true),
+        ("shows late", false, [nil, nil, nil, saved, saved, saved, saved], nil, 1, true),
+        ("shows late, with a key typed meanwhile", false, [nil, nil, nil, saved, saved, saved, saved], 1, 1, true),
+        ("never shows", false, [nil, nil, nil], nil, 0, false),
+    ] as [(String, Bool, [Rect?], Int?, Int, Bool)])
+    func kept(_ how: String, isThere: Bool, readings: [Rect?], touchedAt: Int?, puts: Int, ends: Bool) {
+        var index = 0, put = 0, from = 0
+        // Placed, it stays there for a while, but the one that goes back twice.
+        var window: Rect? { put > 0 && (how != "goes back twice" || index == from) ? Self.placed : index < readings.count ? readings[index] : readings.last ?? nil }
+        let isKept = AXWindowMover.keep(
+            isThere: isThere, at: .left, window: { window.map { ($0, Self.area) } }, isTouched: { touchedAt.map { index >= $0 } ?? false }, isOver: { _ in index > 20 },
+            put: {
+                (put, from) = (put + 1, index)
+                return true
+            }, pause: { index += 1 })
+        #expect(put == puts && isKept == ends, "\(how)")
+    }
+    @Test("One that would not go there at first is not tried again once the person took it", arguments: [(true, 1), (false, 2)])
+    func keptByHand(isTaken: Bool, puts: Int) {
+        var index = 0, put = 0
+        let isKept = AXWindowMover.keep(
+            isThere: false, at: .left, window: { (Self.saved, Self.area) }, isTouched: { isTaken && put > 0 }, isOver: { _ in index > 20 },
+            put: {
+                put += 1
+                return false
+            }, pause: { index += 1 })
+        #expect(put == puts && isKept == isTaken)
+    }
+    private static let placed = WindowPlace.left.frame(in: area), saved = Rect(x: 300, y: 200, width: 900, height: 600)
+    private static let wide = Rect(x: 0, y: 25, width: 1500, height: 1055)
 
     /// (what the system keeps written about its margins, the version of macOS) and whether windows get one from the menu.
     @Test("Where the system leaves a margin around windows, its menu is what knows how wide", arguments: [

@@ -11,22 +11,31 @@ public final class WindowsOnTheirWay: Sendable {
 
     private struct State {
         var looks: [pid_t: Task<Void, Never>] = [:]
-        var notPlaced: (@Sendable (WindowPlace) -> Void)?
+        var notPlaced: (@Sendable (WindowPlace, _ isBehindAQuestion: Bool) -> Void)?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     init() {}
 
     /// Told of a window that did not get there in any way, after the request that asked for it.
-    public func whenNotPlaced(_ tell: @escaping @Sendable (WindowPlace) -> Void) { state.withLock { $0.notPlaced = tell } }
+    public func whenNotPlaced(_ tell: @escaping @Sendable (WindowPlace, _ isBehindAQuestion: Bool) -> Void) { state.withLock { $0.notPlaced = tell } }
 
-    func watch(_ app: AppRef, goingTo place: WindowPlace, by menu: any MenuCommandPressing) {
+    /// `keep`: what is still looked at once it got there.
+    func watch(_ app: AppRef, goingTo place: WindowPlace, by menu: any MenuCommandPressing, thenKeep keep: @escaping @Sendable () async -> Bool = { true }) {
+        look(at: app.pid, place) {
+            guard await place.check(app, by: menu) else { return false }
+            return Task.isCancelled ? true : await keep()
+        }
+    }
+
+    /// Looks at the window of `pid` behind the request, in the place of any earlier look. `isThere`: false when it did not get to `place` in any way.
+    func look(at pid: pid_t, _ place: WindowPlace, _ isThere: @escaping @Sendable () async -> Bool) {
         state.withLock { state in
             let tell = state.notPlaced
-            state.looks[app.pid]?.cancel()
-            state.looks[app.pid] = Task.detached(priority: .userInitiated) {
-                let isThere = await place.check(app, by: menu)
-                if !isThere, !Task.isCancelled { tell?(place) }
+            state.looks[pid]?.cancel()
+            state.looks[pid] = Task.detached(priority: .userInitiated) {
+                let isThere = await isThere()
+                if !isThere, !Task.isCancelled { tell?(place, SystemQuestion.isInFront(of: pid)) }
             }
         }
     }

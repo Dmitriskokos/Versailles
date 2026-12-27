@@ -345,16 +345,23 @@ struct WindowRequestTests {
         let isAsked: Bool
         /// Whether that is tried before the menu.
         let isFirst: Bool
+        /// Whether the application has just opened.
+        let keeps: Bool
+        private(set) var kept: [Bool] = []
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = [], forgotten = 0
-        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false) {
-            (self.outcome, self.moves, self.rests, self.isAsked, self.isFirst) = (outcome, moves, rests, isAsked, isFirst)
+        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false, keeps: Bool = false) {
+            (self.outcome, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, moves, rests, isAsked, isFirst, keeps)
         }
 
         func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
         func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { watched.append(place) }
         func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { rests }
         func forgetWindows() async { forgotten += 1 }
+        func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool {
+            kept.append(isThere)
+            return keeps
+        }
         func movesWindowsFirst(of app: AppRef) async -> Bool { isFirst }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
@@ -374,7 +381,7 @@ struct WindowRequestTests {
 
     private func press(
         _ line: String, menu: Menu?, in app: AppRef = front, applications: FakeApplicationController? = nil, on system: HostSystem = .mac
-    ) async throws -> (outcome: ActionOutcome, keys: [InputPrimitive]) {
+    ) async throws -> (outcome: ActionOutcome, keys: [InputPrimitive], outOfReach: ScreenOutOfReach?) {
         let input = FakeInputDriver(), applications = applications ?? FakeApplicationController(runningApplications: [app])
         let executor = ActionExecutor(input: input, applications: applications,
                                       accessibility: FakeAccessibilityReader(snapshots: [Self.screen()], frontmost: app),
@@ -383,7 +390,7 @@ struct WindowRequestTests {
         let step = ActionStep(id: UUID(), action: try #require(Action(line: line, on: system)), origin: .fastPath,
                               provenance: StepProvenance(referencedElementIDs: [], textFromScreen: false, snapshotGeneration: 1))
         let result = await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app)
-        return (result.outcome, input.recordedPrimitives())
+        return (result.outcome, input.recordedPrimitives(), result.outOfReach)
     }
 
     @Test("The item of the Window menu is pressed, and never the keys: those may change desktops")
@@ -422,6 +429,22 @@ struct WindowRequestTests {
         #expect(await direct.moved == [place])
     }
 
+    @Test("A window placed with its application just opened is still looked at, and one that did not show yet is waited for", arguments: [
+        (true, true, true), (true, true, false), (true, false, true), (true, false, false), (false, true, true), (false, false, true), (false, false, false),
+    ])
+    func justOpened(isFirst: Bool, moves: Bool, keeps: Bool) async throws {
+        let menu = Menu(.notPressed, moves: moves, isFirst: isFirst, keeps: keeps)
+        let isDone = try await press(Self.left, menu: menu).outcome == .success
+        #expect(isDone == (moves || keeps))
+        #expect(await menu.kept == [moves])
+        #expect(await menu.moved == [.left])
+        // The item was pressed: `watchWindow` looks at all of it.
+        let pressed = Menu(.pressed, keeps: keeps)
+        #expect(try await press(Self.left, menu: pressed).outcome == .success)
+        #expect(await pressed.kept.isEmpty)
+        #expect(await pressed.watched == [.left])
+    }
+
     @Test("What may close, hide or minimize a window ends the look at the ones on their way; opening and writing do not", arguments: [
         ("press cmd+h", 1), ("press cmd+m", 1), ("press cmd+w", 1), ("open \"Lumora\"", 0), ("press ctrl+fn+left", 0), ("wait 10", 0),
     ])
@@ -431,12 +454,17 @@ struct WindowRequestTests {
         #expect(await menu.forgotten == times)
     }
 
-    @Test("With a question of the system about a password or a permission in front, no item is pressed and no window moves")
-    func nothingBehindAQuestion() async throws {
-        let menu = Menu(.pressed, moves: true, isAsked: true)
-        guard case let .failed(reason) = try await press(Self.right, menu: menu).outcome else { Issue.record("not a failure"); return }
-        #expect(ActionExecutor.windowNotPlaced(reason) == .right)
-        guard case .planned = try await route("põe essa janela na direita", menu: menu).decision else { Issue.record("not told"); return }
+    @Test("With a question of the system about a password or a permission in front, no window moves, and the person is told that it is theirs", arguments: [false, true])
+    func nothingBehindAQuestion(isFirst: Bool) async throws {
+        let menu = Menu(.pressed, moves: true, isAsked: true, isFirst: isFirst)
+        let refused = try await press(Self.right, menu: menu)
+        #expect(refused.outOfReach == .systemWindow && refused.outcome != .success)
+        guard case let .planned(stream, _) = try await route("põe essa janela na direita", menu: menu).decision else { Issue.record("not told"); return }
+        var told: [PlannedStep] = []
+        for try await step in stream { told.append(step) }
+        #expect(told == [.control(.answer(PlannerAnswer(text: ScreenOutOfReach.systemWindow.message(), readsScreen: false)))])
+        // With none in front, what is told is that it did not go there.
+        #expect(try await press(Self.right, menu: Menu(.notPressed, isFirst: isFirst)).outOfReach == nil)
         #expect(await menu.asked.isEmpty)
         #expect(await menu.moved.isEmpty)
         #expect(await menu.watched.isEmpty)
@@ -477,6 +505,9 @@ struct WindowRequestTests {
         let refused = try await press(line, menu: nil, applications: applications, on: .windows)
         guard case let .failed(reason) = refused.outcome else { Issue.record("not a failure"); return }
         #expect(refused.keys.isEmpty && ActionExecutor.windowNotPlaced(reason) == WindowPlace(command))
+        // A question of the system came to the front meanwhile: that is what the person is told.
+        applications.refuseCommands(.systemWindow)
+        #expect(try await press(line, menu: nil, applications: applications, on: .windows).outOfReach == .systemWindow)
     }
 
     @Test("What goes with the Windows key is typed", arguments: WindowsCommand.allCases.filter { !$0.isDoneWithoutKeys })

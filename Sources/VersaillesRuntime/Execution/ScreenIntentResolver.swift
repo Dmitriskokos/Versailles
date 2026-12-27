@@ -62,6 +62,11 @@ public protocol MenuCommandPressing: Sendable {
     /// Whether the window in front of `app` stopped at `place`, once it rests. Nil when nobody can tell, or somebody else moved it meanwhile.
     func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool?
 
+    /// An application that has just opened may still show its window, or put it back where it was the last time. Its window is looked at for some
+    /// seconds behind the request, and put in `place` again, once, unless the person touched anything. `isThere`: whether it was placed already.
+    /// False, with nothing done, for one that was open before.
+    func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool
+
     /// The person said to stop, or asked for something else of a window: no window is looked at any more (`watchWindow`), and none is moved behind that.
     func forgetWindows() async
 
@@ -83,6 +88,8 @@ extension MenuCommandPressing {
     public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {}
 
     public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { nil }
+
+    public func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool { false }
 
     public func forgetWindows() async {}
 

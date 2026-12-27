@@ -1173,7 +1173,11 @@ public struct ActionExecutor: Sendable {
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
-            guard await place.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(place) }
+            guard await place.place(app, by: menuCommand) else {
+                // The person is told what is in the way, and not that it cannot be done.
+                if await !menuCommand.mayPlaceWindow(of: app) { throw ScreenOutOfReach.systemWindow }
+                throw TargetResolutionError.noWindowCommand(place)
+            }
             await tracker.markEffectApplied()
 
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
@@ -1185,7 +1189,7 @@ public struct ActionExecutor: Sendable {
             await tracker.use(.accessibility)
             do {
                 try await applications.perform(command, in: app)
-            } catch let error where !(error is CancellationError) {
+            } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
                 guard let place = WindowPlace(combo) else { throw error }
                 throw TargetResolutionError.noWindowCommand(place)
             }
