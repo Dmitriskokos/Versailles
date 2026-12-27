@@ -400,7 +400,7 @@ public actor ActionJournal {
     private static func asTyped(_ address: String) -> String {
         var bytes: [UInt8] = [], rest = Substring(address)
         while let next = rest.first {
-            if next == "%", rest.count > 2, let byte = UInt8(rest.dropFirst().prefix(2), radix: 16) {
+            if next == "%", rest.dropFirst(2).first != nil, let byte = UInt8(rest.dropFirst().prefix(2), radix: 16) {
                 bytes.append(byte)
                 rest = rest.dropFirst(3)
             } else {
