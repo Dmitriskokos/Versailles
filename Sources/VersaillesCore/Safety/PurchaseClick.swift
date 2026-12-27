@@ -7,7 +7,15 @@ import Foundation
 ///
 /// `RiskClassifier` calls "payment" whatever speaks of money, and that keeps deciding what nobody asked for. This one is about what the
 /// person did ask for: to follow somebody, to look at an order or to cancel an appointment buys nothing.
-enum PurchaseClick {
+public enum PurchaseClick {
+    /// A new instruction in the help of an otherwise unchanged button must be judged before using an earlier approval.
+    public static func describesPayment(_ help: String?) -> Bool {
+        guard let help, !help.isEmpty else { return false }
+        if ChargeNotice.asksToPay(help) || ChargeNotice.speaksOfMoney(help) { return true }
+        let place = Place(isPage: false, isPaidHere: false, isBank: false, isPriced: false, speaksOfMoney: true)
+        return parts(in: help).contains { closes($0, place) }
+    }
+
     static func mayClose(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
         let target = context.target, own = Set(reasons), takesMoney = !own.isDisjoint(with: [.payment, .purchase])
         guard ConfirmationCategoryPolicy.isClickLike(step.action) else {

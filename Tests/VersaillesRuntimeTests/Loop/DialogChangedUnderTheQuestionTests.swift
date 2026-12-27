@@ -165,6 +165,17 @@ struct DialogChangedUnderTheQuestionTests {
         }
     }
 
+    @Test func aNewPriceInTheNameOfTheButton() async {
+        func bill(_ name: String) -> StepScreen {
+            StepScreen.page([
+                StepScreen.text("means", "Visa •••• 4242", at: 100, 230),
+                StepScreen.button("ok", "", at: 100, 300).with { $0.value = name },
+            ])
+        }
+        let result = await answering(.on("ok"), on: [bill("Pagar R$ 20,00"), bill("Pagar R$ 90,00")])
+        #expect(result.steps == 0 && result.questions.count == 2)
+    }
+
     @Test func theSubtotalIsNotTheWholeBill() async {
         func order(_ details: String) -> StepScreen {
             StepScreen.page([

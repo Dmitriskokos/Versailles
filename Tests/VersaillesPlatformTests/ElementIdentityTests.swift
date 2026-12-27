@@ -30,6 +30,20 @@ struct ElementIdentityTests {
         } == nil)
     }
 
+    @Test func aButtonNamedByItsValueOrDescribingAPayment() {
+        var button = approved
+        button.label = nil
+        button.title = nil
+        button.value = "Continuar"
+        var live = button
+        live.value = "Pagar R$ 83,60"
+        #expect(ElementIdentity.mismatch(approved: button, live: live) == "value")
+        for instruction in ["Pagar R$ 83,60", "Pedir com cartão salvo", "Tip now", "Top up $8.40", "Confirmar UberX"] {
+            #expect(changed { $0.help = instruction } == "help", "\(instruction)")
+        }
+        #expect(changed { $0.help = "Ver detalhes" } == nil)
+    }
+
     @Test func everyIdentityAttributeIsCompared() {
         #expect(changed { $0.rawRole = "AXCheckBox" } == "role")
         #expect(changed { $0.subrole = "AXSecureTextField" } == "subrole")
