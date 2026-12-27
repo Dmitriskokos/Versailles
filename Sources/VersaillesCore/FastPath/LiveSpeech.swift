@@ -883,18 +883,6 @@ public struct LiveSpeechCoordinator: Sendable {
         return [requests[0], back] + requests.dropFirst()
     }
 
-    /// "Pausa a música… em dez minutos": what was paused plays again, and the request goes on whole, as if none of it had run. Whoever
-    /// calls by name has the sentence read again another way (`RequestAtAPause`).
-    private mutating func playingUntilLater(in text: String) -> LiveSpeechRequest? {
-        guard createsAfterPause, !hasDeferred, let ran = acted.last, case .media(.pause)? = ran.intent else { return nil }
-        let words = LiveSpeechTokens(text).words, read = segmenter.consumedWords
-        guard words.starts(with: read), RequestTiming.opensWithATime(Array(words[read.count...])) else { return nil }
-        acted.removeLast()
-        saidActionLine = ran.lineBefore
-        return LiveSpeechRequest(kind: .immediate(Self.transcript(source.locale.hasPrefix("en") ? "press play" : "dá play", like: source)),
-                                 detail: localizedText("Ajustando a tela", "Adjusting the screen"), clause: .screen, takesBack: ran.transcriptID)
-    }
-
     private func volumeBack(_ ran: Acted) -> LiveSpeechRequest? {
         guard case let .volume(steps)? = ran.intent, let order = volumeBack(steps) else { return nil }
         return LiveSpeechRequest(kind: .immediate(Self.transcript(order, like: source)), detail: localizedText("Ajustando a tela", "Adjusting the screen"),
@@ -1395,7 +1383,6 @@ public struct LiveSpeechCoordinator: Sendable {
             placed = placeWindows(isOver: true) ?? []
         }
         if case let .another(back?) = volumeGoesOn(in: transcript.text, isOver: true) { placed.append(back) }
-        if let back = playingUntilLater(in: transcript.text) { placed.append(back) }
         return placed + stoppingTheVolume(finalRequests(for: transcript), after: acted.last)
     }
 

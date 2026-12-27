@@ -72,13 +72,6 @@ enum RequestTiming {
     /// Somebody speaks: after the recipient, the words are the message.
     private static let speaking: Set<String> = ["me", "te", "eu", "vou", "estou", "ja", "i", "we"]
 
-    /// What goes on with an order says when to do it: "em dez minutos", "daqui a pouco", "quando acabar".
-    static func opensWithATime(_ words: [String]) -> Bool {
-        guard let first = words.first else { return false }
-        return length(of: words, at: 0, hours: true) > 0 || isCondition(words, at: 0)
-            || ["em", "in"].contains(first) && MediaCommands.duration(words, at: 1) != nil
-    }
-
     /// The clause is only a time: "só amanhã", "mais tarde".
     static func isOnlyLater(_ words: [String]) -> Bool {
         var index = 0

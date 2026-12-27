@@ -12,7 +12,6 @@ struct LiveSpeechContinuedActionTests {
         case handled
         /// `continues`: the turn is marked, and does not repeat what ran.
         case turn(String, continues: Bool)
-        case ran(String)
         case other
     }
 
@@ -31,7 +30,6 @@ struct LiveSpeechContinuedActionTests {
             switch request.kind {
             case .finalHandled: .handled
             case let .finalTurn(turn): .turn(turn.text, continues: turn.continuesLastAction)
-            case let .immediate(done): .ran(done.text)
             default: .other
             }
         }
@@ -62,7 +60,9 @@ struct LiveSpeechContinuedActionTests {
 
     /// Never a rest with no verb: the whole request, marked.
     @Test(arguments: [
-        ("pausa", "pausa o alarme das dez"), ("pausa a música", "pausa a música do carro"), ("vai para o fim", "vai para o fim do mês"),
+        ("pausa o vídeo", "pausa o vídeo daqui a dez minutos"), ("pausa a música", "pausa a música quando acabar"),
+        ("pausa a música", "pausa a música. Quando acabar."), ("pausa", "pausa o alarme das dez"),
+        ("pause the video", "pause the video in ten minutes"), ("vai para o fim", "vai para o fim do mês"),
         ("vai para o topo", "vai para o topo da lista de compras"),
         ("vai para o início", "vai para o início do documento e apaga tudo"),
     ])
@@ -70,26 +70,6 @@ struct LiveSpeechContinuedActionTests {
         let result = Self.speak(said, then: whole)
         #expect(result.ran.count == 1, "\(result.ran)")
         #expect(result.final == [.turn(whole, continues: true)])
-    }
-
-    /// The pause was for later: it plays again, and nothing says that part of the request is done.
-    @Test(arguments: [
-        ("pausa o vídeo", "pausa o vídeo daqui a dez minutos"), ("pausa a música", "pausa a música quando acabar"), ("pausa a música", "pausa a música. Quando acabar."),
-        ("pausa a música", "pausa a música em dez minutos"), ("pausa a música", "pausa a música, em meia hora."), ("pausa a música", "pausa a música às dez horas"),
-        ("pausa a música", "pausa a música amanhã"), ("pause the video", "pause the video in ten minutes"), ("pause the video", "pause the video when it ends"),
-        ("rola para baixo", "rola para baixo, pausa a música em dez minutos"),
-    ])
-    func aTimeSaidAfterThePauseTakesItBack(said: String, whole: String) {
-        let paused = said.hasPrefix("rola") ? "rola para baixo, pausa a música" : said
-        let result = Self.speak(paused, then: whole)
-        #expect(result.ran.last?.hasPrefix("paus") == true, "\(result.ran)")
-        guard result.final.count == 2, case let .ran(back) = result.final[0], case let .turn(rest, continues) = result.final[1] else {
-            Issue.record("\(result.final)")
-            return
-        }
-        let order = Transcript(id: UUID(), text: back, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "test", origin: .shortcut)
-        #expect(FastPathEngine().evaluate(transcript: order, sessionOpen: true, snapshot: nil, lastActionLine: nil).intent == .media(.play))
-        #expect(!continues && rest.lowercased().hasPrefix("paus") && whole.hasSuffix(rest))
     }
 
     /// The whole sentence asks for what already ran, and nothing else.
