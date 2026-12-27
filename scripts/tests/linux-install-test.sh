@@ -241,6 +241,47 @@ check "somebody took the copy away" ended 14 1.0.1
 computer_with 1.0.0; updates_to 1.0.1
 head -c 400 "$KEPT/previous-1.0.0.deb" > "$WORK/half"; cat "$WORK/half" > "$KEPT/previous-1.0.0.deb"; asks back
 check "or half of it" ended 14 1.0.1
+
+echo "A package above the limit, no room, and two at the same time"
+computer_with 1.0.0
+dd if=/dev/zero bs=1M count=301 of="$WORK/over-limit" status=none
+cp "$WORK/versailles_1.0.1_amd64.deb" "$WORK/over.deb"
+( cd "$WORK" && ar r over.deb over-limit )
+mv "$WORK/over.deb" "$WORK/versailles_1.0.1_amd64.deb"
+publish 1.0.1
+INPUT="$WORK/versailles_1.0.1_amd64.deb" asks install 1.0.1 "$list" "$signature"
+# The limit cuts the input before the digest is taken, so an oversized package is refused and
+# no more than LIMIT + 1 bytes ever reach the disk.
+check "bigger than the limit" untouched 11
+check "and the disk did not fill up" test "$(du -sk "$KEPT" | cut -f1)" -lt 1000
+cp "$WORK/whole.deb" "$WORK/versailles_1.0.1_amd64.deb"; publish 1.0.1
+echo 199 > "$WORK/is-full"
+INPUT="$WORK/versailles_1.0.1_amd64.deb" asks install 1.0.1 "$list" "$signature"
+rm "$WORK/is-full"
+check "no room before anything changes" untouched 17
+# Hold the lock as the first installer does, and ask for another install while it is held.
+( exec 9> "$KEPT/lock"; flock 9; sleep 2 ) &
+holder=$!
+sleep 0.3
+INPUT="$WORK/versailles_1.0.1_amd64.deb" asks install 1.0.1 "$list" "$signature"
+wait "$holder"
+check "while another installer holds the lock" ended 13 1.0.0
+updates_to 1.0.1
+check "and once it is gone the same package goes in" ended 0 1.0.1
+
+echo "The person's settings stay as they were"
+computer_with 1.0.0
+mkdir -p "$ROOT/home/person/.config/versailles"
+echo '{"locale":"pt-BR"}' > "$ROOT/home/person/.config/versailles/providers.json"
+echo '{"completedSteps":["welcome"]}' > "$ROOT/home/person/.config/versailles/onboarding.json"
+cp "$ROOT/home/person/.config/versailles/providers.json" "$WORK/providers.before"
+cp "$ROOT/home/person/.config/versailles/onboarding.json" "$WORK/onboarding.before"
+publish 1.0.1; updates_to 1.0.1
+check "settings survive the new version" cmp "$WORK/providers.before" "$ROOT/home/person/.config/versailles/providers.json" && \
+    cmp "$WORK/onboarding.before" "$ROOT/home/person/.config/versailles/onboarding.json"
+asks back
+check "and survive going back" cmp "$WORK/providers.before" "$ROOT/home/person/.config/versailles/providers.json" && \
+    cmp "$WORK/onboarding.before" "$ROOT/home/person/.config/versailles/onboarding.json"
 fakeroot "$WORK/bin/dpkg" -r versailles > "$WORK/log" 2>&1
 check "taken out, nothing of it stays" test ! -e "$KEPT"
 ends_alone() { ! pgrep -s 0 -f "^/bin/sh $WORK/bin/|^faked" > "$WORK/log"; }
