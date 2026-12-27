@@ -327,7 +327,7 @@ extension WindowsSessionAssembly {
         }
         controller.personLeft = { [weak self, weak wake] in
             wake?.inDoubt.leave()
-            self?.recentRequest.conversation.forget()
+            self?.recentRequest.conversation.personLeft()
             Task { await self?.leaveConversation() }
         }
         controller.passesWhenNobodyCanTell = { [weak self] (request: String) in

@@ -728,7 +728,14 @@ public actor SessionCoordinator {
     /// M17: the request and the exchanges a turn continues, when it answers the model's question.
     private var turnConversation: OpenQuestion?
     /// M17: the model's question a turn ended with, waiting for the person's answer (the next request).
-    private var openQuestion: OpenQuestion?
+    private var askedQuestionWaiting: OpenQuestion?
+    /// Over once the person left after the request that asked it began: a "yes" said on coming back takes nothing up again.
+    private var openQuestion: OpenQuestion? {
+        get { askedQuestionWaiting.flatMap { $0.timesLeft == dependencies.recentRequest.conversation.timesLeft ? $0 : nil } }
+        set { askedQuestionWaiting = newValue }
+    }
+    /// `RecentConversation.timesLeft` when this turn began.
+    private var turnTimesLeft = 0
     /// The item this turn is about, when the person chose it at "Which one: …?" (`ItemQuestion`).
     private var turnChosenItem: ItemButtonFinder.Item?
     /// The one liked or saved before it, that "não, o de baixo" takes the act from (`ItemQuestion.done`).
@@ -752,6 +759,8 @@ public actor SessionCoordinator {
         var hint: String?
         /// The videos or songs it asked about: an answer that says which one needs no model.
         var offer: ShownByName.Offer?
+        /// `RecentConversation.timesLeft` when the request that asked it began.
+        var timesLeft: Int
     }
 
     /// A new item that the request asks for, made by its own shortcut.
@@ -1196,6 +1205,16 @@ public actor SessionCoordinator {
     /// `keepsMicrophone`: the person is still holding the shortcut and talking (a stop said in the middle of a held
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
     public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
+        await interrupt(source: source, keepsMicrophone: keepsMicrophone, saying: Self.interruptDetail(for: source))
+    }
+
+    /// The person left: what stops says so, in the words of every other refusal for the screen. `nil`: the screen is not
+    /// known to be locked, as with its display off or the session gone to another computer.
+    public func interrupt(for reason: ScreenOutOfReach?) async {
+        await interrupt(source: .safety, keepsMicrophone: false, saying: reason?.message() ?? ScreenOutOfReach.awayMessage())
+    }
+
+    private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
         endVerification()
         // Ahead of the guards: what placed the window is over by then.
         Task { [executor = dependencies.executor] in await executor.forgetWindows() }
@@ -1258,7 +1277,7 @@ public actor SessionCoordinator {
         diagnose("interrupted source=\(source.rawValue) reason=\(wasActive ? "duringTurn" : "idle")")
         // Publish interruption and switch state before awaiting slow teardown so UI reflects it immediately.
         await dependencies.eventBus.publish(.interrupted(source))
-        await transition(to: .interrupted, detail: Self.interruptDetail(for: source))
+        await transition(to: .interrupted, detail: detail)
 
         let stopVoiceTask = Task {
             await self.dependencies.voice.stopSpeaking()
@@ -1621,6 +1640,10 @@ public actor SessionCoordinator {
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("turn dropped: session is not present")
+            // Whoever delivered the words may show "Thinking" already (the bar of Windows does as it sends them), and no
+            // state of a turn follows to take it down.
+            // A failure stays as the state until the next request, with no turn behind it.
+            if transcript.isFinal, activeTurnTask == nil, state == .idle || state == .error { await dependencies.overlay.hide() }
             return
         }
         if !transcript.isFinal {
@@ -2759,6 +2782,7 @@ public actor SessionCoordinator {
 
         await emitSpeechEndedOnce(detail: "final")
         turnRequest = (transcript, generation)
+        turnTimesLeft = dependencies.recentRequest.conversation.timesLeft
         // Words in doubt are nobody's request yet, and the listening for the name goes on: this microphone would take its place.
         if transcript.goesOn != .perhaps { listenForStop(during: transcript, generation: generation) }
 
@@ -5644,7 +5668,8 @@ public actor SessionCoordinator {
                             exchanges: turnConversation?.exchanges ?? [],
                             question: asked ?? shown,
                             speaker: currentSpeaker,
-                            expiresAt: timeSource.now().advanced(by: Self.openQuestionLifetime)
+                            expiresAt: timeSource.now().advanced(by: Self.openQuestionLifetime),
+                            timesLeft: turnTimesLeft
                         )
                         await speakReply(shown, generation: generation)
                         break
@@ -7552,6 +7577,8 @@ public actor SessionCoordinator {
             async let hasChanged = watchFields(of: sending)
             // What it deletes is found again by itself, below: the name that a gallery shows over the one chosen is no dialog that answers for it.
             let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext.snapshot, isSending: sending != nil), askedAt = timeSource.now()
+            // Behind the lock or a permission window, a question is one that nobody sees.
+            if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
             let outcome = if let sending, sending.message != nil, sending == approved { ConfirmationOutcome.approved } else {
                 await runConfirmation(
                     request: asked,
@@ -10716,7 +10743,8 @@ public actor SessionCoordinator {
         let kept = offer == nil ? question : ShownByName.Offer.neutralQuestion
         turnReply = .asked(kept)
         openQuestion = OpenQuestion(request: request, exchanges: [], question: kept, speaker: currentSpeaker,
-                                    expiresAt: timeSource.now().advanced(by: Self.openQuestionLifetime), hint: hint, offer: offer)
+                                    expiresAt: timeSource.now().advanced(by: Self.openQuestionLifetime), hint: hint, offer: offer,
+                                    timesLeft: turnTimesLeft)
         await speakReply(question, generation: generation)
         guard canContinueGeneration(generation) else { return }
         await emitTiming(stage: .turnFinished, detail: "ask")
