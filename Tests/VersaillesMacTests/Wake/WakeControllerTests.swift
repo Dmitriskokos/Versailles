@@ -837,8 +837,8 @@ struct WakeControllerTests {
         controller.requestEnded(madeRequest: true)
         #expect(controller.requestRunning, "the voice goes on, and so does the wait for its end")
         bench.speaking.value = false
-        await until { bench.windows == [true] }
-        #expect(bench.audio.isOpen && !controller.requestRunning)
+        await until { bench.windows == [true] && bench.audio.isOpen }
+        #expect(!controller.requestRunning)
         controller.shutdown()
         await controller.settleForTesting()
     }
@@ -890,9 +890,7 @@ struct WakeControllerTests {
         bench.speaking.value = false
         bench.clock.advance(by: .milliseconds(100))
         await bench.afterSpeech()
-        await waitWhile { bench.windows != [true] }
-        #expect(bench.audio.isOpen)
-        #expect(bench.windows == [true])
+        await waitWhile { bench.windows != [true] || !bench.audio.isOpen }
         controller.endWindow()
         await waitWhile { bench.windows != [true, false] }
         #expect(bench.windows == [true, false], "a click on the indicator ends it")
