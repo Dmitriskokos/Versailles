@@ -125,8 +125,8 @@ import VersaillesRuntime
         await session.cancel()
         #expect(heard.map(\.text) == ["para", "para", "role para cima", "role para cima"])
         #expect(heard.map(\.isFinal) == [false, true, false, true])
-        // The second one has only its own sound.
-        #expect(await readings.lengths.allSatisfy { $0 <= 13 * 1_600 })
+        // Each one has only its own sound, the thirteen pieces of it, and not the ones before. The last quiet of one may fall into the next.
+        #expect(await readings.lengths.allSatisfy { $0 < 2 * 13 * 1_600 })
     }
 
     @Test func silenceIsForgottenWithoutBeingRead() async throws {
