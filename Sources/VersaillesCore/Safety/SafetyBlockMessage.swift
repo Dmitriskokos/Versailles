@@ -12,7 +12,7 @@ public enum SafetyBlockMessage {
     ) -> String {
         let reasons = Set(evaluation.reasons)
         if reasons.contains(.controlCharacter) {
-            return ControlCharacterPolicy.refusal(in: languages)
+            return ControlCharacterPolicy.refusal(in: languages, on: system)
         }
         if reasons.contains(.selfApproval) {
             return ownWindowRefusal(step.action, languages)
@@ -82,7 +82,7 @@ public enum SafetyBlockMessage {
             default: break
             }
         }
-        return SafetyTextAnalysis.actionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages: languages)
+        return SafetyTextAnalysis.actionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages: languages, on: system)
     }
 
     private static func ownWindowRefusal(_ action: Action, _ languages: [String]) -> String {
