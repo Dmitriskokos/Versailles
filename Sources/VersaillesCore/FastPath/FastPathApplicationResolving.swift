@@ -18,6 +18,9 @@ public struct FastPathApplication: Hashable, Sendable {
 public protocol FastPathApplicationResolving: Sendable {
     func resolveApplication(named name: String) -> FastPathApplication?
     func resolveExactApplication(named name: String) -> FastPathApplication?
+    /// The installed application whose bundle identifier is `bundleID`, answered by identity alone: never by
+    /// a name that happens to read the same. Nil when the catalog does not know that identifier.
+    func resolveApplication(bundleID: String) -> FastPathApplication?
     func hasApplicationAlias(_ normalizedName: String) -> Bool
     /// Installed applications whose names sound like `name` without being it, the most probable first (the
     /// closest by pronunciation, then the best installed). The first one is opened when `name` matches no app
@@ -61,6 +64,7 @@ public protocol FastPathApplicationResolving: Sendable {
 }
 
 public extension FastPathApplicationResolving {
+    func resolveApplication(bundleID: String) -> FastPathApplication? { nil }
     func hasApplicationAlias(_ normalizedName: String) -> Bool { false }
     func similarApplications(to name: String) -> [FastPathApplication] { [] }
     func isApplicationNameContinued(_ name: String) -> Bool? { nil }
@@ -135,6 +139,9 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func resolveApplication(named name: String) -> FastPathApplication? { base.resolveApplication(named: name) }
     public func resolveExactApplication(named name: String) -> FastPathApplication? {
         base.resolveExactApplication(named: name)
+    }
+    public func resolveApplication(bundleID: String) -> FastPathApplication? {
+        base.resolveApplication(bundleID: bundleID)
     }
     public func hasApplicationAlias(_ normalizedName: String) -> Bool { base.hasApplicationAlias(normalizedName) }
     public func similarApplications(to name: String) -> [FastPathApplication] { base.similarApplications(to: name) }

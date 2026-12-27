@@ -72,7 +72,7 @@ extension FastPathEngine {
     /// `wasInFront` may the cursor there be where the person was writing.
     public func textPlace(in application: AppRef, after rest: String, wasInFront: Bool) -> TextPlace? {
         guard let bundleID = application.bundleID else { return nil }
-        let installed = appResolver?.resolveExactApplication(named: bundleID)
+        let installed = appResolver?.resolveApplication(bundleID: bundleID)
         let opened = FastPathApplication(displayName: application.name, bundleID: bundleID,
                                          writesText: installed?.bundleID == bundleID && installed?.writesText == true)
         guard let kind = [NewItemKind.note, .document].first(where: { makes(opened, $0) }),

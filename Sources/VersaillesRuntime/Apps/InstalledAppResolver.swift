@@ -6,6 +6,7 @@ public protocol InstalledAppResolving: FastPathApplicationResolving {
     func resolve(command: String) -> InstalledApp?
     func resolve(name: String) -> InstalledApp?
     func resolveExact(name: String) -> InstalledApp?
+    func resolve(bundleID: String) -> InstalledApp?
     func hasApplicationAlias(_ normalizedName: String) -> Bool
 }
 
@@ -16,6 +17,10 @@ public extension InstalledAppResolving {
 
     func resolveExactApplication(named name: String) -> FastPathApplication? {
         resolveExact(name: name).map(Self.application)
+    }
+
+    func resolveApplication(bundleID: String) -> FastPathApplication? {
+        resolve(bundleID: bundleID).map(Self.application)
     }
 
     fileprivate static func application(_ app: InstalledApp) -> FastPathApplication {
@@ -41,6 +46,10 @@ public struct InstalledAppResolver: InstalledAppResolving {
 
     public func resolveExact(name: String) -> InstalledApp? {
         matcher.matchExact(name)
+    }
+
+    public func resolve(bundleID: String) -> InstalledApp? {
+        matcher.matchBundleID(bundleID)
     }
 
     public func hasApplicationAlias(_ normalizedName: String) -> Bool {

@@ -10338,7 +10338,9 @@ public actor SessionCoordinator {
     ) async -> Bool {
         guard let writer = dependencies.router as? any DirectTextWriting else { return false }
         let isInApplication = !place.isOnlyInApplication || place.application.map { Self.sameApplication(currentObservation?.snapshot.app, Self.reference(to: $0)) } == true
-        let isThere = !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
+        // Only Linux treats a named editor as a request for a new item. Mac and Windows keep the cursor.
+        let isThere = (system != .linux || !place.isOnlyInApplication) && !place.name.isEmpty && isInApplication
+            && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
         var text = ItemText(title: place.title)
         switch place.content {
         case let .words(words):

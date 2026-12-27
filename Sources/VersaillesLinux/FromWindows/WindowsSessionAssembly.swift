@@ -65,6 +65,7 @@ struct CatalogAndFolders: FastPathApplicationResolving {
         WindowsApplicationController.systemFolders.values.contains(name)
             ? FastPathApplication(displayName: name, bundleID: name) : catalog.resolveExactApplication(named: name)
     }
+    func resolveApplication(bundleID: String) -> FastPathApplication? { catalog.resolveApplication(bundleID: bundleID) }
 }
 
 /// The `TurnRouter` port over `TurnRouterEngine`, mirroring the macOS
