@@ -27,17 +27,23 @@ public enum ChargeNotice {
             pattern.matches(in: sentence, range: NSRange(sentence.startIndex..., in: sentence)).contains { found in
                 guard let range = Range(found.range, in: sentence) else { return false }
                 func has(_ pattern: String, _ part: Substring) -> Bool { part.range(of: pattern, options: .regularExpression) != nil }
-                return !has(denied + #"(?: +[\w']+){0,2} *$"#, sentence[..<range.lowerBound]) && !(has(#"\bno (?:\w+ )?$"#, sentence[..<range.lowerBound]) && has("^" + english, sentence[range])) && !has(denied, sentence[range]) && !has(#"^\w*,? (?:nada|nothing|so|somente|apenas|only)\b"#, sentence[range.upperBound...])
+                if has(#"\b(?:na proxima (?:etapa|tela|pagina)|(?:on|at|in) the next (?:step|screen|page))\b[^,;]*$"#, sentence[..<range.lowerBound])
+                    || has(#"^[^,;]*\b(?:na proxima (?:etapa|tela|pagina)|(?:on|at|in) the next (?:step|screen|page))\b"#, sentence[range.upperBound...]) { return false }
+                let rest = sentence[range.upperBound...]
+                let limitsAmount = has(#"^ *(?:(?:so|somente|apenas|only) +)?"# + money, rest)
+                let denied = limitsAmount ? denial : denial + #"|\b(?:so|somente|apenas|only)\b"#
+                return !has("(?:" + denied + ")" + #"(?: +[\w']+){0,2} *$"#, sentence[..<range.lowerBound]) && !(has(#"\bno (?:\w+ )?$"#, sentence[..<range.lowerBound]) && has("^" + english, sentence[range])) && !has(denied, sentence[range]) && !has(#"^\w*,? (?:nada|nothing)\b"#, rest)
+                    && (limitsAmount || !has(#"^\w*,? (?:so|somente|apenas|only)\b"#, rest))
             }
         }
     }
-    private static let denied = #"(?:\b(?:nao|nunca|nada|nenhum|nenhuma|nem|sem|so|somente|apenas|not|never|nothing|none|without|only|no(?= "# + english + #"))|n't)\b(?! +cancel)"#
+    private static let denial = #"(?:\b(?:nao|nunca|nada|nenhum|nenhuma|nem|sem|not|never|nothing|none|without|no(?= "# + english + #"))|n't)\b(?! +cancel)"#
     /// "No" is "in the" in Portuguese: only these make it a denial.
     private static let english = #"(?:\w+ )?(?:charges?|payments?|orders?|purchases?|billing|fees?|costs?|money|renewals?|bills?)\b"#
 
     /// Every pattern below has one of these in it.
     private static let stems = [
-        "cobr", "debit", "fatur", "descont", "lancad", "pag", "compra", "contrat", "assin", "gasta", "autoriz", "concord", "aceit", "consent", "usa", "cartao", "saldo", "pedido", "custa", "cost", "depois", "apos", "mensalidade", "anuidade",
+        "pix", "transfer", "cobr", "debit", "fatur", "descont", "lancad", "pag", "compra", "contrat", "assin", "gasta", "autoriz", "concord", "aceit", "consent", "usa", "cartao", "saldo", "pedido", "custa", "cost", "depois", "apos", "mensalidade", "anuidade",
         "taxa", "charg", "bill", "deduct", "invoic", "pay", "purchas", "buy", "agree", "accept", "authori", "using", "your", "then", "after", "fee", "commit", "order", "card", "balance", "subscription", "plan", "renov", "renew",
     ]
     private static let money = #"(?:r\$|us\$|\$|€|£) ?\d[\d.,]*"#
@@ -48,6 +54,8 @@ public enum ChargeNotice {
         #"(?:cobrad|debitad|faturad|descontad)[oa]s? (?:hoje|agora|imediatamente|automaticamente|no|na|do|da|em)"#,
         #"(?:hoje|agora)[: ]+(?:sera )?cobrad[oa]"#, #"voce (?:pagara|paga|esta pagando|compra|esta comprando|contrata|assina)(?! menos)"#, #"voce (?:gastara|gasta)"#,
         #"(?:pagamento|cobranca|debito|compra|pedido) (?:sera|e|vai ser) (?:\w+mente )?(?:feit|finalizad|concluid|efetuad|efetivad|realizad|processad|confirmad|enviad|lancad)[oa]"#,
+        #"(?:pix|transferencia)(?: de "# + money + #")? (?:sera|vai ser) (?:enviad|realizad|efetuad|confirmad)[oa]"#,
+        #"(?:vamos|iremos|vai|ira) transferir "# + money, #"voce confirma (?:esta|essa|a) transferencia"#,
         // "Aceitamos Pix no fim da compra" is what the shop takes.
         #"(?:autoriz|concord|aceit(?!amos)|consent|contrat)\w*\b.{0,60}\b(?:cobranca|cobrancas|cobrar|debitar|debito|pagar|pagamento|compra|plano pago|assinatura paga)"#,
         #"(?:usaremos|vamos usar|usamos) (?:o |a )?(?:seu |sua )?(?:cartao|saldo|forma de pagamento)"#,

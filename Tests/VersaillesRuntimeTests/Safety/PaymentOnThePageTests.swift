@@ -89,4 +89,13 @@ struct PaymentOnThePageTests {
         screen.texts = [("Preço da mensagem: R$ 7,90. Você será cobrado agora", 40)]
         #expect(await Shop.answer(screen, "aperta o enter", .fastPath) == .pays)
     }
+
+    @Test func onlyTheLastStepAsks() async {
+        for text in ["Você será cobrado apenas R$ 8,99 hoje", "You'll only be charged $9.99 today", "Ao continuar, o Pix será enviado imediatamente", "Ao continuar, vamos transferir R$ 83,10 agora", "Ao continuar, você confirma esta transferência de R$ 83,10"] {
+            #expect(await answer("Continuar", [text], in: .bank) == .pays, "\(text)")
+        }
+        for text in ["Na próxima etapa vamos cobrar o frete.", "Na próxima etapa você vai pagar com Pix", "We'll charge your card on the next page"] {
+            #expect(await answer("Continuar", [text], in: .checkout) == .runs, "\(text)")
+        }
+    }
 }
