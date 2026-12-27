@@ -67,6 +67,10 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
     private let targetFormat: AVAudioFormat
     /// Upper bound for one utterance's finalize; exceeding it throws
     /// `VersaillesError.providerUnavailable` instead of hanging forever.
+    /// How long the system questions that open a session may take, in
+    /// total, before the Apple recognizer counts as unavailable. These are
+    /// local lookups that answer in milliseconds; ten seconds leaves a
+    /// slow Mac its time and matches the finalize budget.
     private let finalizeTimeout: Duration
     private let contextualStrings: [String]
 
@@ -86,10 +90,34 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
     /// Transcript updates for this session (single session-owned stream).
     public var transcripts: AsyncThrowingStream<Transcript, Error> { stream }
 
+    /// The one slot the session-opening questions ask through. A question
+    /// the system never answers is given up at the opening deadline, and
+    /// `TimeoutCallSlot` says when another may be asked, so stuck openings
+    /// never pile up thread after thread.
+    static let sessionOpenSlot = TimeoutCallSlot()
+
+    /// One opening question under the opening deadline: the time left of
+    /// the one budget counted from the init's entry, through the slot
+    /// above. Past it the question throws `FinalizeTimeout`, which the
+    /// init's callers already read as Apple speech being unavailable.
+    static func opening<T: Sendable>(
+        slot: TimeoutCallSlot, deadline: Deadline,
+        _ question: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        if deadline.spent { throw FinalizeTimeout() }
+        return try await slot.run(timeout: deadline.remaining(), clock: deadline.clock, operation: question)
+    }
+
     /// Creates the session and prepares the analyzer (kept "hot" per the spike).
     /// `contextualStrings`: words to lean toward in every utterance (the wake phrases, the person's own words).
+    /// The system questions that open a session (supported locales, best
+    /// format, prepare) share one deadline from entry: past it the init
+    /// throws `FinalizeTimeout`, which callers already read as the Apple
+    /// recognizer being unavailable (the other voice path, then the
+    /// existing message), never as a new failure.
     public init(locale: String, format: AudioFormat, providerRawID: String = "apple-speech", finalizeTimeout: Duration = .seconds(10),
-                contextualStrings: [String] = []) async throws {
+                contextualStrings: [String] = [], sessionInitTimeout: Duration = .seconds(10),
+                clock: any Clock<Duration> = SuspendingClock()) async throws {
         self.format = format
         self.localeBCP47 = AppleSpeechLocales.normalized(locale)
         self.providerRawID = providerRawID
@@ -99,12 +127,21 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         let transcriber = SpeechTranscriber(locale: speechLocale, preset: Self.preset)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
 
-        let supported = await SpeechTranscriber.supportedLocales
+        // One deadline from entry for the three system questions, through
+        // the shared slot: whichever of them never answers, the init gives
+        // up at the budget and the caller falls back as it already does
+        // when Apple speech is unavailable.
+        let deadline = Deadline(clock: clock, budget: sessionInitTimeout)
+        let supported = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
+            await SpeechTranscriber.supportedLocales
+        }
         guard supported.contains(where: { $0.identifier == speechLocale.identifier }) else {
             throw VersaillesError.unsupported("Locale \(locale) is not supported by SpeechTranscriber")
         }
 
-        let bestFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        let bestFormat = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
+            await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        }
         guard let resolved = bestFormat ?? PCMDataEncoder.avFormat(for: format) else {
             throw VersaillesError.invalidInput("Unsupported audio format for SpeechAnalyzer")
         }
@@ -115,7 +152,11 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         state = State(heardAt: UtteranceClock(rate: target.sampleRate))
 
         do {
-            try await analyzer.prepareToAnalyze(in: target)
+            try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
+                try await analyzer.prepareToAnalyze(in: target)
+            }
+        } catch is FinalizeTimeout {
+            throw FinalizeTimeout()
         } catch {
             throw VersaillesError.providerUnavailable("SpeechAnalyzer prepare failed: \(error.localizedDescription)")
         }
