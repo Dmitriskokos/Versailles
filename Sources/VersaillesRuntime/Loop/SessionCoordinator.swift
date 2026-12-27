@@ -7109,6 +7109,9 @@ public actor SessionCoordinator {
             return .stopTurnLimitReached
         }
 
+        // Behind the lock, a system window or an unknown screen no step acts: a system setting, which never
+        // reaches the executor, would change the computer unseen, and a question would wait for nobody.
+        if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
         // The drawn cursor of the request before is a window of ours: the check below must not find it over the target.
         await dependencies.executor.pointerGone()
         guard !Task.isCancelled, activeTurnGeneration == generation else {
@@ -11285,8 +11288,12 @@ public actor SessionCoordinator {
                     }
                     await presentNotice(warning, generation: generation)
                 }
+                // The warning waited: the person may have left, or the system may be asking now. Checked again
+                // right before changing anything, and before falling back to the system's own page.
+                if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A stop said over the warning leaves it on.
                 result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
+                if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A system that wants an administrator: the person can still do it on its own page.
                 if result == .failed, canContinueGeneration(generation) { openedSettings = await dependencies.controls.showWiFiSettings() }
             }
