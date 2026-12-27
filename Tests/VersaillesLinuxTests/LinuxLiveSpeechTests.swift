@@ -176,7 +176,7 @@ private final class UnansweredOverlay: Overlay {
         /// "Ativar escuta": the microphone goes on for what comes next, until told otherwise.
         func converse() async throws {
             await assembly.listenOn()
-            isNow()
+            try await isNow()
             try await talks(until: "it hears the person") { assembly.voiceOfTheSession?.isHearing == true }
         }
         /// The person stops talking, and the room is quiet until something happens.
