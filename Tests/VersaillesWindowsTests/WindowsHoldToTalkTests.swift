@@ -176,11 +176,12 @@ import WinSDK
 
     @Test func whatIsSaidWhileTheRequestBeforeEndsIsKeptWhole() async throws {
         let bench = Bench(), said = (1...40).map(Int16.init)
-        #expect(await waiting(bench, during: {
+        let itsTurnCame = await waiting(bench, during: {
             bench.say(said)
             bench.shortcut(.released, at: 400)
-            #expect(bench.toldToWait == 1, "the pill says it was heard")
-        }))
+        })
+        #expect(itsTurnCame)
+        #expect(bench.toldToWait == 1, "the pill says it was heard")
         // Whoever else listened meanwhile cut the line.
         bench.microphone.theHoldIsNext()
         #expect(try await bench.heard() == said)
@@ -191,14 +192,15 @@ import WinSDK
     @Test("a tap, another key, a closed bar and a question end the wait at once", arguments: ["tap", "another key", "closed", "question"])
     func whatIsNotSaidWaitsForNothing(_ why: String) async throws {
         let bench = Bench()
-        #expect(await !waiting(bench, during: {
+        let itsTurnCame = await waiting(bench, during: {
             switch why {
             case "tap": bench.shortcut(.released, at: 200)
             case "another key": bench.shortcut(.cancelled, at: 700)
             case "closed": bench.hold.closed()
             default: bench.hold.stopsWaiting()
             }
-        }, turnComes: false))
+        }, turnComes: false)
+        #expect(!itsTurnCame)
         #expect(bench.toldToWait == 0)
         #expect(bench.hold.isSpeaking == (why == "question"), "only then the person is told: they still speak")
     }
