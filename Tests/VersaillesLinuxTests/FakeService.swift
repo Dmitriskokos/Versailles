@@ -8,6 +8,8 @@ import Synchronization
 /// what it is asked, and answers with what the test writes, as GLib writes values. Nil refuses.
 final class FakeService: @unchecked Sendable {
     typealias Answer = @Sendable (_ path: String, _ method: String, _ arguments: BusValue) -> String?
+    /// The answer of a service that hangs: none at all.
+    static let silence = "silence"
 
     /// What to give to the code under test in place of the bus of the computer.
     let bus: SessionBus
@@ -62,6 +64,7 @@ final class FakeService: @unchecked Sendable {
         guard let text = answer(path, method, arguments) else {
             return g_dbus_method_invocation_return_dbus_error(invocation, "org.freedesktop.DBus.Error.AccessDenied", "No")
         }
+        guard text != Self.silence else { return }
         g_dbus_method_invocation_return_value(invocation, g_variant_parse(nil, text, nil, nil, nil))
     }
 }

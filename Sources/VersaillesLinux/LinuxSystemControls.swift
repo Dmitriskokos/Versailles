@@ -19,12 +19,20 @@ extension SystemControls {
             }, write: { versailles_set_dark_mode(on ? 1 : 0) != 0 })
         }
         controls.setBrightness = { change in
-            await SystemControls.brightness(change, levels: Backlight.read(session)?.levels ?? [], read: { Backlight.read(session)?.level },
-                                            write: { Backlight.set($0, on: session) })
+            let screen = Patience()
+            let levels = screen.ask { try Backlight.read(session) }?.levels ?? []
+            guard !screen.isSilent else { return .unanswered }
+            return screen.told(await SystemControls.brightness(
+                change, levels: levels, read: { screen.ask { try Backlight.read(session) }?.level },
+                write: { Backlight.set($0, on: session) }, pause: { await screen.pause() }))
         }
-        controls.isWiFiOn = { WiFi.isOn(system) }
+        controls.isWiFiOn = { try WiFi.isOn(system) }
+        controls.keepsInternetWithoutWiFi = { try WiFi.hasInternetByCable(system) }
         controls.setWiFi = { on in
-            await SystemControls.settle({ $0 == on }, read: { WiFi.isOn(system) }, write: { WiFi.set(on, on: system) })
+            let network = Patience()
+            return network.told(await SystemControls.settle(
+                { $0 == on }, read: { network.ask { try WiFi.isOn(system) } }, write: { WiFi.set(on, on: system) },
+                pause: { await network.pause() }))
         }
         controls.showWiFiSettings = {
             struct Program: Encodable { var app = "gnome-wifi-panel.desktop" }
@@ -32,6 +40,32 @@ extension SystemControls {
         }
         return controls
     }
+}
+
+/// The service behind one change: once it stops answering it has what is left of 3 s, and its silence is not told as
+/// "there is none".
+private final class Patience {
+    private let end = ContinuousClock.now.advanced(by: .seconds(3))
+    private(set) var isSilent = false
+    private var isOver: Bool { isSilent && ContinuousClock.now >= end }
+
+    func ask<Value>(_ question: () throws -> Value?) -> Value? {
+        guard !isOver else { return nil }
+        do {
+            let answer = try question()
+            isSilent = false
+            return answer
+        } catch {
+            isSilent = true
+            return nil
+        }
+    }
+
+    func pause() async {
+        if !isOver { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    func told(_ result: SettingResult) -> SettingResult { isSilent && result != .changed && result != .already ? .unanswered : result }
 }
 
 /// The light behind the screen, which GNOME 50 keeps in Mutter (`org.gnome.Mutter.DisplayConfig`). A desktop monitor has none there.
@@ -47,8 +81,8 @@ private struct Backlight {
     var levels: [Float] { highest - lowest > 256 ? [] : (0...(highest - lowest)).map { Float($0) / Float(highest - lowest) } }
 
     /// The first screen that is on and says how bright it is.
-    static func read(_ bus: SessionBus) -> Backlight? {
-        let property = bus.callNow(name, path, "org.freedesktop.DBus.Properties", "Get", [.text(name), .text("Backlight")])?[0]
+    static func read(_ bus: SessionBus) throws -> Backlight? {
+        let property = try bus.ask(name, path, "org.freedesktop.DBus.Properties", "Get", [.text(name), .text("Backlight")])?[0]
         guard let serial = property?[0]?.whole else { return nil }
         for screen in property?[1]?.list ?? [] where screen["active"]?.flag != false {
             guard let connector = screen["connector"]?.text, let value = screen["value"]?.whole,
@@ -58,10 +92,15 @@ private struct Backlight {
         return nil
     }
 
+    /// With no answer it may still have been done: reading it back tells.
     static func set(_ level: Float, on bus: SessionBus) -> Bool {
-        guard let screen = read(bus) else { return false }
-        let value = screen.lowest + Int((max(0, min(1, level)) * Float(screen.highest - screen.lowest)).rounded())
-        return bus.callNow(name, path, name, "SetBacklight", [.unsigned(screen.serial), .text(screen.connector), .int(Int32(value))]) != nil
+        do {
+            guard let screen = try read(bus) else { return false }
+            let value = screen.lowest + Int((max(0, min(1, level)) * Float(screen.highest - screen.lowest)).rounded())
+            return try bus.ask(name, path, name, "SetBacklight", [.unsigned(screen.serial), .text(screen.connector), .int(Int32(value))]) != nil
+        } catch {
+            return true
+        }
     }
 }
 
@@ -69,21 +108,42 @@ private struct Backlight {
 private enum WiFi {
     private static let name = "org.freedesktop.NetworkManager", path = "/org/freedesktop/NetworkManager"
 
-    private static func value(_ property: String, of object: String, _ interface: String, on bus: SessionBus) -> BusValue? {
-        bus.callNow(name, object, "org.freedesktop.DBus.Properties", "Get", [.text(interface), .text(property)])?[0]
+    private static func value(_ property: String, of object: String, _ interface: String, on bus: SessionBus) throws -> BusValue? {
+        try bus.ask(name, object, "org.freedesktop.DBus.Properties", "Get", [.text(interface), .text(property)])?[0]
+    }
+
+    private static func hasDevice(on bus: SessionBus, where matches: (_ property: (String) throws -> Int?) throws -> Bool) throws -> Bool {
+        let devices = try bus.ask(name, path, name, "GetDevices", [])?[0]?.list ?? []
+        return try devices.compactMap(\.text).contains { device in
+            try matches { try value($0, of: device, name + ".Device", on: bus)?.whole }
+        }
     }
 
     /// Nil on a computer with no Wi-Fi adapter.
-    static func isOn(_ bus: SessionBus) -> Bool? {
+    static func isOn(_ bus: SessionBus) throws -> Bool? {
         // 2: an adapter of Wi-Fi.
-        guard let devices = bus.callNow(name, path, name, "GetDevices", [])?[0]?.list,
-              devices.contains(where: { $0.text.flatMap { value("DeviceType", of: $0, name + ".Device", on: bus) }?.whole == 2 }),
-              let on = value("WirelessEnabled", of: path, name, on: bus)?.flag else { return nil }
+        guard try hasDevice(on: bus, where: { try $0("DeviceType") == 2 }),
+              let on = try value("WirelessEnabled", of: path, name, on: bus)?.flag else { return nil }
         // A switch on the computer may keep it off whatever is written here.
-        return on && value("WirelessHardwareEnabled", of: path, name, on: bus)?.flag != false
+        return try on && value("WirelessHardwareEnabled", of: path, name, on: bus)?.flag != false
     }
 
+    /// A cable that is connected and, by the check NetworkManager makes, reaches the internet by itself.
+    static func hasInternetByCable(_ bus: SessionBus) throws -> Bool {
+        // 1: a cable. 100: connected. 4: the whole internet.
+        try hasDevice(on: bus) { property in
+            try property("DeviceType") == 1 && property("State") == 100
+                && (property("Ip4Connectivity") == 4 || property("Ip6Connectivity") == 4)
+        }
+    }
+
+    /// With no answer it may still have been done: reading it back tells.
     static func set(_ on: Bool, on bus: SessionBus) -> Bool {
-        bus.callNow(name, path, "org.freedesktop.DBus.Properties", "Set", [.text(name), .text("WirelessEnabled"), .boxed(.flag(on))]) != nil
+        do {
+            return try bus.ask(name, path, "org.freedesktop.DBus.Properties", "Set",
+                               [.text(name), .text("WirelessEnabled"), .boxed(.flag(on))]) != nil
+        } catch {
+            return true
+        }
     }
 }

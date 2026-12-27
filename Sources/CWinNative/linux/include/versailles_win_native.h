@@ -161,6 +161,8 @@ int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]
 // the streams too quiet to be heard. -1 = unknown.
 int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pids, int capacity);
 // Device id of the default output. for_listening: NULL for headphones and muted too, not only for none.
+// Whether the sound server answers at all.
+int versailles_win_audio_answers(void);
 char* versailles_win_default_output(int for_listening);
 // 0...1, or -1 when the device is not connected.
 float versailles_win_output_volume(const char* device_id_utf8);

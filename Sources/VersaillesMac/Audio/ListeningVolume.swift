@@ -11,9 +11,15 @@ public protocol SoundOutput: Sendable {
     /// Only a request that names a level takes the mute off, and only one taken back puts it on again: listening leaves it alone.
     func isMuted(_ output: String) -> Bool
     func setMuted(_ isMuted: Bool, of output: String) -> Bool
+    /// Whether the sound system answers at all: one that does not is not an output with no volume.
+    var isAnswering: Bool { get }
     /// From 0 to 1; nil when the output is not connected.
     func volume(of output: String) -> Float?
     func setVolume(_ volume: Float, of output: String) -> Bool
+}
+
+extension SoundOutput {
+    public var isAnswering: Bool { true }
 }
 
 /// Lowers the sound of the Mac while the person speaks, so the microphone hears them and not the music, and gives the
@@ -179,17 +185,18 @@ public actor ListeningVolume: SoundSilencing, SoundLevelKeeping {
     public func setVolume(percent: Int) async -> SettingResult {
         guard (0...100).contains(percent), !Task.isCancelled else { return .failed }
         giveBackNow()
-        guard let device = output.currentOutput(), let before = output.volume(of: device) else { return .unavailable }
+        func failing(_ result: SettingResult) -> SettingResult { output.isAnswering ? result : .unanswered }
+        guard let device = output.currentOutput(), let before = output.volume(of: device) else { return failing(.unavailable) }
         func matches(_ value: Float) -> Bool { (value * 100).rounded() == Float(percent) }
         // Who names a level wants to hear it, as who moves the system's own slider does. Zero leaves the mute as it is.
         let unmutes = percent > 0 && output.isMuted(device)
         if matches(before), !unmutes { return .already }
         guard matches(before) || output.setVolume(Float(percent) / 100, of: device),
-              !unmutes || output.setMuted(false, of: device) else { return .failed }
+              !unmutes || output.setMuted(false, of: device) else { return failing(.failed) }
         // Core Audio may publish the change after its write returns.
         for attempt in 0...4 {
             if attempt > 0 { try? await sleep(Self.step) }
-            guard !Task.isCancelled, output.currentOutput() == device, let after = output.volume(of: device) else { return .failed }
+            guard !Task.isCancelled, output.currentOutput() == device, let after = output.volume(of: device) else { return failing(.failed) }
             if matches(after), !(unmutes && output.isMuted(device)) { return .changed }
         }
         return .failed

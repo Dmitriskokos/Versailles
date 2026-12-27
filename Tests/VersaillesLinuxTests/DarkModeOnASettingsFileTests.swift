@@ -6,11 +6,40 @@ import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
-/// "ativa o modo escuro" by the app's own session, over settings kept in a file. It changes the appearance, so it runs only with them
-/// there: `GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME=$(mktemp -d) swift test --filter DarkModeOnASettingsFileTests`.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["GSETTINGS_BACKEND"] == "keyfile"), .timeLimit(.minutes(1)))
+/// "ativa o modo escuro" by the app's own session, over settings kept in a file of its own. It runs in a process of its own, set up
+/// before anything reads a setting: the appearance of this computer is never touched.
+@Suite(.timeLimit(.minutes(1)))
 struct DarkModeOnASettingsFileTests {
-    @Test func theAppearanceSaidIsWrittenOnlyWhenItDiffers() async throws {
+    @Test func theAppearanceSaidIsWrittenOnlyWhenItDiffers() async {
+        await #expect(processExitsWith: .success) {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "versailles-dark-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            setenv("GSETTINGS_BACKEND", "keyfile", 1)
+            setenv("XDG_CONFIG_HOME", folder.path, 1)
+            // The one key the app touches, so that it runs on a computer with no GNOME installed.
+            setenv("GSETTINGS_SCHEMA_DIR", folder.path, 1)
+            try DarkModeOnASettingsFileTests.writeSchema(in: folder)
+            try await DarkModeOnASettingsFileTests.say()
+        }
+    }
+
+    private static func writeSchema(in folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let schema = """
+            <schemalist>
+              <enum id="org.gnome.desktop.GDesktopColorScheme">
+                <value nick="default" value="0"/><value nick="prefer-dark" value="1"/><value nick="prefer-light" value="2"/>
+              </enum>
+              <schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+                <key name="color-scheme" enum="org.gnome.desktop.GDesktopColorScheme"><default>'default'</default></key>
+              </schema>
+            </schemalist>
+            """
+        try schema.write(to: folder.appending(path: "org.gnome.desktop.interface.gschema.xml"), atomically: true, encoding: .utf8)
+        _ = try run("/usr/bin/glib-compile-schemas", [folder.path])
+    }
+
+    private static func say() async throws {
         let bench = try Bench()
         defer { bench.end() }
         let overlay = FakeOverlay()
@@ -38,11 +67,13 @@ struct DarkModeOnASettingsFileTests {
         await assembly.stop()
     }
 
-    private func scheme() throws -> String { try gsettings("get", "org.gnome.desktop.interface", "color-scheme") }
+    private static func scheme() throws -> String { try gsettings("get", "org.gnome.desktop.interface", "color-scheme") }
 
-    private func gsettings(_ arguments: String...) throws -> String {
+    private static func gsettings(_ arguments: String...) throws -> String { try run("/usr/bin/gsettings", arguments) }
+
+    private static func run(_ tool: String, _ arguments: [String]) throws -> String {
         let program = Process(), output = Pipe()
-        program.executableURL = URL(fileURLWithPath: "/usr/bin/gsettings")
+        program.executableURL = URL(fileURLWithPath: tool)
         program.arguments = arguments
         program.standardOutput = output
         try program.run()

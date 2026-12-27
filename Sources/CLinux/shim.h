@@ -69,6 +69,13 @@ static inline int versailles_extension_turn_on(const char *extension) {
     return done;
 }
 
+// Nothing came back over D-Bus: the call ran out of time, or the other side is gone. Anything else is an answer, a refusal too.
+static inline int versailles_is_no_answer(const GError *error) {
+    return g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CLOSED)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT);
+}
+
 // Light or dark, where the desktop keeps it. NULL when it has no such choice.
 static inline GSettings *versailles_appearance(void) {
     // Asking for settings nobody installed ends the program.
