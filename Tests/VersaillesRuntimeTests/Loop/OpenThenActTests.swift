@@ -82,6 +82,32 @@ struct OpenThenActTests {
         #expect(did.asked == 1 && did.done == ["title0"] && !did.shown.contains(OpenThenAct.alreadyStoppedMessage()), "\(did)")
     }
 
+    /// Its button says "Pause" for good, and it never started: one press would start it.
+    @Test("one that did not start under a button that never changes is not started", arguments: VideoBrowser.all)
+    func neverStartsUnderOneName(browser: VideoBrowser) async {
+        for (tellsTime, elsewhere) in [(true, false), (false, false), (true, true), (false, true)] {
+            let page = VideoStand.Page(browser: browser, isList: true, startsByItself: false, alwaysSaysPlay: false, tellsTime: tellsTime)
+            let did = await VideoSession.say(Self.pausing[0], page, soundElsewhere: elsewhere)
+            #expect(did.asked == 0 && did.done == ["title0"] && !did.plays && did.errors.count == 1, "\(tellsTime) \(elsewhere) \(did)")
+        }
+    }
+
+    /// It plays in silence under a button that says "Play": its time says so.
+    @Test("one that plays in silence is not called stopped", arguments: VideoBrowser.all)
+    func playsInSilenceUnderOneName(browser: VideoBrowser) async {
+        let did = await VideoSession.say(Self.pausing[0], .init(browser: browser, isList: true, alwaysSaysPlay: true, muted: true))
+        #expect(did.done == ["title0"] && did.errors.count == 1 && !did.shown.contains(OpenThenAct.alreadyStoppedMessage()), "\(did)")
+    }
+
+    @Test("a player that takes its time is not pressed twice", arguments: VideoBrowser.all)
+    func aSlowPlayer(browser: VideoBrowser) async {
+        for elsewhere in [false, true] {
+            let page = VideoStand.Page(browser: browser, isList: true, keyReachesIt: false, toggleDelay: .milliseconds(1_500))
+            let did = await VideoSession.say(Self.pausing[0], page, soundElsewhere: elsewhere)
+            #expect(did.asked == 0 && did.done == ["title0", "video-play"] && !did.plays && did.errors.isEmpty, "\(elsewhere) \(did)")
+        }
+    }
+
     @Test("reads two parts, a video and what is done to its player", arguments: [
         ("abre o vídeo do gato astronauta e pausa", ScreenIntent.media(.pause)), ("abre o vídeo do gato, depois pausa", .media(.pause)),
         ("abre o vídeo do gato astronauta e coloca em tela cheia", .fullScreen(enter: true)), ("abre o vídeo do gato astronauta e avança 1 minuto", .skip(seconds: 60)),

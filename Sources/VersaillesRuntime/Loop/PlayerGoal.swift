@@ -33,7 +33,10 @@ struct PlayerGoal: Sendable {
     var heard: Bool?
     private let since: ContinuousClock.Instant
 
-    init(_ end: End, at now: ContinuousClock.Instant) { (self.end, since) = (end, now) }
+    /// Not `isNameProof`: only its time, or a sound that comes or goes, tells it.
+    init(_ end: End, heard: Bool? = nil, isNameProof: Bool = true, at now: ContinuousClock.Instant) {
+        (self.end, self.heard, wasCalledSo, since) = (end, heard, !isNameProof, now)
+    }
 
     /// The button that `transcript`, a play or a pause and nothing else, was answered with. Nil for any other step.
     init?(_ transcript: Transcript, pressed action: Action, on snapshot: AccessibilitySnapshot?, at now: ContinuousClock.Instant) {

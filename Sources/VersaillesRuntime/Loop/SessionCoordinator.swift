@@ -4628,13 +4628,19 @@ public actor SessionCoordinator {
         }
         guard canContinueGeneration(generation) else { return nil }
         guard reading == .unsure || reading == .notSo && tells else { return reading }
-        diagnose("player \(reading == .unsure ? "tells neither" : "still not as asked"); told the person")
+        await tellMissed(goal, isKnown: reading == .notSo, generation: generation)
+        return nil
+    }
+
+    /// The turn ends with the player not as asked, or with nothing that tells whether it is.
+    private func tellMissed(_ goal: PlayerGoal, isKnown: Bool, generation: UInt64) async {
+        guard canContinueGeneration(generation) else { return }
+        diagnose("player \(isKnown ? "still not as asked" : "tells neither"); told the person")
         launchDetachedTeardownIfActive(generation: generation)
-        await presentFailure(goal.message(isKnown: reading == .notSo), generation: generation)
-        guard canContinueGeneration(generation) else { return nil }
+        await presentFailure(goal.message(isKnown: isKnown), generation: generation)
+        guard canContinueGeneration(generation) else { return }
         await emitTiming(stage: .turnFinished, detail: "failed")
         await transition(to: .idle, detail: nil, expectedGeneration: generation)
-        return nil
     }
 
     /// One reading is all it takes when the player shows at once that it did as asked. One that does not is looked at for as long as it may be late.
@@ -5291,14 +5297,28 @@ public actor SessionCoordinator {
             } catch { return canContinueGeneration(generation) }
         }
         guard let screen = currentObservation?.snapshot else { return true }
-        if goal.reading(on: screen, at: timeSource.now()) == .notSo, let action = goal.action(on: screen, at: timeSource.now()) {
-            if let button = goal.button(on: screen) { goal = goal.pressing(button, heard: await dependencies.mediaPlayback?.isAudioPlaying()) }
+        if goal.reading(on: screen, at: timeSource.now()) == .notSo {
+            // Its button may have one name for good: pressed with nothing else that says it plays, it would start it.
+            let sound = await dependencies.mediaPlayback?.isAudioPlaying()
+            if !wasSilent || sound != true {
+                let started = await self.look(for: PlayerGoal(.playing, heard: sound, isNameProof: false, at: timeSource.now()), generation: generation)
+                guard started == .so else {
+                    await tellMissed(goal, isKnown: false, generation: generation)
+                    return false
+                }
+            }
+            guard let screen = currentObservation?.snapshot, let action = goal.action(on: screen, at: timeSource.now()) else {
+                await tellMissed(goal, isKnown: false, generation: generation)
+                return false
+            }
+            goal.press(goal.button(on: screen), heard: await dependencies.mediaPlayback?.isAudioPlaying())
             var press = step(on: action, origin: .fastPath)
-            press.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: goal.intent, on: screen)
+            press.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.pause), on: screen)
             let pressed = await runSingleStep(
                 press, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation, reobserveAfter: false, picture: false)
             guard await goesOn(after: pressed, generation: generation) else { return false }
-            return await sees(goal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil
+            var asked: PlayerGoal? = goal
+            return await sees(&asked, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil
         }
         if isPlaying {
             // It shows no button of its own. When it is all that is heard, the key reaches it. A button that still says it is stopped is in doubt:
@@ -5313,7 +5333,13 @@ public actor SessionCoordinator {
                 step(on: ScreenIntentResolver.mediaKey, origin: .fastPath), turnDeadline: turnDeadline, executedSteps: &executedSteps,
                 generation: generation, reobserveAfter: false, picture: false)
             guard await goesOn(after: pressed, generation: generation) else { return false }
-            return await sees(goal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil
+            var asked: PlayerGoal? = goal
+            return await sees(&asked, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil
+        }
+        // It went on from its start while its button said that it was stopped.
+        if let second = ScreenIntentResolver.mediaPosition(in: screen), second > 1 {
+            await tellMissed(goal, isKnown: false, generation: generation)
+            return false
         }
         await presentNotice(OpenThenAct.alreadyStoppedMessage(), generation: generation, state: .acting)
         return canContinueGeneration(generation)
