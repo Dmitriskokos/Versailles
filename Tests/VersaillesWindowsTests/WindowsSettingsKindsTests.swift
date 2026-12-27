@@ -90,6 +90,12 @@ private extension HiddenSettings {
         (.status(.accent, "recomendado"), "status\taccent\trecomendado"),
         (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
         (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
+        (.row("Frases", "Dica", on: .parted), "row\tFrases\tDica\t\tparted"),
+        (.row("", on: .joined), "row\t\t\t\tjoined"),
+        (.button("add", "Adicionar", .add), "button\tadd\tAdicionar\tadd\t"),
+        (.icon("a", "Remover a frase", .minus), "button\ta\tRemover a frase\ticon\t\t\u{E738}"),
+        (.text("t", value: "v", width: 260), "text\tt\tv\t260\t"),
+        (.text("t", value: "v", width: 260, hint: "h", name: "Frase 1"), "text\tt\tv\t260\th\tFrase 1"),
         (.column(.left), "column\tleft"),
         (.ring(1, of: 2, label: "1 de 2 permissões"), "ring\t1\t2\t1 de 2 permissões"),
     ])
@@ -386,6 +392,56 @@ extension WindowsPillTests {
         defer { settings.host.stop() }
         settings.size(760, 520, scale: scale)
         #expect(settings.misplaced(scale: scale) == [])
+    }
+
+    // A card of many rows.
+
+    private func card(_ phrases: [String] = ["Um nome", "Outro nome"]) -> [SettingsLine] {
+        [.page(.voice, title: "Primeira"),
+         .row("Ouvir", String(repeating: "Explica o que isto faz. ", count: 12)), .toggle("on", false, side: .left),
+         .row("Frases", "Uma dica curta.", on: .parted), .button("add", "Adicionar", .add), .button("back", "Voltar")]
+            + phrases.enumerated().flatMap { number, phrase -> [SettingsLine] in
+                [.row("", on: .joined), .text("phrase:\(number)", value: phrase, width: 200, name: "Frase \(number + 1)"),
+                 .icon("remove:\(number)", "Remover a frase \(phrase)", .minus)]
+            }
+            + [.row("Tolerância", on: .joined), .tabs("much", value: "a", [.init(value: "a", title: "Exata"), .init(value: "b", title: "Normal")]),
+               .row("Testar", "Veja se chega bem.", on: .parted), .button("test", "Testar"),
+               .row("Fora do cartão"), .toggle("other", true)]
+    }
+
+    @Test(arguments: [96, 144, 240]) func aFieldIsAsWideAsItsCardAndTheWordsOfASwitchGoUnderIt(_ scale: Int) throws {
+        let settings = HiddenSettings(card())
+        defer { settings.host.stop() }
+        let px = { $0 * scale / 96 }
+        for (width, height) in [(864, 554), (760, 520)] {
+            settings.size(width, height, scale: scale)
+            #expect(settings.misplaced(scale: scale) == [])
+            func place(_ name: String) throws -> RECT { settings.place(of: try settings.button(name)) }
+            let field = settings.place(of: settings.fields[0]), minus = try place("Remover a frase Um nome"), ring = Int32(px(4))
+            #expect(Int(field.right - field.left) > px(width - 150))
+            #expect(minus.left >= field.right && minus.top < field.bottom && minus.bottom > field.top)
+            let toggle = settings.place(of: try #require(settings.controls("BUTTON").first { settings.text($0) == "Ouvir" }))
+            let words = settings.place(of: try #require(settings.controls("STATIC").first { settings.text($0).hasPrefix("Explica") }))
+            #expect(words.top >= toggle.bottom - ring && abs(words.left - toggle.left - ring) <= 1, "under the switch, from its left")
+            #expect(Int(words.right - words.left) > px(width - 80), "as wide as the card")
+            #expect(try place("Adicionar").right <= place("Voltar").left)
+        }
+    }
+
+    @Test func aScreenReaderKnowsWhichPhraseItIs() throws {
+        let settings = HiddenSettings(card())
+        defer { settings.host.stop() }
+        var read = try settings.read()
+        for line in ["Edit | Frase 1 | Um nome", "Edit | Frase 2 | Outro nome", "Button | Remover a frase Um nome", "Button | Remover a frase Outro nome",
+                     "Button | Adicionar | Frases"] {
+            #expect(read.contains(line), "\(line) in \(read)")
+        }
+        #expect(read.contains { $0.hasPrefix("CheckBox | Ouvir | Explica") }, "\(read)")
+        settings.update(card(["Um nome", "Mais um"]))
+        read = try settings.read()
+        #expect(read.contains("Button | Remover a frase Mais um") && read.contains("Edit | Frase 2 | Mais um"), "\(read)")
+        SendMessageW(try settings.button("Remover a frase Mais um"), UINT(BM_CLICK), 0, 0)
+        #expect(settings.heard() == ["remove:1="])
     }
 
     /// For the eye, as in `pictures`.

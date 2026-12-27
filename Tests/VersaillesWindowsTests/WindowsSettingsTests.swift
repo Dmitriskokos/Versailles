@@ -87,7 +87,7 @@ struct Bench {
 extension SettingsLine {
     var id: String? {
         switch self {
-        case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
+        case let .toggle(id, _, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _, _), let .secret(id, _, _),
              let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _, _, _), let .tabs(id, _, _), let .handle(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
         default: nil
         }
@@ -184,11 +184,12 @@ extension SettingsLine {
             // There is something to restore now, "Enviar ou publicar" holds the line below it: `WindowsConfirmationsPageTests`,
             // and the test of the name no longer asks for its switch: `WindowsWakeTestTests`.
             if id == "words" {
-                let withoutWord = rhs.filter { $0 != .row(value) && $0.id != "words.remove:\(value)" }
+                let withoutWord = rhs.filter { $0 != .row(value, on: .joined) && $0.id != "words.remove:\(value)" }
                 let onlyWords = zip(lhs, withoutWord).allSatisfy { $0 == $1 || $0.id == "words" }
                 #expect(lhs.count == withoutWord.count && onlyWords, "\(id)")
             } else {
-                let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete"].contains($0.id) }
+                let removal = id.replacingOccurrences(of: "wake.phrase:", with: "wake.phrase.remove:") // it says which phrase it takes away
+                let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete", removal].contains($0.id) }
                 #expect(lhs.count == rhs.count && (isAlone || ["confirm.sendOrPublish", "wake.enabled"].contains(id)), "\(id)")
             }
             if case let .toggle(_, on, _, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
@@ -545,9 +546,9 @@ extension SettingsLine {
         await bench.take("words\t GitHub ,, Fulana\r\nde Exemplo, github, -")
         #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "Fulana", "de Exemplo"])
         var lines = await bench.settings.lines
-        #expect(lines.contains(.icon("words.remove:GitHub", "Remover “GitHub”", .remove)))
-        #expect(lines.contains(.icon("words.remove:Fulana", "Remover “Fulana”", .remove)))
-        #expect(lines.contains(.icon("words.remove:de Exemplo", "Remover “de Exemplo”", .remove)))
+        #expect(lines.contains(.icon("words.remove:GitHub", "Remover “GitHub”", .minus)))
+        #expect(lines.contains(.icon("words.remove:Fulana", "Remover “Fulana”", .minus)))
+        #expect(lines.contains(.icon("words.remove:de Exemplo", "Remover “de Exemplo”", .minus)))
         #expect(lines.contains(.text("words", value: "-", width: 200, hint: "Outra palavra")))
         #expect(lines.contains(.status(.bad, "Falta uma letra ou um número.")))
         #expect(bench.asked.take() == ["session"])
@@ -557,7 +558,7 @@ extension SettingsLine {
         #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "Fulana", "de Exemplo"])
         lines = await bench.settings.lines
         #expect(lines.contains(.status(.plain, "GitHub já está na lista.")))
-        #expect(lines.contains(.row("GitHub", "Já está na lista.")))
+        #expect(lines.contains(.row("GitHub", "Já está na lista.", on: .joined)))
         #expect(bench.asked.take().isEmpty)
 
         // A word over the maximum length stays in the draft with its reason.
@@ -569,7 +570,7 @@ extension SettingsLine {
         // Removing a word updates the list and rebuilds the session.
         await bench.take("words.remove:Fulana\t")
         #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "de Exemplo"])
-        #expect(await !bench.settings.lines.contains(.icon("words.remove:Fulana", "Remover “Fulana”", .remove)))
+        #expect(await !bench.settings.lines.contains(.icon("words.remove:Fulana", "Remover “Fulana”", .minus)))
         #expect(bench.asked.take() == ["session"])
 
         // Filling to the limit hides the field, collapses past 12 with Show All / Show Fewer, and re-enables after remove.
@@ -620,7 +621,7 @@ extension SettingsLine {
         #expect(WakeSettings.load(from: bench.defaults, preferredLanguages: ["pt-BR"]).phrases == ["Versailles", "Oi Versailles"])
         #expect(changed.take().isEmpty)
         let invalidLines = await bench.settings.lines
-        #expect(invalidLines.contains(.text("wake.phrase:1", value: "oi", width: 260, hint: "Ex.: Versailles")))
+        #expect(invalidLines.contains(.text("wake.phrase:1", value: "oi", width: 260, hint: "Ex.: Versailles", name: "Frase 1")))
         #expect(invalidLines.contains(.status(.bad, WakeSettingsText.problem(.noNameWord, preferredLanguages: ["pt-BR"]))))
 
         // Duplicate draft resolves automatically when the conflicting row is removed.
@@ -638,11 +639,11 @@ extension SettingsLine {
             await bench.take("\(newest)\tChamada\(number)")
         }
         #expect(WakeSettings.load(from: bench.defaults, preferredLanguages: ["pt-BR"]).phrases.count == WakeSettings.maximumPhrases)
-        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", enabled: false)))
+        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", .add, enabled: false)))
 
         await bench.take("wake.phrase.restore\t")
         #expect(WakeSettings.load(from: bench.defaults, preferredLanguages: ["pt-BR"]).phrases == ["Versailles", "Oi Versailles"])
-        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", enabled: true)))
+        #expect(await bench.settings.lines.contains(.button("wake.phrase.add", "Adicionar frase", .add, enabled: true)))
 
         await bench.take("wake.phrase.add\t", "window.closed\t")
         #expect(await bench.settings.lines.filter { $0.id?.hasPrefix("wake.phrase:") == true }.count == 2)

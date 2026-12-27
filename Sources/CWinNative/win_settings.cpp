@@ -81,8 +81,9 @@ struct Item {
     int width = 0;             // of a field; how much, of a progress; how many lines, of what is tall
     bool on = false, enabled = true;
     bool story = false, footer = false, leftSide = false;
-    std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, or bare
+    std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, bare, or the card before it goes on: joined, or parted by a line
     bool lead = false;  // a switch before the words of its row
+    bool shared = false; // in a card of many rows: the words under a title, and what the row has
     bool inRow = false; // the state of a provider, as heavy as its name
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
@@ -237,6 +238,7 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             item.width = _wtoi(field(3).c_str());
             item.detail = field(4);
             item.help = sentences(rowDetail, item.detail);
+            if (kind == L"text" && !field(5).empty()) item.text = field(5);
         } else if (kind == L"secret") {
             item.kind = Kind::Secret;
             item.text = rowTitle;
@@ -395,8 +397,8 @@ constexpr struct { int size, weight; const wchar_t *name, *older; } kFaces[Faces
 // ---------------------------------------------------------------------------
 
 // What the page draws behind a row: a card, or, where the Mac has none, only the line that ends the row.
-// A capsule is behind choices side by side.
-struct Panel : RECT { bool open = false, line = false, capsule = false; std::wstring mark; };
+// A capsule is behind choices side by side. In a card of many rows, each is a share of the text color over the card.
+struct Panel : RECT { bool open = false, line = false, capsule = false, shared = false; std::wstring mark; };
 
 // A row being dragged by its handle: until it ends, the page draws a picture of each row, and the controls are out of sight.
 struct Drag {
@@ -425,7 +427,7 @@ struct Window {
     UINT dpi = 96;
     Theme theme;
     HFONT fonts[Faces]{};
-    HBRUSH fieldBrush = nullptr, keyBrush = nullptr;
+    HBRUSH fieldBrush = nullptr, keyBrush = nullptr, panelBrush = nullptr;
     IAccPropServices* names = nullptr;
     Changed changed;
     std::string waiting; // an update that came in the middle of a click or of a choice
@@ -480,6 +482,8 @@ bool isButton(const Item& item) { return item.kind == Kind::Button || item.kind 
 bool isIcon(const Item& item) { return item.kind == Kind::Button && item.look == L"icon"; }
 bool sameTabs(const Item& x, const Item& y) { return x.kind == Kind::Tab && y.kind == Kind::Tab && x.id == y.id && x.aside == y.aside; }
 bool isAdd(const Item& item) { return isIcon(item) && item.badge == L"\uE710"; }
+bool isMinus(const Item& item) { return isIcon(item) && item.badge == L"\uE738"; }
+bool goesOn(const Item& row) { return row.kind == Kind::Title && (row.surface == L"joined" || row.surface == L"parted"); }
 // In the footer of the setup: what takes the person on, and what takes them back.
 bool isPrimary(const Item& item) { return g->setupMode && item.footer && item.look == L"main" && item.id != L"welcome.close"; }
 bool isBack(const Item& item) { return g->setupMode && item.footer && item.id == L"welcome.back"; }
@@ -704,7 +708,7 @@ void drawPage(HDC dc, int left, int top) {
     for (const Panel& panel : g->panels) {
         if (RECT both; !IntersectRect(&both, &panel, &seen) || isDragged(panel)) continue;
         if (panel.capsule) {
-            box(canvas, panel, kTabsHeight / 2.0, g->setupMode && !t.highContrast ? dobra::rgb(t.light ? 0x000000 : 0xffffff, 0.05) : t.bar,
+            box(canvas, panel, kTabsHeight / 2.0, (g->setupMode || panel.shared) && !t.highContrast ? dobra::rgb(t.light ? 0x000000 : 0xffffff, 0.05) : t.bar,
                 t.highContrast ? t.border : Color(0, 0, 0, 0));
             continue;
         }
@@ -714,7 +718,7 @@ void drawPage(HDC dc, int left, int top) {
             drawDisc(canvas, {x, y, x + s(29), y + s(29)}, glyphOf(panel.mark));
         };
         if (panel.open) {
-            Gdiplus::SolidBrush rule(t.line);
+            Gdiplus::SolidBrush rule(panel.shared && !t.highContrast ? dobra::rgb(t.light ? 0x000000 : 0xffffff, 0.1) : t.line);
             if (panel.line) canvas.FillRectangle(&rule, exact({panel.left, panel.bottom - (std::max)(1, s(1)), panel.right, panel.bottom}));
             drawMark();
             continue;
@@ -732,7 +736,7 @@ void drawPage(HDC dc, int left, int top) {
         if (!IntersectRect(&both, &around, &seen)) continue;
         if (isField(item) || item.kind == Kind::Found) {
             const bool typing = focus && item.window == focus;
-            box(canvas, item.at, 12, item.kind == Kind::Preview ? t.key : t.field,
+            box(canvas, item.at, 12, item.kind == Kind::Preview ? t.key : item.shared ? t.panel : t.field,
                 typing ? t.accent : t.highContrast ? t.border : dobra::rgb(t.light ? 0x000000 : 0xffffff, 0.14), typing ? 2 : 1);
         } else if (item.kind == Kind::Level && g->setupMode) {
             drawWave(canvas, item.at, item.width / 100.0);
@@ -775,12 +779,12 @@ void drawFocus(HWND window, Graphics& canvas, const RECT& r, double radius) {
 }
 
 // One of the choices of a capsule.
-void drawChoice(HWND window, HDC dc, const RECT& r, bool here) {
+void drawChoice(HWND window, HDC dc, const RECT& r, bool here, bool shared = false) {
     const Theme& t = g->theme;
     {
         Graphics canvas(dc);
         smooth(canvas);
-        if (here) box(canvas, r, r.bottom / 2.0 * 96 / g->dpi, g->setupMode && !t.highContrast ? dobra::rgb(t.light ? 0x000000 : 0xffffff, 0.06) : t.tab, t.line);
+        if (here) box(canvas, r, r.bottom / 2.0 * 96 / g->dpi, (g->setupMode || shared) && !t.highContrast ? dobra::rgb(t.light ? 0x000000 : 0xffffff, shared ? 0.05 : 0.06) : t.tab, t.line);
         else if (g->hovered == window) box(canvas, r, r.bottom / 2.0 * 96 / g->dpi, t.face);
         drawFocus(window, canvas, r, r.bottom / 2.0 * 96 / g->dpi);
     }
@@ -1037,9 +1041,9 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
     }
     case Kind::Title: write(dc, item.text, r, item.wide ? Notice : Strong, t.text, kWrapped); return;
     case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small,
-                             item.wide && isOpen(item) ? t.text : item.wide || isOpen(item) || !(&item)[-1].mark.empty() ? t.soft : t.text2, kWrapped); return;
+                             item.wide && isOpen(item) ? t.text : item.wide || item.shared || isOpen(item) || !(&item)[-1].mark.empty() ? t.soft : t.text2, kWrapped); return;
     case Kind::Note: write(dc, item.text, r, Small, isProviders() || g->setupMode ? t.soft : t.text2, kWrapped); return;
-    case Kind::Tab: drawChoice(item.window, dc, r, item.on); return;
+    case Kind::Tab: drawChoice(item.window, dc, r, item.on, item.shared); return;
     case Kind::Handle: { // each half draws its part of the six dots
         const HWND other = item.look == L"up" ? (&item)[1].window : (&item)[-1].window;
         const RECT whole = item.look == L"up" ? RECT{0, 0, r.right, 2 * r.bottom} : RECT{0, -r.bottom, r.right, r.bottom};
@@ -1195,9 +1199,21 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             } else if (main) {
                 box(canvas, face, capsule, t.solid, t.highContrast ? t.solid : dobra::rgb(0xffffff, 0.077));
                 if (hover || down) box(canvas, face, capsule, dobra::rgb(0xffffff, down ? 0.18 : 0.09));
+            } else if (isMinus(item)) {
+                const double x = (face.left + face.right) / 2.0, y = (face.top + face.bottom) / 2.0;
+                if (hover || down) box(canvas, face, capsule, t.face);
+                Gdiplus::Pen pen(!item.enabled ? t.off : t.highContrast ? t.text : t.text2, f(1.3));
+                canvas.DrawEllipse(&pen, static_cast<REAL>(x) - f(7.3), static_cast<REAL>(y) - f(7.3), f(14.6), f(14.6));
+                canvas.DrawLine(&pen, static_cast<REAL>(x) - f(3.6), static_cast<REAL>(y), static_cast<REAL>(x) + f(3.6), static_cast<REAL>(y));
             } else if (!link) {
                 box(canvas, face, capsule, t.highContrast && hover ? t.hover : t.face, t.highContrast && !item.enabled ? t.off : t.line);
                 if (!t.highContrast && item.enabled && (hover || down)) box(canvas, face, capsule, t.face);
+            }
+            if (item.look == L"add") {
+                const REAL x = face.left + f(21), y = (face.top + face.bottom) / 2.0f;
+                Gdiplus::Pen pen(item.enabled ? t.text : t.off, f(1.4));
+                canvas.DrawLine(&pen, x - f(5.5), y, x + f(5.5), y);
+                canvas.DrawLine(&pen, x, y - f(5.5), x, y + f(5.5));
             }
             if (isAdd(item)) {
                 const int x = (face.left + face.right - s(22)) / 2, y = (face.top + face.bottom - s(22)) / 2;
@@ -1206,14 +1222,14 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             drawFocus(item.window, canvas, r, link ? 9 : (r.bottom - r.top) / 2.0 * 96 / g->dpi);
         }
         const Color& ink = !item.enabled ? t.off : main ? t.onSolid : link ? t.accent : t.text;
-        if (isAdd(item) || isBack(item)) return;
+        if (isAdd(item) || isBack(item) || isMinus(item)) return;
         if (isPrimary(item)) {
             const Color words = t.highContrast ? (item.enabled ? t.onSolid : t.off) : dobra::rgb(item.enabled ? 0xffffff : t.light ? 0xdcdddd : 0x8b8d8f);
             write(dc, textOf(item.window), {face.left + s(24), face.top, face.right - s(24 + 20 + 10), face.bottom}, Action, words);
             return;
         }
         if (isIcon(item)) write(dc, item.badge, face, Icon, ink, kCentered);
-        else write(dc, textOf(item.window), face, Strong, ink, kCentered);
+        else write(dc, textOf(item.window), {face.left + (item.look == L"add" ? s(22) : 0), face.top, face.right, face.bottom}, Strong, ink, kCentered);
         return;
     }
     case Kind::Keys: drawKeys(dc, item, r); return;
@@ -1507,11 +1523,11 @@ int widthOf(const Item& item, int room) {
     switch (item.kind) {
     case Kind::Switch: return s(kSwitchWide) + (item.word.empty() ? 0 : s(9) + measure(item.word, Body).cx + 1);
     case Kind::Button: case Kind::Recorder: {
-        if (isIcon(item)) return s(isAdd(item) ? 52 : 32);
+        if (isIcon(item)) return s(isAdd(item) ? 52 : isMinus(item) ? 28 : 32);
         if (isBack(item)) return s(46);
         if (isPrimary(item)) return (std::max)(s(144), static_cast<int>(measure(item.text, Action).cx) + s(24 + 13 + 20 + 24));
         const int wider = item.kind == Kind::Recorder ? static_cast<int>(measure(item.value, Strong).cx) : 0; // it does not move while it records
-        return (std::max)(wider, static_cast<int>(measure(item.text, Strong).cx)) + s(30);
+        return (std::max)(wider, static_cast<int>(measure(item.text, Strong).cx)) + s(item.look == L"add" ? 52 : 30);
     }
     case Kind::Status: return item.look == L"key" ? measure(item.text, Strong).cx + s(24) + 1 : measure(item.text, faceOf(item)).cx + (hasMark(item) ? s(22) : 0) + 1;
     default: return (std::max)(s(120), (std::min)(s(item.width), room - s(176))); // the words beside a field keep some room
@@ -1535,7 +1551,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
     bool openRow = false, lineRow = false, follows = false; // a row without a card; with a line below it; a row came just before
     bool hasAny = false;
     std::wstring mark;
-    std::vector<Panel> capsules; // of the row: they go over its card
+    std::vector<Panel> capsules; // and thin lines, of the rows of a card: they go over it
     const auto endRow = [&] {
         if (panel < 0) return;
         y += 1;
@@ -1686,12 +1702,27 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             Item* progress = first < items.size() && isBar(items[first]) ? &items[first] : nullptr;
             if (progress) end = ++first;
             Item *before = nullptr, *grip = nullptr; // what is before the words: a switch, or the handle of the row
-            const bool open = !item.surface.empty(), bare = item.surface == L"bare";
+            const bool open = !item.surface.empty() && !goesOn(item), bare = item.surface == L"bare";
             for (; isHere(end) && items[end].kind >= Kind::Switch && items[end].kind <= Kind::Status && items[end].kind != Kind::Option && !items[end].wide; ++end) {
                 if (items[end].kind == Kind::Switch && items[end].lead) before = &items[end];
                 if (items[end].kind == Kind::Handle && !grip) grip = &items[end];
             }
-            beginRow(item.surface, item.mark);
+            // A card of many rows: there is as much of it over the first as under the last.
+            const bool isNext = goesOn(item) && panel >= 0, hasNext = isHere(end) && goesOn(items[end]), shared = isNext || hasNext;
+            if (!isNext) {
+                beginRow(open ? item.surface : L"", item.mark);
+                if (shared) y += s(kPad) - 1;
+            } else if (item.surface == L"parted") {
+                Panel rule;
+                static_cast<RECT&>(rule) = {left + s(kPad), y + s(kPad), right - s(kPad), y + s(kPad) + (std::max)(1, s(1))};
+                rule.open = rule.line = rule.shared = true;
+                capsules.push_back(rule);
+                y = rule.bottom + s(kPad);
+            } else {
+                y += s(std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return control.kind == Kind::Tab; }) ? kPad : 9);
+            }
+            const size_t drawn = capsules.size();
+            for (size_t k = first; k < end; ++k) items[k].shared = shared;
             for (size_t k = first; k < end; ++k) items[k].inRow = items[k].kind == Kind::Status && item.surface == L"line" && isProviders();
             detail.wide = bare && before && item.text.empty(); // the words of the switch
             if (bare && item.text.empty() && !progress && !before && !grip) { // everything from the left, one after the other
@@ -1732,6 +1763,11 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             item.wide = notice;
             Item* under = nullptr; // the capsule, when it does not fit beside the words
             int edge = right - inner, tallest = 0;
+            const auto isBeside = [&](const Item& control) { return control.kind != Kind::Tab && control.kind != Kind::Handle && &control != before; };
+            // In such a card, words that would have a switch before them or two buttons beside them have a line of their own.
+            const bool apart = shared && !detail.text.empty() && !item.text.empty()
+                && (before || std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1);
+            detail.shared = shared;
             for (size_t k = end; k-- > first;) {
                 Item& control = items[k];
                 if (&control == before) { tallest = (std::max)(tallest, s(kSwitchHigh)); continue; }
@@ -1745,41 +1781,42 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                         under = &items[begins];
                     } else {
                         capsules.push_back(capsule(begins, k, edge - asks, 0, asks, around));
+                        capsules.back().shared = shared;
                         edge -= asks + s(12);
-                        tallest = (std::max)(tallest, s(kTabsHeight - (bare ? 0 : 16)));
+                        tallest = (std::max)(tallest, s(kTabsHeight - (bare || shared ? 0 : 16)));
                     }
                     k = begins;
                     continue;
                 }
-                const bool fills = control.kind == Kind::Status && item.text.empty();
+                const bool fills = item.text.empty() && (control.kind == Kind::Status || (shared && control.kind == Kind::Text && detail.text.empty()));
                 const int width = fills ? edge - x : (std::max)(0, (std::min)(widthOf(control, wide - s(2 * kPad)), edge - x));
                 const int height = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind == Kind::Status
                     ? (std::max)(control.look == L"key" ? s(19) : 0, static_cast<int>(measure(control.text, faceOf(control),
                                  width - (control.look == L"key" ? s(24) : hasMark(control) ? s(22) : 0)).cy)) : s(32);
                 control.at = {edge - width, 0, edge, height};
-                edge -= width + s(k > first && isIcon(control) && isIcon(items[k - 1]) ? 2 * kRing : 12); // of the same family
+                edge -= width + s(k > first && isIcon(control) && isIcon(items[k - 1]) ? 2 * kRing : shared ? 8 : 12); // of the same family
                 tallest = (std::max)(tallest, height);
             }
             // A state and the buttons that leave the words no room go below them.
-            const int asked = (std::max)(measure(item.text, Strong).cx, measure(detail.text, Small).cx);
-            const auto isBeside = [&](const Item& control) { return control.kind != Kind::Tab && control.kind != Kind::Handle && &control != before; };
+            const int asked = (std::max)(measure(item.text, Strong).cx, apart ? 0 : measure(detail.text, Small).cx);
             const bool lower = !item.text.empty() && edge - x < (std::min)(s(170), asked) && std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1;
             if (lower) {
                 edge = right - inner;
                 tallest = before ? s(kSwitchHigh) : grip ? s(44) : 0;
             }
             const int room = (std::max)(1, edge - x); // the words keep the same margin on the right as on the left
-            const SIZE title = measure(item.text, notice ? Notice : Strong, room), below = measure(detail.text, detail.wide ? Body : Small, room);
+            const SIZE title = measure(item.text, notice ? Notice : Strong, room), below = measure(detail.text, detail.wide ? Body : Small, apart ? right - left - 2 * inner : room);
             Item* field = isHere(end) && items[end].wide && items[end].kind == Kind::Recorder ? &items[end] : nullptr;
             const bool wave = progress && progress->kind == Kind::Level && g->setupMode;
-            const int text = title.cy + below.cy + (wave ? s(66) : progress ? s(11) : 0);
-            const int height = bare ? (std::max)(text + s(item.mark.empty() ? 0 : 8), tallest)
+            const int text = title.cy + (apart ? 0 : below.cy) + (wave ? s(66) : progress ? s(11) : 0);
+            const int height = shared ? (std::max)(text, tallest) : bare ? (std::max)(text + s(item.mark.empty() ? 0 : 8), tallest)
                 : field ? (std::max)(text, tallest) + s(12 + 10)
                 : (std::max)(open ? s(isPermissions() ? 68 : 64) : s(48), (std::max)(text + s(isDense() ? 14 : 22), tallest + s(16)));
             const int down = field ? s(1) : 0; // the space over the words is a little more than what is under them
             const int top = y + (height - text) / 2 + down;
             item.at = {x, top, x + room, top + title.cy};
             detail.at = {x, top + title.cy, x + room, top + title.cy + below.cy};
+            if (apart) detail.at = {left + inner, y + height + s(6), right - inner, y + height + s(6) + below.cy};
             if (progress) progress->at = {x, detail.at.bottom + s(wave ? 4 : 7), x + room, detail.at.bottom + s(wave ? 66 : 11)};
             for (size_t k = first; k < end; ++k) {
                 Item& control = items[k];
@@ -1795,13 +1832,13 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 OffsetRect(&control.at, 0, y + (height - control.at.bottom) / 2 + down);
                 if (control.kind == Kind::Switch || isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
             }
-            for (Panel& each : capsules) OffsetRect(&each, 0, y + (height - s(kTabsHeight)) / 2);
+            for (size_t k = drawn; k < capsules.size(); ++k) OffsetRect(&capsules[k], 0, y + (height - s(kTabsHeight)) / 2);
             y += height;
             if (lower) {
                 const bool hasButton = std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return isButton(control); });
                 int at = x, high = 0, all = -s(12);
                 for (size_t k = first; k < end; ++k) if (isBeside(items[k])) all += widthOf(items[k], wide - s(2 * kPad)) + s(12);
-                y -= s(bare ? 0 : 4);
+                y += s(shared ? 6 : bare ? 0 : -4);
                 for (size_t k = first; k < end; ++k) {
                     Item& control = items[k];
                     if (!isBeside(control)) continue;
@@ -1815,16 +1852,21 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     if (control.kind == Kind::Switch || isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
                     at += alone ? right : width + s(12);
                 }
-                y += high + s(bare ? 0 : kPad);
+                y += high + s(bare || shared ? 0 : kPad);
             }
             if (under) {
                 size_t begins = static_cast<size_t>(under - items.data()), last = begins;
                 while (last + 1 < end && sameTabs(items[last + 1], *under)) ++last;
                 int around = 0;
                 const int whole = capsuleWidth(items, begins, last, right - inner - x, around);
-                y += s(bare ? 6 : 0);
+                y += s(bare || shared ? 6 : 0);
                 capsules.push_back(capsule(begins, last, x, y, whole, around));
-                y += s(kTabsHeight + (bare ? 0 : kPad));
+                capsules.back().shared = shared;
+                y += s(kTabsHeight + (bare || shared ? 0 : kPad));
+            }
+            if (apart) {
+                OffsetRect(&detail.at, 0, y + s(6) - detail.at.top);
+                y = detail.at.bottom;
             }
             if (field) {
                 Item& hint = items[end + 1];
@@ -1843,6 +1885,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 wideItem.at = {x, y, right - s(kPad), y + high};
                 y += high + s(wideItem.kind == Kind::Search ? 8 : kPad);
             }
+            if (shared && !hasNext) y += s(kPad) - 1;
             i = end - 1;
             break;
         }
@@ -2470,6 +2513,7 @@ void tip(const Item& item) {
     TTTOOLINFOW tool{static_cast<UINT>(TTTOOLINFOW_V2_SIZE), TTF_IDISHWND | TTF_SUBCLASS, item.footer ? g->main : g->page, reinterpret_cast<UINT_PTR>(item.window)};
     std::wstring words = item.text;
     tool.lpszText = words.data();
+    SendMessageW(g->tips, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool)); // of its words before these
     SendMessageW(g->tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
 }
 
@@ -2655,6 +2699,7 @@ void refresh(std::vector<Item>& items, std::vector<Item>& next) {
             break;
         default:
             if (!sameText) setText(item.window, now.text);
+            if (!sameText && isIcon(now)) { now.window = item.window; tip(now); }
             if ((item.kind == Kind::Status && now.look != item.look) || (item.kind == Kind::Ring && now.width != item.width)) InvalidateRect(item.window, nullptr, FALSE);
             break;
         }
@@ -3066,6 +3111,10 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_COMMAND: heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0;
     case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
         SetTextColor(reinterpret_cast<HDC>(w), g->theme.text.ToCOLORREF());
+        if (const Item* item = itemOf(reinterpret_cast<HWND>(l)); item && item->shared) { // a field of a card of many rows has the color of the card
+            SetBkColor(reinterpret_cast<HDC>(w), g->theme.panel.ToCOLORREF());
+            return reinterpret_cast<LRESULT>(g->panelBrush);
+        }
         SetBkColor(reinterpret_cast<HDC>(w), g->theme.field.ToCOLORREF());
         return reinterpret_cast<LRESULT>(g->fieldBrush);
     case WM_CTLCOLORSTATIC: // text that is only to read: the words of the page are drawn by us and do not ask
@@ -3107,7 +3156,7 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 
 void freeLook() {
     for (HFONT& font : g->fonts) { if (font) DeleteObject(font); font = nullptr; }
-    for (HBRUSH* brush : {&g->fieldBrush, &g->keyBrush}) { if (*brush) DeleteObject(*brush); *brush = nullptr; }
+    for (HBRUSH* brush : {&g->fieldBrush, &g->keyBrush, &g->panelBrush}) { if (*brush) DeleteObject(*brush); *brush = nullptr; }
 }
 
 // Fonts, colors and the window's frame, for the scale and the theme of now.
@@ -3116,8 +3165,9 @@ void look() {
     std::copy(std::begin(g->fonts), std::end(g->fonts), before);
     makeFonts();
     g->theme = themeNow(liquid::windowsIsLight());
-    for (HBRUSH brush : {g->fieldBrush, g->keyBrush}) if (brush) DeleteObject(brush);
+    for (HBRUSH brush : {g->fieldBrush, g->keyBrush, g->panelBrush}) if (brush) DeleteObject(brush);
     g->fieldBrush = CreateSolidBrush(g->theme.field.ToCOLORREF());
+    g->panelBrush = CreateSolidBrush(g->theme.panel.ToCOLORREF());
     g->keyBrush = CreateSolidBrush(g->theme.key.ToCOLORREF());
 
     const BOOL dark = !g->theme.light;

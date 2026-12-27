@@ -12,16 +12,19 @@ enum SettingsLine: Equatable, Sendable {
         let value: String
         let title: String
     }
-    enum Look: String, Sendable { case plain, main, link }
+    /// `add`: a plain one with a plus before its words.
+    enum Look: String, Sendable { case plain, main, link, add }
     /// What is drawn on a button without words: a character of the icon font of Windows.
-    enum Icon: String, Sendable { case edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}" }
+    /// `minus`: a small circle with a minus, that takes away the field or the words beside it.
+    enum Icon: String, Sendable { case edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}", minus = "\u{E738}" }
     /// `key`: the key is there, with the drawing of one.
     /// `accent`: a small label in the colour of what is chosen, at the right end of its row.
     enum Tone: String, Sendable { case plain, ok, bad, key, accent }
     /// The drawing in a circle before the words. Only for the eye: the words of the line say the same.
     enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice }
-    /// What is under a row: its card, only a thin line below it, or nothing.
-    enum Surface: String, Sendable { case card = "", line, bare }
+    /// What is under a row: its card, only a thin line below it, or nothing. `joined` and `parted`: the card of the row before goes on, and in
+    /// `parted` a thin line comes between the two.
+    enum Surface: String, Sendable { case card = "", line, bare, joined, parted }
     /// The bar with a theme, drawn beside its option.
     enum Sample: String, Sendable { case none = "", both, dark, light }
     /// Static illustration on a setup page (the last frame, as on the Mac with reduced motion).
@@ -47,7 +50,8 @@ enum SettingsLine: Equatable, Sendable {
     case toggle(String, Bool, enabled: Bool = true, word: String = "", side: Side = .right)
     case option(String, value: String, on: Bool, title: String, detail: String, badge: String = "", sample: Sample = .none, word: String = "")
     case list(String, value: String, width: Int, [Choice])
-    case text(String, value: String, width: Int, hint: String = "")
+    /// Without words before it, in a card of many rows, it is as wide as the card. `name`: what a screen reader calls it, when its row does not say.
+    case text(String, value: String, width: Int, hint: String = "", name: String = "")
     /// `typed`: something was typed in it and is not saved. What it was is never said back to the window.
     case secret(String, typed: Bool, hint: String)
     /// The `.main` one is what Enter does in a field: the one of its row, or else the first of the page.
@@ -100,7 +104,7 @@ enum SettingsLine: Equatable, Sendable {
         case let .option(id, value, on, title, detail, badge, sample, word):
             [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word]]
         case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, $0.title] }
-        case let .text(id, value, width, hint): [["text", id, value, String(width), hint]]
+        case let .text(id, value, width, hint, name): [["text", id, value, String(width), hint] + Self.ifAny(name)]
         case let .secret(id, typed, hint): [["secret", id, typed ? "1" : "0", hint]]
         case let .button(id, title, look, enabled): [["button", id, title, look.rawValue, enabled ? "" : "off"]]
         case let .icon(id, title, icon, enabled): [["button", id, title, "icon", enabled ? "" : "off", icon.rawValue]]
