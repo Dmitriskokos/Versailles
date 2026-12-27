@@ -113,6 +113,8 @@ public actor ListeningVolume: SoundSilencing {
     private var isRaising = false
     /// The question it is silent for.
     private var silentFor: UUID?
+    /// The output whose volume was asked for during a question that had silenced it: for the rest of that question it stays as asked.
+    private var asked: (question: UUID, output: String)?
     private var waiting: Task<Void, Never>?
     private var movement: Task<Void, Never>?
 
@@ -158,6 +160,7 @@ public actor ListeningVolume: SoundSilencing {
     /// The volume is about to change by request ("abaixa o volume"): it changes from what it was, not from the lowered one.
     public func giveBackNow() {
         waiting?.cancel()
+        if let silentFor, let output = lowered?.output { asked = (silentFor, output) }
         silentFor = nil
         putBack()
     }
@@ -200,7 +203,9 @@ public actor ListeningVolume: SoundSilencing {
     public func silence(for question: UUID) async -> SoundSilence {
         guard let isInACall = isInACall() else { return .impossible }
         guard !isInACall else { return .inACall }
-        if silentFor == question, let now = lowered, now.output == output.outputToLower(),
+        let current = output.outputToLower()
+        if let asked, asked.question == question, asked.output == current { return .impossible }
+        if silentFor == question, let now = lowered, now.output == current,
            output.volume(of: now.output).map({ isSame($0, now.last) }) != true { return .impossible }
         silentFor = question
         lower()

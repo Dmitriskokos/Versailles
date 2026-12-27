@@ -486,6 +486,27 @@ private final class FakeOutputs: SoundOutput {
         #expect(written.withLock { $0.isEmpty })
     }
 
+    @Test("a volume asked for during the question stays as asked until it ends, and the next question silences it again")
+    func askedDuringTheQuestion() async {
+        let volume = make(), question = UUID(), next = UUID()
+        #expect(await volume.silence(for: question) == .silent)
+        #expect(await volume.setVolume(percent: 30) == .changed)
+        #expect(await volume.silence(for: question) == .impossible)
+        #expect(outputs.speakers == 0.3)
+        outputs.change { ($0.current, $0.volumes["screen"]) = ("screen", 0.8) }
+        #expect(await volume.silence(for: question) == .silent, "nobody asked anything of this one")
+        #expect(outputs.speakers == 0.3 && outputs.volume(of: "screen") == 0)
+        await volume.giveBack(after: question)
+        await volume.settled()
+        outputs.change { $0.current = "speakers" }
+        #expect(await volume.silence(for: next) == .silent)
+        #expect(outputs.speakers == 0)
+        await volume.giveBack(after: next)
+        await volume.settled()
+        #expect(outputs.speakers == 0.3 && outputs.volume(of: "screen") == 0.8)
+        #expect(written.withLock { $0.isEmpty })
+    }
+
     // MARK: What is worn
 
     @Test func headphonesAreToldFromLoudspeakers() {
