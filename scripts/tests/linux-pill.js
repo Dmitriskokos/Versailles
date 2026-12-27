@@ -1,4 +1,5 @@
-// Where the pill hangs, worked out without a desktop.
+// Where the pill hangs, and where the tags of the bar stand, worked out without a desktop.
+import {follow, inField, letters, marked, outside, room, spoken, units} from '../../Resources/linux/versailles@versailles.dev/marks.js';
 import {below} from '../../Resources/linux/versailles@versailles.dev/motion.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
@@ -11,3 +12,46 @@ check(at({height: 10}) === 0, 'It never goes up');
 check(at({left: 970, width: 300}) === 0, 'A notice beside it is left alone');
 check(at({left: 900, width: 370}) > 0, 'One that reaches it is not');
 check(at({top: 1112}) === 0 && at({top: -900}) === 0, 'Nor is one on another screen in the way');
+
+// The tags of the bar. What is written, with each tag in brackets: `[2]` stands on two blanks.
+const written = said => {
+    const tags = [];
+    let text = '';
+    for (const part of said.split(/(\[\d\])/)) {
+        const stands = part.match(/^\[(\d)\]$/) ? room(Number(part[1])) : null;
+        if (stands) tags.push({at: text.length, size: stands.length, name: `App${tags.length + 1}`});
+        text += stands ?? part;
+    }
+    return {text, tags};
+};
+const {text, tags} = written('abre [2] e [3].'), [first, second] = tags;
+const edit = (from, to, put, caret = from + put.length) => follow(text, text.slice(0, from) + put + text.slice(to), caret, tags);
+const names = left => left.tags.map(({name}) => name).join();
+const whole = left => left.tags.every(({at, size}) => left.text.slice(at, at + size) === room(size - 2));
+
+let left = edit(0, 0, 'por favor ');
+check(names(left) === 'App1,App2' && whole(left) && !left.cuts.length && left.caret === 10, 'Tags move with what is typed before them');
+left = edit(first.at + first.size, first.at + first.size, '!');
+check(names(left) === 'App1,App2' && whole(left) && left.text.includes('!'), 'What is typed against a tag leaves it whole');
+left = edit(first.at + first.size - 1, first.at + first.size, '');
+check(names(left) === 'App2' && whole(left) && left.text === written('abre  e [3].').text && left.caret === 5, 'Backspace takes the whole tag');
+left = edit(first.at, first.at + 1, '');
+check(names(left) === 'App2' && whole(left) && left.text === written('abre  e [3].').text && left.caret === 5, 'And so does Delete');
+left = edit(first.at + 2, second.at + 2, 'x');
+check(names(left) === '' && left.text === 'abre x.' && left.caret === 6, 'A selection takes every tag it touches');
+left = edit(0, text.length, '');
+check(names(left) === '' && left.text === '' && !left.cuts.length, 'Nothing is left of nothing');
+left = edit(0, 0, `a${room(2)}\ufffc`);
+check(names(left) === 'App1,App2' && whole(left) && left.text.startsWith('a\u00a0\u00a0abre') && left.caret === 3, 'A pasted tag is only letters');
+const twins = written('[2][2]');
+left = follow(twins.text, twins.text.slice(twins.tags[1].size), 0, twins.tags);
+check(names(left) === 'App2' && whole(left), 'Of two tags that look the same, the one at the caret left');
+
+check(outside(first.at + 1, first.at, tags) === first.at + first.size && outside(first.at + 3, first.at + first.size, tags) === first.at, 'The caret goes over a tag');
+check(outside(first.at, 0, tags) === first.at && outside(2, 0, tags) === 2, 'And stays where there is none');
+
+const read = marked(text, second.at + second.size, tags);
+check(read.text === 'abre \ufffc e \ufffc.' && read.caret === 10, 'The program reads one mark for each');
+check(marked(text, 3, tags).caret === 3 && inField(3, tags) === 3 && inField(9, tags) === second.at && inField(5, tags) === first.at, 'And its places are found in the field');
+check(spoken(text, 0, text.length, tags) === 'abre @App1 e @App2.' && spoken(text, 0, first.at + 1, tags).startsWith('abre \u2063'), 'It is copied as a person reads it');
+check(letters('a😀b', 3) === 2 && units('a😀b', 2) === 3 && units('a😀b', -1) === 4, 'A drawing is one letter for the field');

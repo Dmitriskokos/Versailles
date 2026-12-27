@@ -24,6 +24,9 @@ export function palette({theme, isDesktopDark, hasContrast}) {
     const pick = (light, dark, lightGlass = light, darkGlass = dark) => isGlass ? isLight ? lightGlass : darkGlass : isLight ? light : dark;
     const translucent = !hasContrast;
     const word = isLight ? NIGHT : 0xffffff;
+    /** A colour of what the person points at: by day, by night and with more contrast. */
+    const chosen = (day, night, dayContrast, nightContrast) => hasContrast ? isLight ? ink(NIGHT, dayContrast) : ink(ACTION, nightContrast)
+        : isLight ? ink(0x1355b8, day) : ink(ACTION, night);
     return {
         isLight, isGlass, hasContrast, translucent,
         body: isGlass ? null : isLight ? [0xf4f7fb, 0xebeff6, 0xe3e9f3] : [0x142449, 0x060b1c, 0x141335],
@@ -49,6 +52,8 @@ export function palette({theme, isDesktopDark, hasContrast}) {
         // How far each shadow spreads, how far down it falls, and its colour.
         shadows: [[32, 12, pick(ink(0x0c1a36, 0.18), ink(0x03153d, 0.31), ink(0, 0.16), ink(0, 0.3))],
             [8, 4, pick(ink(0x0c1a36, 0.1), ink(0x04194a, 0.21), ink(0, 0.08), ink(0, 0.18))]],
+        tag: {fill: isLight ? ink(0x1355b8, translucent ? 0.11 : 0.14) : ink(ACTION, translucent ? 0.18 : 0.24), border: chosen(0.24, 0.36, 0.68, 0.92)},
+        row: {fill: isLight ? ink(0x1355b8, translucent ? 0.13 : 0.16) : ink(ACTION, translucent ? 0.19 : 0.24), border: chosen(0.28, 0.38, 0.65, 0.88)},
         markShadow: isLight ? [ink(0x0e2247, 0.22), 3] : [ink(0x398aff, 0.6), 6],
     };
 }
@@ -239,6 +244,21 @@ export function symbol(context, name, side, colour) {
         context.moveTo(-8.5, -5.5);
         context.lineTo(-8.5, 0.5);
         context.arcNegative(-5.5, 0.5, 3, Math.PI, 0.6 * Math.PI);
+        context.stroke();
+    } else if (name === 'enter') {
+        context.setLineWidth(1.6);
+        context.moveTo(4.6, -3.8);
+        context.lineTo(4.6, 1.4);
+        context.lineTo(-4.4, 1.4);
+        context.moveTo(-1.6, -1.4);
+        context.lineTo(-4.6, 1.4);
+        context.lineTo(-1.6, 4.2);
+        context.stroke();
+    } else if (name === 'search') {
+        context.setLineWidth(1.6);
+        context.arc(-1, -1, 4.2, 0, 2 * Math.PI);
+        context.moveTo(2.2, 2.2);
+        context.lineTo(5.4, 5.4);
         context.stroke();
     } else if (name === 'copied') {
         context.arc(0, 0, 10, 0, 2 * Math.PI);

@@ -7,10 +7,11 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {Glass} from './glass.js';
 import {DROP, css, drop, microphone, ribbon, shaded} from './look.js';
+import {Mentions} from './mentions.js';
 import {BAR_WIDTH, FALL, FIELD, Motion, ease, fieldHeight} from './motion.js';
 
 const PADDING = 14, GAP = 10, MARK = 32, ROUND = 28, LEFT = PADDING + MARK + GAP, SIGN = 20, GLOW = 3, INSET = 2;
-const METER = {bars: 7, width: 39, height: 24}, LINES = 4, HIGHEST = 320;
+const METER = {bars: 7, width: 39, height: 24}, LINES = 4, HIGHEST = 320, GAP_TO_LIST = 8;
 
 const now = () => GLib.get_monotonic_time() / 1e6;
 
@@ -18,10 +19,11 @@ export class Bar {
     /**
      * @param {St.Widget} layer where it is drawn
      * @param {{talk: St.Button, close: St.Button}} buttons which it only places
-     * @param {{request: string, typeHere: string}} words
+     * @param {{request: string, typeHere: string, programs: string, none: string, suggested: string}} words
      * @param {() => void} moved its height is another
+     * @param {object} does what `Mentions` asks for
      */
-    constructor(layer, {talk, close}, {request, typeHere}, moved) {
+    constructor(layer, {talk, close}, {request, typeHere, ...words}, moved, does) {
         this._moved = moved;
         [this._talk, this._close] = [talk, close];
         this._middle = this._top = 0;
@@ -57,7 +59,9 @@ export class Bar {
         this.entry.clutter_text.set({single_line_mode: false, activatable: true, line_wrap: true, line_wrap_mode: Pango.WrapMode.WORD_CHAR});
         this._scroll = new St.ScrollView({style_class: 'versailles-field', hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.EXTERNAL,
             x: PADDING, width: FIELD.width, child: new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL})});
-        this._scroll.child.add_child(this.entry);
+        const page = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        page.add_child(this.entry);
+        this._scroll.child.add_child(page);
         this.entry.clutter_text.connect('text-changed', () => {
             this._lay();
             this._show();
@@ -68,12 +72,14 @@ export class Bar {
         for (const child of [this._mark, this.title, this._meter, talk, close, this._scroll, this._hint]) this._inside.add_child(child);
         layer.add_child(this._drop);
         layer.add_child(this.actor);
+        this.mentions = new Mentions(layer, this.entry, page, {...does, moved}, words);
         this._clock = new Clutter.Timeline({actor: this.actor, duration: 1000, repeat_count: -1});
         this._clock.connect('new-frame', () => this._step());
     }
 
     destroy() {
         this._clock.stop();
+        this.mentions.destroy();
         this._drop.destroy();
         this.actor.destroy();
     }
@@ -90,11 +96,13 @@ export class Bar {
 
     get visible() { return this.actor.visible; }
 
-    get height() { return this._height; }
+    /** With the list under it. */
+    get height() { return this._height + (this.mentions.isOpen ? GAP_TO_LIST + this.mentions.height : 0); }
 
     paint(colours) {
         this._colours = colours;
         this._glass.paint(colours);
+        this.mentions.paint(colours);
         this.title.style = `font-size: 15px; font-weight: 600; color: ${css(colours.text)};`;
         this._hint.style = `font-size: 12px; color: ${css(colours.prompt)};`;
         for (const bar of this._meter.get_children()) bar.style = `border-radius: 1.5px; background-color: ${css(colours.meterAccent)};`;
@@ -111,6 +119,7 @@ export class Bar {
 
     open() {
         this._scroll.vadjustment.value = 0;
+        this.mentions.reset();
         this._motion = Motion.to(null, now(), BAR_WIDTH, {reduced: !St.Settings.get().enable_animations});
         this.actor.show();
         // Only on the screen do its words have their letters, and so their height.
@@ -122,6 +131,7 @@ export class Bar {
     /** At once: on its way out it would still be there for the program's first look at the screen. */
     close() {
         this._clock.stop();
+        this.mentions.reset();
         this._motion = this._frame = null;
         this._drop.hide();
         this.actor.hide();
@@ -133,6 +143,7 @@ export class Bar {
         this.actor.set_position(Math.round(middle - BAR_WIDTH / 2), top + FALL);
         this._drop.set_position(middle - DROP.width / 2, top);
         this._glass.setSize(BAR_WIDTH, this._height);
+        this.mentions.place(this.actor.x, this.actor.y + this._height + GAP_TO_LIST);
     }
 
     /** `level`: 0 to 1. */

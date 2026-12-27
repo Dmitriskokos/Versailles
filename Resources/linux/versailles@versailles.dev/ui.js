@@ -203,7 +203,7 @@ export class Interface {
     }
 
     holds(x, y) {
-        return [this._pill, this._microphone, this._bar].map(({actor}) => actor).some(actor => actor.reactive && isOn(actor, x, y));
+        return [this._pill, this._microphone, this._bar, this._bar.mentions].map(({actor}) => actor).some(actor => actor.reactive && isOn(actor, x, y));
     }
 
     // MARK: Look
@@ -611,30 +611,42 @@ export class Interface {
         const round = (name, says, work) => this._button('versailles-round versailles-small', null, name, says, work);
         const talk = round(null, this._say('Ativar escuta', 'Start Listening'), () => this._tell('voice'));
         this._bar = new Bar(this._layer, {talk, close: round('close', this._say('Fechar', 'Close'), () => this._cancelBar())},
-            {request: this._say('Pedido', 'Request'), typeHere: this._say('Digite aqui…', 'Type here…')}, () => this._place());
+            {request: this._say('Pedido', 'Request'), typeHere: this._say('Digite aqui…', 'Type here…'), programs: this._say('Aplicativos', 'Applications'),
+                none: this._say('Nenhum aplicativo encontrado', 'No apps found'), suggested: this._say('Aplicativos sugeridos', 'Suggested applications')},
+            () => this._place(), {ask: asked => this._tell('mention', asked), send: () => this._send(), isOwnInput: this._isOwnInput,
+                tagged: name => this.say('bar', this._say(`Aplicativo ${name} marcado`, `Tagged ${name}`))});
         this._entry = this._bar.entry;
+        this._entry.get_accessible().set_description(this._say('Digite @ para marcar um aplicativo. Enter envia. Escape fecha.',
+            'Type @ to tag an application. Enter sends. Escape closes.'));
         this._entry.clutter_text.connect('activate', () => {
             // Enter is a key: another program may run this without one.
-            if (Clutter.get_current_event()?.type() !== KEY_PRESS) return;
-            // Nor is a question answered before there was time to read it: the words wait for another Enter.
-            if (this._question && !this._deny.reactive) return;
-            const text = this._entry.text.trim();
-            this._stopListening();
-            // First, so that the request finds the person's program in front.
-            this.closeBar();
-            // Nor is a yes written by another program one. The question is still there.
-            if (this._question && this._isWrittenByProgram) return;
-            if (text) this._tell('text', {text});
+            if (Clutter.get_current_event()?.type() === KEY_PRESS) this._send();
         });
         this._entry.clutter_text.connect('text-changed', () => {
             // By no key: through accessibility, or from the clipboard.
             if (!this._entry.text) this._isWrittenByProgram = false;
-            else if (![KEY_PRESS, IM_COMMIT].includes(Clutter.get_current_event()?.type())) this._isWrittenByProgram = true;
+            else if (!this._bar.mentions.isWriting && ![KEY_PRESS, IM_COMMIT].includes(Clutter.get_current_event()?.type())) this._isWrittenByProgram = true;
             if (this._bar.visible && this._entry.text) this._stopListening();
             this._sayBar();
         });
         global.focus_manager.add_group(this._bar.actor);
     }
+
+    _send() {
+        // No question is answered before there was time to read it: the words wait for another Enter.
+        if (this._question && !this._deny.reactive) return;
+        const written = this._bar.mentions.written;
+        written.text = written.text.trim();
+        this._stopListening();
+        // First, so that the request finds the person's program in front.
+        this.closeBar();
+        // Nor is a yes written by another program one. The question is still there.
+        if (this._question && this._isWrittenByProgram) return;
+        if (written.text) this._tell('text', written);
+    }
+
+    /** The programs that what follows an `@` may be. */
+    offerApplications(found) { if (this._bar.visible) this._bar.mentions.offer(found); }
 
     /** `talk`: there is a voice to talk with. `hint`: how to, without the button. */
     openBar({voice, talk = true, hint = null}) {
@@ -661,6 +673,7 @@ export class Interface {
         this._layer.connectObject('captured-event', (_l, event) => {
             if ([KEY_PRESS, KEY_RELEASE].includes(event.type()) && this._shortcut.isLeftOver(event)) return Clutter.EVENT_STOP;
             if (event.type() === KEY_PRESS && isVirtual(event)) this._isWrittenByProgram = true;
+            if (event.type() === KEY_PRESS && this._bar.mentions.takes(event)) return Clutter.EVENT_STOP;
             // While the bar has every key, the desktop does not see this one, and the buttons would be out of reach.
             if (event.type() === KEY_PRESS && [Clutter.KEY_Tab, Clutter.KEY_ISO_Left_Tab].includes(event.get_key_symbol())
                 && global.focus_manager.navigate_from_event(event)) return Clutter.EVENT_STOP;
