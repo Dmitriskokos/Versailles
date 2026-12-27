@@ -224,6 +224,78 @@ struct VoiceEvidenceTests {
         #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
     }
 
+    /// The name and the request come in one breath, and are asked about some tenths after the last word.
+    @Test func whereTheyComeInOneBreathTheLastSecondsAreKeptAtRest() {
+        let evidence = VoiceEvidence(keepsAudio: false, secondsAtRest: VoiceEvidence.secondsOfOneBreath)
+        func hear(_ blocks: Range<Int>) {
+            for index in blocks {
+                let range = index * Self.block..<(index + 1) * Self.block, played = Array(reference[range])
+                evidence.add(rest: Array(voice[range]), reference: (played, played), voice: .init(loudness: 18, restSwing: 90, referenceSwing: 90,
+                             commonSwing: index.isMultiple(of: 2) ? 5 : -5), isKnown: true)
+                evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
+            }
+        }
+        hear(0..<150)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room)
+        for _ in 0..<8 { hear(150..<200) }
+        #expect(evidence.reading(ofWordsAt: words) == .unknown, "a moment later nobody needs it")
+        evidence.clear()
+        evidence.keepsAudio(true)
+        hear(0..<150)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room, "the window is open")
+        evidence.keepsAudio(false)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room, "the last words are asked for after it closes")
+        for _ in 0..<8 { hear(150..<200) }
+        #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
+    }
+
+    /// An utterance of `seconds` after 3 s of the reference, asked about half a second later. Its words are a voice of their
+    /// own, after 1.2 s of the loudspeaker's when `startsInTheLoudspeaker`.
+    private func longUtterance(_ seconds: Double, startsInTheLoudspeaker: Bool) -> (evidence: VoiceEvidence, words: [UInt64]) {
+        let spoken = Int(3 / 0.016), blocks = Int((3.5 + seconds) / 0.016)
+        let played = Self.noise(blocks, seed: 1), voice = Self.noise(blocks, seed: 2), evidence = VoiceEvidence()
+        for index in 0..<blocks {
+            let range = index * Self.block..<(index + 1) * Self.block
+            let isCopy = startsInTheLoudspeaker && (spoken..<spoken + 75).contains(index)
+            evidence.add(rest: isCopy ? range.map { 0.3 * played[$0 - 640] } : Array(voice[range]),
+                         reference: (Array(played[range]), Array(played[range])), voice: .init(loudness: 18), isKnown: true)
+            evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
+        }
+        let starts = stride(from: 0, to: seconds - 0.5, by: 0.5) + [seconds]
+        return (evidence, starts.map { Self.word(spoken) + UInt64($0 * 1e9) })
+    }
+
+    /// The sound of a long one is gone from its start before it is asked about, and what is left of it does not answer for all.
+    @Test("an utterance whose start has no sound any more is not judged",
+          arguments: [10, 17, 19, 20.5, 21, 25] as [Double], [true, false])
+    func aLongUtterance(seconds: Double, startsInTheLoudspeaker: Bool) {
+        let (evidence, words) = longUtterance(seconds, startsInTheLoudspeaker: startsInTheLoudspeaker)
+        let whole: VoiceOrigin = startsInTheLoudspeaker ? .loudspeaker : .room
+        #expect(evidence.reading(ofWordsAt: words).origin == (seconds < VoiceEvidence.seconds ? whole : .unknown))
+        // Nor by what played, which is compared with its words.
+        #expect((evidence.played(around: words, lead: 0.9, trail: 0.3) == nil) == (seconds > VoiceEvidence.seconds))
+        #expect((evidence.delay(ofWordsAt: words) == nil) == (seconds > VoiceEvidence.seconds))
+    }
+
+    /// A yes to a question comes long after sound that is gone.
+    @Test("a short answer is judged as before, however long the microphone has been open", arguments: [true, false])
+    func aShortAnswer(isTheLoudspeaker: Bool) {
+        let (evidence, words) = longUtterance(40, startsInTheLoudspeaker: false)
+        let answer = Array(words.suffix(3))
+        #expect(evidence.reading(ofWordsAt: answer).origin == .room)
+        var time = Double(Self.first) + Double(Int(43.5 / 0.016)) * 16e6
+        let played = Self.noise(100, seed: 3), voice = Self.noise(100, seed: 4)
+        for index in 0..<100 {
+            let range = index * Self.block..<(index + 1) * Self.block
+            let rest = isTheLoudspeaker ? range.map { $0 >= 640 ? 0.3 * played[$0 - 640] : 0 } : Array(voice[range])
+            evidence.add(rest: rest, reference: (Array(played[range]), Array(played[range])), voice: .init(loudness: 18), isKnown: true)
+            time += 16e6
+            evidence.sent(1, endingAt: time)
+        }
+        let yes = [70, 50, 20].map { UInt64(time) - UInt64($0) * 16_000_000 }
+        #expect(evidence.reading(ofWordsAt: yes).origin == (isTheLoudspeaker ? .loudspeaker : .room))
+    }
+
     @Test func theLastBlocksAreACopyOrNot() {
         let echo = reference.indices.map { $0 >= 752 ? reference[$0 - 752] * 0.5 : 0 }
         #expect(evidence(rest: echo).copy(inLast: NearbyVoice.looked) >= NearbyVoice.clearCopy)
@@ -239,6 +311,19 @@ struct VoiceEvidenceTests {
         }
         #expect(evidence.reading(ofWordsAt: [100, 112].map(Self.word)) == .unknown, "a minute ago")
         #expect(evidence.reading(ofWordsAt: [3_900, 3_912].map(Self.word)) != .unknown)
+    }
+
+    /// Every block past them goes away as the next one comes, and not many at a time.
+    @Test("an open microphone keeps the sound of its last seconds and no more", arguments: [1_300, 2_000, 2_499, 2_501])
+    func itKeepsTheLastSecondsOnly(blocks: Int) {
+        let evidence = VoiceEvidence(), sound = [Float](repeating: 0.01, count: Self.block)
+        for index in 0..<blocks {
+            evidence.add(rest: sound, reference: (sound, sound), voice: .init(loudness: 18), isKnown: true)
+            evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
+        }
+        let kept = Int(VoiceEvidence.seconds / 0.016)
+        func isPlayed(_ index: Int) -> Bool { evidence.played(around: [index, index + 12].map(Self.word), lead: 0, trail: 0) != nil }
+        #expect(!isPlayed(blocks - kept - 20) && isPlayed(blocks - kept + 20))
     }
 
     // MARK: With the canceller

@@ -70,8 +70,16 @@ extension WindowsSessionAssembly {
         let wake = wakeOnMain
         if wake.controller == nil { connect(wake) }
         // Whoever turns the listening for the name off is done talking: the next request does not go on with the last one.
-        if wake.chosen.isActive, !settings.isActive { recentRequest.conversation.forget() }
+        let turnsOff = wake.chosen.isActive && !settings.isActive
+        if turnsOff { recentRequest.conversation.forget() }
         wake.apply(settings)
+        // Its sound goes once its microphone closed: until then somebody still listens. A request that runs is spared.
+        if turnsOff {
+            Task { @MainActor in
+                await wake.controller?.settled()
+                forgetSound(sparingWhoListens: true)
+            }
+        }
     }
 
     /// Closes everything.

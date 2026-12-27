@@ -38,8 +38,8 @@ enum VoiceOrigin: String, Sendable {
 ///   some milliseconds: their correlation has a peak. A voice in the room has none.
 /// - **Its own rhythm.** What is left of a loudspeaker rises and falls with the reference, even distorted.
 ///
-/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and half a second
-/// while ``keepsAudio(_:)`` says no. Any thread.
+/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and `secondsAtRest`
+/// of the initializer while ``keepsAudio(_:)`` says no. Any thread.
 final class VoiceEvidence: @unchecked Sendable {
     struct Reading: Equatable {
         var origin: VoiceOrigin
@@ -72,6 +72,11 @@ final class VoiceEvidence: @unchecked Sendable {
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
     static let seconds = 20.0
+    /// Half a second, for the call just heard.
+    static let secondsAtRest = 0.64
+    /// Where the name and a request in one breath are asked about at rest, as on Linux. With 4 s hardly any long one could be
+    /// judged, and more than this changes nothing.
+    static let secondsOfOneBreath = 5.0
 
     private static let block = EchoCanceller.blockSize
     private static let capacity = Int(seconds * EchoCanceller.sampleRate) / block
@@ -92,9 +97,8 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let shortestWord = 12
     private static let shortestVoice = 6
     private static let longestVoice = 12
-    /// 3 s, and what the copy in the last blocks takes: 0.6 s.
+    /// 3 s.
     private static let forgottenAfter = 188
-    private static let recent = 40
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -119,8 +123,11 @@ final class VoiceEvidence: @unchecked Sendable {
         var followsSilence: Bool
         /// On the clock of the chunks sent out; nil until it goes out.
         var end: Double?
+        /// Its sound was here and is gone: what is left of the others does not answer for it.
+        var isGone = false
 
         mutating func forget() {
+            isGone = isGone || !rest.isEmpty || !left.isEmpty
             rest = []
             isKnown = false
             left = []
@@ -129,6 +136,8 @@ final class VoiceEvidence: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    /// Blocks whose audio stays at rest.
+    private let recent: Int
     private var blocks: [Block] = []
     /// Blocks not sent out yet, at the end.
     private var waiting = 0
@@ -137,7 +146,10 @@ final class VoiceEvidence: @unchecked Sendable {
     private var unkept = forgottenAfter
     private var nextFollowsSilence = false
 
-    init(keepsAudio: Bool = true) { keeps = keepsAudio }
+    init(keepsAudio: Bool = true, secondsAtRest: Double = VoiceEvidence.secondsAtRest) {
+        keeps = keepsAudio
+        recent = Int(secondsAtRest * EchoCanceller.sampleRate) / Self.block
+    }
 
     // MARK: - From the microphone
 
@@ -149,12 +161,13 @@ final class VoiceEvidence: @unchecked Sendable {
             let isKnown = isKnown && reference != nil
             if !keeps {
                 unkept += 1
-                let old = blocks.count - Self.recent
+                let old = blocks.count - recent
                 if old > 0, unkept >= Self.forgottenAfter {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
             }
-            // Half at a time: taking the first one off moves all the others.
+            // The sound goes one block at a time, the numbers half at a time: taking the first one off moves all the others.
+            if blocks.count > Self.capacity { blocks[blocks.count - Self.capacity - 1].forget() }
             if blocks.count >= 2 * Self.capacity { blocks.removeFirst(blocks.count - Self.capacity) }
             blocks.append(Block(rest: reference == nil ? [] : rest, isKnown: isKnown,
                                 left: reference?.left ?? [], right: reference?.right ?? [],
@@ -241,6 +254,7 @@ final class VoiceEvidence: @unchecked Sendable {
         guard let words = part(from: Double(earliest), to: Double(latest)),
               let first = all[words.lowerBound].end, first - Self.nanosPerBlock <= Double(earliest) + Self.gapAllowed,
               let last = all[words.upperBound - 1].end, last >= Double(latest) - Self.gapAllowed,
+              !all[words].contains(where: \.isGone),
               Double(all[words].count { $0.left.isEmpty }) <= Self.missingAllowed * Double(words.count),
               var wide = part(from: Double(earliest) - lead * 1e9, to: Double(latest) + trail * 1e9) else { return nil }
         if needsTheLead {
@@ -277,6 +291,7 @@ final class VoiceEvidence: @unchecked Sendable {
         guard let first = all.firstIndex(where: { ($0.end ?? 0) > Double(earliest) }) else { return nil }
         let words = all[first...].prefix { ($0.end ?? .infinity) - Self.nanosPerBlock < Double(latest) }.prefix(Self.longestDelay)
         let size = Self.size * Self.longer, start = Self.longestDelay * Self.block
+        guard !words.contains(where: \.isGone) else { return nil }
         var rest = [Float](repeating: 0, count: size), reference = rest
         for index in words.indices where !all[index].rest.isEmpty {
             let place = start + (index - first) * Self.block
@@ -351,7 +366,9 @@ final class VoiceEvidence: @unchecked Sendable {
         let from = max(0, (words.first?.start ?? 0) - Self.lead)
         let to = min(max((words.last?.start ?? 0) + Self.trail, from + Self.stretch), all.count)
         let missing = all[from..<to].count { !$0.isKnown }
-        guard Double(missing) <= Self.missingAllowed * Double(to - from), isWhole(from..<to) else { return .unknown }
+        guard Double(missing) <= Self.missingAllowed * Double(to - from), isWhole(from..<to),
+              // With the reference before them too: a voice of the loudspeaker in what is gone would go unseen.
+              !all[max(0, from - Self.past)..<to].contains(where: \.isGone) else { return .unknown }
 
         var starts = [from]
         while let last = starts.last, last + Self.stretch < to {
