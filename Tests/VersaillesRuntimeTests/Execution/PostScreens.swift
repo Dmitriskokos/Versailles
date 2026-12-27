@@ -8,7 +8,7 @@ enum PostScreens {
     static let app = AppRef(bundleID: "dev.test.browser", name: "Browser", pid: 3)
     static let page = Rect(x: 0, y: 80, width: 1_440, height: 820)
 
-    struct Node {
+    struct Node: Sendable {
         var id: String
         var role: ElementRole
         var raw: String

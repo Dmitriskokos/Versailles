@@ -183,7 +183,7 @@ public struct SafetyGate: Sendable {
                 speaker: speaker
             )
             // The question of "Comprar ou pagar": nothing below takes it back.
-            closesAPurchase = verdict == .confirm && preferenceChanged && asksBefore.contains(.payOrBuy)
+            closesAPurchase = verdict == .confirm && asksBefore.contains(.payOrBuy)
                 && PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText)
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
@@ -237,6 +237,15 @@ public struct SafetyGate: Sendable {
             verdict = .confirm
             preferenceChanged = true
         }
+        // "Concluir" that pays is "Pagar" by another name: the same risk, the same question and the same answers. "Responder" beside a payment
+        // still sends an answer.
+        if verdict == .confirm, closesAPurchase, context.target.tellsItCharges || Set(reasons).isDisjoint(with: [.send, .submit])
+            || context.target.element.flatMap(PurchaseClick.unsaid)?.ends == true {
+            risk = max(risk, .high)
+            if Set(reasons).isDisjoint(with: [.payment, .purchase]) {
+                reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons.filter { ![.send, .submit].contains($0) }
+            }
+        }
         let forcePhysicalNoVoice = SafetyTextAnalysis.isDragWithSecureFocus(step.action, target: context.target)
             || (context.target.app == nil
                 && context.target.element != nil
@@ -280,8 +289,6 @@ public struct SafetyGate: Sendable {
             sessionRememberAllowed: sessionRememberAllowed,
             voiceApproval: .needed(for: step, risk: risk, reasons: reasons, context: context, bundleIdentifier: bundleIdentifier)
         )
-        // A voice says yes to it by the name, as to any payment, also when the button does not say that it charges.
-        if closesAPurchase { evaluation.voiceApproval = min(evaluation.voiceApproval, .byName) }
         if verdict == .confirm {
             evaluation.shown = ConfirmationQuestion.shown(for: step.typed, replacing: step.replacement, context: context, reasons: reasons)
         }

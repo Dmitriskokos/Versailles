@@ -26,7 +26,7 @@ extension WindowsSettings {
         typealias Shared = ConfirmationPreferencesStrings
         let locale = OnboardingLocale.system(preferredLanguages: languages), model = confirmations
         return [
-            .page(.confirmations, title: Shared.tabTitle(locale: locale), detail: Shared.sectionFooter(locale: locale)),
+            .page(.confirmations, title: Shared.tabTitle(locale: locale)),
             .group(Shared.sectionTitle(locale: locale)),
             .button("confirm.restore", Shared.restore(locale: locale), .plain, enabled: model.preferences != .default),
         ] + model.lines.flatMap { line -> [SettingsLine] in
@@ -40,8 +40,10 @@ extension WindowsSettings {
             return [.row(Shared.title(category, locale: locale), detail),
                     .toggle("confirm.\(category.rawValue)", isOn, word: Shared.ask(locale: locale))]
         } + [
-            .group(Shared.blockedTitle(locale: locale)),
-            .row(Shared.blockedDetails(locale: locale), Shared.blockedFooter(locale: locale)),
+            .note(Shared.sectionFooter(locale: locale)),
+            .group(Shared.blockedTitle(locale: locale), mark: .lock),
+            .row("", Shared.blockedDetails(locale: locale), on: .bare),
+            .note(Shared.blockedFooter(locale: locale)),
         ]
     }
 }

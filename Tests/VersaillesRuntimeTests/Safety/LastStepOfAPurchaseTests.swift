@@ -12,10 +12,23 @@ struct LastStepOfAPurchaseTests {
         var control: Control
         /// What is written on it, and how far above the button.
         var texts: [(String, Double)] = []
+        var others: [PostScreens.Node] = []
+        /// The box where one writes, in the dialog.
+        var written: PostScreens.Node?
         var dialog: String?
         var truncated = false
+        var leftOut = false
+        var isMessaging = false
+        /// A button of the browser itself, over the page.
+        var bookmark: String?
+        /// The program that is no page.
+        var program = "com.apple.AppStore"
+        /// Where the link goes.
+        var address: String?
         /// What a second look around the button finds. Nil when nobody can look again.
         var again: [String]?
+        var title = "Loja"
+        var url: String? = "https://loja.example/fone"
     }
 
     static func asks(
@@ -25,22 +38,25 @@ struct LastStepOfAPurchaseTests {
         let control = screen.control, isPage = control.place != .program
         let raw = [.link: "AXLink", .row: "AXRow", .radio: "AXRadioButton", .checkbox: "AXCheckBox"][control.role] ?? "AXButton"
         func reading(_ texts: [(String, Double)]) -> AccessibilitySnapshot {
-            var nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1.0, at: 20, 700 - $1.1) }
+            var nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1.0, at: 20, 700 - $1.1) } + screen.others
             let button = PostScreens.Node(id: "b", role: control.role, raw: raw, label: control.name, frame: Rect(x: 20, y: 700, width: 200, height: 40))
             if let dialog = screen.dialog {
-                nodes.append(PostScreens.group("d", Rect(x: 0, y: 500, width: 600, height: 300), subrole: "AXApplicationDialog", [PostScreens.text("dt", dialog, at: 20, 520), button]))
+                nodes.append(PostScreens.group("d", Rect(x: 0, y: 500, width: 600, height: 300), subrole: "AXApplicationDialog", [PostScreens.text("dt", dialog, at: 20, 520)] + (screen.written.map { [$0] } ?? []) + [button]))
             } else { nodes.append(button) }
-            var snapshot = PostScreens.screen("Loja", nodes)
+            var snapshot = PostScreens.screen(screen.title, nodes)
             if !isPage { snapshot.elements.removeAll { $0.rawRole == "AXWebArea" || PostScreens.name($0.id) == "address" } }
             return snapshot
         }
         var snapshot = reading(screen.texts)
         snapshot.truncated = screen.truncated
-        let app = isPage ? PostScreens.app : AppRef(bundleID: "com.apple.AppStore", name: "App Store", pid: 3)
+        snapshot.offscreenLeftOut = screen.leftOut
+        let app = isPage ? PostScreens.app : AppRef(bundleID: screen.program, name: "App", pid: 3)
+        if let bookmark = screen.bookmark { for index in snapshot.elements.indices where PostScreens.name(snapshot.elements[index].id) == "browser" { snapshot.elements[index].label = bookmark } }
         if !isPage { snapshot.app = app; for index in snapshot.elements.indices { snapshot.elements[index].app = app } }
-        let context = StepGateContext(
-            snapshot: snapshot, focusedApp: app, screenTextInPrompt: origin == .planner, url: isPage ? URL(string: "https://loja.example/fone") : nil,
-            sensitiveFlows: control.flows, userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
+        var context = StepGateContext(
+            snapshot: snapshot, focusedApp: app, screenTextInPrompt: origin == .planner, url: isPage ? screen.url.flatMap(URL.init(string:)) : nil,
+            sensitiveFlows: control.flows.union(screen.isMessaging ? [.messaging] : []), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
+        context.linkAddress = screen.address.flatMap(URL.init(string:))
         let around = screen.again.map { reading($0.map { ($0, 40) }) }
         let gate = SafetyStepGate(
             taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)),
@@ -120,6 +136,42 @@ struct LastStepOfAPurchaseTests {
         #expect(await Self.asks(Screen(control: Self.control("Comprar", .page), dialog: "Pagar R$ 120,00 com o cartão salvo?"), "clica em comprar", .fastPath))
     }
 
+    /// In that box, as on the page where one pays, only what clearly pays nothing goes on.
+    @Test func aBoxThatAsksToPayIsAsItsPage() async {
+        func asks(_ name: String) async -> Bool { await Self.asks(Screen(control: Self.control(name, .page), dialog: "Pagar R$ 120,00 com o cartão salvo?"), "clica em \(name)", .fastPath) }
+        for name in ["Send money", "Enviar dinheiro", "Fazer doação", "Subscribe", "R$ 120,00", "Apple Pay", "PayPal", "Bora", "Concluir", "Enviar", "Seguir", "Comprar"] { #expect(await asks(name), "\(name)") }
+        // What the person is writing in it is no question of the box.
+        let words = "Vou pagar tudo com Pix", place = Rect(x: 20, y: 540, width: 400, height: 60)
+        for focused in [true, false] {
+            let box = PostScreens.Node(id: "f", role: .textArea, raw: "AXTextArea", label: "Texto", value: words, frame: place, isFocused: focused, kids: [PostScreens.text("ft", words, at: 20, 540)])
+            #expect(await Self.asks(Screen(control: Self.control("Postar", .page), written: box, dialog: "Novo post"), "clica em postar", .fastPath) == !focused, "\(focused)")
+        }
+        for name in ["Cancelar", "Agora não", "Voltar", "Fechar", "Alterar forma de pagamento", "Ver detalhes", "Trocar cartão", "Ajuda"] { #expect(await !asks(name), "\(name)") }
+    }
+
+    /// Many shops draw the last button as a link. Its name decides, wherever it goes.
+    @Test func aLinkWithTheNameOfALastStepAsksWhereOnePays() async {
+        func asks(_ name: String) async -> Bool {
+            await Self.asks(Screen(control: Control(name: name, place: .checkout, role: .link), address: "https://loja.example/outra/pagina-7"), "clica em \(name)", .fastPath)
+        }
+        for name in ["Confirmar", "Concluir", "Finalizar", "Enviar", "Submit", "Complete", "Pagar", "Comprar", "Assinar", "PayPal", "Apple Pay", "Aceito", "Aceitar e continuar"] { #expect(await asks(name), "\(name)") }
+        for name in ["Fone Bluetooth X200", "Blog da loja", "Continuar", "Confirmar endereço", "Seus pedidos", "Termos de uso", "Cancelar", "Fone R$ 129,00"] { #expect(await !asks(name), "\(name)") }
+    }
+
+    /// The last step in the shops of other languages, on any page.
+    @Test(arguments: [
+        "Pagar ahora", "Comprar ahora", "Realizar pedido", "Hacer el pedido", "Tramitar pedido", "Payer", "Payer maintenant", "Acheter maintenant", "Valider la commande", "Passer la commande", "Jetzt kaufen", "Jetzt bezahlen",
+        "Kostenpflichtig bestellen", "Zahlungspflichtig bestellen", "Kauf abschließen", "Paga ora", "Acquista ora", "Ordina ora", "Conferma l’ordine", "Completa l'acquisto", "Payer 172,80 €",
+    ]) func otherLanguagesAsk(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.page, .checkout] { for role in [ElementRole.button, .link] {
+            let screen = Screen(control: Control(name: name, place: place, role: role))
+            for origin in [ActionOrigin.planner, .fastPath] { #expect(await Self.asks(screen, "clica em \(name)", origin), "\(place) \(role) \(origin)") }
+        } }
+    }
+    @Test(arguments: ["Añadir al carrito", "Ver pedido", "Ajouter au panier", "In den Warenkorb", "Zur Kasse", "Aggiungi al carrello"]) func otherLanguagesLeadOnToo(_ name: String) async {
+        #expect(await !Self.asks(Screen(control: Self.control(name, .page)), "clica em \(name)", .fastPath))
+    }
+
     /// A page cut in the middle is looked at again around the button. Where one pays, what nobody could see asks.
     @Test func aPageCutInTheMiddleIsLookedAtAgain() async {
         func screen(_ again: [String]?, _ place: ButtonsOfAPurchase.Place = .checkout) -> Screen { Screen(control: Self.control("Continuar", place), truncated: true, again: again) }
@@ -134,6 +186,7 @@ struct LastStepOfAPurchaseTests {
         for text in ["Depois, R$ 34,90/mês. Cancele quando quiser.", "Then $9.99/month after 7 days.", "Visa •••• 4242"] {
             #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [(text, 400)]), "clica em \(name)"), "\(text)")
         }
+        #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [("Depois", 300), ("R$", 280), ("34,90", 260), ("/mês", 240)]), "clica em \(name)", .fastPath), "a price in pieces")
         #expect(await !Self.asks(Screen(control: Self.control(name, .page), texts: [("Sem cartão de crédito.", 60)]), "clica em \(name)", .fastPath))
         #expect(await Self.asks(Screen(control: Self.control(name, .page), truncated: true), "clica em \(name)", .fastPath), "nobody saw the rest of the page")
     }
@@ -141,6 +194,11 @@ struct LastStepOfAPurchaseTests {
     /// "Comprar" on a page that already holds the card may be the last step.
     @Test(arguments: ["Comprar", "Buy"]) func buyingWithTheCardOnThePageAsks(_ name: String) async {
         #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [("Visa •••• 4242", 300)]), Self.buy))
+    }
+
+    /// To look at what was bought is not to buy, with the card on the page too.
+    @Test(arguments: ["Order history", "Order details", "Book details", "Your orders", "Meus pedidos"]) func lookingWithTheCardOnThePageDoesNotAsk(_ name: String) async {
+        #expect(await !Self.asks(Screen(control: Self.control(name, .page), texts: [("Visa •••• 4242", 300)]), "clica em \(name)", .fastPath))
     }
 
     // MARK: A whole purchase
@@ -190,6 +248,6 @@ struct LastStepOfAPurchaseTests {
         target.tellsItCharges = true
         let step = LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "b"), name: "AXPress"), origin: .planner)
         let found = SafetyGate().evaluate(step: step, context: SafetyContext(target: target, now: Date()), taint: .clean, asksBefore: ConfirmationPreferences.default.asksBefore, requestText: "clica em continuar")
-        #expect(found.verdict == .confirm && found.voiceConfirmationAllowed && found.voiceApproval == .byName)
+        #expect(found.verdict == .confirm && found.voiceConfirmationAllowed && found.risk == .high && found.reasons.contains(.payment))
     }
 }

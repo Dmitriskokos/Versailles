@@ -160,6 +160,8 @@ private enum TargetResolutionError: Error {
     case textNotKept(ElementID)
     /// The application, or this macOS, has no such item in the Window menu.
     case noWindowCommand(WindowPlace)
+    /// The person took the window while it was on its way there.
+    case windowTaken
     /// The old text was typed over, and the rest of the new one could not follow, for this reason.
     case stoppedHalfway(String)
     /// The person's own text would get a line break where nothing tells that a key only breaks the line. No key was sent.
@@ -598,6 +600,17 @@ public struct ActionExecutor: Sendable {
 
     public func pointerGone() async { await trail.end() }
 
+    public func forgetWindows() async { await menuCommand?.forgetWindows() }
+
+    /// Whether `action` may minimize, hide, close or fill the screen with a window. What opens or writes leaves it where it is.
+    private static func mayBeOfAWindow(_ action: Action) -> Bool {
+        switch action {
+        case let .press(combo): WindowPlace(combo) == nil
+        case .click, .drag, .performElementAction: true
+        default: false
+        }
+    }
+
     public var drawsPointer: Bool { pointerGuide != nil && style().visibility == .foreground }
 
     public var glidesScrolls: Bool { true }
@@ -664,6 +677,7 @@ public struct ActionExecutor: Sendable {
         let executionTask = Task<Void, Error> {
             // A press by accessibility goes through no key or mouse, so the hands are asked before any step.
             if let reason = self.input.outOfReach { throw reason }
+            if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 do {
@@ -1161,7 +1175,15 @@ public struct ActionExecutor: Sendable {
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
-            guard await place.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(place) }
+            guard let isThere = await place.place(app, by: menuCommand) else {
+                try Task.checkCancellation()
+                throw TargetResolutionError.windowTaken
+            }
+            guard isThere else {
+                // The person is told what is in the way, and not that it cannot be done.
+                if await !menuCommand.mayPlaceWindow(of: app) { throw ScreenOutOfReach.systemWindow }
+                throw TargetResolutionError.noWindowCommand(place)
+            }
             await tracker.markEffectApplied()
 
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
@@ -1173,7 +1195,7 @@ public struct ActionExecutor: Sendable {
             await tracker.use(.accessibility)
             do {
                 try await applications.perform(command, in: app)
-            } catch let error where !(error is CancellationError) {
+            } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
                 guard let place = WindowPlace(combo) else { throw error }
                 throw TargetResolutionError.noWindowCommand(place)
             }
@@ -1439,7 +1461,12 @@ public struct ActionExecutor: Sendable {
             let pinned = try? await accessibility.pin(element)
             let cover = if let pinned { await accessibility.windowCover(over: pinned) } else { WindowCover?.none }
             let window = cover?.windows.first { $0.frame.contains(point) }
-            let hit = window == nil ? try? await accessibility.element(at: point) : nil
+            // Its own application is asked: over the whole screen the answer is always the cursor drawn at the point, which lets the mouse through.
+            var hit: ScreenElement?
+            if window == nil {
+                if let app = element.app { hit = try? await accessibility.element(at: point, in: app) }
+                if hit == nil { hit = try? await accessibility.element(at: point) }
+            }
             logCover(by: window == nil ? "element" : "window", role: hit?.rawRole, app: window == nil ? hit?.app : window?.app)
             if let cover, window != nil || elsewhere == .anywhere {
                 let free = try await freePoint(of: pinned ?? element, instead: point, elsewhere, under: cover, id: id)
@@ -2665,6 +2692,7 @@ public struct ActionExecutor: Sendable {
 
     /// The place a window could not be put in, when `reason` says that there is no command for it.
     static func windowNotPlaced(_ reason: String) -> WindowPlace? { WindowPlace.allCases.first { noWindowCommandReason($0) == reason } }
+    static let windowTakenReason = "The person took the window on its way"
     private static func noWindowCommandReason(_ place: WindowPlace) -> String { "The window did not go to the place asked for on the screen: \(place.rawValue)" }
 
     /// Reads the field once more right after writing into it (N3): the step fails when the text is not
@@ -3042,6 +3070,8 @@ public struct ActionExecutor: Sendable {
                 return "\(textNotKeptReason): \(id.rawValue)"
             case let .noWindowCommand(place):
                 return noWindowCommandReason(place)
+            case .windowTaken:
+                return windowTakenReason
             case let .stoppedHalfway(reason):
                 return "Stopped halfway through a change of text: \(reason)"
             case .lineBreakMaySend:

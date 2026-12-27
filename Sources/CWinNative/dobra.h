@@ -187,6 +187,12 @@ inline std::vector<Stop> evenly(std::initializer_list<Color> colors) {
     return stops;
 }
 
+// The colors around our icons, from one corner to the other.
+inline std::vector<Stop> prism(double strength) {
+    return evenly({rgb(0xffffff, strength), rgb(0x9eeaff, strength), rgb(0x3abfff, strength), rgb(0x1162ff, strength),
+                   rgb(0x1925c4, strength), rgb(0xa185ff, strength), rgb(0xffffff, strength)});
+}
+
 inline void roundRect(GraphicsPath& path, const RectF& r, REAL radius) {
     const REAL d = (std::min)(radius * 2, (std::min)(r.Width, r.Height));
     path.Reset();
@@ -449,10 +455,11 @@ inline void thinkingRing(Graphics& g, REAL x, REAL y, REAL s, double now) {
     g.DrawImage(&bitmap, static_cast<INT>(x + 0.5f), static_cast<INT>(y + 0.5f), size, size);
 }
 
-// The seven bars of the voice (VoiceMeter).
-inline void voiceBars(Graphics& g, REAL x, REAL middle, REAL s, double level, double now) {
+// The seven bars of the voice (VoiceMeter). `ink`: over a color of the system, its own.
+inline void voiceBars(Graphics& g, REAL x, REAL middle, REAL s, double level, double now, const Color* ink = nullptr) {
     LinearGradientBrush brush(PointF(0, middle - 15 * s), PointF(0, middle + 15 * s), Color(), Color());
     setStops(brush, inks().light ? evenly({rgb(0x0e47b0), rgb(0x176ae0), rgb(0x2382eb)}) : evenly({rgb(0xffffff), rgb(kReflection), rgb(0x7096ff)}));
+    if (ink) setStops(brush, evenly({*ink, *ink}));
     const double t = std::fmod(now, 1000) * 10;
     for (int i = 0; i < 7; ++i) {
         const double gain = 0.55 + 0.26 * std::sin(i * 0.85 + t) + 0.19 * std::cos(i * 2.2 - t * 1.54);
@@ -629,8 +636,8 @@ inline void glassDrop(Graphics& g, REAL middle, REAL rest, REAL s, double time, 
 // The agent's cursor (AzougueArt)
 // ---------------------------------------------------------------------------
 
-// Its tip lands exactly on `tip`.
-inline void arrow(Graphics& g, PointF tip, REAL s, REAL rotationDegrees = 0) {
+// Its tip lands exactly on `tip`. The pictures of the setup have it without the light around it.
+inline void arrow(Graphics& g, PointF tip, REAL s, REAL rotationDegrees = 0, bool lit = true) {
     const GraphicsState saved = g.Save();
     g.TranslateTransform(tip.X, tip.Y);
     g.ScaleTransform(s, s);
@@ -646,7 +653,7 @@ inline void arrow(Graphics& g, PointF tip, REAL s, REAL rotationDegrees = 0) {
     p.AddLine(4.0f, 31.0f, -0.6f, 4.0f);
     addQuad(p, {-0.6f, 4}, {-1, 1}, {0, 0});
     p.CloseFigure();
-    for (int i = 5; i > 0; --i) {
+    for (int i = lit ? 5 : 0; i > 0; --i) {
         Pen halo(rgb(0x29abff, 0.13), 2.5f + i * 2);
         halo.SetLineJoin(LineJoinRound);
         g.DrawPath(&halo, &p);
