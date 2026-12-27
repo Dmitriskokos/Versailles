@@ -44,7 +44,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private var origin = RequestOrigin.shortcut
     private var isJudged = false
     private var unfinishedCall: UnwrittenCall?
-    private var held = false
+    private var held = false, isLate = false
     private var next = Next.anybody
     private var open = false
     private var talking = false
@@ -99,11 +99,13 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     /// The person pressed the button: the next microphone to open is for their request. `conversation`: "Ativar escuta", which goes on
     /// after it. A held shortcut never does. `origin`: `.wakePhrase` when it was the name that opened it. No key was pressed then: a
-    /// video can say the name, so the words prove nobody's hand, and they stay on this computer.
+    /// video can say the name, so the words prove nobody's hand, and they stay on this computer. `isLate`: said long ago, and nothing
+    /// of it runs before the person is asked (`LateRequest`).
     @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil) -> Int {
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false) -> Int {
         lock.withLock {
+            self.isLate = isLate
             (opening, conversing, self.held, gaveSoundHint, talksOver) = (.request, conversation && !held, held, false, false)
             (self.origin, self.isJudged, self.unfinishedCall) = (origin, isJudged, unfinishedCall)
             presses += 1
@@ -115,8 +117,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// Returns the same.
     @discardableResult
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, open: @Sendable () async -> Bool) async -> Bool {
-        let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall)
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, isLate: Bool = false, open: @Sendable () async -> Bool) async -> Bool {
+        let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall, isLate: isLate)
         let isOver = await open()
         lock.withLock {
             // Not of a press that came meanwhile.
@@ -358,7 +360,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             let manual = next == .request && held
             reason = Self.reason(for: next, held: manual)
             // After the name, whose words they are is only known at the end.
-            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && origin == .shortcut)
+            return (manual, next == .request && origin == .shortcut, next == .anybody || next == .request && origin == .shortcut && !isLate)
         }
         await live?.opened(runsEarly: runsEarly, held: manual)
         do {

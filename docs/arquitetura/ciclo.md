@@ -153,6 +153,9 @@ Tudo o que compõe protocolos de plataforma fica no alvo portátil `VersaillesRu
   - Abrir a escuta (`beginListening()`) começa uma geração nova. Se outro pedido entrou enquanto ela esperava, ela não abre e
     devolve `false`. Quem fala com o atalho espera em `whenTheRequestEnds()`, com a fala guardada em `SharedMicrophone`
     (`holdBegins()` até `theHoldIsNext()`), e os outros avisam a pessoa.
+  - Apertar o atalho de novo para o pedido em curso e já ouve: a fala que esperava e a nova viram um pedido só. Uma fala solta há
+    mais de 30 s não roda sozinha: a pílula mostra o que ouviu e pergunta (`LateRequest`). Se surge uma pergunta, a fala que
+    esperava não a responde, e a pessoa é avisada quando tudo acaba.
 - **Coordenador de uso único (decisão de 19/12/2026):**
   - Depois de `stop()`, o `SessionCoordinator` não volta a funcionar. Cada sessão cria um coordenador novo (`SessionAssembly.makeSession`).
   - Um `start()` depois de `stop()` é recusado e registra `SessionCoordinatorStartError.alreadyStopped` em `startError`. Não lança erro, para não mudar a assinatura usada pela `AppComposition`.

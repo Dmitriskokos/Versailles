@@ -554,9 +554,10 @@ extension WindowsSessionAssembly {
             return true
         }
         lastVoiceTrouble.forget()
-        let isOver = await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation) {
+        let isLate = held && listening.theHoldIsLate(at: WindowsAudioInput.hostTimeNanos())
+        let isOver = await stateLock.withLock { voiceState.called }?.press(held: held, conversation: conversation, isLate: isLate) {
             if held { listening.theHoldIsNext() }
-            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest) ?? true
+            let isOver = await currentSession()?.beginListening(locale: nil, cutsARequest: cutsARequest, isLate: isLate) ?? true
             if held, !isOver { listening.theHoldIsNext(false) }
             return isOver
         }
@@ -586,6 +587,7 @@ extension WindowsSessionAssembly {
         await requests.begins(opensMicrophone: true)
         // A held shortcut already opened it on key down. A plain invocation may still be waiting for the first session.
         let opening = !held && hearsSpeech ? Task { await listening.openAhead(WindowsHoldToTalk.inputOfARequest) } : nil
+        // Not held, nobody spoke yet, and there is nothing to say again.
         if await ListeningStart.inTurn(of: { currentSession() }, open: {
             await ensureSession()
             // Only what listens: a request under way keeps its conversation.
@@ -595,7 +597,7 @@ extension WindowsSessionAssembly {
             // Just now it may have been the reply that ended on its own, or another request that came first.
             guard state?.isResting == true || isReadingAloud, await listen(held: held) else { return .inTheWay }
             return await currentSession()?.state == .listening ? .listens : .failed
-        }, inTurn: { await inTurn?($0) ?? false }, missed: missedWords) { return true }
+        }, inTurn: { await inTurn?($0) ?? false }, missed: { if held { missedWords() } }) { return true }
         await opening?.value
         await listening.closeIfUnused()
         await requests.cameBack(goesOn: false)

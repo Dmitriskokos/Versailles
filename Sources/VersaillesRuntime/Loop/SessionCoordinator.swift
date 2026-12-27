@@ -573,6 +573,8 @@ public actor SessionCoordinator {
     private var currentSpeaker = RequestSpeaker.person
     /// The stop-only microphone open for a request made without holding the shortcut, and the turn it serves.
     private var requestStop: (generation: UInt64, transcript: Transcript, activity: StopListeningActivity, task: Task<Void, Never>)?
+    /// What is being heard was said long ago, and is asked about before it is done (``LateRequest``). Then, the turn that asks.
+    private var isHearingLate = false, lateTurn: UInt64?
     /// Who waits in ``whenTheRequestEnds()``.
     private(set) var nextInLine = 0
     /// What the assistant is saying aloud now, so a stop word of its own is not taken for the person's.
@@ -920,8 +922,9 @@ public actor SessionCoordinator {
     /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening. False: a request said
     /// meanwhile goes on, and the microphone did not open (``whenTheRequestEnds()``). Any other failure is told on the pill.
     /// `cutsARequest`: also the one that runs already. Without it, only a reply being read aloud gives way.
+    /// `isLate`: what will be heard was said long ago (``LateRequest``).
     @discardableResult
-    public func beginListening(locale: String? = nil, cutsARequest: Bool = true) async -> Bool {
+    public func beginListening(locale: String? = nil, cutsARequest: Bool = true, isLate: Bool = false) async -> Bool {
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("listening skipped: session is not present")
             return true
@@ -952,6 +955,7 @@ public actor SessionCoordinator {
         if continuousRun != nil { await dependencies.stopListener?.close() }
 
         panelSpeechWasCancelled = false
+        isHearingLate = isLate
         let turnID = UUID()
         let startedAt = ContinuousClock().now
         activeTurnID = turnID
@@ -1887,6 +1891,7 @@ public actor SessionCoordinator {
 
         activeTurnGeneration &+= 1
         let generation = activeTurnGeneration
+        if isHearingLate, transcript.origin == .shortcut { (isHearingLate, lateTurn) = (false, generation) }
         let previousTurnTask = activeTurnTask
         // Reuse the speculative clock only when there is no prior root turn. During barge-in
         // the existing clock belongs to the turn being cancelled and must never be recycled.
@@ -2922,6 +2927,13 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
+        if lateTurn == generation {
+            lateTurn = nil
+            guard await isStillWanted(transcript, turnID: turnID, generation: generation) else { return }
+            // Drafted for the screen there was before the question.
+            preparedRoute = nil
+            await dependencies.router.cancelSpeculation()
+        }
         turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
         }
@@ -8921,6 +8933,21 @@ public actor SessionCoordinator {
             message: StepSurroundingsReader.read(step, target: target, focus: focus, flows: context.sensitiveFlows, again: context.again, in: snapshot).outgoing,
             fields: StepSurroundingsReader.fieldsSent(by: step, from: target, in: snapshot),
             hasTitle: ScreenTree(snapshot).page(of: target) == nil)
+    }
+
+    /// Asks about a request that waited too long (``LateRequest``). False: it is not done, the person was told, and the turn is over.
+    private func isStillWanted(_ transcript: Transcript, turnID: UUID, generation: UInt64) async -> Bool {
+        let timeout = Double(configuration.confirmationTimeout / .seconds(1))
+        let outcome = await runConfirmation(request: LateRequest.question(transcript.text, expiresAt: Date().addingTimeInterval(timeout)),
+                                            evaluation: nil, voiceAllowed: true, expectedTerms: [], generation: generation)
+        guard canContinueGeneration(generation) else { return false }
+        if outcome == .approved { return true }
+        launchDetachedTeardownIfActive(generation: generation)
+        await presentNotice(outcome == .declined ? Self.declinedMessage : LateRequest.notDone(), generation: generation)
+        guard canContinueGeneration(generation) else { return false }
+        await emitTiming(stage: .turnFinished, turnID: turnID, detail: "declined")
+        await transition(to: .idle, detail: nil, expectedGeneration: generation)
+        return false
     }
 
     private func watchFields(of sending: AskedAboutSending?) async -> (@Sendable () async -> Bool)? {

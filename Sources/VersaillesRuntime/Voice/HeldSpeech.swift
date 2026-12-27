@@ -10,6 +10,8 @@ import VersaillesPlatform
 final class HeldSpeech: @unchecked Sendable {
     /// Longer than this it is given up, all of it: with its beginning cut off it would be another request.
     static let seconds = 120
+    /// Let go longer ago than this, the person may not want it any more: it is asked about before it is done (``LateRequest``).
+    static let secondsInLine = 30
 
     private struct State {
         var pieces: [MicrophoneTail.Heard] = []
@@ -21,6 +23,22 @@ final class HeldSpeech: @unchecked Sendable {
         var ends: UInt64?
         /// The next who listens to the requests does it for this.
         var isNext = false
+        /// Between the last two presses the shortcut was up. The sound of the first may still arrive after the second began.
+        var gap: Range<UInt64>?
+        /// How long it was up between all of them.
+        var up: UInt64 = 0
+
+        mutating func hear(_ heard: [MicrophoneTail.Heard]) {
+            for piece in heard.compactMap({ $0.since(from) }) where piece.end > until {
+                until = piece.end
+                if let last = pieces.last, last.chunk.format != piece.chunk.format { pieces.removeAll { $0.chunk.format != piece.chunk.format } }
+                pieces += held(piece)
+            }
+        }
+        func held(_ piece: MicrophoneTail.Heard) -> [MicrophoneTail.Heard] {
+            guard let gap, piece.end > gap.lowerBound, piece.start < gap.upperBound else { return [piece] }
+            return [piece.until(gap.lowerBound), piece.since(gap.upperBound)].compactMap(\.self)
+        }
     }
 
     private let lock = NSLock()
@@ -29,11 +47,37 @@ final class HeldSpeech: @unchecked Sendable {
     private var isLost = false
 
     /// `before`: what was heard since the press, or just before it. Read with nothing else being heard.
-    func begin(_ before: () -> (from: UInt64, heard: [MicrophoneTail.Heard])) {
+    /// `follows`: what the press before left waiting stays, and this goes after it.
+    func begin(follows: Bool = false, _ before: () -> (from: UInt64, heard: [MicrophoneTail.Heard])) {
         lock.withLock {
+            // Its beginning is gone: the rest alone would be another request.
+            if follows, isLost { return }
             let (from, pieces) = before()
-            (state, isLost) = (State(pieces: pieces, from: from, until: pieces.last?.end ?? 0), false)
+            var now = State(from: from)
+            if follows, let first = state, let ends = first.ends {
+                now = first
+                // A quick second press reaches back over the end of the first.
+                let gap = ends..<max(from, ends)
+                (now.ends, now.gap, now.up) = (nil, gap, first.up + UInt64(gap.count))
+                now.pieces = first.pieces.flatMap(now.held)
+            }
+            now.hear(pieces)
+            (state, isLost) = (now, false)
         }
+    }
+
+    /// The press that went on with it was for something else: only what was said before waits.
+    func goBack() {
+        lock.withLock {
+            guard var now = state, let gap = now.gap else { return }
+            (now.ends, now.gap, now.up) = (gap.lowerBound, nil, now.up - UInt64(gap.count))
+            state = now
+        }
+    }
+
+    /// It waited too long for its turn to be done without asking.
+    func isLate(at moment: UInt64) -> Bool {
+        lock.withLock { state?.ends.map { moment > $0 + UInt64(Self.secondsInLine) * 1_000_000_000 } ?? false }
     }
 
     func end(at moment: UInt64) { lock.withLock { state?.ends = moment } }
@@ -53,14 +97,9 @@ final class HeldSpeech: @unchecked Sendable {
 
     func hear(_ heard: [MicrophoneTail.Heard]) {
         lock.withLock {
-            guard var now = state else { return }
-            for piece in heard.compactMap({ $0.since(now.from) }) where piece.end > now.until {
-                if let last = now.pieces.last, last.chunk.format != piece.chunk.format { now.pieces = [] }
-                now.pieces.append(piece)
-                now.until = piece.end
-            }
-            state = now
-            guard let first = now.pieces.first, now.until > first.start + UInt64(Self.seconds) * 1_000_000_000 else { return }
+            // In its place: a copy of all that was said, at each piece, is work for nothing.
+            state?.hear(heard)
+            guard let now = state, let first = now.pieces.first, now.until > first.start + now.up + UInt64(Self.seconds) * 1_000_000_000 else { return }
             (state, isLost) = (nil, true)
         }
     }

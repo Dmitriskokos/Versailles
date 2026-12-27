@@ -704,9 +704,9 @@ struct HeldSpeechTests {
         })
     }
 
-    private func press(at ms: Int) async {
+    private func press(at ms: Int, follows: Bool = false) async {
         tail.beginAtThePress(at: moment(ms))
-        shared.holdBegins()
+        shared.holdBegins(follows: follows)
         await shared.openAhead(configuration)
     }
 
@@ -858,6 +858,84 @@ struct HeldSpeechTests {
         speak(1_000, 1_100)
         #expect(await eventually { request.heard == all(1_000, 1_100) })
         await shared.requests.stop()
+    }
+
+    /// The shortcut goes down again before its turn. The first press ends 250 ms after its release.
+    @Test("what a second press says goes after it, and nothing is said twice", arguments: [500, 5_000])
+    func goesOnWithTheFirst(second: Int) async throws {
+        await press(at: 0)
+        speak(0, second)
+        #expect(await isKept(until: second))
+        release(at: 400)
+        await press(at: second, follows: true)
+        speak(second, second + 300)
+        #expect(await isKept(until: second + 300))
+        release(at: second + 50)
+        shared.theHoldIsNext()
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        // A little from before each press counts.
+        #expect(request.heard == (all(0, 650) + all(max(650, second - 150), second + 300)).map { $0 % 30_000 })
+    }
+
+    /// A busy computer brings the sound of the first press after the second one is down.
+    @Test func theEndOfTheFirstMayArriveAfterTheSecondPress() async throws {
+        await press(at: 0)
+        speak(0, 100)
+        #expect(await isKept(until: 100))
+        release(at: 400)
+        await press(at: 2_000, follows: true)
+        speak(100, 2_300)
+        #expect(await isKept(until: 2_300))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == (all(0, 650) + all(1_850, 2_300)).map { $0 % 30_000 })
+    }
+
+    @Test func aSecondPressForSomethingElseLeavesTheFirstAsItWas() async throws {
+        await press(at: 0)
+        speak(0, 700)
+        #expect(await isKept(until: 700))
+        release(at: 400)
+        await press(at: 5_000, follows: true)
+        speak(5_000, 5_500)
+        #expect(await isKept(until: 5_500))
+        shared.holdGoesBack()
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, 650))
+    }
+
+    /// Counted from the release: whoever still talks is there.
+    @Test func itIsLateOnlyLongAfterTheRelease() async {
+        await press(at: 0)
+        speak(0, 100)
+        #expect(await isKept(until: 100))
+        #expect(!shared.theHoldIsLate(at: moment(90_000)))
+        release(at: 1_000)
+        #expect(!shared.theHoldIsLate(at: moment(31_000)))
+        #expect(shared.theHoldIsLate(at: moment(31_300)))
+        await press(at: 40_000, follows: true)
+        #expect(!shared.theHoldIsLate(at: moment(90_000)))
+    }
+
+    /// The silence between the two presses was heard by nobody, and does not count.
+    @Test func twoPressesAreTooLongOnlyTogether() async throws {
+        await press(at: 0)
+        for second in 0..<70 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await isKept(until: 70_000))
+        release(at: 69_000)
+        await press(at: 300_000, follows: true)
+        for second in 300..<340 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await isKept(until: 340_000))
+        #expect(!shared.lostTheHold)
+        for second in 340..<355 { device.hear(second * 1_000, second * 1_000 + 1_000) }
+        #expect(await eventually { shared.lostTheHold })
+        await press(at: 400_000, follows: true)
+        #expect(shared.lostTheHold, "the rest alone would be another request")
     }
 
     /// A beginning cut off would be another request.

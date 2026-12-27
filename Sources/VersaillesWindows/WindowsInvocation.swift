@@ -17,6 +17,8 @@ public final class WindowsInvocation: @unchecked Sendable {
         var answerStandsBy = false
         /// What was said could not be taken, and why: said once nothing is going on.
         var toldAtRest: String?
+        /// Something said before a question, or over a request, was not heard. Whatever comes meanwhile, it is told at rest too.
+        var missedWords = false
     }
 
     private let host: WindowsUIHost
@@ -51,6 +53,8 @@ public final class WindowsInvocation: @unchecked Sendable {
         let followed = host.followShortcut(for: assembly, situation: { [weak self] in
             guard let there = self?.situation(isTaken: isTaken()) else { return .init(canHold: false) }
             if there.isTaken, assembly.testsTheName { assembly.shortcutInTheNameTest() }
+            // The press may come before the question is told of.
+            if there.canAnswer { self?.stopsWaiting() }
             return there
         }, act: { [weak self] in self?.act($0) }, defaults: hints)
         hold.withLock { $0 = followed }
@@ -154,7 +158,8 @@ public final class WindowsInvocation: @unchecked Sendable {
     public func open() {
         let listens = assembly.hearsSpeech
         host.showInvocation(focusVoice: listens)
-        if listens { Task { await assembly.listenForTheBar(inTurn: { _ in self.missedWords(); return false }) } }
+        // Over a request it is there to type in: nobody spoke yet.
+        if listens { Task { await assembly.listenForTheBar(inTurn: { _ in false }) } }
     }
 
     private func type() {
@@ -218,11 +223,12 @@ public final class WindowsInvocation: @unchecked Sendable {
         let (before, field, told) = now.withLock { now in
             defer {
                 now.state = state
-                if state == .idle { now.toldAtRest = nil }
+                if state == .idle { (now.toldAtRest, now.missedWords) = (nil, false) }
             }
-            return (now.state, now.field, state == .idle ? now.toldAtRest : nil)
+            // One message at a time: what has to be said again comes first.
+            return (now.state, now.field, state != .idle ? nil : now.missedWords ? SpokenMessages.spokeOverARequest() : now.toldAtRest)
         }
-        if state == .awaitingConfirmation { keys?.stopsWaiting() }
+        if state == .awaitingConfirmation { stopsWaiting() }
         if state == .listening {
             guard before != .listening else { return }
             switch assembly.listensFor {
@@ -292,14 +298,23 @@ public final class WindowsInvocation: @unchecked Sendable {
     }
 
     /// The person spoke, or called, over a request that went on.
-    private func missedWords() { sayAtRest(SpokenMessages.spokeOverARequest()) }
+    private func missedWords() {
+        if atRest({ $0.missedWords = true }) { say(SpokenMessages.spokeOverARequest()) }
+    }
+
+    /// What waits its turn to be heard is no answer to a question that came up after it.
+    private func stopsWaiting() { if keys?.stopsWaiting() == true { missedWords() } }
 
     private func sayAtRest(_ message: String) {
-        let isResting = now.withLock { now in
-            if !now.state.isResting { now.toldAtRest = message }
+        if atRest({ $0.toldAtRest = message }) { say(message) }
+    }
+
+    /// Whether nothing goes on now. Otherwise `later` keeps what to say.
+    private func atRest(_ later: @Sendable (inout Now) -> Void) -> Bool {
+        now.withLock { now in
+            if !now.state.isResting { later(&now) }
             return now.state.isResting
         }
-        if isResting { say(message) }
     }
 
     private func say(_ message: String) {

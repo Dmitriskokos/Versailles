@@ -244,6 +244,36 @@ extension WindowsPillTests {
         await bench.end()
     }
 
+    /// Said before the question, so it was no answer to it. Answering does not hide that nobody heard it.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theAnswerDoesNotHideThatWordsWereMissed() async throws {
+        let bench = try AnswerBench(answer: "confirmar")
+        _ = try await bench.ask()
+        bench.assembly.missedWords()
+        await bench.answerWithTheShortcut()
+        await bench.until { await bench.hands.steps == 1 }
+        await bench.until { textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()) }
+        await bench.end()
+    }
+
+    /// The bar is there to type in, and nobody spoke yet.
+    @Test(.timeLimit(.minutes(1))) @MainActor func theBarOpenedOverARequestSaysNothingOfMissedWords() async throws {
+        let voice = SlowVoice(hears: ""), part = TakesItsTime(.thinking)
+        for each in SlowVoice.Part.allCases { voice.isReady(each) }
+        let bench = try AnswerBench(slow: (voice, part)), bar = try #require(ownWindow("VersaillesInvocationBar"))
+        await bench.assembly.start()
+        let session = try #require(bench.assembly.currentSession())
+        Task { [assembly = bench.assembly] in await assembly.submitText("arruma a janela") }
+        await bench.until { await part.isInPlace }
+        bench.invocation.open()
+        await bench.until { IsWindowVisible(bar) }
+        try await Task.sleep(for: .milliseconds(200))
+        part.letGo()
+        await bench.until { await session.state == .idle }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!textOf(ownWindow("VersaillesPill")).contains(SpokenMessages.spokeOverARequest()))
+        await bench.end()
+    }
+
     /// A word people say to each other approves nothing, not even so: the pill says what does.
     @Test(.timeLimit(.minutes(1))) @MainActor func aBareYesTeachesWhatToSay() async throws {
         let bench = try AnswerBench(answer: "sim")
