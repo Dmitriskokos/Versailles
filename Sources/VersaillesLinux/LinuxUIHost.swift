@@ -26,7 +26,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     private var asked: UInt64 = 0
     /// Nobody reads a question sooner, and a click already on its way when it came is no answer: the Mac's own wait
     /// (`NotchOverlay.render`). The extension only offers the buttons after it, and counts it for what is typed (`ShellMessage`).
-    static let toBeReadMilliseconds = 850
+    static let toBeReadMilliseconds = QuestionOnScreen.toBeReadMilliseconds
     /// What a screen reader is told of what is drawn.
     private let narration: WindowsNarration
     /// Called for everything the person does, out of any actor.

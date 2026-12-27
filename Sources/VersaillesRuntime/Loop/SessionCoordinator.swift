@@ -298,9 +298,11 @@ public actor SessionCoordinator {
     /// When a question was first on the screen, told by who drew it.
     private final class ShownMoment: @unchecked Sendable {
         private let lock = NSLock()
-        private var moment: ContinuousClock.Instant?
-        var at: ContinuousClock.Instant? { lock.withLock { moment } }
-        func isNow(_ now: ContinuousClock.Instant) { lock.withLock { moment = moment ?? now } }
+        private var moment: (at: ContinuousClock.Instant, words: UInt64)?
+        var at: ContinuousClock.Instant? { lock.withLock { moment?.at } }
+        /// What was on its way by then (`WordsOnTheirWay.now`).
+        var words: UInt64? { lock.withLock { moment?.words } }
+        func isNow(_ now: ContinuousClock.Instant, words: UInt64) { lock.withLock { moment = moment ?? (now, words) } }
     }
 
     /// The person talking to a panel that has its own microphone (`beginPanelSpeech`).
@@ -1269,14 +1271,16 @@ public actor SessionCoordinator {
         await takeUp(transcript, createdItemApplication: createdItemApplication)
     }
 
-    /// `runTurn` for words typed where another program draws the question (the GNOME extension), which says to which one they were said:
-    /// nil when to none that could be read. A yes counts for that one alone; a no, and anything else, count as in `runTurn`.
-    public nonisolated func runTurn(transcript: Transcript, answering question: UUID?) async {
+    /// `runTurn` for words typed where another program or thread draws the question (the GNOME extension, the windows of Windows), which
+    /// says which one was on the screen as they were entered. A yes counts for that one alone, and only once drawn long enough to be read;
+    /// a no, and anything else, count as in `runTurn`.
+    public nonisolated func runTurn(transcript: Transcript, answering question: QuestionOnScreen?) async {
         dependencies.onTheirWay.came(transcript)
         await takeUp(transcript, answering: question)
     }
 
-    private func takeUp(_ transcript: Transcript, answering question: UUID?) async {
+    private func takeUp(_ transcript: Transcript, answering shown: QuestionOnScreen?) async {
+        let question = shown.flatMap { $0.drawnFor >= QuestionOnScreen.toBeReadMilliseconds ? $0.id : nil }
         let isAYes = pendingConfirmation.map { [.approve, .nonAuthorizingAffirmative].contains(classify(transcript.text, to: $0)) } ?? false
         await processIncomingTranscript(transcript, awaitCompletion: true, saidTo: question ?? (isAYes ? nil : pendingConfirmation?.id),
                                         during: span(of: transcript))
@@ -1757,7 +1761,12 @@ public actor SessionCoordinator {
         var span = span, past: PastQuestion?
         if let pending = pendingConfirmation {
             // Written before it was asked, as what was typed to the one before: it answers this one no more than words said then.
-            if let number, number <= pending.heardBefore { span.hadBegun = min(span.hadBegun ?? pending.since, pending.since) - SpeechSpan.slack }
+            // What is typed is timed by when it is read, which may be long after it was entered: one entered before the question was drawn
+            // answers it no more than that.
+            let drawnAfter = transcript.origin == .typed ? pending.shown.words ?? 0 : 0
+            if let number, number <= max(pending.heardBefore, drawnAfter) {
+                span.hadBegun = min(span.hadBegun ?? pending.since, pending.since) - SpeechSpan.slack
+            }
         } else if question == nil, !isARequest {
             past = pastQuestion(for: transcript, during: span, number: number)
         }
@@ -9477,8 +9486,8 @@ public actor SessionCoordinator {
         // abandoned rather than awaited, so a non-cooperative overlay cannot delay expiration.
         let (outcomeStream, outcomeContinuation) = AsyncStream.makeStream(of: ConfirmationOutcome.self)
 
-        let overlayTask = Task { [timeSource] in
-            let approved = await overlay.requestConfirmation(drawn) { moment?.isNow(timeSource.now()) }
+        let overlayTask = Task { [timeSource, words = dependencies.onTheirWay] in
+            let approved = await overlay.requestConfirmation(drawn) { moment?.isNow(timeSource.now(), words: words.now) }
             outcomeContinuation.yield(Task.isCancelled ? .cancelled : approved ? isOver(request.id) ? .expired : .approved : .declined)
         }
         listenForAnswer()

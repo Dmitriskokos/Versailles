@@ -259,7 +259,8 @@ int versailles_win_set_output_muted(const char* device_id_utf8, int muted);
 //   2 = confirmation approved (payload = request_id)
 //   3 = confirmation denied (payload = request_id)
 //   4 = hotkey pressed
-//   5 = invocation text submitted (payload = user text)
+//   5 = invocation text submitted (payload = "question<TAB>ms<TAB>text": the question on the screen as it was entered, empty
+//       when none, and for how long it had been drawn)
 //   6 = invocation voice toggle (payload = "toggle")
 //   9 = asked from outside to close: the installer, or the end of the session of Windows
 //  12 = invocation cancelled

@@ -1,4 +1,4 @@
-// What words sent with Enter say of the question on the pill. Pure, so that it is tried without a desktop.
+// What Enter in the bar, and a press on Confirm, count of the question on the pill. Pure, so that it is tried without a desktop.
 
 /**
  * How long the question had been on the screen as the key went down, in ms; negative when it was not there yet.

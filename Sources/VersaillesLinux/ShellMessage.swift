@@ -108,12 +108,12 @@ extension ShellMessage: Decodable {
             let tagged = try details.decodeIfPresent([Tagged].self, forKey: .apps) ?? []
             let written = AppMentionComposer(rawText: try details.decode(String.self, forKey: .text),
                                              mentions: tagged.map { MentionedApplication(bundleID: $0.id, displayName: $0.name) })
-            // The question drawn for long enough as Enter was pressed, as the extension counts it, and not by the two clocks. One from before
-            // it did says none, and what is typed then approves nothing.
+            // The question on the screen as Enter was pressed, and for how long, as the extension counts it, and not by the two clocks. One
+            // from before it did says none, and what is typed then approves nothing.
             let drawnFor = try details.decodeIfPresent(Int.self, forKey: .drawnFor) ?? 0
             let question = try details.decodeIfPresent(String.self, forKey: .question).flatMap(UUID.init(uuidString:))
             event = .action(.invocationTextSubmitted(written.serializedText, mentioning: written.mentions,
-                                                     answering: drawnFor >= LinuxUIHost.toBeReadMilliseconds ? question : nil))
+                                                     answering: question.map { QuestionOnScreen(id: $0, drawnFor: drawnFor) }))
         case "mention":
             event = .mention(turn: try details.decode(Int.self, forKey: .turn), text: try details.decode(String.self, forKey: .text),
                              caret: try details.decode(Int.self, forKey: .caret))

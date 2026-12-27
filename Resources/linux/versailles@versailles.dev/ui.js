@@ -326,7 +326,10 @@ export class Interface {
             if (!isDown && kind !== BUTTON_RELEASE && kind !== TOUCH_END) return Clutter.EVENT_PROPAGATE;
             if (!event.get_source_device() || isVirtual(event)) return Clutter.EVENT_STOP;
             if (kind !== TOUCH_BEGIN && kind !== TOUCH_END && event.get_button() !== Clutter.BUTTON_PRIMARY) return Clutter.EVENT_STOP;
-            if (isDown) this._hand = {question: this._question, up: false};
+            // As for what is typed (`_send`), counted to when the button went down: a Shell that stalls hears it long after, when the
+            // question is drawn and answers, which it was not then.
+            const isRead = () => drawnFor(this._seenAt, event.get_time(), GLib.get_monotonic_time() / 1000) >= TO_BE_READ_MS;
+            if (isDown) this._hand = isRead() ? {question: this._question, up: false} : null;
             // Let go of elsewhere, it is a change of mind.
             else if (!isOn(this._approve, ...event.get_coords())) this._hand = null;
             else if (this._hand) this._hand.up = true;

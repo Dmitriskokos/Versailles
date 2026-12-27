@@ -357,7 +357,7 @@ private final class UnansweredOverlay: Overlay {
         await app.assembly.submitText("sim")
         #expect(await app.assembly.currentSession()?.isUnanswered(question) == true)
         #expect(await app.opened.isEmpty)
-        app.assembly.heard(.invocationTextSubmitted("sim", answering: question))
+        app.assembly.heard(.invocationTextSubmitted("sim", answering: .init(id: question, drawnFor: 1_000)))
         await request.value
         try await app.rests()
         #expect(await app.opened == ["Calculadora"])

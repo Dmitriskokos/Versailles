@@ -606,7 +606,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// bar path uses `FastPathEngine.typedProviderID` so it is always
     /// addressed to the assistant).
     /// `question`: the one the extension says had been there to be read as this was sent, nil when none.
-    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = [], answering question: UUID? = nil) async {
+    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = [], answering question: QuestionOnScreen? = nil) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await ensureSession()

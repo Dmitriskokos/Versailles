@@ -35,12 +35,11 @@ struct ShellMessageTests {
         #expect(event("text", #"{"text":"abra a Calculadora"}"#) == .action(.invocationTextSubmitted("abra a Calculadora")))
     }
 
-    @Test("What was typed says which question it was written to only when that one had been drawn long enough",
-          arguments: [(850, true), (60_000, true), (849, false), (0, false), (-20, false)])
-    func typedToTheQuestion(drawnFor: Int, isSaid: Bool) {
+    @Test("What was typed comes with the question that was on the screen, and for how long")
+    func typedToTheQuestion() {
         let question = UUID()
-        #expect(event("text", #"{"text":"sim","question":"\#(question.uuidString)","drawnFor":\#(drawnFor)}"#)
-            == .action(.invocationTextSubmitted("sim", answering: isSaid ? question : nil)))
+        #expect(event("text", #"{"text":"sim","question":"\#(question.uuidString)","drawnFor":1200}"#)
+            == .action(.invocationTextSubmitted("sim", answering: .init(id: question, drawnFor: 1200))))
     }
 
     @Test("The programs tagged in what was typed come with it, and it reads as a person says it")

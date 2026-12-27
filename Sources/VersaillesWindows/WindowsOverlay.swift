@@ -18,7 +18,7 @@ public enum WindowsUIAction: Sendable, Equatable {
     /// Tray "Ativar escuta".
     case listenRequested
     /// Text submitted in the invocation bar.
-    case invocationTextSubmitted(String)
+    case invocationTextSubmitted(String, answering: QuestionOnScreen? = nil)
     /// Invocation bar "Falar" button.
     case invocationVoiceToggle
     /// The icon by the clock, or "Digitar comando…" in its menu.
@@ -230,7 +230,12 @@ public final class WindowsUIHost: @unchecked Sendable {
         case 2: action = .confirmationResolved(requestID: text, approved: true)
         case 3: action = .confirmationResolved(requestID: text, approved: false)
         case 4: action = .hotkeyPressed
-        case 5: action = .invocationTextSubmitted(text)
+        case 5:
+            // "question<TAB>ms<TAB>text": the question empty when none was on the screen.
+            let parts = text.unicodeScalars.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map { String($0) }
+            guard parts.count == 3 else { return }
+            let question = Foundation.UUID(uuidString: parts[0]).map { QuestionOnScreen(id: $0, drawnFor: Int(parts[1]) ?? 0) }
+            action = .invocationTextSubmitted(parts[2], answering: question)
         case 6: action = .invocationVoiceToggle
         case 9: action = .closedFromOutside
         case 12: action = .invocationCancelled

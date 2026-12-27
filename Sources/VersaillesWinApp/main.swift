@@ -170,9 +170,9 @@ host.onAction = { action in
         Task { host.applyTalkHint(shortcut: assembly.hearsSpeech ? await settings.talkShortcut : nil) }
     case .invocationListeningStopped:
         Task { await assembly.endListening() }
-    case .invocationTextSubmitted(let text):
+    case let .invocationTextSubmitted(text, question):
         let tagged = host.mentions(in: text)
-        Task { await assembly.submitText(text, mentioning: tagged) }
+        Task { await assembly.submitText(text, mentioning: tagged, answering: question) }
     case .invocationVoiceToggle:
         Task { await assembly.toggleListening() }
     case .stopRequested:
