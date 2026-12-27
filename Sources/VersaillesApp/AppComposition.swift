@@ -148,11 +148,18 @@ final class AppComposition {
         microphone: microphone, speakers: EngineAudioOutput(), overlay: HumanOverlay(base: HeldSpeechOverlay(base: overlay,
             answerTakesThePlace: { [weak self] in self?.invocation?.answerTakesThePlace() ?? false },
             absorb: { [weak self] state, detail in self?.invocation?.absorbSessionState(state, detail: detail) ?? false })),
+        controls: systemControls(),
         installedApplications: installedApplications,
         acceptsInput: { [weak overlay] event, point in
             overlay?.shouldInterrupt(for: event, mouseDown: point) ?? true
         },
-        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone))
+        mayOpenStopMicrophone: Self.stopMicrophoneRule(recorded: recordedMicrophone), sound: listeningVolume)
+
+    private func systemControls() -> SystemControls {
+        var controls = SystemControls.mac(volume: listeningVolume)
+        controls.hearsWithoutNetwork = { [weak self] in await self?.model.hearsWithoutNetwork() ?? true }
+        return controls
+    }
 
     /// A recording needs no permission for the stop-only microphone; the device asks the system as usual.
     private static func stopMicrophoneRule(recorded: Bool) -> (@Sendable () -> Bool)? {
@@ -226,6 +233,7 @@ final class AppComposition {
         self.secretStore = secrets
         self.httpTransport = transport
         self.usesTestKeys = usesTestKeys
+        WindowsOnTheirWay.shared.whenNotPlaced { [weak self] place, isBehindAQuestion in Task { @MainActor in self?.windowNotPlaced(place, isBehindAQuestion) } }
     }
 
     /// The session journal's sanitized entries, oldest first.
@@ -444,6 +452,8 @@ final class AppComposition {
             return HeardVoice.opensOrClosesByName($0, fastPath: local, locale: WakeSettings.recognizerLocale())
         }
         controller.isItsTargetHere = isItsTargetHere
+        controller.isAnswerToTheLastRequest = { [weak self] in self?.lastTurnDid?.isAnswered(by: $0) == true }
+        controller.takeBackTheLastRequest = { [weak self] in await self?.lastTurnDid?.takeBack() ?? false }
         controller.measure = { await VoiceInTheRoom.measure(inTheWindow: $0) }
         controller.measureBySound = { VoiceInTheRoom.measureBySound(inTheWindow: $0) }
         // Measured: only the local model writes the whole request then. Apple's writes half of it, and half a request done is
@@ -827,7 +837,7 @@ final class AppComposition {
                     // verb of the action (never its text) and the executor's own wording, which names
                     // element ids and attributes, not what is on the screen.
                     let verb = (try? step.action.line)?.split(separator: " ").first.map(String.init) ?? "?"
-                    ShortcutTrace.log("step failed action=\(verb) origin=\(step.loggedOrigin) reason=\(reason.prefix(200))",
+                    ShortcutTrace.log("step failed action=\(verb) origin=\(step.loggedOrigin) reason=\(PrivacyRedactor.recorded(reason).prefix(200))",
                                       level: .warning)
                 }
             }
@@ -965,7 +975,19 @@ final class AppComposition {
         if practice { return model.spokenTest.couldNotListen(message) }
         model.notice = message
         voiceTest?.failure?(message)
-        guard invocationGate.isCurrent(ticket), invocation?.isActive != true else { return }
+        guard invocationGate.isCurrent(ticket) else { return }
+        showFailurePill(message)
+    }
+
+    /// A window went nowhere, found out behind the request that asked for it. With another one open the pill is of that one, and the notice is left.
+    private func windowNotPlaced(_ place: WindowPlace, _ isBehindAQuestion: Bool) {
+        let message = isBehindAQuestion ? ScreenOutOfReach.systemWindow.message() : SpokenMessages.windowNotPlaced(place)
+        model.notice = message
+        if !invoking { showFailurePill(message) }
+    }
+
+    private func showFailurePill(_ message: String) {
+        guard invocation?.isActive != true else { return }
         invocationWindow.showFailure(message, calledByVoice: calledByVoice) { [weak self] in self?.dismissFailure() }
         failureDismissal?.cancel()
         failureDismissal = Task { [weak self] in

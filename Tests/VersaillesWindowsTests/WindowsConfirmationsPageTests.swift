@@ -12,6 +12,20 @@ import VersaillesRuntime
 @Suite struct WindowsConfirmationsPageTests {
     private static func line(_ id: String, _ bench: Bench) async -> SettingsLine? { await bench.settings.confirmationsPage.first { $0.id == id } }
 
+    /// Under the choices and before what is always blocked, as on the Mac.
+    @Test(arguments: ["pt-BR", "en-US"]) func thePageSaysWhatTheChoicesAreFor(_ language: String) async throws {
+        let bench = try Bench(languages: [language])
+        defer { bench.end() }
+        let page = await bench.settings.confirmationsPage, locale = OnboardingLocale.system(preferredLanguages: [language])
+        let words = try #require(page.firstIndex(of: .note(ConfirmationPreferencesStrings.sectionFooter(locale: locale))))
+        #expect(page[words - 1].id?.hasPrefix("confirm.") == true)
+        #expect(Array(page[(words + 1)...]) == [
+            .group(ConfirmationPreferencesStrings.blockedTitle(locale: locale), mark: .lock),
+            .row("", ConfirmationPreferencesStrings.blockedDetails(locale: locale), on: .bare),
+            .note(ConfirmationPreferencesStrings.blockedFooter(locale: locale)),
+        ])
+    }
+
     @Test func theFourLinesAreShownInOrderAndSendingAsksWithoutTheShortcutByDefault() async throws {
         let bench = try Bench()
         defer { bench.end() }

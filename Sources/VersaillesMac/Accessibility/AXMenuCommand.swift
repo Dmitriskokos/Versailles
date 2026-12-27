@@ -19,12 +19,14 @@ import VersaillesRuntime
 /// is `.unconfirmed`, never `.notPressed`, so no fallback key can undo it. One diagnostic line per call gives the
 /// outcome, counts and time; never a title.
 public struct AXMenuCommand: MenuCommandPressing {
-    private static let queue = DispatchQueue(label: "dev.versailles.ax.menu-command", qos: .userInitiated)
+    static let queue = DispatchQueue(label: "dev.versailles.ax.menu-command", qos: .userInitiated)
 
     public init() {}
 
     public func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
-        await press(titles, submenus: [], in: app, seconds: AXNewItemMenuProbe.boundedSeconds(timeout))
+        // "Tela cheia", right after "na direita": the window goes there no more.
+        WindowsOnTheirWay.shared.forget(app.pid)
+        return await press(titles, submenus: [], in: app, seconds: AXNewItemMenuProbe.boundedSeconds(timeout))
     }
 
     public func pressMenuItem(
