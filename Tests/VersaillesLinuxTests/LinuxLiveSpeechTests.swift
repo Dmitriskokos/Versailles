@@ -108,7 +108,8 @@ private final class UnansweredOverlay: Overlay {
             hands = CountingHands(on: programs)
             bench = try Bench()
             assembly = WindowsSessionAssembly(uiHost: host, overlay: pill, secrets: bench.secrets, transport: MockHTTPTransport(),
-                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { plays })
+                                              configurationStore: bench.store, microphone: WindowsAudioInput(device: microphone.device), soundPlaying: { plays },
+                                              inACall: { false })
             assembly.voiceModels = bench.voice
             assembly.test = .init(observer: EditorInFront(), executor: hands, applications: programs, gate: asks.map { AsksFirst(limit: $0) }, recognizer: writer)
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
