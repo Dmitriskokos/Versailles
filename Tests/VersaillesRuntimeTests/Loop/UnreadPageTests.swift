@@ -276,10 +276,12 @@ struct UnreadPageTests {
 
     /// However the video is asked for, and after the browser was only just opened, with a part of its screen read.
     @Test(arguments: ["assiste o vídeo", "quero assistir o vídeo", "entra no youtube e toca o vídeo do gato", "abre o youtube e toca o vídeo"])
-    func norHoweverTheVideoIsAskedFor(said: String) async {
-        let never = Self.unread(.noPage)
-        let did = await say(said, over: never, then: never, answers: [[Self.key], [Self.key], [Self.key]], picture: true)
-        #expect(!did.pressed.contains("key"), "\(did)")
+    func norHoweverTheVideoIsAskedFor(said: String) async throws {
+        // Safari just opened as well, with a notice of its own under the bars, and with a page still on its way.
+        for never in [Self.unread(.noPage), try Self.safari("usualWindow")[0], try Self.safari("slowPage")[1]] {
+            let did = await say(said, over: never, then: never, answers: [[Self.key], [Self.key], [Self.key]], picture: true)
+            #expect(!did.pressed.contains("key"), "\(did)")
+        }
     }
 
     /// Told that the key was not pressed, it presses what it sees.

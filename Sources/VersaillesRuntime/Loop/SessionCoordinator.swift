@@ -5802,7 +5802,7 @@ public actor SessionCoordinator {
                         }
                         if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey,
                            UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()),
-                           await isFrontPageUnread(generation: generation) {
+                           await isFrontPageUnread(for: transcript, generation: generation) {
                             // Never run and never in the journal: it would play something else.
                             diagnose("step refused action=press reason=pageNotRead\(playKeyRefused ? " again; turn finished" : "; one new round")")
                             guard !playKeyRefused else {
@@ -6682,10 +6682,10 @@ public actor SessionCoordinator {
         await transition(to: .idle, detail: nil, expectedGeneration: generation)
     }
 
-    /// Whether the page in front shows nothing. A reading of only a part of the screen does not tell: it is read whole first.
-    private func isFrontPageUnread(generation: UInt64) async -> Bool {
+    /// Whether the page in front was not read or, for a video, shows nothing. A reading of only a part of the screen does not tell: it is read whole first.
+    private func isFrontPageUnread(for transcript: Transcript, generation: UInt64) async -> Bool {
         if observationIsPartial { _ = await readScreenAnew(generation: generation) }
-        return currentObservation?.snapshot.isPageUnread == true
+        return currentObservation.map { $0.snapshot.isPageUnread || $0.snapshot.showsNoPage && UnreadPage.namesAVideo(transcript) } == true
     }
 
     /// Reads the screen again, now. `currentObservation()` answers with what was last read while it is recent, so

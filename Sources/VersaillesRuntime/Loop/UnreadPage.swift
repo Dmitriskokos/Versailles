@@ -38,13 +38,17 @@ enum UnreadPage {
     /// not to the page: with nothing playing, it opens the music application. It stays for the music or the sound, by its name, and for a pause of
     /// what is heard.
     static func refusesThePlayKey(for transcript: Transcript, audioPlaying: Bool?) -> Bool {
-        let grammar = FastPathEngine(), said = Set(TextNormalizer.words(TextNormalizer.normalize(transcript.text)))
+        let grammar = FastPathEngine(), said = words(of: transcript)
         guard !grammar.namesWhatIsHeard(transcript) else { return false }
         // A video is of the page however it is asked for: "quero assistir o vídeo", "entra no YouTube e toca o vídeo do gato".
         guard !said.isDisjoint(with: seen) || said.isDisjoint(with: seenOrHeard) && decides(transcript) else { return false }
         let intent = grammar.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).intent
         return !(audioPlaying == true && (intent == .media(.pause) || !said.isDisjoint(with: ["pausa", "pausar", "pause"])))
     }
+
+    static func namesAVideo(_ transcript: Transcript) -> Bool { !words(of: transcript).isDisjoint(with: seen) }
+
+    private static func words(of transcript: Transcript) -> Set<String> { Set(TextNormalizer.words(TextNormalizer.normalize(transcript.text))) }
 
     private static let seen: Set<String> = ["video", "videos", "filme", "movie", "clipe", "clip", "trailer"]
     /// Songs and a podcast come in these too, and those play with no page.
