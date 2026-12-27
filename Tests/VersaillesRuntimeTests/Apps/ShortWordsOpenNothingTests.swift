@@ -73,7 +73,7 @@ struct ShortWordsOpenNothingTests {
         "abre o se", "abre o ter", "abre o tem", "abre o dia", "abre o mas", "abre o sem", "abre o no", "abre o me",
         "abre o te", "abre a conta", "abre o hoje", "abre o nome", "abre o caso", "abre o dentro",
         "open all", "open if", "open in", "open we", "open but", "open some", "open case", "open there", "open make",
-        "open sorry", "open story",
+        "open sorry", "open story", "abre o mil",
     ])
     func anOrdinaryWordOpensNothing(_ text: String) {
         let decision = decide(text)

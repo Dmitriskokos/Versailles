@@ -17,7 +17,7 @@ extension CommandGrammar {
     }
 
     private static let portugueseAndEnglish = """
-        de que um no se na os do da em por mais as ao ou seu sua ja eu tu ele ela nos eles elas me te lhe meu minha teu
+        de que um no se na os do da em por mais as ao ou seu sua ja eu tu ele ela nos eles elas me te lhe meu minha teu mil
         tua nosso nossa dele dela esse essa este esta isso isto aquele aquela qual quem como quando onde porque pois mas
         nem so tambem muito pouco todo toda tudo nada algo alguem cada outro outra mesmo mesma tal tanto quanto ser
         estar ter haver fazer ir ver dar saber poder dizer vir querer ficar sao era foi vai vou tem tinha tive fez faz
