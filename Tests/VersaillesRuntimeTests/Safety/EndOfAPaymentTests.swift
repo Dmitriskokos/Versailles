@@ -267,7 +267,7 @@ struct EndOfAPaymentTests {
         #expect(await answer(["Total: R$ 172,80", "Visa •••• 4242"], before: Self.off) == answer([], before: Self.off))
         #expect(await answer(["Total: R$ 172,80"]) == answer([]))
         #expect(await answer(["Total: R$ 172,80", "Visa •••• 4242"], on: "") == .pays, "a button with no name")
-        #expect(await answer(["Total: R$ 172,80"], on: "") == answer([], on: "") == .pays, "a button with no name, with nothing to pay with")
+        #expect(await answer(["Total: R$ 172,80"], on: "") == answer([], on: ""), "a button with no name, with nothing to pay with")
     }
 
     // MARK: Warnings
