@@ -107,6 +107,7 @@ func main() async throws {
         await assembly.submitText(request)
         await assembly.stop()
         host?.stop()
+        if assembly.wasLeftUndone { leave(1) }
     case "open":
         let app = try await LinuxApplicationController().open(application: arguments.joined(separator: " "))
         print("\(app.pid)\t\(app.bundleID ?? "-")\t\(app.name)")

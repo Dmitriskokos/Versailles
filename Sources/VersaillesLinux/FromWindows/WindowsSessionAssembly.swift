@@ -279,6 +279,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         /// What the listening for the name hears with, and its clock.
         var nameMicrophone: (any AudioInput)?
         var clock: (any WakeClock)?
+        /// The way of the extension, and what the system is asked to say.
+        var shell: SessionBus?
+        var tellSystem: (@Sendable ((title: String, body: String)) -> Void)?
     }
 
     /// One session, put together and not yet the one of the app.
@@ -312,6 +315,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let journal = ActionJournal()
     let pointerTrail = PointerTrail()
     public let recentRequest = RecentRequest()
+    let extensionTurnedOff = ExtensionTurnedOff()
     /// Of every microphone of the app, and of what is typed.
     let onTheirWay = WordsOnTheirWay()
     public let eventBus = EventBus()
@@ -439,6 +443,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// No-op while a session is alive.
     public func start() async {
         await ensureSession()
+        await watchTheExtension()
     }
 
     /// Stops the active session (terminal for that coordinator).
@@ -653,6 +658,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         await requests.begins(opensMicrophone: false)
         await session.runTurn(transcript: transcript)
         await requests.cameBack(goesOn: true)
+        await tellWhatWasLeftUndone(of: transcript)
     }
 
     /// Provider, voice, language or words changed: the session is built again, once the request under way ends. Changes that
