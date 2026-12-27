@@ -7,13 +7,38 @@ import VersaillesRuntime
 
 @Suite("Who may be on a call")
 struct LinuxCallTests {
-    /// The page of a call may have the microphone closed, and a program in a box does not say which one it is.
+    /// The page of a call may have the microphone closed, and a program in a box does not say which one it is: with somebody else at the
+    /// microphone, or a page of a meeting open, nobody can tell. With neither it is a video.
     @Test(arguments: [
         ([], false), (["/usr/bin/spotify"], false), (["/opt/zoom/zoom"], true), (["/usr/share/discord/Discord"], true),
         (["/opt/google/chrome/chrome"], nil), (["/usr/lib/firefox/firefox-bin"], nil), (["/usr/libexec/webkitgtk-6.0/WebKitWebProcess"], nil),
         ([nil], nil), (["/usr/bin/spotify", nil], nil), (["/opt/google/chrome/chrome", "/usr/lib/slack/slack"], true),
     ] as [([String?], Bool?)])
-    func whatPlays(playing: [String?], isInACall: Bool?) { #expect(CoreAudioPlaybackProbe.isInACall(playing: playing) == isInACall) }
+    func whatPlays(playing: [String?], isInACall: Bool?) {
+        func said(isMicrophoneFree: Bool, isAudible: Bool? = true, showsAMeeting: Bool) -> Bool? {
+            CoreAudioPlaybackProbe.isInACall(playing: playing, isMicrophoneFree: isMicrophoneFree, isAudible: { isAudible }, showsAMeeting: { showsAMeeting })
+        }
+        #expect(said(isMicrophoneFree: false, showsAMeeting: false) == isInACall)
+        #expect(said(isMicrophoneFree: true, showsAMeeting: true) == isInACall)
+        #expect(said(isMicrophoneFree: true, showsAMeeting: false) == (isInACall ?? false), "a video")
+        #expect(said(isMicrophoneFree: false, isAudible: false, showsAMeeting: true) == (isInACall ?? false), "nothing is heard of it")
+    }
+
+    @Test("the microphone is free while nothing that may be in a call hears it", arguments: [
+        ([], true), (["/usr/bin/gnome-sound-recorder"], true), (["/usr/lib/firefox/firefox-bin"], false), (["/opt/zoom/zoom"], false), ([nil], false),
+    ] as [([String?], Bool)])
+    func whoHearsTheMicrophone(capturing: [String?], isFree: Bool) { #expect(CoreAudioPlaybackProbe.isMicrophoneFree(capturing) == isFree) }
+
+    @Test("a meeting is looked for in the windows of browsers", arguments: [
+        ("Meet - abc-defg-hij - Google Chrome", "google-chrome", true), ("Receitas - YouTube - Google Chrome", "google-chrome", false),
+        ("Meet - notas.txt", "gnome-text-editor", false),
+    ])
+    func whereAMeetingIsOpen(title: String, app: String, isOpen: Bool) throws {
+        let window = #"{"id":1,"pid":0,"title":"\#(title)","kind":0,"wmClass":"\#(app)","frame":[0,0,800,600],"focused":true,"x11":false,"shown":true}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(#"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false}"#.utf8))
+        #expect(CoreAudioPlaybackProbe.showsAMeeting(state) == isOpen)
+        #expect(CoreAudioPlaybackProbe.showsAMeeting(nil), "with no answer of the shell nobody can tell")
+    }
 }
 
 @Suite("What Linux says of itself, and the keys")

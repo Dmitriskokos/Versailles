@@ -81,15 +81,27 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
               let capturing = processes(capturing: true) else { return nil }
         // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
         if !open.isDisjoint(with: capturing) { return true }
-        return isInACall(playing: playing.map { processExecutablePath(pid: $0) })
+        return isInACall(playing: playing.map { processExecutablePath(pid: $0) }, isMicrophoneFree: isMicrophoneFree(capturing.map { processExecutablePath(pid: $0) }),
+                         isAudible: { anotherProcessIsAudible() }, showsAMeeting: { showsAMeeting(GnomeShell().callNow("Windows", as: ShellState.self)) })
     }
 
     /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed. Nor does anybody know
     /// of a program without a path: from inside a Flatpak it tells a number of its own.
-    static func isInACall(playing: [String?]) -> Bool? {
-        if playing.contains(where: { $0.map(isACallApp) == true }) { return true }
-        let mayBe = playing.contains { $0.map { KnownApplications.isBrowser($0, on: .linux) || executableStem(ofPath: $0) == "WebKitWebProcess" } ?? true }
-        return mayBe ? nil : false
+    static func isInACall(playing: [String?], isMicrophoneFree: Bool, isAudible: () -> Bool?, showsAMeeting: () -> Bool) -> Bool? {
+        isInACall(playing.map { $0.map(isACallApp) == true ? true : mayBeInACall($0) ? nil : false },
+                  isMicrophoneFree: { isMicrophoneFree }, isAudible: isAudible, showsAMeeting: showsAMeeting)
+    }
+
+    /// `capturing`: who hears the microphone. A recorder says nothing of what plays.
+    static func isMicrophoneFree(_ capturing: [String?]) -> Bool { !capturing.contains { mayBeInACall($0) || $0.map(isACallApp) == true } }
+
+    /// Only the page in front gives its title to the window. Without an answer of the shell there may be one.
+    static func showsAMeeting(_ shell: ShellState?) -> Bool {
+        shell?.windows.contains { MeetingPage.isTitled($0.title) && KnownApplications.isBrowser($0.appRef.bundleID, on: .linux) } ?? true
+    }
+
+    private static func mayBeInACall(_ path: String?) -> Bool {
+        path.map { KnownApplications.isBrowser($0, on: .linux) || executableStem(ofPath: $0) == "WebKitWebProcess" } ?? true
     }
 
     private static func isACallApp(path: String) -> Bool { callApps.contains(executableStem(ofPath: path.lowercased())) }
