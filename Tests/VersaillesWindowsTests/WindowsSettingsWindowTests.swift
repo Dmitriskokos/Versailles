@@ -100,9 +100,11 @@ final class HiddenSettings: @unchecked Sendable {
 
     var window: HWND? { ownWindow("VersaillesSettingsWindow") }
 
+    var pageWindow: HWND? { children("VersaillesSettingsPage", of: window).first }
+
     /// The controls of the page, from top to bottom.
     func controls(_ kind: String) -> [HWND] {
-        children("VersaillesSettingsPage", of: window).first.map { children(kind, of: $0) } ?? []
+        pageWindow.map { children(kind, of: $0) } ?? []
     }
 
     /// All that the person can use, and what they read.
