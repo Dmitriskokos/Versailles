@@ -22,14 +22,14 @@ struct KeptCaptureFilterTests {
                     state.looks += 1
                     return state.now
                 }
-            }) { _ in
+            }, make: { _ in
                 let made = self.state.withValue { state in
                     state.listed += 1
                     return KeptCaptureFilter<Int>.Made(filter: state.listed, windows: state.windows, processes: state.processes)
                 }
                 afterListing(made.filter)
                 return made
-            }
+            }, clock: HandClock())  // no deadline here: a loaded machine must not be read as a silent system
         }
 
         var looks: Int { state.read { $0.looks } }
