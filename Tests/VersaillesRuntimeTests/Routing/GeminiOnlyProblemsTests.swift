@@ -113,11 +113,13 @@ struct GeminiOnlyProblemsTests {
             VersaillesError.http(status: 400, bodyPreview: ""), preferredLanguages: languages)
         #expect(said != nil)
         if languages == ["pt-BR"] {
-            #expect(said?.contains("recusou o pedido") == true)
-            #expect(said?.contains("modelo") == true)
+            #expect(said?.contains("O modelo de texto recusou o pedido") == true)
+            #expect(said?.contains("Confira o modelo") == true)
+            #expect(said?.contains("provedor") == false)
         } else {
-            #expect(said?.contains("refused the request") == true)
-            #expect(said?.contains("model") == true)
+            #expect(said?.contains("The text model refused the request") == true)
+            #expect(said?.contains("Check the model") == true)
+            #expect(said?.contains("provider") == false)
         }
     }
 

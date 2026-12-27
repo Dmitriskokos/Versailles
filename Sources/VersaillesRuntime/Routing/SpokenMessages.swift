@@ -410,8 +410,8 @@ public enum SpokenMessages: Sendable {
                 : "The text model refused the key. Check the key in Settings › Providers."
         case .http(400, _):
             return pt
-                ? "O provedor recusou o pedido. Confira o modelo em \(providersPage(system))."
-                : "The provider refused the request. Check the model in Settings › Providers."
+                ? "O modelo de texto recusou o pedido. Confira o modelo em \(providersPage(system))."
+                : "The text model refused the request. Check the model in Settings › Providers."
         case .http(402, _):
             return pt
                 ? "O modelo de texto recusou o pedido por falta de créditos ou de plano. Confira a sua conta do provedor."
