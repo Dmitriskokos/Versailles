@@ -65,6 +65,13 @@ for (const id of ['welcome.back', 'welcome.next']) {
 }
 check(Math.abs(middle(place(key)) - middle(switchName)) <= 1, 'A switch is level with its name');
 
+// What a switch does is said with it, and the test by voice is a small line under its button.
+draw('window\tSetup\nsetup\t6\t7\tStep\t316\tLast\tTry it.\ncolumn\tleft\nrow\t\t\t\tbare\nbutton\twelcome.demo\tTest\nrow\t\t\t\tbare\nstatus\tsmall\tOr hold the keys\nrow\tHistory\t\t\tbare\nswitch\thistory\t0\t\t\tleft\nnote\tOnly here\tswitch\ncolumn\tright\nscene\tcalculator\tCalculator\t0', null);
+const bySaying = words.find(w => w.label === 'Or hold the keys');
+check(bySaying.has_css_class('caption') && bySaying.accessible_role === Gtk.AccessibleRole.STATUS && bounds('Test').get_y() < bounds('Or hold the keys').get_y() && bounds('Or hold the keys').get_y() < bounds('History').get_y(), 'The test by voice is under its button');
+const history = [...all(window.content, Gtk.Switch)][0];
+check(Gtk.test_accessible_has_property(history, Gtk.AccessibleProperty.DESCRIPTION) && bounds('Only here').get_y() > bounds('History').get_y(), 'What it does is under the switch, and said with it');
+
 // The capsule that divides a page is at the left, and the button after it at the right. A note stays under what it explains.
 draw('window\tExample\npage\tparts\tParts\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nbutton\tadd\tAdd\ticon\nnote\tWhat it is\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\n'
     + `row\tBeta\tTwo\t\tline\nhandle\tmove:b\tUp\tDown\nrow\tGamma\tThree\t\tline\nhandle\tmove:c\tUp\tDown\nnote\tAbout Gamma\nrow\tDelta\tFour\tcheck\tbare\nswitch\tdelta\t1\t\t\tleft\n${close}`, 'parts');
@@ -195,14 +202,14 @@ draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare
 check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
 
 // What no choice changes is written on the page, with no card, under its lock.
-draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nnote\tPasswords\nnote\tNobody turns it off\n${close}`, 'asking');
+draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nrow\t\tPasswords\t\tbare\nnote\tNobody turns it off\n${close}`, 'asking');
 const heading = words.find(w => w.label === 'Always blocked'), blocked = words.find(w => w.label === 'Passwords');
 check(heading.get_prev_sibling() instanceof Gtk.DrawingArea && !heading.get_prev_sibling().has_css_class('mark'), 'The lock is before the title, with no circle');
 check(!blocked.get_ancestor(Gtk.ListBox) && blocked.has_css_class('strong') && words.find(w => w.label === 'Nobody turns it off').has_css_class('caption'), 'What is blocked is in no card, and the smaller words come after it');
 
 // The words of the person and the name are each one card, and what comes after has its own.
-draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames it mishears\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\nrow\tLinear\nbutton\twords.remove:Linear\tRemove\ticon\t\t\uE74D\n`
-    + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\nbutton\twake.phrase.add\tMore\nbutton\twake.phrase.restore\tSuggested\nrow\tPhrase 1\ntext\twake.phrase:1\tVersailles\t260\tName\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE74D\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
+draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames it mishears\nrow\t\t\t\tjoined\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\t\ttyped\nrow\t\t\t\tjoined\nbutton\twords.remove:Figma\tRemove Figma\tchip\t\tFigma\t\nbutton\twords.remove:Linear\tRemove Linear\tchip\t\tLinear\t1\n`
+    + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\t\tparted\nbutton\twake.phrase.add\tMore\tadd\nbutton\twake.phrase.restore\tSuggested\nrow\t\t\t\tjoined\ntext\twake.phrase:1\tVersailles\t260\tName\tPhrase 1\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE738\nrow\tHow easily\t\t\tjoined\ntabs\twake.sensitivity\ta\ta\tHard\tb\tEasy\nrow\tGo on\tWith no name\t\tparted\nswitch\tfollowUp.enabled\t0\t\t\tleft\nrow\tTime (seconds)\t5–300\t\tinline\ntext\tfollowUp.seconds\t60\t66\t\t\toff\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
 const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(named('words'));
 check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
 check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
@@ -213,6 +220,14 @@ check(minus.get_width() === 16 && minus.get_height() === 16, 'What takes a phras
 check(place(named('wake.phrase:1')).get_height() === 34 && typed.get_height() === 34, `A field is as high as on the Mac, not ${typed.get_height()}`);
 check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:Linear')).get_y(), 'The words are side by side');
 check(!words.some(w => w.label === 'Phrase 1'), 'A phrase is not numbered');
+check(cardOf('words.remove:Linear') && named('words.remove:Linear').get_parent().has_css_class('lit') && !named('words.remove:Figma').get_parent().has_css_class('lit'), 'Only the word written again is lit');
+check(Gtk.test_accessible_has_property(named('words.remove:Figma'), Gtk.AccessibleProperty.LABEL), 'What takes a word away has a name');
+const seconds = place(named('followUp.seconds')), called = bounds('Time (seconds)'), range = bounds('5–300');
+check(cardOf('followUp.seconds') === cardOf('wake.enabled') && !named('followUp.seconds').sensitive && seconds.get_width() <= 80, `The seconds are a narrow field, off with their switch, and not ${seconds.get_width()} wide`);
+check(called.get_x() < seconds.get_x() && seconds.get_x() < range.get_x() && Math.abs(middle(called) - middle(seconds)) <= 2 && Math.abs(middle(range) - middle(seconds)) <= 2, 'Their name, the field and the range share a line');
+check(words.find(w => w.label === 'Time (seconds)').get_layout().get_line_count() === 1, 'Their name is in one line');
+const parts = [...all(cardOf('wake.enabled'), Gtk.Separator)].map(one => middle(place(one)));
+check(parts.length === 2 && parts[0] < bounds('Phrases').get_y() && parts[1] > bounds('How easily').get_y() && parts[1] < bounds('Go on').get_y(), 'Only what the program parts has a line before it');
 check(!named('words.add').sensitive, 'There is nothing to add yet');
 named('words').text = 'Notion';
 check(named('words.add').sensitive, 'What was written can be added');
@@ -230,7 +245,7 @@ const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta
     + 'group\tTyped\nrow\tKey\nsecret\tkey\t0\tPaste it\nrow\tName\ntext\tname\tAna\t200\tName\nrow\tLong\nparagraph\tlong\tWords\t3\tWrite\n'
     + 'row\tModel\nsearch\tmodel\ta\tSearch\tof\tNone\t3\nitem\ta\tOne\nitem\tb\tTwo\nrow\tList\nlist\tlist\ta\t100\nitem\ta\tOne\n'
     + 'group\tChosen\noption\ttheme\tdark\t1\tDark\tAlways\t\tdark\tHearing\noption\tvoice\tcloud\t1\tCloud\tFar\t\t\t\tcloud\tbare\nrow\tAsk\tBefore\nswitch\task\t1\t\tAsk before\n'
-    + 'group\tWords\t\twords\nrow\t\tNames\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\ngroup\tBy voice\t\tvoice\nrow\tListen\tTo the name\nswitch\twake.enabled\t0\t\t\tleft\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\n'
+    + 'group\tWords\t\twords\nrow\t\tNames\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\t\ttyped\nrow\t\t\t\tjoined\nbutton\twords.remove:Figma\tRemove\tchip\t\tFigma\t\ngroup\tBy voice\t\tvoice\nrow\tListen\tTo the name\nswitch\twake.enabled\t0\t\t\tleft\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\n'
     + `group\tShortcut\nkeys\tCtrl\tAlt\tSpace\nrow\tNew\tHold it\nrecorder\tshortcut\tClick\tPress\twide\tAny\nscene\tcalendar\tCalendar\tFRI\x1fMove it\nscene\tcalculator\tCalculator\t1\nscene\tcompletion\n${close}`;
 const passed = [], TIMES = 5;
 for (let i = 0; i <= TIMES; i++) {
