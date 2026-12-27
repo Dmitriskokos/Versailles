@@ -58,7 +58,7 @@ private final class SlowPage: @unchecked Sendable {
                         // A window of its own over the page, as a browser's notice is: told apart from it, never inside it.
                         var at = RECT()
                         GetWindowRect(page ?? window, &at)
-                        let notice = CreateWindowExW(0, wideString("#32770"), nil, DWORD(WS_POPUP | WS_VISIBLE),
+                        let notice = CreateWindowExW(0, wideString("#32770"), nil, DWORD(WS_POPUP) | DWORD(WS_VISIBLE),
                                                      at.left + (100 - size) / 2, at.top + (100 - size) / 2,
                                                      size, size, window, nil, GetModuleHandleW(nil), nil)
                         _ = CreateWindowExW(0, wideString("BUTTON"), nil, DWORD(WS_CHILD | WS_VISIBLE), 0, 0, 10, 10,
