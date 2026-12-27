@@ -1000,8 +1000,9 @@ extension SettingsLine {
             return
         }
         #expect(value == "claude-haiku-5-5" && hint == "Buscar modelos" && ofWord == "de" && noneWord == "Nenhum modelo encontrado." && clear == "Limpar busca")
-        // It comes right after the button that asked for it, which is where it opens.
+        #if os(Windows) // It comes right after the button that asked for it, which is where it opens.
         #expect(openLines.firstIndex { $0.id == "provider.edit.modelSearch" } == openLines.firstIndex { $0.id == "provider.edit.models" }.map { $0 + 1 })
+        #endif
         #expect(choices.map(\.value) == ["claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5"])
 
         // Selecting a model fills the model field and closes the search.
@@ -1211,7 +1212,11 @@ extension SettingsLine {
 
         var lines = await Self.providerLines(bench)
         #expect(lines.contains(.button("provider.new.testKey", "Testar chave", enabled: false)))
+        #if os(Windows)
         #expect(lines.contains(.row("Pago com", "O Versailles descobre ao testar ou salvar a chave.", on: .inline)))
+        #else // Linux draws these pages itself, and keeps them as they were.
+        #expect(lines.contains(.row("Plano do OpenCode", "O Versailles descobre ao testar ou salvar a chave.", on: .joined)))
+        #endif
         #expect(lines.contains { if case .secret("provider.new.key", _, "Chave de API") = $0 { true } else { false } } && lines.contains(.status(.small, "A chave só vai para opencode.ai.")))
 
         await bench.take("provider.new.key\topencode-chave-exemplo-1234", "provider.new.testKey\t")
@@ -1258,8 +1263,13 @@ extension SettingsLine {
         var lines = await Self.providerLines(bench)
         let notSignedIn = try #require(ClaudeCodeSubscriptionModel.message(for: .notSignedIn, preferredLanguages: ["pt-BR"]))
         #expect(lines.contains(.status(.bad, notSignedIn)))
+        #if os(Windows)
         #expect(lines.contains(.tabs("provider.edit.claudeModel", value: entry.model,
                                      ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
+        #else // Linux draws these pages itself, and keeps them as they were.
+        #expect(lines.contains(.list("provider.edit.claudeModel", value: entry.model, width: 200,
+                                     ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) })))
+        #endif
         #expect(lines.contains(.button("provider.edit.claudeNotice", "Ver aviso de novo", .link)))
         #expect(lines.contains(.row("", "O teste usa o limite do seu plano.", on: .joined)))
 
@@ -1298,7 +1308,11 @@ extension SettingsLine {
         let notInstalled = try #require(ClaudeCodeSubscriptionModel.message(for: .notInstalled, preferredLanguages: ["pt-BR"]))
         #expect(lines.contains(.status(.bad, notInstalled)))
         #expect(lines.contains(.button("provider.new.claudeNotice", "Ver aviso", .link)))
+        #if os(Windows)
         #expect(lines.contains { if case let .tabs(id, _, choices) = $0 { id == "provider.new.claudeModel" && choices.map(\.title) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"] } else { false } })
+        #else // Linux draws these pages itself, and keeps them as they were.
+        #expect(lines.contains { if case let .list(id, _, _, choices) = $0 { id == "provider.new.claudeModel" && choices.map(\.title) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5"] } else { false } })
+        #endif
 
         await bench.take("provider.new.claudeNotice\t")
         #expect(asked.take() == ["notice"])
