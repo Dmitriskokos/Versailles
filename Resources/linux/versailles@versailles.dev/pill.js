@@ -305,7 +305,8 @@ export class Pill {
 
     /** Puts everything of the face in its place. Only its reach and its buttons move with the pill. */
     _lay() {
-        if (!this._face) return;
+        // An answer lays out its own words: with one as the first thing shown, there is nothing here to place yet.
+        if (!this._face || !this._place) return;
         const {width, height, left, room} = this._place, {title, detail, kind, state} = this._face, isQuestion = kind === 'question';
         const isListening = state === 'listening', wide = isListening ? METER : MARK;
         this._mark.set_position((isQuestion ? 18 : 14) - GLOW, (height - MARK) / 2 - GLOW);

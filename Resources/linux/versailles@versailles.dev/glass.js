@@ -48,19 +48,21 @@ const Refraction = GObject.registerClass(class VersaillesRefraction extends Shel
     vfunc_build_pipeline() {
         this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, 'uniform vec2 size; uniform float radius; uniform vec2 range;', `
             vec2 uv = cogl_tex_coord_in[0].xy;
-            vec2 point = (uv - 0.5) * size;
+            // The shell takes two more points before what it paints, and one after it. Without them the glass came out of the corners.
+            vec2 whole = size + 3.0;
+            vec2 point = uv * whole - 2.0 - size * 0.5;
             vec2 corner = max(abs(point) - (size * 0.5 - radius), 0.0);
             float rim = length(corner);
             float cover = 1.0 - smoothstep(radius - 1.0, radius, rim);
             vec2 normal = sign(point) * corner / max(rim, 1.0);
-            vec2 center = uv - normal * (4.0 * smoothstep(radius - 6.0, radius, rim)) / size;
+            vec2 center = uv - normal * (4.0 * smoothstep(radius - 6.0, radius, rim)) / whole;
             vec3 colour = vec3(0.0);
             for (int i = -2; i <= 2; i++) {
                 for (int j = -2; j <= 2; j++) {
                     // A slanted grid gives 25 distinct samples across a horizontal or vertical window edge.
                     vec2 tap = vec2(float(i), float(j));
-                    vec2 offset = (tap * 6.0 + vec2(tap.y, -tap.x) * 1.2) / size;
-                    colour += texture2D(cogl_sampler0, clamp(center + offset, 0.0, 1.0)).rgb;
+                    vec2 offset = (tap * 6.0 + vec2(tap.y, -tap.x) * 1.2) / whole;
+                    colour += texture2D(cogl_sampler0, clamp(center + offset, 2.0 / whole, (size + 2.0) / whole)).rgb;
                 }
             }
             colour /= 25.0;
