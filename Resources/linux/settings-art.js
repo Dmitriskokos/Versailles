@@ -9,7 +9,7 @@ import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 import {advanceKey, landingAt} from './key-press-motion.js';
-import {capsule, microphone, palette, ribbon, surface} from './look.js';
+import {capsule, microphone, palette, ribbon, smooth, surface} from './look.js';
 
 const TURN = 2 * Math.PI;
 const NIGHT = 0x060b1c, ACTION = 0xa9edff, GRAPHITE = 0x142449;
@@ -322,10 +322,12 @@ export function tile() {
         cr.scale(across(.35, shown), across(.35, shown));
         cr.rotate(-54 * TURN / 360 * (1 - shown));
         cr.translate(-82.5, -82.5);
-        capsule(cr, 0, 0, 165, 165, 40);
-        cr.setSource(fade(new Cairo.LinearGradient(0, 0, 0, 165), [0x26272a, 0x151619]));
+        const {dark} = Adw.StyleManager.get_default();
+        const shape = dark ? capsule : smooth;
+        shape(cr, 0, 0, 165, 165, 40);
+        cr.setSource(fade(new Cairo.LinearGradient(0, 0, 0, 165), dark ? [0x26272a, 0x151619] : [0x3c3d41, 0x151619]));
         cr.fill();
-        capsule(cr, .5, .5, 164, 164, 39.5);
+        shape(cr, .5, .5, 164, 164, 39.5);
         cr.setSource(fade(new Cairo.LinearGradient(0, 0, 165, 165), PRISM));
         cr.setLineWidth(1);
         cr.stroke();

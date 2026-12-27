@@ -1,6 +1,7 @@
 // Measure the real controls without presenting a window or starting the assistant.
 import Adw from 'gi://Adw?version=1';
 import Gdk from 'gi://Gdk?version=4.0';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
@@ -315,6 +316,33 @@ check(named('words.add').sensitive, 'What was written can be added');
 named('words').emit('activate');
 named('words').text = 'GitHub, Figma,';
 check(!named('words').text && !named('words.add').sensitive, 'A comma ends the word, and the field is ready for the next one');
+
+// What the field says: pasted many words at once, or Backspace with nothing written in it.
+const wordKeys = Array.from({length: named('words').observe_controllers().get_n_items()},
+    (_none, i) => named('words').observe_controllers().get_item(i)).find(c => c instanceof Gtk.EventControllerKey);
+const pressBack = () => wordKeys.emit('key-pressed', Gdk.KEY_BackSpace, 14, 0);
+const releaseBack = () => wordKeys.emit('key-released', Gdk.KEY_BackSpace, 14, 0);
+const saidFile = GLib.getenv('VERSAILLES_TEST_SAID_FD');
+if (saidFile) {
+    const marks = new GioUnix.OutputStream({fd: Number(saidFile), close_fd: false});
+    const mark = text => marks.write_all(new TextEncoder().encode(JSON.stringify(text) + '\n'), null);
+    named('words').text = 'a, b, c';
+    check(!named('words').text && !named('words.add').sensitive, 'Pasting many words leaves the field ready for the next one');
+    mark('pasted');
+    check(pressBack() === true, 'Backspace in the empty field is taken by the list');
+    check(pressBack() === false, 'Backspace held down takes only one word');
+    releaseBack();
+    named('words').text = 'rascunho';
+    check(pressBack() === false, 'Backspace erases what is written, and leaves the list alone');
+    named('words').text = '';
+    releaseBack();
+    check(pressBack() === true, 'Backspace in the empty field takes one word from the list');
+    mark('back');
+    releaseBack();
+    check(pressBack() === true, 'After release a new Backspace takes another word');
+    mark('again');
+    releaseBack();
+}
 
 // The shortcut in use is said by the keys, and at the end of the title.
 const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tcurrent\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
