@@ -242,7 +242,7 @@ private final class AppAgentTestHost: AgentTestHost, AgentTestVoiceSurface {
                 : problem ?? "the listening for the name did not open its microphone")
         }
         let notice = pillFailure
-            ?? (!opened ? "the microphone never opened" : timeline.routed ? nil : "no request was routed")
+            ?? (!opened ? "the microphone never opened" : timeline.routed ? timeline.unserved : "no request was routed")
         return AgentTestTurnOutcome(succeeded: notice == nil, notice: notice)
     }
 
