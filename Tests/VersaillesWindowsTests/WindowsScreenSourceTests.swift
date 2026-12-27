@@ -304,7 +304,7 @@ struct WindowsScreenSourceTests {
     @Test func whatIsOverTheScreen() {
         func reason(_ desktop: String? = "Default", front: String? = "Exemplo",
                     program: String? = "Exemplo") -> ScreenOutOfReach? {
-            .reason(desktop: desktop, frontProgram: program, frontClass: front)
+            .reason(desktop: desktop, front: (program, front))
         }
         #expect(reason() == nil && reason(front: nil) == nil)
         #expect(reason("") == .unknownScreen && reason(program: nil) == .unknownScreen)

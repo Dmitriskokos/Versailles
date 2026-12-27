@@ -80,6 +80,17 @@ struct WindowsMenuCommandTests {
         #expect(reading.pressed.isEmpty)
     }
 
+    /// A menu that is open can leave Windows with no window in front. That is not a covered screen.
+    @Test func anItemIsPressedWithNoWindowInFront() async throws {
+        let menus = [WindowsMenuCommand.Menu(title: "Arquivo", items: [item("Apagar", 60)])]
+        let reading = Reading(.done), free = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
+        let command = WindowsMenuCommand(read: { _ in menus }, press: reading.press, checkReach: {
+            if let reason = ScreenOutOfReach.now(lock: free, front: nil, desktop: "Default", pause: {}) { throw reason }
+        })
+        #expect(try await command.pressMenuItem(titledAnyOf: ["apagar"], in: app, timeout: .seconds(1)) == .pressed)
+        #expect(reading.pressed == [60])
+    }
+
     @Test func offersReadsWithoutPressing() async {
         let menus = [WindowsMenuCommand.Menu(title: "Editar", items: [item("Desfazer Apagar Nota", 40, enabled: false)])]
         let (command, reading) = command(menus)

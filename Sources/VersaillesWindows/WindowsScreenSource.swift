@@ -197,13 +197,13 @@ extension ScreenOutOfReach {
     /// Window classes of those same prompts, for when the foreground process cannot be named.
     static let secureClasses: Set<String> = ["Credential Dialog Xaml Host", "$$$Secure UAP Background Window"]
 
-    /// Asked of Windows, before every reading and picture: the session, the input desktop and the program in front.
-    /// A source that does not answer is not a free screen. All are asked once more a moment later before that is said, so
-    /// that a failure that passes, or the instant between one window in front and the next, stops no request.
+    /// Windows can leave the desktop with no foreground window indefinitely. If there is one, its name and
+    /// class must come from the same handle, even if the foreground changes while we look up its owner.
+    typealias Foreground = (program: String?, kind: String?)
+
     static func now(
         lock askLock: @autoclosure () -> WindowsScreenLock.Report = WindowsScreenLock.decide(),
-        frontProgram: @autoclosure () -> String? = GetForegroundWindow().flatMap(program(of:)),
-        frontClass: @autoclosure () -> String? = GetForegroundWindow().map(windowClass),
+        front: @autoclosure () -> Foreground? = GetForegroundWindow().map { (program(of: $0), windowClass($0)) },
         desktop: @autoclosure () -> String? = inputDesktop(),
         pause: () -> Void = { Thread.sleep(forTimeInterval: 0.05) }
     ) -> ScreenOutOfReach? {
@@ -211,7 +211,7 @@ extension ScreenOutOfReach {
             let lock = askLock()
             if lock.decision == .locked { return .locked }
             if lock.decision == .unknown { return .unknownScreen }
-            return reason(desktop: desktop(), frontProgram: frontProgram(), frontClass: frontClass())
+            return reason(desktop: desktop(), front: front())
                 ?? (lock.session == .unknown ? .unknownScreen : nil)
         }
         let first = ask()
@@ -228,18 +228,14 @@ extension ScreenOutOfReach {
     }
 
     /// `desktop`: the one that has the keyboard and shows, nil when no program may open it and empty when Windows did not say.
-    /// `frontClass`: the class of the window in front.
-    static func reason(
-        desktop: String?,
-        frontProgram: String? = nil,
-        frontClass: String? = nil
-    ) -> ScreenOutOfReach? {
+    static func reason(desktop: String?, front: Foreground?) -> ScreenOutOfReach? {
         if desktop == "Screen-saver" { return .locked }
         // The permission window dims the screen because it is alone in a desktop of its own, as Ctrl+Alt+Del is.
         guard let desktop, desktop != "Winlogon" else { return .systemWindow }
-        if frontProgram.map({ securePrograms.contains($0.lowercased()) }) == true
-            || frontClass.map({ secureClasses.contains($0) }) == true { return .systemWindow }
-        return desktop.isEmpty || frontProgram == nil ? .unknownScreen : nil
+        guard let front else { return desktop == "Default" ? nil : .unknownScreen }
+        if front.program.map({ securePrograms.contains($0.lowercased()) }) == true
+            || front.kind.map({ secureClasses.contains($0) }) == true { return .systemWindow }
+        return desktop.isEmpty || front.program?.isEmpty != false ? .unknownScreen : nil
     }
 
     private static func inputDesktop() -> String? {

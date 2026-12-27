@@ -42,7 +42,7 @@ struct WindowsScreenLockTests {
             for _ in 0..<samples { _ = ScreenOutOfReach.now() }
         }
         print("Windows screen check before a model request (ms, mean of \(samples)): \(screen / .milliseconds(1) / Double(samples))")
-        let silent = ContinuousClock().measure { _ = ScreenOutOfReach.now(frontProgram: nil) }
+        let silent = ContinuousClock().measure { _ = ScreenOutOfReach.now(front: (nil, nil)) }
         print("Windows screen check with a source that does not answer, asked twice (ms): \(silent / .milliseconds(1))")
     }
 
@@ -55,7 +55,7 @@ struct WindowsScreenLockTests {
 
     @Test func bothSourcesRefusingStopsAndSaysWhy() {
         let lock = WindowsScreenLock.decide(session: { -1 }, desktop: { -1 })
-        #expect(ScreenOutOfReach.now(lock: lock, frontProgram: nil, frontClass: nil, desktop: "", pause: {}) == .unknownScreen)
+        #expect(ScreenOutOfReach.now(lock: lock, front: (nil, nil), desktop: "", pause: {}) == .unknownScreen)
     }
 
     /// Not knowing is not a free screen.
@@ -63,7 +63,7 @@ struct WindowsScreenLockTests {
         let free = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
         let noSession = WindowsScreenLock.decide(session: { -1 }, desktop: { 0 })
         func now(_ lock: WindowsScreenLock.Report, program: String? = "exemplo", desktop: String? = "Default") -> ScreenOutOfReach? {
-            .now(lock: lock, frontProgram: program, frontClass: nil, desktop: desktop, pause: {})
+            .now(lock: lock, front: (program, nil), desktop: desktop, pause: {})
         }
         #expect(now(free) == nil)
         #expect(now(noSession) == .unknownScreen)
@@ -73,20 +73,34 @@ struct WindowsScreenLockTests {
         #expect(now(noSession, desktop: nil) == .systemWindow)
     }
 
-    /// One read with no answer, as between two windows in front, stops no request: the second one decides.
+    @Test func onlyAnUnlockedDefaultDesktopCanBeEmpty() {
+        let free = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
+        let locked = WindowsScreenLock.decide(session: { 1 }, desktop: { 0 })
+        let missing = WindowsScreenLock.decide(session: { -1 }, desktop: { 0 })
+        #expect(ScreenOutOfReach.now(lock: locked, front: nil, desktop: "Default", pause: {}) == .locked)
+        #expect(ScreenOutOfReach.now(lock: missing, front: nil, desktop: "Default", pause: {}) == .unknownScreen)
+        #expect(ScreenOutOfReach.now(lock: free, front: nil, desktop: nil, pause: {}) == .systemWindow)
+        for name in ["", "Other"] {
+            #expect(ScreenOutOfReach.now(lock: free, front: nil, desktop: name, pause: {}) == .unknownScreen)
+        }
+        #expect(ScreenOutOfReach.now(lock: free, front: (nil, "Edit"), desktop: "Default", pause: {}) == .unknownScreen)
+        #expect(ScreenOutOfReach.now(lock: free, front: ("consent", nil), desktop: "Default", pause: {}) == .systemWindow)
+    }
+
+    /// One read with no process name stops no request: the second one decides.
     @Test func allIsAskedOnceMoreBeforeSayingItIsNotKnown() {
         let free = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
         var programs: [String?] = [nil, "exemplo"], pauses = 0
         func next() -> String? { programs.removeFirst() }
-        #expect(ScreenOutOfReach.now(lock: free, frontProgram: next(), frontClass: nil, desktop: "Default",
+        #expect(ScreenOutOfReach.now(lock: free, front: (next(), nil), desktop: "Default",
                                      pause: { pauses += 1 }) == nil)
         #expect(pauses == 1 && programs.isEmpty)
         programs = [nil, nil]
-        #expect(ScreenOutOfReach.now(lock: free, frontProgram: next(), frontClass: nil, desktop: "Default",
+        #expect(ScreenOutOfReach.now(lock: free, front: (next(), nil), desktop: "Default",
                                      pause: { pauses += 1 }) == .unknownScreen)
         #expect(pauses == 2 && programs.isEmpty)
         // A clear answer is not asked for again.
-        #expect(ScreenOutOfReach.now(lock: free, frontProgram: "consent", frontClass: nil, desktop: "Default",
+        #expect(ScreenOutOfReach.now(lock: free, front: ("consent", nil), desktop: "Default",
                                      pause: { pauses += 1 }) == .systemWindow)
         #expect(pauses == 2)
     }
@@ -101,7 +115,7 @@ struct WindowsScreenLockTests {
     /// The permission window has a desktop of its own, which this process may not open.
     @Test func thePermissionWindowIsAskingForPermissionNotALockedScreen() {
         let lock = WindowsScreenLock.decide(session: { 0 }, desktop: { -1 })
-        let reason = ScreenOutOfReach.now(lock: lock, frontProgram: nil, frontClass: nil, desktop: nil)
+        let reason = ScreenOutOfReach.now(lock: lock, front: (nil, nil), desktop: nil)
         #expect(reason == .systemWindow)
         #expect(reason?.message(preferredLanguages: ["pt-BR"]).contains("pedindo a sua permissão") == true)
     }
@@ -127,7 +141,7 @@ struct WindowsScreenLockTests {
     @Test(arguments: ["consent", "CredentialUIBroker", "LogonUI", "LockApp"])
     func eachPasswordOrConsentProgramKeepsTheScreenOutOfReach(program: String) {
         let lock = WindowsScreenLock.decide(session: { 0 }, desktop: { 0 })
-        #expect(ScreenOutOfReach.now(lock: lock, frontProgram: program, frontClass: nil, desktop: "Default") == .systemWindow)
+        #expect(ScreenOutOfReach.now(lock: lock, front: (program, nil), desktop: "Default") == .systemWindow)
     }
 
     /// Asked with the window of a test, the answer is this program: Windows gives a thread and a process for a window.
