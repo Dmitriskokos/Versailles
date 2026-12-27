@@ -459,7 +459,7 @@ enum MediaCommands {
 
     /// A length of time starting at `start`: "10 segundos", "meio minuto", "um minuto e meio", "1 minuto e 20",
     /// "half a minute", "a minute and a half".
-    private static func duration(_ words: [String], at start: Int) -> (seconds: Int, end: Int)? {
+    static func duration(_ words: [String], at start: Int) -> (seconds: Int, end: Int)? {
         func word(_ index: Int) -> String { words.indices.contains(index) ? words[index] : "" }
         if ["meio", "meia"].contains(word(start)), let size = unit(word(start + 1)), size > 1 {
             return (size / 2, start + 2)
