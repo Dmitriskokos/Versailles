@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import VersaillesCore
 @testable import VersaillesLinux
@@ -6,14 +7,67 @@ import VersaillesCore
 
 @Suite("What programs show on Linux")
 struct LinuxTreeTests {
-    @Test("Only a page sweep yields the bus after twenty objects, including in child tasks")
-    func sweepGroups() async {
-        let bus = AccessibilityBus.shared
-        let sizes = await AccessibilityBus.$sweeping.withValue(true) {
-            await bus.together(Array(0..<41)) { _ in AccessibilityBus.atOnce }
+    private func read(_ program: FakeProgram, on bus: AccessibilityBus, sweeping: Bool) async -> AccessibilityBus.Tree {
+        await AccessibilityBus.$sweeping.withValue(sweeping) {
+            await bus.tree(from: program.window, maxElements: 3_000, maxDepth: 8, includeOffscreen: true, isEnlarged: false)
         }
-        #expect(sizes == Array(repeating: 20, count: 41))
-        #expect(AccessibilityBus.atOnce == 300)
+    }
+
+    @Test("A short question asked in the middle of a page sweep does not wait for the sweep", .timeLimit(.minutes(1)))
+    func shortBehindSweep() async {
+        let (underWay, begun) = AsyncStream<Void>.makeStream()
+        // Some of the labels are answered: the rest of the group is on its way.
+        let program = FakeProgram(labels: 300) { _, count in if count.answered == 10 { begun.yield() } }
+        let bus = AccessibilityBus(way: program.way)
+        async let tree = read(program, on: bus, sweeping: true)
+        for await _ in underWay { break }
+        let before = program.counted.answered
+        #expect(await bus.states(of: program.other) != nil)
+        // Behind three hundred objects at once, it would be some three hundred.
+        #expect(program.counted.answered - before < 150)
+        let read = await tree
+        #expect(read.nodes.count == 301 && !read.truncated)
+    }
+
+    @Test("A sweep nobody waits for stops asking, and what it read is not taken for all of it", .timeLimit(.minutes(1)),
+          arguments: [("GetChildren", 1), ("GetState", 30), ("Get", 30)])
+    func cancelled(method: String, nth: Int) async {
+        let (reached, there) = AsyncStream<Void>.makeStream()
+        let seen = Mutex(0)
+        let program = FakeProgram(labels: 100) { asked, _ in
+            if asked == method, seen.withLock({ $0 += 1; return $0 }) == nth { there.yield() }
+        }
+        let bus = AccessibilityBus(way: program.way)
+        let sweep = Task { await read(program, on: bus, sweeping: true) }
+        for await _ in reached { break }
+        sweep.cancel()
+        #expect(await sweep.value.truncated)
+        // What was on its way still arrives.
+        try? await Task.sleep(for: .milliseconds(300))
+        let asked = program.counted.asked
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(program.counted.asked == asked)
+    }
+
+    @Test("Only a cancelled sweep leaves the groups after the one under way", .timeLimit(.minutes(1)), arguments: [(true, 20), (false, 700)])
+    func cancelledGroups(sweeping: Bool, expected: Int) async {
+        let (underWay, begun) = AsyncStream<Void>.makeStream()
+        let ran = Mutex(0)
+        let asking = Task {
+            await AccessibilityBus.$sweeping.withValue(sweeping) {
+                await AccessibilityBus.shared.together(Array(0..<700)) { item in
+                    ran.withLock { $0 += 1 }
+                    guard item == 0 else { return }
+                    begun.yield()
+                    // Until the cancellation.
+                    try? await Task.sleep(for: .seconds(50))
+                }
+            }
+        }
+        for await _ in underWay { break }
+        asking.cancel()
+        _ = await asking.value
+        #expect(ran.withLock { $0 } == expected)
     }
 
     private func node(_ role: Int, _ states: AccessibleStates = AccessibleStates(.enabled), name: String = "", text: String? = nil,
