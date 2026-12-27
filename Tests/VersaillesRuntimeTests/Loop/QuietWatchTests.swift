@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VersaillesCore
 import VersaillesPlatform
 @testable import VersaillesRuntime
 
@@ -191,6 +192,48 @@ struct QuietWatchTests {
         time.advance(by: .seconds(1))
         #expect(await watch.during(Self.said(.milliseconds(1_200), by: time)).call == sign, "begun as it ended")
         #expect(await watch.during(Self.said(.milliseconds(600), by: time)).call == .no)
+    }
+
+    /// A browser that does not say what its page is. With nobody at the microphone it is a video: its sound is taken away, and the answer
+    /// is heard in silence. What came out of the loudspeaker approves nothing, in a video or in a call.
+    @Test("a video in a browser waits for the answer, and what may be a call is left as it is", arguments: [true, false])
+    func aBrowser(isMicrophoneFree: Bool) async {
+        final class Page: MediaPlaybackProbing, SoundSilencing, @unchecked Sendable {
+            private let lock = NSLock(), isMicrophoneFree: Bool
+            private var playing = true
+            init(isMicrophoneFree: Bool) { self.isMicrophoneFree = isMicrophoneFree }
+            func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
+            func isAnySoundPlaying() async -> Bool? { lock.withLock { playing } }
+            func isInACall() async -> Bool? {
+                let playing = lock.withLock { playing }
+                return Self.isInACall([nil], isMicrophoneFree: { isMicrophoneFree }, isAudible: { playing })
+            }
+            func silence(for question: UUID) async -> SoundSilence {
+                lock.withLock { playing = false }
+                return .silent
+            }
+            func giveBack(after question: UUID) async { lock.withLock { playing = true } }
+        }
+        let time = ManualTimeSource(), page = Page(isMicrophoneFree: isMicrophoneFree)
+        let watch = QuietWatch(page, silencer: page, longestPause: .seconds(60), now: time.source.now)
+        let question = AnswerGate.Question(shownAt: time.source.now())
+        time.advance(by: .seconds(1))
+        await watch.look()
+        func says(_ began: Duration, _ voice: MeasuredVoice?) async -> AnswerGate.Verdict {
+            let span = Self.said(began, by: time), heard = await watch.during(span)
+            return AnswerGate.decide(.init(words: "sim", origin: .openMicrophone, span: span, sound: heard.sound, call: heard.call, voice: voice), to: question)
+        }
+        #expect(await says(.milliseconds(300), nil) != .approves, "nobody knows who said it")
+        for voice in [MeasuredVoice.partly, .mixed] { #expect(await says(.milliseconds(300), voice) == .asksAgain(.saidOverSound)) }
+        #expect(await says(.milliseconds(300), .loudspeaker) == .asksAgain(.loudspeaker))
+        #expect(await says(.milliseconds(300), .room) == .approves, "somebody who speaks over it")
+        time.advance(by: .seconds(3))
+        await watch.look()
+        time.advance(by: .seconds(1))
+        #expect(await says(.milliseconds(700), nil) == (isMicrophoneFree ? .approves : .asksAgain(.saidOverSound)))
+        #expect(await says(.milliseconds(700), .loudspeaker) == .asksAgain(.loudspeaker))
+        await watch.end()
+        #expect(await page.isAnySoundPlaying() == true)
     }
 
     @Test("a question nobody closed gives the sound back all the same")

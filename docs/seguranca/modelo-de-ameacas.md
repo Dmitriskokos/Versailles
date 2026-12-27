@@ -173,7 +173,7 @@ A interface por voz cria um vetor de spoofing. A frase “Versailles, abre o Ter
 
 A política resultante é assimétrica: voz serve sempre para **parar, pausar ou cancelar**, venha de onde vier, e só **aprova** quando se sabe que é de alguém na sala (`AnswerGate`, política do SafetyGate, 6.3). O vídeo que diz “confirma” na hora da pergunta não aprova: o computador está tocando, e nada mostra que a voz é da sala. Vale o mesmo para o vídeo que diz o nome do agente.
 
-**Limite conhecido:** numa chamada no navegador com o microfone fechado, o Mac só sabe dizer que é uma nos navegadores feitos com o Chromium. No Safari, no Firefox e em qualquer navegador no Windows não há esse sinal, e o que toca neles conta como uma possível chamada: a voz só aprova com a prova da sala, e o app não abaixa o som.
+**Limite conhecido:** numa chamada no navegador com o microfone fechado, o Mac só sabe dizer que é uma nos navegadores feitos com o Chromium. No Safari, no Firefox e em qualquer navegador no Windows não há esse sinal, e quem decide é o microfone: se outro programa o usa, o que toca neles conta como uma possível chamada; se ninguém usa, conta como um vídeo. Uma chamada em que a página soltou o microfone passa então por vídeo: o app pode abaixar o som dela enquanto espera a resposta. Ela continua sem aprovar nada, porque o que sai do alto-falante é som do computador, e com ele a voz só aprova com a prova da sala.
 
 **Consequência aceita (26/12/2026):** quem está perto do computador também pode confirmar. A voz prova a sala, não a pessoa. Foi a escolha do dono do produto, para que ninguém precise pôr a mão no teclado.
 

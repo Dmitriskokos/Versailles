@@ -28,7 +28,8 @@ struct WindowsLoopbackTests {
         ([#"C:\Apps\ms-teams.exe"#], false, true), ([#"C:\Chrome\chrome.exe"#, #"C:\Apps\Zoom.exe"#], true, true),
     ] as [([String?], Bool?, Bool?)])
     func whatMayBeACall(playing: [String?], isAudible: Bool?, isInACall: Bool?) {
-        #expect(Probe.isInACall(playing: playing, isAudible: { isAudible }) == isInACall)
+        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: false, isAudible: { isAudible }) == isInACall)
+        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: true, isAudible: { isAudible }) == (isInACall ?? false), "a video")
     }
 
     /// One output that does not say what plays on it says nothing of the others.

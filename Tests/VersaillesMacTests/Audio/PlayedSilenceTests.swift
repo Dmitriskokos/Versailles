@@ -429,11 +429,21 @@ struct OpenOutputTests {
     }
 
     @Test("what may be a call counts only while it can be heard in the room, and what is one counts always", arguments: [
-        (nil as [Bool?]?, true as Bool?, nil as Bool?), ([], true, false), ([false], true, false), ([true], false, true), ([nil, true], true, true),
+        ([], true, false), ([false], true, false), ([true], false, true), ([nil, true], true, true),
         ([nil], true, nil), ([nil], nil, nil), ([nil, false], false, false),
-    ] as [([Bool?]?, Bool?, Bool?)])
-    func whatMayBeACall(playing: [Bool?]?, isAudible: Bool?, isInACall: Bool?) {
-        #expect(CoreAudioPlaybackProbe.isInACall(playing, isAudible: { isAudible }) == isInACall)
+    ] as [([Bool?], Bool?, Bool?)])
+    func whatMayBeACall(playing: [Bool?], isAudible: Bool?, isInACall: Bool?) {
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { false }, isAudible: { isAudible }) == isInACall)
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { true }, isAudible: { isAudible }) == (isInACall ?? false), "a video")
+    }
+
+    /// The Mac waits for its own name with a service that hears the microphone the whole day.
+    @Test("the microphone is free while no other app hears it", arguments: [
+        ([], true), ([(1, nil)], true), ([(2, OpenOutputTests.service)], true), ([(1, OpenOutputTests.page), (2, OpenOutputTests.service)], true),
+        ([(2, OpenOutputTests.page)], false), ([(1, nil), (2, OpenOutputTests.webProcess)], false), ([(2, nil)], false), ([(nil, nil)], false), (nil, false),
+    ] as [([(pid_t?, String?)]?, Bool)])
+    func whoHearsTheMicrophone(capturing: [(pid_t?, String?)]?, isFree: Bool) {
+        #expect(CoreAudioPlaybackProbe.isMicrophoneFree(capturing?.map { (pid: $0.0, path: $0.1) }, ownPID: 1) == isFree)
     }
 
     @Test func aHelperIsAPartOfItsApp() {

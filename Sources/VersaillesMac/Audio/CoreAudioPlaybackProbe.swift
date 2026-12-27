@@ -162,14 +162,20 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// Whether what plays is somebody on a call. Nil when the system cannot say, as of a browser that may be in one.
     public static func isInACall() -> Bool? {
         guard #available(macOS 14.2, *) else { return nil }
-        return isInACall(playingProcesses()?.map(isOnACall), isAudible: { anotherProcessIsAudible() })
+        return playingProcesses().flatMap {
+            isInACall($0.map(isOnACall), isMicrophoneFree: isMicrophoneFree, isAudible: { anotherProcessIsAudible() })
+        }
     }
 
-    /// `playing`: whether each process that plays is on a call. Of one that may be, only what the microphone hears could answer here.
-    static func isInACall(_ playing: [Bool?]?, isAudible: () -> Bool?) -> Bool? {
-        guard let playing else { return nil }
-        if playing.contains(true) { return true }
-        return playing.contains(nil) && isAudible() != false ? nil : false
+    /// Whether no other program hears the microphone; false when nobody knows.
+    @available(macOS 14.2, *)
+    private static func isMicrophoneFree() -> Bool {
+        isMicrophoneFree(processObjects()?.filter(isCapturing).map { (value(of: $0, kAudioProcessPropertyPID).map { pid_t(bitPattern: $0) }, path(of: $0)) })
+    }
+
+    /// `capturing`: who hears the microphone. A service of the system may do it all day, waiting for a name, and shows no page.
+    static func isMicrophoneFree(_ capturing: [(pid: pid_t?, path: String?)]?, ownPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> Bool {
+        capturing?.allSatisfy { $0.pid == ownPID || $0.path != nil && !isApplication($0.path) } ?? false
     }
 
     @available(macOS 14.2, *)
