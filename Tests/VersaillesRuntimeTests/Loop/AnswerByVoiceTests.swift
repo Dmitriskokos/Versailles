@@ -145,11 +145,12 @@ struct AnswerByVoiceTests {
         }
 
         /// `heard`: nil from a recognizer that does not say when its words were said.
-        func say(_ texts: String..., heard: Heard? = .noProof) async {
+        /// `said`: when, if it was before now.
+        func say(_ texts: String..., heard: Heard? = .noProof, at said: [UInt64]? = nil) async {
             guard let session = await recognizer.sessions.last else { return }
             for text in texts {
                 let before = await listener.weighedForTesting
-                session.say(text, wordTimes: heard.map { times(of: text, $0) })
+                session.say(text, wordTimes: said ?? heard.map { times(of: text, $0) })
                 #expect(await waitUntil { await listener.weighedForTesting > before }, "\(text)")
             }
         }
@@ -298,6 +299,36 @@ struct AnswerByVoiceTests {
         await bench.say("sim")
         await bench.settle()
         #expect(await bench.runs(), "at the first time")
+        await bench.end(turn)
+    }
+
+    /// In Safari, in Firefox and on Windows a page whose microphone is closed is a video for the app, and this one is a meeting: whoever
+    /// speaks in it is heard here, and may say yes.
+    @Test("somebody else's yes in a meeting that passes for a video buys nothing, as it is said and while its sound goes down", arguments: [
+        nil as SoundSilence?, .impossible, .silent,
+    ], [(Bench.Heard.noProof, "sim"), (.noProof, "Versailles, sim"), (.noProof, "pode comprar"), (.theComputer, "sim"), (.theComputer, "Versailles, sim")])
+    private func theOtherEndOfAMeeting(silencing: SoundSilence?, _ yes: (heard: Bench.Heard, words: String)) async {
+        let bench = Bench(["Comprar"], silencing: silencing, call: false)
+        let turn = await bench.ask()
+        await bench.listening()
+        // Nobody spoke until this word, which the sound that comes with it tells from one said here.
+        let said = bench.times(of: yes.words, yes.heard)
+        if silencing == .silent {
+            bench.playback.play(true)
+            #expect(await waitUntil { bench.silencer?.log == ["silence"] })
+        } else {
+            await bench.plays(true)
+        }
+        await bench.say(yes.words, at: said)
+        await bench.settle()
+        #expect(await waitUntil { await bench.overlay.hints.count == 1 })
+        await bench.staysAsking()
+        // The person does what the pill says.
+        await bench.plays(false)
+        bench.time.advance(by: .seconds(3))
+        await bench.say("sim")
+        await bench.settle()
+        #expect(await bench.runs())
         await bench.end(turn)
     }
 

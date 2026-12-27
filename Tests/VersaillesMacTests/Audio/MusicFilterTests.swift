@@ -163,17 +163,52 @@ struct MusicFilterTests {
         lane.close()
     }
 
-    /// The real canceller, and a room that hears the video `delay` seconds after the Mac played it.
-    @Test("a video heard late is no person", arguments: [0.1, 0.25, 0.8, 2])
-    func aVideoHeardLate(delay: Double) async {
+    /// The delay was measured with one output. The next one, a television on HDMI, does not say it holds the sound back, and does
+    /// for 2 s: nothing of what was known of the first counts for it.
+    @Test func theDelayOfOneOutputIsNotTheNextOnes() async throws {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 3
+        for _ in 0..<70 { hear(lane, filter) }
+        var television = FakeMusicMac.loudspeaker
+        television.device = 2
+        mac.change(television, filter)
+        // Late sound is not taken out.
+        mac.canceller.leavesTheMusic.value = true
+        for _ in 0..<100 { hear(lane, filter, gain: 0) }
+        let end = try #require(heard.chunks.value.last?.chunk.hostTimeNanos)
+        let times = [1_200, 900, 600, 300].map { end - $0 * 1_000_000 }
+        let player = PlayedSpeech { samples in
+            // The audio ends with the microphone, 1.2 s after the first word, and the video said it 2 s before it was heard.
+            let first = Double(samples.count) / 16_000 - 1.2 - 2
+            return first < 0 ? .init(text: "", times: []) : .init(text: "abre as Notas", times: (0...3).map { first + 0.3 * Double($0) })
+        }
+        #expect(await filter.whoSaid("abre as Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
+        lane.close()
+    }
+
+    /// The real canceller, and a room that hears the video `delay` seconds after the Mac played it. `mayBeLate`: as AirPlay says of itself.
+    /// `then`: in the middle of the words the sound goes to another output, which holds it back for so long.
+    @Test("a video heard late is no person", arguments: [
+        (0.1, false, nil), (0.25, false, nil), (0.8, false, nil), (2, false, nil), (0.8, true, nil), (2, true, nil), (2, true, 0.1), (0.1, false, 2),
+    ] as [(Double, Bool, Double?)])
+    func aVideoHeardLate(delay: Double, mayBeLate: Bool, then: Double?) async {
         let script = "hoje vamos ver uma coisa abre o Notas depois escolhe outra cor bonita pinta parede branca nova casa grande"
             .split(separator: " ").map(String.init)
+        mac.output.update { $0?.mayBeLate = mayBeLate }
         let filter = MusicFilter(environment: mac.environment(makeCanceller: { EchoCanceller() }))
         let lane = filter.lane(for: .request, emit: heard.emit)
+        var switches = Double.infinity, last = delay
         func hear(reference: Bool = true) {
             let begin = mac.time.value
             mac.advance(length, filter)
-            let sound = FakeMusicMac.heard(from: begin - delay, frames: frames)
+            if let then, begin >= switches, last != then {
+                last = then
+                var another = FakeMusicMac.loudspeaker
+                (another.device, another.mayBeLate) = (2, then > 0.3)
+                mac.change(another, filter)
+            }
+            let sound = FakeMusicMac.heard(from: begin - last, frames: frames)
             lane.take(AudioChunk(format: sound.format, data: sound.data, hostTimeNanos: UInt64(begin * 1e9)), level: 0.15, at: begin)
             filter.settle()
             if reference { mac.play(from: begin, seconds: length, filter) }
@@ -183,8 +218,13 @@ struct MusicFilterTests {
         for _ in 0..<70 { hear() }
         // A word each 0.3 s from here on: "abre" is the sixth.
         let start = mac.time.value, said = start + 5 * 0.3
-        while mac.time.value < said + 1.5 + delay { hear() }
-        let times = (0...3).map { UInt64((said + delay + 0.3 * Double($0)) * 1e9) }
+        let times = (0...3).map { said + delay + 0.3 * Double($0) }
+        switches = times[1] + 0.15
+        while mac.time.value < times[3] + 0.6 { hear() }
+        // What the video was saying as each word was heard: with another output in the middle, not the words one after the other.
+        let words = times.dropLast().map { heardAt in
+            script[Int(((heardAt - (heardAt < switches ? delay : then ?? delay) - start) / 0.3).rounded(.down))]
+        }
         // Finds where the samples are in what was played, and writes the words of that moment.
         let now = mac.time.value
         var player = PlayedSpeech { samples in
@@ -198,7 +238,13 @@ struct MusicFilterTests {
         }
         // What is told apart counts here, not how long a busy machine takes to look for the samples.
         player.limit = .seconds(60)
-        #expect(await filter.whoSaid("abre o Notas", at: times, from: .request, comparingWith: player) == .loudspeaker)
+        let who = await filter.whoSaid(words.joined(separator: " "), at: times.map { UInt64($0 * 1e9) }, from: .request, comparingWith: player)
+        // In one output all of it is the video's. Across two, part of it may be all that is found.
+        if then == nil {
+            #expect(who == .loudspeaker)
+        } else {
+            #expect(who != .room && who != .silence, "\(String(describing: who))")
+        }
         lane.close()
     }
 
