@@ -2451,9 +2451,17 @@ public actor SessionCoordinator {
             let left = await withTaskCancellationHandler { await pending.value } onCancel: { pending.cancel() }
             if verification == pending { verification = nil }
             try Task.checkCancellation()
-            if let left { return (left, true) }
+            if let left, await isStillInFront(left) { return (left, true) }
+            try Task.checkCancellation()
         }
         return (try await currentObservationForLoop(), false)
+    }
+
+    /// Whether the person is still in the application of `left`. They may have gone to another one before it was handed over: then
+    /// it is not their screen, and what is typed by it would go to the application they left.
+    private func isStillInFront(_ left: ObservationUpdate) async -> Bool {
+        guard let front = await dependencies.observer.frontNow()?.snapshot.app else { return true }
+        return Self.sameApplication(front, left.snapshot.app)
     }
 
     /// A model is about to be asked about the screen in hand: it is read again, with its picture.
