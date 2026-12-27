@@ -45,7 +45,11 @@ extension FastPathEngine {
     /// The installed application that `name` says, when it makes `kind`: "notas", "bloco de notas", "word". Normalized.
     func maker(named name: String, of kind: NewItemKind) -> FastPathApplication? {
         guard let appResolver else { return nil }
-        if let called = appResolver.application(wholeNamed: name), makes(called, kind) { return called }
+        // Two programs answering to the same spoken name are a doubt, never the first of the catalog:
+        // with no tie-breaker the request is no local place at all (the model, or a question, decides).
+        let answering = appResolver.tiedApplications(for: name).filter { makes($0, kind) }
+        if answering.count > 1 { return nil }
+        if let called = answering.first ?? appResolver.application(wholeNamed: name), makes(called, kind) { return called }
         guard ItemApplications.kind(keptIn: name, on: system) == kind else { return nil }
         return ItemApplications.makers(of: kind, on: system).lazy.compactMap { appResolver.resolveExactApplication(named: $0) }.first
     }

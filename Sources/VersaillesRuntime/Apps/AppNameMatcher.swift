@@ -217,6 +217,16 @@ public struct AppNameMatcher: Sendable {
         return pick(candidates, guess: true)
     }
 
+    /// The installed app with exactly this bundle identifier, by identity alone. A program whose *name*
+    /// reads the same is not it: the identifier of an open window must never be looked up as a spoken name.
+    public func matchBundleID(_ bundleID: String) -> InstalledApp? {
+        let asked = Written(bundleID.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !asked.text.isEmpty else { return nil }
+        let matches = indexedApps.filter { $0.bundleID.isSame(as: asked) }
+        guard matches.count == 1 else { return pick(matches.map { Candidate(entry: $0, quality: 0) }, guess: true) }
+        return matches.first?.app
+    }
+
     /// Returns one installed app, or nil when the name is unknown or tied between apps that are not the same
     /// name. The exact tiers (bundle identifier, alias, whole name) settle several apps of one name as
     /// `matchExact` does; the tolerant tiers (prefix, joined letters, whole word, small spelling errors)
@@ -242,6 +252,23 @@ public struct AppNameMatcher: Sendable {
     /// app, when no app answers, and when the doubt is only of spelling (a tie between near misses is for
     /// `similarApps`). Sorted by display name; the apps that share one name are told apart by their labels.
     public func tiedApps(for input: String, limit: Int = 3) -> [InstalledApp] {
+        // Two programs with the very same spoken name are a tie even when a tolerant tier would pick
+        // one by standing or order: asking for that name alone cannot say which is meant.
+        let query = Self.normalize(input)
+        if !query.isEmpty {
+            let exact = indexedApps.filter { entry in
+                entry.names.contains { $0.text == query }
+            }
+            let distinct = Set(exact.map(\.app.bundleID))
+            if distinct.count > 1 {
+                let ordered = exact.sorted {
+                    let names = $0.app.displayName.localizedCaseInsensitiveCompare($1.app.displayName)
+                    if names != .orderedSame { return names == .orderedAscending }
+                    return Self.isBefore($0.app, $1.app)
+                }
+                return ordered.prefix(limit).map { present(Candidate(entry: $0, quality: 0), guessed: true) }
+            }
+        }
         guard case let .tied(candidates) = lookup(input) else { return [] }
         let ordered = candidates.sorted {
             let names = $0.entry.app.displayName.localizedCaseInsensitiveCompare($1.entry.app.displayName)

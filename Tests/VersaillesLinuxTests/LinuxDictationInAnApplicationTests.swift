@@ -83,4 +83,46 @@ import VersaillesRuntime
         let place = try Self.engine().textPlace(in: said)
         #expect(place.map { if case .words = $0.content { false } else { true } } != false, "\(said): \(String(describing: place))")
     }
+
+    /// Identity, never a name that reads the same: with another program called by the editor's identifier
+    /// in the catalog, the open editor is still found by its identifier (a chat named "org.xfce.mousepad"
+    /// must not stand in for Mousepad when the window in front is Mousepad's).
+    @Test func theOpenEditorIsFoundByItsIdentifierNotByAHomonym() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("versailles-homonym-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // (id, name, categories) — the chat's name is the editor's identifier, on purpose.
+        for (id, name, categories) in [
+            ("chat-app", "org.xfce.mousepad", "Network;InstantMessaging;"),
+            ("org.xfce.mousepad", "Mousepad", "Utility;TextEditor;GTK;"),
+        ] {
+            try "[Desktop Entry]\nType=Application\nName=\(name)\nName[pt_BR]=\(name)\nCategories=\(categories)\nTerminal=false\nExec=\(id)\n"
+                .write(to: folder.appendingPathComponent(id + ".desktop"), atomically: true, encoding: .utf8)
+        }
+        let apps = LinuxApplicationController.applications(DesktopEntries(folders: [folder.path]).all, languages: ["pt-BR"])
+        let resolver = InstalledAppResolver(apps: apps, aliases: LinuxApplicationController.aliases)
+        let engine = FastPathEngine(appResolver: resolver, system: .linux)
+        // By identifier: the editor, even though the chat shares its name.
+        #expect(resolver.resolveApplication(bundleID: "org.xfce.mousepad")?.bundleID == "org.xfce.mousepad")
+        #expect(resolver.resolveApplication(bundleID: "org.xfce.mousepad")?.writesText == true)
+        // The open window is Mousepad's: the rest of the request goes to a new item there.
+        let opened = AppRef(bundleID: "org.xfce.mousepad", name: "Mousepad", pid: 7)
+        let place = engine.textPlace(in: opened, after: "escreve bom dia", wasInFront: true)
+        #expect(place?.application?.bundleID == "org.xfce.mousepad" && place?.content == .words("bom dia"),
+                "\(String(describing: place))")
+        // And the homonym itself, open, is not an editor: nothing is written there by this route.
+        let chat = AppRef(bundleID: "chat-app", name: "org.xfce.mousepad", pid: 8)
+        #expect(engine.textPlace(in: chat, after: "escreve oi", wasInFront: true) == nil)
+    }
+
+    /// A program the person names that is not installed is just words: the assistant cannot know it was
+    /// a program ("escreve reunião no escritório", "escreve bom dia no EditorQueNaoExiste" with no such
+    /// program installed or in the table).
+    /// No place is made for it; the request goes on as dictation to the field in front, never into an
+    /// editor that does not exist.
+    @Test(arguments: ["escreve bom dia no EditorQueNaoExiste", "escreve reunião no escritório", "escreve bom dia no BlocoInexistente"])
+    func aProgramThatIsNotInstalledIsJustWords(_ said: String) throws {
+        let place = try Self.engine().textPlace(in: said)
+        #expect(place == nil, "\(said): \(String(describing: place))")
+    }
 }

@@ -10300,7 +10300,9 @@ public actor SessionCoordinator {
     ) async -> Bool {
         guard let writer = dependencies.router as? any DirectTextWriting else { return false }
         let isInApplication = !place.isOnlyInApplication || place.application.map { Self.sameApplication(currentObservation?.snapshot.app, Self.reference(to: $0)) } == true
-        let isThere = !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
+        // "Escreve X no Mousepad" is of that application: a new item there, never the one already open,
+        // whatever its field looks like. Only a place that is not of one application may go to the cursor.
+        let isThere = !place.isOnlyInApplication && !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
         var text = ItemText(title: place.title)
         switch place.content {
         case let .words(words):
