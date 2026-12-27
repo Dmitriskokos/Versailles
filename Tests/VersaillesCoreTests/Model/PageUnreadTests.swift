@@ -36,14 +36,29 @@ import VersaillesCore
         #expect(!Self.screen([nil, Self.shown], page: nil).isPageUnread)
     }
 
-    /// The reader asked the browser, whatever places it gave.
-    @Test func theBrowserSaysThatNothingShows() {
-        #expect(Self.screen([Self.shown]) { $0.pageShowsNothing = true }.isPageUnread)
+    /// Windows leaves out what is out of sight, and says what of it was of the page. What shows counts more.
+    @Test func aPageWithEverythingLeftOutWasNotRead() {
+        #expect(Self.screen([]) { $0.pageLeftOut = true }.isPageUnread)
+        #expect(!Self.screen([Self.shown]) { $0.pageLeftOut = true }.isPageUnread)
     }
 
-    /// Windows and Linux leave out what is out of sight, and say that they did.
-    @Test func aPageWithEverythingLeftOutWasNotRead() {
-        #expect(Self.screen([]) { $0.offscreenLeftOut = true }.isPageUnread)
+    /// On Windows a menu of the browser itself is nearly always out of sight. That says nothing of a blank page.
+    @Test(arguments: ["C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "com.example.browser"])
+    func aBlankPageIsReadWhateverIsLeftOutOfTheWindow(app: String) {
+        #expect(!Self.screen([]) {
+            ($0.app.bundleID, $0.offscreenLeftOut, $0.pageLeftOut) = (app, true, false)
+        }.isPageUnread)
+    }
+
+    /// A drawing and a document are one thing with a place and nothing in it.
+    @Test func aPageThatIsOneDrawingIsRead() {
+        #expect(!Self.screen([Self.page]) { ($0.offscreenLeftOut, $0.pageLeftOut) = (true, true) }.isPageUnread)
+    }
+
+    /// Mail and chat applications draw with pages too, and nobody waits for theirs.
+    @Test func onlyABrowserIsAskedAbout() {
+        #expect(!Self.screen([nil]) { $0.app.bundleID = "com.apple.mail" }.isPageUnread)
+        #expect(!Self.screen([]) { ($0.app.bundleID, $0.pageLeftOut) = ("com.example.chat", true) }.isPageUnread)
     }
 
     @Test func aReadingThatStoppedBeforeTheFirstThingWasNotRead() {
@@ -61,20 +76,64 @@ import VersaillesCore
         #expect(both.isPageUnread)
     }
 
-    /// The first reading of Safari just opened: the window and its bars, and no page.
+    // MARK: - No page at all
+
+    private static func element(
+        _ id: String, _ role: ElementRole, _ raw: String, _ frame: Rect?, depth: Int, value: String? = nil, subrole: String? = nil, isFocused: Bool = false
+    ) -> ScreenElement {
+        ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: raw, subrole: subrole, value: value, frame: frame, isFocused: isFocused, depth: depth)
+    }
+
+    /// The first reading of Safari just opened: the window, the empty boxes where the page will be, and the bars.
+    private static func onlyBars(_ address: String?, isFocused: Bool = false, app: String = "com.apple.Safari", and more: [ScreenElement] = []) -> AccessibilitySnapshot {
+        AccessibilitySnapshot(app: AppRef(bundleID: app, name: "App", pid: 5), elements: [
+            element("window", .window, "AXWindow", Rect(x: 0, y: 0, width: 1_000, height: 800), depth: 0),
+            element("split", .group, "AXSplitGroup", page, depth: 1), element("tabs", .group, "AXTabGroup", page, depth: 2),
+            element("box", .scrollArea, "AXScrollArea", page, depth: 3),
+        ] + more + [
+            element("tools", .toolbar, "AXToolbar", Rect(x: 0, y: 0, width: 1_000, height: 52), depth: 1),
+            element("back", .button, "AXButton", Rect(x: 90, y: 10, width: 30, height: 30), depth: 2),
+            element("address", .textField, "AXTextField", Rect(x: 200, y: 10, width: 500, height: 30), depth: 3, value: address, isFocused: isFocused),
+            element("title", .staticText, "AXStaticText", Rect(x: 400, y: 2, width: 200, height: 16), depth: 1, value: "Gatos"),
+            element("close", .button, "AXButton", Rect(x: 10, y: 10, width: 14, height: 14), depth: 1, subrole: "AXCloseButton"),
+        ], capturedAt: Date(timeIntervalSince1970: 0))
+    }
+
     @Test func aBrowserWithAnAddressAndNoPageWasNotRead() {
-        func window(_ address: String?, isFocused: Bool = false, app: String = "com.apple.Safari") -> AccessibilitySnapshot {
-            var screen = Self.screen([])
-            screen.elements.removeAll { $0.rawRole == "AXWebArea" }
-            screen.elements.append(ScreenElement(id: ElementID(rawValue: "address"), role: .textField, rawRole: "AXTextField", value: address,
-                                                 frame: Rect(x: 200, y: 10, width: 500, height: 30), isFocused: isFocused, depth: 2))
-            screen.app = AppRef(bundleID: app, name: "App", pid: 5)
-            return screen
+        #expect(Self.onlyBars("site.example").isPageUnread && Self.onlyBars("localhost").isPageUnread)
+        #expect(!Self.onlyBars("").isPageUnread && !Self.onlyBars(nil).isPageUnread, "the start page")
+        #expect(!Self.onlyBars("site.exa", isFocused: true).isPageUnread, "an address being typed")
+        #expect(!Self.onlyBars("site.example", app: "com.apple.Notes").isPageUnread)
+    }
+
+    /// The favorites and the tabs are bars too, with what each of them holds.
+    @Test func theBarsAreNotWhatTheWindowShows() {
+        let bars = [
+            Self.element("favorite", .button, "AXButton", Rect(x: 40, y: 56, width: 90, height: 22), depth: 2),
+            Self.element("tab", .tab, "AXRadioButton", Rect(x: 0, y: 300, width: 220, height: 28), depth: 3, subrole: "AXTabButton"),
+            Self.element("name", .staticText, "AXStaticText", Rect(x: 20, y: 304, width: 90, height: 16), depth: 4, value: "Gatos"),
+        ]
+        #expect(Self.onlyBars("site.example", and: bars).isPageUnread)
+    }
+
+    /// The history, a document of the browser's own: there is an address, and there is something to see.
+    @Test(arguments: [ElementRole.button, .link, .staticText, .checkbox, .row, .image])
+    func oneThingOutsideTheBarsIsWhatTheWindowShows(role: ElementRole) {
+        for frame in [Self.shown, nil] {
+            #expect(!Self.onlyBars("site.example", and: [Self.element("thing", role, "AXThing", frame, depth: 4)]).isPageUnread)
         }
-        #expect(window("site.example").isPageUnread && window("localhost").isPageUnread)
-        #expect(!window("").isPageUnread && !window(nil).isPageUnread, "the start page")
-        #expect(!window("site.exa", isFocused: true).isPageUnread, "an address being typed")
-        #expect(!window("site.example", app: "com.apple.Notes").isPageUnread)
+    }
+
+    /// The settings of Safari: buttons in the bar, and a field with words that is no address.
+    @Test func theSettingsOfABrowserAreRead() {
+        func settings(_ things: [ScreenElement]) -> AccessibilitySnapshot {
+            AccessibilitySnapshot(app: AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 5), elements: [
+                Self.element("window", .window, "AXWindow", Rect(x: 0, y: 0, width: 700, height: 500), depth: 0)] + things, capturedAt: Date(timeIntervalSince1970: 0))
+        }
+        let privacy = Self.element("privacy", .button, "AXButton", Rect(x: 200, y: 30, width: 70, height: 50), depth: 1)
+        let field = Self.element("home", .textField, "AXTextField", Rect(x: 200, y: 200, width: 300, height: 24), depth: 1, value: "https://site.example")
+        #expect(!settings([privacy, field]).isPageUnread)
+        #expect(!settings([Self.element("tools", .toolbar, "AXToolbar", Rect(x: 0, y: 20, width: 700, height: 70), depth: 1), field]).isPageUnread)
     }
 
     @Test func aBlankPageAndAWindowWithNoneAreRead() {

@@ -267,8 +267,9 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     /// True when everything the page shows is here (`truncated` says otherwise) and something outside it is not: the
     /// last of a list or of a row of tabs may be another one.
     public var offscreenLeftOut: Bool?
-    /// True when the page has things in it and the browser, asked what it shows, named none of them. Nil when the reader does not ask.
-    public var pageShowsNothing: Bool?
+    /// The same, of what is inside the page alone: a menu of the browser that is out of sight says nothing of its page. Nil when the reader
+    /// does not tell them apart.
+    public var pageLeftOut: Bool?
 
     public init(
         app: AppRef,
@@ -294,35 +295,59 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
         return pageFingerprint != theirs
     }
 
-    /// Whether the page in front was not read yet: it has things in it, and none of them shows. A browser just opened answers like this
-    /// before it has placed anything, and so does a page nobody can see. A reader that leaves out what is out of sight says so by
-    /// `offscreenLeftOut`, and one that stopped before the first thing by `truncated`. A blank page is read, and so is a window with
-    /// several, when one of them shows something. Never asked of a reading of the controls alone.
-    ///
-    /// Safari just opened has no page at all in its first reading, and has it 25 ms later. The address in its bar says that there is one;
-    /// with the bar empty, the start page, there is none to read.
+    /// Whether the page in front of a browser was not read yet: it has things in it, and none of them shows. A browser just opened answers like
+    /// this before it has placed anything, and so does a page nobody can see. A reader that leaves out what is out of sight says so by
+    /// `pageLeftOut`, and one that stopped before the first thing by `truncated`. A blank page is read, and so is a window with several, when one
+    /// of them shows something: what shows counts more than any of these. Never asked of a reading of the controls alone.
     public var isPageUnread: Bool {
-        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else {
-            return KnownApplications.isBrowser(app.bundleID) && elements.contains {
-                [.textField, .comboBox].contains($0.role) && !$0.isFocused && $0.value?.contains { !$0.isWhitespace } == true
-            }
-        }
-        if pageShowsNothing == true { return true }
-        func sized(_ frame: Rect?) -> Rect? { frame.flatMap { $0.size.width > 0 && $0.size.height > 0 ? $0 : nil } }
-        let window = sized(elements.first { $0.rawRole == "AXWindow" }?.frame)
+        guard KnownApplications.isBrowser(app.bundleID) else { return false }
+        guard var at = elements.firstIndex(where: { $0.rawRole == "AXWebArea" }) else { return hasAnAddressAndOnlyItsBars }
+        let window = Self.sized(elements.first { $0.rawRole == "AXWindow" }?.frame)
         var hasItems = false
         while at < elements.endIndex {
             guard elements[at].rawRole == "AXWebArea" else { at += 1; continue }
-            let page = sized(elements[at].frame) ?? window, depth = elements[at].depth
+            let page = Self.sized(elements[at].frame) ?? window, depth = elements[at].depth
             at += 1
             while at < elements.endIndex, elements[at].depth > depth {
                 defer { at += 1 }
                 guard elements[at].subrole != ScreenElement.floatingPlayerSubrole else { continue }
                 hasItems = true
-                if let frame = sized(elements[at].frame), page == nil || sized(page.flatMap { frame.intersection($0) }) != nil { return false }
+                if let frame = Self.sized(elements[at].frame), page == nil || Self.sized(page.flatMap { frame.intersection($0) }) != nil { return false }
             }
         }
-        return hasItems || offscreenLeftOut == true || truncated
+        return hasItems || pageLeftOut == true || truncated
+    }
+
+    /// Safari just opened has no page at all in its first reading, and has it 25 ms later: the window, its bars with the address, and boxes with
+    /// nothing in them. A button, a link or a text anywhere else is what the window shows: the settings, the history. With no address, which is
+    /// the start page, there is no page to read.
+    private var hasAnAddressAndOnlyItsBars: Bool {
+        let toolbar = elements.compactMap { $0.role == .toolbar ? Self.sized($0.frame)?.maxY : nil }.max()
+        var hasAddress = false, bar: (depth: Int, isTools: Bool)?
+        for element in elements {
+            if let inside = bar, element.depth <= inside.depth { bar = nil }
+            if bar == nil, element.role == .toolbar || element.isATabOrAWindowButton { bar = (element.depth, element.role == .toolbar) }
+            if let bar {
+                hasAddress = hasAddress || bar.isTools && [.textField, .comboBox].contains(element.role) && !element.isFocused
+                    && element.value?.contains { !$0.isWhitespace } == true
+                continue
+            }
+            guard element.role.isControl || [.staticText, .image, .row, .cell].contains(element.role) else { continue }
+            // The bars of the favorites and of the tabs are drawn right under the one of the address, and the title above it.
+            if let toolbar, let bottom = Self.sized(element.frame)?.maxY, bottom <= toolbar + Self.barsUnderTheAddress { continue }
+            return false
+        }
+        return hasAddress
+    }
+
+    private static let barsUnderTheAddress: Double = 64
+
+    private static func sized(_ frame: Rect?) -> Rect? { frame.flatMap { $0.size.width > 0 && $0.size.height > 0 ? $0 : nil } }
+}
+
+private extension ScreenElement {
+    var isATabOrAWindowButton: Bool {
+        role == .tab || ["AXTabButton", "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(subrole ?? "")
     }
 }
 

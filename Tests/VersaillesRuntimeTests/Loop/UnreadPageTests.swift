@@ -12,7 +12,7 @@ struct UnreadPageTests {
     typealias Node = PostScreens.Node
 
     /// How a system tells that the page has nothing placed.
-    enum Way: CaseIterable, Sendable { case noPage, noPlaces, askedTheBrowser, leftOut }
+    enum Way: CaseIterable, Sendable { case noPage, noPlaces, leftOut }
 
     private static let video = Rect(x: 280, y: 170, width: 880, height: 500)
 
@@ -29,12 +29,16 @@ struct UnreadPageTests {
         var screen = page(plays: plays)
         let start = screen.elements.firstIndex { $0.rawRole == "AXWebArea" }!
         switch way {
-        case .noPage: screen.elements.removeSubrange(start...)
+        case .noPage:
+            screen.elements.removeSubrange(start...)
+            // The address is in the bar of the browser, as in the real window.
+            for index in screen.elements.indices.dropFirst() { screen.elements[index].depth = 2 }
+            screen.elements.insert(ScreenElement(id: ElementID(rawValue: "bar"), role: .toolbar, rawRole: "AXToolbar",
+                                                 frame: Rect(x: 0, y: 30, width: 1_440, height: 50), depth: 1, app: PostScreens.app), at: 1)
         case .noPlaces: for index in screen.elements.indices where index > start { screen.elements[index].frame = nil }
-        case .askedTheBrowser: screen.pageShowsNothing = true
         case .leftOut:
             screen.elements.removeSubrange((start + 1)...)
-            screen.offscreenLeftOut = true
+            screen.pageLeftOut = true
         }
         return screen
     }
@@ -123,7 +127,8 @@ struct UnreadPageTests {
 
     // MARK: - The request is decided on the page, and not on its first reading
 
-    @Test(arguments: ["toca o vídeo", "play the video"], Way.allCases)
+    /// With `.noPlaces` the button is there to be pressed, and is, read again or not.
+    @Test(arguments: ["toca o vídeo", "play the video"], [Way.noPage, .leftOut])
     func theVideoIsPlayedByItsOwnButton(said: String, way: Way) async {
         for asTree in [false, true] {
             let did = await say(said, over: Self.unread(way), then: Self.page(generation: 2), asTree: asTree)
@@ -131,7 +136,7 @@ struct UnreadPageTests {
         }
     }
 
-    @Test(arguments: ["pausa o vídeo", "pause the video"], Way.allCases)
+    @Test(arguments: ["pausa o vídeo", "pause the video"], [Way.noPage, .leftOut])
     func theVideoThatPlaysIsNotTakenForStopped(said: String, way: Way) async {
         let did = await say(said, over: Self.unread(way, plays: true), then: Self.page(plays: true, generation: 2))
         #expect(did.pressed == ["control"], "\(said) \(way) \(did)")
@@ -143,12 +148,13 @@ struct UnreadPageTests {
         #expect(did.pressed == ["control"] && did.readings == 4, "\(did)")
     }
 
-    /// "Pausa" alone, with nothing heard: only the page tells whether something plays.
-    @Test func pausesWhatThePageShowsPlaying() async {
-        let did = await say("pausa", over: Self.unread(plays: true), then: Self.page(plays: true, generation: 2), sound: nil)
-        #expect(did.pressed == ["control"], "\(did)")
-        let never = await say("pausa", over: Self.unread(plays: true), then: Self.page(), after: nil, sound: nil)
-        #expect(never.pressed.isEmpty && never.told.contains(SpokenMessages.pageNotRead()), "\(never)")
+    /// A plain stop never waits for a reading and never tells of one: with nothing heard and nothing seen to play, nothing is done.
+    @Test(arguments: ["para", "pausa", "stop", "pause"], Way.allCases)
+    func aPlainStopWaitsForNothing(said: String, way: Way) async {
+        for sound in [false, nil] {
+            let did = await say(said, over: Self.unread(way), then: Self.page(generation: 2), sound: sound)
+            #expect(did.readings == 0 && did.pressed.isEmpty && !did.told.contains(SpokenMessages.pageNotRead()), "\(did)")
+        }
     }
 
     /// A model that opened the page is asked again on what the page shows, or not at all.
@@ -270,6 +276,32 @@ struct UnreadPageTests {
     ])
     func whatThePageDoesNotDecide(said: String) { #expect(!UnreadPage.decides(LoopTestFixtures.transcript(said))) }
 
+    /// The settings of a browser have no page, and a field with words in it. They are all there to be pressed at once.
+    @Test(arguments: ["clica em Privacidade", "click Privacidade"])
+    func theSettingsOfTheBrowserAreNotWaitedFor(said: String) async {
+        var settings = Self.unread(.noPage)
+        settings.elements.removeSubrange(1...)
+        settings.windowTitle = "Geral"
+        for (id, role, raw, label, value, frame) in [
+            ("1/privacy", ElementRole.button, "AXButton", "Privacidade", nil as String?, Rect(x: 300, y: 60, width: 80, height: 50)),
+            ("1/home", .textField, "AXTextField", "Página inicial", "https://site.example", Rect(x: 300, y: 300, width: 400, height: 24)),
+        ] {
+            settings.elements.append(ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: raw, label: label, value: value, frame: frame,
+                                                   actions: ["AXPress"], parent: settings.elements[0].id, depth: 1, app: PostScreens.app))
+        }
+        let did = await say(said, over: settings, then: settings)
+        #expect(did.readings == 0 && !did.told.contains(SpokenMessages.pageNotRead()), "\(did)")
+        #expect(did.pressed.count == 1 && did.pressed.first?.contains("privacy") == true, "\(did)")
+    }
+
+    /// A document opened in the browser is one thing with a place, and nothing named in it.
+    @Test func aDocumentInTheBrowserIsNotWaitedFor() async {
+        let document = PostScreens.screen("contrato.pdf", [PostScreens.group("document", PostScreens.page, [])])
+        let did = await say("clica no botão azul", over: document, then: document, answers: [[.control(.done)], [.control(.done)]], picture: true)
+        #expect(did.shown.first == .some(false) && !did.told.contains(SpokenMessages.pageNotRead()), "\(did)")
+        #expect(did.readings <= 2, "\(did)")
+    }
+
     /// The start page of a browser has no page in it, and no address in its bar.
     @Test func theStartPageIsNotWaitedFor() async {
         var start = Self.unread(.noPage)
@@ -281,7 +313,8 @@ struct UnreadPageTests {
     /// A blank page has no video, and the key goes to the music that was on, as it always did.
     @Test func aBlankPageIsReadAtOnce() async {
         var blank = Self.unread(.leftOut)
-        blank.offscreenLeftOut = nil
+        // What Windows says of nearly every window: something of the browser itself is out of sight.
+        (blank.pageLeftOut, blank.offscreenLeftOut) = (false, true)
         let did = await say("toca a música", over: blank, then: blank)
         #expect(did.pressed == ["key"] && did.readings == 0, "\(did)")
     }
