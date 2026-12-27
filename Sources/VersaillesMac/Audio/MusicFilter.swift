@@ -160,6 +160,8 @@ final class MusicFilter: @unchecked Sendable {
     /// Whether the timer runs (or would, in a test).
     private(set) var looksAgain = false
     private var unwantedSince: Double?
+    /// When the capture went off, or whoever needed more than the last seconds went away.
+    private var quietSince: Double?
     private var lastSound: Double?
     /// When the sound that plays now began; nil when it played before anybody looked.
     private var soundBegan: Double?
@@ -199,6 +201,7 @@ final class MusicFilter: @unchecked Sendable {
             windowIsOpen = isOpen
             windowEvidence.keepsAudio(isOpen)
             reconsider()
+            if !isOpen { forgetsInSilence() }
         }
     }
 
@@ -392,6 +395,7 @@ final class MusicFilter: @unchecked Sendable {
         reconsider()
         let microphone = lane.microphone, wasAbandoned = abandoned.remove(ObjectIdentifier(lane)) != nil
         guard !isOpen(microphone) else { return }
+        forgetsInSilence()
         guard !wasAbandoned else {
             forget(microphone)
             return restIfNobodyListens()
@@ -423,6 +427,19 @@ final class MusicFilter: @unchecked Sendable {
             }
             // With what the microphone before this one heard of the same words.
             for (microphone, before) in closings where before <= closed { forget(microphone) }
+        }
+    }
+
+    /// Only new sound takes the place of the oldest: with nothing playing any more, the last of a film would stay for as long as the
+    /// name is waited for.
+    private func forgetsInSilence() {
+        let since = environment.now()
+        quietSince = since
+        environment.after(queue, Self.forgottenAfter) { [weak self] in
+            guard let self, quietSince == since, isOff, !windowIsOpen, !isOpen(.request) else { return }
+            forget(.wake)
+            reference.ring.clear()
+            forgetWhatTheCancellerHeard()
         }
     }
 
@@ -666,6 +683,7 @@ final class MusicFilter: @unchecked Sendable {
         lastAudio = -.infinity
         // What was waiting for the reference goes on without it.
         for lane in lanes.values { lane.pump() }
+        forgetsInSilence()
         let numbers = wasOn.map { " for=\(String(format: "%.1f", environment.now() - $0)) s \(tally.summary)" } ?? ""
         environment.log("music filter off reason=\(reason)\(numbers)", level)
     }

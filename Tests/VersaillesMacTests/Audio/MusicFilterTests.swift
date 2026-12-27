@@ -552,6 +552,35 @@ struct MusicFilterTests {
         request.close()
     }
 
+    /// Only new sound takes the place of the oldest, and the name may be waited for all day.
+    @Test("the last of a film does not stay until something plays again", arguments: [false, true])
+    func silenceForgetsToo(windowIsOpen: Bool) async {
+        let (filter, lane) = start(.wake, cleansAtRest: true)
+        await turnOn(filter, lane)
+        filter.setWindowOpen(windowIsOpen)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let words = times([900, 600, 300]), now = ReferenceRing.Position(index: filter.reference.ring.written - 256, epoch: 1)
+        func isKept() -> Bool { filter.voiceOrigin(ofWordsAt: words, from: .wake) == .room }
+        mac.playing.value = false
+        mac.advance(MusicFilter.silenceLimit + 0.1, filter)
+        filter.look()
+        filter.settle()
+        #expect(!filter.isFiltering && isKept())
+        mac.advance(MusicFilter.forgottenAfter + 0.1, filter)
+        if windowIsOpen {
+            #expect(isKept(), "the window is open for more than the name")
+            filter.setWindowOpen(false)
+            filter.settle()
+            #expect(isKept(), "its last words are still asked about")
+            mac.advance(MusicFilter.forgottenAfter + 0.1, filter)
+        }
+        #expect(!isKept())
+        #expect(filter.reference.ring.coverage(of: now, frames: 256) == .gone, "nor what this Mac played")
+        #expect(mac.canceller.forgotten.value > 0 && mac.canceller.resets.value == 0, "in the canceller too, which still knows the room")
+        lane.close()
+    }
+
     @Test func aMicrophoneThatOpensAgainKeepsWhatItHears() async {
         let (filter, lane) = start(.wake, cleansAtRest: true)
         await turnOn(filter, lane)
