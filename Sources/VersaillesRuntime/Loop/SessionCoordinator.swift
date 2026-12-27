@@ -7816,6 +7816,8 @@ public actor SessionCoordinator {
         var marked = ExistingTextProtection.marked(step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard)
         marked.mayBreakTheLine = mayBreakTheLine
         marked.deletedItem = deleted?.proof
+        // Nothing on Windows puts back a window that its application moves as it opens (`MenuCommandPressing.keepWindow`).
+        if system == .mac, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
@@ -10455,8 +10457,12 @@ public actor SessionCoordinator {
         openingToTakeBack = nil
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
-        // First, or closing the one in front would bring any other.
-        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
+        // First, and only while what this opened is still in front: closing it here would bring any other.
+        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) {
+            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
+                try? await applications.activate(before)
+            }
+        }
         var stillOpen: String?
         if let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
