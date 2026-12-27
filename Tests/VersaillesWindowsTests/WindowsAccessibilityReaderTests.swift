@@ -195,9 +195,11 @@ struct WindowsAccessibilityStreamTests {
         defer { browser.close() }
         let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
         browser.showItsPage()
+        // The notice removes the page's only child. Until the first read the whole window must stay covered.
+        try #require(coverOnceRead(of: window, isBrowser: true) == [], "the page is read before the notice comes")
         browser.showNotice(in: window)
         let cover = try #require(coverOnceRead(of: window, isBrowser: true))
-        #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight")
+        #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight, window \(whole), cover \(cover)")
         for corner in [Point(x: whole.minX + 1, y: whole.minY + 1), Point(x: whole.maxX - 1, y: whole.maxY - 1),
                        Point(x: whole.minX + 1, y: whole.center.y), Point(x: whole.center.x, y: whole.maxY - 1)] {
             #expect(cover.contains { $0.contains(corner) }, "the window around it is covered")
