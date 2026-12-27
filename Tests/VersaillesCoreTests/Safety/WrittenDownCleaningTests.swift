@@ -4,7 +4,7 @@ import Testing
 
 /// The cleaning of what is written down: the same shapes in both languages and in an address, and the rest of the line stays.
 @Suite("The cleaning of what is written down")
-struct RecordedCleaningFixTests {
+struct WrittenDownCleaningTests {
     private static func written(_ address: String) throws -> String {
         let url = try #require(URL(string: address))
         return try #require(ActionJournal.sanitizedActionLine(for: .openURL(url)))
