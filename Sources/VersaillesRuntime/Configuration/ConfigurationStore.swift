@@ -824,7 +824,8 @@ public enum ConfigurationValidator: Sendable {
         "maxOutputTokens",
     ]
 
-    private static let identifierRegex = try? NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9._-]{0,63}$"#)
+    // `\z`, not `$`, which also matches before a line break at the end.
+    private static let identifierRegex = try? NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9._-]{0,63}\z"#)
     private static let modelRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,127}$"#)
     private static let geminiModelSegmentRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}$"#)
     private static let displayNameRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ ._()\-+/]{0,63}$"#)
@@ -869,7 +870,7 @@ public enum ConfigurationValidator: Sendable {
     /// `provider.<id>.apiKey` references generated for user-added compatible providers
     /// (the `<id>` segment is a closed lowercase identifier, total length at most 63).
     private static let generatedSecretRefRegex = try? NSRegularExpression(
-        pattern: #"^provider\.[a-z0-9][a-z0-9._-]{0,46}\.apiKey$"#
+        pattern: #"^provider\.[a-z0-9][a-z0-9._-]{0,46}\.apiKey\z"#
     )
 
     /// True when `host` (lowercased) is an exact allowed loopback address.
