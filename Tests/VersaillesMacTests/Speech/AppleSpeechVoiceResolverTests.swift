@@ -50,7 +50,7 @@ struct AppleSpeechVoiceResolverTests {
             while true {
                 Thread.sleep(forTimeInterval: 60)
             }
-        })
+        }, notificationCenter: NotificationCenter())
         let synthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: { synthesizer })
         let started = ContinuousClock.now
@@ -80,7 +80,7 @@ struct AppleSpeechVoiceResolverTests {
             while true {
                 Thread.sleep(forTimeInterval: 60)
             }
-        })
+        }, notificationCenter: NotificationCenter())
         let synthesizer = FakeSpeechSynthesizer()
         let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: { synthesizer })
         let stream = provider.synthesize("Olá", voice: nil, locale: "pt-BR")
@@ -109,7 +109,7 @@ struct AppleSpeechVoiceResolverTests {
             while true {
                 Thread.sleep(forTimeInterval: 60)
             }
-        })
+        }, notificationCenter: NotificationCenter())
         let firstSynthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let secondSynthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let synthesizers = LockedSynthesizers([firstSynthesizer, secondSynthesizer])
@@ -139,7 +139,7 @@ struct AppleSpeechVoiceResolverTests {
             gate.wait()
             gate.markReturned()
             return [chosen]
-        })
+        }, notificationCenter: NotificationCenter())
 
         let firstStart = ContinuousClock.now
         let first = Task { await resolver.voice(named: nil, locale: "pt-BR") }
@@ -163,6 +163,9 @@ struct AppleSpeechVoiceResolverTests {
         #expect(thirdElapsed < .milliseconds(100))
         #expect(calls.value == 1)
 
+        // The system says this on the default center at any moment, on a busy machine in the middle of a test.
+        NotificationCenter.default.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+
         gate.open()
         try await waitUntil(timeout: .seconds(2)) { gate.isReturned }
         let fourth = await resolver.voice(named: nil, locale: "pt-BR")
@@ -174,10 +177,11 @@ struct AppleSpeechVoiceResolverTests {
     func cacheAndNotification() async throws {
         let calls = LockedVoiceCalls()
         let voice = try #require(AVSpeechSynthesisVoice(language: "pt-BR"))
+        let center = NotificationCenter()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             return [voice]
-        })
+        }, notificationCenter: center)
 
         let first = await resolver.voice(named: nil, locale: "pt-BR")
         let second = await resolver.voice(named: nil, locale: "pt-BR")
@@ -185,7 +189,7 @@ struct AppleSpeechVoiceResolverTests {
         #expect(second?.identifier == voice.identifier)
         #expect(calls.value == 1)
 
-        NotificationCenter.default.post(
+        center.post(
             name: AVSpeechSynthesizer.availableVoicesDidChangeNotification,
             object: nil
         )
