@@ -439,6 +439,7 @@ enum MediaCommands {
     private static let skipFiller: Set<String> = [
         "pra", "para", "pro", "frente", "tras", "atras", "adiante", "ahead", "back", "forward", "backward", "mais", "do",
         "da", "no", "na", "de", "the", "this", "of", "o", "a", "esse", "essa", "este", "esta",
+        "nesse", "nessa", "neste", "nesta", "desse", "dessa", "deste", "desta",
     ]
     /// Right before a time: it is where to go, not how far.
     private static let destinationWords: Set<String> = ["para", "pra", "pro", "to", "ate", "ao", "em", "no", "at"]
@@ -519,7 +520,12 @@ enum MediaCommands {
         else { return nil }
         for start in words.indices.dropFirst() {
             guard let length = duration(words, at: start) else { continue }
-            let rest = Array(words[1..<start] + words[length.end...])
+            var after = words[length.end...]
+            // "10 seconds in the video": only before the thing playing. "go back in 10 seconds" says when.
+            if let first = after.first, ["in", "on"].contains(first), after.dropFirst().contains(where: mediaNouns.contains) {
+                after = after.dropFirst()
+            }
+            let rest = Array(words[1..<start]) + after
             guard only(rest, skipFiller.union(mediaNouns)) else { continue }
             let saysBack = rest.contains { ["tras", "atras", "back", "backward"].contains($0) }
             let saysForward = rest.contains { ["frente", "adiante", "ahead", "forward"].contains($0) }

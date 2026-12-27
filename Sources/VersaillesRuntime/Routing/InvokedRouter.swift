@@ -4,7 +4,7 @@ import VersaillesPlatform
 import VersaillesProviders
 
 /// The router of the app of each system, over the engine. Preserve the invocation's privacy boundary during speculation and final routing.
-public struct InvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting {
+public struct InvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting, LeftoverRouting {
     public let engine: TurnRouterEngine
     /// What on the screen is the assistant's own.
     private let agent: AgentProcessIdentity
@@ -29,6 +29,8 @@ public struct InvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, 
     public func needsNoModel(_ transcript: Transcript, on snapshot: AccessibilitySnapshot, context: RoutingContext) -> Bool {
         engine.needsNoModel(transcript, on: snapshot, context: context)
     }
+
+    public func hasLocalPath(_ transcript: Transcript) -> Bool { engine.hasLocalPath(transcript) }
 
     /// Direct writing uses the planner's own split and text model, fallback and limits included.
     private var writer: DirectTextWriter {

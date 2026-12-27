@@ -540,6 +540,19 @@ struct SeekUnderACoverTests {
         #expect(page.moves.isEmpty && page.clicks.isEmpty && done.slept < .milliseconds(700), "\(page.moves) \(done.slept)")
     }
 
+    /// Safari's: the bar that comes back under the pointer is another element, so nothing is done with this one.
+    @Test(arguments: [true, false])
+    func aSafariVideoOverItsHiddenBarIsRefusedUntouched(exact: Bool) async {
+        let page = CoveredBar(actions: ["AXIncrement", "AXDecrement"])
+        page.hidesUntilHovered = true
+        page.covers = [drawn("video", .group, "AXGroup", Rect(x: 0, y: 0, width: 1520, height: 980), subrole: "AXVideo")]
+        let done = await seek(310, on: page, exact: exact)
+        #expect(done.result.wasRefusedUntouched && ActionExecutor.isCovered(done.failure ?? ""), "\(done.failure ?? "")")
+        #expect(!ActionExecutor.isOutOfReach(done.failure ?? ""), "the pointer and a new reading are still to be tried")
+        #expect(page.values.isEmpty && page.keys.isEmpty && page.steps.isEmpty && page.moves.isEmpty && page.clicks.isEmpty)
+        #expect(page.second == 300 && done.slept < .seconds(1), "\(done.slept)")
+    }
+
     /// The video over its own hidden bar: the pointer goes there once, after the ways that take no time.
     @Test func thePointerBringsHiddenControlsBackOnce() async {
         let page = CoveredBar()

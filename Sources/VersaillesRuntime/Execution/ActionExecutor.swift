@@ -1604,6 +1604,10 @@ public struct ActionExecutor: Sendable {
         let cover = try? await accessibility.element(at: point)
         // A dialog of the application itself is answered first.
         guard cover.map(Self.isADialog) != true else { throw refusal }
+        // Safari takes the controls of a playing video away: the video is over the whole bar, a value written to the bar
+        // moves nothing, and the bar that comes back under the pointer is another element. Nothing is tried on this one:
+        // the pointer goes over the video and the screen is read again (`uncoverPlayer`).
+        guard cover?.subrole != "AXVideo" else { throw refusal }
         if try await clickBeside(for: goal, on: bar, under: cover, context: context) { return }
         if try await moveMedia(by: bar, to: goal, leaps: true, context: context) { return }
         // Nothing moved. Controls that hide leave the bar in the tree, under the video: the pointer brings them back, once.
