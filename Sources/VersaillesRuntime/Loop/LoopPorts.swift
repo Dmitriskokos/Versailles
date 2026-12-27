@@ -815,6 +815,8 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// As `Transcript.wasRaised`.
+    public var wasRaised = false
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
     public var question: UUID?
     /// Whoever takes it says when a refusal in it is noted.

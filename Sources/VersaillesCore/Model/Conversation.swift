@@ -49,6 +49,9 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// Set only by the recognizer, and never written down: the sound it read ends in a voice still going, so the last word may be
     /// a piece of another.
     public var lastWordMayGoOn = false
+    /// Set only by the recognizer, and never written down: the voice came in too low, and its sound was read louder. A cough or a fan may
+    /// be the word then, so these words never approve; a no said this way is still a no.
+    public var wasRaised = false
     /// When each word started, and then when the last one ended, on the clock of `AudioChunk.hostTimeNanos`; nil when the
     /// recognizer does not say. A word's time may have the pause before it. Only good while the audio is fresh: never
     /// written down.

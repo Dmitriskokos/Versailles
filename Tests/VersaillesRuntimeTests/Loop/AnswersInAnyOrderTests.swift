@@ -22,7 +22,7 @@ struct AnswersInAnyOrderTests {
             tally.update { tally in for (what, count) in sequence.seen { tally[what, default: 0] += count } }
         }
         print("Answers in any order: \(tally.value.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
-        for what in ["approved by voice", "asked again", "refused", "clicked", "expired", "stopped before a yes"] {
+        for what in ["approved by voice", "asked again", "refused", "clicked", "expired", "stopped before a yes", "read louder"] {
             #expect(tally.value[what, default: 0] > Self.sequences / 100, "\(what)")
         }
     }
@@ -313,7 +313,13 @@ private final class Conversation: @unchecked Sendable {
 
     /// The final of what was being written, or of something never seen before.
     private func says(_ words: String, _ from: Int) async {
-        let said = goesOn(words, from, isFinal: true)
+        var said = goesOn(words, from, isFinal: true)
+        // Too low, and read louder: a no all the same, and never a yes.
+        said.wasRaised = Int.random(in: 0..<6, using: &random) == 0
+        if said.wasRaised {
+            story.append("\(now) read louder")
+            seen["read louder", default: 0] += 1
+        }
         writing[from] = nil
         note(said)
         await tell(said)
@@ -416,7 +422,7 @@ private final class Conversation: @unchecked Sendable {
         }
         noes.remove(said.id)
         let began = now - .nanoseconds(Int64(bench.now) - Int64(said.heardSince!)) - (said.origin == .typed ? .zero : SpeechSpan.slack)
-        if said.isFinal, began >= askedAt, !old.contains(said.id) { yeses.append(now) }
+        if said.isFinal, !said.wasRaised, began >= askedAt, !old.contains(said.id) { yeses.append(now) }
     }
 
     /// As whoever reads a microphone (`telling`): said to the session before it waits its turn.

@@ -1893,9 +1893,15 @@ public actor SessionCoordinator {
             case .nonAuthorizingAffirmative:
                 // Never barge in on an affirmative that does not say what it has to.
                 await dependencies.eventBus.publish(.transcript(transcript))
-                await setAside(.notTheWords, pending.id)
+                await setAside(whyNot(AnswerGate.Answer(transcript, during: span), to: pending), pending.id)
                 return .turnOver
             case .bargeIn:
+                // A cough read louder may be any request: it takes no question away. A no does, whatever comes after it.
+                if whyNot(AnswerGate.Answer(transcript, during: span), to: pending) == .tooLow, !ConfirmationMatcher.opensWithARefusal(transcript.text),
+                   pending.act?.isRefused(by: transcript.text) != true {
+                    await setAside(.tooLow, pending.id)
+                    return .turnOver
+                }
                 // Words that may be for somebody else choose nothing.
                 whichOne = isUnaddressed ? nil : another(transcript, than: pending.act)
                 // "Não, obrigado", "não reposta": it is only a no, and asks for nothing else.
@@ -2129,6 +2135,11 @@ public actor SessionCoordinator {
     /// Only the words that seemed to refuse take it back: what somebody says next, or in another microphone, says nothing of them.
     private func takeBackTheRefusal(in words: UUID) {
         dependencies.onTheirWay.isRead(pendingConfirmation?.refusals.removeValue(forKey: words))
+    }
+
+    /// Why words that are no yes do not answer.
+    private func whyNot(_ answer: AnswerGate.Answer, to pending: PendingConfirmation) -> AnswerSetAside {
+        if case let .asksAgain(reason) = AnswerGate.decide(answer, to: pending.asked) { reason } else { .notTheWords }
     }
 
     /// The only way a voice, or what is typed, approves: `AnswerGate` decides, on all that is known of the answer. A question is approved
@@ -8505,9 +8516,11 @@ public actor SessionCoordinator {
     }
 
     private func transcript(of answer: SpokenAnswer, _ id: UUID) -> Transcript {
-        Transcript(
+        var said = Transcript(
             id: id, text: answer.words, isFinal: true, locale: turnRequest?.transcript.locale ?? configuration.defaultLocale, startedAt: Date(),
             updatedAt: Date(), providerID: "stop-listening", origin: answer.isByName ? .wakePhrase : .openMicrophone, wordTimes: answer.wordTimes)
+        said.wasRaised = answer.wasRaised
+        return said
     }
 
     /// What voice may not approve still waits for the button, and an answer to nothing is nothing.
@@ -8517,13 +8530,12 @@ public actor SessionCoordinator {
         guard !isOwnVoice(answer.words, began: answer.began, over: pending) else {
             return diagnose("confirmation answer ignored reason=ownVoice")
         }
+        let heard = AnswerGate.Answer(transcript(of: answer, id), during: span)
         switch classify(answer.words, to: pending) {
-        case .approve:
-            await weigh(AnswerGate.Answer(words: answer.words, origin: answer.isByName ? .wakePhrase : .openMicrophone, span: span), answer.wordTimes,
-                        for: pending.id)
+        case .approve: await weigh(heard, answer.wordTimes, for: pending.id)
         // It closed the question as it was heard, unless it was said to somebody else, before there was one.
         case .reject: diagnose("confirmation answer ignored reason=saidBeforeTheQuestion")
-        case .nonAuthorizingAffirmative: await setAside(.notTheWords, pending.id)
+        case .nonAuthorizingAffirmative: await setAside(whyNot(heard, to: pending), pending.id)
         case .bargeIn:
             guard answer.isByName, pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
             let measured = await measure(answer.words, answer.wordTimes)

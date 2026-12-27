@@ -55,6 +55,9 @@ public actor WakeListener {
         var transcriptTask: Task<Void, Never>?
         /// Of the last text it wrote.
         var wordTimes: [UInt64]?
+        var wasRaised = false
+        /// The part of the sentence heard before this one was.
+        var wasRaisedBefore = false
         /// The end of the audio its text is of, on the clock of `AudioChunk.hostTimeNanos`.
         var heardUntil: UInt64 = 0
         var lastText = ""
@@ -90,6 +93,7 @@ public actor WakeListener {
             }
             var whole = last.transcript
             whole.isFinal = true
+            whole.wasRaised = whole.wasRaised || transcript.wasRaised
             return whole
         }
     }
@@ -338,9 +342,11 @@ public actor WakeListener {
         // Of the sentence that was heard: the next recognizer may start before it is handed over.
         let voiceBegan = self.voiceBegan
         let before = recognition?.before
+        let wasRaised = recognition.map { $0.wasRaised || $0.wasRaisedBefore } ?? false
         let pausedSince = gate.pausedSince
         func goOn() {
             guard let words = machine.wordsBefore, let sound else { return }
+            recognition?.wasRaisedBefore = wasRaised
             recognition?.before = (Self.together(before?.sound, sound), Self.times(of: words, before: before?.wordTimes ?? [], endingIn: written, wordTimes) ?? [],
                                    before?.voiceSince ?? voiceSince)
         }
@@ -396,7 +402,7 @@ public actor WakeListener {
                 await cancelRecognizer()
             case .prepareVoiceMode(var call):
                 call.soundWhileSaid = soundSoFar()
-                call.wordTimes = wordTimes
+                (call.wordTimes, call.wasRaised) = (wordTimes, wasRaised)
                 call.voiceSince = voiceSince
                 showsCall = true
                 await handler.prepareVoiceMode(call)
@@ -406,7 +412,7 @@ public actor WakeListener {
             case .openVoiceMode(var activation):
                 showsCall = false
                 activation.soundWhileSaid = await heardSound()
-                activation.wordTimes = wordTimes
+                (activation.wordTimes, activation.wasRaised) = (wordTimes, wasRaised)
                 activation.isUnfinished = isUnfinished
                 activation.voiceSince = voiceSince
                 activation.voiceLevel = voiceHeard.level
@@ -418,13 +424,14 @@ public actor WakeListener {
                 await Task { [handler, activation] in await handler.openVoiceMode(activation) }.value
             case .runWhileSaid(var order):
                 order.soundWhileSaid = soundSoFar()
+                order.wasRaised = wasRaised
                 order.voiceSince = voiceSince
                 order.voiceLevel = voiceHeard.level
                 await handler.runWhileSaid(order)
             case .hearAgain(var mention):
                 guard let sound else { break }
                 mention.soundWhileSaid = await heardSound()
-                mention.wordTimes = wordTimes
+                (mention.wordTimes, mention.wasRaised) = (wordTimes, wasRaised)
                 mention.voiceSince = voiceSince
                 mention.voiceLevel = voiceHeard.level
                 if mention.isByTheSound { mention.voiceBegan = voiceBegan }
@@ -873,6 +880,7 @@ public actor WakeListener {
         let isCatchingUp = machine.saysNothingNew(transcript.text)
         guard recognition?.generation == generation, let transcript = recognition?.whole(transcript, isCatchingUp: isCatchingUp) else { return }
         recognition?.wordTimes = transcript.wordTimes
+        recognition?.wasRaised = transcript.wasRaised
         if let current = recognition, current.lastText != transcript.text {
             recognition?.lastText = transcript.text
             // Once its input is closed, all it writes is of the audio before that.

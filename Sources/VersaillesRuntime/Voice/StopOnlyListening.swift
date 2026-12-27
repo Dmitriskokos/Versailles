@@ -446,6 +446,8 @@ public actor StopOnlyListener: StopOnlyListening {
     /// When each of `words` was said, and then when the last one ended (`Transcript.wordTimes`), on the clock of `hostTime`;
     /// nil when the recognizer did not say it of every one.
     private var times: [UInt64]?
+    /// As `Transcript.wasRaised`.
+    private var wasRaised = false
     private var pauses: Set<Int> = []
     /// When the last word of the text before this one ended, if that was a sentence the person may still be saying.
     private var sentenceEnd: UInt64?
@@ -772,6 +774,7 @@ public actor StopOnlyListener: StopOnlyListening {
     /// Notes when the words of a text came, and reads it.
     private func read(_ transcript: Transcript, names: WakePhraseDetector?) -> ContinuousCommandSpotter.Reading {
         note(WakeText.tokens(in: transcript.text).map(\.normalized), said: transcript.wordTimes)
+        wasRaised = transcript.wasRaised
         isSentence = !RequestStopSpotter.leadsToAnAnswer(transcript.text, names: names, question: question)
         let before = words.indices.prefix { mayHaveBeenSaid($0) < askedAt ?? mayHaveBeenSaid($0) }.count
         func reading(_ question: ExpectedAnswer?) -> ContinuousCommandSpotter.Reading {
@@ -912,8 +915,10 @@ public actor StopOnlyListener: StopOnlyListening {
             ended = times?.last.map { $0 < now ? time - .nanoseconds(Int64(clamping: now - $0)) : time }
             isGuessed = false
         }
-        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
-                             wordTimes: times, question: question?.id),
+        var said = SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
+                                wordTimes: times, question: question?.id)
+        said.wasRaised = wasRaised
+        return (said,
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))
     }
 
