@@ -162,6 +162,8 @@ public struct SessionAssembly: Sendable {
     /// Whether the Mac is playing sound: Core Audio in the app, a fixed answer in tests.
     private let mediaPlayback: any MediaPlaybackProbing
     private let sound: (any SoundLevelKeeping)?
+    /// Asked as a request begins, before each step and before each sentence read aloud: nothing of the sort happens behind the lock.
+    private let isLocked: @Sendable () -> Bool
 
     /// Replaces the microphone-permission question of the stop-only microphone when the audio does not come
     /// from a device (agent test mode with a recording).
@@ -177,7 +179,9 @@ public struct SessionAssembly: Sendable {
                 acceptsInput: @escaping @MainActor @Sendable (UserInputEvent, Point?) -> Bool = { _, _ in true },
                 confirmationPreferences: any ConfirmationPreferencesStore = UserDefaultsConfirmationPreferencesStore(),
                 mayOpenStopMicrophone: (@Sendable () -> Bool)? = nil,
-                mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), sound: (any SoundLevelKeeping)? = nil) {
+                mediaPlayback: any MediaPlaybackProbing = CoreAudioPlaybackProbe(), sound: (any SoundLevelKeeping)? = nil,
+                isLocked: @escaping @Sendable () -> Bool = { SessionPresence.Facts.current().locked }) {
+        self.isLocked = isLocked
         self.controls = controls
         self.mediaPlayback = mediaPlayback
         self.sound = sound
@@ -265,7 +269,7 @@ public struct SessionAssembly: Sendable {
             mediaPlayback: mediaPlayback, sound: sound, recentRequest: recentRequest,
             measureVoice: { await VoiceInTheRoom.measure($0, at: $1) }, mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             openApplications: WorkspaceOpenApplications(), applications: applications,
-            clipboardChanges: { NSPasteboard.general.changeCount }),
+            clipboardChanges: { NSPasteboard.general.changeCount }, confirmPresent: { [isLocked] in !isLocked() }),
             configuration: .init(silentMode: silent, reopenListeningOnAsk: reopenListeningOnAsk,
                                  answerShortcut: answerShortcut),
             applicationResolver: installedApplications.map(RoutingServices.resolver), system: .mac)

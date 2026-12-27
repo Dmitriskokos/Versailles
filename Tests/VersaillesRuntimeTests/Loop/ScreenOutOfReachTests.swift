@@ -247,6 +247,55 @@ struct ScreenOutOfReachTests {
         await coordinator.stop()
     }
 
+    /// The answer to the model's question goes straight to its next round, and that one was held.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func aRoundAfterAQuestionHeldForTheScreenEndsForThatReason(_ reason: ScreenOutOfReach) async {
+        let rounds = PlannerCalls(answers: [[.control(.ask("Clico em Salvar?"))]]), overlay = LoopFakeOverlay(), voice = FakeVoiceIO()
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: FakeTurnRouter(routeHandler: { .planner(stream: rounds.next($0, $1)) }, continueHandler: { _, _ in throw reason }),
+            gate: FakeStepGate { _, _ in .allow },
+            executor: FakeStepExecutor { ActionExecutionResult(step: $0, outcome: .success, duration: .zero) },
+            observer: FakeObserver(), voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()),
+            configuration: SessionCoordinatorConfiguration(reopenListeningOnAsk: false))
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("termina o documento"))
+        let before = await voice.spokenTexts.count
+        await coordinator.runTurn(transcript: LoopTestFixtures.transcript("sim"))
+        #expect(await overlay.states.last { $0.1 != nil }?.1 == reason.message())
+        #expect(await voice.spokenTexts.dropFirst(before) == (reason == .locked ? [] : [reason.message()]))
+        await coordinator.stop()
+    }
+
+    enum Sentence: CaseIterable { case answer, question }
+
+    /// The lock is known before its notice arrives: what was about to be read aloud is not, and its words go to no voice service.
+    @Test(.timeLimit(.minutes(1)), arguments: Sentence.allCases, [true, false])
+    func noSentenceBeginsAfterTheLock(_ sentence: Sentence, locks: Bool) async throws {
+        let isHere = PortableLock(initialState: true), voice = FakeVoiceIO()
+        let leave: @Sendable () -> Void = { if locks { isHere.withLock { $0 = false } } }
+        let step = LoopTestFixtures.step(.press(try KeyCombo(key: "return")), origin: .fastPath)
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: FakeTurnRouter { _, _ in
+                if sentence == .answer { leave() }
+                return .local(steps: sentence == .answer ? [] : [step], spokenReply: sentence == .answer ? "Pronto." : nil)
+            },
+            gate: FakeStepGate { step, _ in
+                leave()
+                return .confirm(request: ConfirmationRequest(
+                    id: UUID(), summary: "Aperto Enter?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(30)))
+            },
+            executor: FakeStepExecutor { ActionExecutionResult(step: $0, outcome: .success, duration: .zero) },
+            observer: FakeObserver(), voice: voice, overlay: LoopFakeOverlay(confirmationBehavior: locks ? .deny(delay: .milliseconds(200)) : .hang),
+            journal: ActionJournal(), eventBus: EventBus(), confirmPresent: { isHere.withLock { $0 } }))
+        let turn = Task { await coordinator.runTurn(transcript: LoopTestFixtures.transcript("aperta a tecla")) }
+        if !locks {
+            while await voice.spokenTexts.isEmpty, !Task.isCancelled { try await Task.sleep(for: .milliseconds(2)) }
+            await coordinator.interrupt(source: .ui)
+        }
+        await turn.value
+        #expect(await voice.spokenTexts.isEmpty == locks)
+        await coordinator.stop()
+    }
+
     enum Leaving: CaseIterable { case never, whileAsking, afterTheQuestion }
 
     /// The model asked before the person left: a "yes" on coming back takes nothing up again.

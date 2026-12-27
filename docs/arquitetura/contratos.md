@@ -267,6 +267,8 @@ Configuração e registro:
   - `URLSessionTransport` reaproveita a sessão e oferece HTTP/2. Usa [WinHTTP no Windows](notas/cancelamento-http-windows.md) e `URLSession` nos demais sistemas.
   - Um método de streaming, `func stream(_:) -> AsyncThrowingStream<Data, Error>`, para SSE.
   - `RefusalToSend`: erro de um transporte que se recusa a enviar. Não é falha de rede nem de modelo: os provedores o repassam como veio. No Windows, a fábrica recebe `screenOutOfReach` e o transporte confere a tela antes de cada pedido a um modelo, nas novas tentativas também; a recusa é `ScreenOutOfReach` e encerra o pedido pelo mesmo motivo. Voz e login não passam por essa conferência. O Claude Code, que não usa HTTP, confere antes de enviar a mensagem ao processo.
+  - No Mac e no Linux a fábrica fica **sem** `screenOutOfReach`, de propósito: `ScreenGuardedTransport` só protege o Windows. No Linux, o aviso de bloqueio da extensão interrompe o pedido inteiro (`LinuxVoiceSession`). No Mac, o `SessionCoordinator` pergunta por `confirmPresent` (`SessionAssembly`, `isLocked`) ao começar o pedido e antes de cada passo.
+  - O teste de chave dos Ajustes (`ProviderEditing`) e a voz (transcrever e ler em voz alta) usam o transporte sem essa conferência, também de propósito: o teste é um clique da pessoa e não leva nada da tela, e no Windows e no Linux o microfone fecha no bloqueio. Nenhuma frase começa a ser lida depois do bloqueio: o `SessionCoordinator` pergunta a `confirmPresent` antes de cada uma, porque o aviso pode chegar atrasado.
 
 ## 6. VersaillesPlatform, protocolos
 

@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import CryptoKit
+import os
 import SwiftUI
 import Testing
 import VersaillesCore
@@ -66,13 +67,14 @@ private struct Fixture {
     func assembly(tree: AccessibilitySnapshot = snapshot, screen: FakeScreenSource = FakeScreenSource(),
                   observer: (any Observer)? = nil,
                   enrichment: any StepGateContextEnrichmentProvider = SessionGateEnrichment(readClipboard: { nil }),
-                  playing: Bool = false, showsWhatOpens: Bool = false) -> SessionAssembly {
+                  playing: Bool = false, showsWhatOpens: Bool = false,
+                  isLocked: @escaping @Sendable () -> Bool = { false }) -> SessionAssembly {
         let reader = FakeAccessibilityReader(snapshots: [tree])
         return SessionAssembly(screen: screen, accessibility: reader,
             input: input, applications: showsWhatOpens ? LaunchingApplications(base: apps, screen: reader) : apps,
             microphone: microphone, speakers: FakeAudioOutput(), overlay: overlay,
             observer: observer, gateEnrichment: enrichment, confirmationPreferences: InMemoryConfirmationPreferencesStore(),
-            mediaPlayback: FakeMediaPlayback(playing: playing))
+            mediaPlayback: FakeMediaPlayback(playing: playing), isLocked: isLocked)
     }
 
     func connectChatGPT() async throws {
@@ -219,6 +221,24 @@ struct AppShellTests {
         #expect(fixture.overlay.recordedStates().contains { $0.state == .acting })
         await session.stop()
         #expect(fixture.overlay.hideCount() == 1)
+    }
+
+    /// Behind the lock no request begins and no step runs, whether or not somebody told the app of the lock.
+    @Test(DesktopSession.clipboard, arguments: [false, true]) func nothingIsDoneBehindTheLock(locksBeforeTheStep: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let assembly = fixture.assembly(showsWhatOpens: true, isLocked: {
+            let times = asked.withLock { $0 += 1; return $0 }
+            return !locksBeforeTheStep || times > 1
+        })
+        let session = try assembly.makeSession(router: await RoutingServices(registry: ProviderRegistry()).makeRouter(),
+            speech: FakeSpeechToText(), synthesis: FakeTextToSpeech(), silent: true, events: EventBus())
+        await session.start()
+        #expect(!(await assembly.runCalculator(using: session, command: "abre a Calculadora")))
+        #expect(fixture.apps.recordedOpenedApplications().isEmpty)
+        #expect(asked.withLock { $0 } == (locksBeforeTheStep ? 2 : 1))
+        await session.stop()
     }
 
     @Test func listeningStartsAndStopsAudio() async throws {

@@ -2901,12 +2901,10 @@ public actor SessionCoordinator {
     /// are over, when a newer request or an interruption cuts them, or after `noticeLimit`.
     private func sayNotice(_ text: String) async {
         let (over, end) = AsyncStream.makeStream(of: Void.self)
-        let voice = dependencies.voice
-        let locale = configuration.defaultLocale
         let speech = Task {
             // Told apart from the voice: one that never answers a cut must not keep the turn.
             await withTaskCancellationHandler {
-                if !Task.isCancelled { try? await voice.speak(text, voice: nil, locale: locale) }
+                if !Task.isCancelled { await say(text) }
                 end.finish()
             } onCancel: {
                 end.finish()
@@ -9082,13 +9080,11 @@ public actor SessionCoordinator {
         )
 
         let overlay = dependencies.overlay
-        let voice = dependencies.voice
-        let locale = configuration.defaultLocale
 
         // Start confirmation prompt speech without blocking overlay/voice resolution.
         speakingNow = shouldSpeak ? request.summary : nil
         let speechTask: Task<Void, Never>? = shouldSpeak ? Task {
-            try? await voice.speak(request.summary, voice: nil, locale: locale)
+            await say(request.summary)
             questionWasRead(request.id)
         } : nil
 
@@ -9578,7 +9574,15 @@ public actor SessionCoordinator {
         context.plannerHint = hint
         turnMissingItemNotice = nil
         let screenTextInPrompt = observation.map(observationCarriesScreenText) ?? false
-        guard let stream = try? await dependencies.router.continuePlanner(transcript: transcript, context: context) else {
+        let stream: AsyncThrowingStream<PlannedStep, Error>?
+        do {
+            stream = try await dependencies.router.continuePlanner(transcript: transcript, context: context)
+        } catch let reason as ScreenOutOfReach {
+            return await endHeld(by: reason, generation: generation)
+        } catch {
+            stream = nil
+        }
+        guard let stream else {
             launchDetachedTeardownIfActive(generation: generation)
             await presentFailure(SpokenMessages.plannerGaveNoAction(), generation: generation)
             guard canContinueGeneration(generation) else { return }
@@ -11387,8 +11391,18 @@ public actor SessionCoordinator {
         guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
-        try? await dependencies.voice.speak(trimmed, voice: nil, locale: configuration.defaultLocale)
+        await say(trimmed)
         if speakingNow == trimmed { speakingNow = nil }
+    }
+
+    /// Whatever is read aloud goes through here. Behind the lock no sentence begins, even before the notice of it arrives: anyone
+    /// near would hear it, and its words may go to a service that reads them.
+    private func say(_ text: String) async {
+        if let confirm = dependencies.confirmPresent {
+            guard await confirm() else { return diagnose("speech skipped: session is not present") }
+            guard !Task.isCancelled else { return }
+        }
+        try? await dependencies.voice.speak(text, voice: nil, locale: configuration.defaultLocale)
     }
 
     // speakTerminalReply removed (R6/L-R5-6): it had no callers. The watchdog publishes its
