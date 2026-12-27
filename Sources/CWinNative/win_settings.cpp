@@ -539,6 +539,11 @@ bool isSaid(const Item& item) {
     const Item& row = item.kind == Kind::Detail ? (&item)[-1] : item;
     return isAccount(row) || (isSpoken(row) && row.surface == L"said");
 }
+// ... and what has a change to tell while it is on the page: these, the card while the person speaks, and each state.
+bool isLive(const Item& item) {
+    const Item& row = item.kind == Kind::Detail ? (&item)[-1] : item;
+    return item.kind == Kind::Status || isSpoken(row) || isAccount(row);
+}
 // The shortcut in force has a mark too, and its words are as those of a key that is there.
 bool isKept(const Item& status) { return status.look == L"key" || status.look == L"current"; }
 bool isQuiet(const Item& item) { return item.kind == Kind::Button && item.look == L"quiet"; }
@@ -2643,6 +2648,16 @@ void setName(HWND window, const GUID& what, const std::wstring& text) {
     else g->names->SetHwndPropStr(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, what, text.c_str());
 }
 
+// ... and whether it says each change of the control by itself.
+void setLive(HWND window, bool on) {
+    if (!g->names) return;
+    if (!on) { g->names->ClearHwndProps(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &LiveSetting_Property_GUID, 1); return; }
+    VARIANT polite;
+    polite.vt = VT_I4;
+    polite.lVal = Polite;
+    g->names->SetHwndProp(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
+}
+
 // What the person typed is a change once they leave the field, press Enter, or close the window.
 void commit(Item& item) {
     if (!isField(item) || item.kind == Kind::Search || item.kind == Kind::Preview) return;
@@ -3105,18 +3120,7 @@ void create(Item& item, bool startsOptions) {
     if (item.kind == Kind::List || item.kind == Kind::Found || isField(item)) setName(item.window, Name_Property_GUID, item.text);
     setName(item.window, HelpText_Property_GUID, item.help);
     if (item.kind == Kind::Status && !item.word.empty()) setName(item.window, Name_Property_GUID, item.word);
-    if (item.kind == Kind::Status && g->names) {
-        VARIANT polite;
-        polite.vt = VT_I4;
-        polite.lVal = Polite;
-        g->names->SetHwndProp(item.window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
-    }
-    if (const Item& row = item.kind == Kind::Detail ? (&item)[-1] : item; g->names && (isSpoken(row) || isAccount(row))) {
-        VARIANT polite;
-        polite.vt = VT_I4;
-        polite.lVal = Polite;
-        g->names->SetHwndProp(item.window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
-    }
+    if (isLive(item)) setLive(item.window, true);
 }
 
 void removeControls() {
@@ -3291,6 +3295,7 @@ void refresh(std::vector<Item>& items, std::vector<Item>& next) {
         if (now.needsText) now.enabled = item.enabled; // what is typed says it
         if (now.enabled != item.enabled) EnableWindow(item.window, now.enabled);
         if (now.help != item.help) setName(item.window, HelpText_Property_GUID, now.help);
+        if (const bool live = isLive(now); live != isLive(item)) setLive(item.window, live); // the same row, and now it is of the account
         if (now.detail != item.detail && isField(item)) InvalidateRect(item.window, nullptr, TRUE);
     }
     const int scrolled = g->scroll;
