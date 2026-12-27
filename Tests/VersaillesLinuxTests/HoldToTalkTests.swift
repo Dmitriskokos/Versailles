@@ -9,7 +9,7 @@ import VersaillesTestSupport
 @testable import VersaillesLinux
 
 /// Waits for it, ten seconds at most: a test that waits for ever keeps the others from running.
-func eventually(_ what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
+func eventually(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
     let limit = ContinuousClock.now + .seconds(10)
     while await !isDone() {
         try #require(ContinuousClock.now < limit, what, sourceLocation: sourceLocation)

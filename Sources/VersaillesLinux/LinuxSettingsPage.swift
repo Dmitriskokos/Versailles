@@ -5,6 +5,8 @@ import VersaillesRuntime
 
 /// What the pages shared with Windows and the Mac say, and how it is said here.
 let wordsOfLinux: [(theirs: String, here: String)] = [
+    ("Fica guardada no Gerenciador de Credenciais do Windows. Deixe em branco", "A chave fica no chaveiro do sistema. Deixe em branco"),
+    ("Kept in the Windows Credential Manager. Leave blank", "The key is kept in the system keyring. Leave this blank"),
     ("no Gerenciador de Credenciais do Windows", "no chaveiro do sistema"), ("in the Windows Credential Manager", "in the system keyring"),
     ("O Windows não confirmou a chave no Gerenciador de Credenciais.", "O chaveiro do sistema não confirmou a chave."),
     ("Windows could not confirm the key in Credential Manager.", "The system keyring could not confirm the key."),
@@ -18,8 +20,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Como o Windows", "Como o sistema"), ("Same as Windows", "Same as the system"),
     ("Vidro claro ou escuro, conforme o tema do Windows (", "Clara ou escura, conforme o estilo do sistema ("),
     ("Light or dark glass, following the Windows theme (", "Light or dark, following the style of the system ("),
-    ("Vidro escuro, sempre.", "Sempre escura."), ("Always dark glass.", "Always dark."),
-    ("Vidro claro, sempre.", "Sempre clara."), ("Always light glass.", "Always light."),
     ("Com os efeitos de transparência desligados no Windows, a barra usa fundo sólido.", "O estilo do sistema fica em Configurações › Aparência."),
     ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
     ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita."),
@@ -34,6 +34,13 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Libere o microfone nas permissões para testar.", "Ligue um microfone para testar."),
     ("Allow the microphone in permissions to test.", "Connect a microphone to test."),
     ("Microfone sem permissão", "Nenhum microfone encontrado"), ("Microphone not allowed", "No microphone found"),
+    // The words of the Mac, where the pages of Windows have others.
+    ("Voltar à lista", "Lista"), ("Back to list", "List"),
+    ("Chave salva. Deixe em branco para manter.", "Nova chave de API"), ("Key saved. Leave blank to keep it.", "New API key"),
+    ("e programas que bloqueiam", "e apps que bloqueiam"), ("and programs that block", "and apps that block"),
+    ("de uma vez, sem digitar", "de uma vez sem digitar"),
+    ("Traz o programa para a frente", "Traz o app para a frente"), ("Brings the program to the front", "Brings the app to the front"),
+    ("o programa vem para a frente", "o app vem para a frente"), ("the program comes to the front", "the app comes to the front"),
     ("Mexer no mouse ou teclado pausa o Versailles.", "Clicar ou digitar pausa o Versailles."),
     ("Using the mouse or keyboard pauses Versailles.", "Clicking or typing pauses Versailles."),
 ]
