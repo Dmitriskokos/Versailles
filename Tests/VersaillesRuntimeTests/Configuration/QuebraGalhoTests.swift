@@ -93,6 +93,22 @@ struct QuebraGalhoTests {
         }
     }
 
+    /// QuebraGalho is in the list too, still without a key: it goes on without one.
+    @Test func theServiceWithoutAKeyDoesNotTakeTheOneOfAnEditedOldOption() async throws {
+        let key = Secret("key-of-the-proxy")
+        var proxy = legacy()
+        proxy.baseURL = URL(string: "https://proxy.example")
+        let vault = InMemorySecretStore(secrets: [ProvidersConfiguration.oldQuebraGalhoKey: key])
+        try await withFile([proxy, .quebraGalho()]) { store in
+            for _ in 0..<2 {
+                let loaded = try #require(try await store.loadIfPresent(migratingKeysIn: vault))
+                #expect(loaded.providers[1] == .quebraGalho())
+                #expect(try await vault.secret(for: shared) == nil)
+                #expect(try await vault.secret(for: #require(loaded.providers[0].secretRef)) == key)
+            }
+        }
+    }
+
     /// The key of the old option stays in the vault after it was converted, and is not for whoever takes its name.
     @Test func aNewProviderNeverStartsOnTheKeyOfTheOldOption() async throws {
         let old = ProvidersConfiguration.oldQuebraGalhoKey
