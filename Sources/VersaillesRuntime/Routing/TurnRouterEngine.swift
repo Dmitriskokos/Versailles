@@ -117,8 +117,13 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         planParser: StreamingPlanParser = StreamingPlanParser(),
         decisionBatchBuilder: DecisionBatchBuilder = DecisionBatchBuilder(),
         jevOnly: JevOnlyPlanner? = nil,
-        plannerSpeculationEnabled: Bool = PlannerSpeculationSettings.isEnabled()
+        plannerSpeculationEnabled: Bool = PlannerSpeculationSettings.isEnabled(),
+        settings: Set<SystemSettingKind> = []
     ) {
+        // A setting nothing here can change is read as any other request, and goes to the model.
+        var fastPath = fastPath
+        fastPath.config.settings = settings
+
         self.jevOnly = jevOnly
         self.plannerSpeculationEnabled = plannerSpeculationEnabled
         self.configuration = configuration
@@ -485,6 +490,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
                 step.textPlacement = fast.textPlacement
+                step.isAllThatWasAsked = actions.count == 1 && fast.remainder == nil
                 return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
@@ -630,7 +636,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// On Windows no menu does it: the step is done to the window itself.
     private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
                                 started: ContinuousClock.Instant) async -> RouteDecision? {
-        var metrics = metrics, missing: WindowHalf?
+        var metrics = metrics, missing: WindowPlace?
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
@@ -639,9 +645,9 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, keys.windowsCommand == nil, let half = WindowHalf(keys) {
-            metrics.pressedMenuItem = await half.place(app, by: menuCommand)
-            if metrics.pressedMenuItem { steps.removeFirst() } else { missing = half }
+        if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, let place = WindowPlace(keys) {
+            metrics.pressedMenuItem = await place.place(app, by: menuCommand)
+            if metrics.pressedMenuItem { steps.removeFirst() } else { missing = place }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
         guard let missing else { return .steps(steps, metrics: metrics, route: .local) }

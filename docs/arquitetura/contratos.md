@@ -399,6 +399,17 @@ Com som saindo do Mac, uma ordem sem o nome cuja voz ficou em dúvida (`Measured
 - `Transcript.isJudgedRequest` com `measured` em dúvida é essa ordem. Para a trava ela é `loudspeaker`: pergunta também antes de um botão que não se sabe inofensivo, e "pode mandar" dito em silêncio não a aprova. Aprovam o atalho, o clique ou uma voz medida como de alguém na sala. As palavras são lidas como foram ditas (`mayBeTheLoudspeaker`), sem conserto. Uma resposta a uma pergunta nunca ganha essa marca.
 - `loudspeaker` continua de fora, menos "pare".
 
+### 6.4 Volume por número
+
+O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modificadores.
+A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
+devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
+(já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
+Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
+acima de zero tira o mudo (`unmute`), e tirar o mudo conta como `changed`.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
+hoje), o pedido segue para o modelo como qualquer outro.
+
 ## 7. VersaillesTestSupport
 
 Um alvo portátil, só usado pelos testes, com um fake de cada protocolo:
@@ -448,6 +459,7 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `ItemRequest.subscribes` (Core): o pedido de seguir foi feito com o verbo de assinar ("se inscreve", "subscribe"). Numa página que também tem "Seguir", só ele procura "Inscrever-se". Ver [`fastpath.md`](fastpath.md) §3.8.
 - A pergunta de um item (`ConfirmationQuestion.text(for:…)`) não toma o lugar da pergunta da trava quando esta vê pagamento ou compra.
 - `ActionStep.opensAReply` (Core): o clique só abre onde se escreve o comentário. O roteador marca, e a trava desmarca se a tela mostra um diálogo ou um texto escrito num campo, ou se foi lida pela metade (`truncated`). Nesse último caso o ciclo relê a tela uma vez antes de perguntar. Se ela vem cortada de novo e nada à vista segura o clique, a pergunta já é a do comentário inteiro, com o autor e o texto (`ItemFlow.question(ofAll:)`). Nunca é decodificado.
+- `ActionStep.isAllThatWasAsked` (Core, 26/12/2026): o pedido é só este passo, sem outro passo e sem texto que sobre para o modelo. O roteador marca. Sem isso, abrir um lugar das tabelas do app pergunta como qualquer outro endereço (`politica-safetygate.md` §6.13). Nunca é decodificado.
 - `ActionStep.finishesWhatWasApproved` (Core): o passo termina o mesmo ato a que a pessoa acabou de dizer sim: o "Repostar" do menu, ou o envio do comentário, quando a pergunta respondida já era a dele inteiro. O ciclo marca. Nunca é decodificado.
 - `ItemRequest.lacksText` e `ItemRequest.isGuess` (Core): comentário sem texto, e verbo que só vale se a tela confirmar.
 - `FastPathEngine.stopsFollowing(_:isTyped:)` e `ItemRequest.isFollow(takenBackBy:)` (Core): o pedido de deixar de seguir que começa com a palavra da parada ("para de seguir a Ana Luz"), e se ele desfaz o "seguir" que está em andamento. Aí a frase é uma parada. O nome se reconhece pela maiúscula; digitado, e sem nada para parar (`isTyped`), pode vir sem ela.
@@ -574,7 +586,8 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `StepScene.targetFrame` (Core): onde estava o elemento do passo, para reconhecer o mesmo controle quando o nome dele muda com o estado (uma caixa marcada).
 - `SessionCoordinator.Dependencies.clipboardChanges` (Runtime): quantas vezes algo foi copiado, nunca o quê. Serve para saber se um `cmd+c` copiou mesmo. Sem ele, ninguém duvida da cópia.
 - `MenuCommandPressing.pressMenuItem(titledAnyOf:inSubmenuTitledAnyOf:in:timeout:)` (Runtime): o mesmo para um item de um submenu ("Mover e Redimensionar" → "Esquerda"). Quem não implementa responde `notPressed`.
-- `ActionExecutor(menuCommand:)` (Runtime): põe a janela na metade da tela pelo item do menu Janela quando o passo é a tecla do macOS para isso (`WindowHalf`). Sem ele, a tecla é enviada.
+- `WindowPlace` (Core, 26/12/2026): os oito lugares da tela para uma janela, com um nome só para cada um: `left`, `right`, `top`, `bottom` e os quatro cantos. `frame(in:)` recebe a área livre da tela, com a origem em cima à esquerda, e diz onde a janela fica; `frame(in:keeping:)` faz o mesmo com uma janela que tem o tamanho dela. `said(in:from:)` é a única lista das palavras, usada pelo pedido inteiro (`WindowRequest`) e pela frase ainda sendo dita (`SpokenWindow`). O passo é o `CommonCommand` do lugar: no Mac, a esquerda e a direita são as teclas do macOS, e os outros vão pelo nome (`window-top-left`), que o Windows usa para todos.
+- `ActionExecutor(menuCommand:)` (Runtime): no Mac, põe a janela no lugar pedido pelo item do menu Janela (`WindowPlace.place`). Sem o item, `MenuCommandPressing.moveWindow(of:to:)` escreve a posição e o tamanho na própria janela e confere onde ela parou; quem não implementa responde que não deu. Com o item apertado, `watchWindow(of:goingTo:)` volta na hora e a conferência fica atrás do pedido (`WindowPlace.check`): `windowRests(at:of:)` diz se a janela parou no lugar, e a que não parou é movida direto; se nem assim, a pessoa é avisada (`WindowsOnTheirWay`). `mayPlaceWindow(of:)` recusa os dois jeitos com uma pergunta do sistema na frente, de senha ou de permissão. Sem `menuCommand`, a tecla da esquerda ou da direita é enviada, menos num terminal.
 - `RoutingMetrics.pressedMenuItem` (Runtime): um item de menu já fez o pedido, ou o começo dele. Sem passos a dar, não há o que explicar.
 - `TextPlacement.atEnd` (Core): numa linha só dele, depois de tudo o que o campo tem, onde quer que esteja o cursor.
 - `FastPathDecision.textPlacement` (Core): onde entra o ditado que disse um lugar antes dos dois-pontos ("embaixo: ligar pro João"). `nil` é onde está o cursor. O roteador copia para o `ActionStep.textPlacement`.

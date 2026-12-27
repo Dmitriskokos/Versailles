@@ -144,6 +144,8 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
     /// Normalized folder name -> what opens it, where the file manager has no shortcut for that folder. The assembly of each
     /// system fills it, from `windowsSystemFolders` or `macSystemFolders`.
     public var systemFolders: [String: String] = [:]
+    /// The settings read as done here. A router leaves only those its app has a control for.
+    public var settings: Set<SystemSettingKind> = Set(SystemSettingKind.allCases)
 
     public init(
         followUpTimeout: Duration = .seconds(8),
@@ -410,6 +412,7 @@ public struct FastPathConfig: Sendable, Hashable, Codable {
 
     /// The pages of the System Settings of the Mac, by the name people give them (normalized), and the extension that draws each.
     /// As on Windows, no address comes from anywhere else.
+    static let macSettingsScheme = "x-apple.systempreferences:"
     static let macSettingsPages: [String: String] = [
         "wi fi": "com.apple.wifi-settings-extension",
         "wifi": "com.apple.wifi-settings-extension",

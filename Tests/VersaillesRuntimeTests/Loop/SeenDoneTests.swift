@@ -246,6 +246,8 @@ struct MacInFront {
 
     struct Run {
         var verbs: [String], typed: [String], calls: Int, errors: [String], log: [String]
+        /// What the pill showed as done or as the answer.
+        var said: [String] = []
     }
 
     var answers: [String]
@@ -270,6 +272,13 @@ struct MacInFront {
 
     /// While each step runs, before anything of it is seen.
     var during: @Sendable (Action, SessionCoordinator) async -> Void = { _, _ in }
+    /// The simulated clock of the turn, and what each reading of the screen after a step takes of it.
+    var time = ManualTimeSource()
+    var reading: @Sendable (Action) -> Duration = { _ in .zero }
+    /// The application the system says is in front, whatever was read before.
+    var systemFront: AppRef?
+    /// The steps that find their element gone, with nothing done.
+    var isGone: @Sendable (Action) -> Bool = { _ in false }
     /// Instead of `answers`.
     var writer: (any GeneratorProvider)?
     /// What the model was asked, in order.
@@ -359,10 +368,22 @@ struct MacInFront {
             return ObservationUpdate(snapshot: screen, elementsInvalidated: true, generation: UInt64(index + 2),
                                      metadata: ObservationMetadata(focusedApp: screen.app))
         }
-        let observer = FakeObserver(snapshot: look(0).snapshot, reobserveHandler: { _, index in look(index) })
+        let time = time, reading = reading, isGone = isGone
+        let observer = FakeObserver(snapshot: look(0).snapshot, reobserveHandler: { action, index in
+            time.jump(by: reading(action))
+            return look(index)
+        })
+        if let systemFront {
+            await observer.answerFront(ObservationUpdate(snapshot: AccessibilitySnapshot(app: systemFront, elements: [], capturedAt: Date())))
+        }
         let executor = FakeStepExecutor(customHandler: { step in
             if let session = session.value { await during(step.action, session) }
             if fails(step.action) { return ActionExecutionResult(step: step, outcome: .failed(reason: "gone"), duration: .zero) }
+            if isGone(step.action) {
+                var result = ActionExecutionResult(step: step, outcome: .failed(reason: "gone"), duration: .zero)
+                result.targetChanged = true
+                return result
+            }
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
             switch step.action {
             case let .openApplication(name):
@@ -379,7 +400,7 @@ struct MacInFront {
             }
             return result
         })
-        let scripted = ScriptedAnswers(answers, asked: asked), overlay = LoopFakeOverlay(), log = RetestLogLines(), time = ManualTimeSource()
+        let scripted = ScriptedAnswers(answers, asked: asked), overlay = LoopFakeOverlay(), log = RetestLogLines()
         let (activity, _) = AsyncStream.makeStream(of: UserInputEvent.self)
         let changes: (@Sendable () -> Int)? = copies.map { count in { @Sendable in count } }
         var engine = Self.engine(writer ?? scripted, namesAhead: namesAhead)
@@ -407,7 +428,8 @@ struct MacInFront {
         let steps = await executor.executedSteps.map(\.action)
         return Run(
             verbs: steps.map { LoopDiagnostics.verb(of: $0) }, typed: steps.compactMap { if case let .typeText(text, _) = $0 { text } else { nil } },
-            calls: scripted.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines)
+            calls: scripted.calls, errors: await overlay.states.filter { $0.0 == .error }.compactMap(\.1), log: log.lines,
+            said: await overlay.states.filter { $0.0 != .error }.compactMap(\.1))
     }
 }
 

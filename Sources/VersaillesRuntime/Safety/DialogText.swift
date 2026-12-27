@@ -49,6 +49,8 @@ enum DialogText {
             }
             return nil
         }
+        // Another reading numbers all again, except the control it was read around: what holds it is what this one says.
+        let element = element.map { byID[$0.id] ?? $0 }
         guard let dialog = element.flatMap({ item in dialogs.last { holders(of: item, in: $0) != nil } })
             ?? (element?.parent == nil || element?.isFocused == true ? dialogs.last : nil) else { return nil }
         let hasChildren = snapshot.elements.contains { $0.parent == dialog.id }
@@ -128,7 +130,7 @@ enum DialogText {
     /// Whether `element` is inside a dialog, a sheet or a popover of `snapshot`.
     static func holds(_ element: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
         let byID = Dictionary(snapshot.elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var parent = element.parent
+        var parent = (byID[element.id] ?? element).parent
         for _ in 0..<snapshot.elements.count {
             guard let holder = parent.flatMap({ byID[$0] }) else { return false }
             if isDialog(holder) { return true }

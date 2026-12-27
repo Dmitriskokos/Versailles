@@ -52,7 +52,8 @@ private extension HiddenSettings {
     }
 
     @Test func whatIsOffSaysSo() {
-        #expect(SettingsLine.encode([.toggle("a", true), .toggle("a", true, enabled: false)]) == "switch\ta\t1\t\nswitch\ta\t1\toff")
+        #expect(SettingsLine.encode([.toggle("a", true, word: "Perguntar"), .toggle("a", true, enabled: false)])
+            == "switch\ta\t1\t\tPerguntar\nswitch\ta\t1\toff\t")
         #expect(SettingsLine.encode([.button("a", "B", enabled: false), .icon("a", "B", .up)]) == "button\ta\tB\tplain\toff\nbutton\ta\tB\ticon\t\t\u{E74A}")
     }
 }

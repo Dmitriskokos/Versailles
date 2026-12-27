@@ -87,7 +87,7 @@ struct Bench {
 extension SettingsLine {
     var id: String? {
         switch self {
-        case let .toggle(id, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
+        case let .toggle(id, _, _, _), let .option(id, _, _, _, _, _, _, _), let .list(id, _, _, _), let .text(id, _, _, _), let .secret(id, _, _),
              let .button(id, _, _, _), let .icon(id, _, _, _), let .recorder(id, _, _), let .paragraph(id, _, _, _), let .search(id, _, _, _, _, _, _): id
         default: nil
         }
@@ -96,7 +96,7 @@ extension SettingsLine {
     /// What the person could change it to.
     var another: String? {
         switch self {
-        case let .toggle(_, on, enabled): enabled ? on ? "0" : "1" : nil
+        case let .toggle(_, on, enabled, _): enabled ? on ? "0" : "1" : nil
         case let .option(_, value, on, _, _, _, _, _): on ? nil : value
         case let .list(_, value, _, choices): choices.first { $0.value != value }?.value
         case .text, .paragraph: "Exemplo"
@@ -142,9 +142,16 @@ extension SettingsLine {
             "privacy.history": { PrivacySettings.isUsingBrowserHistory(in: $0.defaults) ? "1" : "0" },
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
         ]
-        read["confirm.withoutShortcut"] = { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWithoutShortcut ? "1" : "0" }
-        for category in ConfirmationCategory.allCases {
-            read["confirm.\(category.rawValue)"] = { UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0" }
+        for category in ConfirmationCategory.visible {
+            if category == .sendOrPublish {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asksWhenSaidWithoutShortcut ? "1" : "0"
+                }
+            } else {
+                read["confirm.\(category.rawValue)"] = {
+                    UserDefaultsConfirmationPreferencesStore(defaults: $0.defaults).load().asks(before: category) ? "1" : "0"
+                }
+            }
         }
         return read
     }()
@@ -188,7 +195,7 @@ extension SettingsLine {
                 let isAlone = zip(lhs, rhs).allSatisfy { $0 == $1 || [id, "confirm.restore", "privacy.report", "privacy.log.delete"].contains($0.id) }
                 #expect(lhs.count == rhs.count && (isAlone || ["confirm.sendOrPublish", "wake.enabled"].contains(id)), "\(id)")
             }
-            if case let .toggle(_, on, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
+            if case let .toggle(_, on, _, _) = line { await bench.settings.take("\(id)\t\(on ? "1" : "0")") }
         }
         #expect(changed == Set(Self.read.keys), "the table has what the window has")
     }
@@ -217,7 +224,7 @@ extension SettingsLine {
         let bench = try Bench()
         defer { bench.end() }
         let factory = await bench.settings.lines
-        await bench.settings.take("confirm.payOrBuy\t1")
+        await bench.settings.take("confirm.payOrBuy\t0")
         await bench.settings.take("confirm.deletePermanently\t0")
         #expect(await bench.settings.lines != factory)
         await bench.settings.take("confirm.restore\t")
@@ -881,7 +888,7 @@ extension SettingsLine {
 
         let before = await Self.providerLines(bench)
         #expect(before.contains(.status(.plain, "Falta a chave")), "Jev has no saved key")
-        #expect(before.contains(.status(.plain, "Chave salva")), "Anthropic has a key, not tested yet")
+        #expect(before.contains(.status(.key, "Chave salva")), "Anthropic has a key, not tested yet")
         #expect(before.contains(.status(.plain, "Ainda não testado")), "Ollama has no key and was not tested")
         #expect(before.contains(.status(.plain, "Desativado")), "LM Studio is off")
 

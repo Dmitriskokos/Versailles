@@ -118,7 +118,9 @@ public enum ComposerNeighborhood {
                 || reasons == [.possibleDataLoss] && !ConfirmationCategoryPolicy.deletes(.performElementAction(button.id, name: "AXPress"), target: there) { continue }
             return SendingPlace.doesMoreThanSend(button: context) ? button : nil
         }
-        return nil
+        // From the first field of a long form its button is far, and one that sends and pays is worth asking about.
+        guard ancestors.isInsidePage(field) else { return nil }
+        return after.first { $0.role == .button && ancestors.isInsidePage($0) && ancestors.items(around: $0).subtracting(items).allSatisfy(ancestors.isACellOfARow) && PurchaseClick.sendsAndPays($0) }
     }
 
     /// Whether Return in `field` may press a button beside it (`returnButton`). In a box of several lines it is a new line, or sends.
