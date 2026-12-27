@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 @testable import VersaillesWindows
+import WinSDK
 
 extension WindowsVoiceModel {
     /// No disk has room for it, so its download ends before the internet.
@@ -116,6 +117,116 @@ private struct Downloaded: Sendable {
         await models.perform(.remove("fluid-speech-pro"))
         await models.job?.value
         #expect(models.inUse == nil)
+    }
+
+    private func tiny(_ id: String = "tiny") -> WindowsVoiceModel {
+        WindowsVoiceModel(id: id, name: "Tiny", folderName: id, files: [
+            .init(name: "encoder.int8.onnx", url: "https://example.invalid/encoder", bytes: 0, sha256: ""),
+        ])
+    }
+
+    private func marker(in folder: URL) -> URL { folder.appendingPathComponent(".versailles-removing") }
+
+    /// Libraries still mapped by the engine do not turn a completed model removal into an error.
+    @Test func aRemovalWithOnlyLibrariesLeftIsCompleteAndCleanedOnOpening() async throws {
+        let model = tiny()
+        let models = try models(installed: [model], of: [model])
+        let folder = try #require(models.folder(of: model))
+        let locked = folder.appendingPathComponent(WindowsVoiceModel.engineParts.keys.sorted()[0])
+        do {
+            let handle = CreateFileW(wideString(locked.path), DWORD(GENERIC_READ), DWORD(FILE_SHARE_READ), nil,
+                                     DWORD(OPEN_EXISTING), 0, nil)
+            try #require(handle != INVALID_HANDLE_VALUE)
+            defer { CloseHandle(handle) }
+            await models.perform(.remove(model.id))
+            await models.job?.value
+            #expect(await models.phase == .idle)
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("encoder.int8.onnx").path))
+            #expect(FileManager.default.fileExists(atPath: locked.path))
+            #expect(FileManager.default.fileExists(atPath: marker(in: folder).path))
+        }
+        let reopened = WindowsVoiceModels(root: models.root, settings: try #require(models.root).lastPathComponent, models: [model])
+        await reopened.finishRemovals()
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(await reopened.phase == .idle)
+    }
+
+    /// A model file Windows will not delete is the unfinished removal that gets the short message.
+    @Test func aModelFileLeftBehindReportsRemovalLater() async throws {
+        let model = tiny()
+        let models = try models(installed: [model], of: [model])
+        let folder = try #require(models.folder(of: model))
+        let locked = folder.appendingPathComponent("encoder.int8.onnx")
+        let handle = CreateFileW(wideString(locked.path), DWORD(GENERIC_READ), DWORD(FILE_SHARE_READ), nil,
+                                 DWORD(OPEN_EXISTING), 0, nil)
+        try #require(handle != INVALID_HANDLE_VALUE)
+        defer { CloseHandle(handle) }
+        await models.perform(.remove(model.id))
+        await models.job?.value
+        #expect(await models.phase == .failed(model.id, .removalLater))
+        #expect(FileManager.default.fileExists(atPath: locked.path))
+        #expect(FileManager.default.fileExists(atPath: marker(in: folder).path))
+        let pt = WindowsVoiceModels.Failure.removalLater.text(preferredLanguages: ["pt-BR"])
+        let en = WindowsVoiceModels.Failure.removalLater.text(preferredLanguages: ["en-US"])
+        #expect(pt.contains("próxima") && en.contains("next time"))
+    }
+
+    /// Only an empty folder is removed; another file in it is nobody's to delete.
+    @Test func aRemovalLeavesANonEmptyFolderAndItsOtherFiles() async throws {
+        let model = tiny()
+        let models = try models(installed: [model], of: [model])
+        let folder = try #require(models.folder(of: model))
+        let other = folder.appendingPathComponent("personal.txt")
+        try Data("keep".utf8).write(to: other)
+        await models.perform(.remove(model.id))
+        await models.job?.value
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        #expect(try Data(contentsOf: other) == Data("keep".utf8))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("encoder.int8.onnx").path))
+        #expect(FileManager.default.fileExists(atPath: marker(in: folder).path), "the libraries and the marker remain for the next opening")
+    }
+
+    /// A download cancels the old marker before calling any tool, so a later opening cannot erase what it wrote.
+    @Test func aDownloadCancelsTheRemovalMarkerBeforeItsFirstTool() async throws {
+        let content = Data("new-model".utf8)
+        let model = WindowsVoiceModel(id: "tiny", name: "Tiny", folderName: "tiny", files: [
+            .init(name: "encoder.int8.onnx", url: "https://example.invalid/encoder", bytes: Int64(content.count),
+                  sha256: try #require(WindowsVoiceModels.sha256(writeTemp(content)))),
+        ])
+        let models = try models(installed: [model], of: [model])
+        let folder = try #require(models.folder(of: model))
+        try Data().write(to: marker(in: folder))
+        let calls = Locked<[String]>([]), markerAtFirstTool = Locked(true), markerPath = marker(in: folder).path
+        await models.setToolRunnerForTest { program, _, _, _ in
+            calls.update { $0.append(program) }
+            markerAtFirstTool.update { $0 = FileManager.default.fileExists(atPath: markerPath) }
+            return 1
+        }
+        await models.perform(.download(model.id))
+        await models.job?.value
+        #expect(calls.value.first == "curl.exe")
+        #expect(markerAtFirstTool.value == false, "the marker is gone before the first tool")
+        #expect(!FileManager.default.fileExists(atPath: marker(in: folder).path))
+        // Even when the download fails, the new attempt owns the folder; the old removal does not run on reopening.
+        try content.write(to: folder.appendingPathComponent("encoder.int8.onnx"))
+        let reopened = WindowsVoiceModels(root: models.root, settings: try #require(models.root).lastPathComponent, models: [model])
+        await reopened.finishRemovals()
+        #expect(try Data(contentsOf: folder.appendingPathComponent("encoder.int8.onnx")) == content)
+        await models.setToolRunnerForTest(nil)
+    }
+
+    /// Every pending model is finished, one after another, by the same opening call.
+    @Test func anOpeningFinishesEveryPendingRemoval() async throws {
+        let first = tiny("first"), second = tiny("second")
+        let models = try models(installed: [first, second], of: [first, second])
+        let firstFolder = try #require(models.folder(of: first)), secondFolder = try #require(models.folder(of: second))
+        try Data().write(to: marker(in: firstFolder))
+        try Data().write(to: marker(in: secondFolder))
+        let reopened = WindowsVoiceModels(root: models.root, settings: try #require(models.root).lastPathComponent, models: [first, second])
+        await reopened.finishRemovals()
+        #expect(!FileManager.default.fileExists(atPath: firstFolder.path))
+        #expect(!FileManager.default.fileExists(atPath: secondFolder.path))
+        #expect(await reopened.phase == .idle)
     }
 
     /// The engine reads the files of the model until the request under way ends.
