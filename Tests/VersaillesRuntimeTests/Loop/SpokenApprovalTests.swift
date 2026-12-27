@@ -476,7 +476,7 @@ struct SpokenApprovalTests {
         #expect(await waitUntil { await bench.listener.isOpen })
         await bench.listener.hearAnswer(words, isByName: isByName, wasRaised: true)
         #expect(await !bench.runs())
-        #expect(await bench.overlay.hints == [SpokenMessages.voiceTooLow()])
+        #expect(await waitUntil { await bench.overlay.hints == [SpokenMessages.voiceTooLow()] })
         await bench.listener.hearAnswer("sim")
         #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty }, "said louder, it counts")
         await turn.value

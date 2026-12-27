@@ -8,13 +8,67 @@ import VersaillesPlatform
 
 @Suite("Who may be on a call")
 struct LinuxCallTests {
-    /// The page of a call may have the microphone closed, and a program in a box does not say which one it is.
+    /// The page of a call may have the microphone closed, and a program in a box does not say which one it is: with somebody else at the
+    /// microphone, or a page of a meeting open, nobody can tell. With neither it is a video.
     @Test(arguments: [
         ([], false), (["/usr/bin/spotify"], false), (["/opt/zoom/zoom"], true), (["/usr/share/discord/Discord"], true),
         (["/opt/google/chrome/chrome"], nil), (["/usr/lib/firefox/firefox-bin"], nil), (["/usr/libexec/webkitgtk-6.0/WebKitWebProcess"], nil),
         ([nil], nil), (["/usr/bin/spotify", nil], nil), (["/opt/google/chrome/chrome", "/usr/lib/slack/slack"], true),
     ] as [([String?], Bool?)])
-    func whatPlays(playing: [String?], isInACall: Bool?) { #expect(CoreAudioPlaybackProbe.isInACall(playing: playing) == isInACall) }
+    func whatPlays(playing: [String?], isInACall: Bool?) {
+        func said(isMicrophoneFree: Bool, isAudible: Bool? = true, showsAMeeting: Bool) -> Bool? {
+            CoreAudioPlaybackProbe.isInACall(playing: playing, isMicrophoneFree: isMicrophoneFree, isAudible: { isAudible }, showsAMeeting: { showsAMeeting })
+        }
+        #expect(said(isMicrophoneFree: false, showsAMeeting: false) == isInACall)
+        #expect(said(isMicrophoneFree: true, showsAMeeting: true) == isInACall)
+        #expect(said(isMicrophoneFree: true, showsAMeeting: false) == (isInACall ?? false), "a video")
+        #expect(said(isMicrophoneFree: false, isAudible: false, showsAMeeting: true) == (isInACall ?? false), "nothing is heard of it")
+    }
+
+    @Test("the microphone is free while nothing that may be in a call hears it", arguments: [
+        ([], true), (["/usr/bin/gnome-sound-recorder"], true), (["/usr/lib/firefox/firefox-bin"], false), (["/opt/zoom/zoom"], false), ([nil], false),
+    ] as [([String?], Bool)])
+    func whoHearsTheMicrophone(capturing: [String?], isFree: Bool) { #expect(CoreAudioPlaybackProbe.isMicrophoneFree(capturing) == isFree) }
+
+    @Test("a meeting is looked for in the windows of browsers", arguments: [
+        ("Meet - abc-defg-hij - Google Chrome", "google-chrome", true), ("Receitas - YouTube - Google Chrome", "google-chrome", false),
+        ("Meet - notas.txt", "gnome-text-editor", false),
+    ])
+    func whereAMeetingIsOpen(title: String, app: String, isOpen: Bool) throws {
+        let window = #"{"id":1,"pid":0,"title":"\#(title)","kind":0,"wmClass":"\#(app)","frame":[0,0,800,600],"focused":true,"x11":false,"shown":true}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(#"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false}"#.utf8))
+        #expect(CoreAudioPlaybackProbe.showsAMeeting(state) == isOpen)
+        #expect(CoreAudioPlaybackProbe.showsAMeeting(nil), "with no answer of the shell nobody can tell")
+    }
+
+    /// Asked of the list of the processes itself, with this one in it, as when it reads the question aloud and listens to the answer.
+    /// `title`: of the window of the browser, nil when the shell does not answer.
+    @Test("a video in a browser is told from a call by the processes that the system lists", arguments: [
+        (["firefox-bin"], [], "", false), (["firefox-bin"], ["gnome-sound-recorder"], "", false), (["firefox-bin"], ["zoom"], "", nil),
+        (["firefox-bin"], ["firefox-bin"], "", true), (["firefox-bin"], [], "Meet - abc-defg-hij", nil), (["firefox-bin"], [], nil, nil),
+        (["zoom"], [], "", true), ([], ["zoom"], "", false), (["spotify"], ["zoom"], "", false),
+    ] as [([String], [String], String?, Bool?)])
+    func theProcessesOfTheSystem(playing: [String], capturing: [String], title: String?, isInACall: Bool?) throws {
+        let names = ["firefox-bin", "gnome-sound-recorder", "zoom", "spotify"], own = UInt32(ProcessInfo.processInfo.processIdentifier)
+        // Above the most that Linux gives.
+        @Sendable func number(_ name: String) -> UInt32 { UInt32(names.firstIndex(of: name)! + 5_000_000) }
+        let played = playing.map(number) + [own], heard = capturing.map(number) + [own]
+        let shell = try title.map {
+            let window = #"{"id":1,"pid":0,"title":"\#($0)","kind":0,"wmClass":"firefox","frame":[0,0,800,600],"focused":true,"x11":false,"shown":true}"#
+            return try JSONDecoder().decode(ShellState.self, from: Data(#"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false}"#.utf8))
+        }
+        var source = CoreAudioPlaybackProbe.Source(processes: { capturing, _, pids, capacity in
+            let listed = (capturing != 0 ? heard : played).prefix(Int(capacity))
+            for (index, pid) in listed.enumerated() { pids[index] = pid }
+            return Int32(listed.count)
+        }, path: { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "/usr/lib/\($0)" } }, shell: { shell })
+        CoreAudioPlaybackProbe.$source.withValue(source) {
+            #expect(CoreAudioPlaybackProbe.isInACall() == isInACall)
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        source.processes = { _, _, _, _ in -1 }
+        CoreAudioPlaybackProbe.$source.withValue(source) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
+    }
 }
 
 @Suite("What Linux says of itself, and the keys")
@@ -171,7 +225,7 @@ struct LinuxSystemTests {
         #expect(throws: Never.self, "an older extension does not say whether the system asks") { try state.whenFree() }
         var asking = state
         asking.asking = true
-        #expect(throws: VersaillesError.self) { try asking.whenFree() }
+        #expect(throws: ScreenOutOfReach.systemWindow) { try asking.whenFree() }
         var overview = state
         overview.windows[0].focused = false
         #expect(overview.front?.id == 7, "the one on top gets the keyboard back")
@@ -184,7 +238,7 @@ struct LinuxSystemTests {
         // It needs more than half, the shell refused, another program came to the front.
         ("Right", "[0.5,0,0.5,1]", "false", 40, .notPressed), ("Right", "[0.5,0,0.5,1]", nil, 40, .notPressed), ("Right", nil, "true", 41, .notPressed),
     ] as [(String, String?, String?, Int32, MenuCommandOutcome)])
-    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async {
+    func half(_ title: String, _ part: String?, _ answer: String?, _ pid: Int32, _ outcome: MenuCommandOutcome) async throws {
         let gnome = FakeShell { method in
             switch method {
             case "Windows": """
@@ -196,7 +250,7 @@ struct LinuxSystemTests {
             }
         }
         let app = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: pid)
-        let done = await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
+        let done = try await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
             titledAnyOf: [title], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
         #expect(done == outcome)
         #expect(gnome.everythingAsked.map(\.method) == (part == nil ? ["Windows"] : ["Windows", "Place"]))
@@ -332,7 +386,7 @@ struct LinuxSystemTests {
         if after != .wasOpenBefore { placed.opened(7) }
         // Before anybody listens: the extension alone knows.
         if after == .touchedBefore { desktop.state.withLock { $0.touched = now() } }
-        #expect(await WindowPlace.right.place(app, by: command) == true)
+        #expect(try await WindowPlace.right.place(app, by: command) == true)
         told()
         switch after {
         case .nothing: break

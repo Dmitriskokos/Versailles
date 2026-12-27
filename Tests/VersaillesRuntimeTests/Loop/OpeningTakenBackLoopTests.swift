@@ -37,7 +37,8 @@ struct OpeningTakenBackLoopTests {
 
     /// `placing`: what ran between the two. `rest`: what follows. `inPieces`: said with the shortcut held, in one session; else each part comes from a call, with its own.
     private func said(_ rest: String, after placing: String? = nil, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false,
-                      replaces: Bool = false, touched: UserInputEvent? = nil, frontAfterOpening: AppRef? = nil) async -> Outcome {
+                      replaces: Bool = false, touched: UserInputEvent? = nil, frontAfterOpening: AppRef? = nil,
+                      thenRefused reason: ScreenOutOfReach? = nil) async -> Outcome {
         let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened, Self.mail]), asked = Asked(), overlay = LoopFakeOverlay(), observer = FakeObserver()
         if staysOpen { applications.refuseCommands() }
         func session() -> SessionCoordinator {
@@ -62,6 +63,12 @@ struct OpeningTakenBackLoopTests {
         await first.runTurn(transcript: beginning)
         let front = frontAfterOpening ?? Self.opened
         await observer.setSnapshot(AccessibilitySnapshot(app: front, windowTitle: "", elements: [], capturedAt: Date()))
+        if let reason {
+            applications.refuseCommands(reason)
+            let latch = LoopLatch()
+            await latch.open()
+            await observer.holdReobserve(on: latch, thenThrow: reason)
+        }
         var last = first
         if let placing {
             var between = LoopTestFixtures.transcript(placing)
@@ -225,6 +232,16 @@ struct OpeningTakenBackLoopTests {
     func doesNotReactivateAfterLeavingOpenedApp(wasRunning: Bool) async {
         let outcome = await said("não, deixa pra lá", wasRunning: wasRunning, inPieces: false, frontAfterOpening: Self.mail)
         #expect(outcome.quit == (wasRunning ? [] : [Self.opened]) && outcome.activated.isEmpty)
+    }
+
+    /// Nothing went back, so nobody is told that it did, and what was asked instead is not begun.
+    @Test("with the screen out of reach nothing is taken back, and the reason is what is told",
+          arguments: [("não, deixa pra lá", true), ("não, deixa pra lá", false), ("não, o Mapas", false)], ScreenOutOfReach.allCases)
+    func outOfReach(_ rest: (words: String, wasRunning: Bool), _ reason: ScreenOutOfReach) async {
+        let outcome = await said(rest.words, wasRunning: rest.wasRunning, inPieces: false, thenRefused: reason)
+        #expect(outcome.asked == ["abre o Contas"] && outcome.quit.isEmpty && outcome.activated.isEmpty)
+        #expect(outcome.shown.contains(reason.message()))
+        #expect(!outcome.shown.contains { $0.contains(appText("oltei atrás", "took that back")) || $0.contains(appText("continua aberto", "still open")) })
     }
 
     /// The other order waited for the end of the sentence with the "não".

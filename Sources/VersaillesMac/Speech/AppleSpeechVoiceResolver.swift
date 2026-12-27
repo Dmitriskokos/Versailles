@@ -41,13 +41,16 @@ final class AppleSpeechVoiceResolver: Sendable {
     private let queue = DispatchQueue(label: "dev.versailles.speech.voices", qos: .userInitiated)
     private let listVoices: @Sendable () -> [AVSpeechSynthesisVoice]
     private let observer: OSAllocatedUnfairLock<VoiceObserverToken?>
+    private let notificationCenter: NotificationCenter
 
     init(
-        listVoices: @escaping @Sendable () -> [AVSpeechSynthesisVoice] = { AVSpeechSynthesisVoice.speechVoices() }
+        listVoices: @escaping @Sendable () -> [AVSpeechSynthesisVoice] = { AVSpeechSynthesisVoice.speechVoices() },
+        notificationCenter: NotificationCenter = .default
     ) {
         self.listVoices = listVoices
         observer = OSAllocatedUnfairLock(initialState: nil)
-        let token = NotificationCenter.default.addObserver(
+        self.notificationCenter = notificationCenter
+        let token = notificationCenter.addObserver(
             forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification,
             object: nil,
             queue: nil
@@ -64,7 +67,7 @@ final class AppleSpeechVoiceResolver: Sendable {
             return current
         }
         if let token {
-            NotificationCenter.default.removeObserver(token.value)
+            notificationCenter.removeObserver(token.value)
         }
     }
 

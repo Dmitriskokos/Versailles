@@ -13,14 +13,17 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         var height: Int
     }
 
-    private let shell = GnomeShell()
+    private let shell: GnomeShell
     private let reader: LinuxAccessibilityReader
     private let lock = NSLock()
     private var activity: CaptureActivity = .idle
     private var nextFrameID: UInt64 = 1
 
-    public init(reader: LinuxAccessibilityReader) { self.reader = reader }
+    init(reader: LinuxAccessibilityReader, shell: GnomeShell) { (self.reader, self.shell) = (reader, shell) }
+    public convenience init(reader: LinuxAccessibilityReader) { self.init(reader: reader, shell: GnomeShell()) }
     public convenience init() { self.init(reader: LinuxAccessibilityReader(includeConsoleHostsAsOwn: false)) }
+
+    public var outOfReach: ScreenOutOfReach? { shell.outOfReach() }
 
     public func displays() async throws -> [DisplayInfo] {
         try await shell.state().screens.enumerated().map { index, screen in
