@@ -43,7 +43,14 @@ enum TargetIdentity {
             if compared(oldTexts) != compared(newTexts) {
                 // A button that steps a number ("+", "−", "Aumentar") is still the same when only the numbers on its line
                 // changed: pressing it changes the number itself. Any other button may now belong to the next item.
-                if isStepButton(old.target), isStepButton(new.target), withoutNumbers(oldTexts) == withoutNumbers(newTexts) { return true }
+                // It only keeps the click when its line keeps a word of its own, with no digit, that no other line has,
+                // on both screens: two rows called "Unidades" cannot tell which one is left when one goes away.
+                if isStepButton(old.target), isStepButton(new.target), withoutNumbers(oldTexts) == withoutNumbers(newTexts) {
+                    let names = was.names.union(item.names)
+                    let elsewhereBefore = old.namesInOtherItems(names, than: was), elsewhereNow = new.namesInOtherItems(names, than: item)
+                    let ownBefore = was.names.subtracting(elsewhereBefore), ownNow = item.names.subtracting(elsewhereNow)
+                    if !ownBefore.intersection(ownNow).isEmpty { return true }
+                }
                 return wroteIn(was, item, old: old, new: new, written: written)
             }
         }

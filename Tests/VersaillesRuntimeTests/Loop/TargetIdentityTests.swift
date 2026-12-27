@@ -167,6 +167,12 @@ struct TargetIdentityTests {
         ("faltam 3 arquivos", "faltam 2 arquivos", true),
         ("Apagar 3 arquivos?", "Apagar 30 arquivos?", false),
         ("Total R$ 40,00", "Total R$ 90,00", false),
+        // A question is never a count or progress, even when it looks like one.
+        ("Excluir 3 de 10 itens?", "Excluir 9 de 10 itens?", false),
+        ("Cancelar o pedido 1001/2026?", "Cancelar o pedido 1002/2026?", false),
+        // A date is not a count: the right side is a year, or another slash is glued to it.
+        ("Pedido 1001/2026", "Pedido 1002/2026", false),
+        ("Consulta 03/10/2026", "Consulta 04/10/2026", false),
     ])
     func countingIsForgivenButTheQuestionNumberIsNot(was: String, now: String, same: Bool) {
         func ask(_ line: String) -> AccessibilitySnapshot {
@@ -177,6 +183,28 @@ struct TargetIdentityTests {
                                 Self.element("b", .button, "AXButton", label: "Cancelar", y: 350, parent: "d", depth: 2)])
         }
         #expect((Self.carried("b", from: ask(was), to: ask(now)) != nil) == same, "'\(was)' -> '\(now)'")
+    }
+
+    /// Two rows with the SAME name and a step button: when the first goes away and the second moves up into its place,
+    /// the "+" now in that place belongs to the other row. The step-button exception only holds when the line keeps a
+    /// word of its own, with no digit, that no other line has; two "Unidades" have none, so the click is cut.
+    @Test func aStepButtonOnARepeatedLineNameIsNotKept() {
+        func form(_ lines: [(String, String, Double)]) -> AccessibilitySnapshot {
+            Self.screen(lines.enumerated().flatMap { index, line in
+                [Self.element("l\(index)", .staticText, "AXStaticText", value: line.0, y: line.2),
+                 Self.element("n\(index)", .staticText, "AXStaticText", value: line.1, x: 200, y: line.2),
+                 Self.element("b\(index)", .button, "AXButton", label: "+", x: 300, y: line.2)]
+            })
+        }
+        // Different names: each line has a word of its own, and the step button keeps the click.
+        let adultsBefore = form([("Adultos", "1", 100.0), ("Crianças", "0", 200.0)])
+        let adultsAfter = form([("Adultos", "2", 100.0), ("Crianças", "0", 200.0)])
+        #expect(Self.carried("b0", from: adultsBefore, to: adultsAfter) != nil)
+        // Same name twice: the first goes away and the second moves up; the "+" now there is the other row's.
+        let sameBefore = form([("Unidades", "1", 100.0), ("Unidades", "2", 200.0)])
+        let sameAfter = form([("Unidades", "2", 100.0)])
+        #expect(Self.carried("b0", from: sameBefore, to: sameAfter) == nil,
+                "two rows called Unidades cannot tell which one is left")
     }
 
     @Test func aTextALinkAndACellWithoutANameAreTheirValue() {
@@ -250,6 +278,8 @@ struct TargetIdentityTests {
         ([["Ana", "faltam 3 arquivos"], ["Bruno", "online"]], [["Ana", "faltam 2 arquivos"], ["Bruno", "online"]], true),
         // But a number that names the item is not a count: it still tells another item.
         ([["Ana", "Pedido 3"], ["Bruno", "online"]], [["Ana", "Pedido 30"], ["Bruno", "online"]], false),
+        // A list scrolled by one: every row moved up, and the count alone must not carry a click to the next row.
+        ([["Aula 1 de 10"], ["Aula 2 de 10"], ["Aula 3 de 10"]], [["Aula 2 de 10"], ["Aula 3 de 10"], ["Aula 4 de 10"]], false),
     ] as [([[String]], [[String]], Bool)])
     func aRowIsKnownByATextOnlyItHas(before: [[String]], after: [[String]], same: Bool) {
         #expect((Self.carried("b0", from: Self.rows(before), to: Self.rows(after), clocksForgiven: true) != nil) == same)
