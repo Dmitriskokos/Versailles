@@ -654,7 +654,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                 steps.removeFirst()
                 if isThere == nil, steps.isEmpty { missing = SpokenMessages.windowLeft() }
             } else {
-                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place, failure: menuCommand.lastPlacementFailure()) : ScreenOutOfReach.systemWindow.message()
+                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place, failure: menuCommand.lastPlacementFailure(), on: fastPath.system) : ScreenOutOfReach.systemWindow.message()
             }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)

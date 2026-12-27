@@ -308,6 +308,7 @@ extension WindowsSessionAssembly {
             self?.uiOverlay?.showOpenMicrophone(remaining: shown.remaining, total: shown.total, face: shown.face)
         }
         wake.connect(controller) { [weak self, weak wake] until in
+            self?.keepSound(forTheOpenWindow: until != nil)
             pill.windowChanged(until: until, total: WakeSettings.load().followUpSeconds)
             if until == nil, let ends = wake?.windowEnds, ends <= clock.now { self?.recentRequest.forgetLine() }
             wake?.windowEnds = until
