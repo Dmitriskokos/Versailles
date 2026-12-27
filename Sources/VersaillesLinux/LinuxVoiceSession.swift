@@ -233,7 +233,10 @@ extension WindowsSessionAssembly {
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
-        dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
+        dependencies.voiceFailureMessage = { [weak self] in
+            // The words were kept for a model that never came: nobody read them.
+            LinuxSpeech.whyItFailed($0) ?? (self?.voiceModelFailed == true ? VoiceProblem.preparationFailed.message(on: .linux) : nil)
+        }
         dependencies.sound = listeningVolume
         dependencies.soundSilencer = listeningVolume
         dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
@@ -652,6 +655,8 @@ extension WindowsSessionAssembly {
 
     // MARK: - What hears and what speaks
 
+    private var voiceModelFailed: Bool { stateLock.withLock { voiceState.parakeet?.didFailToLoad == true } }
+
     /// The model chosen for this computer, and the only one opened: the other one never read again in time what this one did not
     /// understand. With none in use, it leaves the memory. Nil for a model that was removed: a session made before that still asks
     /// for it, and it would be told as damaged.
@@ -663,9 +668,10 @@ extension WindowsSessionAssembly {
         guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock {
             if let engine = voiceState.parakeet, engine.folder == folder, !engine.didFailToLoad { return engine }
-            let engine = LinuxParakeet.engine(in: folder, threads: LinuxParakeet.threads(for: model), waits: true,
-                                              verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
-                                              onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
+            let engine = test.parakeet?(folder)
+                ?? LinuxParakeet.engine(in: folder, threads: LinuxParakeet.threads(for: model), waits: true,
+                                        verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+                                        onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
             voiceState.parakeet = engine
             return engine
         }

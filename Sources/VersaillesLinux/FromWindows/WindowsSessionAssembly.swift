@@ -265,6 +265,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
         /// In the place of the models and the services that write what is said.
         var recognizer: (any OnDeviceSpeechRecognizing)?
+        /// The voice model of this folder.
+        var parakeet: (@Sendable (URL) -> WindowsParakeet)?
         /// What the listening for the name hears with, and its clock.
         var nameMicrophone: (any AudioInput)?
         var clock: (any WakeClock)?
