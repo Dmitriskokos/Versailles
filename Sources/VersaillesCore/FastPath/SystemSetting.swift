@@ -71,8 +71,9 @@ package enum SystemSetting: Sendable, Equatable {
     private static let darkNames = [["modo", "escuro"], ["tema", "escuro"], ["dark", "mode"], ["dark", "theme"]]
     private static let lightNames = [["modo", "claro"], ["tema", "claro"], ["light", "mode"], ["light", "theme"]]
     /// What may follow without changing whose setting it is.
-    private static let ofThisComputer: [[String]] = ["mac", "computador", "sistema", "windows", "pc"].flatMap { [["do", $0], ["no", $0]] }
-        + ["mac", "computer", "pc"].flatMap { [["on", "my", $0], ["on", "the", $0]] }
+    private static let ofThisComputer: [[String]] = ["mac", "computador", "sistema", "windows", "pc", "linux", "ubuntu"].flatMap { [["do", $0], ["no", $0]] }
+        + ["mac", "computer", "pc", "linux", "ubuntu"].flatMap { [["on", "my", $0], ["on", "the", $0]] }
+        + [["on", "linux"], ["on", "ubuntu"]]
 
     private static func appearance(_ words: ArraySlice<String>) -> Self? {
         // "turn dark mode off" is "turn off dark mode".
