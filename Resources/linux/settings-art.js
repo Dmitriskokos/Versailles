@@ -82,26 +82,35 @@ const SIGNS = {
         for (const y of [-.2, .02]) for (const x of [-.42, -.21, 0, .21, .42]) dot(cr, x, y, .07);
         stroke(cr, [[-.26, .23], [.26, .23]]);
     },
-    paste(cr) {
-        box(cr, -.42, -.5, .6, .76, .1);
-        cr.stroke();
-        box(cr, -.18, -.26, .6, .76, .1);
-        cover(cr);
-        stroke(cr, [[-.03, -.02], [.27, -.02]], [[-.03, .2], [.27, .2]]);
+    /** The same keyboard, as large as the other signs of the choices. */
+    typing(cr) {
+        cr.scale(.8, .8);
+        SIGNS.keyboard(cr);
     },
-    foreground(cr, light) {
-        box(cr, -.52, -.42, 1.04, .84, .13);
-        cr.stroke();
-        box(cr, -.52, -.42, 1.04, .22, .08);
-        cr.setSource(light(1));
+    /** What is held to be pasted, paler, and the page in front of it. */
+    paste(cr, light) {
+        box(cr, -.2, -.54, .68, .9, .12);
+        cr.setSource(light(.45));
         cr.fill();
-    },
-    background(cr) {
-        box(cr, -.5, -.46, .74, .6, .1);
-        cr.stroke();
-        box(cr, -.24, -.16, .74, .6, .1);
+        cr.setSource(light(1));
+        box(cr, -.46, -.24, .64, .82, .1);
         cover(cr);
-        stroke(cr, [[-.24, .04], [.5, .04]]);
+        stroke(cr, [[-.29, .08], [.01, .08]], [[-.29, .27], [.01, .27]]);
+    },
+    /** A window, with the buttons of its corner. */
+    foreground(cr, light) {
+        box(cr, -.52, -.4, 1.04, .8, .14);
+        cr.setSource(light(.6));
+        cr.stroke();
+        cr.setSource(light(1));
+        for (const x of [-.33, -.19, -.05]) dot(cr, x, -.22, .05);
+    },
+    /** What is behind shows only its edge. */
+    background(cr, light) {
+        box(cr, -.47, -.22, .94, .74, .13);
+        cr.stroke();
+        cr.setSource(light(.75));
+        stroke(cr, [[-.34, -.37], [.34, -.37]], [[-.23, -.52], [.23, -.52]]);
     },
     computer(cr) {
         box(cr, -.52, -.44, 1.04, .7, .1);
@@ -337,9 +346,21 @@ function shadow(cr, x, y, width, height, radius, [r, g, b, a], spread) {
     }
 }
 
+/** A light with no edge: a circle blurred by `spread`, as the Mac draws it. */
+function blot(cr, x, y, radius, rgb, alpha, spread) {
+    const glow = new Cairo.RadialGradient(x, y, 0, x, y, radius + 2 * spread);
+    const [r, g, b] = [rgb >> 16, rgb >> 8 & 255, rgb & 255].map(part => part / 255);
+    // How much is left at each distance from the edge, in spreads.
+    for (const [away, left] of [[-2, 1], [-1.5, .93], [-1, .84], [-.5, .69], [0, .5], [.5, .31], [1, .16], [1.5, .07], [2, 0]])
+        glow.addColorStopRGBA((radius + away * spread) / (radius + 2 * spread), r, g, b, alpha * left);
+    cr.setSource(glow);
+    cr.arc(x, y, radius + 2 * spread, 0, TURN);
+    cr.fill();
+}
+
 /** How a theme draws the bar, small, over a piece of wallpaper: `PillThemePreview` on the Mac. */
 export function themePreview(theme, word) {
-    const ROOM = 8, WIDTH = 146, HEIGHT = 48, PILL = {x: 10, y: 8, width: 126, height: 32};
+    const ROOM = 12, WIDTH = 146, HEIGHT = 48, PILL = {x: 10, y: 8, width: 126, height: 32};
     const art = picture(WIDTH, HEIGHT + 2 * ROOM, (cr, _width, _height, area) => {
         const style = Adw.StyleManager.get_default(), {dark} = style;
         const colours = palette({theme, isDesktopDark: dark, hasContrast: style.high_contrast});
@@ -348,11 +369,18 @@ export function themePreview(theme, word) {
         cr.setSource(fade(new Cairo.LinearGradient(0, 0, WIDTH, HEIGHT), dark ? [0x162954, 0x2c4b85, 0x452c6b] : [0x8ec5ff, 0xc2d8ff, 0xb7a8ff]));
         cr.fill();
         for (const [x, y, radius, rgb, alpha] of [[37, 18, 24, dark ? 0x3b82f6 : 0x38bdf8, .45], [107, 34, 22, dark ? 0xa855f7 : 0x6366f1, .38]]) {
-            paint(cr, rgb, alpha);
-            dot(cr, x, y, radius);
+            blot(cr, x, y, radius, rgb, alpha, 6);
         }
-        // Through the clear one the wallpaper is seen, not a shadow.
-        if (!colours.isGlass) shadow(cr, PILL.x, PILL.y + 2, PILL.width, PILL.height, PILL.height / 2, [0, 0, 0, colours.shadows[0][2][3] * .45], 5);
+        cr.save();
+        // Through the clear one the wallpaper is seen, not its own shadow.
+        if (colours.isGlass) {
+            capsule(cr, PILL.x, PILL.y, PILL.width, PILL.height, PILL.height / 2);
+            cr.rectangle(0, -ROOM, WIDTH, HEIGHT + 2 * ROOM);
+            cr.setFillRule(Cairo.FillRule.EVEN_ODD);
+            cr.clip();
+        }
+        shadow(cr, PILL.x, PILL.y + 2, PILL.width, PILL.height, PILL.height / 2, [0, 0, 0, colours.shadows[0][2][3] * .45], 5);
+        cr.restore();
         cr.translate(PILL.x, PILL.y);
         // The light one has frosted glass under its colour: the wallpaper does not come through.
         if (colours.isLight && !colours.isGlass) {

@@ -85,6 +85,54 @@ private extension Bench {
     }
 }
 
+@Suite struct LinuxProviderEditorTests {
+    private func isEditing(_ bench: Bench) async -> Bool {
+        await bench.settings.lines.contains { if case .button("provider.back", _, _, _) = $0 { true } else { false } }
+    }
+
+    /// As on the Mac: a window that opens has the first provider that decides open. One already there stays where the person was.
+    @Test func aNewWindowOpensOnTheMainProvider() async throws {
+        let bench = try Bench(saved: [.jev(), .quebraGalho()])
+        defer { bench.end() }
+        await bench.settings.show(isNew: true)
+        #expect(await isEditing(bench))
+        #expect(await bench.settings.lines.contains(.group(try #require(ConfiguredProvider.jev().displayName))))
+        await bench.take("provider.back\t")
+        await bench.settings.show()
+        #expect(await !isEditing(bench))
+        #expect(await bench.settings.isOpen)
+        await bench.take("window.closed\t")
+        #expect(await !bench.settings.isOpen)
+        await bench.settings.show(at: "provider.localOnly", isNew: true)
+        #expect(await !isEditing(bench), "who comes for one control finds it")
+    }
+
+    /// The guide asked for from Settings has its own beginning.
+    @Test func theGuideHasTheListAndNotWhatWasBeingChanged() async throws {
+        let bench = try Bench(saved: [.jev()])
+        defer { bench.end() }
+        await bench.settings.show(isNew: true)
+        #expect(await isEditing(bench))
+        await bench.settings.show(welcome: true)
+        for _ in 1..<4 { await bench.take("welcome.next\t") }
+        #expect(await bench.settings.lines.contains { if case .setup(4, _, _, _, _, _, _) = $0 { true } else { false } })
+        #expect(await !isEditing(bench))
+    }
+
+    /// What is over the list, and under it, is there while one is changed too.
+    @Test(arguments: ["pt-BR", "en-US"]) func theEditorIsWithinTheList(_ language: String) async throws {
+        let bench = try Bench(languages: [language], saved: [.jev()])
+        defer { bench.end() }
+        try LocalOnlyChoice.set(true, in: bench.welcome)
+        await bench.settings.show()
+        let list = await bench.settings.providersPage
+        await bench.take("provider.edit:jev\t")
+        let editor = await bench.settings.providersPage
+        #expect(editor.contains(.toggle("provider.localOnly", true, side: .left)))
+        #expect(editor.last == list.last)
+    }
+}
+
 @Suite struct LinuxKeyringTests {
     @Test func theFileThatCannotBeReadIsNamedAsItIsHere() async throws {
         let bench = try Bench()

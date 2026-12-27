@@ -1,7 +1,7 @@
 /* ShellWindow and ShellView. Relative type keeps the desktop text scale: 1rem is 14.67 points of the Mac. */
 .versailles {
     --paper: #ffffff;
-    --ink: rgb(0 0 0 / 85%);
+    --ink: rgb(0 0 0 / 83.5%);
     --strong: rgb(0 0 0 / 70%);
     --soft: rgb(0 0 0 / 51%);
     --secondary: var(--soft);
@@ -11,7 +11,7 @@
     --error: #91000f;
     --success: #087542;
     --graphite: #142449;
-    /* The label colour of the Mac is 85% of black, and what follows is a part of it, so that it is right over the guide too. */
+    /* The label colour of the Mac is 83.5% of black, and what follows is a part of it, so that it is right over the guide too. */
     --edge: rgb(0 0 0 / 7.6%);
     --field-edge: rgb(0 0 0 / 14%);
     --tab-fill: rgb(0 0 0 / 4.3%);
@@ -21,6 +21,8 @@
     --card-chosen: rgb(0 0 0 / 6.4%);
     --button-alone: rgb(0 0 0 / 5.9%);
     --button-on-card: rgb(0 0 0 / 3.3%);
+    --field-fill: rgb(255 255 255 / 30%);
+    --field-line: rgb(0 0 0 / 7.5%);
     --switch-off: rgb(0 0 0 / 4.2%);
     --switch-edge: rgb(0 0 0 / 8%);
     --capsule: 999px;
@@ -34,9 +36,9 @@
 }
 .versailles.night {
     --paper: #1e1e1e;
-    --ink: rgb(255 255 255 / 85%);
-    --strong: rgb(255 255 255 / 80%);
-    --soft: rgb(255 255 255 / 55%);
+    --ink: rgb(255 255 255 / 86.5%);
+    --strong: rgb(255 255 255 / 82.5%);
+    --soft: rgb(255 255 255 / 59%);
     --accent: #a8edff;
     --on-accent: #142449;
     --warning: #ffbd7a;
@@ -51,11 +53,13 @@
     --card-chosen: rgb(255 255 255 / 6.4%);
     --button-alone: rgb(255 255 255 / 20%);
     --button-on-card: rgb(255 255 255 / 20%);
+    --field-fill: rgb(255 255 255 / 16.5%);
+    --field-line: rgb(255 255 255 / 24%);
     --switch-off: rgb(255 255 255 / 20.8%);
     --switch-edge: rgb(255 255 255 / 6.5%);
 }
-.versailles.contrast { --paper: white; --ink: black; --strong: black; --soft: black; --edge: rgb(0 0 0 / 50%); --field-edge: black; --switch-edge: rgb(0 0 0 / 60%); }
-.versailles.night.contrast { --paper: black; --ink: white; --strong: white; --soft: white; --edge: rgb(255 255 255 / 50%); --field-edge: white; --switch-edge: rgb(255 255 255 / 60%); }
+.versailles.contrast { --paper: white; --ink: black; --strong: black; --soft: black; --edge: rgb(0 0 0 / 50%); --field-edge: black; --field-fill: transparent; --field-line: black; --switch-edge: rgb(0 0 0 / 60%); }
+.versailles.night.contrast { --paper: black; --ink: white; --strong: white; --soft: white; --edge: rgb(255 255 255 / 50%); --field-edge: white; --field-fill: transparent; --field-line: white; --switch-edge: rgb(255 255 255 / 60%); }
 /* Where the Mac writes the second line stronger. */
 .versailles .page-confirmations .detail.strong { --secondary: var(--ink); }
 .versailles .page-providers, .versailles .page-permissions, .versailles .page-shortcut, .versailles .strong, .versailles.guide { --secondary: var(--strong); }
@@ -69,7 +73,7 @@
 .versailles undershoot, .versailles overshoot { background: none; box-shadow: none; }
 .versailles .dim-label { color: var(--secondary); opacity: 1; }
 .versailles .detail { color: var(--secondary); font-size: var(--callout); }
-.versailles .caption { font-size: var(--caption); color: var(--secondary); }
+.versailles .caption { font-size: var(--caption); line-height: 1.05; color: var(--secondary); }
 .versailles .heading { font-size: var(--body); font-weight: 700; }
 .versailles .row-title { font-size: var(--row); font-weight: 650; }
 .versailles :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -106,7 +110,7 @@
 }
 .panel > row.activatable:hover { background: var(--surface-fill); }
 .panel > row.choice { padding: 9px 12px; border-radius: 12px; }
-.panel > row.theme { padding: 4px 14px; }
+.panel > row.theme { padding: 0 14px; }
 .panel > row.choice, .panel > row.theme, .panel > row.choice:hover, .panel > row.theme:hover { background: var(--card-fill); }
 .panel > row.theme .row-title, .panel > row.permission .row-title { font-size: .9545rem; }
 .panel > row.chosen, .panel > row.chosen:hover { background: var(--card-chosen); box-shadow: inset 0 0 0 2px var(--accent); }
@@ -129,6 +133,9 @@
 .versailles .status.missing, .versailles .now { color: var(--ink); font-size: var(--callout); font-weight: 550; }
 .versailles .strong-detail { color: var(--strong); font-size: var(--callout); }
 .versailles separator { min-height: 1px; background: var(--edge); }
+.versailles .editor .command.link { font-size: var(--callout); font-weight: 550; }
+.versailles .goes-on { margin-top: -6px; }
+.page-appearance .caption { margin-top: 4px; }
 /* `WordChip` */
 .versailles .chip { min-height: 28px; padding: 0 3px 0 12px; border-radius: var(--capsule); font-size: var(--callout); font-weight: 550; background: var(--button-fill, var(--button-alone)); box-shadow: inset 0 0 0 1px var(--field-edge); }
 .versailles .chip.lit { background: alpha(var(--accent), .16); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -254,15 +261,17 @@
 .versailles entry, .versailles passwordentry, .versailles searchentry, .versailles .card {
     min-height: 0;
     padding: 9px 13px;
-    background: transparent;
+    background: var(--field-fill);
     border-radius: 12px;
     color: var(--ink);
-    box-shadow: inset 0 0 0 1px var(--field-edge);
+    box-shadow: inset 0 0 0 1px var(--field-line);
 }
 .versailles entry:focus-within, .versailles passwordentry:focus-within, .versailles searchentry:focus-within, .versailles .card:focus-within {
     box-shadow: inset 0 0 0 2px var(--accent);
     outline: none;
 }
+.versailles.night entry > text > placeholder, .versailles.night passwordentry > text > placeholder { color: rgb(255 255 255 / 58%); opacity: 1; }
+.versailles entry.of-words > text > placeholder { color: var(--strong); opacity: 1; }
 /* The text has its own room inside. */
 .versailles .card { padding: 0; }
 .versailles textview, .versailles textview text { background: transparent; color: var(--ink); }
@@ -279,6 +288,9 @@
 /* Under what `guideGlass` draws. */
 .versailles.guide { background: #f7fcff; border-radius: 43px; }
 .versailles.guide.night { background: #192226; }
+/* Over the glass a button has less of its own. */
+.versailles.guide { --button-alone: rgb(0 0 0 / 3.3%); }
+.versailles.guide.night { --button-alone: rgb(255 255 255 / 21.5%); }
 .versailles.guide.contrast { background: var(--paper); }
 .versailles.guide.maximized, .versailles.guide.fullscreen, .versailles.guide.tiled { border-radius: 0; }
 .guide-header { padding: 20px 34px; min-height: 34px; }
@@ -288,9 +300,11 @@
 .dot.reached { background: var(--accent); }
 .dot.current { min-width: 29px; }
 .story .hero, .story .short-title, .story .step-title { font-weight: 700; letter-spacing: -1.7px; }
-.story .hero { font-size: 3.409rem; letter-spacing: -2px; }
-.story .short-title { font-size: 2.523rem; }
-.story .step-title { font-size: 3rem; }
+/* What is under a title comes as near as there: a line of the system has more room of its own. */
+.story .hero { font-size: 3.409rem; letter-spacing: -2px; line-height: .975; margin-bottom: -3px; }
+.story .short-title { font-size: 2.523rem; margin-bottom: -3px; }
+.story .step-title { font-size: 3rem; margin-bottom: -5px; }
+.story > .detail { margin-top: -1px; }
 /* 23 from one line to the next, as there: the face of the system has 19.4 by itself. */
 .story .intro, .story .body-copy { color: var(--strong); letter-spacing: -.5px; line-height: 1.188; font-size: 1.091rem; }
 .story .intro { font-size: 1.159rem; line-height: 1.166; }
@@ -313,16 +327,17 @@
     font-size: 1.023rem;
     font-weight: 650;
     color: white;
-    padding: 0 24px;
+    padding: 0 25px;
 }
-/* Each layer of it is seen through by itself, as there: all at once it would be paler. */
-.versailles .footer .next:disabled { opacity: 1; background: linear-gradient(107deg, rgb(75 77 82 / 46%), rgb(43 47 55 / 46%) 50%, rgb(21 23 31 / 46%)); color: rgb(255 255 255 / 46%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%); text-shadow: none; }
+.versailles .footer .next:disabled { opacity: 1; background: linear-gradient(107deg, #596070, #404858); color: #abadb5; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%); text-shadow: none; }
+.versailles.night .footer .next:disabled { background: linear-gradient(107deg, #384051, #1f273b); color: #9c9fa6; }
 /* The light under the button is under its sign too. */
 .versailles .footer .next .mark { border-radius: 50%; box-shadow: 0 4px 10px alpha(var(--accent), .2); }
 .versailles .footer .next:disabled .mark { opacity: .46; box-shadow: none; }
 .versailles.contrast .footer .next { background: var(--accent); color: var(--paper); text-shadow: none; }
 .versailles.contrast .footer .next:disabled { background: transparent; color: rgb(from var(--ink) r g b / 46%); box-shadow: inset 0 0 0 1px var(--edge); }
 .versailles .footer .back { min-width: 46px; min-height: 46px; padding: 0; }
+.versailles:not(.night) .footer .back { background: transparent; }
 .compact .footer { padding: 8px 16px 16px; }
 .compact .guide-header { padding: 12px 16px; }
 .compact .story .hero, .compact .story .step-title, .compact .story .short-title { font-size: 2.2rem; }

@@ -153,6 +153,14 @@ extension WindowsSettings {
         own.heard.isEmpty ? [] : [.row(text("Ouvi", "Heard"), "“\(own.heard)”")]
     }
 
+    /// As on the Mac: the first provider that decides is the one most often changed.
+    func openOnTheMain() async {
+        guard !provider.isUnreadable, let first = provider.configuration.groupedForUI(preferredLanguages: languages).first?.entries.first?.provider else { return }
+        await openProviderEditor(first.id)
+    }
+
+    var editsWithinTheList: Bool { true }
+
     func ownLines(of section: SettingsSection) -> [SettingsLine] {
         guard section == .voice, let answers = own.answers, let model = answers.models.first else { return [] }
         let size = "\(model.downloadBytes / 1_000_000) MB", phase = own.answersPhase, id = "answers."

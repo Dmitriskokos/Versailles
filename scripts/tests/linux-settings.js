@@ -180,7 +180,10 @@ check(named('key').text === '', 'Nor does it come back after that');
 // The window goes down to its widest row and no further.
 const least = () => window.content.measure(Gtk.Orientation.HORIZONTAL, -1)[0];
 draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\ngroup\tOffline\tNo internet\twords\nrow\tModel\tFast.\tvoice\nstatus\taccent\trecommended for this computer\nbutton\tget\tDownload\n${close}`, 'voices');
+check(words.find(w => w.label === 'recommended for this computer').get_layout().get_line_count() === 1, 'What is recommended is in one line where there is room');
+settings.drawn.get('voices').layout(true);
 check(least() <= 320, `What is recommended goes to another line before it is cut, not ${least()}`);
+settings.drawn.get('voices').layout(false);
 draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\nrow\tTest\nbutton\tpaid\tA real call, which may cost a few cents more\n${close}`, 'voices');
 check(least() > 320 && window.width_request === least(), 'The window is as wide as its widest row at least');
 draw(noField('l'), 'keys');
@@ -200,6 +203,17 @@ check(before.get_y() - needs.get_y() - needs.get_height() <= 8 && bounds('One is
 // Every row of the step of the voice keeps its name, and only the wave has none.
 draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare\nlevel\nbutton\ttest\tTest\nrow\tModel\tFast\tvoice\nbutton\tget\tDownload\nrow\t\tSilent\t\tbare\nswitch\tsilent\t1\t\t\tleft', null);
 check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
+
+// All of a provider is in one card, with what goes for all of them after it.
+draw(`window\tExample\npage\tproviders\tProviders\nrow\t\tWho decides\t\tbare\ngroup\tOmega\nbutton\tprovider.back\tList\tlink\nrow\tActive\tNot saved\nstatus\tkey\tKey saved\nswitch\tprovider.edit.enabled\t1\nrow\tAddress\thttps://example.test/v1\nrow\tKey\tKept here\nsecret\tprovider.edit.key\t0\tNew key\nrow\tWhere\thttps://example.test/keys\nbutton\tprovider.keyPage:a\tGet a key\tlink\n`
+    + `row\tModel\t\ntext\tprovider.edit.model\talpha-1\t260\tName\nbutton\tprovider.edit.models\tList models\nrow\t\tTesting saves\nbutton\tprovider.edit.test\tTest\nbutton\tprovider.edit.save\tSave\tmain\nrow\tReal call\tIt is paid\nbutton\tprovider.edit.paidTest\tTest with money\nrow\t\tThey hear you\t\tbare\n${close}`, 'providers', 900);
+const inCard = name => named(name).get_ancestor(Gtk.ListBoxRow), theCard = inCard('provider.back'), keyField = place(named('provider.edit.key')), nameField = place(named('provider.edit.model'));
+check(['provider.edit.enabled', 'provider.edit.key', 'provider.keyPage:a', 'provider.edit.model', 'provider.edit.save', 'provider.edit.paidTest'].every(name => inCard(name) === theCard), 'The editor is one card');
+check(!words.find(w => w.label === 'They hear you').get_ancestor(Gtk.ListBox) && bounds('They hear you').get_y() > place(named('provider.edit.paidTest')).get_y(), 'What goes for all of them is after the card');
+check(place(named('provider.back')).get_x() < bounds('Omega').get_x() && place(named('provider.edit.enabled')).get_x() < bounds('Active').get_x() && Math.abs(middle(bounds('Active')) - middle(bounds('Omega'))) < 2, 'The way back, the name and the switch are in one line');
+check(keyField.get_width() > 760 && bounds('Kept here').get_y() > keyField.get_y() && place(named('provider.edit.models')).get_x() > nameField.get_x() + nameField.get_width(), 'The key takes the width, and the model leaves room for its button');
+check(place(named('provider.edit.save')).get_x() < place(named('provider.edit.test')).get_x() && bounds('Testing saves').get_x() > place(named('provider.edit.test')).get_x(), 'Whoever saves comes first, and what the test does last');
+check(!words.some(w => ['Address', 'Where', 'Real call', 'Not saved'].includes(w.label)), 'The buttons and the address say it by themselves');
 
 // What no choice changes is written on the page, with no card, under its lock.
 draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nrow\t\tPasswords\t\tbare\nnote\tNobody turns it off\n${close}`, 'asking');
