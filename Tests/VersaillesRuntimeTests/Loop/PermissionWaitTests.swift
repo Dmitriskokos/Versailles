@@ -67,7 +67,7 @@ struct PermissionWaitTests {
         let executor = ActionExecutor(
             input: input, applications: apps, accessibility: FakeAccessibilityReader(), eventBus: EventBus(),
             configuration: ActionExecutorConfiguration(), clock: RecordingClock(),
-            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) })
+            style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) }, system: .mac)
         let url = Self.home.appendingPathComponent(folder, isDirectory: true)
 
         let step = Task {
