@@ -35,10 +35,11 @@ struct RestOfTheSentenceTests {
     }
 
     /// Called with "aumenta o volume", which ran at the pause.
-    private func wentOn(with rest: String, isBack: Bool) async -> (calls: [WakeActivation], takenBack: Int) {
+    private func wentOn(with rest: String, isBack: Bool, answers: Set<String> = []) async -> (calls: [WakeActivation], takenBack: Int) {
         let session = ScriptedPresence(), controller = controller(for: session)
         var calls: [WakeActivation] = [], takenBack = 0
         controller.open = { calls.append($0); return true }
+        controller.isAnswerToTheLastRequest = { answers.contains($0) }
         controller.takeBackTheLastRequest = {
             #expect(calls.isEmpty, "before anything of the whole sentence")
             takenBack += 1
@@ -61,6 +62,14 @@ struct RestOfTheSentenceTests {
         #expect(takenBack == 1 && calls.map(\.request) == ["aumenta o volume " + rest])
         // Only what stayed done is told.
         #expect(calls.first?.continuesLastAction == !isBack && (calls.first?.goesOnWith == nil) == isBack)
+    }
+
+    /// The last request asked something, and this is for its question: nothing is undone, and nothing asked again.
+    @Test("an answer is not the rest of the sentence", arguments: ["sim", "não"])
+    func anAnswer(words: String) async {
+        let (calls, takenBack) = await wentOn(with: words, isBack: true, answers: ["sim", "não"])
+        #expect(takenBack == 0 && calls.isEmpty)
+        #expect(await wentOn(with: "da televisão", isBack: true, answers: ["sim", "não"]).takenBack == 1)
     }
 
     @Test func anotherRequestTakesNothingBack() async {

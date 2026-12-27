@@ -192,18 +192,27 @@ private struct Asking: TurnRouter, ScreenlessRouting {
 private struct Person {
     let world: World, locale: String, asked = Box<[Asking.Asked]>([]), notes = Box<[String]>([])
     private let recent = RecentRequest(), journal = ActionJournal(), waits = PassedWaits()
+    /// Asked before each step, and the answer it has. Nil: the real gate, which asks nothing about these.
+    var answer: LoopFakeOverlay.ConfirmationBehavior?
 
     init(_ state: World.State = .init(), hasPlayer: Bool = true, locale: String = "pt-BR") { (world, self.locale) = (World(state, hasPlayer: hasPlayer), locale) }
 
     var rules: RequestAtAPause { RequestAtAPause(fastPath: world.fastPath, applicationNames: { World.apps.snapshot().map(\.displayName) }, locale: locale) }
+
+    private var gate: any StepGate {
+        guard answer != nil else { return SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()) }
+        return FakeStepGate { step, _ in
+            .confirm(request: ConfirmationRequest(id: UUID(), summary: "Confirma?", risk: .medium, step: step, expiresAt: Date().addingTimeInterval(60)))
+        }
+    }
 
     func ask(_ text: String, continues: Bool = false, after last: SessionCoordinator.TurnDone? = nil) async -> SessionCoordinator.TurnDone {
         let fastPath = world.fastPath
         let session = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: Asking(engine: TurnRouterEngine(fastPath: fastPath, settings: [.volume]), world: world, asked: asked), controls: world.controls,
-                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(customHandler: { [world] in world.run($0) }),
-                observer: world, voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .approve()), journal: journal, eventBus: EventBus(),
+                gate: gate, executor: FakeStepExecutor(customHandler: { [world] in world.run($0) }),
+                observer: world, voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: answer ?? .approve()), journal: journal, eventBus: EventBus(),
                 diagnostics: { [notes] line in notes.update { $0.append(line) } }, mediaPlayback: world, sound: world, recentRequest: recent, applications: world),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
             applicationResolver: fastPath.appResolver, system: .mac, timeSource: waits.source)
@@ -221,6 +230,7 @@ private struct Person {
     /// As `WakeController` does it.
     func say(_ beginning: String, thenAllOf sentence: String) async {
         let done = await ask(beginning)
+        if let words = rules.wordsLeft(after: beginning, in: sentence), done.isAnswered(by: words) { return }
         switch rules.rest(of: beginning, in: sentence, opened: done.hasOpened) {
         case .nothing: break
         case let .request(rest, continues): _ = await ask(rest, continues: continues, after: done)
@@ -374,6 +384,29 @@ struct SentenceInTwoTests {
     @Test("a number, whole or half said, waits for the silence", arguments: ["volume em", "volume para", "volume em 5", "volume em 50", "volume para 80", "volume 50", "aumenta o volume para", "aumenta o volume para 8",
                                                                               "aumenta o volume para 80", "coloca o volume em", "coloca o volume em 30", "volume no máximo"])
     func numbersWait(request: String) { #expect(!Person().rules.mayRun(request, isCalled: true)) }
+
+    /// What ran at the pause asked something: a "sim" or a "não" right after is for the question, and not half of the sentence.
+    @Test("an answer is not the rest of the sentence", arguments: ["aumenta o volume", "próxima aba", "abre a pasta downloads", "abre a calculadora"], ["sim", "não", "pode", "Sim."])
+    func anAnswer(beginning: String, words: String) async {
+        let isYes = words != "não"
+        var cut = Person(), alone = Person()
+        (cut.answer, alone.answer) = (isYes ? .approve() : .deny(), isYes ? .approve() : .deny())
+        await cut.say(beginning, thenAllOf: beginning + " " + words)
+        await alone.say(beginning)
+        #expect(World.difference(cut.world.state.value, alone.world.state.value) == "" && (cut.world.state.value == World.State()) == !isYes)
+        #expect(cut.asked.value.isEmpty && !cut.notes.value.contains { $0.contains("taken back") })
+    }
+
+    /// The same words with nothing asked, and other words after a question, are still of the sentence.
+    @Test func onlyAnAnswerIsLeftOut() async {
+        let unasked = Person()
+        await unasked.say("aumenta o volume", thenAllOf: "aumenta o volume não")
+        #expect(unasked.notes.value.contains("taken back at a pause=true") && unasked.world.state.value == World.State())
+        var asked = Person()
+        asked.answer = .approve()
+        await asked.say("aumenta o volume", thenAllOf: "aumenta o volume da televisão")
+        #expect(asked.asked.value.map(\.text) == ["aumenta o volume da televisão"] && asked.world.state.value == World.State())
+    }
 
     @Test func whatCouldNotBeTakenBackIsTold() async {
         let person = Person()

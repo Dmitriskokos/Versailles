@@ -446,6 +446,7 @@ final class AppComposition {
             return HeardVoice.opensOrClosesByName($0, fastPath: local, locale: WakeSettings.recognizerLocale())
         }
         controller.isItsTargetHere = isItsTargetHere
+        controller.isAnswerToTheLastRequest = { [weak self] in self?.lastTurnDid?.isAnswered(by: $0) == true }
         controller.takeBackTheLastRequest = { [weak self] in await self?.lastTurnDid?.takeBack() ?? false }
         controller.measure = { await VoiceInTheRoom.measure(inTheWindow: $0) }
         controller.measureBySound = { VoiceInTheRoom.measureBySound(inTheWindow: $0) }

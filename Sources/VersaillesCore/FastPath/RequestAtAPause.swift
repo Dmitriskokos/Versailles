@@ -103,6 +103,12 @@ public struct RequestAtAPause: Sendable {
         return live.atThePause(transcript(order)).first?.clause == .open || OpeningTakenBack.application(in: order, locale, fastPath) != nil
     }
 
+    /// The words of `sentence` after `done`, when it was written the same again.
+    public func wordsLeft(after done: String, in sentence: String) -> String? {
+        let known = LiveSpeechTokens(done).words, said = LiveSpeechTokens(sentence)
+        return said.words.starts(with: known) && said.words.count > known.count ? said.text(from: known.count) : nil
+    }
+
     /// What is left of `sentence`, read again from its first word, once `done` ran at a pause of it. `opened`: the app it asked for
     /// did come to the front.
     public func rest(of done: String, in sentence: String, opened: Bool = true) -> Rest {

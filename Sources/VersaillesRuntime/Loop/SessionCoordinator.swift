@@ -656,9 +656,12 @@ public actor SessionCoordinator {
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
         fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
+        fileprivate var asked: [ItemAct?]
         fileprivate var goBack: @Sendable () async -> Bool
         /// All of it undone, as if it had never been asked, with no session. False: some of it stays, and whoever goes on should be told of it.
         public func takeBack() async -> Bool { await goBack() }
+        /// Whether `words`, said since, are an answer to something this asked: then they are not the rest of its sentence.
+        public func isAnswered(by words: String) -> Bool { asked.contains { ConfirmationMatcher.isAnswer(words, to: $0) } }
         public var hasOpened: Bool {
             steps.contains {
                 switch $0 {
@@ -670,12 +673,14 @@ public actor SessionCoordinator {
         }
     }
     public var lastTurnDid: TurnDone {
-        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
             let isBack = await ways.takeBack(with: dependencies)
             diagnostics?("taken back at a pause=\(isBack)")
             return isBack
         })
     }
+    /// What the questions of this turn were about.
+    private var turnAsked: [ItemAct?] = []
     /// How to go back from what this turn does.
     private var turnWaysBack = WaysBack()
     private var waysBack: WaysBack {
@@ -2990,6 +2995,7 @@ public actor SessionCoordinator {
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
             turnWaysBack = WaysBack(recent: dependencies.recentRequest.moment)
+            turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
         }
@@ -9028,6 +9034,7 @@ public actor SessionCoordinator {
         }
 
         endedQuestion = (request.id, outcome, act)
+        turnAsked.append(act)
         overlayTask.cancel()
         invitation.cancel()
         endListeningForAnswer()

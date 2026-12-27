@@ -243,6 +243,8 @@ public final class WakeController {
     public var lastRequestOpened = true
     /// Undoes all that the last request did, when it was only the start of another (`RequestAtAPause.Rest.instead`). False: some of it stays.
     public var takeBackTheLastRequest: () async -> Bool = { false }
+    /// Whether some words answer what the last request asked: they are not the rest of its sentence, even said right after its pause.
+    public var isAnswerToTheLastRequest: (String) async -> Bool = { _ in false }
     /// Whether the person stopped the last request, told before ``requestEnded(madeRequest:)``: nothing more of its sentence is done.
     public var lastRequestWasStopped = false
     /// The orders of a sentence still being said, while the listening goes on.
@@ -1029,8 +1031,14 @@ public final class WakeController {
             activation.goesOnWith = ran.isEmpty ? nil : ran.joined(separator: ", ")
         }
         if let done = activation.goesOnWith, let said = activation.request {
-            let rest: String, continues: Bool
-            switch environment.requestAtAPause?()?.rest(of: done, in: said, opened: activation.hadOrdersWhileSaid || lastRequestOpened) {
+            let rest: String, continues: Bool, rules = environment.requestAtAPause?()
+            var left = rules?.rest(of: done, in: said, opened: activation.hadOrdersWhileSaid || lastRequestOpened)
+            if let words = rules?.wordsLeft(after: done, in: said) {
+                let started = requestsStarted, isAnswer = await isAnswerToTheLastRequest(words)
+                guard started == requestsStarted, settings.isActive else { return false }
+                if isAnswer { left = .nothing }
+            }
+            switch left {
             case let .request(left, goesOn)?: (rest, continues) = (left, goesOn)
             case let .instead(whole)?:
                 let started = requestsStarted, isBack = await takeBackTheLastRequest()
