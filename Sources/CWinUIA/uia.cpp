@@ -374,7 +374,7 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
         VARIANT name;
         name.vt = VT_BSTR;
         name.bstrVal = SysAllocString(L"#32770");
-        ComPtr<IUIAutomationCondition> isDialog, isDialogBox, either;
+        ComPtr<IUIAutomationCondition> isDialog, isDialogBox, either, isDocument;
         ComPtr<IUIAutomationElementArray> dialogs;
         const bool isMade = SUCCEEDED(uia->CreatePropertyCondition(UIA_IsDialogPropertyId, value, isDialog.out()))
             && SUCCEEDED(uia->CreatePropertyCondition(UIA_ClassNamePropertyId, name, isDialogBox.out()))
@@ -394,7 +394,10 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
         RECT page{};
         bool found = false;
         ComPtr<IUIAutomationElement> foundPage;
-        if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, value, isDocument.out()))
+        VARIANT document;
+        document.vt = VT_I4;
+        document.lVal = UIA_DocumentControlTypeId;
+        if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, document, isDocument.out()))
             && SUCCEEDED(root->FindFirst(TreeScope_Descendants, isDocument.get(), foundPage.out())) && foundPage
             && SUCCEEDED(foundPage->get_CurrentBoundingRectangle(&page)) && !IsRectEmpty(&page)) found = true;
         if (found) over = page;
