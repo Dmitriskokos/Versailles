@@ -15,7 +15,8 @@ import {WindowNews, box, describe} from './windows.js';
 
 // All that is on the bus for everyone: to ask for the Versailles program, or for its Settings when it is open. Whoever asks gets
 // nothing back, and what the two say to each other never passes there (`channel.js`).
-const DOOR = `<node><interface name="${NAME}"><method name="Open"/></interface></node>`;
+// Read once, as in `channel.js`.
+const DOOR = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NAME}"><method name="Open"/></interface></node>`);
 
 // Where the package installs the program, which only the administrator can write to.
 export const PROGRAMS = '/usr/lib/versailles/';
