@@ -682,7 +682,7 @@ import VersaillesTestSupport
         let (cloud, _, reading) = try await Self.dictating(seconds)
         cloud.pass(.seconds(waited))
         // The time limit cancels this test, not the reading: without passing it on, a wait with no end would hang the run.
-        await withTaskCancellationHandler {
+        _ = await withTaskCancellationHandler {
             await #expect(throws: OfflineSpeechToText.nobodyHears) { try await reading.value }
         } onCancel: { reading.cancel() }
     }
