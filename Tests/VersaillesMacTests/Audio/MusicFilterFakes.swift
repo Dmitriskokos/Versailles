@@ -157,6 +157,7 @@ final class PerfectCanceller: EchoCancelling, @unchecked Sendable {
     let gain = Locked<Float>(0.5)
     let factors = Locked<[Float]>([])
     let resets = Locked(0)
+    let forgotten = Locked(0)
     /// What was played while the microphone was not heard.
     let unheard = Locked<[[Float]]>([])
     let blocks = Locked(0)
@@ -181,6 +182,7 @@ final class PerfectCanceller: EchoCancelling, @unchecked Sendable {
         gain.update { $0 *= factor }
     }
     func reset() { resets.update { $0 += 1 } }
+    func forgetTheSound() { forgotten.update { $0 += 1 } }
 }
 
 /// What came out of a microphone.

@@ -230,6 +230,11 @@ final class VoiceEvidence: @unchecked Sendable {
         }
     }
 
+    /// Forgets what was heard before `moment`, in seconds of the clock of the words.
+    func forget(until moment: Double) {
+        lock.withLock { blocks.removeFirst(blocks.prefix(blocks.count - waiting).prefix { ($0.end ?? 0) <= moment * 1e9 }.count) }
+    }
+
     private var sentOut: [Block] { lock.withLock { Array(blocks.prefix(blocks.count - waiting)) } }
 
     /// Its blocks up to the first one of the microphone that came after it; none when there is a hole between them, or

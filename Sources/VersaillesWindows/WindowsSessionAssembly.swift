@@ -176,6 +176,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         await stopMicrophoneTest()
         await requests.leave()
         stopWake()
+        forgetSound()
         if let current {
             await answerSettles()
             await current.stop()
@@ -215,6 +216,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Nobody is at the computer any more: forget the conversation, close the microphone, and stop any active action.
     private func personBecameAbsent() {
         recentRequest.conversation.personLeft()
+        forgetSound()
         Task { [weak self] in
             guard let self else { return }
             await self.handlePersonLeft()

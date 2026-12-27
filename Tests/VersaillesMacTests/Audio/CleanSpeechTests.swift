@@ -38,6 +38,7 @@ private final class LearningCanceller: EchoCancelling, @unchecked Sendable {
         factors.append(factor)
         room *= factor
     }
+    func forgetTheSound() {}
     func reset() {
         learned = 0
         room = 0.5

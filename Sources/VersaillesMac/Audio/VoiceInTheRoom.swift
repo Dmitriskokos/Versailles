@@ -63,4 +63,11 @@ public enum VoiceInTheRoom {
     public static func measureBySound(inTheWindow call: WakeActivation) -> MeasuredVoice? {
         MusicFilter.shared.voiceOrigin(ofWordsAt: call.wordTimes, from: .wake).measured
     }
+
+    /// Nobody asks about this call any more: its sound goes away as soon as the microphone is closed.
+    public static func decided(_ call: WakeActivation) { MusicFilter.shared.decided(call.wordTimes, from: .wake) }
+
+    /// The person left, the app quits, or the listening was turned off (`sparingARequest`: one that listens now goes on): the sound
+    /// kept to judge the last words goes away at once.
+    public static func forgetSound(sparingARequest: Bool) { MusicFilter.shared.forget(sparingARequest: sparingARequest) }
 }

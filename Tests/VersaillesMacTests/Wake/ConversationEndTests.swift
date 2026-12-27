@@ -43,6 +43,43 @@ struct ConversationEndTests {
         #expect(conversation.exchanges().isEmpty)
     }
 
+    /// The seconds of sound that the microphones leave to judge the last words.
+    @Test("whoever leaves, or quits the app, leaves no sound", arguments: [
+        Notification.Name("com.apple.screenIsLocked"), NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+        NSApplication.willTerminateNotification,
+    ])
+    func leavingForgetsTheSound(name: Notification.Name) {
+        let workspace = NotificationCenter(), distributed = NotificationCenter(), app = NotificationCenter()
+        var forgotten: [Bool] = []
+        let end = ConversationEnd(of: conversation(), presence: SessionPresence(
+            workspace: workspace, distributed: distributed, read: { .init(locked: false, onScreen: true) }), defaults: UserDefaults(),
+            app: app, forgetSound: { forgotten.append($0) })
+        end.start()
+        #expect(forgotten.isEmpty)
+        for center in [workspace, distributed, app] { center.post(name: name, object: nil) }
+        #expect(forgotten == [false], "of a request too")
+    }
+
+    @Test func turningTheCallByVoiceOffForgetsTheSoundOfWhatIsOver() throws {
+        let name = "dev.versailles.tests.conversation-end-sound"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = WakeSettings.load(from: defaults)
+        settings.isEnabled = true
+        settings.save(to: defaults)
+        var forgotten: [Bool] = []
+        let end = ConversationEnd(of: conversation(), presence: SessionPresence(
+            workspace: NotificationCenter(), distributed: NotificationCenter(), read: { .init(locked: false, onScreen: true) }), defaults: defaults,
+            app: NotificationCenter(), forgetSound: { forgotten.append($0) })
+        end.start()
+        settings.setFollowUpSeconds(settings.followUpSeconds + 1)
+        settings.save(to: defaults)
+        #expect(forgotten.isEmpty)
+        settings.isEnabled = false
+        settings.save(to: defaults)
+        #expect(forgotten == [true], "a request by the shortcut goes on")
+    }
+
     @Test func theOpenWindowTakesWhatGoesOnInSilenceOnly() {
         let conversation = conversation(), fast = FastPathEngine()
         func passes(_ text: String, _ playing: Bool?) -> Bool {
