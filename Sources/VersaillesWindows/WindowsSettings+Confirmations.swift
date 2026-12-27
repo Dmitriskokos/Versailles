@@ -27,7 +27,7 @@ extension WindowsSettings {
         typealias Shared = ConfirmationPreferencesStrings
         let locale = OnboardingLocale.system(preferredLanguages: languages), model = confirmations
         return [
-            .page(.confirmations, title: Shared.tabTitle(locale: locale), detail: Shared.sectionFooter(locale: locale)),
+            .page(.confirmations, title: Shared.tabTitle(locale: locale)),
             .group(Shared.sectionTitle(locale: locale)),
             .button("confirm.restore", Shared.restore(locale: locale), .plain, enabled: model.preferences != .default),
         ] + ConfirmationSettingsModel.lines.flatMap { line -> [SettingsLine] in
@@ -40,9 +40,17 @@ extension WindowsSettings {
                  .toggle("confirm.withoutShortcut", model.preferences.asksWhenSaidWithoutShortcut, enabled: !model.coversWithoutShortcut,
                          word: Shared.ask(locale: locale))]
             }
-        } + [
-            .group(Shared.blockedTitle(locale: locale)),
-            .row(Shared.blockedDetails(locale: locale), Shared.blockedFooter(locale: locale)),
-        ]
+        } + blockedLines(locale)
+    }
+
+    /// What no choice changes. On Linux it is written on the page itself, as on the Mac. The window of Windows draws no lock.
+    private func blockedLines(_ locale: OnboardingLocale) -> [SettingsLine] {
+        typealias Shared = ConfirmationPreferencesStrings
+        let title = Shared.blockedTitle(locale: locale), details = Shared.blockedDetails(locale: locale), footer = Shared.blockedFooter(locale: locale)
+        #if os(Linux)
+        return [.note(Shared.sectionFooter(locale: locale)), .group(title, mark: .lock), .note(details), .note(footer)]
+        #else
+        return [.group(title), .row(details, footer)]
+        #endif
     }
 }

@@ -9,14 +9,15 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {PROGRAMS} from './extension.js';
 
 const PATH = '/dev/versailles/Development';
-const INTERFACE = `<node><interface name="dev.versailles.Development"><method name="Run">
+// Read once, as in `channel.js`.
+const INTERFACE = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="dev.versailles.Development"><method name="Run">
   <arg type="as" direction="in" name="command"/><arg type="s" direction="in" name="folder"/>
   <arg type="h" direction="in" name="input"/><arg type="h" direction="in" name="output"/><arg type="h" direction="in" name="errors"/>
   <arg type="i" direction="out" name="status"/>
 </method><method name="Draw">
   <arg type="s" direction="in" name="scene"/><arg type="s" direction="in" name="wall"/><arg type="s" direction="in" name="picture"/>
   <arg type="s" direction="out" name="places"/>
-</method></interface></node>`;
+</method></interface></node>`);
 const SIGTERM = 15;
 // What a scene may ask for: only what draws.
 const DRAWS = new Set(['Pill', 'Level', 'Ask', 'Hint', 'Invite', 'Answer', 'Hide', 'Highlight', 'Arrow', 'Bar', 'BarStatus', 'CloseBar', 'Theme', 'Notice', 'Microphone']);

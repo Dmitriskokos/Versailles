@@ -18,8 +18,13 @@ import VersaillesTestSupport
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func itOffersNothingThatDoesNotWorkHere(_ language: String) async throws {
-        let bench = try Bench(languages: [language]) { $0.microphone = { .granted } }
+        let bench = try Bench(languages: [language]) {
+            $0.microphone = { .granted }
+            $0.computer = { HardwareInfo(chip: "Chip de exemplo", architecture: "x86_64", physicalMemoryBytes: 34_250_000_000, hasNeuralEngine: false,
+                                         osName: "Ubuntu", osVersion: OSVersion(major: 26, minor: 4, patch: 0)) }
+        }
         defer { bench.end() }
+        await bench.settings.start()
         await bench.settings.show(welcome: false)
         await bench.take("wake.enabled\t1")
         let lines = await bench.settings.lines, ids = Set(lines.compactMap(\.id)), said = SettingsLine.encode(lines)
@@ -27,8 +32,8 @@ import VersaillesTestSupport
         #expect(ids.isSuperset(of: ["wake.enabled", "voice.micTest", "sound.lowers", "followUp.enabled"]))
         // Of the local mode, the words of the person and the memory.
         let (here, elsewhere) = language == "pt-BR"
-            ? (["A voz pela internet também fica desligada.", "Só valem na voz pela internet.", "após 5 minutos"], ["escolhidas à parte", "Valem na voz deste computador", "60 segundos"])
-            : (["Voice over the internet is off too.", "Only the voice over the internet uses them.", "after 5 minutes"], ["chosen separately", "Used by voice on this computer", "60 seconds"])
+            ? (["A voz pela internet também fica desligada.", "Só valem na voz pela internet.", "após 5 minutos", "recomendado para o seu PC"], ["escolhidas à parte", "Valem na voz deste computador", "60 segundos", "recomendado para este computador"])
+            : (["Voice over the internet is off too.", "Only the voice over the internet uses them.", "after 5 minutes", "recommended for your PC"], ["chosen separately", "Used by voice on this computer", "60 seconds", "recommended for this computer"])
         for words in here { #expect(said.contains(words), "\(words)") }
         for words in elsewhere { #expect(!said.contains(words), "\(words)") }
     }

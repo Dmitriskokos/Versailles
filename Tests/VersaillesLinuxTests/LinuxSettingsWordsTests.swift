@@ -23,8 +23,8 @@ import VersaillesPlatform
         let lines = await bench.settings.lines
         #expect(lines.contains(.status(.ok, "Concedida")))
         #expect(!lines.contains(.status(.plain, "Nenhum microfone encontrado")))
-        #expect(lines.contains(.row("Este computador", "Chip de exemplo, 32 GB, Ubuntu 26.04")))
-        #expect(lines.contains(.row("Versailles", "Versão 9.8.7")))
+        #expect(lines.contains(.row("", "Chip de exemplo · 32 GB · Ubuntu 26.04", on: .bare)))
+        #expect(lines.contains(.row("Versailles 9.8.7")))
         microphone.note("the person took it away")
         await bench.settings.take("window.activated\t")
         #expect(await bench.settings.lines.contains(.status(.plain, "Nenhum microfone encontrado")))
@@ -41,6 +41,9 @@ import VersaillesPlatform
         defer { bench.end() }
         await bench.settings.start()
         await bench.settings.show(welcome: false)
+        for section in SettingsSection.allCases {
+            #expect(await bench.settings.lines.contains { if case .page(section, _, _) = $0 { true } else { false } }, "\(section)")
+        }
         await check(bench, "as they open")
         for id in ["jev", "anthropic"] {
             await bench.take("provider.edit:\(id)\t")
@@ -81,6 +84,34 @@ import VersaillesPlatform
                 .map { try String(contentsOf: sources.appendingPathComponent(folder).appendingPathComponent($0), encoding: .utf8) }
         }.joined(separator: "\n").replacingOccurrences(of: #"\u{00A0}"#, with: "\u{00A0}")
         for words in wordsOfLinux { #expect(written.contains(words.theirs), "\(words.theirs)") }
+    }
+
+    /// The tests above see the states they open. A sentence that is only there when something fails is seen here: any line of code of a page
+    /// this window shares, once it goes through the words of Linux, says nothing of Windows.
+    @Test func noSentenceOfASharedPageKeepsTheNameOfWindows() throws {
+        let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/VersaillesLinux/Shared")
+        let pages = try FileManager.default.contentsOfDirectory(atPath: shared.path).filter { $0.hasPrefix("WindowsSettings") }
+        #expect(pages.count >= 11, "the pages are somewhere else now")
+        for page in pages {
+            for line in try String(contentsOf: shared.appendingPathComponent(page), encoding: .utf8).split(separator: "\n") {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//"), code.contains("\"") else { continue }
+                #expect(onLinux(code).firstRange(of: /\bWindows\b/) == nil, "\(page): \(code)")
+            }
+        }
+    }
+
+    /// As on the Mac: what the choices are for, and what no choice changes, with no card.
+    @Test(arguments: ["pt-BR", "en-US"]) func whatIsAlwaysBlockedIsWrittenOnThePage(_ language: String) async throws {
+        let bench = try Bench(languages: [language])
+        defer { bench.end() }
+        typealias Shared = ConfirmationPreferencesStrings
+        let locale = OnboardingLocale.system(preferredLanguages: [language])
+        #expect(await bench.settings.confirmationsPage.suffix(4) == [
+            .note(Shared.sectionFooter(locale: locale)), .group(Shared.blockedTitle(locale: locale), mark: .lock),
+            .note(Shared.blockedDetails(locale: locale)), .note(Shared.blockedFooter(locale: locale)),
+        ])
     }
 
     @Test(arguments: ["pt-BR", "en-US"], [

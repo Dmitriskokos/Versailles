@@ -88,11 +88,8 @@ public enum OnboardingStrings: Sendable {
         case (.shortcutAndDemo, .en):
             return "Set your global shortcut and run a safe test, like \"open Calculator\". Hold the shortcut to speak; a quick tap opens the field to type."
         case (.completed, .ptBR):
-            // PORT: these two go away once the extension of Linux tells when the shortcut goes down and up.
-            if system == .linux { return "Configuração concluída. Use o atalho e fale, ou digite o pedido." }
             return "Configuração concluída. Segure o atalho e fale, ou toque nele para digitar."
         case (.completed, .en):
-            if system == .linux { return "Setup complete. Press your shortcut and speak, or type the request." }
             return "Setup complete. Hold your shortcut and speak, or tap it to type."
         }
     }
