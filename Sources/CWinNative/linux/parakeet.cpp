@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -32,8 +33,11 @@ struct RecognizerConfig {
     const char* tokens;
     int32_t threads, debug;
     const char *provider, *modelType;
-    void* rest[128]; // other models and decoding options, larger than the real one: zero is the engine's default
+    void* otherModels[55]; // and decoding options: zero is the engine's default
+    float blankPenalty;
+    void* rest[64]; // larger than the real one, all zero too
 };
+static_assert(offsetof(RecognizerConfig, blankPenalty) == 576);
 
 // The start of SherpaOnnxOfflineRecognizerResult, in the same versions.
 struct Result {
@@ -85,7 +89,7 @@ bool find(void* library, const char* name, F& function) {
 
 } // namespace
 
-void* versailles_linux_parakeet_load(void* library, const char* folder_utf8, int threads) {
+void* versailles_linux_parakeet_load(void* library, const char* folder_utf8, int threads, float blank_penalty) {
     if (!library || !folder_utf8) return nullptr;
     const std::string folder(folder_utf8);
     Engine engine;
@@ -113,6 +117,7 @@ void* versailles_linux_parakeet_load(void* library, const char* folder_utf8, int
         config.threads = threads;
         config.provider = "cpu";
         config.modelType = "nemo_transducer";
+        config.blankPenalty = blank_penalty;
         engine.recognizer = create(&config);
     }
     return engine.recognizer ? new Engine(engine) : nullptr;

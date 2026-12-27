@@ -75,7 +75,7 @@ import VersaillesRuntime
             return Self.heard(samples.count > 16_000 ? "" : "bonjour")
         }
         var native = hooks
-        native.load = { _, _ in UnsafeMutableRawPointer(bitPattern: 1) }
+        native.load = { _, _, _ in UnsafeMutableRawPointer(bitPattern: 1) }
         native.unload = { _ in }
         let engine = WindowsParakeet(folder: URL(fileURLWithPath: "/nada"), keepLoaded: { true }, hooks: native)
         // The words that go before it are said by eSpeak, which a computer may not have.

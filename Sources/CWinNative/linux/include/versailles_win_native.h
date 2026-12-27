@@ -87,7 +87,8 @@ void* versailles_linux_library(const char* folder, const char* name, const char*
 
 // --- Parakeet: speech to text on this computer ------------------------------
 // `engine`: sherpa-onnx, from versailles_linux_library. folder_utf8 holds the model. NULL when it cannot be loaded. Takes 2-3 s.
-void* versailles_linux_parakeet_load(void* engine, const char* folder_utf8, int threads);
+// `blank_penalty`: how much less likely it is to write nothing for a sound; 0 is the engine's default.
+void* versailles_linux_parakeet_load(void* engine, const char* folder_utf8, int threads, float blank_penalty);
 uint32_t versailles_win_parakeet_last_fault(void);
 // The words in mono samples from -1 to 1. 0: it failed. One call at a time. `out_confidence`: 0 to 1, or -1 when the engine does not
 // say. `out_word_marks`: the second where each word starts and then where the last one ends. `out_word_min_log_probs`: of the piece of

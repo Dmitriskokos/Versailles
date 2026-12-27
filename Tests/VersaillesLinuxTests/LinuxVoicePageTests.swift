@@ -102,6 +102,16 @@ import VersaillesTestSupport
         #expect(await bench.settings.lines.contains(.status(.bad, "Não deu para carregar esta voz. Os arquivos podem estar estragados.")))
         #expect(await bench.settings.lines.contains { $0.id == "voice.get:parakeet-v3" })
     }
+
+    /// A session made before a voice was removed goes on asking for it: opened again, it would be told as damaged.
+    @Test func aVoiceThatWasRemovedIsNotOpened() throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let assembly = assembly(bench)
+        #expect(assembly.otherParakeet(.parakeet) == nil && assembly.parakeetInUse() == nil)
+        try bench.voice.pretendToHave(.parakeet)
+        #expect(assembly.otherParakeet(.parakeet) != nil && assembly.parakeetInUse() != nil)
+    }
 }
 
 private final class NoMicrophone: AudioInput {

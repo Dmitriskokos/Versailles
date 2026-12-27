@@ -7,10 +7,20 @@ import VersaillesRuntime
 // The recognizer of this computer is the one of Windows (`WindowsParakeet`). Here is what it asks of the system, what this app adds to
 // each reading, and the forms of it that only some microphones may use.
 
-/// For `WindowsParakeet`, which writes the folder as Windows does.
-func versailles_win_parakeet_load(_ path: String, _ threads: Int32) -> UnsafeMutableRawPointer? {
+/// For `WindowsParakeet`, which writes the folder as Windows does. The engine is given the whole place of each file.
+func versailles_win_parakeet_load(_ path: String, _ threads: Int32, _ blankPenalty: Float, _ encoder: String) -> UnsafeMutableRawPointer? {
     let folder = URL(fileURLWithPath: path.replacingOccurrences(of: "\\", with: "/"))
-    return versailles_linux_parakeet_load(VoiceEngine.sherpa(in: folder), nativePath(folder), threads)
+    return versailles_linux_parakeet_load(VoiceEngine.sherpa(in: folder), nativePath(folder), threads, blankPenalty)
+}
+
+/// Windows opens the model through a small index, for less memory. Here it is opened as it is.
+enum VoiceModelIndex {
+    static func open(_ path: String, load: (_ encoder: String) -> UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? { load("encoder.int8.onnx") }
+}
+
+extension WindowsVoiceModels {
+    /// Nothing to forget: `hasValidFiles` reads the files every time here.
+    nonisolated static func forgetPassedFiles(in folder: URL) {}
 }
 
 typealias ParakeetHearing = @Sendable ([Float]) async throws -> ParakeetReading
