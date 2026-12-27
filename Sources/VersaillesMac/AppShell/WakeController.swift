@@ -271,7 +271,7 @@ public final class WakeController {
     /// Counted for the pill that waits (`holdsThePill`): it is no longer its own once another call shows.
     private var callsShown = 0
     /// How many sentences are being read again beside the listening (``mentioned(_:)``): each may still be a call.
-    private var readingAgain = 0
+    private(set) var readingAgain = 0
     /// Waits for the assistant's voice to end after a request.
     private var ending: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
