@@ -45,6 +45,8 @@ final class HeldSpeech: @unchecked Sendable {
     /// It was too long to keep.
     var wasLost: Bool { lock.withLock { isLost } }
     var until: UInt64? { lock.withLock { state?.until } }
+    /// The same, for somebody else who listens to the requests first: up to here it is not for them.
+    var isKeptUntil: UInt64? { lock.withLock { state.flatMap { $0.isNext ? nil : $0.until } } }
     var wasLetGo: Bool { lock.withLock { state?.ends != nil } }
     /// The person is still talking, and nobody listens yet.
     var needsTheMicrophone: Bool { lock.withLock { state.map { state in state.ends.map { state.until < $0 } ?? true } ?? false } }

@@ -827,6 +827,26 @@ struct HeldSpeechTests {
         #expect(request.heard == all(0, 300))
     }
 
+    /// The same with the shortcut still down, or let go just now: the microphone is open, and goes on for the question.
+    @Test("nor what the microphone of the shortcut heard already", arguments: [true, false])
+    func nobodyElseIsGivenWhatIsHeard(isDown: Bool) async throws {
+        await press(at: 0)
+        speak(0, 300)
+        #expect(await isKept(until: 300))
+        if !isDown { release(at: 200) }
+        let answer = Ear(try await shared.requests.start(configuration))
+        speak(300, 800)
+        #expect(await isKept(until: 800))
+        await shared.requests.stop()
+        if isDown { release(at: 800) }
+        #expect(await eventually { answer.isOver })
+        #expect(answer.heard == all(300, 800))
+        let request = try await listenInTurn()
+        await shared.requests.stop()
+        #expect(await eventually { request.isOver })
+        #expect(request.heard == all(0, isDown ? 800 : 450))
+    }
+
     @Test func calledOffNothingIsLeftOfIt() async throws {
         await press(at: 0)
         speak(0, 300)

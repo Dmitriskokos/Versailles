@@ -117,6 +117,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         var isToStop = false
         /// The microphone that joins was open already, and somebody else listened to it.
         var changesHands = false
+        /// Nor is it for what is said with the shortcut, which still waits for its turn.
+        var leavesThePress = false
         var repliesPlaying = 0
         var quietAt: UInt64 = 0
         var waiting: [AsyncStream<Void>.Continuation] = []
@@ -254,11 +256,12 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     /// `microphone` is about to open, or somebody else starts to listen to it (`changesHands`). `toStop`: only for "pare", which is
     /// worth hearing even with a hole after it.
-    public func opening(_ microphone: Microphone, toStop: Bool = false, changesHands: Bool = false) {
+    public func opening(_ microphone: Microphone, toStop: Bool = false, changesHands: Bool = false, leavesThePress: Bool = false) {
         withState { state in
             state.joining = microphone
             state.isToStop = toStop
             state.changesHands = changesHands
+            state.leavesThePress = leavesThePress
             if microphone == .request { state.limit = nil }
             state.aside = []
         }
@@ -421,6 +424,7 @@ public final class MicrophoneTail: @unchecked Sendable {
             state.gaveTheCall = (before + own).first.map { $0.start < callEnd } ?? false
             state.callEnd = nil
         }
+        guard !state.leavesThePress else { return before + own }
         let ends = state.ends
         (state.isPressed, state.ends) = (false, nil)
         // A release from before the call that opened this one is not its own.

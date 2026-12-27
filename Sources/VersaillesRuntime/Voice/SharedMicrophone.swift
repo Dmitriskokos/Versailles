@@ -81,11 +81,14 @@ public actor SharedMicrophone {
         /// Somebody listens from now on, first to what waited for them.
         func listen(_ listener: Listener, hearsBefore: Bool, _ output: Output) {
             lock.withLock {
-                if listener == .requests, let speech = held.take() {
+                let kept = listener == .requests ? held.isKeptUntil : nil
+                if let kept {
+                    given = kept
+                } else if listener == .requests, let speech = held.take() {
                     speech.chunks.forEach { output.yield($0) }
                     given = speech.until
                 }
-                tail.opening(.request, toStop: listener == .commands && hearsBefore, changesHands: true)
+                tail.opening(.request, toStop: listener == .commands && hearsBefore, changesHands: true, leavesThePress: kept != nil)
                 (self.listener, self.output, self.hearsBefore, givesItsOwn) = (listener, output, hearsBefore, false)
             }
         }
@@ -221,7 +224,8 @@ public actor SharedMicrophone {
         isOpening = true
         defer { isOpening = false }
         // One that is open already goes on, and this start fails.
-        if capture == nil { tail.opening(.request, toStop: listener == .commands && hearsBefore) }
+        let kept = listener == .requests ? held.isKeptUntil : nil
+        if capture == nil { tail.opening(.request, toStop: listener == .commands && hearsBefore, leavesThePress: kept != nil) }
         let chunks: AsyncThrowingStream<AudioChunk, Error>
         do {
             chunks = try await base.start(configuration)
@@ -229,7 +233,7 @@ public actor SharedMicrophone {
             if capture == nil { tail.closed(.request) }
             throw error
         }
-        let capture = Capture(configuration, tail: tail, held: held, for: listener, hearsBefore: hearsBefore, given: given, output)
+        let capture = Capture(configuration, tail: tail, held: held, for: listener, hearsBefore: hearsBefore, given: kept ?? given, output)
         self.capture = capture
         Task { [weak self, tail] in
             var failure: (any Error)?
