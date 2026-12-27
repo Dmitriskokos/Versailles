@@ -440,9 +440,9 @@ final class InvocationLiveSpeech {
                 needsFinalTurn = true
                 host.show(request.detail)
                 ShortcutTrace.log("live: deferred until release kind=\(request.clause.rawValue) chars=\(text.count)")
-            case let .takeBack(turn):
+            case let .takeBack(turns):
                 // One dropped before it started, by the stop in front of this, is no turn of the session's.
-                let isBack = await coordinator.takeBackTurn(of: turn)
+                let isBack = await coordinator.takeBackTurn(of: turns)
                 ShortcutTrace.log("live: taken back=\(isBack)")
             case .stop:
                 // Handled when it arrives (`stop`), never queued.

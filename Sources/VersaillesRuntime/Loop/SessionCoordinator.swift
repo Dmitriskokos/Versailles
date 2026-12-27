@@ -683,8 +683,8 @@ public actor SessionCoordinator {
             return isBack
         }, ways: waysBack)
     }
-    /// `TurnDone.takeBack` of the last turn, if it is the one that ran `transcript`.
-    public func takeBackTurn(of transcript: UUID) async -> Bool { turnWaysBack.turn == transcript ? await lastTurnDid.takeBack() : false }
+    /// `TurnDone.takeBack` of the last turn, if it is one that ran one of `transcripts`.
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { turnWaysBack.turn.map(transcripts.contains) == true ? await lastTurnDid.takeBack() : false }
     /// What the questions of this turn were about.
     private var turnAsked: [ItemAct?] = []
     /// How to go back from what this turn does.
@@ -4152,9 +4152,10 @@ public actor SessionCoordinator {
         let results = sum?.results
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
+        let volumeDone = volumeDoneWhileSpeaking(of: steps)
         for (index, step) in steps.enumerated() {
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-            if wasDoneWhileSpeaking(step) { continue }
+            if volumeDone.map({ index < $0 }) ?? wasDoneWhileSpeaking(step) { continue }
             let isTheSum = results != nil && index == steps.count - 1
             if isTheSum, let results, let screen = currentObservation?.snapshot { displaysBefore = SeenDone.displays(of: results, on: screen) }
             if [TabCommands.closeRationale, NamedClose.inFrontRationale].contains(step.rationale) {
@@ -9246,6 +9247,15 @@ public actor SessionCoordinator {
     /// The request's own local step that ran while the person was still speaking: never done twice.
     private func wasDoneWhileSpeaking(_ step: ActionStep) -> Bool {
         step.origin == .fastPath && turnStepsDoneWhileSpeaking.contains(step.action)
+    }
+
+    /// How many of `steps` were done while the person was still speaking, when all of them are one key that raises or lowers the volume. "Aumenta o
+    /// volume… bastante" is four, and two are done; "aumenta o volume… mais um pouco" is one more than what was done. Nil for anything else.
+    private func volumeDoneWhileSpeaking(of steps: [ActionStep]) -> Int? {
+        guard let step = steps.first, [ScreenIntentResolver.volumeUpKey, ScreenIntentResolver.volumeDownKey].contains(step.action),
+              steps.allSatisfy({ $0.action == step.action }) else { return nil }
+        let done = turnStepsDoneWhileSpeaking.count { $0 == step.action }
+        return done < steps.count ? done : 0
     }
 
     /// Logs how long after the end of speech (or the start of the turn, for typed text) a milestone came.

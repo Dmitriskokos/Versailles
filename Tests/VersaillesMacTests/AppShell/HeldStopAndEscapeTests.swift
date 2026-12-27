@@ -40,8 +40,8 @@ struct HeldStopAndEscapeTests {
             self.ignored = ignored
         }
 
-        func takeBackTurn(of transcript: UUID) async -> Bool {
-            record("start:back from \(ran[transcript] ?? "nothing")")
+        func takeBackTurn(of transcripts: [UUID]) async -> Bool {
+            record("start:back from \(transcripts.compactMap { ran[$0] }.first ?? "nothing")")
             return true
         }
 
@@ -228,7 +228,9 @@ struct HeldStopAndEscapeTests {
     /// The volume moves at the first pause. What is said after it takes that step back, unless it never started or a number says where to stop.
     @Test(arguments: [
         ("aumenta o volume, cancela", ["aumenta o volume", "back from aumenta o volume"]),
-        ("aumenta o volume um pouco", ["aumenta o volume", "back from aumenta o volume", "aumenta o volume um pouco"]),
+        ("aumenta o volume do Spotify", ["aumenta o volume", "back from aumenta o volume", "aumenta o volume do Spotify"]),
+        ("aumenta o volume mais um pouco", ["aumenta o volume", "aumenta o volume mais um pouco"]),
+        ("aumenta o volume, tá bom", ["aumenta o volume"]),
         ("aumenta o volume para 30", ["aumenta o volume", "aumenta o volume para 30"]),
         ("aumenta o volume", ["aumenta o volume"]),
     ])
