@@ -15,6 +15,8 @@ actor FakeStopListener: StopOnlyListening {
 
     private(set) var activities: [StopListeningActivity] = []
     private(set) var expected: ExpectedAnswer?
+    /// The questions whose hint was on the screen.
+    private(set) var hinted: [UUID] = []
     /// The clock of what is heard.
     private let now: @Sendable () -> ContinuousClock.Instant
     /// Held, whoever is about to ask waits for it, with the question not on the screen yet.
@@ -45,6 +47,8 @@ actor FakeStopListener: StopOnlyListening {
         expected = question
         if question != nil { await preparing?.enterAndWait() }
     }
+
+    func hintWasShown(for id: UUID) async { hinted.append(id) }
 
     func open(locale: String) async -> AsyncStream<ContinuousVoiceCommand> { await open(locale: locale, during: .scroll) }
 
@@ -81,9 +85,10 @@ actor FakeStopListener: StopOnlyListening {
 
     /// The person answers, by name unless told otherwise. `since`: when they began; by default, now. `question`: the one on the screen then.
     func hearAnswer(_ words: String, since: ContinuousClock.Instant? = nil, until ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
-                    isByName: Bool = true, wordTimes: [UInt64]? = nil, to question: UUID? = nil) {
+                    isByName: Bool = true, wordTimes: [UInt64]? = nil, wasRaised: Bool = false, to question: UUID? = nil) {
         var answer = SpokenAnswer(words: words, isByName: isByName, began: since ?? now(), ended: ended, isGuessed: isGuessed, wordTimes: wordTimes,
                                   question: question ?? expected?.id)
+        answer.wasRaised = wasRaised
         answer.ticket = onTheirWay?.came()
         give(.answer(answer))
     }
