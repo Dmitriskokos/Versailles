@@ -79,7 +79,9 @@ public enum ChargeNotice {
     /// "Total: R$ 172,80". Not "R$ 0,00", nor "Saldo: R$ 500,00", which is there to be spent.
     private static func isToPay(_ text: String) -> Bool {
         let text = SafetyTextAnalysis.normalized(text)
-        guard text.contains(where: { $0.isNumber && $0 != "0" }), balances.isDisjoint(with: RequestIntent.words(text)) else { return false }
+        let words = RequestIntent.words(text)
+        // "Balance due" is what is owed.
+        guard text.contains(where: { $0.isNumber && $0 != "0" }), balances.isDisjoint(with: words) || words.contains("due") else { return false }
         return RiskClassifier.namesAnAmount(text) || isATotal(text) && text.range(of: #"\d[.,]\d{2}\b"#, options: .regularExpression) != nil
     }
     private static func isATotal(_ text: String) -> Bool {
@@ -116,8 +118,9 @@ public enum ChargeNotice {
     /// Whether a sentence of `text` says that going on charges, now or every month.
     static func warns(_ text: String) -> Bool { says(text, charging) || says(text, everyMonth) }
 
-    /// What only a summary or the terms say: "Total a pagar: R$ 172,80", "Renovação automática". It is a warning only beside "Continuar" where one pays.
-    static func sumsUp(_ text: String) -> Bool { says(text, summary) }
+    /// What only the terms say: "Renovação automática", "Ao finalizar o pedido, você concorda…". It is a warning only beside "Continuar" where one
+    /// pays. "Total a pagar: R$ 172,80" is none anywhere: it is an amount, and every step of a purchase shows it.
+    static func sumsUp(_ text: String) -> Bool { says(text, terms) }
 
     /// The same for the name of a button: "Cobrança anual" there only chooses how to be charged.
     static func isWarned(by name: String) -> Bool { says(name, charging) }
@@ -150,7 +153,7 @@ public enum ChargeNotice {
         #"(?:autoriz|concord|aceit|consent|contrat)\w*\b.{0,60}\b(?:cobranca|cobrancas|cobrar|debitar|debito|pagar|pagamento|compra|plano pago|assinatura paga)"#,
         #"(?:usaremos|vamos usar|usamos) (?:o |a )?(?:seu |sua )?(?:cartao|saldo|forma de pagamento)"#,
         // "You'll be billed", "We will bill your card", "Your order will be placed".
-        #"(?:be|is|are|get|being) (?:\w+ly )?(?:charged|billed|debited|deducted|invoiced)"#, #"(?:will|'ll|going to|may|are) (?:\w+ly )?(?:charge|charging|bill|billing|debit|deduct|pay|paying|purchase|buy)"#,
+        #"(?<!amount to )(?<!total to )(?:be|is|are|get|being) (?:\w+ly )?(?:charged|billed|debited|deducted|invoiced)"#, #"(?:will|'ll|going to|may|are) (?:\w+ly )?(?:charge|charging|bill|billing|debit|deduct|pay|paying|purchase|buy)"#,
         #"(?:charged|billed|debited|deducted) (?:today|now|immediately|automatically|to|from)"#,
         #"(?:charge|bill|debit)s? (?:your|the|my) (?:card|account|credit|debit|payment|wallet|paypal|balance)"#, #"you (?:pay|buy|purchase)(?! less)"#, #"(?:we|we'll) (?:charge|bill|debit)"#,
         #"(?:payment|order|purchase|charge|transaction) (?:will be|is|gets) (?:\w+ly )?(?:placed|completed|final|made|taken|processed|submitted|collected|due|applied)"#,
@@ -170,9 +173,8 @@ public enum ChargeNotice {
         #"(?:auto|automatically|automatic)[- ]?(?:billing|payments?)"#,
         #"recurring (?:charge|charges|payment|payments|billing|subscription)"#, #"(?:monthly|annual|yearly|weekly) (?:charge|billing|payment)"#,
     ].joined(separator: "|") + #")\b"#)
-    private static let summary = try? NSRegularExpression(pattern: #"\b(?:"# + [
-        #"(?:total|valor|quantia) (?:a|para) pagar"#, #"(?:total|valor|quantia) a ser (?:cobrad|debitad|pag)[oa]"#, #"cobrancas? (?:no|na|em)"#, #"(?:amount|total|balance) (?:is )?due"#, #"due (?:today|now)"#, #"(?:total|amount) to (?:pay|be charged)"#,
-        #"(?:subscription|plan) (?:will )?renews?"#, #"(?:renova|renovado|renovada|renovacao)(?:-se| se)? (?:\w+mente |e )?automatic(?:a|amente)"#, #"(?:sera|e) renovad[oa]"#, #"renova(?:-se)? (?:por|a cada|todo|toda|em)"#,
+    private static let terms = try? NSRegularExpression(pattern: #"\b(?:"# + [
+        #"cobrancas? (?:no|na|em)"#, #"(?:subscription|plan) (?:will )?renews?"#, #"(?:renova|renovado|renovada|renovacao)(?:-se| se)? (?:\w+mente |e )?automatic(?:a|amente)"#, #"(?:sera|e) renovad[oa]"#, #"renova(?:-se)? (?:por|a cada|todo|toda|em)"#,
         #"(?:auto|automatically|automatic)[- ]?(?:renews?|renewal|renewing)"#, #"renews? (?:automatically|monthly|annually|yearly|weekly|every|at|for|on)"#,
         #"by (?:placing|submitting|completing) (?:your|this|the) (?:order|purchase)"#, #"ao (?:fazer|finalizar|concluir|realizar|enviar|confirmar) (?:o |a |seu |sua |este |esta )?(?:pedido|compra)"#,
     ].joined(separator: "|") + #")\b"#)

@@ -192,13 +192,12 @@ struct EndOfAPaymentTests {
         #expect(await Self.answers(Self.screen("Continuar", [notice])) == [true, true, true])
     }
 
-    /// What a summary or the terms say: beside "Continuar", and only where one pays.
-    static let summaries = [
-        "Valor a ser cobrado: R$ 49,90", "Cobrança no cartão final 4242", "R$ 29,90 por mês, renovação automática", "Total a pagar: R$ 172,80", "Amount due today: $12.00", "Your subscription renews automatically at $9.99/month",
-        "By placing your order, you agree to our terms", "Ao finalizar o pedido, você concorda com os termos", "Renova automaticamente", "Sua assinatura será renovada todo mês", "Renova por R$ 9,90/mês", "Due today: $9.99",
-        "Total due now $9.99", "Auto-renews at $9.99", "Automatically renews every month", "Renews at $9.99/month", "Your subscription will renew",
+    /// What the terms say: beside "Continuar", and only where one pays.
+    static let terms = [
+        "Cobrança no cartão final 4242", "R$ 29,90 por mês, renovação automática", "Your subscription renews automatically at $9.99/month",
+        "By placing your order, you agree to our terms", "Ao finalizar o pedido, você concorda com os termos", "Renova automaticamente", "Sua assinatura será renovada todo mês", "Renova por R$ 9,90/mês", "Auto-renews at $9.99", "Automatically renews every month", "Renews at $9.99/month", "Your subscription will renew",
     ]
-    @Test(arguments: summaries) func aSummaryAsksOnlyWhereOnePays(_ text: String) async {
+    @Test(arguments: terms) func theTermsAskOnlyWhereOnePays(_ text: String) async {
         for name in ["Continuar", "OK", "Next"] {
             #expect(await Self.answers(Self.screen(name, [text], [], at: 60, .checkout)) == [true, true, true], "\(name)")
             #expect(await !Self.answers(Self.screen(name, [text]))[0], "\(name), on any page")
@@ -219,6 +218,24 @@ struct EndOfAPaymentTests {
     }
     @Test(arguments: ["Sem renovação automática", "Your plan won't renew automatically", "Você não será cobrado", "Total: R$ 172,80", "Subtotal R$ 90,00"]) func nothingToPayWhereOnePays(_ text: String) async {
         #expect(await !Self.answers(Self.screen("Continuar", [text], [], at: 60, .checkout))[0])
+    }
+
+    /// A total is only an amount, whatever it is called: beside a button of the middle it warns of nothing, where one pays too. A sentence that says
+    /// that it charges now does, with the total or without it.
+    static let totals = [
+        "Total a pagar: R$ 172,80", "Valor total: R$ 172,80", "Valor total a pagar R$ 172,80", "Total para pagar R$ 172,80", "Quantia a pagar: R$ 20,00", "Valor a ser cobrado: R$ 49,90", "Total do pedido: R$ 172,80",
+        "Total due: $12.00", "Total due now $9.99", "Amount due today: $12.00", "Due today: $9.99", "Total to pay: $12.00", "Amount to be charged: $12.00", "Balance due $12.00", "Order total: $59.99",
+    ]
+    @Test(arguments: totals) func aTotalIsNoWarningBesideWhatGoesOn(_ total: String) async {
+        for name in ["Continuar", "Próximo", "Next", "OK", "Ir para o pagamento"] {
+            for place in [ButtonsOfAPurchase.Place.page, .checkout] {
+                for texts in [[total], [total, "Visa •••• 4242"]] { #expect(await !Self.answers(Self.screen(name, texts, [], at: 60, place))[0], "\(name), \(place), \(texts)") }
+                for notice in ["Será cobrado agora", "Você será debitado hoje", "You will be charged", "Ao continuar, você concorda em pagar"] {
+                    #expect(await Self.answers(Self.screen(name, [total, notice], [], at: 60, place)) == [true, true, true], "\(name), \(place), \(notice)")
+                }
+            }
+        }
+        #expect(await Self.answers(Self.screen("Concluir", [total, "Visa •••• 4242"]))[0], "beside the last step it still counts")
     }
 
     /// To choose how often it is charged is no last step.
