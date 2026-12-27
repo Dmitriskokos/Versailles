@@ -119,12 +119,17 @@ public struct AgentTestVoiceTimeline: Sendable {
     private var actions: [Int] = []
     private var interruptions: [(atMs: Int, source: String)] = []
     private var hearings: [AgentTestAudioReport.Hearing] = []
+    private var ending: String?
 
     public init() {}
 
     public var routed: Bool { !routes.isEmpty }
 
-    public var unserved: String? { nil }
+    /// The pill's own failures reach the runner; what the session tells the person does not. So how the last request
+    /// ended says whether it was served, as `TurnCompletion` does for a typed one.
+    public var unserved: String? {
+        ending.flatMap { ["nothing-done", "failed", "cannot"].contains($0) ? "the request ended with \($0)" : nil }
+    }
 
     public mutating func heard(_ text: String, isFinal: Bool, atMs: Int) {
         transcripts.append(.init(atMs: atMs, isFinal: isFinal, text: text))
@@ -141,6 +146,7 @@ public struct AgentTestVoiceTimeline: Sendable {
         switch timing.stage {
         case .routeDecided: routes.append(atMs)
         case .actionStarted: actions.append(atMs)
+        case .turnFinished: ending = timing.detail
         default: break
         }
     }
