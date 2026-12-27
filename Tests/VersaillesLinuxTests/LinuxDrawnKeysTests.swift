@@ -43,6 +43,16 @@ import Testing
         #expect(keys.down == 0)
     }
 
+    @Test func releasingTheConsumedShortcutDoesNotReleaseAnOrdinaryKeyHeldLocally() {
+        var keys = row("Ctrl", "Alt", "Space")
+        keys.shortcut(.pressed, at: 0)
+        keys.key("Space", source: "keyboard", down: true, at: 0.01)
+        keys.shortcut(.released, at: 1)
+        #expect(keys.down == 0b100)
+        keys.key("Space", source: "keyboard", down: false, at: 2)
+        #expect(keys.down == 0)
+    }
+
     @Test func changingThePageResetsEverySource() {
         var keys = row("Ctrl", "Alt")
         keys.key("Ctrl", source: "left", down: true, at: 0)

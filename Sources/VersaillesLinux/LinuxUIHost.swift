@@ -360,7 +360,16 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         program.terminationHandler = { [weak self] _ in
             guard let self else { return }
             answer(false)
-            if !lock.withLock({ isOver }) { changed("window.closed\t") }
+            let notify = lock.withLock { () -> Bool in
+                active = false
+                drawn.reset()
+                release?.cancel()
+                release = nil
+                releaseGeneration += 1
+                defer { isOver = true }
+                return !isOver
+            }
+            if notify { changed("window.closed\t") }
         }
         do { try program.run() } catch {
             WindowsTrace.log("settings: the window did not open")
@@ -485,11 +494,29 @@ final class LinuxSettingsWindow: @unchecked Sendable {
                     }
                 }
             default:
-                if text.hasPrefix("window.closed\t") { lock.withLock { isOver = true } }
+                if text.hasPrefix("window.closed\t") {
+                    lock.withLock {
+                        active = false
+                        drawn.reset()
+                        release?.cancel()
+                        release = nil
+                        releaseGeneration += 1
+                        isOver = true
+                    }
+                }
                 changed(text)
             }
         }
     }
 
-    func close() { shutdown(way.fileDescriptor, Int32(SHUT_WR)) }
+    func close() {
+        lock.withLock {
+            active = false
+            drawn.reset()
+            release?.cancel()
+            release = nil
+            releaseGeneration += 1
+        }
+        shutdown(way.fileDescriptor, Int32(SHUT_WR))
+    }
 }

@@ -63,7 +63,7 @@ LIB="$STAGE/usr/lib/versailles" SHARE="$STAGE/usr/share"
 SHELL_FOLDER="$SHARE/gnome-shell/extensions/$EXTENSION"
 install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
-install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/NameSound/versailles.f16 "$LIB/"
+install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/key-press-motion.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 if [[ -n "$REPORT_URL" ]]; then printf '%s\n' "$REPORT_URL" > "$LIB/report_url.txt"; fi
 install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"

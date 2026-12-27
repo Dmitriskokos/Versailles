@@ -1,9 +1,10 @@
 // Measure the real controls without presenting a window or starting the assistant.
 import Adw from 'gi://Adw?version=1';
+import Gdk from 'gi://Gdk?version=4.0';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
-import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
+import {Settings, drawnKey, installStyle} from '../../Resources/linux/settings-view.js';
 import {keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
@@ -106,15 +107,21 @@ check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 
 
 // The shortcut is drawn, and a screen reader says it.
 draw(`window\tExample\npage\tshortcut\tShortcut\ngroup\tShortcut\nkeys\tCtrl\tAlt\tSpace\n${close}`, 'shortcut');
-const drawnKeys = settings.keycaps;
-check(Gtk.test_accessible_has_role(drawnKeys, Gtk.AccessibleRole.IMG) && Gtk.test_accessible_has_property(drawnKeys, Gtk.AccessibleProperty.LABEL), 'The keys have a name');
+window.present();
+await new Promise(done => GLib.idle_add(GLib.PRIORITY_DEFAULT, () => { done(); return GLib.SOURCE_REMOVE; }));
+const drawnKeys = settings.visibleKeycaps;
+check(drawnKeys && Gtk.test_accessible_has_role(drawnKeys, Gtk.AccessibleRole.IMG) && Gtk.test_accessible_has_property(drawnKeys, Gtk.AccessibleProperty.LABEL), 'The keys have a name');
 drawnKeys.setDown(0b010);
 check(drawnKeys.downMask === 0b010, 'One key can move without moving its neighbours');
 drawnKeys.setDown(0);
 // Three keys are as large as the two of the Mac, and in the column of a step as large as it lets them be.
 const three = ['Ctrl', 'Alt', 'Espaço'], inStep = keysIn(424, three);
 check(keysIn(drawnKeys.get_width(), three).scale === 1, `The keys have the whole page: ${drawnKeys.get_width()}`);
-check(inStep.widths.join() === '88,88,210' && inStep.whole * inStep.scale === 400, 'The keys fill the column of a step');
+check(inStep.widths.join() === '88,88,210' && inStep.gap === 14 && !inStep.compact, 'Three keys with Space are large on the settings page');
+check(keysIn(424, three, true).widths.join() === '51,51,100' && keysIn(424, three, true).gap === 8, 'The setup uses the compact row, as on the Mac');
+check(drawnKey(['Ctrl'], Gdk.KEY_Control_L).source === 'left' && drawnKey(['Ctrl'], Gdk.KEY_Control_R).source === 'right', 'Each side of a modifier has its own source');
+check(drawnKey(['Super'], Gdk.KEY_Super_L).name === 'Super' && drawnKey(['Espaço'], Gdk.KEY_space).name === 'Espaço', 'Super and Space keep the names drawn on the page');
+check(drawnKey(['Ctrl'], Gdk.KEY_F1) === null, 'A key that is not drawn does nothing');
 
 // The word of what is asked before is of a middle weight, and the words of a theme start where the Mac's do.
 draw(`window\tExample\npage\task\tAsk\nrow\tSend\tA message\nswitch\task\t1\t\tFirst ask me\noption\ttheme\tdark\t1\tNight\tAlways\t\tdark\tHearing\n${close}`, 'ask');
@@ -195,9 +202,19 @@ check(named('words.add').sensitive, 'What was written can be added');
 named('words').emit('activate');
 
 // The shortcut in use is said once: by the keys, and in the setup beside the title too.
-const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
+const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut.record\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
 check(!words.some(w => w.label === 'Ctrl+Space'), 'The page of the shortcut does not repeat it');
+const recorder = settings.controls.get('shortcut.record');
+check(recorder, 'The recorder is registered');
+recorder.active = true;
+check(settings.recording, 'The visible recorder owns the keys');
+settings.drawnKeyEvent(Gdk.KEY_Control_L, true);
+check(settings.localVisual.size === 0, 'A recorded key does not move the old drawing');
+settings.showDrawn(0b111);
+check(settings.visibleKeycaps.downMask === 0, 'A consumed shortcut does not move the drawing while recording');
+recorder.active = false;
+check(!settings.recording, 'Leaving the recorder returns the visual keys');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 

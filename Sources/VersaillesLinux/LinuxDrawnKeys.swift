@@ -5,10 +5,12 @@ import VersaillesRuntime
 struct LinuxDrawnKeys {
     private(set) var names: [String] = []
     private var presses = ShortcutKeyPresses(keys: [])
+    private var consumed = ShortcutKeyPresses(keys: [])
 
     mutating func show(_ names: [String]) {
         self.names = names
         presses = ShortcutKeyPresses(keys: Set(names))
+        consumed = ShortcutKeyPresses(keys: Set(names))
     }
 
     mutating func key(_ name: String, source: String, down: Bool, at now: Double) {
@@ -28,20 +30,30 @@ struct LinuxDrawnKeys {
         presses.set(names[index], source: .pointer, down: down, at: now)
     }
 
-    /// GNOME consumes the registered chord before GTK receives it. This source represents that warning.
+    /// GNOME consumes the registered chord before GTK receives it. It is independent of ordinary keys heard by GTK.
     mutating func shortcut(_ phase: ShortcutPhase, at now: Double) {
         let down = phase == .pressed
-        for name in names { presses.set(name, source: .keyboard, down: down, at: now) }
+        for name in names { consumed.set(name, source: .keyboard, down: down, at: now) }
     }
 
-    mutating func advance(to now: Double) { presses.advance(to: now) }
-    mutating func reset() { presses.reset() }
+    mutating func advance(to now: Double) {
+        presses.advance(to: now)
+        consumed.advance(to: now)
+    }
+
+    mutating func reset() {
+        presses.reset()
+        consumed.reset()
+    }
 
     var down: UInt32 {
-        names.indices.reduce(0) { result, index in
-            presses.down.contains(names[index]) ? result | (1 << UInt32(index)) : result
+        let local = presses.down, global = consumed.down
+        return names.indices.reduce(0) { result, index in
+            local.contains(names[index]) || global.contains(names[index]) ? result | (1 << UInt32(index)) : result
         }
     }
 
-    var nextRelease: Double? { presses.nextRelease }
+    var nextRelease: Double? {
+        [presses.nextRelease, consumed.nextRelease].compactMap { $0 }.min()
+    }
 }
