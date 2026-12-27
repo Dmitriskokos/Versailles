@@ -13,15 +13,17 @@ private final class Writer: OnDeviceSpeechRecognizing, @unchecked Sendable {
     let capabilities: Set<Capability> = [.speechToText]
     private let lock = NSLock()
     private var words: AsyncThrowingStream<Transcript, Error>.Continuation?
-    private var whole: String?, count = 0, began = Date()
+    private var whole: String?, count = 0, began = Date(), until: UInt64 = 0
     /// How many it began to write.
     var sentences: Int { lock.withLock { count } }
+    /// The moment of the last sound it was given.
+    var heardUntil: UInt64 { lock.withLock { until } }
 
     func supportedLocales() async -> [String] { ["pt-BR"] }
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
         let (transcripts, words) = AsyncThrowingStream<Transcript, Error>.makeStream()
         lock.withLock { (self.words, count, began) = (words, count + 1, Date()) }
-        return Session(transcripts: transcripts) { [self] in
+        return Session(transcripts: transcripts, hears: { [self] moment in lock.withLock { until = max(until, moment) } }) { [self] in
             if let whole = lock.withLock({ whole }) { write(whole, isFinal: true) }
             words.finish()
         }
@@ -40,8 +42,9 @@ private final class Writer: OnDeviceSpeechRecognizing, @unchecked Sendable {
 
     private struct Session: SpeechToTextSession {
         let transcripts: AsyncThrowingStream<Transcript, Error>
+        let hears: @Sendable (UInt64) -> Void
         let ends: @Sendable () -> Void
-        func append(_ chunk: AudioChunk) async throws {}
+        func append(_ chunk: AudioChunk) async throws { hears(chunk.hostTimeNanos) }
         func finishInput() async throws { ends() }
         func cancel() async { ends() }
     }
@@ -111,8 +114,8 @@ private final class UnansweredOverlay: Overlay {
             if let takenForTalk { assembly.test.router = { [said] in HearsTalk(base: $0, talk: takenForTalk, said: said) } }
             await assembly.setSilentMode(true)
             await assembly.start()
-            assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
-                                          InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
+            await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true"),
+                                    InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
         }
 
         /// The person goes on talking until something happens. Half a second of it at most once they are heard: a test hears faster than the
@@ -140,12 +143,15 @@ private final class UnansweredOverlay: Overlay {
                 try await Task.sleep(for: .milliseconds(10))
             }
         }
+        /// All that was said, but for the last moment. What was said while the microphone was on its way comes in one go, and words never
+        /// come before the sound they are read from: written earlier, they would seem to stand still all through it.
+        private var isHeard: Bool { assembly.voiceOfTheSession?.isHearing == true && writer.heardUntil + 100_000_000 >= now }
         /// Held for longer than a tap.
         func press() async throws {
             let pressed = now
             assembly.heard(.shortcut(.pressed, at: pressed))
             try await talks(until: "it hears the person") {
-                await assembly.currentSession()?.state == .listening && assembly.voiceOfTheSession?.isHearing == true && now > pressed + 400_000_000
+                await assembly.currentSession()?.state == .listening && isHeard && now > pressed + 400_000_000
             }
         }
         /// Pressed once, and not held: a pause ends the sentence, and the microphone goes on for what comes next.
@@ -153,7 +159,7 @@ private final class UnansweredOverlay: Overlay {
             assembly.heard(.hotkeyPressed)
             // What was heard before it is not of this request, and hearing up to it would take as long as the computer is slow.
             isNow()
-            try await talks(until: "it hears the person") { assembly.voiceOfTheSession?.isHearing == true }
+            try await talks(until: "it hears the person") { isHeard }
         }
         /// "Ativar escuta": the microphone goes on for what comes next, until told otherwise.
         func converse() async throws {
