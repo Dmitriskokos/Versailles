@@ -1334,7 +1334,7 @@ public actor SessionCoordinator {
     public func handleVoiceFailure(_ error: VersaillesError) async {
         let generation = activeTurnGeneration
         guard !expiredTurnGenerations.contains(generation) else { return }
-        let specific = dependencies.voiceFailureMessage?(error)
+        let specific = dependencies.voiceFailureMessage?(error) ?? OfflineSpeechToText.warning(for: error)
         await publishFailure(
             error,
             detail: appText("A escuta foi interrompida.", "Listening was interrupted."),
