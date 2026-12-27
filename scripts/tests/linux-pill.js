@@ -1,4 +1,5 @@
-// Where the pill hangs, worked out without a desktop.
+// Where the pill hangs, and how its corners turn, worked out without a desktop.
+import {smooth} from '../../Resources/linux/versailles@versailles.dev/look.js';
 import {below} from '../../Resources/linux/versailles@versailles.dev/motion.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
@@ -11,3 +12,16 @@ check(at({height: 10}) === 0, 'It never goes up');
 check(at({left: 970, width: 300}) === 0, 'A notice beside it is left alone');
 check(at({left: 900, width: 370}) > 0, 'One that reaches it is not');
 check(at({top: 1112}) === 0 && at({top: -900}) === 0, 'Nor is one on another screen in the way');
+
+// The corners of the bar turn as those of the Mac: from further away than an arc, and through nearly the same middle.
+const drawn = (width, height, radius) => {
+    const points = [], put = (...all) => points.push(all.slice(-2)), arcs = [];
+    smooth({newPath() {}, closePath() {}, moveTo: put, lineTo: put, curveTo: put, arc: (...all) => arcs.push(all)}, 0, 0, width, height, radius);
+    return {points, arcs};
+};
+const bar = drawn(420, 116, 28);
+check(!bar.arcs.length && bar.points.every(([x, y]) => x >= 0 && x <= 420 && y >= 0 && y <= 116), 'The path stays in its surface');
+check([[420 - 42.8, 0], [420, 42.8], [420, 116 - 42.8], [420 - 42.8, 116], [42.8, 116], [0, 116 - 42.8], [0, 42.8], [42.8, 0]]
+    .every(([x, y]) => bar.points.some(([a, b]) => Math.hypot(a - x, b - y) < 0.1)), 'It leaves each side where the Mac does');
+check(bar.points.slice(0, -1).every(([x, y], i) => Math.hypot(bar.points[i + 1][0] - x, bar.points[i + 1][1] - y) < 420 - 85), 'It goes round without crossing itself');
+check(drawn(350, 56, 28).arcs.length === 4, 'The pill has no room for them, and is two half circles');

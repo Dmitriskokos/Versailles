@@ -136,10 +136,11 @@ export class Interface {
     _button(style, label, icon, name, work) {
         const button = new St.Button({style_class: `versailles-button ${style}`, label, reactive: true, can_focus: true, accessible_name: name});
         if (icon) {
-            const drawing = new St.DrawingArea({width: 16, height: 16, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+            const side = style.includes('versailles-small') ? 14 : 16;
+            const drawing = new St.DrawingArea({width: side, height: side, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
             drawing.connect('repaint', () => {
                 const context = drawing.get_context();
-                symbol(context, icon, 16, this._colours.text);
+                symbol(context, icon, side, this._colours.text);
                 context.$dispose();
             });
             this._drawings.push(drawing);

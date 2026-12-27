@@ -102,8 +102,9 @@ function windows() {
 }
 
 export class Glass {
-    /** Under everything of `actor`. `most`: how wide and how high it gets. `shadows`: how far each one spreads and falls, when not as the pill's. */
-    constructor(actor, most, radius, shadows = null) {
+    /** Under everything of `actor`. `most`: how wide and how high it gets. `shadows`: how far each one spreads and falls, when not as the pill's.
+     *  `shape`: how its corners turn (`look.js`). */
+    constructor(actor, most, radius, shadows = null, shape = undefined) {
         [this._widest, this._highest] = most;
         this._radius = radius;
         this._distances = shadows;
@@ -111,7 +112,7 @@ export class Glass {
         this._body = new St.DrawingArea();
         this._body.connect('repaint', () => {
             const context = this._body.get_context();
-            if (this._colours) surface(context, this._body.width, this._body.height, this._colours, radius);
+            if (this._colours) surface(context, this._body.width, this._body.height, this._colours, radius, shape);
             context.$dispose();
         });
         // The shell blurs a shadow again for each new size, which takes longer than a frame. This one always is of the largest surface, and
