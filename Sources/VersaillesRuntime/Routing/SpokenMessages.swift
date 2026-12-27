@@ -835,11 +835,26 @@ public enum SpokenMessages: Sendable {
     }
 
     /// The same, when part of the page was not read: only what other people see is in doubt then (`ItemButtonFinder.mayBeAnother`).
+    /// It keeps the item in view, so the person can judge whether there may be another one.
     static func itemSeenAlreadySo(_ request: ItemRequest, _ item: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        let said = itemAlreadySo(request, item, preferredLanguages: preferredLanguages)
-        guard said.hasSuffix(".") else { return said }
-        let doubt = isPortuguese(preferredLanguages) ? "Pode haver outro." : "There may be another one."
-        return String(said.dropLast()) + ". " + doubt
+        let pt = isPortuguese(preferredLanguages)
+        let headed = { (sentence: String) in
+            guard let first = sentence.first, first.isLetter else { return sentence }
+            return first.uppercased() + sentence.dropFirst()
+        }
+        let said: String = switch (request.action, request.undoes) {
+        case (.like, false): pt ? "\(headed(item)) já está curtido." : "\(headed(item)) is already liked."
+        case (.like, true): pt ? "\(headed(item)) não está curtido." : "\(headed(item)) isn't liked."
+        case (.save, false): pt ? "\(headed(item)) já está salvo." : "\(headed(item)) is already saved."
+        case (.save, true): pt ? "\(headed(item)) não está nos itens salvos." : "\(headed(item)) isn't in your saved items."
+        case (.repost, false): pt ? "Você já repostou \(item)." : "You already reposted \(item)."
+        case (.repost, true): pt ? "Você não repostou \(item)." : "You haven't reposted \(item)."
+        case (.comment, _): pt ? "O seu comentário já está em \(item)." : "Your comment is already on \(item)."
+        case (.follow, false): pt ? "Você já segue \(item)." : "You already follow \(item)."
+        case (.follow, true): pt ? "Você não segue \(item)." : "You don't follow \(item)."
+        }
+        let doubt = pt ? "Pode haver outro." : "There may be another one."
+        return said + " " + doubt
     }
 
     /// Several items fit as well: nothing is pressed until the person says which.
