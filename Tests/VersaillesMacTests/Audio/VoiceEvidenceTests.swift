@@ -292,7 +292,8 @@ struct VoiceEvidenceTests {
         #expect(evidence.reading(ofWordsAt: words).origin == (seconds < VoiceEvidence.seconds ? whole : .unknown))
         // Nor by what played, which is compared with its words.
         #expect((evidence.played(around: words, lead: 0.9, trail: 0.3) == nil) == (seconds > VoiceEvidence.seconds))
-        #expect((evidence.delay(ofWordsAt: words) == nil) == (seconds > VoiceEvidence.seconds))
+        // A delay is looked for in what played before the words too, which goes before the words do: from some 16.6 s on.
+        #expect((evidence.delay(ofWordsAt: words) == nil) == (seconds >= 17))
     }
 
     /// A yes to a question comes long after sound that is gone.
