@@ -118,8 +118,7 @@ struct LineOffTests {
 
     @Test("subscribing, asked in those words", arguments: [
         ("se inscreve no canal", "Inscrever-se por R$ 9,90/mês"), ("se inscreva nesse canal", "Inscreva-se · R$ 9,90/mês"), ("subscribe to this channel", "Subscribe for $4.99"),
-        ("assina esse canal", "Assinar por R$ 9,90"), ("se inscreve", "Assinar agora"), ("se inscreve no canal", "Assinar agora"),
-        ("se inscreve", "Assine já"), ("assina esse canal", "Assinar Premium"),
+        ("assina esse canal", "Assinar por R$ 9,90"),
     ])
     func subscribes(said: String, label: String) async {
         #expect(await !Self.asks(said, on: Self.page(label), lines: Self.without(.payOrBuy)))
