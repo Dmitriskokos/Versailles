@@ -117,7 +117,7 @@ struct WindowsQuebraGalhoSettingsTests {
 
         await bench.signIn()
         lines = await bench.settings.providersPage
-        #expect(lines.contains(.row("Versailles · PC com Windows")) && lines.contains(.status(.ok, say("Conectado", "Connected"))))
+        #expect(lines.contains(.row(say("Conectado", "Connected"), "Versailles · PC com Windows", mark: .check, on: .joined)))
         #expect(lines.button("provider.quebragalho.signOut")?.title == say("Sair", "Sign Out"))
         #expect(!lines.contains { $0.id == "provider.new.key" || $0.id == "provider.new.models:text" })
         #expect(lines.list("provider.new.model:text")?.choices == ["writer"] && lines.list("provider.new.model:text")?.value == "writer")
@@ -154,7 +154,7 @@ struct WindowsQuebraGalhoSettingsTests {
         let caption = say("Confira este código na página que abriu", "Check this code on the page that opened")
         #expect(lines.contains(.code("TEST-ABCD", spoken: caption + ": T E S T - A B C D")))
         #expect(SettingsLine.encode([.code("TEST-ABCD", spoken: "T E S T")]) == "status\tcode\tTEST-ABCD\tT E S T")
-        #expect(lines.contains(.row("", caption, on: .bare)))
+        #expect(lines.contains(.row("", caption, on: .joined)))
         #expect(lines.button("provider.quebragalho.reopen")?.title == say("Abrir de novo", "Open Again"))
         #expect(lines.button("provider.quebragalho.copy")?.title == say("Copiar link", "Copy Link"))
         #expect(lines.button("provider.quebragalho.cancel")?.title == say("Cancelar", "Cancel"))
@@ -230,8 +230,8 @@ struct WindowsQuebraGalhoSettingsTests {
         #expect(try bench.saved("jev") == .jev())
         var lines = await bench.settings.providersPage
         #expect(lines.list("provider.edit.model")?.value == "writer")
-        #expect(lines.contains(.row(say("Modelo", "Model"), say("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
-                                                                "The previous model is unavailable. We selected the first one allowed."))))
+        #expect(lines.contains(.row("", say("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
+                                                  "The previous model is unavailable. We selected the first one allowed."), on: .joined)))
         #expect(lines.contains(.status(.plain, say("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: writer, decider.",
                                                    "QuebraGalho doesn't allow the model that was chosen. Now in use: writer, decider."))))
         #expect(!lines.contains { $0.id == "provider.edit.models" || $0.id == "provider.edit.key" })
@@ -287,7 +287,7 @@ struct WindowsQuebraGalhoSettingsTests {
         await bench.take("provider.edit:quebragalho\t")
         await pollWhile { await bench.settings.quebraGalho.catalog == nil }
         let lines = await bench.settings.providersPage
-        #expect(lines.contains(.status(.ok, "Conectado")) && lines.list("provider.edit.model")?.value == "writer")
+        #expect(lines.contains { if case .row("Conectado", _, .check, .joined) = $0 { true } else { false } } && lines.list("provider.edit.model")?.value == "writer")
         #expect(!SettingsLine.encode(lines).contains("Selecionamos"))
         #expect(!bench.paths().contains("/start"))
     }

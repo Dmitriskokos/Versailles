@@ -147,6 +147,36 @@ private func sample(typed: Bool = false, on: Bool = true, status: String = "Tudo
     ]
 }
 
+/// Whether a screen reader says each change of this control by itself: 0 for never, 1 for once it is quiet. As it asks: by UI Automation.
+private func liveSetting(_ control: HWND) throws -> Int32 {
+    typealias Object = UnsafeMutableRawPointer
+    typealias Release = @convention(c) (Object) -> UInt32
+    typealias FromWindow = @convention(c) (Object, HWND?, UnsafeMutablePointer<Object?>) -> HRESULT
+    typealias Property = @convention(c) (Object, Int32, Object) -> HRESULT
+    func method<T>(_ object: Object, _ index: Int, as type: T.Type) -> T {
+        object.load(as: UnsafeRawPointer.self).load(fromByteOffset: index * MemoryLayout<UnsafeRawPointer>.stride, as: type)
+    }
+    func release(_ object: Object) { _ = method(object, 2, as: Release.self)(object) }
+
+    let com = CoInitializeEx(nil, 0) // of many threads
+    defer { if com >= 0 { CoUninitialize() } }
+    var kind = GUID(Data1: 0xff48_dba4, Data2: 0x60ef, Data3: 0x4201, Data4: (0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e)) // CUIAutomation
+    var asked = GUID(Data1: 0x30cb_e57d, Data2: 0xd9d0, Data3: 0x452a, Data4: (0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee)) // IUIAutomation
+    var made: Object?, found: Object?
+    try #require(CoCreateInstance(&kind, nil, 1, &asked, &made) >= 0) // in this process
+    let automation = try #require(made)
+    defer { release(automation) }
+    try #require(method(automation, 6, as: FromWindow.self)(automation, control, &found) >= 0) // ElementFromHandle
+    let element = try #require(found)
+    defer { release(element) }
+    let value = Object.allocate(byteCount: 24, alignment: 8) // a VARIANT: its type, and from the eighth byte on the number
+    defer { value.deallocate() }
+    value.initializeMemory(as: UInt8.self, repeating: 0, count: 24)
+    try #require(method(element, 10, as: Property.self)(element, 30135, value) >= 0) // GetCurrentPropertyValue of UIA_LiveSettingPropertyId
+    try #require(value.load(as: UInt16.self) == 3) // VT_I4
+    return value.load(fromByteOffset: 8, as: Int32.self)
+}
+
 /// The windows that changed what a screen reader is to say by itself. What Windows calls has no room to say for whom.
 private nonisolated(unsafe) var announced: [HWND?] = []
 
@@ -260,6 +290,27 @@ extension WindowsPillTests {
         #expect(said().isEmpty)
         settings.update(card("Não ouvi nada.", "Microfone em uso: USB", .said))
         #expect(said() == ["Não ouvi nada.", "Microfone em uso: USB"])
+    }
+
+    /// A row that becomes the one of the account in the same controls is said like one that was made so, and is quiet again after.
+    @Test func aRowThatBecomesTheAccountIsSaidWithTheSameControls() throws {
+        func page(_ row: SettingsLine) -> [SettingsLine] {
+            [.page(.providers, title: "Primeira"), .row("Um provedor"), row, .button("button", "Fazer")]
+        }
+        let plain = page(.row("Sem conta", "Entre para usar", on: .joined))
+        let settings = HiddenSettings(plain)
+        defer { settings.host.stop() }
+        let controls = settings.controls("STATIC")
+        func live(_ words: String...) throws -> [Int32] {
+            try words.map { word in try liveSetting(try #require(controls.first { settings.text($0) == word }, "\(word)")) }
+        }
+        #expect(try live("Um provedor", "Sem conta", "Entre para usar") == [0, 0, 0])
+        settings.update(page(.row("Conectado", "Este computador", mark: .check, on: .joined)))
+        #expect(settings.controls("STATIC") == controls, "the same windows")
+        #expect(try live("Um provedor", "Conectado", "Este computador") == [0, 1, 1])
+        settings.update(plain)
+        #expect(settings.controls("STATIC") == controls, "the same windows")
+        #expect(try live("Sem conta", "Entre para usar") == [0, 0])
     }
 
     @Test func theKeysPressedWhileRecordingAreTheAnswer() throws {

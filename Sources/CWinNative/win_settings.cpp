@@ -84,13 +84,16 @@ struct Item {
     int width = 0;             // of a field; how much, of a progress; how many lines, of what is tall
     bool on = false, enabled = true;
     bool story = false, footer = false, leftSide = false;
-    std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, bare, or the card before it goes on: joined, parted by a line, or inline
+    std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, bare, or the card before it goes on: joined, parted by a line, inline, or flow
     bool lead = false;  // a switch before the words of its row
     bool shared = false; // in a card of many rows: the words under a title, and what the row has
     bool needsText = false; // a button that is off while there is nothing in the field before it
     bool centered = false; // a field with what is typed in its middle
     bool dim = false;   // the words of a field that is off
     bool inRow = false; // the state of a provider, as heavy as its name
+    bool least = false; // the smallest words: a note in a card of many rows
+    bool inked = false; // the words of what the person has to do now, in the color of a title
+    bool strip = false; // a warning in a card of many rows: the whole line, with a color of its own
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
 
@@ -124,6 +127,8 @@ std::wstring linesBack(const std::wstring& text) {
     return lines;
 }
 
+// Before the words of its row, with an arrow.
+bool isWayBack(const Item& item) { return item.kind == Kind::Button && item.look == L"back"; }
 std::wstring sentences(const std::wstring& one, const std::wstring& other) {
     return one + (one.empty() || other.empty() ? L"" : one.back() == L'.' ? L" " : L". ") + other;
 }
@@ -241,6 +246,7 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             item.on = field(2) == L"1";
             item.enabled = field(3).empty();
             item.word = field(4);
+            if (!items.empty() && isWayBack(items.back())) { item.help = item.text; item.text = item.word; } // the title is of the whole card
         }
         else if (kind == L"option") {
             item.kind = Kind::Option;
@@ -260,15 +266,16 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
             item.detail = field(4);
             item.help = sentences(rowDetail, item.detail);
             if (kind == L"text" && !field(5).empty()) item.text = field(5);
+            if (item.help == item.text) item.help.clear(); // what the hint says is already its name
             item.enabled = kind != L"text" || field(6).empty();
             item.centered = kind == L"text" && !items.empty() && items.back().kind == Kind::Detail && items.size() > 1 && items[items.size() - 2].surface == L"inline";
         } else if (kind == L"secret") {
             item.kind = Kind::Secret;
-            item.text = rowTitle;
             item.on = field(2) == L"1";
             item.width = 318;
             item.detail = field(3);
-            item.help = sentences(rowDetail, item.detail);
+            item.text = rowTitle.empty() ? item.detail : rowTitle; // alone in its line, it is called by its hint
+            item.help = rowTitle.empty() ? rowDetail : sentences(rowDetail, item.detail);
         } else if (kind == L"button" || kind == L"recorder") {
             item.kind = kind == L"button" ? Kind::Button : Kind::Recorder;
             item.text = field(2);
@@ -523,7 +530,7 @@ bool sameTabs(const Item& x, const Item& y) { return x.kind == Kind::Tab && y.ki
 bool isAdd(const Item& item) { return isIcon(item) && item.badge == L"\uE710"; }
 bool isMinus(const Item& item) { return isIcon(item) && item.badge == L"\uE738"; }
 bool isChip(const Item& item) { return item.kind == Kind::Button && item.look == L"chip"; }
-bool goesOn(const Item& row) { return row.kind == Kind::Title && (row.surface == L"joined" || row.surface == L"parted" || row.surface == L"inline"); }
+bool goesOn(const Item& row) { return row.kind == Kind::Title && (row.surface == L"joined" || row.surface == L"parted" || row.surface == L"inline" || row.surface == L"flow"); }
 // In the footer of the setup: what takes the person on, and what takes them back.
 bool isPrimary(const Item& item) { return g->setupMode && item.footer && item.look == L"main" && item.id != L"welcome.close"; }
 bool isBack(const Item& item) { return g->setupMode && item.footer && item.id == L"welcome.back"; }
@@ -535,17 +542,26 @@ bool isPermissions() { return onPage(L"permissions") || (g->setupMode && g->setu
 bool isPrivacy() { return onPage(L"privacy"); }
 // What the test by voice heard: a card that says each change (`said`), or keeps quiet while the person speaks (`heard`).
 bool isSpoken(const Item& item) { return item.kind == Kind::Title && (item.surface == L"said" || item.surface == L"heard"); }
-// ... and its title and the words under it, which a screen reader says when they change.
+// The account that is connected: a row with its own drawing, in the card of the row before.
+bool isAccount(const Item& item) { return item.kind == Kind::Title && item.surface == L"joined" && !item.mark.empty(); }
+// ... and the title and the words under it of these, which a screen reader says when they change.
 bool isSaid(const Item& item) {
     const Item& row = item.kind == Kind::Detail ? (&item)[-1] : item;
-    return isSpoken(row) && row.surface == L"said";
+    return isAccount(row) || (isSpoken(row) && row.surface == L"said");
+}
+// ... and what has a change to tell while it is on the page: these, the card while the person speaks, and each state.
+bool isLive(const Item& item) {
+    const Item& row = item.kind == Kind::Detail ? (&item)[-1] : item;
+    return item.kind == Kind::Status || isSpoken(row) || isAccount(row);
 }
 // The shortcut in force has a mark too, and its words are as those of a key that is there.
 bool isKept(const Item& status) { return status.look == L"key" || status.look == L"current"; }
 bool isQuiet(const Item& item) { return item.kind == Kind::Button && item.look == L"quiet"; }
 // The words outside the cards are the smallest of the page, but for the ones under the title of a section.
 constexpr Face Caption = Big;
+bool isOpen(const Item& item);
 Face faceOfNote(const Item& note) { return note.look == L"group" ? Small : Caption; }
+Face faceOfDetail(const Item& detail) { return detail.least ? Caption : detail.wide && (detail.shared || isOpen(detail)) ? Body : Small; }
 // Between the title of a row and the words under it.
 int titleGap() { return isDense() || isPermissions() ? 0 : isProviders() ? s(1) : s(2); }
 // A state with a mark before it. In Permissions the mark is at the start of the row.
@@ -558,6 +574,7 @@ Face faceOf(const Item& status) {
 // Drawing
 // ---------------------------------------------------------------------------
 
+constexpr int kStripWords = 35; // where the words of a warning start in its line
 SIZE measure(const std::wstring& text, Face face, int width = 0);
 
 // The words of a state, and the room of the mark before them.
@@ -700,7 +717,7 @@ void drawWave(Graphics& canvas, const RECT& r, double level) {
 }
 
 // Our own drawings in the dark disc of the Mac, as wide and as thick as the ones it has there.
-enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice, Tick };
+enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice, Tick, Warning };
 // `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker. Its key has none either.
 // `larger`: the keyboard of the field that takes a new shortcut goes past its disc, which cuts it.
 void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1, bool heads = false, double larger = 1) {
@@ -738,8 +755,9 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1,
     switch (glyph) {
     case Glyph::Left: case Glyph::Right: {
         pen.SetWidth(u * 2.2f);
-        const double tip = glyph == Glyph::Left ? 4.5 : 23.5, back = glyph == Glyph::Left ? 7 : -7;
-        line(28 - tip, 14, tip, 14); line(tip, 14, tip + back, 7); line(tip, 14, tip + back, 21);
+        const double side = heads ? 5.4 : 4.5, high = heads ? 5.6 : 7;
+        const double tip = glyph == Glyph::Left ? side : 28 - side, back = glyph == Glyph::Left ? high : -high;
+        line(28 - tip, 14, tip, 14); line(tip, 14, tip + back, 14 - high); line(tip, 14, tip + back, 14 + high);
         return;
     }
     case Glyph::Check: case Glyph::Alert:
@@ -747,6 +765,21 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1,
         if (glyph == Glyph::Check) { line(10.4, 14.4, 12.8, 17); line(12.8, 17, 17.6, 10.8); }
         else { line(14, 9.4, 14, 15); canvas.FillEllipse(&full, x(13), y(17), u * 2, u * 2); }
         return;
+    case Glyph::Warning: { // the mark in a triangle, with round corners
+        const Gdiplus::PointF corners[] = {{x(14), y(5.6)}, {x(23.2), y(21.8)}, {x(4.8), y(21.8)}};
+        Gdiplus::GraphicsPath shape;
+        for (int i = 0; i < 3; ++i) {
+            const Gdiplus::PointF& at = corners[i];
+            const auto toward = [&](const Gdiplus::PointF& other, REAL part) { return Gdiplus::PointF(at.X + (other.X - at.X) * part, at.Y + (other.Y - at.Y) * part); };
+            const Gdiplus::PointF &from = corners[(i + 2) % 3], &to = corners[(i + 1) % 3];
+            shape.AddBezier(toward(from, 0.16f), toward(from, 0.05f), toward(to, 0.05f), toward(to, 0.16f));
+        }
+        shape.CloseFigure();
+        canvas.FillPath(&soft, &shape);
+        line(14, 11, 14, 15.6);
+        canvas.FillEllipse(&full, x(13), y(17.6), u * 2, u * 2);
+        return;
+    }
     case Glyph::Tick: { // full, with the disc through it
         canvas.FillEllipse(&full, x(5), y(5), u * 18, u * 18);
         Gdiplus::Pen hole(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength), u * 2.3f);
@@ -869,7 +902,7 @@ Glyph glyphOf(const std::wstring& mark) {
 bool isChosen(const RECT& panel) {
     for (const Item& item : g->items()) {
         if (!item.on || item.at.top < panel.top || item.at.bottom > panel.bottom || item.at.left < panel.left || item.at.right > panel.right) continue;
-        if (item.kind == Kind::Option || (item.kind == Kind::Switch && !item.word.empty())) return true;
+        if (item.kind == Kind::Option || (item.kind == Kind::Switch && !item.word.empty() && !item.shared)) return true;
     }
     return false;
 }
@@ -1248,7 +1281,7 @@ constexpr int kSampleWide = 146;
 
 // In a row without a card, where the Mac has the smaller words darker.
 bool isOpen(const Item& item) {
-    for (const Panel& panel : g->panels) if (panel.open && item.at.top >= panel.top && item.at.bottom <= panel.bottom) return true;
+    for (const Panel& panel : g->panels) if (panel.open && !panel.shared && item.at.top >= panel.top && item.at.bottom <= panel.bottom) return true;
     return false;
 }
 
@@ -1414,8 +1447,8 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         return;
     }
     case Kind::Title: write(dc, item.text, r, isSpoken(item) ? Action : item.surface == L"inline" ? Body : item.wide ? Notice : Heading, item.dim ? t.off : t.text, kWrapped); return;
-    case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small,
-                             item.dim ? t.off : isOpen(item) && (item.wide || onPage(L"confirmations")) ? t.text : item.wide || item.shared || isOpen(item) || !(&item)[-1].mark.empty() || isSpoken((&item)[-1]) ? t.soft : t.text2, kWrapped); return;
+    case Kind::Detail: write(dc, item.text, r, faceOfDetail(item),
+                             item.dim ? t.off : item.inked || (item.wide && item.shared) || (isOpen(item) && (item.wide || onPage(L"confirmations"))) ? t.text : item.wide || item.shared || isOpen(item) || !(&item)[-1].mark.empty() || isSpoken((&item)[-1]) ? t.soft : t.text2, kWrapped); return;
     case Kind::Note: write(dc, item.text, r, faceOfNote(item), isProviders() || g->setupMode ? t.soft : t.text2, kWrapped); return;
     case Kind::Tab: drawChoice(item.window, dc, r, item.on); return;
     case Kind::Handle: { // each half draws its part of the six dots
@@ -1464,6 +1497,18 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             words.left += markRoom(item);
             if (!key) words.top += (r.bottom - r.top - measure(item.text, Strong, words.right - words.left).cy) / 2;
             write(dc, item.text, words, Strong, key ? t.accent : t.text, kWrapped);
+            return;
+        }
+        if (item.strip) {
+            {
+                Graphics canvas(dc);
+                smooth(canvas);
+                box(canvas, r, 9, t.highContrast ? t.window : dobra::rgb(t.light ? 0x963d00 : 0xffbd7a, 0.09), t.highContrast ? t.border : Color(0, 0, 0, 0));
+                const int middle = (r.top + r.bottom) / 2;
+                drawDisc(canvas, {r.left + s(8), middle - s(10), r.left + s(28), middle + s(10)}, Glyph::Warning);
+            }
+            const int high = measure(item.text, Small, r.right - r.left - s(kStripWords + 8)).cy;
+            write(dc, item.text, {r.left + s(kStripWords), (r.top + r.bottom - high) / 2, r.right - s(8), (r.top + r.bottom + high) / 2}, Small, t.text, kWrapped);
             return;
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
@@ -1595,6 +1640,10 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
                 else glass(canvas, face, capsule, item.enabled ? 1 : 0.46);
                 if (!t.highContrast && item.enabled && (hover || down)) box(canvas, face, capsule, t.face);
             }
+            if (isWayBack(item)) {
+                const int x = face.left + s(16), y = (face.top + face.bottom - s(20)) / 2;
+                drawDisc(canvas, {x, y, x + s(20), y + s(20)}, Glyph::Left, 1, true);
+            }
             if (item.look == L"add") {
                 const REAL x = face.left + f(21), y = (face.top + face.bottom) / 2.0f;
                 Gdiplus::Pen pen(item.enabled ? t.text : t.off, f(1.4));
@@ -1615,7 +1664,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             return;
         }
         if (isIcon(item)) write(dc, item.badge, face, Icon, ink, kCentered);
-        else write(dc, textOf(item.window), {face.left + (item.look == L"add" ? s(22) : 0), face.top, face.right, face.bottom}, Strong, ink, kCentered);
+        else write(dc, textOf(item.window), {face.left + s(isWayBack(item) ? 29 : item.look == L"add" ? 22 : 0), face.top, face.right, face.bottom}, Strong, ink, kCentered);
         return;
     }
     case Kind::Keys: drawKeys(dc, item, r); return;
@@ -1917,7 +1966,7 @@ int widthOf(const Item& item, int room) {
         if (isBack(item)) return s(46);
         if (isPrimary(item)) return (std::max)(s(144), static_cast<int>(measure(item.text, Action).cx) + s(24 + 13 + 26 + 24)); // the arrow has air around its disc
         const int wider = item.kind == Kind::Recorder ? static_cast<int>(measure(item.value, Strong).cx) : 0; // it does not move while it records
-        return (std::max)(wider, static_cast<int>(measure(item.text, Strong).cx)) + s(item.look == L"add" ? 52 : 30);
+        return (std::max)(wider, static_cast<int>(measure(item.text, Strong).cx)) + s(isWayBack(item) ? 59 : item.look == L"add" ? 52 : 30);
     }
     case Kind::Status: return measure(item.text, wordsOf(item)).cx + markRoom(item) + 1;
     default: return (std::max)(s(120), (std::min)(s(item.width), room - s(176))); // the words beside a field keep some room
@@ -2126,14 +2175,16 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             const auto isBar = [](const Item& item) { return item.kind == Kind::Progress || item.kind == Kind::Level; };
             Item* progress = first < items.size() && isBar(items[first]) ? &items[first] : nullptr;
             if (progress) end = ++first;
-            Item *before = nullptr, *grip = nullptr; // what is before the words: a switch, or the handle of the row
+            Item *before = nullptr, *grip = nullptr; // what is before the words: a switch, the way back, or the handle of the row
             const bool open = !item.surface.empty() && !goesOn(item), bare = item.surface == L"bare";
             for (; isHere(end) && items[end].kind >= Kind::Switch && items[end].kind <= Kind::Status && items[end].kind != Kind::Option && !items[end].wide; ++end) {
-                if (items[end].kind == Kind::Switch && items[end].lead) before = &items[end];
+                if ((items[end].kind == Kind::Switch && items[end].lead) || isWayBack(items[end])) before = &items[end];
                 if (items[end].kind == Kind::Handle && !grip) grip = &items[end];
             }
+            size_t after = end; // the row that comes next
+            while (isHere(after) && isBelow(items[after].kind)) ++after;
             // A card of many rows: there is as much of it over the first as under the last.
-            const bool isNext = goesOn(item) && panel >= 0, hasNext = isHere(end) && goesOn(items[end]), shared = isNext || hasNext;
+            const bool isNext = goesOn(item) && panel >= 0, hasNext = isHere(after) && goesOn(items[after]), shared = isNext || hasNext;
             if (!isNext) {
                 beginRow(open ? item.surface : L"", item.mark);
                 if (bare && isHere(first) && items[first].kind == Kind::Tab) y += s(8); // it begins another part of the page
@@ -2152,6 +2203,8 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             const bool chips = shared && first < end && isChip(items[first]);
             item.dim = detail.dim = false;
             detail.shared = shared;
+            detail.inked = shared && i && items[i - 1].look == L"code";
+            detail.least = shared && item.text.empty() && first == end && !detail.inked;
             if (chips || item.surface == L"inline") { // from the left, one after the other
                 const int from = left + s(kPad), to = right - s(kPad);
                 int x = from;
@@ -2182,8 +2235,43 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 i = end - 1;
                 break;
             }
+            if (item.surface == L"flow") { // no words of its own: what it has goes from the left, and on below when there is no more room
+                const int from = left + s(kPad), to = right - s(kPad);
+                int x = from, high = 0;
+                item.at = detail.at = {x, y, x, y};
+                for (size_t k = first; k < end; ++k) {
+                    if (items[k].kind != Kind::Status) high = (std::max)(high, s(items[k].look == L"link" ? 20 : 32));
+                }
+                for (size_t k = first; k < end; ++k) {
+                    Item& control = items[k];
+                    control.strip = control.kind == Kind::Status && control.look == L"bad";
+                    if (control.strip) {
+                        if (x > from) { x = from; y += high + s(6); }
+                        const int tall = (std::max)(s(20), static_cast<int>(measure(control.text, Small, to - from - s(kStripWords + 8)).cy)) + s(2 * 8);
+                        control.at = {from, y, to, y + tall};
+                        y += tall;
+                        if (k + 1 < end) y += s(10);
+                        else high = 0;
+                        continue;
+                    }
+                    const int asks = control.look == L"link" ? static_cast<int>(measure(control.text, Strong).cx) + 1 : widthOf(control, wide);
+                    if (x > from && x + (std::min)(asks, s(160)) > to) { x = from; y += high + s(6); }
+                    const int width = (std::min)(asks, to - x);
+                    const int tall = control.kind != Kind::Status ? s(control.look == L"link" ? 20 : 32)
+                        : stateHeight(control, width);
+                    high = (std::max)(high, tall);
+                    control.at = {x, y + (high - tall) / 2, x + width, y + (high - tall) / 2 + tall};
+                    if (isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
+                    x += width + s(control.look == L"link" ? 14 : 8);
+                }
+                y += high;
+                if (!hasNext) y += s(kPad) - 1;
+                i = end - 1;
+                break;
+            }
             for (size_t k = first; k < end; ++k) items[k].inRow = items[k].kind == Kind::Status && item.surface == L"line" && isProviders();
-            detail.wide = bare && before && item.text.empty(); // the words of the switch
+            const bool account = isNext && isAccount(item);
+            detail.wide = account || ((bare || shared) && before && item.text.empty()); // the words of the switch
             if (bare && item.text.empty() && !progress && !before && !grip) { // everything from the left, one after the other
                 int x = left, high = 0;
                 const auto nextLine = [&] { if (x > left) { y += high + s(6); x = left; } };
@@ -2216,7 +2304,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 break;
             }
             const int inner = open ? 0 : s(kPad);
-            const int x = left + inner + (before ? s(kSwitchWide + 9) : grip ? s(30 + 12) : !item.mark.empty() ? s(39) : 0);
+            const int x = left + inner + (before ? isWayBack(*before) ? widthOf(*before, wide) + s(8) : s(kSwitchWide + 9) : grip ? s(30 + 12) : !item.mark.empty() ? s(account ? 26 + 9 : 39) : 0);
             const bool notice = bare && !before && !grip && item.mark.empty() && first == end && detail.text.empty();
             item.wide = notice;
             Item* under = nullptr; // the capsule, when it does not fit beside the words
@@ -2227,7 +2315,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 && (before || std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1);
             for (size_t k = end; k-- > first;) {
                 Item& control = items[k];
-                if (&control == before) { tallest = (std::max)(tallest, s(kSwitchHigh)); continue; }
+                if (&control == before) { tallest = (std::max)(tallest, s(isWayBack(control) ? 32 : kSwitchHigh)); continue; }
                 if (control.kind == Kind::Handle) { tallest = (std::max)(tallest, s(44)); continue; }
                 if (control.kind == Kind::Tab) {
                     size_t begins = k;
@@ -2245,7 +2333,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     k = begins;
                     continue;
                 }
-                const bool fills = item.text.empty() && (control.kind == Kind::Status || (shared && control.kind == Kind::Text && detail.text.empty()));
+                const bool fills = item.text.empty() && (control.kind == Kind::Status || (shared && (control.kind == Kind::Text || control.kind == Kind::Secret) && detail.text.empty()));
                 const int width = fills ? edge - x : (std::max)(0, (std::min)(widthOf(control, wide - s(2 * kPad)), edge - x));
                 const int height = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind == Kind::Status ? stateHeight(control, width) : s(32);
                 control.at = {edge - width, 0, edge, height};
@@ -2257,10 +2345,10 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             const bool lower = !item.text.empty() && edge - x < (std::min)(s(170), asked) && std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1;
             if (lower) {
                 edge = right - inner;
-                tallest = before ? s(kSwitchHigh) : grip ? s(44) : 0;
+                tallest = before ? s(isWayBack(*before) ? 32 : kSwitchHigh) : grip ? s(44) : 0;
             }
             const int room = (std::max)(1, edge - x); // the words keep the same margin on the right as on the left
-            const SIZE title = measure(item.text, notice ? Notice : Heading, room), below = measure(detail.text, detail.wide ? Body : Small, apart ? right - left - 2 * inner : room);
+            const SIZE title = measure(item.text, notice ? Notice : Heading, room), below = measure(detail.text, detail.least ? Caption : detail.wide ? Body : Small, apart ? right - left - 2 * inner : room);
             Item* field = isHere(end) && items[end].wide && items[end].kind == Kind::Recorder ? &items[end] : nullptr;
             const bool wave = progress && progress->kind == Kind::Level && g->setupMode;
             const int gap = title.cy && below.cy && !apart ? titleGap() : 0;
@@ -2285,11 +2373,19 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     control.at = {left + inner, up ? middle - half : middle, left + inner + s(30), up ? middle : middle + half};
                     continue;
                 }
-                if (&control == before) control.at = {left + inner, 0, left + inner + widthOf(control, wide), s(kSwitchHigh)};
+                if (&control == before) control.at = {left + inner, 0, left + inner + widthOf(control, wide), s(isWayBack(control) ? 32 : kSwitchHigh)};
                 OffsetRect(&control.at, 0, y + (height - control.at.bottom) / 2 + down);
                 if (control.kind == Kind::Switch || isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
             }
             for (size_t k = drawn; k < capsules.size(); ++k) OffsetRect(&capsules[k], 0, y + (height - s(kTabsHeight)) / 2);
+            if (account) { // the drawing of the card is that of its first row
+                Panel drawing;
+                static_cast<RECT&>(drawing) = {left + inner, y, left + inner + s(26), y + height};
+                drawing.open = drawing.shared = true;
+                drawing.mark = item.mark;
+                drawing.icon = (std::max)(1, (height - s(26)) / 2);
+                capsules.push_back(drawing);
+            }
             y += height - (wave ? s(8) : 0); // it has air of its own around it
             if (lower) {
                 const bool hasButton = std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return isButton(control); });
@@ -2340,7 +2436,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 const int high = wideItem.kind == Kind::Search ? s(32) : wideItem.kind == Kind::Found ? s(32) * (std::max)(1, wideItem.width) + s(8)
                     : (std::max)(1, wideItem.width) * static_cast<int>(measure(L"Ág", Body).cy) + s(16);
                 wideItem.at = {x, y, right - s(kPad), y + high};
-                y += high + s(wideItem.kind == Kind::Search ? 8 : kPad);
+                y += high + s(wideItem.kind == Kind::Search ? 8 : shared ? 0 : kPad);
             }
             if (shared && !hasNext) y += s(kPad) - 1;
             i = end - 1;
@@ -2606,6 +2702,16 @@ void setName(HWND window, const GUID& what, const std::wstring& text) {
     if (!g->names) return;
     if (text.empty()) g->names->ClearHwndProps(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &what, 1);
     else g->names->SetHwndPropStr(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, what, text.c_str());
+}
+
+// ... and whether it says each change of the control by itself.
+void setLive(HWND window, bool on) {
+    if (!g->names) return;
+    if (!on) { g->names->ClearHwndProps(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &LiveSetting_Property_GUID, 1); return; }
+    VARIANT polite;
+    polite.vt = VT_I4;
+    polite.lVal = Polite;
+    g->names->SetHwndProp(window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
 }
 
 // What the person typed is a change once they leave the field, press Enter, or close the window.
@@ -3187,18 +3293,7 @@ void create(Item& item, bool startsOptions) {
     if (item.kind == Kind::List || item.kind == Kind::Found || isField(item)) setName(item.window, Name_Property_GUID, item.text);
     setName(item.window, HelpText_Property_GUID, item.help);
     if (item.kind == Kind::Status && !item.word.empty()) setName(item.window, Name_Property_GUID, item.word);
-    if (item.kind == Kind::Status && g->names) {
-        VARIANT polite;
-        polite.vt = VT_I4;
-        polite.lVal = Polite;
-        g->names->SetHwndProp(item.window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
-    }
-    if (g->names && isSpoken(item.kind == Kind::Detail ? (&item)[-1] : item)) {
-        VARIANT polite;
-        polite.vt = VT_I4;
-        polite.lVal = Polite;
-        g->names->SetHwndProp(item.window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
-    }
+    if (isLive(item)) setLive(item.window, true);
 }
 
 void removeControls() {
@@ -3374,6 +3469,7 @@ void refresh(std::vector<Item>& items, std::vector<Item>& next) {
         if (now.needsText) now.enabled = item.enabled; // what is typed says it
         if (now.enabled != item.enabled) EnableWindow(item.window, now.enabled);
         if (now.help != item.help) setName(item.window, HelpText_Property_GUID, now.help);
+        if (const bool live = isLive(now); live != isLive(item)) setLive(item.window, live); // the same row, and now it is of the account
         if (now.detail != item.detail && isField(item)) InvalidateRect(item.window, nullptr, TRUE);
     }
     const int scrolled = g->scroll;
