@@ -215,6 +215,29 @@ struct SystemWordsTests {
         #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["en-US"], on: system).hasSuffix(english))
     }
 
+    @Test(arguments: WakeUnavailability.allCases) func whyLinuxDoesNotListenNamesNoOtherSystem(_ reason: WakeUnavailability) {
+        for languages in [["pt-BR"], ["en-US"]] {
+            let shown = [
+                WakeSettingsText.unavailable(reason, preferredLanguages: languages, on: .linux),
+                WakeSettingsText.notListening(reason, preferredLanguages: languages, on: .linux),
+                WakeSettingsText.notListeningDetail(reason, preferredLanguages: languages, on: .linux),
+            ]
+            for text in shown {
+                #expect(!["Windows", "Mac", "macOS", "Apple"].contains { text.contains($0) }, "\(text)")
+            }
+        }
+    }
+
+    @Test(arguments: [
+        (HostSystem.mac, "falta permitir o microfone", "precisa do macOS 26"),
+        (.windows, "falta permitir o microfone", "precisa de um Windows mais novo"),
+        (.linux, "falta um microfone", "precisa de um sistema mais novo"),
+    ])
+    func theMenuSaysWhyInTheWordsOfEachSystem(_ system: HostSystem, _ microphone: String, _ newer: String) {
+        #expect(WakeSettingsText.notListening(.microphonePermission, preferredLanguages: ["pt-BR"], on: system) == "Não estou ouvindo: " + microphone)
+        #expect(WakeSettingsText.notListening(.requiresNewerSystem, preferredLanguages: ["pt-BR"], on: system) == "Não estou ouvindo: " + newer)
+    }
+
     @Test func microphonePermissionNamesTheMicrophonePageAndLowercaseWordInBothSystems() {
         #expect(VoiceProblem.permissionMissing(.microphone).message(preferredLanguages: ["pt-BR"], on: .windows)
             == "Falta a permissão de microfone. Ative em Configurações do Windows › Privacidade e segurança › Microfone.")
