@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
+import VersaillesTestSupport
 @testable import VersaillesRuntime
 
 struct SystemControlsTests {
@@ -13,7 +14,7 @@ struct SystemControlsTests {
         }
     }
 
-    @Test(arguments: ["volume-80", "brightness-up", "dark-mode-on"])
+    @Test(arguments: ["volume-80", "brightness-up", "dark-mode-on", "wifi-off"])
     func modelCannotSendASettingAsAKey(_ key: String) async throws {
         let step = ActionStep(id: UUID(), action: try #require(Action(line: "press \(key)")), origin: .planner)
         guard case .block = await SafetyStepGate().evaluate(step: step, input: .init()) else {
@@ -189,6 +190,152 @@ struct SystemControlsTests {
         #expect(await SystemControls.brightness(.percent(53), read: { 0.5 }, write: { _ in false }, pause: {}) == .failed)
     }
 
+    /// What the computer was asked about Wi-Fi, with what had been said aloud by then.
+    private actor Radio {
+        var asked: [Bool] = [], saidBefore: [String] = [], openedSettings = 0
+        let isOn: Bool?, result: SettingResult, canOpenSettings: Bool, hearsOffline: Bool
+        init(isOn: Bool? = true, result: SettingResult = .changed, canOpenSettings: Bool = true, hearsOffline: Bool = true) {
+            (self.isOn, self.result, self.canOpenSettings, self.hearsOffline) = (isOn, result, canOpenSettings, hearsOffline)
+        }
+        func set(_ on: Bool, after said: [String]) -> SettingResult {
+            asked.append(on)
+            saidBefore = said
+            return result
+        }
+        func open() -> Bool {
+            openedSettings += 1
+            return canOpenSettings
+        }
+    }
+
+    /// Every provider fails, as with no network: none of this may need one.
+    private func said(_ words: String, to radio: Radio) async -> [String] {
+        let voice = FakeVoiceIO()
+        let offline = TurnRouterEngine(decisionProvider: FakeDecisionProvider(failure: .network("offline")),
+                                       generator: FakeGeneratorProvider(failure: .network("offline")), settings: [.wifi])
+        let session = SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: offline, agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(isWiFiOn: { radio.isOn }, setWiFi: { await radio.set($0, after: voice.spokenTexts) },
+                                     showWiFiSettings: { await radio.open() }, hearsWithoutNetwork: { radio.hearsOffline }),
+            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
+        await session.runTurn(transcript: LoopTestFixtures.asked(words))
+        let spoken = await voice.spokenTexts
+        await session.stop()
+        return spoken
+    }
+
+    private let warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
+                                  "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
+
+    @Test(arguments: ["desliga o Wi-Fi", "turn off Wi-Fi"])
+    func wifiGoesOffOnlyAfterTheWarningWasSaid(_ words: String) async {
+        let radio = Radio()
+        #expect(await said(words, to: radio) == [warning])
+        #expect(await radio.asked == [false])
+        #expect(await radio.saidBefore == [warning])
+    }
+
+    /// With nothing on this computer to hear with, asking aloud for Wi-Fi back would not work: the warning says so.
+    @Test func withNothingHereToHearWithTheWarningSaysHowToComeBack() async {
+        let back = appText("Para ligar de volta, use o menu do Wi-Fi: sem internet não consigo ouvir.",
+                           "To turn it back on, use the Wi-Fi menu: without internet I can't hear you.")
+        #expect(await said("desliga o Wi-Fi", to: Radio(hearsOffline: false)) == [warning + " " + back])
+    }
+
+    @Test(arguments: ["liga o Wi-Fi", "turn on Wi-Fi"])
+    func wifiComesBackWithNoNetworkAndNothingToSay(_ words: String) async {
+        let radio = Radio(isOn: false)
+        #expect(await said(words, to: radio).isEmpty)
+        #expect(await radio.asked == [true])
+        #expect(await radio.openedSettings == 0)
+    }
+
+    @Test func nothingIsAnnouncedWhenThereIsNothingToTurnOff() async {
+        #expect(await said("desliga o Wi-Fi", to: Radio(isOn: false, result: .already)) == [SpokenMessages.alreadySo()])
+        #expect(await said("desliga o Wi-Fi", to: Radio(isOn: nil, result: .unavailable))
+            == [appText("Este computador não tem Wi-Fi.", "This computer has no Wi-Fi.")])
+    }
+
+    /// A radio that stays as it was left, and what was done in which order.
+    private actor Night {
+        private(set) var isOn = true, done: [String] = []
+        func set(_ on: Bool, after said: [String]) -> SettingResult {
+            guard isOn != on else { return .already }
+            isOn = on
+            done.append(said.isEmpty ? "off unannounced" : "off after the warning")
+            return .changed
+        }
+        func opened(_ name: String) { done.append("open \(name)") }
+    }
+
+    private static let both = [
+        ("desliga o Wi-Fi e abre o Safari", "pt-BR"), ("abre o Safari e desliga o Wi-Fi", "pt-BR"),
+        ("desliga o Wi-Fi, e abre o Safari", "pt-BR"),
+        ("turn off Wi-Fi and open Safari", "en-US"), ("open Safari and turn off Wi-Fi", "en-US"),
+    ]
+
+    private func session(_ night: Night, voice: FakeVoiceIO) -> SessionCoordinator {
+        SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(fastPath: FastPathEngine(appResolver: ReadInPiecesTests.Installed(), system: .mac), settings: [.wifi]),
+                                  agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(isWiFiOn: { await night.isOn }, setWiFi: { await night.set($0, after: voice.spokenTexts) }),
+            gate: SafetyStepGate(),
+            executor: FakeStepExecutor { step in
+                if case let .openApplication(name) = step.action { await night.opened(name) }
+                return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+            },
+            observer: FakeObserver(), voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: ReadInPiecesTests.Installed())
+    }
+
+    /// Off with another order: announced first, and never with the person still speaking, when the network also carries the
+    /// rest of the sentence and the app does not talk over them.
+    @Test(arguments: both)
+    func wifiOffWithAnotherOrderWaitsForTheEndAndIsAnnounced(_ sentence: String, _ locale: String) async {
+        for reading in VolumeInASentenceTests.readings(of: sentence, locale: locale) {
+            let night = Night(), voice = FakeVoiceIO()
+            let session = session(night, voice: voice)
+            let ran = "\(reading.how): \(reading.turns.map(\.said.text))"
+            for (index, turn) in reading.turns.enumerated() {
+                var said = turn.said
+                said.isStillBeingSaid = index < reading.early
+                if turn.isClause { await session.runClauseTurn(transcript: said) } else { await session.runTurn(transcript: said) }
+                if index < reading.early { #expect(await night.isOn, "\(ran)") }
+            }
+            await session.stop()
+            #expect(await night.done.filter { $0.hasPrefix("off") } == ["off after the warning"], "\(ran)")
+            #expect(await night.done.contains("open Safari"), "\(ran)")
+            #expect(await voice.spokenTexts.first == warning, "\(ran)")
+        }
+    }
+
+    @Test(arguments: both)
+    func aStopSaidOverTheWarningLeavesWifiOn(_ sentence: String, _ locale: String) async {
+        let night = Night(), speaking = LoopLatch()
+        let voice = FakeVoiceIO(speakDelay: .seconds(1), waitClock: TextModelWaitClock(
+            now: { ContinuousClock.now }, sleep: { _ in await speaking.enterAndWait() }))
+        let session = session(night, voice: voice)
+        let turn = Task { await session.runTurn(transcript: VolumeInASentenceTests.speech(sentence, isFinal: true, locale: locale)) }
+        #expect(await speaking.waitUntilEntered())
+        #expect(await night.isOn)
+        await session.interrupt(source: .voice)
+        await speaking.open()
+        await turn.value
+        await session.stop()
+        #expect(await night.isOn)
+    }
+
+    /// A system that wants an administrator: its own page is where the person can do it.
+    @Test func whatTheSystemDoesNotLetChangeOpensItsSettings() async {
+        let radio = Radio(isOn: false, result: .failed)
+        #expect(await said("liga o Wi-Fi", to: radio)
+            == [appText("Não consegui mudar o Wi-Fi daqui. Abri os ajustes de Wi-Fi.", "I couldn't change Wi-Fi from here. I opened the Wi-Fi settings.")])
+        #expect(await radio.openedSettings == 1)
+        #expect(await said("liga o Wi-Fi", to: Radio(isOn: false, result: .failed, canOpenSettings: false))
+            == [appText("Não consegui ligar o Wi-Fi.", "I couldn't turn Wi-Fi on.")])
+    }
+
     /// "Automatic" that happens to be dark now would turn light at sunrise, so asking for dark still changes it.
     @Test func anAppearanceThatChangesByItselfIsNotYetTheOneAskedFor() async {
         var screen = (isDark: true, isAutomatic: true)
@@ -225,7 +372,7 @@ struct SystemControlsTests {
     }
 
     /// A system with no control of its own (Linux, today) keeps the way the request had before.
-    @Test(arguments: ["coloca o volume em 20 por cento", "aumenta o brilho", "ativa o modo escuro"])
+    @Test(arguments: ["coloca o volume em 20 por cento", "aumenta o brilho", "ativa o modo escuro", "desliga o Wi-Fi"])
     func withNoControlTheRequestGoesToTheModel(_ said: String) async {
         let voice = FakeVoiceIO()
         let session = SessionCoordinator(dependencies: .init(
