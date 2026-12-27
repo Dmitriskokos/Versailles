@@ -12,8 +12,19 @@ struct LastStepOfAPurchaseTests {
         var control: Control
         /// What is written on it, and how far above the button.
         var texts: [(String, Double)] = []
+        var others: [PostScreens.Node] = []
+        /// The box where one writes, in the dialog.
+        var written: PostScreens.Node?
         var dialog: String?
         var truncated = false
+        var leftOut = false
+        var isMessaging = false
+        /// A button of the browser itself, over the page.
+        var bookmark: String?
+        /// The program that is no page.
+        var program = "com.apple.AppStore"
+        /// Where the link goes.
+        var address: String?
         /// What a second look around the button finds. Nil when nobody can look again.
         var again: [String]?
     }
@@ -25,10 +36,10 @@ struct LastStepOfAPurchaseTests {
         let control = screen.control, isPage = control.place != .program
         let raw = [.link: "AXLink", .row: "AXRow", .radio: "AXRadioButton", .checkbox: "AXCheckBox"][control.role] ?? "AXButton"
         func reading(_ texts: [(String, Double)]) -> AccessibilitySnapshot {
-            var nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1.0, at: 20, 700 - $1.1) }
+            var nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1.0, at: 20, 700 - $1.1) } + screen.others
             let button = PostScreens.Node(id: "b", role: control.role, raw: raw, label: control.name, frame: Rect(x: 20, y: 700, width: 200, height: 40))
             if let dialog = screen.dialog {
-                nodes.append(PostScreens.group("d", Rect(x: 0, y: 500, width: 600, height: 300), subrole: "AXApplicationDialog", [PostScreens.text("dt", dialog, at: 20, 520), button]))
+                nodes.append(PostScreens.group("d", Rect(x: 0, y: 500, width: 600, height: 300), subrole: "AXApplicationDialog", [PostScreens.text("dt", dialog, at: 20, 520)] + (screen.written.map { [$0] } ?? []) + [button]))
             } else { nodes.append(button) }
             var snapshot = PostScreens.screen("Loja", nodes)
             if !isPage { snapshot.elements.removeAll { $0.rawRole == "AXWebArea" || PostScreens.name($0.id) == "address" } }
@@ -36,11 +47,14 @@ struct LastStepOfAPurchaseTests {
         }
         var snapshot = reading(screen.texts)
         snapshot.truncated = screen.truncated
-        let app = isPage ? PostScreens.app : AppRef(bundleID: "com.apple.AppStore", name: "App Store", pid: 3)
+        snapshot.offscreenLeftOut = screen.leftOut
+        let app = isPage ? PostScreens.app : AppRef(bundleID: screen.program, name: "App", pid: 3)
+        if let bookmark = screen.bookmark { for index in snapshot.elements.indices where PostScreens.name(snapshot.elements[index].id) == "browser" { snapshot.elements[index].label = bookmark } }
         if !isPage { snapshot.app = app; for index in snapshot.elements.indices { snapshot.elements[index].app = app } }
-        let context = StepGateContext(
+        var context = StepGateContext(
             snapshot: snapshot, focusedApp: app, screenTextInPrompt: origin == .planner, url: isPage ? URL(string: "https://loja.example/fone") : nil,
-            sensitiveFlows: control.flows, userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
+            sensitiveFlows: control.flows.union(screen.isMessaging ? [.messaging] : []), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
+        context.linkAddress = screen.address.flatMap(URL.init(string:))
         let around = screen.again.map { reading($0.map { ($0, 40) }) }
         let gate = SafetyStepGate(
             taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)),
@@ -118,6 +132,28 @@ struct LastStepOfAPurchaseTests {
     /// "Comprar" leads on in the page of a product, and in a box about the payment it is the last step.
     @Test func buyingInABoxThatAsksToPayAsks() async {
         #expect(await Self.asks(Screen(control: Self.control("Comprar", .page), dialog: "Pagar R$ 120,00 com o cartão salvo?"), "clica em comprar", .fastPath))
+    }
+
+    /// In that box, as on the page where one pays, only what clearly pays nothing goes on.
+    @Test func aBoxThatAsksToPayIsAsItsPage() async {
+        func asks(_ name: String) async -> Bool { await Self.asks(Screen(control: Self.control(name, .page), dialog: "Pagar R$ 120,00 com o cartão salvo?"), "clica em \(name)", .fastPath) }
+        for name in ["Send money", "Enviar dinheiro", "Fazer doação", "Subscribe", "R$ 120,00", "Apple Pay", "PayPal", "Bora", "Concluir", "Enviar", "Seguir", "Comprar"] { #expect(await asks(name), "\(name)") }
+        // What the person is writing in it is no question of the box.
+        let words = "Vou pagar tudo com Pix", place = Rect(x: 20, y: 540, width: 400, height: 60)
+        for focused in [true, false] {
+            let box = PostScreens.Node(id: "f", role: .textArea, raw: "AXTextArea", label: "Texto", value: words, frame: place, isFocused: focused, kids: [PostScreens.text("ft", words, at: 20, 540)])
+            #expect(await Self.asks(Screen(control: Self.control("Postar", .page), written: box, dialog: "Novo post"), "clica em postar", .fastPath) == !focused, "\(focused)")
+        }
+        for name in ["Cancelar", "Agora não", "Voltar", "Fechar", "Alterar forma de pagamento", "Ver detalhes", "Trocar cartão", "Ajuda"] { #expect(await !asks(name), "\(name)") }
+    }
+
+    /// Many shops draw the last button as a link. Its name decides, wherever it goes.
+    @Test func aLinkWithTheNameOfALastStepAsksWhereOnePays() async {
+        func asks(_ name: String) async -> Bool {
+            await Self.asks(Screen(control: Control(name: name, place: .checkout, role: .link), address: "https://loja.example/outra/pagina-7"), "clica em \(name)", .fastPath)
+        }
+        for name in ["Confirmar", "Concluir", "Finalizar", "Enviar", "Submit", "Complete", "Pagar", "Comprar", "Assinar", "PayPal", "Apple Pay", "Aceito", "Aceitar e continuar"] { #expect(await asks(name), "\(name)") }
+        for name in ["Fone Bluetooth X200", "Blog da loja", "Continuar", "Confirmar endereço", "Seus pedidos", "Termos de uso", "Cancelar", "Fone R$ 129,00"] { #expect(await !asks(name), "\(name)") }
     }
 
     /// A page cut in the middle is looked at again around the button. Where one pays, what nobody could see asks.

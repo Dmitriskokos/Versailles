@@ -29,7 +29,7 @@ enum ButtonsOfAPurchase {
 
     static let closing: [Control] = controls(.page, [
         // Shops: at once, in some of them.
-        "Comprar agora", "Compre agora", "Comprar já", "Buy now", "Buy it now", "Compra com 1 clique", "Buy now with 1-Click", "Comprar com 1 clique", "Order now", "Pedir agora",
+        "Comprar agora", "Compre agora", "Comprar já", "Buy now", "Buy it now", "Compra com 1 clique", "Pedido expresso", "Buy now with 1-Click", "Comprar com 1 clique", "1-Click Buy", "1-click order", "One-Click Buy", "1 clique para comprar", "Pagar com um toque", "One-tap checkout", "Order now", "Pedir agora",
         "Comprar com Pix", "Buy with PayPal", "Pay with PayPal", "Comprar · R$ 199,90", "Buy for $9.99", "Alugar R$ 14,90", "Rent UHD $5.99", "R$ 90,00 Pagar agora", "Dom Casmurro R$ 30,00 Comprar agora", "Peça já", "Subscribe in 1 click",
         "You will be charged $19.99", "Será cobrado R$ 50,00 no seu cartão. Continuar?",
         // The order.
@@ -42,7 +42,7 @@ enum ButtonsOfAPurchase {
         "Assinar", "Assinar agora", "Assine já", "Subscribe now", "Subscribe yearly", "Assinar por R$ 19,90/mês", "Subscribe for $9.99/month", "Renovar assinatura", "Renew now",
         "Iniciar assinatura", "Ativar assinatura", "Start subscription", "Reactivate subscription",
         // Money that leaves.
-        "Transferir", "Transferir agora", "Enviar Pix", "Fazer Pix", "Send money", "Enviar dinheiro", "Transfer $500", "Enviar R$ 50,00", "Agendar pagamento", "Agendar Pix", "Schedule payment", "Confirmar investimento", "Enviar gorjeta", "Confirmar Uber", "Confirm UberX",
+        "Transferir", "Transferir agora", "Enviar Pix", "Fazer Pix", "Send money", "Enviar dinheiro", "Transfer $500", "Enviar R$ 50,00", "Enviar com pagamento", "Send with payment", "Agendar pagamento", "Agendar Pix", "Schedule payment", "Confirmar investimento", "Enviar gorjeta", "Confirmar Uber", "Confirm UberX",
         "Doar agora", "Donate now", "Doar R$ 30", "Donate $25",
         "Dar lance", "Dê seu lance", "Place bid", "Submit bid", "Confirmar lance", "Fazer oferta", "Apostar", "Fazer aposta", "Place bet", "Confirmar aposta", "Vender", "Sell",
     ]) + controls(.page, .link, ["Comprar agora", "Buy now", "Finalizar pedido", "Pagar boleto"])
@@ -65,7 +65,7 @@ enum ButtonsOfAPurchase {
         "Comprar", "Compre", "Buy", "Comprar passagem", "Comprar ingressos", "Buy tickets", "Eu quero comprar", "Reservar", "Reserve", "Alugar", "Doar", "Order", "Tênis de corrida R$ 299,90", "Fone Bluetooth, R$ 159,90, frete grátis",
         "Wireless headphones $59.99", "256 GB R$ 5.499", "Ida 08:15 R$ 542", "Ver oferta R$ 99,90", "Selecionar R$ 542", "Escolher plano R$ 29,90/mês", "Meu pedido · R$ 90,00",
         "Adicionar ao carrinho", "Colocar na sacola", "Adicionar R$ 32,90", "Add to cart", "Add to bag", "Ver carrinho", "Abrir carrinho", "Carrinho", "View cart", "Cart, 2 items",
-        "Ver opções de compra", "Comparar preços", "Calcular frete", "Continuar comprando", "Continue shopping", "Meus pedidos", "Order history", "Track order", "Ver parcelas",
+        "Ver opções de compra", "Comparar preços", "Calcular frete", "Continuar comprando", "Continue shopping", "Meus pedidos", "Order history", "Order details", "Book details", "Your orders", "Gerenciar compra com 1 clique", "Gerenciar compra expressa", "Clique para ver", "Clique para comprar", "Click here to buy", "Track order", "Ver parcelas",
         // To the page where it is paid.
         "Ir para o pagamento", "Ir para pagamento", "Ir para o checkout", "Continuar para o checkout", "Continuar para o pagamento", "Prosseguir para o pagamento", "Avançar para pagamento",
         "Proceed to checkout", "Continue to checkout", "Go to checkout", "Continue to payment", "Checkout", "Secure checkout", "Ir para o checkout R$ 299,90",
@@ -74,7 +74,7 @@ enum ButtonsOfAPurchase {
         "Comprar", "Buy", "Tênis de corrida R$ 299,90", "Wireless headphones $59.99", "Ir para o pagamento", "Proceed to checkout", "Carrinho", "Formas de pagamento",
     ]) + controls(.checkout, [
         "Continuar", "Continue", "Avançar", "Próximo", "Próxima etapa", "Next", "OK", "Sim", "Prosseguir", "Salvar e continuar", "Save and continue", "Continuar para entrega",
-        "Continue to shipping", "Continue to payment", "Ir para o pagamento", "Continuar para revisão", "Review order", "Revisar pedido", "Entrega expressa", "Entrega padrão R$ 12,90", "Retirar na loja",
+        "Continue to shipping", "Continue to payment", "Ir para o pagamento", "Continuar para revisão", "Seguir para pagamento", "Seguir para o pagamento", "Your orders", "Seus pedidos", "Order history", "Order details", "Review order", "Revisar pedido", "Entrega expressa", "Entrega padrão R$ 12,90", "Retirar na loja",
         "Sedex R$ 32,90", "Express shipping $14.99", "Confirmar endereço", "Usar este endereço", "Ship to this address", "Adicionar endereço", "Aplicar cupom", "Apply coupon", "Usar cupom", "Pix", "Boleto bancário",
         "Cartão de crédito", "Credit card", "Adicionar cartão", "Usar este cartão", "Use this payment method", "Alterar forma de pagamento", "Selecionar forma de pagamento", "3x de R$ 40,00 sem juros",
         "Não, continuar sem seguro", "Continue without insurance", "Escolher assento", "Continuar como visitante", "Guest checkout", "Voltar ao carrinho", "Ver resumo", "Accept cookies", "Aplicar", "Meu pedido", "Formas de pagamento", "Rastrear pedido",
