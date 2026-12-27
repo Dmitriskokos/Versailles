@@ -164,9 +164,34 @@ No Windows a regra é a mesma, com estas diferenças:
 - versões do Windows feitas antes de a chave entrar no código também só avisam: quem as tem baixa a
   próxima pela página, uma vez.
 
-No Linux o app só avisa e abre a página. Quem instala é a pessoa, com a senha de administrador, do
-mesmo jeito da primeira vez; as configurações, as chaves e a memória ficam. Um lançamento sem o `.deb`
-não é oferecido a quem usa o Linux.
+No Linux o app também baixa sozinho, com a mesma chave e as mesmas conferências do Windows, e a pessoa
+clica em "Instalar":
+
+- o sistema pede a senha de administrador na janela dele, e o app nunca a vê. Quem instala é o
+  `versailles-install` do pacote já instalado, que confere tudo de novo;
+- a versão nova vale depois de sair da conta e entrar de novo. As configurações, as chaves e a memória ficam;
+- se ela não abrir, a anterior volta (`docs/arquitetura/linux.md`, "O pacote"). A pessoa também pode voltar pelo
+  menu do ícone;
+- sem o `.sha256` ou o `.sig`, o app só avisa e abre a página. Um lançamento sem o `.deb` não é
+  oferecido;
+- quem tem uma versão de antes do `versailles-install` baixa a próxima pela página, uma vez.
+
+### Voltar à versão anterior
+
+A volta troca o programa e deixa os arquivos da pessoa como estão. O que a versão nova grava tem de ser lido pela
+anterior. No Linux são estes:
+
+| Arquivo | Se a anterior não conhece algo |
+|---|---|
+| `providers.json` e `onboarding.json` | recusa o arquivo inteiro: número de versão, chave ou valor novo |
+| `VersaillesLinuxApp.plist` (as preferências) | ignora uma chave nova |
+| chaves no chaveiro, vozes baixadas e registros de falha | não têm formato que mude |
+
+A 0.3.0 não muda nenhum deles: é a primeira versão do Linux, e os dois `.json` têm o formato da 0.2.2 do Mac e do
+Windows. `whatIsSavedIsWhatTheVersionBeforeReads` falha se isso mudar. Quem precisar mudar escolhe um destes caminhos:
+
+1. publica antes uma versão que já lê o formato novo e ainda grava o antigo, e só na seguinte passa a gravá-lo;
+2. ou guarda uma cópia do arquivo antes de converter, com a versão no nome, e a versão que volta usa essa cópia.
 
 Para provar no Mac antes de publicar, abra a versão antiga com um endereço deste Mac. Só vale arquivo
 local ou `localhost`, e todas as verificações de assinatura continuam valendo:

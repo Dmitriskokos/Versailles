@@ -6,7 +6,7 @@ import VersaillesPlatform
 @testable import VersaillesLinux
 
 /// For the eye: writes each page as the window gets it, one file each, for `gjs -m Resources/linux/settings.js < file` to draw.
-@Suite struct LinuxSettingsPicturesTests {
+@MainActor @Suite struct LinuxSettingsPicturesTests {
     private struct Message: Encodable { var open: String, section: String? }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_PICTURES"] != nil), arguments: ["pt-BR", "en-US"])
@@ -37,6 +37,33 @@ import VersaillesPlatform
         try await write(bench, "providers-add", .providers)
         await bench.settings.showReport()
         try await write(bench, "report", .privacy)
+
+        // A new version that waits for the person, that goes in while the system asks for the password, and that is in.
+        let updating = try Bench(languages: [language], change), next = AppVersionNumber("0.3.1")!, center = NotificationCenter()
+        defer { updating.end() }
+        let (password, typed) = AsyncStream<Void>.makeStream()
+        var work = UpdateModel.Work.unavailable
+        work.ready = { next }
+        work.staysOpen = true
+        work.install = { _, _ in for await _ in password {} }
+        let settings = UpdateSettings(defaults: updating.defaults)
+        settings.lastCheck = .now
+        let model = UpdateModel(current: AppVersionNumber("0.3.0"), canReplace: true, settings: settings, work: work)
+        let updates = LinuxUpdates(model, settings: updating.settings, notice: { _, _ in true }, sinceInput: { 60 }, installed: {}, center: center)
+        await updating.settings.start()
+        updates.start()
+        await updates.change(to: .idle)
+        #expect(model.phase == .ready(next))
+        await updating.settings.show(welcome: false)
+        try await write(updating, "general-ready", .general)
+        center.post(name: .versaillesUpdateRestart, object: nil)
+        try await eventually("it goes in") { model.phase == .installing(next) }
+        await updating.settings.show(welcome: false)
+        try await write(updating, "general-installing", .general)
+        typed.finish()
+        try await eventually("it is in") { model.phase == .installed(next) }
+        await updating.settings.show(welcome: false)
+        try await write(updating, "general-installed", .general)
 
         let new = try Bench(languages: [language], change)
         defer { new.end() }

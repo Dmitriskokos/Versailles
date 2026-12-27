@@ -28,6 +28,10 @@ and nvidia/parakeet-tdt-0.6b-v3. Licensed CC-BY-4.0:
 https://creativecommons.org/licenses/by/4.0/
 Attribution: FluidInference / Moondream / NVIDIA.
 
+Letters of the Settings window on Linux (Resources/linux/AdwaitaSans-Regular.ttf)
+Adwaita Sans, made from Inter, licensed under the SIL Open Font License 1.1. The authors and the license are in
+Resources/linux/AdwaitaSans-OFL.txt.
+
 Speech models on Windows (not distributed in this repository; downloaded when the person asks)
 Parakeet TDT 0.6B v3 by NVIDIA (nvidia/parakeet-tdt-0.6b-v3), converted by the sherpa-onnx project, and
 Fluid Speech Pro by FluidVoice (FluidVoice-Labs/fluid-speech-pro-onnx), built on it. Both licensed CC-BY-4.0:

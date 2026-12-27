@@ -91,7 +91,7 @@ struct ChainedStepsTests {
         await run(harness)
         let steps = await harness.executor.executedSteps
         #expect(steps.map(\.action) == [Self.open.action, next.action])
-        #expect(steps.map(\.onlyItsWindowMovesNext) == [system == .linux && moves, false])
+        #expect(steps.map(\.isForItsWindow) == [moves, false])
         #expect(await observer.readinessAsked.isEmpty == atOnce)
         await harness.coordinator.stop()
     }

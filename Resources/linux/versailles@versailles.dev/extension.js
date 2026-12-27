@@ -8,8 +8,10 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
+import {WayBack} from './back.js';
 import {Interface, isVirtual} from './ui.js';
 import {WindowNews, box, describe} from './windows.js';
 
@@ -40,6 +42,7 @@ export default class Versailles extends Extension {
         // They outlive the lock of the screen, which takes the extension off: the same program goes on when the person is back.
         this._programs = new Set();
         this._app = null;
+        this._wayBack = new WayBack(PROGRAMS, metadata['version-name'], MessageTray);
     }
 
     enable() {
@@ -96,7 +99,10 @@ export default class Versailles extends Extension {
     /** Anyone may ask for it, as anyone may open a program: it does what the icon of Versailles does. */
     Open() {
         if (this._app) this._app.tell('settings');
-        else this._app = this.start([this._development?.app ?? `${PROGRAMS}VersaillesLinuxApp`]);
+        else {
+            this._app = this.start([this._development?.app ?? `${PROGRAMS}VersaillesLinuxApp`]);
+            this._wayBack.began();
+        }
     }
 
     start(argv, terminal) {
@@ -108,7 +114,10 @@ export default class Versailles extends Extension {
     /** However the program ended, nothing of it stays. */
     left(program) {
         this._programs.delete(program);
-        if (program === this._app) this._app = null;
+        if (program === this._app) {
+            this._app = null;
+            if (this._isOn) this._wayBack.left();
+        }
         if (!this._isOn) return;
         this._letGo(program);
         this._watchers.delete(program);
@@ -303,6 +312,9 @@ const METHODS = {
             overview: Main.overview.visible, asking: this._systemAsks(),
         };
     },
+
+    /** It got to the end of its opening. */
+    Opened(_none, program) { if (program === this._app) this._wayBack.opened(); },
 
     Watch({on}, program) {
         this._watchers[on ? 'add' : 'delete'](program);
