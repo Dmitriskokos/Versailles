@@ -6,6 +6,16 @@ import VersaillesCore
 
 @Suite("What programs show on Linux")
 struct LinuxTreeTests {
+    @Test("Only a page sweep yields the bus after twenty objects, including in child tasks")
+    func sweepGroups() async {
+        let bus = AccessibilityBus.shared
+        let sizes = await AccessibilityBus.$sweeping.withValue(true) {
+            await bus.together(Array(0..<41)) { _ in AccessibilityBus.atOnce }
+        }
+        #expect(sizes == Array(repeating: 20, count: 41))
+        #expect(AccessibilityBus.atOnce == 300)
+    }
+
     private func node(_ role: Int, _ states: AccessibleStates = AccessibleStates(.enabled), name: String = "", text: String? = nil,
                       actions: [String] = [], range: [Double]? = nil) -> AccessibleNode {
         AccessibleNode(object: Accessible(program: ":1.5", path: "/a/1"), role: role, states: states, name: name, text: text, actions: actions, range: range)

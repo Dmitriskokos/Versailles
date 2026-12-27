@@ -16,8 +16,9 @@ final class AccessibilityBus: Sendable {
 
     /// The coordinates of the object's own window: on Wayland no program knows where its window is on the screen.
     private static let ofWindow = BusArgument.unsigned(1)
-    /// So that a long page does not fill the queue of the bus.
-    private static let atOnce = 300
+    /// A sweep can outlive the wait for it. Leave room for the checks just before a click.
+    @TaskLocal static var sweeping = false
+    static var atOnce: Int { sweeping ? 20 : 300 }
 
     private actor Connection {
         private var opening: Task<SessionBus, Error>?
