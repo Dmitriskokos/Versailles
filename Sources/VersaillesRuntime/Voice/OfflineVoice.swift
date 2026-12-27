@@ -26,6 +26,39 @@ public actor NetworkLoss {
     public func failed() { seenGone = clock.now }
 }
 
+/// What comes of asking the voice in the cloud: the words of a sentence, or the sound of a reply.
+private enum FromCloud<Part: Sendable>: Sendable { case part(Part), end, failed(any Error), silence }
+
+/// Asks `cloud` in a task of its own, so that it can be left there and what comes of it later is nobody's (`stop`).
+/// When `mayGiveWay`, `silence` comes if `wait` returns and the cloud has not answered to being asked whether it is
+/// there; it is asked again after every answer. What is heard ends early when whoever reads it is cancelled.
+private func ask<Part: Sendable>(
+    _ cloud: any Sendable, mayGiveWay: Bool, wait: @escaping @Sendable () async throws -> Void,
+    _ request: @escaping @Sendable (_ part: @Sendable (Part) -> Void) async throws -> Void
+) -> (heard: AsyncStream<FromCloud<Part>>, stop: @Sendable () -> Void) {
+    let (heard, tell) = AsyncStream<FromCloud<Part>>.makeStream()
+    let asking = Task {
+        do {
+            try await request { tell.yield(.part($0)) }
+            tell.yield(.end)
+        } catch { tell.yield(.failed(error)) }
+    }
+    let waiting = !mayGiveWay ? nil : Task {
+        // Again after each answer: a service may say it is there and go quiet right after.
+        var reached = true
+        while reached {
+            async let answer = (cloud as? any ReachableSpeechProvider)?.isReached() == true
+            guard (try? await wait()) != nil, !Task.isCancelled else { return }
+            reached = await answer
+        }
+        tell.yield(.silence)
+    }
+    return (heard, {
+        asking.cancel()
+        waiting?.cancel()
+    })
+}
+
 /// The recognizer in the cloud with the one of this computer behind it, for when the network goes away with the
 /// microphone open.
 ///
@@ -83,8 +116,6 @@ public struct OfflineSpeechToText: SpeechToTextProvider, SpeechPrewarming {
 }
 
 private actor OfflineSpeechSession: SpeechToTextSession {
-    private enum Heard: Sendable { case words([Transcript]), failed(any Error), silence }
-
     nonisolated let transcripts: AsyncThrowingStream<Transcript, Error>
     private nonisolated let published: AsyncThrowingStream<Transcript, Error>.Continuation
     private let cloud: any SpeechToTextProvider
@@ -163,24 +194,15 @@ private actor OfflineSpeechSession: SpeechToTextSession {
     /// What the cloud wrote. Nil when, `mayGiveWay`, it showed no sign of life in the time it has: neither the words nor
     /// an answer to being asked whether it is there.
     private func readInCloud(_ said: [AudioChunk], mayGiveWay: Bool) async throws -> [Transcript]? {
-        let (heard, tell) = AsyncStream<Heard>.makeStream()
-        let reading = Task { [cloud, locale, format] in
-            do { tell.yield(.words(try await Self.read(cloud, said, locale: locale, format: format))) }
-            catch { tell.yield(.failed(error)) }
-        }
-        let waiting = !mayGiveWay ? nil : Task { [cloud, wait] in
-            async let reached = (cloud as? any ReachableSpeechToText)?.isReached() == true
-            guard (try? await wait()) != nil, !(await reached) else { return }
-            tell.yield(.silence)
+        let (heard, stop) = ask(cloud, mayGiveWay: mayGiveWay, wait: wait) { [cloud, locale, format] part in
+            part(try await Self.read(cloud, said, locale: locale, format: format))
         }
         // Not waited for: what comes of it after this is nobody's.
-        defer {
-            reading.cancel()
-            waiting?.cancel()
-        }
+        defer { stop() }
         for await event in heard {
             switch event {
-            case let .words(words): return words
+            case let .part(words): return words
+            case .end: break // After the words.
             case let .failed(error): throw error
             case .silence: return nil
             }
@@ -208,11 +230,15 @@ public struct OfflineTextToSpeech: TextToSpeechProvider {
     private let cloud: any TextToSpeechProvider
     public let here: any TextToSpeechProvider
     private let network: NetworkLoss
+    private let wait: @Sendable () async throws -> Void
 
-    public init(_ cloud: any TextToSpeechProvider, here: any TextToSpeechProvider, network: NetworkLoss) {
+    /// `wait`: returns once ``OfflineSpeechToText/patience`` went by.
+    public init(_ cloud: any TextToSpeechProvider, here: any TextToSpeechProvider, network: NetworkLoss,
+                wait: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: OfflineSpeechToText.patience) }) {
         self.cloud = cloud
         self.here = here
         self.network = network
+        self.wait = wait
     }
 
     public var id: ProviderID { cloud.id }
@@ -222,20 +248,31 @@ public struct OfflineTextToSpeech: TextToSpeechProvider {
 
     public func synthesize(_ text: String, voice: String?, locale: String) -> AsyncThrowingStream<AudioChunk, Error> {
         let (stream, continuation) = AsyncThrowingStream<AudioChunk, Error>.makeStream()
-        let task = Task { [cloud, here, network] in
-            var spoke = false
+        let task = Task { [cloud, here, network, wait] in
             do {
                 if !(await network.isGone()) {
-                    do {
-                        for try await chunk in cloud.synthesize(text, voice: voice, locale: locale) {
+                    var spoke = false
+                    let (heard, stop) = ask(cloud, mayGiveWay: true, wait: wait) { (part: @Sendable (AudioChunk) -> Void) in
+                        for try await chunk in cloud.synthesize(text, voice: voice, locale: locale) { part(chunk) }
+                    }
+                    defer { stop() }
+                    fromCloud: for await event in heard {
+                        switch event {
+                        case let .part(chunk):
                             spoke = true
                             continuation.yield(chunk)
+                        case .end: return continuation.finish()
+                        case let .failed(error):
+                            // Nothing was heard yet: the whole reply can still be read in another voice.
+                            if case VersaillesError.network = error, !spoke { break fromCloud }
+                            throw error
+                        // A reply that began is never finished in another voice.
+                        case .silence:
+                            if !spoke { break fromCloud }
                         }
-                        return continuation.finish()
-                    } catch VersaillesError.network where !spoke && !Task.isCancelled {
-                        // Nothing was heard yet: the whole reply can still be read in another voice.
-                        await network.failed()
                     }
+                    try Task.checkCancellation()
+                    await network.failed()
                 }
                 // The name of a voice in the cloud says nothing to this computer.
                 for try await chunk in here.synthesize(text, voice: nil, locale: locale) { continuation.yield(chunk) }

@@ -39,8 +39,8 @@ public protocol SpeechToTextProvider: Provider {
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession
 }
 
-/// A recognizer over the network that can be asked whether anybody is there, apart from what it was given to read.
-public protocol ReachableSpeechToText: SpeechToTextProvider {
+/// A voice over the network that can be asked whether anybody is there, apart from what it was given to do.
+public protocol ReachableSpeechProvider: Sendable {
     /// True: the service answered. What is sent to find out carries no key and nothing that was said.
     func isReached() async -> Bool
 }

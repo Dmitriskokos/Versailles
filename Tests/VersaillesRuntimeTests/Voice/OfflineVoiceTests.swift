@@ -27,11 +27,15 @@ import VersaillesTestSupport
 
         private let lock = NSLock()
         private var up = true, failing = false, cutting = false, reached = false, how = Way.answers
-        private var sent = 0, streamed = 0
+        private var sent = 0, streamed = 0, abandoned = 0
+        private var opening = false
         private var held: [CheckedContinuation<Void, Never>] = []
+        private var heldReplies: [AsyncThrowingStream<Data, Error>.Continuation] = []
         /// A request got there: once for the test, once for whoever counts its time.
         let (arrivals, arrived) = AsyncStream<Void>.makeStream()
         let (deadline, due) = AsyncStream<Void>.makeStream()
+        /// It was asked whether it is there, and has answered.
+        let (questions, asked) = AsyncStream<Void>.makeStream()
 
         private func arrive() {
             arrived.yield()
@@ -48,13 +52,28 @@ import VersaillesTestSupport
         var way: Way { get { lock.withLock { how } } set { lock.withLock { how = newValue } } }
         var requests: Int { lock.withLock { sent } }
         var replies: Int { lock.withLock { streamed } }
+        /// Replies let go of before they ended.
+        var repliesGivenUp: Int { lock.withLock { abandoned } }
+        /// A reply that does not end at once still sends its first sound; the test then says when its time ran out.
+        var opensReplies: Bool { get { lock.withLock { opening } } set { lock.withLock { opening = newValue } } }
 
         func release() {
-            let waiting = lock.withLock { defer { held = [] }; return held }
+            let (waiting, replies) = lock.withLock {
+                defer { held = []; heldReplies = [] }
+                return (held, heldReplies)
+            }
             waiting.forEach { $0.resume() }
+            for reply in replies {
+                reply.yield(Data([1, 0]))
+                reply.finish()
+            }
         }
 
-        func answers(_ url: URL) async -> Bool { saysItIsThere }
+        func answers(_ url: URL) async -> Bool {
+            let answer = saysItIsThere
+            asked.yield()
+            return answer
+        }
 
         func send(_ request: HTTPRequest) async throws -> HTTPResponse {
             let way = lock.withLock { sent += 1; return how }
@@ -74,8 +93,17 @@ import VersaillesTestSupport
         }
 
         func stream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> {
-            lock.withLock { streamed += 1 }
+            let way = lock.withLock { streamed += 1; return how }
             return AsyncThrowingStream { continuation in
+                if way != .answers {
+                    continuation.onTermination = { end in
+                        if case .cancelled = end { self.lock.withLock { self.abandoned += 1 } }
+                    }
+                    if way == .holds { self.lock.withLock { self.heldReplies.append(continuation) } }
+                    guard self.opensReplies else { return self.arrive() }
+                    continuation.yield(Data([1, 0]))
+                    return
+                }
                 guard self.isUp, !self.leadsNowhere else { return continuation.finish(throwing: VersaillesError.network("offline")) }
                 continuation.yield(Data([1, 0]))
                 continuation.finish(throwing: self.cutsReplies ? VersaillesError.network("cut") : nil)
@@ -117,7 +145,7 @@ import VersaillesTestSupport
                 let heard = owner.lock.withLock { owner.appended.append(count); return bytes }
                 if owner.fails { throw VersaillesError.providerUnavailable("here") }
                 out.yield(Transcript(id: UUID(), text: "here \(heard)", isFinal: true, locale: "pt-BR", confidence: nil,
-                                     startedAt: Date(), updatedAt: Date(), providerID: "here"))
+                                     startedAt: .distantPast, updatedAt: Date(), providerID: "here"))
             }
             func cancel() async { out.finish() }
         }
@@ -129,25 +157,27 @@ import VersaillesTestSupport
         let here: Here?
         let network: NetworkLoss
         let provider: OfflineSpeechToText
+        private let wait: @Sendable () async throws -> Void
 
         /// `patienceRunsOut`: the time the cloud has goes by as soon as it has the request. Otherwise it never does.
         init(here: Here? = Here(), patienceRunsOut: Bool = false) {
             let cloud = cloud
             self.here = here
             network = NetworkLoss(isUp: { cloud.isUp }, clock: clock)
+            let wait: @Sendable () async throws -> Void = {
+                if patienceRunsOut { for await _ in cloud.deadline { break } }
+                else { try await Task.sleep(for: .seconds(3_600)) }
+            }
+            self.wait = wait
             provider = OfflineSpeechToText(
                 OpenAISpeechToTextProvider(configuration: OpenAISpeechConfiguration(), transport: cloud),
-                here: { here }, network: network,
-                wait: {
-                    if patienceRunsOut { for await _ in cloud.deadline { break } }
-                    else { try await Task.sleep(for: .seconds(3_600)) }
-                })
+                here: { here }, network: network, wait: wait)
         }
 
         func speaker(here: FakeTextToSpeech) -> OfflineTextToSpeech {
             OfflineTextToSpeech(
                 OpenAISpeechTextToSpeechProvider(configuration: OpenAISpeechConfiguration(), transport: cloud),
-                here: here, network: network)
+                here: here, network: network, wait: wait)
         }
     }
 
@@ -313,6 +343,41 @@ import VersaillesTestSupport
         #expect(voice.here?.pieces == [])
     }
 
+    // A question asked only once would leave the sentence with a cloud that went quiet after answering it.
+    @Test(.timeLimit(.minutes(5)))
+    func aCloudThatGoesQuietAfterAnsweringGivesWay() async throws {
+        let voice = Voice(patienceRunsOut: true)
+        voice.cloud.way = .holds
+        voice.cloud.saysItIsThere = true
+        var listening = try await Listening(voice.provider)
+        let reading = try await Self.saying(listening.session, to: voice.cloud)
+        var questions = voice.cloud.questions.makeAsyncIterator()
+        // The first time it was there, so it is asked again.
+        _ = await questions.next()
+        _ = await questions.next()
+        voice.cloud.saysItIsThere = false
+        voice.cloud.due.yield()
+        _ = await questions.next()
+        voice.cloud.due.yield()
+        try await reading.value
+        #expect(try await listening.words.next()?.text == "here 640")
+    }
+
+    /// The app reads this time to know whether the words came before a cut: it is when they began to be said, not when
+    /// they were read.
+    @Test func theWordsAreDatedFromTheFirstSoundOfTheSentence() async throws {
+        let voice = Voice()
+        voice.cloud.isUp = false
+        var listening = try await Listening(voice.provider)
+        let before = Date()
+        try await listening.session.append(Self.chunk(1))
+        let appended = Date()
+        try await listening.session.finishInput()
+        let next = try await listening.words.next()
+        let said = try #require(next)
+        #expect(said.startedAt >= before && said.startedAt <= appended)
+    }
+
     @Test func withNobodyHereTheCloudKeepsAllTheTimeItHad() async throws {
         let voice = Voice(here: nil, patienceRunsOut: true)
         voice.cloud.way = .holds
@@ -402,6 +467,73 @@ import VersaillesTestSupport
         }
         #expect(heard == [Data([1, 0])])
         #expect(system.recordedRequests().isEmpty)
+    }
+
+    // A cloud that never gave way would hold this for ever.
+    @Test(.timeLimit(.minutes(5)))
+    func aReplyWithNoSignOfTheCloudIsReadHere() async throws {
+        let voice = Voice(patienceRunsOut: true)
+        voice.cloud.way = .holds
+        let system = FakeTextToSpeech(chunks: [Self.chunk(9)])
+        var heard: [AudioChunk] = []
+        for try await chunk in voice.speaker(here: system).synthesize("Pronto.", voice: nil, locale: "pt-BR") { heard.append(chunk) }
+        #expect(heard == [Self.chunk(9)])
+        #expect(await voice.network.isGone())
+        // What the cloud was asked for is let go of: its sound would come on top of the one heard.
+        for _ in 0..<1_000 where voice.cloud.repliesGivenUp == 0 { await Task.yield() }
+        #expect(voice.cloud.repliesGivenUp == 1)
+    }
+
+    private static func reading(_ speaker: OfflineTextToSpeech) -> Task<[Data], Error> {
+        Task {
+            var heard: [Data] = []
+            for try await chunk in speaker.synthesize("Pronto.", voice: nil, locale: "pt-BR") { heard.append(chunk.data) }
+            return heard
+        }
+    }
+
+    @Test func aReplyFromACloudThatSaysItIsThereIsWaitedFor() async throws {
+        let voice = Voice(patienceRunsOut: true)
+        voice.cloud.way = .holds
+        voice.cloud.saysItIsThere = true
+        let system = FakeTextToSpeech(chunks: [Self.chunk(9)])
+        let reading = Self.reading(voice.speaker(here: system))
+        for await _ in voice.cloud.arrivals { break }
+        // Room for the time it has to go by.
+        for _ in 0..<1_000 { await Task.yield() }
+        voice.cloud.release()
+        #expect(try await reading.value == [Data([1, 0])])
+        #expect(system.recordedRequests().isEmpty)
+    }
+
+    @Test func aReplyThatBeganInTheCloudDoesNotChangeVoice() async throws {
+        let voice = Voice(patienceRunsOut: true)
+        voice.cloud.way = .holds
+        voice.cloud.opensReplies = true
+        let system = FakeTextToSpeech(chunks: [Self.chunk(9)])
+        var heard: [Data] = []
+        for try await chunk in voice.speaker(here: system).synthesize("Pronto.", voice: nil, locale: "pt-BR") {
+            heard.append(chunk.data)
+            guard heard.count == 1 else { continue }
+            voice.cloud.due.yield()
+            for _ in 0..<1_000 { await Task.yield() }
+            voice.cloud.release()
+        }
+        #expect(heard == [Data([1, 0]), Data([1, 0])])
+        #expect(system.recordedRequests().isEmpty)
+    }
+
+    @Test func aReplyGivenUpOnWhileItIsAwaitedIsNotReadHere() async throws {
+        let voice = Voice()
+        voice.cloud.way = .hangs
+        let system = FakeTextToSpeech(chunks: [Self.chunk(9)])
+        let reading = Self.reading(voice.speaker(here: system))
+        for await _ in voice.cloud.arrivals { break }
+        reading.cancel()
+        _ = await reading.result
+        for _ in 0..<1_000 { await Task.yield() }
+        #expect(system.recordedRequests().isEmpty)
+        #expect(await !voice.network.isGone())
     }
 
     /// The real transport, with a server on this computer that never answers.

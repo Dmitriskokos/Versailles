@@ -103,7 +103,7 @@ enum SpeechHTTPError {
 /// `finishInput()`, emitting a single final transcript. The endpoint has no
 /// streaming mode in this contract, so the provider does not advertise
 /// `streamingSpeechToText`.
-public final class OpenAISpeechToTextProvider: ReachableSpeechToText, @unchecked Sendable {
+public final class OpenAISpeechToTextProvider: SpeechToTextProvider, ReachableSpeechProvider, @unchecked Sendable {
     public let id: ProviderID
     public let kind = ProviderKind.speechToText
     public let displayName: String
@@ -359,7 +359,7 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
 /// Requests raw `pcm` when configured so streamed bytes map directly onto
 /// contract ``AudioChunk`` values (mono PCM16); cancelling consumption ends
 /// the transport stream.
-public final class OpenAISpeechTextToSpeechProvider: TextToSpeechProvider, @unchecked Sendable {
+public final class OpenAISpeechTextToSpeechProvider: TextToSpeechProvider, ReachableSpeechProvider, @unchecked Sendable {
     public let id: ProviderID
     public let kind = ProviderKind.textToSpeech
     public let displayName: String
@@ -388,6 +388,10 @@ public final class OpenAISpeechTextToSpeechProvider: TextToSpeechProvider, @unch
             configuration: OpenAISpeechConfiguration(config: config, apiKey: apiKey),
             transport: transport
         )
+    }
+
+    public func isReached() async -> Bool {
+        await transport.answers(configuration.baseURL)
     }
 
     public func synthesize(_ text: String, voice: String?, locale: String) -> AsyncThrowingStream<AudioChunk, Error> {

@@ -428,11 +428,12 @@ oscila não trocar de voz a cada frase; depois disso, a frase seguinte volta par
 quando há uma frase ou uma resposta, sem vigiar nada parado. Desistir de uma frase (Esc, escuta fechada) é
 `VersaillesError.cancelled`, nunca queda de rede.
 
-Com a rede ligada que não responde, quando o aparelho pode ouvir, a nuvem tem 4 s (`OfflineSpeechToText.patience`) sem
-sinal de vida; passado isso, o mesmo áudio é lido aqui, inteiro, e o que a nuvem responder depois é jogado fora. Sinal
-de vida é a transcrição ou a resposta a um HEAD sem chave ao endereço do serviço (`HTTPTransport.answers(_:)`, o mesmo
-pedido do aquecimento; `ReachableSpeechToText` no reconhecedor): um serviço que só demora continua esperado, com o prazo
-de antes. Sem voz no aparelho, o prazo é o de antes. Se a voz do aparelho falha, a nuvem ainda é tentada antes de a
+Com a rede ligada que não responde, quando o aparelho pode ouvir ou falar, a nuvem tem 4 s
+(`OfflineSpeechToText.patience`) sem sinal de vida; passado isso, o aparelho lê o mesmo áudio inteiro, ou fala a mesma
+resposta, e o que a nuvem mandar depois é jogado fora. Uma resposta que já começou na nuvem segue nela. Sinal de vida é a
+transcrição, o primeiro som, ou a resposta a um HEAD sem chave ao endereço do serviço (`HTTPTransport.answers(_:)`, o
+mesmo pedido do aquecimento; `ReachableSpeechProvider` no provedor). A pergunta é repetida a cada 4 s, porque o serviço
+pode responder e emudecer logo depois: um que só demora continua esperado, com o prazo de antes. Sem voz no aparelho, o prazo é o de antes. Se a voz do aparelho falha, a nuvem ainda é tentada antes de a
 escuta fechar.
 
 Se nada no aparelho ouve e a nuvem não responde, a escuta
