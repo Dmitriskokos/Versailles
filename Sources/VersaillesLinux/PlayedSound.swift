@@ -120,9 +120,12 @@ final class PlayedSound: @unchecked Sendable {
     /// nobody can tell.
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?) async -> MeasuredVoice? {
         guard let times, let first = times.min() else { return nil }
-        let measured = await measure(words, at: times, since: began, read: read)
-        // The canceller has only the usual output: with another one playing, while the words were said or a little before,
-        // the sound is no proof of anybody.
+        return proven(await measure(words, at: times, since: began, read: read), from: first)
+    }
+
+    /// `measured`, or nil when it takes the sound for proof of somebody and cannot: the canceller has only the usual output, and
+    /// another one played while the words that began at `first` were said, or a little before. Any thread.
+    func proven(_ measured: MeasuredVoice?, from first: UInt64) -> MeasuredVoice? {
         let elsewhere = lock.withLock { elsewhereAt }.map { $0 + Self.elsewhereStays >= first } ?? false
         return elsewhere && (measured == .room || measured == .silence) ? nil : measured
     }

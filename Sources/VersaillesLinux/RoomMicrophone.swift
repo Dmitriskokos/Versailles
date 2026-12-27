@@ -158,7 +158,12 @@ final class RoomMicrophone: @unchecked Sendable {
         let said = words.hashValue, (opening, answer) = lock.withLock { (opening?.leavesNothing == false ? opening : nil, answer) }
         let known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
         guard let opening else { return known }
-        let measured = await opening.played.whoSaid(words, at: times, since: began, read: read) ?? known
+        var measured = await opening.played.whoSaid(words, at: times, since: began, read: read)
+        if measured == nil, let known, let first = times?.min() {
+            measured = opening.played.proven(known, from: first)
+            // What stopped being a proof is not given once the sound is gone either.
+            if measured == nil { lock.withLock { self.answer = nil } }
+        }
         if let measured, let times, let last = times.max() {
             lock.withLock {
                 self.answer = (times, said, measured)
