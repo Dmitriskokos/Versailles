@@ -334,6 +334,10 @@ struct ItemMacCatalog: FastPathApplicationResolving {
         installed.first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
     }
     func defaultMailApplication() -> FastPathApplication? { mail.flatMap(resolveExactApplication) }
+    func applications(beginningWith name: String, where isWanted: (FastPathApplication) -> Bool) -> [FastPathApplication] {
+        InstalledAppResolver(apps: installed.map { InstalledApp(displayName: $0.displayName, bundleID: $0.bundleID, path: "/Applications/\($0.bundleID)") })
+            .applications(beginningWith: name, where: isWanted)
+    }
 }
 
 extension ManualTimeSource {

@@ -7,6 +7,8 @@ final class PillSignals {
     var level = 0.0
     var pointing = false
     var settled = false
+    /// The buttons of a question take no press that began before this moment (`NSEvent.timestamp`).
+    var clicksFrom: TimeInterval = 0
     var confirmationControlsInstalled = false
     /// How to answer the question on the screen, after a spoken yes that did not count.
     var confirmationHint: String?
@@ -441,16 +443,16 @@ struct DobraButtons: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                        if let hint { AnswerLine(text: hint, truncation: heard == nil ? .tail : .head, palette: palette) }
+                        if let hint { AnswerLine(text: hint, truncation: heard == nil ? .middle : .head, palette: palette) }
                     }
                 }
                 Group {
                     Text(PillButtons.cancel)
                         .modifier(PillLabel(width: 90, palette: palette))
-                        .overlay { ConfirmationClick { respond(false) } }
+                        .overlay { ConfirmationClick(notBefore: { signals?.clicksFrom ?? 0 }) { respond(false) } }
                     Text(PillButtons.confirm)
                         .modifier(PillLabel(width: 100, primary: true, palette: palette))
-                        .overlay { ConfirmationClick { respond(true) } }
+                        .overlay { ConfirmationClick(notBefore: { signals?.clicksFrom ?? 0 }) { respond(true) } }
                 }
                 .opacity(visible ? 1 : 0)
             }
@@ -461,10 +463,10 @@ struct DobraButtons: View {
     }
 }
 
-/// The one line under a question.
+/// The one line under a question. One longer than the widest pill loses its middle: it ends with the word to say.
 private struct AnswerLine: View {
     let text: String
-    var truncation = Text.TruncationMode.tail
+    var truncation = Text.TruncationMode.middle
     let palette: DobraPalette
 
     var body: some View {
