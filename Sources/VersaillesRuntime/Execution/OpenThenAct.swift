@@ -119,14 +119,25 @@ extension TurnRouterEngine {
     /// The press on the one video in sight that the first part of the request names; what comes after it is the loop's. Nil when the page
     /// lists none, or more than one that may be it.
     func openThenActStep(_ transcript: Transcript, on snapshot: AccessibilitySnapshot, pointer: Point? = nil, generation: UInt64?) -> ActionStep? {
+        func press(_ video: ShownByName.Item, _ rationale: String) -> ActionStep {
+            let action = Action.click(target: .element(video.element.id), button: .left, count: 1)
+            return ActionStep(id: UUID(), action: action, rationale: rationale, origin: .planner,
+                              provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
+        }
+        // "Abre o vídeo Gato astronauta e pausa", with a video called just that in the list: it is all its name, and nothing is split off.
+        if PlayByName.read(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle) == nil,
+           let whole = PlayByName.read(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle, asOneName: true),
+           whole.query.contains(",") || !Set(TextNormalizer.words(TextNormalizer.normalize(whole.query))).isDisjoint(with: ["e", "and", "depois", "then"]),
+           whole.mayBeListed(on: snapshot), case let .one(video) = ShownByName(snapshot).find(whole),
+           PlayByName.terms(video.title) == PlayByName.terms(whole.query) {
+            return press(video, PlayByName.shownRationale)
+        }
         guard let chain = OpenThenAct(transcript, front: snapshot.app, windowTitle: snapshot.windowTitle), chain.play.mayBeListed(on: snapshot) else { return nil }
         let opening = fastPath.evaluate(transcript: chain.first, sessionOpen: true, snapshot: snapshot, lastActionLine: nil)
         // The video in a post plays where it is: no page opens.
         guard !opening.stop, opening.intent == nil, chain.play.covers(opening.actions),
               VideosOnScreen.request(in: chain.first).flatMap({ VideosOnScreen(snapshot).find($0, pointer: pointer) }) == nil,
               case let .one(video) = ShownByName(snapshot).find(chain.play) else { return nil }
-        let action = Action.click(target: .element(video.element.id), button: .left, count: 1)
-        return ActionStep(id: UUID(), action: action, rationale: OpenThenAct.rationale, origin: .planner,
-                          provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
+        return press(video, OpenThenAct.rationale)
     }
 }

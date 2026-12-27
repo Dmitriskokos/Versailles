@@ -102,7 +102,8 @@ extension FastPathEngine {
     }
 
     private static func isQuoted(_ between: Substring, in text: String) -> Bool {
-        !between.contains(where: quotes.contains) && !text[..<between.startIndex].count(where: quotes.contains).isMultiple(of: 2)
+        let quotes = LiveSpeechTokens.quotes
+        return !between.contains(where: quotes.contains) && !text[..<between.startIndex].count(where: quotes.contains).isMultiple(of: 2)
     }
 
     /// An order that only the model can do: a verb and what it is about. "Olha só", "deixa eu ver" and "faz favor" only lead to one.
@@ -115,7 +116,6 @@ extension FastPathEngine {
         return !(calling.contains(verb) && words.dropFirst().allSatisfy(empty.contains))
     }
 
-    private static let quotes: Set<Character> = ["\"", "“", "”", "«", "»"]
     private static let joining: Set<String> = ["e", "and", "depois", "then", "ai", "entao"]
     /// Alone they stop the assistant; after another order they are said of what plays.
     private static let pauses: Set<[String]> = [["pausa"], ["pause"]]

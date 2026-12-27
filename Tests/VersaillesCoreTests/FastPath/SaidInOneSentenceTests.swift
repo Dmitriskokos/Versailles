@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import VersaillesCore
+
+/// What one sentence asks for is done once and whole: a quoted title is one name, the final of a held sentence does not do again what
+/// ran, a key said after a dictation is pressed, and two keys need no model.
+@Suite("One sentence, each thing once")
+struct SaidInOneSentenceTests {
+    private struct Apps: FastPathApplicationResolving {
+        func resolveApplication(named name: String) -> FastPathApplication? { resolveExactApplication(named: name) }
+        func resolveExactApplication(named name: String) -> FastPathApplication? {
+            ["Finder", "Safari"].first { TextNormalizer.normalize($0) == TextNormalizer.normalize(name) }
+                .map { FastPathApplication(displayName: $0, bundleID: "com.example.\($0)") }
+        }
+        func isApplicationRunning(bundleID: String) -> Bool? { true }
+    }
+
+    private static let engine = FastPathEngine(appResolver: Apps(), system: .mac)
+
+    private static func transcript(_ text: String, final: Bool = true) -> Transcript {
+        let now = Date(timeIntervalSince1970: 0)
+        return Transcript(id: UUID(), text: text, isFinal: final, locale: "pt-BR", startedAt: now, updatedAt: now,
+                          providerID: "test", origin: .shortcut)
+    }
+
+    private static func read(_ text: String) -> FastPathDecision {
+        engine.evaluate(transcript: transcript(text), sessionOpen: true, snapshot: nil, lastActionLine: nil)
+    }
+
+    private final class Clock: @unchecked Sendable { var instant = ContinuousClock.now }
+
+    /// What the session is given of `sentence`, held: `partial` still for a moment, or through a pause, and then the whole of it.
+    private static func given(_ partial: String, _ sentence: String, paused: Bool) -> (early: [String], all: [Transcript]) {
+        let clock = Clock()
+        var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { ["Finder", "Safari"] }, now: { clock.instant })
+        var requests = live.ingest(transcript(partial, final: false))
+        clock.instant += LiveSpeechSegmenter.stabilityDelay
+        requests += live.poll()
+        if paused {
+            clock.instant += LiveSpeechSegmenter.pauseDelay
+            requests += live.poll()
+        }
+        let early = requests.count
+        requests += live.ingest(transcript(sentence))
+        let sent = requests.map { request -> Transcript? in
+            switch request.kind {
+            case let .immediate(sent), let .clauseTurn(sent), let .finalTurn(sent): sent
+            default: nil
+            }
+        }
+        return (sent.prefix(early).compactMap { $0?.text }, sent.compactMap { $0 })
+    }
+
+    /// Each cut at a word, still and through a pause: the actions of all that the session is given.
+    private static func everyCut(_ sentence: String, from first: Int = 1) -> [(cut: String, actions: [Action], given: [String])] {
+        let words = sentence.split(separator: " ")
+        return (first..<words.count).flatMap { end in
+            [false, true].map { paused in
+                let partial = words.prefix(end).joined(separator: " ")
+                let all = given(partial, sentence, paused: paused).all
+                return ("\(partial) | paused=\(paused)", all.flatMap { read($0.text).actions }, all.map(\.text))
+            }
+        }
+    }
+
+    private static func isOpening(_ action: Action) -> Bool { if case .openApplication = action { true } else { false } }
+
+    // MARK: - Quotes
+
+    @Test("nothing between quotes is another order", arguments: [
+        "abre o vídeo “Gato astronauta e pausa”", "abre o vídeo \"Gato astronauta e coloca em tela cheia\"", "abre o vídeo «Gato astronauta, pausa»",
+        "abre o vídeo “Gato astronauta e avança 10 segundos”", "abre o vídeo “Gato astronauta e vai pro minuto 5”",
+        "open the video “Astronaut cat and pause”", "open the video “Astronaut cat and then go to minute 5”",
+    ])
+    func quoted(_ text: String) {
+        #expect(NextOrder.after(text, firstPart: { _ in true }) == nil, "\(text)")
+        #expect(NextOrder.split(text) == nil, "\(text)")
+        for (cut, _, given) in Self.everyCut(text) { #expect(given == [text], "\(cut): \(given)") }
+    }
+
+    @Test("an order after the closing quote is still an order", arguments: [
+        ("abre o vídeo “Gato astronauta e pausa” e pausa", "pausa"), ("open the video “Astronaut cat and pause” and pause it", "pause it"),
+        ("abre o vídeo “Gato astronauta”, coloca em tela cheia", "coloca em tela cheia"),
+    ])
+    func afterTheQuote(_ text: String, _ order: String) {
+        #expect(NextOrder.after(text, firstPart: { _ in true }) == order, "\(text)")
+    }
+}

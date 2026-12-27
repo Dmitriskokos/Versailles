@@ -470,6 +470,14 @@ struct OriginalAlignment {
             && tokens[tokenOfWord[index - 1]].last.map(",;.!?".contains) == true
     }
 
+    /// Whether word `index` is written between quotes: a title or a text, where no order begins. Nil without an alignment.
+    func isQuoted(atWord index: Int) -> Bool? {
+        guard tokenOfWord.indices.contains(index) else { return nil }
+        let token = tokenOfWord[index]
+        let before = tokens[..<token].joined() + tokens[token].prefix { !$0.isLetter && !$0.isNumber }
+        return !before.count(where: LiveSpeechTokens.quotes.contains).isMultiple(of: 2)
+    }
+
     /// Whether words `index` and `other` come from the same original token ("e-mail" gives "e" and "mail").
     func sharesToken(atWord index: Int, withWord other: Int) -> Bool {
         guard tokenOfWord.indices.contains(index), tokenOfWord.indices.contains(other) else { return false }

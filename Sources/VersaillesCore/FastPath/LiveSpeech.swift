@@ -34,6 +34,13 @@ struct LiveSpeechTokens: Sendable {
 
     var words: [String] { tokens.map(\.word) }
 
+    static let quotes: Set<Character> = ["\"", "“", "”", "«", "»"]
+
+    /// Whether word `index` comes after a quote that is still open there.
+    func isQuoted(_ index: Int) -> Bool {
+        !text[..<tokens[index].range.lowerBound].count(where: Self.quotes.contains).isMultiple(of: 2)
+    }
+
     init(_ text: String) {
         self.text = text
         var tokens: [LiveSpeechToken] = []
@@ -237,6 +244,11 @@ public struct LiveSpeechSegmenter: Sendable {
         var index = clauseStart + 1
         while index < words.count {
             let word = words[index]
+            // "Abre o vídeo “Gato astronauta e pausa”": nothing between quotes starts a clause.
+            if transcript.isQuoted(index) {
+                index += 1
+                continue
+            }
             if Self.connectors.contains(word), let verbIndex = verbIndex(in: words, after: index, clauseStart: clauseStart),
                !((pressesAButton || index == clauseStart + 1 && !opensWithCommand) && Self.mayEndAName(words, at: verbIndex)) {
                 return (index, verbIndex)

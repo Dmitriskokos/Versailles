@@ -45,22 +45,23 @@ struct PlayByName: Equatable {
     static let startWait: Duration = .milliseconds(1_500)
     static let resultsNote = "The search results for what was asked are already open. Do not open the search again: press the result that is it and make sure it plays."
 
-    static func read(_ transcript: Transcript, front: AppRef?, windowTitle: String? = nil) -> PlayByName? {
-        if let play = readAsSaid(transcript, front: front, windowTitle: windowTitle) { return play }
+    /// `asOneName`: nothing in it is taken for another order, for the list in view to say whether something is called all that.
+    static func read(_ transcript: Transcript, front: AppRef?, windowTitle: String? = nil, asOneName: Bool = false) -> PlayByName? {
+        if let play = readAsSaid(transcript, front: front, windowTitle: windowTitle, asOneName: asOneName) { return play }
         // "Quero ver o do KamiKit", "roda o vídeo da Ana": the one in view, and no search. "Abre o vídeo da Ana" may be a file.
         guard let plain = AskedToWatch.plain(transcript.text) else { return nil }
         var asked = transcript
         asked.text = plain
-        var play = readAsSaid(asked, front: front, windowTitle: windowTitle)
+        var play = readAsSaid(asked, front: front, windowTitle: windowTitle, asOneName: asOneName)
         play?.page = nil
         return play
     }
 
-    private static func readAsSaid(_ transcript: Transcript, front: AppRef?, windowTitle: String?) -> PlayByName? {
+    private static func readAsSaid(_ transcript: Transcript, front: AppRef?, windowTitle: String?, asOneName: Bool) -> PlayByName? {
         // "Toca o terceiro da lista" is one of those in view: nothing is called so.
         guard OrdinalReference.parse(transcript.text) == nil, OrdinalReference.position(inTheList: transcript.text) == nil,
-              JevOnlyClauses.split(transcript.text).count == 1,
-              PlaybackRequest.orderAfterPlaying(transcript.text) == nil else { return nil }
+              asOneName || JevOnlyClauses.split(transcript.text).count == 1 && PlaybackRequest.orderAfterPlaying(transcript.text) == nil
+        else { return nil }
         // "Abre o de baixo", "toca o vídeo de cima": one of those in view by where it is, with no name to search for.
         if let place = ShownByName.Offer.place(askedFor: transcript.text) {
             let saysVideo = allWords(transcript.text).contains(where: namesMedia)
@@ -112,13 +113,13 @@ struct PlayByName: Equatable {
         if let again = Self.again.first(where: { end - index > $0.count && folded[index..<end].suffix($0.count).elementsEqual($0) }),
            folded[index..<(end - again.count)].allSatisfy({ determiners.contains($0) || demonstratives.contains($0) || mediaNouns.contains($0) }) { end -= again.count }
         // "… a partir do minuto 2", "… from 1:30": a time of what plays is no name. "From the Start" is one.
-        guard !(index..<end).contains(where: {
+        guard asOneName || !(index..<end).contains(where: {
             words[$0].first?.isUppercase != true && FastPathEngine.isATimeOfTheMedia(words[$0..<end].joined(separator: " "))
         }) else { return nil }
         // "… que está aparecendo", "… ali em cima", "… aqui": where it is, which is no part of its name either.
         let place = Self.placeInView(words, folded, index..<end)
         // "Coloca o vídeo do … que está na tela" puts nothing on the screen; "coloca a apresentação na tela" does.
-        guard PlaybackRequest.asks(place.flatMap { $0.kind == .screen ? nil : words[..<$0.start].joined(separator: " ") } ?? transcript.text,
+        guard asOneName || PlaybackRequest.asks(place.flatMap { $0.kind == .screen ? nil : words[..<$0.start].joined(separator: " ") } ?? transcript.text,
                                    opened: placed ? [.openURL(site.home)] : []) else { return nil }
         var stop = place?.start ?? end
         while stop > index, endings.contains(folded[stop - 1]) { stop -= 1 }
