@@ -636,29 +636,20 @@ private final class MentionNSTextView: NSTextView {
             .font: font ?? NSFont.systemFont(ofSize: 16),
             .foregroundColor: placeholderColor,
         ]
-        // Draw through the layout manager so the placeholder shares the typed
-        // text's line fragment and baseline (NSString.draw(at:) puts the
-        // baseline at the point instead, a few points lower, and the line
-        // jumped when typing started). The point's x must sit at the fragment
-        // origin: drawGlyphs adds lineFragmentPadding itself, so the glyphs
-        // land at containerOrigin.x + padding exactly like typed text.
-        guard let container = textContainer, let storage = textStorage, storage.length == 0 else {
-            let origin = CGPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
-                                 y: textContainerOrigin.y)
-            (placeholderText as NSString).draw(at: origin, withAttributes: attrs)
-            return
-        }
-        let manager = NSLayoutManager()
-        let holder = NSTextStorage(string: placeholderText, attributes: attrs)
-        let box = NSTextContainer(size: NSSize(width: max(1, container.containerSize.width - 2 * container.lineFragmentPadding),
-                                               height: CGFloat.greatestFiniteMagnitude))
-        box.lineFragmentPadding = container.lineFragmentPadding
-        holder.addLayoutManager(manager)
-        manager.addTextContainer(box)
-        manager.ensureLayout(for: box)
-        let glyphs = manager.glyphRange(for: box)
-        manager.drawGlyphs(forGlyphRange: glyphs,
-                           at: NSPoint(x: textContainerOrigin.x, y: textContainerOrigin.y))
+        // NSString.draw(at:) places the baseline at the given point. Typed
+        // text's baseline sits above the line fragment's base by the font's
+        // descender depth (the first glyph's location inside its fragment);
+        // drawing the placeholder at the container origin puts its baseline
+        // that much too low and the line jumps when typing starts. Rise by
+        // the descender depth so both baselines coincide. Measured in the
+        // real panel: fragment 18pt, glyph location y=15, i.e. 3pt above
+        // the fragment base for the 16pt system font; the rasterized
+        // placeholder sits ~1pt lower than the typed glyph raster, hence -1.
+        let drawFont = font ?? NSFont.systemFont(ofSize: 16)
+        let baselineRise = max(0, (-drawFont.descender).rounded() - 1)
+        let origin = CGPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
+                             y: textContainerOrigin.y + baselineRise)
+        (placeholderText as NSString).draw(at: origin, withAttributes: attrs)
     }
 
     override func accessibilityValue() -> String? {
