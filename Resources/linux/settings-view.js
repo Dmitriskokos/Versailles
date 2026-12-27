@@ -241,6 +241,7 @@ const CONTROLS = {
         inside.append(mark('keyboard', 23, 1.1));
         inside.append(words);
         const control = new Gtk.ToggleButton({child: inside, css_classes: ['recorder']});
+        control.versaillesRecording = recording;
         control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
         const keys = new Gtk.EventControllerKey({propagation_phase: Gtk.PropagationPhase.CAPTURE});
         control.connect('toggled', button => {
@@ -403,7 +404,8 @@ export function drawnKey(names, key) {
     const aliases = (...values) => names.find(name => values.some(value => value.toLowerCase() === name.toLowerCase()));
     const event = (name, source) => name ? {name, source} : null;
     if (/^(control|ctrl)_/.test(lower)) return event(aliases('ctrl', 'control'), lower.endsWith('_l') ? 'left' : 'right');
-    if (/^(alt|meta|iso_level3_shift)_/.test(lower)) return event(aliases('alt'), lower.endsWith('_l') ? 'left' : 'right');
+    // The right Alt of the ABNT2 layout, which is AltGr, is ISO_Level3_Shift: there is no `_` after it.
+    if (/^(alt|meta)_|^iso_level3_shift$/.test(lower)) return event(aliases('alt'), lower.endsWith('_l') ? 'left' : 'right');
     if (/^shift_/.test(lower)) return event(aliases('shift'), lower.endsWith('_l') ? 'left' : 'right');
     if (/^(super|win|windows)_/.test(lower)) return event(aliases('super', 'windows'), lower.endsWith('_l') ? 'left' : 'right');
     const special = {
@@ -991,7 +993,9 @@ export class Settings {
                 keys.versaillesKeycaps = true;
                 keys.names = control.fields;
                 keys.setTell((id, value = '') => say(id, value));
-                keys.update_property([Gtk.AccessibleProperty.LABEL], [[title, control.fields.join(' + ')].filter(Boolean).join(': ')]);
+                // Its name is the shortcut, and while a new one is recorded, the recording (as the Mac's group says it).
+                keys.versaillesLabel = [title, control.fields.join(' + ')].filter(Boolean).join(': ');
+                keys.update_property([Gtk.AccessibleProperty.LABEL], [keys.versaillesLabel]);
                 keys.connect('map', () => this.activateKeycaps(page.id));
                 keys.connect('unmap', () => this.clearDrawn());
                 group.append(keys);
@@ -1375,10 +1379,15 @@ export class Settings {
             if (kind !== 'button' && kind !== 'recorder' && control.tooltip_text === null) control.update_property([Gtk.AccessibleProperty.LABEL], [title]);
             if (kind === 'recorder') {
                 control.connect('notify::active', ({active}) => {
+                    const drawn = this.visibleKeycaps;
                     if (active) {
                         this.clearDrawn();
                         this.syncRecordingPaint();
-                    } else this.visibleKeycaps?.setDown(0);
+                        drawn?.update_property([Gtk.AccessibleProperty.LABEL], [control.versaillesRecording]);
+                    } else {
+                        drawn?.setDown(0);
+                        if (drawn?.versaillesLabel) drawn.update_property([Gtk.AccessibleProperty.LABEL], [drawn.versaillesLabel]);
+                    }
                 });
             }
             if (kind === 'handle') {
