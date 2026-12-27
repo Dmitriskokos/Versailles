@@ -60,7 +60,8 @@ struct CommandGrammarFuzzyAliasTests {
     @Test(arguments: [("abre o meil", "Mail"), ("abre o termimal", "Terminal"), ("abre o safary", "Safari"),
                       ("abre as configuracoe", "System Settings")])
     func aNameHeardAlmostRightStillResolves(_ said: String, _ app: String) {
-        let match = CommandGrammar().parse(normalized: said, originalRemainder: nil, snapshot: nil, lastActionLine: nil)
+        // The names are the Mac's: Windows calls the mail and the settings otherwise.
+        let match = CommandGrammar(system: .mac).parse(normalized: said, originalRemainder: nil, snapshot: nil, lastActionLine: nil)
         #expect(match == .local([.openApplication(name: app)]))
     }
 }
