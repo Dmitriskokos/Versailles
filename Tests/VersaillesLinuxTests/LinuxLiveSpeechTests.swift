@@ -84,7 +84,10 @@ private final class UnansweredOverlay: Overlay {
     }
     func highlight(_ rect: Rect, style: HighlightStyle) async {}
     func showPointerIntent(at point: Point) async {}
+    /// The question is on the screen: what is typed from now on may be said to it.
+    let isAsking = OSAllocatedUnfairLock(initialState: false)
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
+        isAsking.withLock { $0 = true }
         try? await Task.sleep(for: .seconds(60))
         return false
     }
@@ -338,6 +341,24 @@ private final class UnansweredOverlay: Overlay {
         #expect(await app.opened.isEmpty)
         app.writer.ends(with: "Abre a calculadora.")
         try await app.pauses(until: "the end brings it") { await !app.opened.isEmpty }
+        try await app.rests()
+        #expect(await app.opened == ["Calculadora"])
+        await app.end()
+    }
+
+    @Test("a yes typed in the bar approves only the question it says it was typed to")
+    func aTypedYes() async throws {
+        let app = try await App(asks: 60)
+        let assembly = app.assembly
+        let request = Task { await assembly.submitText("abre a calculadora") }
+        try await eventually("it asks") { app.pill.isAsking.withLock { $0 } }
+        let question = try #require(await app.assembly.currentSession()?.pendingQuestion)
+        // Entered before the question was there, or by an extension that does not say.
+        await app.assembly.submitText("sim")
+        #expect(await app.assembly.currentSession()?.isUnanswered(question) == true)
+        #expect(await app.opened.isEmpty)
+        app.assembly.heard(.invocationTextSubmitted("sim", answering: question))
+        await request.value
         try await app.rests()
         #expect(await app.opened == ["Calculadora"])
         await app.end()

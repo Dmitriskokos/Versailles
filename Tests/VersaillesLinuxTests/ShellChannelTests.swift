@@ -35,6 +35,14 @@ struct ShellMessageTests {
         #expect(event("text", #"{"text":"abra a Calculadora"}"#) == .action(.invocationTextSubmitted("abra a Calculadora")))
     }
 
+    @Test("What was typed says which question it was written to only when that one had been drawn long enough",
+          arguments: [(850, true), (60_000, true), (849, false), (0, false), (-20, false)])
+    func typedToTheQuestion(drawnFor: Int, isSaid: Bool) {
+        let question = UUID()
+        #expect(event("text", #"{"text":"sim","question":"\#(question.uuidString)","drawnFor":\#(drawnFor)}"#)
+            == .action(.invocationTextSubmitted("sim", answering: isSaid ? question : nil)))
+    }
+
     @Test("The programs tagged in what was typed come with it, and it reads as a person says it")
     func tagged() {
         let notes = MentionedApplication(bundleID: "org.example.Notas", displayName: "Notas")
@@ -230,7 +238,7 @@ struct ShellChannelTests {
         #expect(LinuxSettingsWindow.data(from: ends[0]).isEmpty)
     }
 
-    @Test("What was written before a question is no answer to it")
+    @Test("What was written before a question reaches the app as words of no question")
     func textBeforeTheQuestion() async {
         let extensionOfGnome = FakeShell(), host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: extensionOfGnome.way))
         let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
@@ -240,8 +248,8 @@ struct ShellChannelTests {
         host.overlayConfirm(requestID: "a", summary: "Enviar?", risk: "high", timeoutSeconds: 20)
         await extensionOfGnome.wasAsked("Ask")
         extensionOfGnome.send(#"{"version":1,"id":1,"at":\#(before),"until":\#(before + 60_000_000),"kind":"text","details":{"text":"sim"}}"#)
-        extensionOfGnome.send(#"{"version":1,"id":2,"at":\#(before),"kind":"quiet","details":{}}"#)
-        #expect(await next.next() == .invocationListeningStopped)
+        // Whatever its time says: the session takes no yes from words that name no question.
+        #expect(await next.next() == .invocationTextSubmitted("sim"))
         host.stop()
     }
 

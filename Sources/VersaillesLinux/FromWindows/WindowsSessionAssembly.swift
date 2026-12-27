@@ -605,7 +605,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Runs one finalized text turn to completion (typed into the invocation
     /// bar path uses `FastPathEngine.typedProviderID` so it is always
     /// addressed to the assistant).
-    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
+    /// `question`: the one the extension says had been there to be read as this was sent, nil when none.
+    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = [], answering question: UUID? = nil) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await ensureSession()
@@ -625,7 +626,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         // texto" would find none. On the Mac the panel leaves the focus where it is.
         session.isComing(transcript)
         await screenObserver.forgetReading()
-        await session.runTurn(transcript: transcript)
+        await session.runTurn(transcript: transcript, answering: question)
     }
 
     /// Provider, voice, language or words changed: the session is built again, once the request under way ends. Changes that

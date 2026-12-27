@@ -116,11 +116,15 @@ struct LinuxQuestionTests {
         let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
         await overlay.giveMoreTime(to: UUID(), until: Date().addingTimeInterval(60))
-        await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(20))
+        let deadline = Date().addingTimeInterval(20)
+        await overlay.giveMoreTime(to: question.id, until: deadline)
         await gnome.wasAsked("MoreTime")
         // The seconds are what is left when it is asked, which on a busy computer is a little later.
         let asked = gnome.everythingAsked.filter { $0.method == "MoreTime" }.map { try? JSONDecoder().decode([String: Int].self, from: Data($0.arguments.utf8)) }
-        #expect(asked.count == 1 && asked.first??.keys.elementsEqual(["seconds"]) == true && (18...20).contains(asked.first??["seconds"] ?? 0), "\(asked)")
+        // No less than is left now, which is later than when they were counted.
+        let left = max(1, Int(deadline.timeIntervalSinceNow.rounded(.up))), seconds = asked.first??["seconds"] ?? 0
+        #expect(asked.count == 1 && asked.first??.keys.elementsEqual(["seconds"]) == true, "\(asked)")
+        #expect((left...20).contains(seconds), "\(seconds) s asked, \(left) s left")
         gnome.tell("stop")
         _ = await approved.value
         host.stop()
@@ -184,7 +188,7 @@ struct LinuxQuestionTests {
         host.stop()
     }
 
-    @Test("What was drawn in the place of a question stays when the question ends, and a word typed too soon answers nothing")
+    @Test("What was drawn in the place of a question stays when the question ends, and a word typed to none says so")
     func covered() async throws {
         let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
@@ -195,6 +199,8 @@ struct LinuxQuestionTests {
         answer("denied", to: question)
         #expect(await !approved.value)
         var next = actions.makeAsyncIterator()
+        // It reaches the app whatever the two clocks say, as words of no question: the session takes no yes from those.
+        #expect(await next.next() == .invocationTextSubmitted("sim"))
         #expect(await next.next() == .confirmationResolved(requestID: question.id.uuidString, approved: false))
         #expect(!gnome.everythingAsked.contains { $0.method == "Hide" })
         host.stop()

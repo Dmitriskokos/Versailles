@@ -25,8 +25,8 @@ public final class LinuxUIHost: @unchecked Sendable {
     /// When the last question was asked, in the time of `ShellMessage.at`.
     private var asked: UInt64 = 0
     /// Nobody reads a question sooner, and a click already on its way when it came is no answer: the Mac's own wait
-    /// (`NotchOverlay.render`). The extension only offers the buttons after it.
-    private static let toBeRead: UInt64 = 850_000_000
+    /// (`NotchOverlay.render`). The extension only offers the buttons after it, and counts it for what is typed (`ShellMessage`).
+    static let toBeReadMilliseconds = 850
     /// What a screen reader is told of what is drawn.
     private let narration: WindowsNarration
     /// Called for everything the person does, out of any actor.
@@ -116,9 +116,8 @@ public final class LinuxUIHost: @unchecked Sendable {
 
     private func answer(_ message: ShellMessage) {
         switch message.event {
-        // Neither a word nor a click answers a question before there was time to read it.
-        case .action(.invocationTextSubmitted) where message.at < readable,
-             .action(.confirmationResolved(_, approved: true)) where message.at < readable: break
+        // No click answers a question before there was time to read it.
+        case .action(.confirmationResolved(_, approved: true)) where message.at < readable: break
         case let .action(action): act(action)
         case let .gesture(gesture):
             if let phase = gesture.phase { act(.shortcut(phase, at: message.at)) }
@@ -132,7 +131,7 @@ public final class LinuxUIHost: @unchecked Sendable {
     }
 
     /// From when the question on the pill can be answered. Long gone when there is none.
-    private var readable: UInt64 { lock.withLock { asked } + Self.toBeRead }
+    private var readable: UInt64 { lock.withLock { asked } + UInt64(Self.toBeReadMilliseconds) * 1_000_000 }
 
     private func act(_ action: WindowsUIAction) { onAction?(action) }
 

@@ -1268,6 +1268,19 @@ public actor SessionCoordinator {
         await takeUp(transcript, createdItemApplication: createdItemApplication)
     }
 
+    /// `runTurn` for words typed where another program draws the question (the GNOME extension), which says to which one they were said:
+    /// nil when to none that could be read. A yes counts for that one alone; a no, and anything else, count as in `runTurn`.
+    public nonisolated func runTurn(transcript: Transcript, answering question: UUID?) async {
+        dependencies.onTheirWay.came(transcript)
+        await takeUp(transcript, answering: question)
+    }
+
+    private func takeUp(_ transcript: Transcript, answering question: UUID?) async {
+        let isAYes = pendingConfirmation.map { [.approve, .nonAuthorizingAffirmative].contains(classify(transcript.text, to: $0)) } ?? false
+        await processIncomingTranscript(transcript, awaitCompletion: true, saidTo: question ?? (isAYes ? nil : pendingConfirmation?.id),
+                                        during: span(of: transcript))
+    }
+
     /// Words that are about to come here (`runTurn`), and that something is waited for before: a "não" that is typed is one from the moment
     /// it is sent.
     public nonisolated func isComing(_ transcript: Transcript) { dependencies.onTheirWay.came(transcript) }

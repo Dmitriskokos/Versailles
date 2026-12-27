@@ -17,7 +17,7 @@ public enum WindowsUIAction: Sendable, Equatable {
     /// The keys of the shortcut as they move, for who holds them to talk. `at` is on the clock of `MicrophoneTail`.
     case shortcut(ShortcutPhase, at: UInt64)
     /// Text submitted in the invocation bar, and the programs tagged in it with `@`.
-    case invocationTextSubmitted(String, mentioning: [MentionedApplication] = [])
+    case invocationTextSubmitted(String, mentioning: [MentionedApplication] = [], answering: UUID? = nil)
     /// Invocation bar "Falar" button.
     case invocationVoiceToggle
     /// Tray "Configurações…", or the app was opened again.

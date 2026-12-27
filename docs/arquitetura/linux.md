@@ -161,7 +161,7 @@ Cada mensagem é um objeto JSON:
 | `takenBack` | nada; `about` diz qual mensagem deixou de valer | sempre | ninguém ainda |
 | `key`, `click`, `escape` | `x`, `y` | sempre | extensão, depois de `Watch` |
 | `approved`, `denied` | `id` da pergunta | `approved`, o que resta do prazo dela | pílula |
-| `shortcut`, `voice`, `text` (`text`, `apps`) | `apps`: os programas marcados com `@`, com `id` e `name`, na ordem em que estão no texto. Cada um ocupa um U+FFFC em `text` | 2 s, 2 s e 30 s | menu e barra |
+| `shortcut`, `voice`, `text` (`text`, `apps`, `question`, `drawnFor`) | `apps`: os programas marcados com `@`, com `id` e `name`, na ordem em que estão no texto. Cada um ocupa um U+FFFC em `text`. Com uma pergunta na tela, `question` é o `id` dela e `drawnFor` há quantos milissegundos ela estava desenhada quando o Enter foi apertado. O app só aceita um “sim” digitado com o `id` da pergunta aberta e 850 ms ou mais; sem isso (inclusive de uma extensão antiga) restam o botão e a voz, e um “não” continua valendo | 2 s, 2 s e 30 s | menu e barra |
 | `mention` | `turn`, `text` e `caret`: o que está escrito na barra, quando há um `@` antes do cursor, contado em UTF-16. O app responde com o método `Mentions`: o mesmo `turn`, onde está o `@` e até seis programas | sempre | barra |
 | `stop`, `quit`, `settings`, `welcome`, `opened`, `quiet`, `cancelled` | nada | sempre | pílula, barra e menu |
 

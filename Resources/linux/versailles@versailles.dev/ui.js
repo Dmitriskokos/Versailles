@@ -11,6 +11,7 @@ import {SortGroup} from 'resource:///org/gnome/shell/ui/ctrlAltTab.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {ReadingTime} from './answer.js';
+import {drawnFor} from './asked.js';
 import {Bar} from './bar.js';
 import {Cursor, TargetMark} from './cursor.js';
 import {dress} from './letters.js';
@@ -101,6 +102,7 @@ export class Interface {
 
     destroy() {
         this.closeBar();
+        this._unwatchFrame();
         for (const timer of this._timers.values()) GLib.source_remove(timer);
         this._timers.clear();
         this._shortcut.destroy();
@@ -467,6 +469,22 @@ export class Interface {
         this._actionUntil = 0;
         this._draw(ASKING, summary, null);
         this._offerSoon();
+        this._watchFrame();
+    }
+
+    /** When the question was first on the screen: what was just drawn is not seen until the Shell paints it. */
+    _watchFrame() {
+        this._unwatchFrame();
+        this._seenAt = null;
+        this._firstFrame = global.stage.connect('after-paint', () => {
+            this._seenAt = GLib.get_monotonic_time() / 1000;
+            this._unwatchFrame();
+        });
+    }
+
+    _unwatchFrame() {
+        if (this._firstFrame) global.stage.disconnect(this._firstFrame);
+        this._firstFrame = 0;
     }
 
     /** The question on the screen waits that long from now, and not until when it was going to. */
@@ -506,6 +524,7 @@ export class Interface {
         this._sayBar();
         this._deny.reactive = this._approve.reactive = false;
         this._cancel('answers');
+        this._unwatchFrame();
     }
 
     // MARK: Answer
@@ -640,8 +659,11 @@ export class Interface {
     }
 
     _send() {
-        // No question is answered before there was time to read it: the words wait for another Enter.
-        if (this._question && !this._deny.reactive) return;
+        // No question is answered before there was time to read it, counted to when the key went down and not to when it is heard: a
+        // Shell that stalls hears it long after. The words wait for another Enter.
+        const question = this._question;
+        const seen = question ? drawnFor(this._seenAt, Clutter.get_current_event()?.get_time() ?? 0, GLib.get_monotonic_time() / 1000) : 0;
+        if (question && (!this._deny.reactive || seen < TO_BE_READ_MS)) return;
         const written = this._bar.mentions.written;
         written.text = written.text.trim();
         this._stopListening();
@@ -649,7 +671,8 @@ export class Interface {
         this.closeBar();
         // Nor is a yes written by another program one. The question is still there.
         if (this._question && this._isWrittenByProgram) return;
-        if (written.text) this._tell('text', written);
+        // Which question was there: the program takes the words for a yes to that one alone.
+        if (written.text) this._tell('text', question ? {...written, question, drawnFor: seen} : written);
     }
 
     /** The programs that what follows an `@` may be. */
