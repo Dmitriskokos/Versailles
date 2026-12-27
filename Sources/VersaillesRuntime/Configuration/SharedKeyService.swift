@@ -54,6 +54,9 @@ public enum SharedKeyService: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// Whether `entry` is at the server of this service, whatever the path.
+    func isOrigin(of entry: ConfiguredProvider) -> Bool { entry.sharesOrigin(with: preset(.text)) }
+
     public func preset(_ use: Use) -> ConfiguredProvider {
         switch (self, use) {
         case (.openCode, .decision): .openCodeDecision()
@@ -116,9 +119,11 @@ public extension ConfiguredProvider {
         }
     }
 
-    /// Reads the key of QuebraGalho from an address that is not its API.
-    var borrowsQuebraGalhoKey: Bool {
-        secretRef == SharedKeyService.quebraGalho.secretRef && sharedKeyService != .quebraGalho
+    /// The service whose saved key this entry would take to another server. Windows does not tell the capitals of a reference apart.
+    internal var borrowedKey: SharedKeyService? {
+        SharedKeyService.allCases.first { service in
+            secretRef?.name.lowercased() == service.secretRef.name.lowercased() && !service.isOrigin(of: self)
+        }
     }
 
     /// What pays for this OpenCode entry, by its address; nil for any other provider.

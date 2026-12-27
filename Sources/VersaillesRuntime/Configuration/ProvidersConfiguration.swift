@@ -619,14 +619,15 @@ public extension ProvidersConfiguration {
 extension ProvidersConfiguration {
     static let oldQuebraGalhoKey = SecretRef(name: "provider.quebragalho-anthropic.apiKey")
 
-    /// Every entry that reads the shared key from another address, now with a reference of its own; and those entries.
-    func separatingBorrowedKeys() -> (Self, moved: [ConfiguredProvider]) {
-        var result = self, moved: [ConfiguredProvider] = []
-        for index in providers.indices where providers[index].borrowsQuebraGalhoKey {
-            let service = SharedKeyService.quebraGalho.rawValue
-            let id = Self.uniqueID(base: service, in: result, avoidingSavedKeys: true, reserved: [service])
-            result.providers[index].secretRef = SecretRef(name: "provider.\(id.rawValue).apiKey")
-            moved.append(result.providers[index])
+    /// Every entry that reads the key of a service from another address, now with a reference of its own.
+    func separatingBorrowedKeys() -> (Self, moved: [(service: SharedKeyService, own: SecretRef)]) {
+        var result = self, moved: [(service: SharedKeyService, own: SecretRef)] = []
+        for index in providers.indices {
+            guard let service = providers[index].borrowedKey else { continue }
+            let id = Self.uniqueID(base: service.rawValue, in: result, avoidingSavedKeys: true, reserved: [service.rawValue])
+            let own = SecretRef(name: "provider.\(id.rawValue).apiKey")
+            result.providers[index].secretRef = own
+            moved.append((service, own))
         }
         return (result, moved)
     }
