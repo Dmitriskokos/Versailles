@@ -2196,7 +2196,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     if (isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
                     x += width + s(link ? 2 * kRing : kPad);
                 }
-                y += high;
+                y += high + s(aside && hasButton && isHere(end) && !g->setup().asks ? 7 : 0); // the button of the test is farther from the switches than they are from one another
                 i = end - 1;
                 break;
             }
@@ -2284,7 +2284,6 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 capsules.push_back(drawing);
             }
             y += height - (wave ? s(8) : 0); // it has air of its own around it
-            if (aside && bare && item.text.empty() && !g->setup().asks) y += s(7); // the button of the test is farther from the switches than they are from one another
             if (lower) {
                 const bool hasButton = std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return isButton(control); });
                 int at = x, high = 0, all = -s(12);
