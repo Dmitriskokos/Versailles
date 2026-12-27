@@ -158,11 +158,43 @@ check(named('key').text === 'invented-key', 'A key that was typed stays in its f
 draw(secretPage(0, 'c'), 'keys');
 draw(secretPage(1, 'd'), 'keys');
 check(named('key').text === '', 'A key does not come back after the program let it go');
+const noField = detail => `window\tExample\npage\tkeys\tKeys\t${detail}\nrow\tNo field\n${close}`;
 named('key').text = 'invented-key';
 named('key').emit('activate');
-draw(`window\tExample\npage\tkeys\tKeys\nrow\tNo field\n${close}`, 'keys');
+draw(noField('made before the program heard it'), 'keys');
 draw(secretPage(1, 'e'), 'keys');
-check(named('key').text === '', 'A key does not stay after its field is gone');
+check(named('key').text === 'invented-key', 'A key just said is still there when its field comes back');
+draw(noField('f'), 'keys');
+draw(secretPage(1, 'g'), 'keys');
+check(named('key').text === '' && !named('key').placeholder_text.includes('Paste'), 'One that was heard does not stay after its field is gone, and the field says that there is one');
+draw(secretPage(0, 'h'), 'keys');
+check(named('key').placeholder_text === 'Paste it', 'With none typed the field asks for one');
+named('key').text = 'invented-key';
+named('key').emit('activate');
+draw(noField('i'), 'keys');
+draw(secretPage(0, 'j').replace('row\tKey', 'group\tAnother provider\nrow\tKey'), 'keys');
+check(named('key').text === '', 'The field of another provider does not get it');
+draw(secretPage(1, 'k'), 'keys');
+check(named('key').text === '', 'Nor does it come back after that');
+
+// The window goes down to its widest row and no further.
+const least = () => window.content.measure(Gtk.Orientation.HORIZONTAL, -1)[0];
+draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\ngroup\tOffline\tNo internet\twords\nrow\tModel\tFast.\tvoice\nstatus\taccent\trecommended for this computer\nbutton\tget\tDownload\n${close}`, 'voices');
+check(least() <= 320, `What is recommended goes to another line before it is cut, not ${least()}`);
+draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\nrow\tTest\nbutton\tpaid\tA real call, which may cost a few cents more\n${close}`, 'voices');
+check(least() > 320 && window.width_request === least(), 'The window is as wide as its widest row at least');
+draw(noField('l'), 'keys');
+// The toolkit ends the program when it lays the buttons at the bottom in less than they take.
+const complaints = [];
+GLib.log_set_writer_func((_level, fields) => {
+    const message = new TextDecoder().decode(fields.MESSAGE);
+    if (message.includes('size_allocate')) complaints.push(message);
+    return GLib.LogWriterOutput.HANDLED;
+});
+window.content.allocate(1, 554, -1, null);
+GLib.log_set_writer_default();
+check(!complaints.length, `Nothing is laid in less than no room: ${complaints}`);
+window.content.allocate(864, 554, -1, null);
 
 // What is said on the page has its links after it, and its note near.
 draw(`window\tExample\npage\tkeys\tKeys\nrow\tIt needs a key.\t\t\tbare\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\nnote\tOne is free.\nrow\tAlpha\tOne\t\tline\nbutton\tprovider.edit:a\tEdit\n${close}`, 'keys');

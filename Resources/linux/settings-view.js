@@ -34,6 +34,7 @@ const MINUS = '\uE738';
 const LONG_CARDS = {words: /^words/, voice: /^(wake|followUp)\./};
 /** These are not named by the program, and their first field is something else. */
 const UNNAMED = new Set(['status', 'progress', 'level']);
+const NARROWEST = 320;
 /** These take the whole width, under the words of their row. */
 const WIDE = new Set(['paragraph', 'preview', 'search', 'scene']);
 const pt = (GLib.get_language_names()[0] ?? '').startsWith('pt');
@@ -45,7 +46,7 @@ const say = (id, value = '') => output.write_all(new TextEncoder().encode(`${JSO
 /** The pages of a description: each with groups, each group with rows, each row with its controls. In the setup there is one page, the
  *  step, with its story over it and a footer. */
 function read(description) {
-    const window = {title: '', at: '', pages: [], setup: null, footer: [], typed: new Set(), keys: new Set()};
+    const window = {title: '', at: '', pages: [], setup: null, footer: [], typed: new Set(), keys: new Map()};
     let page, group, row, last, side;
     const newGroup = (title = '', detail = '', drawing = '') => side.push(group = {title, detail, mark: drawing, rows: [], extra: []});
     for (const line of description.split('\n')) {
@@ -95,8 +96,12 @@ function read(description) {
         default: {
             if (!group) newGroup();
             const control = last = {kind, fields, items: []};
-            if (kind === 'secret') window.keys.add(fields[0]);
-            if (kind === 'secret' && fields[1] === '1') window.typed.add(fields[0]);
+            if (kind === 'secret') {
+                // The field of every provider has one name. What is written around it says whose key it takes.
+                fields[3] = [page.id, group.title, row?.title, row?.detail].join('\n');
+                window.keys.set(fields[0], fields[3]);
+                if (fields[1] === '1') window.typed.add(fields[0]);
+            }
             if (WIDE.has(kind)) group.rows.push(control);
             else if (row) row.controls.push(control);
             // Without a row of its own it goes beside the title of the group, or alone, where it comes.
@@ -130,11 +135,13 @@ const CONTROLS = {
         return control;
     },
 
-    secret([id, typed, hint]) {
-        const control = new Gtk.PasswordEntry({placeholder_text: hint, show_peek_icon: true, valign: Gtk.Align.CENTER, width_request: 220});
-        // What was typed is not said back to this window: it stays in the field, and nowhere else.
-        if (typed === '1' || unheard.has(id)) control.text = secrets.get(id) ?? '';
-        control.connect('changed', ({text}) => secrets.set(id, text));
+    secret([id, typed, hint, place]) {
+        const isTyped = typed === '1', own = secrets.get(id);
+        const text = own?.place === place && (isTyped || unheard.has(id)) ? own.text : '';
+        // What was typed is not said back to this window: it stays in the field, and nowhere else. One that went with its field is not lost.
+        const kept = pt ? 'Chave digitada, falta salvar' : 'Key typed, not saved yet';
+        const control = new Gtk.PasswordEntry({text, placeholder_text: isTyped && !text ? kept : hint, show_peek_icon: true, valign: Gtk.Align.CENTER, width_request: 220});
+        control.connect('changed', one => secrets.set(id, {text: one.text, place}));
         sendWhenDone(control, id, control.text);
         return control;
     },
@@ -249,7 +256,7 @@ const CONTROLS = {
 
     status([tone, text]) {
         // Two words by themselves are never cut in two lines, and more of them only where there is no room.
-        const words = new Gtk.Label({label: text, wrap: tone !== 'accent' && text.length > 24, valign: Gtk.Align.CENTER, xalign: 1, max_width_chars: 36,
+        const words = new Gtk.Label({label: text, wrap: text.length > 24, valign: Gtk.Align.CENTER, xalign: 1, max_width_chars: 36,
             // It is said again when it changes.
             accessible_role: tone === 'small' ? Gtk.AccessibleRole.STATUS : Gtk.AccessibleRole.LABEL,
             natural_wrap_mode: Gtk.NaturalWrapMode.NONE, css_classes: [TONES[tone] ?? 'dim-label', 'status']});
@@ -405,10 +412,11 @@ function sendWhenDone(control, id, first, words = control) {
 export class Settings {
     constructor(app) {
         this.stack = new Gtk.Stack({transition_duration: SHELL.pageTurn});
-        this.tabs = new Gtk.Box({spacing: 1, halign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.TAB_LIST, css_classes: ['tabs']});
+        // The room around the names of the pages is inside of what scrolls: around it, a narrow window would leave it less than nothing.
+        this.tabs = new Gtk.Box({spacing: 1, halign: Gtk.Align.CENTER, accessible_role: Gtk.AccessibleRole.TAB_LIST, css_classes: ['tabs'],
+            margin_top: 20, margin_bottom: 20, margin_start: 20, margin_end: 20});
         this.strip = new Gtk.ScrolledWindow({
             child: this.tabs, vscrollbar_policy: Gtk.PolicyType.NEVER, hscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-            css_classes: ['strip'],
         });
         this.strip.get_child().scroll_to_focus = true;
         this.tabs.connect('map', () => {
@@ -471,10 +479,12 @@ export class Settings {
             if (compact) this.setup.add_css_class('compact');
             else this.setup.remove_css_class('compact');
             for (const page of this.drawn.values()) page.layout?.(compact);
+            // Folded, a page takes less.
+            if (this.window.content === this.main) this.fit();
         };
         narrow.connect('apply', () => resize(true));
         narrow.connect('unapply', () => resize(false));
-        this.window.set_size_request(320, 300);
+        this.window.set_size_request(NARROWEST, 300);
         this.window.add_breakpoint(narrow);
     }
 
@@ -519,11 +529,13 @@ export class Settings {
 
     show(description, section) {
         const told = read(description);
-        // A key stays here only while the program says that there is one typed and not saved. One being typed now it does not know yet.
+        // A key stays here only while the program says that there is one typed and not saved. One being typed now it does not know yet, nor
+        // one just said, whose field another page may have taken meanwhile.
         if (!typing) for (const id of [...secrets.keys()]) {
-            if (!told.typed.has(id) && told.keys.has(id) && unheard.has(id)) continue;
+            const isHere = [undefined, secrets.get(id).place].includes(told.keys.get(id));
+            if (isHere && !told.typed.has(id) && unheard.has(id)) continue;
             unheard.delete(id);
-            if (!told.typed.has(id)) secrets.delete(id);
+            if (!isHere || !told.typed.has(id)) secrets.delete(id);
         }
         this.window.title = told.title;
         if (told.setup) {
@@ -548,6 +560,7 @@ export class Settings {
         }
         this.drawFooter(this.bar, told.footer);
         for (const page of told.pages) this.draw(page, this.stack);
+        this.fit();
         const now = section || this.stack.visible_child_name || told.pages[0]?.id;
         const tab = this.buttons.get(now);
         if (tab) tab.active = true;
@@ -572,7 +585,15 @@ export class Settings {
         const before = this.steps.visible_child_name;
         this.steps.set_visible_child_full(page.id, isNew || before === page.id ? Gtk.StackTransitionType.NONE : Gtk.StackTransitionType.ROTATE_LEFT_RIGHT);
         this.drawFooter(this.footer, footer);
+        // Its two columns go one under the other when the person makes it narrow.
+        this.window.width_request = NARROWEST;
         this.goTo(at);
+    }
+
+    /** The window does not get narrower than its widest row, which would be cut: how wide that is depends on the language and on the letters of the desktop. */
+    fit() {
+        const [least] = this.window.content.measure(Gtk.Orientation.HORIZONTAL, -1);
+        this.window.width_request = Math.min(SHELL.width, Math.max(NARROWEST, least));
     }
 
     drawFooter(place, lines) {
@@ -610,7 +631,10 @@ export class Settings {
                 start.append(new Gtk.Label({label: words, wrap: true, css_classes: ['detail']}));
             }
         }
-        place.append(bar);
+        // Laid in less than its buttons take it ends the program (`adw-wrap-layout.c`). In here it always has what they take.
+        const room = new Gtk.ScrolledWindow({child: bar, hscrollbar_policy: Gtk.PolicyType.EXTERNAL, vscrollbar_policy: Gtk.PolicyType.NEVER, hexpand: true, overflow: Gtk.Overflow.VISIBLE});
+        room.get_child().overflow = Gtk.Overflow.VISIBLE;
+        place.append(room);
         if (held && this.controls.get(held.name)?.is_ancestor(place)) this.controls.get(held.name).grab_focus();
     }
 
