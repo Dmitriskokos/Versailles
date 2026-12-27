@@ -11,6 +11,10 @@ struct CalculatorRequest: Equatable {
     let keys: String
     /// The result as a display may write it. Nil for one that a display would cut, which nobody can check.
     let results: Set<String>?
+    /// "… e me diz quanto é": what to say once the display shows it. Nil when only the sum was asked for.
+    var told: String?
+    /// The sum as the request said it: "12 vezes 8".
+    var said = ""
 
     /// On the steps of such a request.
     static let rationale = "sum on the calculator"
@@ -26,10 +30,16 @@ struct CalculatorRequest: Equatable {
         + #"[,.]?(?: e| and)?(?: depois| entao| then)? "# + asking + #" (.+?)(?: n[ao] (?:calculadora|calculator))?$"#
     /// "… na calculadora"
     private static let placing = "^" + asking + #" (.+?) (?:na|no|in the|on the) "# + calculator + "$"
+    /// "… e me diz quanto é", "…, quanto dá?", "… and tell me the result": at the end of the request.
+    private static let telling = #"[,.]?(?: e| and)?(?: depois| entao| then)? (?:(?:me )?(?:diz|diga|fala|fale)(?: me)? (?:quanto (?:e|da|deu)|(?:qual (?:e|da) )?o resultado)"#
+        + #"|quanto (?:e|da|deu)|tell me (?:the result|the answer|how much (?:that|it) is|what it is)|how much is (?:that|it))$"#
+    private static let questioning = #"\b(?:quanto (?:e|da)|what is|how much is)\b"#
     private static let leadIns = #"^(?:(?:versailles|por favor|pode|please)[,]? )+"#
 
     static func read(_ request: String, locale: String) -> CalculatorRequest? {
-        let text = plain(request)
+        let whole = plain(request), text = whole.replacing(pattern: telling, with: "")
+        // "Quanto é 7 vezes 8 na calculadora" asks, as "… e me diz quanto é" does.
+        let isToTell = text != whole || text.has(pattern: questioning)
         let name: String, sum: String
         if let found = groups(opening, in: text) {
             (name, sum) = (found[0], found[1])
@@ -40,9 +50,25 @@ struct CalculatorRequest: Equatable {
         }
         guard let answer = SpokenArithmetic.answer("calcula " + sum, locale: locale), let keys = answer.keys else { return nil }
         let results = SeenDone.written(answer.value.value), isOnlyDone = text.has(pattern: #"\b(?:"# + doing + #")\b(?! a conta de )"#)
-        // "…, quanto dá?": the result is to be told as well.
-        guard !isOnlyDone || results != nil && !sum.has(pattern: #"\b(?:quanto|how|what)\b"#) else { return nil }
-        return CalculatorRequest(appName: name.capitalized, keys: keys, results: results)
+        // "Faz quanto é…" is not this; and what is to be told has to be seen on the display first.
+        guard !isOnlyDone || results != nil && !sum.has(pattern: #"\b(?:quanto|how|what)\b"#), !isToTell || results != nil else { return nil }
+        return CalculatorRequest(appName: name.capitalized, keys: keys, results: results, told: isToTell ? answer.text : nil, said: sum)
+    }
+
+    /// The one sum a request asks a calculator for, to hold its display against: also with the calculator in front already and not named.
+    /// Nil when the words are not all one sum that a calculator takes as said, and for a result its display would cut.
+    static func sum(of request: String, locale: String) -> (keys: String, value: Decimal, text: String)? {
+        let named = plain(request).replacing(pattern: telling, with: "").replacing(pattern: #"\b(?:app|aplicativo) (?=calculadora|calculator)"#, with: "")
+        let said: String
+        if let found = read(named, locale: locale) {
+            guard found.results != nil, let answer = SpokenArithmetic.answer("calcula " + found.said, locale: locale) else { return nil }
+            return (found.keys, answer.value.value, answer.text)
+        } else {
+            said = named.replacing(pattern: "^" + asking + " ", with: "").replacing(pattern: #" n[ao] (?:calculadora|calculator)$"#, with: "")
+        }
+        guard let answer = SpokenArithmetic.answer("calcula " + said, locale: locale), let keys = answer.keys,
+              SeenDone.written(answer.value.value) != nil else { return nil }
+        return (keys, answer.value.value, answer.text)
     }
 
     /// `request` with no accents, no marks at its ends and none of the words of courtesy before it.

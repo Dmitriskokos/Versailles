@@ -108,6 +108,8 @@ struct WindowsMicrophoneTests {
 
     /// The one that waits for the name all day: Swift hears of 80 ms at a time, and what a glitch cut stays apart.
     @Test func aMicrophoneThatStaysOpenHandsItsSoundTogether() async throws {
+        let stalls = StallMeter()
+        defer { stalls.end() }
         let device = FakeWindowsMicrophone(), input = WindowsAudioInput(device: device.opened, piece: .milliseconds(80))
         let heard = try await input.start(Self.configuration)
         await device.isListenedTo()
@@ -279,8 +281,12 @@ struct WindowsMicrophoneTests {
         // V16a: driver hangs in Start() past openLimit.
         let gate = DispatchSemaphore(value: 0)
         let hungDevice = FakeWindowsMicrophone(startGate: gate)
-        let hungInput = WindowsAudioInput(device: hungDevice.opened, openLimit: .milliseconds(80))
-        defer { gate.signal() }
+        // Its Start() comes back only when the app, that gave up, asks it to stop. Held until later than that, the
+        // stop waited its 10 s on a thread that the tests need.
+        var hung = hungDevice.opened
+        let stop = hung.stop
+        hung.stop = { gate.signal(); stop($0) }
+        let hungInput = WindowsAudioInput(device: hung, openLimit: .milliseconds(80))
         do {
             _ = try await hungInput.start(Self.configuration)
             Issue.record("expected open timeout")
@@ -288,7 +294,6 @@ struct WindowsMicrophoneTests {
             #expect(error == .didNotRespond)
             #expect(error.userMessage(preferredLanguages: ["pt-BR"]).contains("não respondeu"))
         }
-        gate.signal()
 
         // V16b: microphone opens, but sends zero audio packets past firstSoundLimit.
         let silentDevice = FakeWindowsMicrophone()

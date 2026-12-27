@@ -39,7 +39,7 @@ struct CalledOrder: Equatable {
         let focused = screen.elements.first { $0.id == screen.focusedElement } ?? screen.elements.first(where: \.isFocused)
         guard !SafetyTextAnalysis.isSecureElementEvidence(focused), !isATerminal(focused) else { return nil }
         // Beside its text an editor of code has a terminal, which not all of them name. Only a copy on a Mac does nothing there.
-        if KnownApplications.isCodeEditor(screen.app.bundleID), system == .windows || !copying.contains(verb) { return nil }
+        if KnownApplications.isCodeEditor(screen.app.bundleID, on: system), system != .mac || !copying.contains(verb) { return nil }
         let isInAField = focused.map { $0.isEnabled && [.textField, .textArea, .comboBox].contains($0.role) } == true
         let isAmongFiles = KnownApplications.isFileManager(screen.app.bundleID) && !isInAField
         if pasting.contains(verb) { return isWhatWasCopied(words) && (isInAField || isAmongFiles) ? press("v") : nil }
@@ -48,7 +48,7 @@ struct CalledOrder: Equatable {
         // What is selected in a list is an item, and not its text.
         if named == .text, isAmongFiles || focused.map({ [.list, .row, .cell, .image].contains($0.role) }) == true { return nil }
         // The Finder cuts no file.
-        if isACut { return isInAField || isAmongFiles && system == .windows ? press("x") : nil }
+        if isACut { return isInAField || isAmongFiles && system != .mac ? press("x") : nil }
         return press("c")
     }
 
@@ -222,9 +222,12 @@ extension FastPathEngine {
 
     /// `said`: the request as it was written, with no name of the assistant's.
     public static func isAskedBackOrQuoted(_ said: String) -> Bool {
-        said.contains(where: "\"“”«»".contains)
+        isQuoted(said)
             || said.contains("?") && !(StopPhrases.endsAsAQuestion(said) && isPolite(TextNormalizer.words(TextNormalizer.normalize(said))))
     }
+
+    /// What is between quotes is a text, whatever it says.
+    public static func isQuoted(_ said: String) -> Bool { said.contains(where: "\"“”«»".contains) }
 
     /// "Pode copiar isso?", "now can you go down?".
     private static func isPolite(_ words: [String]) -> Bool {
