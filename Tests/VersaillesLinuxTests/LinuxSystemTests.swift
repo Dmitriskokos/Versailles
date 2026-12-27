@@ -457,7 +457,7 @@ struct LinuxSystemTests {
     }
 
     @Test("A browser is asked to leave full screen with F11, and any other program without a key")
-    func placeByKey() async {
+    func placeByKey() async throws {
         for (bundle, byKey) in [("chromium", true), ("org.gnome.Ptyxis", false)] {
             let gnome = FakeShell { method in
                 switch method {
@@ -470,7 +470,7 @@ struct LinuxSystemTests {
                 }
             }
             let app = AppRef(bundleID: bundle, name: "App", pid: 40)
-            let done = await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
+            let done = try await LinuxWindowCommand(shell: GnomeShell(bus: gnome.way)).pressMenuItem(
                 titledAnyOf: ["Left"], inSubmenuTitledAnyOf: [], in: app, timeout: .seconds(1))
             #expect(done == .pressed)
             let asked = gnome.everythingAsked.last?.arguments ?? ""
