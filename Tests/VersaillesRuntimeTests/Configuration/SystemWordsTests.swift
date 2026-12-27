@@ -116,6 +116,7 @@ struct SystemWordsTests {
             WakeSettingsText.explanation(preferredLanguages: languages, on: .windows),
             WakeSettingsText.downloading(0.5, preferredLanguages: languages, on: .windows),
             WakeSettingsText.voiceTooLow(preferredLanguages: languages, on: .windows),
+            WakeSettingsText.followUpExplanation(seconds: 60, preferredLanguages: languages, on: .windows),
         ]
         for reason in WakeUnavailability.allCases {
             for locale in ["pt-BR", "en-US"] {

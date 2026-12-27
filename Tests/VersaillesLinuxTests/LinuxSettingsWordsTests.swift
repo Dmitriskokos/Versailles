@@ -110,7 +110,7 @@ import VersaillesPlatform
         let locale = OnboardingLocale.system(preferredLanguages: [language])
         #expect(await bench.settings.confirmationsPage.suffix(4) == [
             .note(Shared.sectionFooter(locale: locale)), .group(Shared.blockedTitle(locale: locale), mark: .lock),
-            .note(Shared.blockedDetails(locale: locale)), .note(Shared.blockedFooter(locale: locale)),
+            .row("", Shared.blockedDetails(locale: locale), on: .bare), .note(Shared.blockedFooter(locale: locale)),
         ])
     }
 
