@@ -635,7 +635,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Runs one finalized text turn to completion (typed into the invocation
     /// bar path uses `FastPathEngine.typedProviderID` so it is always
     /// addressed to the assistant).
-    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
+    /// `question`: the one the extension says had been there to be read as this was sent, nil when none.
+    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = [], answering question: QuestionOnScreen? = nil) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await ensureSession()
@@ -656,7 +657,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         session.isComing(transcript)
         await screenObserver.forgetReading()
         await requests.begins(opensMicrophone: false)
-        await session.runTurn(transcript: transcript)
+        await session.runTurn(transcript: transcript, answering: question)
         await requests.cameBack(goesOn: true)
         await tellWhatWasLeftUndone(of: transcript)
     }

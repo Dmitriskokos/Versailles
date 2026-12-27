@@ -396,11 +396,11 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Runs one finalized text turn to completion (typed into the invocation
     /// bar path uses `FastPathEngine.typedProviderID` so it is always
     /// addressed to the assistant).
-    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
+    public func submitText(_ text: String, mentioning apps: [MentionedApplication] = [], answering question: QuestionOnScreen? = nil) async {
         guard let (transcript, session) = await typed(text, mentioning: apps) else { return }
         session.isComing(transcript)
         await requests.begins(opensMicrophone: false)
-        await session.runTurn(transcript: transcript)
+        await session.runTurn(transcript: transcript, answering: question)
         await requests.cameBack(goesOn: true)
     }
 

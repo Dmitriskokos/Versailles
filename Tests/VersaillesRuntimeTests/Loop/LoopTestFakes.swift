@@ -668,6 +668,25 @@ actor LoopFakeOverlay: Overlay {
         pointerIntents.append(point)
     }
 
+    /// Waited for between a question being asked and its being on the screen.
+    private final class BeforeDrawing: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hook: (@Sendable () async -> Void)?
+        var wait: (@Sendable () async -> Void)? {
+            get { lock.withLock { hook } }
+            set { lock.withLock { hook = newValue } }
+        }
+    }
+    private let beforeDrawing = BeforeDrawing()
+    nonisolated func onDraw(_ hook: @escaping @Sendable () async -> Void) { beforeDrawing.wait = hook }
+
+    /// Not on this actor: with nothing to wait for, a question is on the screen as soon as it is drawn, as with no such method.
+    nonisolated func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        if let wait = beforeDrawing.wait { await wait() }
+        onScreen()
+        return await requestConfirmation(request)
+    }
+
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
         confirmationRequests.append(request)
         switch confirmationBehavior {
