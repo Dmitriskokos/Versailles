@@ -82,6 +82,23 @@ public protocol SoundLevelKeeping: Sendable {
     func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool
 }
 
+/// A player of the person that is open, when the request is to go on with it.
+public enum OpenPlayer: Sendable, Equatable {
+    /// Open, and the system cannot say what it does: the play key is the way to it.
+    case open
+    /// Open, and says by itself that it is stopped.
+    case stopped
+    case playing
+}
+
+/// The players that say by themselves what they do, and are told to play with no key, as those of Linux do (MPRIS).
+public protocol PlayerTelling: Sendable {
+    /// Of the known players that answer. Nil when none does.
+    func openPlayer() async -> OpenPlayer?
+    /// Tells a stopped one to play. False when there is none, or it refuses.
+    func play() async -> Bool
+}
+
 /// Whether the machine is playing sound that is not the assistant's.
 public protocol MediaPlaybackProbing: Sendable {
     /// Whether there is something to pause, the sign asked for before the system's play/pause key, which toggles: calls

@@ -34,6 +34,29 @@ enum UnreadPage {
         return decision.actions.isEmpty && AskedHere(transcript, on: nil)?.isOnlyHere == true
     }
 
+    /// Whether a model may not press the play key for `transcript` over a page that was not read. The key goes to whatever plays media in the system,
+    /// not to the page: with nothing playing, it opens the music application. It stays for the music or the sound, by its name, and for a pause of
+    /// what is heard.
+    static func refusesThePlayKey(for transcript: Transcript, audioPlaying: Bool?) -> Bool {
+        let grammar = FastPathEngine(), said = words(of: transcript)
+        guard !grammar.namesWhatIsHeard(transcript) else { return false }
+        // A video is of the page however it is asked for: "quero assistir o vídeo", "entra no YouTube e toca o vídeo do gato".
+        guard !said.isDisjoint(with: seen) || said.isDisjoint(with: seenOrHeard) && decides(transcript) else { return false }
+        let intent = grammar.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).intent
+        return !(audioPlaying == true && (intent == .media(.pause) || !said.isDisjoint(with: ["pausa", "pausar", "pause"])))
+    }
+
+    static func namesAVideo(_ transcript: Transcript) -> Bool { !words(of: transcript).isDisjoint(with: seen) }
+
+    private static func words(of transcript: Transcript) -> Set<String> { Set(TextNormalizer.words(TextNormalizer.normalize(transcript.text))) }
+
+    private static let seen: Set<String> = ["video", "videos", "filme", "movie", "clipe", "clip", "trailer"]
+    /// Songs and a podcast come in these too, and those play with no page.
+    private static let seenOrHeard: Set<String> = ["playlist", "episodio", "episode", "podcast", "album", "faixa", "track"]
+
+    static let playKeyNote = "Your press of the play key was not run: the page in front was not read, and that key goes to any application that plays "
+        + "media, not to this page. Act on the player you see on this screen, or say it cannot be done."
+
     /// The first reading that shows something of the page. Nil when none does before the ceiling.
     static func read(for transcript: Transcript, on clock: TextModelWaitClock, by observer: any Observer) async throws -> ObservationUpdate? {
         let end = clock.now().advanced(by: ceiling)

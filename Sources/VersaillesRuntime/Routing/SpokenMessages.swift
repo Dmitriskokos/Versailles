@@ -665,6 +665,11 @@ public enum SpokenMessages: Sendable {
     }
 
     /// What the pill says after a web search opened in the browser because the screen could not be read.
+    /// "Continua", with no stopped player in sight and nothing this Mac paused.
+    static func nothingToResume(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Não achei nada parado para tocar." : "I found nothing paused to play."
+    }
+
     /// What the pill says to "dá play" when nothing on the screen offers to play: it plays already.
     public static func alreadyPlaying(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "Já está tocando" : "It is already playing"
