@@ -209,7 +209,7 @@ public enum SecretPatternMatcher {
         // a screen only where a part of one line would be covered anyway.
         let reached = Set((acrossLines ? cards + grouped.cards : cards).compactMap { firstIndex(of: grouped.codes, sharingWith: $0) })
         cards += grouped.cards.filter { firstIndex(of: grouped.codes, sharingWith: $0) == nil }
-        cards += reached.map { grouped.codes[$0] }.filter { acrossLines || !crossesLines($0, in: text) }
+        cards += reached.map { grouped.codes[$0] }.filter { Range($0, in: text) != nil && (acrossLines || !crossesLines($0, in: text)) }
         guard !cards.isEmpty else { return [] }
         // A card is covered before the numbers of documents are looked for: one it reaches into goes with it whole, or its end would stay.
         let merged = merge(cards)

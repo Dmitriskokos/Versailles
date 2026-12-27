@@ -73,7 +73,9 @@ extension SecretPatternMatcher {
             }
             guard (12...19).contains(position), sum % 10 == 0 else { return }
             if !acrossLines, units[start..<end].contains(where: isLineBreakOrTab) { return }
-            cards.append(NSRange(location: start, length: end - start))
+            let card = NSRange(location: start, length: end - start)
+            // One that ends in the middle of a character ("4" with an accent over it) could not be replaced, nor anything joined to it.
+            if Range(card, in: text) != nil { cards.append(card) }
         }
 
         var codeStart = 0
@@ -169,17 +171,6 @@ extension SecretPatternMatcher {
         }
     }
 
-    /// What `\s` stands for in a pattern.
-    private static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x09, 0x0A, 0x0C, 0x0D, 0x20: return true
-        case 0..<0x80: return false
-        default:
-            let category = scalar.properties.generalCategory
-            return category == .spaceSeparator || category == .lineSeparator || category == .paragraphSeparator
-        }
-    }
-
     private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x2B, 0x2D, 0x2E, 0x2F, 0x5F, 0x2010...0x2015, 0x2212: return true
@@ -197,7 +188,7 @@ extension SecretPatternMatcher {
         var index = start, blanks = 0, marks = 0, markAt = 0, length = 0
         while index < end {
             let (scalar, width) = scalar(at: index, in: units)
-            if isBlank(scalar) {
+            if scalar.properties.isWhitespace {
                 blanks += 1
             } else if isMark(scalar) {
                 marks += 1
