@@ -365,12 +365,12 @@ struct MusicFilterTests {
         return filter.voiceOrigin(ofWordsAt: [900, 600, 300].map { end - $0 * 1_000_000 }, from: microphone)
     }
 
-    @Test func theMicrophoneOfTheNameAnswersForTheOpenWindowOnly() async {
+    @Test func theMicrophoneOfTheNameAnswersAtRestToo() async {
         let (filter, lane) = start(.wake, cleansAtRest: true)
         await turnOn(filter, lane)
         mac.canceller.voice.value.loudness = 18
         for _ in 0..<20 { hear(lane, filter) }
-        #expect(lastWords(filter) == .unknown, "at rest")
+        #expect(lastWords(filter) == .room, "the name and the request in one breath")
         filter.setWindowOpen(true)
         for _ in 0..<20 { hear(lane, filter) }
         #expect(lastWords(filter) == .room)
@@ -379,6 +379,278 @@ struct MusicFilterTests {
         filter.settle()
         lane.close()
         #expect(lastWords(filter) == .room, "the window closes before the call is judged")
+    }
+
+    /// The call is judged when the request's microphone already opened. After that nobody asks for what came before it.
+    @Test("what a microphone left is forgotten soon after it closes", arguments: [true, false])
+    func forgottenAfterItCloses(anotherOneOpens: Bool) async {
+        let (filter, lane) = start(.wake, cleansAtRest: true)
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let end = heard.chunks.value.last?.chunk.hostTimeNanos ?? 0
+        func words() -> VoiceOrigin { filter.voiceOrigin(ofWordsAt: [900, 600, 300].map { end - $0 * 1_000_000 }, from: .wake) }
+        let request = anotherOneOpens ? filter.lane(for: .request, emit: heard.emit) : nil
+        if let request { hear(request, filter) }
+        lane.close()
+        filter.settle()
+        #expect(words() == .room)
+        mac.advance(MusicFilter.forgottenAfter + 0.1, filter)
+        #expect(words() == .unknown)
+        request?.close()
+    }
+
+    /// `last` milliseconds before the end of what was heard, the last mark is the end of the words.
+    private func times(_ last: [UInt64]) -> [UInt64] {
+        let end = heard.chunks.value.last?.chunk.hostTimeNanos ?? 0
+        return last.map { end - $0 * 1_000_000 }
+    }
+
+    /// A short answer ends the listening, and is judged right before or right after its microphone closes.
+    @Test("the last words are judged after the microphone closes, and their sound is gone once they are", arguments: [true, false])
+    func forgottenOnceDecided(closesFirst: Bool) async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let answer = times([800, 300])
+        if closesFirst { lane.close() }
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == .room)
+        if !closesFirst {
+            filter.settle()
+            #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .room, "still open, it may be asked again")
+            lane.close()
+        }
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "with no time gone by")
+    }
+
+    /// Talk that asks for nothing is told by the sound alone, and the question it may answer asks again.
+    @Test func wordsToldByTheSoundAloneLeaveNoSoundEither() async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let answer = times([800, 300])
+        lane.close()
+        #expect(filter.whoSaidBySound("sim", at: answer, from: .request) == .room)
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "with no time gone by")
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == .room)
+        filter.forget()
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == nil)
+    }
+
+    /// "Sim, pode apagar" over a video is measured as it is written, and once more for the question it answers, maybe with the microphone
+    /// closed by then.
+    @Test("the same words have one answer, however often it is asked and with their sound gone", arguments: [
+        ("sim, pode apagar", 18 as Float, MeasuredVoice.room), ("sim, pode apagar", 0, .silence), ("thank you", 3, .partly), ("abre a porta", 3, .loudspeaker),
+    ])
+    func oneAnswer(words: String, loudness: Float, measured: MeasuredVoice) async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        for _ in 0..<5 { hear(lane, filter) }
+        mac.givesZeros.value = measured == .silence
+        mac.canceller.voice.value = .init(loudness: loudness, restSwing: 90, referenceSwing: 90, commonSwing: 0)
+        for _ in 0..<40 { hear(lane, filter, gain: measured == .silence ? 0 : 0.5) }
+        let answer = times([1_300, 1_000, 650, 300].suffix(words.split(separator: " ").count + 1))
+        let player = PlayedSpeech { _ in .init(text: "abre a porta", times: [0.9, 1.25, 1.6, 1.95]) }
+        #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == measured)
+        lane.close()
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown, "the sound is gone")
+        #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == measured)
+        #expect(await filter.whoSaid(words, at: answer.map { $0 + 1_000_000 }, from: .request, comparingWith: player) == nil, "of other words nobody knows")
+        #expect(await filter.whoSaid("não", at: answer, from: .request, comparingWith: player) == nil)
+        filter.forget()
+        #expect(await filter.whoSaid(words, at: answer, from: .request, comparingWith: player) == nil, "nor of these, with the person gone")
+    }
+
+    @Test func whatNobodyCouldTellIsStillAskedAgain() async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 3
+        for _ in 0..<20 { hear(lane, filter) }
+        let answer = times([800, 300]), rhythm = filter.evidence(of: .request)
+        lane.close()
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == nil)
+        filter.settle()
+        #expect(rhythm.reading(ofWordsAt: answer).margin != nil)
+        mac.advance(MusicFilter.forgottenAfter + 0.1, filter)
+        #expect(rhythm.reading(ofWordsAt: answer).margin == nil)
+    }
+
+    @Test func aSentenceDecidedLateLeavesTheLastOneToBeJudged() async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<45 { hear(lane, filter) }
+        let before = times([3_200, 2_800, 2_300]), answer = times([800, 300])
+        lane.close()
+        #expect(await filter.whoSaid("abre as Notas", at: before, from: .request, comparingWith: nil) == .room)
+        filter.settle()
+        #expect(await filter.whoSaid("sim", at: answer, from: .request, comparingWith: nil) == .room)
+    }
+
+    /// The window opens as the request ends, and hears the rest of what is being said.
+    @Test func whereAnotherMicrophoneGoesOnOnlyWhatWasDecidedIsForgotten() async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<45 { hear(lane, filter) }
+        let decided = times([3_200, 2_800, 2_300]), rest = times([1_200, 900, 600, 300])
+        let window = filter.lane(for: .wake, emit: heard.emit)
+        hear(window, filter)
+        lane.close()
+        #expect(await filter.whoSaid("abre as Notas", at: decided, from: .request, comparingWith: nil) == .room)
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: decided, from: .request) == .unknown)
+        #expect(filter.voiceOrigin(ofWordsAt: rest, from: .request) == .room)
+        window.close()
+    }
+
+    /// The first closing must not take what the second one left.
+    @Test func eachClosingHasItsOwnThreeSeconds() async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        lane.close()
+        mac.advance(1.5, filter)
+        let again = filter.lane(for: .request, emit: heard.emit)
+        for _ in 0..<17 { hear(again, filter) }
+        let answer = times([800, 300])
+        again.close()
+        mac.advance(0.3, filter)
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .room)
+        mac.advance(MusicFilter.forgottenAfter, filter)
+        #expect(filter.voiceOrigin(ofWordsAt: answer, from: .request) == .unknown)
+    }
+
+    @Test("with nobody here any more nothing heard is left, of a microphone that closed or of one still open", arguments: [true, false])
+    func forgottenAtOnce(isOpen: Bool) async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        if !isOpen { lane.close() }
+        let words = times([900, 600, 300]), now = ReferenceRing.Position(index: filter.reference.ring.written - 256, epoch: 1)
+        #expect(filter.reference.ring.coverage(of: now, frames: 256) == .ready)
+        filter.forget()
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: words, from: .request) == .unknown)
+        #expect(filter.reference.ring.coverage(of: now, frames: 256) == .gone, "nor what this Mac played")
+        #expect(mac.canceller.forgotten.value > 0 && mac.canceller.resets.value == 0, "in the canceller too, which still knows the room")
+        guard isOpen else {
+            #expect(!filter.isFiltering && !mac.isWatched, "and it captures nothing more")
+            return
+        }
+        for _ in 0..<20 { hear(lane, filter) }
+        let more = times([900, 600, 300])
+        lane.close()
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: more, from: .request) == .unknown, "it leaves nothing behind either")
+    }
+
+    /// Turned off in Ajustes while a request asked for by the shortcut listens.
+    @Test func turningTheListeningOffForgetsTheNamesMicrophoneAndSparesARequest() async {
+        let (filter, lane) = start(.wake, cleansAtRest: true)
+        await turnOn(filter, lane)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let name = times([900, 600, 300])
+        let request = filter.lane(for: .request, emit: heard.emit)
+        for _ in 0..<20 { hear(request, filter) }
+        let asked = times([900, 600, 300])
+        filter.forget(sparingARequest: true)
+        lane.close()
+        request.close()
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: name, from: .wake) == .unknown)
+        #expect(filter.voiceOrigin(ofWordsAt: asked, from: .request) == .room)
+        filter.forget(sparingARequest: true)
+        filter.settle()
+        #expect(filter.voiceOrigin(ofWordsAt: asked, from: .request) == .unknown, "it is over, and nobody listens")
+    }
+
+    /// With the listening off and the shortcut's request over, a song that goes on takes nothing's place: nobody captures it.
+    @Test("what this Mac played is gone in three seconds too, with the song still playing", arguments: [true, false])
+    func theSongGoesOn(isTurnedOff: Bool) async {
+        let (filter, lane) = start()
+        await turnOn(filter, lane)
+        for _ in 0..<20 { hear(lane, filter) }
+        if isTurnedOff { filter.forget(sparingARequest: true) }
+        lane.close()
+        for _ in 0..<Int(MusicFilter.forgottenAfter / length) + 2 {
+            let begin = mac.time.value
+            mac.advance(length, filter)
+            mac.play(from: begin, seconds: length, filter)
+            filter.look()
+            filter.settle()
+        }
+        let last = ReferenceRing.Position(index: filter.reference.ring.written - 256, epoch: 1)
+        #expect(!filter.isFiltering && filter.reference.ring.coverage(of: last, frames: 256) == .gone)
+        #expect(mac.canceller.forgotten.value > 0 && mac.canceller.resets.value == 0)
+    }
+
+    @Test func aNewListeningNeverReadsTheOneBefore() async throws {
+        let (filter, lane) = start(.wake, cleansAtRest: true)
+        await turnOn(filter, lane)
+        mac.canceller.voice.value = .init(loudness: 3, restSwing: 90, referenceSwing: 90, commonSwing: 0)
+        for _ in 0..<20 { hear(lane, filter) }
+        lane.close()
+        let begin = mac.time.value
+        mac.advance(0.5, filter)
+        mac.play(from: begin, seconds: 0.5, filter)
+        let request = filter.lane(for: .request, emit: heard.emit)
+        for _ in 0..<20 { hear(request, filter) }
+        let read = Locked<[Int]>([])
+        let player = PlayedSpeech { samples in
+            read.update { $0.append(samples.count) }
+            return .init(text: "", times: [])
+        }
+        _ = await filter.whoSaid("abre as Notas", at: times([1_200, 900, 600, 300]), from: .request, comparingWith: player)
+        #expect(try #require(read.value.max()) <= 20 * frames)
+        request.close()
+    }
+
+    /// Only new sound takes the place of the oldest, and the name may be waited for all day.
+    @Test("the last of a film does not stay until something plays again", arguments: [false, true])
+    func silenceForgetsToo(windowIsOpen: Bool) async {
+        let (filter, lane) = start(.wake, cleansAtRest: true)
+        await turnOn(filter, lane)
+        filter.setWindowOpen(windowIsOpen)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<20 { hear(lane, filter) }
+        let words = times([900, 600, 300]), now = ReferenceRing.Position(index: filter.reference.ring.written - 256, epoch: 1)
+        func isKept() -> Bool { filter.voiceOrigin(ofWordsAt: words, from: .wake) == .room }
+        mac.playing.value = false
+        mac.advance(MusicFilter.silenceLimit + 0.1, filter)
+        filter.look()
+        filter.settle()
+        #expect(!filter.isFiltering && isKept())
+        mac.advance(MusicFilter.forgottenAfter + 0.1, filter)
+        if windowIsOpen {
+            #expect(isKept(), "the window is open for more than the name")
+            filter.setWindowOpen(false)
+            filter.settle()
+            #expect(isKept(), "its last words are still asked about")
+            mac.advance(MusicFilter.forgottenAfter + 0.1, filter)
+        }
+        #expect(!isKept())
+        #expect(filter.reference.ring.coverage(of: now, frames: 256) == .gone, "nor what this Mac played")
+        #expect(mac.canceller.forgotten.value > 0 && mac.canceller.resets.value == 0, "in the canceller too, which still knows the room")
+        lane.close()
+    }
+
+    @Test func aMicrophoneThatOpensAgainKeepsWhatItHears() async {
+        let (filter, lane) = start(.wake, cleansAtRest: true)
+        await turnOn(filter, lane)
+        lane.close()
+        let again = filter.lane(for: .wake, emit: heard.emit)
+        mac.canceller.voice.value.loudness = 18
+        for _ in 0..<Int(MusicFilter.forgottenAfter / length) + 2 { hear(again, filter) }
+        #expect(lastWords(filter) == .room)
+        again.close()
     }
 
     /// A recognizer waits for the words of the window only then: not at rest, not in silence.

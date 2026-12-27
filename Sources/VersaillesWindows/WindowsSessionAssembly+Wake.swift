@@ -17,8 +17,17 @@ extension WindowsSessionAssembly {
         let wake = wakeOnMain
         if wake.controller == nil { connectWake(wake) }
         // Whoever turns the listening for the name off is done talking: the next request does not go on with the last one.
-        if wake.chosen.isActive, !settings.isActive { recentRequest.conversation.forget() }
+        if wake.chosen.isActive, !settings.isActive {
+            recentRequest.conversation.forget()
+            forgetSound(sparingARequest: true)
+        }
         wake.apply(settings)
+    }
+
+    /// The sound kept to judge the last words.
+    func forgetSound(sparingARequest: Bool = false) {
+        VoiceInTheRoom.forgetSound(sparingARequest: sparingARequest)
+        stateLock.withLock { test.soundForgotten }?(sparingARequest)
     }
 
     func stopWake() {
@@ -306,6 +315,7 @@ extension WindowsSessionAssembly {
         controller.measureBySound = { call in
             measuredForTest ?? VoiceInTheRoom.measureBySound(inTheWindow: call)
         }
+        controller.decided = { VoiceInTheRoom.decided($0) }
         controller.personLeft = { [weak self, weak wake] in
             wake?.inDoubt.leave()
             self?.recentRequest.conversation.personLeft()
