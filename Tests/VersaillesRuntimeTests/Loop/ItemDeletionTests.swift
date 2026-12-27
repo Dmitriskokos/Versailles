@@ -383,6 +383,7 @@ private struct Sound: MediaPlaybackProbing {
     let isPlaying: Bool
     func isAudioPlaying() async -> Bool? { false }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 @Suite("Deleting one item, end to end", .timeLimit(.minutes(5)))
