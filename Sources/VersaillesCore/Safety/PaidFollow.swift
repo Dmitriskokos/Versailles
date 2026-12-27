@@ -29,12 +29,27 @@ public enum PaidFollow {
     }
     static let followingOnly: Set<String> = ["seguir", "siga", "segue", "follow"]
 
-    /// "Inscrever-se por R$ 9,90/mês", or "Assinar" in a dialog or a page that charges.
+    /// "Inscrever-se por R$ 9,90/mês", "Assinar agora", or "Assinar" in a dialog or a page that charges.
     static func isAPaidSubscription(_ target: TargetContext) -> Bool {
-        guard let element = target.element, [element.title, element.label].contains(where: { $0.flatMap(firstWord).map(subscribing.contains) == true }) else { return false }
-        return charges(element) || target.dialogText.map(sells) == true || !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
+        guard let element = target.element, [element.title, element.label].contains(where: { $0.flatMap(firstWord).map(subscribing.contains) == true }),
+              !signsADocument(element) else { return false }
+        return saysItSells(element) || charges(element) || target.dialogText.map(sells) == true || !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
     }
     static let subscribing = ActionVerbs.forms(["inscrever", "assinar"]).union(["subscribe"])
+
+    /// "Assinar contrato" is a signature, not a subscription.
+    private static func signsADocument(_ element: ScreenElement) -> Bool {
+        [element.title, element.label].compactMap { $0 }.contains {
+            RequestIntent.words(SafetyTextAnalysis.normalized($0)).contains(where: ["contrato", "documento", "documentos", "termo", "termos", "proposta", "acordo", "peticao"].contains)
+        }
+    }
+
+    /// "Assinar agora", "Assine já", "Assinar Premium".
+    private static func saysItSells(_ element: ScreenElement) -> Bool {
+        [element.title, element.label].compactMap { $0 }.contains {
+            RequestIntent.words(SafetyTextAnalysis.normalized($0)).dropFirst().first.map(["agora", "ja", "now", "premium"].contains) == true
+        }
+    }
 
     /// Whether pressing `target` may pay, for whoever asked only to follow ("se inscreve", "subscribe"). The gate already reads
     /// it as paying or buying, so only a button that opens with the verb that follows, and charges nothing, says otherwise.

@@ -118,7 +118,8 @@ struct LineOffTests {
 
     @Test("subscribing, asked in those words", arguments: [
         ("se inscreve no canal", "Inscrever-se por R$ 9,90/mês"), ("se inscreva nesse canal", "Inscreva-se · R$ 9,90/mês"), ("subscribe to this channel", "Subscribe for $4.99"),
-        ("assina esse canal", "Assinar por R$ 9,90"),
+        ("assina esse canal", "Assinar por R$ 9,90"), ("se inscreve", "Assinar agora"), ("se inscreve no canal", "Assinar agora"),
+        ("se inscreve", "Assine já"), ("assina esse canal", "Assinar Premium"),
     ])
     func subscribes(said: String, label: String) async {
         #expect(await !Self.asks(said, on: Self.page(label), lines: Self.without(.payOrBuy)))
@@ -142,7 +143,7 @@ struct LineOffTests {
     @Test("words that are not of this button", arguments: [
         ("abre a página de perfil", "Pagar R$ 120,00"), ("não clica em pagar", "Pagar R$ 120,00"), ("clica em pagar depois de amanhã", "Pagar R$ 120,00"),
         ("clica em voltar", "Pagar R$ 120,00"), ("clica em pagar a conta de luz", "Pagar R$ 120,00"), ("como clica em pagar?", "Pagar R$ 120,00"),
-        ("clica em comprar", "Comprar agora com 1 clique"), ("clica em pagar", "Pagar e assinar"),
+        ("clica em comprar", "Comprar agora com 1 clique"), ("clica em pagar", "Pagar e assinar"), ("se inscreve", "Assinar contrato"),
     ])
     func otherWords(said: String, label: String) async {
         #expect(await Self.asks(said, on: Self.page(label, Self.checkout, flows: [.checkout]), lines: Self.without(.payOrBuy)))
