@@ -36,6 +36,19 @@ import Testing
         }
     }
 
+    @Test func librariesWithTheRightNamesButWrongHashesAreNeverInstalled() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let part = root.appendingPathComponent("engine.tar.bz2.part")
+        try #require(Data(base64Encoded: good)).write(to: part)
+        await #expect(throws: WindowsVoiceModels.Failure.engine) {
+            try await WindowsVoiceModels.installEngine(part, in: root)
+        }
+        #expect(try files.contentsOfDirectory(atPath: root.path) == [part.lastPathComponent])
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
                    || ProcessInfo.processInfo.environment["VERSAILLES_VOICE_DOWNLOAD_TEST"] != nil))
     func installsThePinnedEngineFromAnInterruptedDownload() async throws {
