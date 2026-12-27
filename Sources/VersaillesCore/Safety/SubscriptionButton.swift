@@ -129,7 +129,7 @@ public enum SubscriptionButton {
         let name = SafetyTextAnalysis.normalized(text)
         return (matches(text, hiddenNumber) || matches(name, endOfACard)) && !waysToPay.union(cards).isDisjoint(with: RequestIntent.words(name))
     }
-    private static let cards: Set<String> = ["visa", "mastercard", "elo", "amex", "hipercard", "maestro"]
+    static let cards: Set<String> = ["visa", "mastercard", "elo", "amex", "hipercard", "maestro"]
 
     /// Whether an option to choose is a way to pay.
     public static func isAWayToPay(_ option: String) -> Bool {

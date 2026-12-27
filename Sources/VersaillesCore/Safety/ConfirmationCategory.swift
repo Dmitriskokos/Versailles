@@ -158,6 +158,7 @@ public enum ConfirmationCategoryPolicy {
             return (.confirm, verdict != .confirm)
         }
         if verdict != .block, context.target.goesToSomebodyNotHere, reasons.contains(.send) || reasons.contains(.submit) { return (.confirm, verdict != .confirm) }
+        if verdict != .block, AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.confirm, verdict != .confirm) }
         // Before what lets a sending go: a button that sends and pays ("Enviar e pagar") is asked by this line, whatever the one above says.
         if verdict != .block, asksBefore.contains(.payOrBuy),
            PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText) { return (.confirm, true) }

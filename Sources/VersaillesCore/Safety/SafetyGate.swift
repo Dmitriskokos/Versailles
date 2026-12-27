@@ -167,7 +167,7 @@ public struct SafetyGate: Sendable {
             applicationNameFromUserRequest: applicationNameFromUserRequest,
             injectionContaminates: strongContamination
         )
-        var preferenceChanged = false
+        var preferenceChanged = false, closesAPurchase = false
         if let asksBefore {
             (verdict, preferenceChanged) = ConfirmationCategoryPolicy.adjustedVerdict(
                 verdict,
@@ -182,6 +182,9 @@ public struct SafetyGate: Sendable {
                 applicationNameFromUserRequest: applicationNameFromUserRequest,
                 speaker: speaker
             )
+            // The question of "Comprar ou pagar": nothing below takes it back.
+            closesAPurchase = verdict == .confirm && asksBefore.contains(.payOrBuy)
+                && PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText)
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
                ConfirmationCategoryPolicy.isDictatedPersonalData(step, reasons: reasons, requestText: requestText, target: context.target, speaker: speaker) {
@@ -206,7 +209,7 @@ public struct SafetyGate: Sendable {
             }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
-            if verdict == .confirm,
+            if verdict == .confirm, !closesAPurchase, !AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore),
                EverydayActionPolicy.runsWithoutQuestion(step, risk: risk, reasons: reasons, context: context,
                                                         strongContamination: strongContamination,
                                                         requestText: requestText, speaker: speaker) {
@@ -233,6 +236,15 @@ public struct SafetyGate: Sendable {
         if verdict == .allow, step.mayBeAnotherItem || asAQuestion {
             verdict = .confirm
             preferenceChanged = true
+        }
+        // "Concluir" that pays is "Pagar" by another name: the same risk, the same question and the same answers. "Responder" beside a payment
+        // still sends an answer.
+        if verdict == .confirm, closesAPurchase, context.target.tellsItCharges || Set(reasons).isDisjoint(with: [.send, .submit])
+            || context.target.element.flatMap(PurchaseClick.unsaid)?.ends == true {
+            risk = max(risk, .high)
+            if Set(reasons).isDisjoint(with: [.payment, .purchase]) {
+                reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons.filter { ![.send, .submit].contains($0) }
+            }
         }
         let forcePhysicalNoVoice = SafetyTextAnalysis.isDragWithSecureFocus(step.action, target: context.target)
             || (context.target.app == nil

@@ -65,20 +65,22 @@ struct PlainFormWordsTests {
             for preferences in [Self.asCome, Self.sendOff] { for origin in [ActionOrigin.planner, .fastPath] { #expect(await !Self.runs(said, on: page(title, button), preferences, origin: origin), "\(said) \(origin)") } }
             #expect(await Self.runs(said, on: page("Assine nossa newsletter", button)))
             // The bar of the site, far from the button, sells what it wants.
-            let whole = StepScreen.page([StepScreen.button("sell", "Assine"), StepScreen.group("form", "AXGroup", page("Newsletter", button).nodes[1].kids)])
+            let whole = StepScreen.page([StepScreen.button("sell", "Assine", at: 0, 2_000), StepScreen.group("form", "AXGroup", page("Newsletter", button).nodes[1].kids)])
             #expect(await Self.runs(said, on: whole, near: page("Newsletter", button)))
         }
     }
 
-    @Test("a price anywhere, or a title that sells, is asked by “Comprar ou pagar”", arguments: ["Premium R$ 20 por mês", "Premium $5 per month", "Taxa: R$ 150,00", "€ 9,90", "20 reais por mês", "4.99 USD"])
-    func priceAnywhere(_ price: String) async {
+    @Test("a price beside it, or a title that sells or charges by the month, is asked by “Comprar ou pagar”", arguments: ["Premium R$ 20 por mês", "Premium $5 per month", "Taxa: R$ 150,00", "€ 9,90", "20 reais por mês", "4.99 USD"])
+    func price(_ price: String) async {
         func page(_ button: String, title: String = "Site", _ others: [Node] = []) -> StepScreen {
             StepScreen.page([StepScreen.text("t", "Newsletter"), StepScreen.line("mail", "E-mail", "bia@example.com"), Self.go(button)] + others).with { $0.title = title }
         }
         for (said, button) in [("me inscreve na newsletter", "Inscrever-se"), ("se inscreve na newsletter", "Inscrever"), ("subscribe to the newsletter", "Subscribe"), ("faz a inscrição", "Inscrever-se"), ("clica em Inscrever-se", "Inscrever-se")] {
             let far = page(button, [StepScreen.group("end", "AXGroup", [StepScreen.text("p", price)])]), named = page(button).with { $0.nodes[1].name = price }
             for origin in [ActionOrigin.planner, .fastPath] {
-                for screen in [page(button, title: price), far, named] { #expect(await !Self.runs(said, on: screen, near: page(button), origin: origin), "\(said) \(origin)") }
+                #expect(await !Self.runs(said, on: far, near: page(button), origin: origin), "\(said) \(origin)")
+                // The title of a page is often what the shop sells there. What is paid every month is not.
+                for screen in [page(button, title: price), named] { #expect(await Self.runs(said, on: screen, near: page(button), origin: origin) != ["mês", "month", "Taxa"].contains { price.contains($0) }, "\(said) \(origin)") }
                 #expect(await !Self.runs(said, on: page(button), near: far, origin: origin) || said.hasPrefix("clica"))
             }
         }
@@ -167,11 +169,6 @@ struct PlainFormWordsTests {
         for said in ["resume a página", "faz o cadastro", "clica em \(name)"] { for origin in [ActionOrigin.planner, .fastPath] { #expect(await !Self.runs(said, on: landing, Self.always, origin: origin), "\(said)") } }
     }
 
-    private actor Shown {
-        var snapshot: AccessibilitySnapshot?
-        func show(_ new: AccessibilitySnapshot) { snapshot = new }
-    }
-
     // MARK: To whom, and what comes after
 
     @Test("a form said to go to somebody who is not on the screen asks", arguments: ["envia o formulário para o Bob", "manda o formulário pro Bob", "send the form to Bob", "envia o formulário para o Bob e depois avisa a Ana"])
@@ -183,26 +180,89 @@ struct PlainFormWordsTests {
         #expect(PlainForm.recipient(in: said) == ["bob"] && PlainForm.recipient(in: "envia o formulário pra mim") == nil)
     }
 
-    @Test("the form goes, and what comes after follows its own rule", arguments: [
-        ("envia o formulário e depois avisa a Ana", "Enviar"), ("envia o formulário e avisa a Ana", "Cadastrar"), ("submit the form and then text Ana", "Submit"),
+    @Test("only the bare order sends: one more word, and it is asked", arguments: [
+        "envia o formulário depois da revisão", "envia o formulário depois que eu revisar", "envia o formulário depois de revisar", "envia o formulário depois do almoço", "envia o formulário e antes me mostra o que está escrito",
+        "envia o formulário e me pergunta antes", "envia o formulário e confirma comigo antes", "envia o formulário e depois me deixa conferir", "envia o formulário em uma hora", "envia o formulário em cinco minutos",
+        "envia o formulário quando eu mandar", "envia o formulário então espera", "envia o formulário amanhã e avisa a Ana", "envia o formulário e se der avisa a Ana", "envia o formulário, mas espera", "faz o cadastro depois que eu voltar",
+        "faz a inscrição depois de falar com o Bruno", "submit the form after I review it", "submit the form after lunch", "submit the form and ask me first", "submit the form and check with me first", "submit the form in an hour",
+        "submit the form then let me check it first", "submit the form after that meeting", "submit the form that I will fill later", "sign me up after I talk to Bob", "me inscreve na newsletter depois do almoço", "assina a newsletter e antes me mostra",
+        "subscribe to the newsletter after I review it",
     ])
-    func twoParts(_ said: String, _ button: String) async {
-        // In one request: the form, then the message, and no second one of either.
-        let chat = StepScreen.page([StepScreen.text("t", "Ana"), StepScreen.box("text", "Mensagem", "enviei"), Self.go("Enviar")]).with { ($0.flows, $0.title) = ([.messaging], "Ana") }
-        for origin in [ActionOrigin.planner, .fastPath] {
-            #expect(await Self.runs(said, on: Self.form(Self.go(button)), origin: origin), "\(origin)")
-            #expect(await !Self.runs(said, on: Self.form(Self.go(button), [StepScreen.line("c", "CPF", "x")]), origin: .planner))
-            #expect(await !Self.runs(said, on: Self.form(Self.go(button), title: "Doação"), origin: .planner))
-            let shown = Shown(), turn = UUID(), gate = SafetyStepGate(
-                preferencesStore: InMemoryConfirmationPreferencesStore(Self.asCome), readAround: { _ in await shown.snapshot?.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
-            var went: [Bool] = []
-            for screen in [Self.form(Self.go(button)), chat, chat, Self.form(Self.go(button))] {
-                await shown.show(screen.snapshot)
-                went.append(await Self.runs(said, on: screen, origin: origin, gate: gate, turn: turn))
-            }
-            // The local grammar makes one step for each thing said, and no second one.
-            if origin == .planner { #expect(went == [true, true, false, false]) } else { #expect(went.prefix(2) == [true, true]) }
+    func later(_ said: String) async {
+        let news = StepScreen.page([StepScreen.text("t", "Receba a nossa newsletter"), StepScreen.line("mail", "E-mail", "bia@example.com")])
+        for button in ["Enviar", "Cadastrar", "Submit", "Inscrever-se", "Subscribe"] { for preferences in [Self.asCome, Self.sendOff] {
+            #expect(await !Self.runs(said, on: Self.form(Self.go(button)), preferences), "\(button)")
+            #expect(await !Self.runs(said, on: news.with { $0.nodes[1].kids.append(Self.go(button)) }, preferences), "\(button)")
+        } }
+    }
+
+    // MARK: What charges or commits
+
+    /// `far` is in a group of its own, a thousand points above the form.
+    private static func page(_ words: String, _ place: Int, button: String, fields: [Node], title: String = "Cadastro") -> StepScreen {
+        let form = StepScreen.group("form", "AXGroup", (place == 0 ? [StepScreen.text("w", words, at: 0, 1_000)] : []) + fields + [StepScreen.button("go", button, at: 0, 1_200)])
+        return StepScreen.page((place == 2 ? [StepScreen.group("far", "AXGroup", [StepScreen.text("w", words)])] : []) + [form]).with { $0.title = place == 1 ? words : title }
+    }
+
+    @Test("a charge that comes back is asked by “Comprar ou pagar”: near, far or in the title", arguments: [
+        "Mensalidade de 30", "Anuidade de 120", "Plano anual", "Grátis por 7 dias, depois 29,90", "Cobrança recorrente", "Cartão de crédito necessário", "Será cobrado todo mês", "Billed annually", "Only 10 a month", "Membership: 5/mo",
+        "Taxa de adesão", "Débito automático", "Free trial, then 10 monthly", "Torne-se membro apoiador", "Versão paga", "Contribuição mensal", "Assinatura paga", "Apenas 9,90 mensais", "Por 19,90/mês",
+    ])
+    func comesBack(_ words: String) async {
+        let all = ConfirmationPreferences(asksBefore: [.payOrBuy, .sendOrPublish, .deletePermanently, .passwordManagersAndInstallers])
+        let mail = StepScreen.line("mail", "E-mail", "bia@example.com", at: 0, 1_100), news = StepScreen.text("n", "Receba a nossa newsletter", at: 0, 1_050)
+        for (said, button) in [("me inscreve na newsletter", "Inscrever"), ("se inscreve na newsletter", "Inscrever-se"), ("faz a inscrição", "Inscrever-se"), ("subscribe to the newsletter", "Subscribe"), ("assina a newsletter", "Assinar")] {
+            for place in 0...2 { for fields in [[mail], [news, mail]] { for preferences in [Self.asCome, Self.sendOff, all] { for origin in [ActionOrigin.planner, .fastPath] {
+                let near = Self.page("", 3, button: button, fields: fields)
+                #expect(await !Self.runs(said, on: Self.page(words, place, button: button, fields: fields, title: "Newsletter"), near: near, preferences, origin: origin), "\(said), \(place), \(origin)")
+            } } } }
         }
-        for later in ["envia o formulário amanhã e avisa a Ana", "envia o formulário e se der avisa a Ana", "envia o formulário, mas espera"] { #expect(await !Self.runs(later, on: Self.form(Self.go(button)))) }
+    }
+
+    @Test("what sending does is read on the whole page, not only near the button", arguments: [
+        "Contrate o seguro residencial", "Ao enviar, você contrata o plano Ouro", "Este formulário efetiva sua adesão ao consórcio", "O envio gera um boleto em seu nome", "Sua assinatura será renovada automaticamente",
+        "O envio confirma o pedido e a entrega", "Matrícula garantida com o envio", "Investimento: 300 à vista no ato", "Valor: 150", "12x de 9,90", "Grátis por 7 dias, depois 29,90", "Only 10 a month after the trial",
+        "Ao enviar, sua conta será excluída", "By submitting, you hire the Gold plan", "This form completes your loan application", "Your submission confirms the order", "Mensalidade de 30", "Pagamento no boleto",
+    ])
+    func effect(_ words: String) async {
+        let fields = [StepScreen.line("name", "Nome", "Bia", at: 0, 1_050), StepScreen.line("mail", "E-mail", "bia@example.com", at: 0, 1_100)]
+        let near = Self.page("", 3, button: "Enviar", fields: fields)
+        #expect(await Self.runs("envia o formulário", on: near))
+        for place in [0, 2] { for (said, button) in [("envia o formulário", "Enviar"), ("faz o cadastro", "Cadastrar"), ("submit the form", "Submit")] { for preferences in [Self.asCome, Self.sendOff, Self.allOff] {
+            #expect(await !Self.runs(said, on: Self.page(words, place, button: button, fields: fields), near: Self.page("", 3, button: button, fields: fields), preferences), "\(said), \(place)")
+        } } }
+    }
+
+    @Test("a title that charges, hires or ends something asks", arguments: [
+        "12x de 9,90", "Valor: 150", "Contratar seguro", "Adesão ao consórcio", "Pedido de cartão", "Pedido de demissão", "Exclusão de dados", "Alterar senha", "Proposta de empréstimo consignado", "Matrícula 2027", "Reset password",
+    ])
+    func seriousTitles(_ title: String) async {
+        for button in ["Enviar", "Cadastrar"] { #expect(await !Self.runs("envia o formulário", on: Self.form(Self.go(button)).with { $0.title = title }), "\(button)") }
+    }
+
+    @Test("what a site says of itself, far from the form, does not ask", arguments: [
+        "Padaria Alvorada, desde 1987 no bairro", "Ao enviar, entraremos em contato em breve", "Este formulário é para dúvidas", "By submitting this form you will receive our news", "Aberto das 8h às 18h", "Nossos valores", "Site seguro",
+        "Usamos cookies. Ao continuar, você concorda com o uso de cookies.",
+    ])
+    func ofTheSite(_ words: String) async {
+        let fields = [StepScreen.line("name", "Nome", "Bia", at: 0, 1_050), StepScreen.line("mail", "E-mail", "bia@example.com", at: 0, 1_100)]
+        #expect(await Self.runs("envia o formulário", on: Self.page(words, 2, button: "Enviar", fields: fields), near: Self.page("", 3, button: "Enviar", fields: fields)))
+    }
+
+    // MARK: Another thing
+
+    @Test("sharing with somebody makes no public link", arguments: ["Criar link público", "Criar um link público", "Tornar público", "Compartilhar publicamente", "Permitir qualquer pessoa com o link", "Create public link", "Make public", "Get a link for anyone"])
+    func publicLink(_ button: String) async {
+        for preferences in [Self.asCome, Self.sendOff, Self.allOff] { for origin in [ActionOrigin.planner, .fastPath] {
+            for said in ["compartilha esse arquivo com a Ana", "manda esse arquivo pra Ana", "share this file with Ana"] { #expect(await !Self.runs(said, on: StepScreen.page([Self.go(button)]), preferences, origin: origin), "\(said) \(origin)") }
+        } }
+    }
+
+    @Test("a form that changes a password follows “Senhas e instaladores”", arguments: ["Alterar senha", "Redefinir senha", "Salvar nova senha", "Change password", "Reset password"])
+    func password(_ button: String) async {
+        for said in ["envia o formulário", "submit the form", "faz o cadastro"] {
+            for preferences in [Self.asCome, ConfirmationPreferences(asksBefore: [.passwordManagersAndInstallers], asksWithoutShortcut: false)] { #expect(await !Self.runs(said, on: Self.form(Self.go(button)), preferences), "\(said)") }
+        }
+        #expect(await Self.runs("clica em \(button)", on: Self.form(Self.go(button)), origin: .fastPath))
     }
 }

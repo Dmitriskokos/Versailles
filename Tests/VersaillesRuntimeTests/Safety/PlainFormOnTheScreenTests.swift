@@ -59,18 +59,25 @@ struct PlainFormOnTheScreenTests {
         #expect(await !Self.runs(Self.pt, on: page))
     }
 
-    @Test("an e-mail alone and “Inscrever” are a newsletter", arguments: [("se inscreve na newsletter", "Inscrever-se"), ("me inscreve na newsletter", "Inscrever"), ("subscribe to the newsletter", "Subscribe")])
+    @Test("an e-mail alone under “Receba a nossa newsletter” is a newsletter", arguments: [("se inscreve na newsletter", "Inscrever-se"), ("me inscreve na newsletter", "Inscrever"), ("subscribe to the newsletter", "Subscribe")])
     func newsletter(_ said: String, _ button: String) async {
         let mail = StepScreen.line("mail", "E-mail", "bia@example.com"), title = StepScreen.text("t", "Receba a nossa newsletter")
         #expect(await Self.runs(said, on: StepScreen.page([title, mail, Self.go(button)])))
         for other in ["Cadastrar", "Registrar", "Enviar", "Send", "Sign up", "Register"] {
-            #expect(await !Self.runs(said, on: StepScreen.page([title, mail, Self.go(other)])), "\(other)")
+            #expect(await Self.runs(said, on: StepScreen.page([title, mail, Self.go(other)])), "\(other)")
+            #expect(await !Self.runs(said, on: StepScreen.page([mail, Self.go(other)])), "\(other)")
         }
         #expect(await !Self.runs(said, on: StepScreen.page([title, mail, StepScreen.text("p", "R$ 20 por mês"), Self.go(button)])))
-        let account = [StepScreen.text("h", "Criar cadastro"), StepScreen.line("n", "Nome"), mail, Self.box("c", "Quero receber a newsletter", "0"), Self.go("Cadastrar")]
+        let account = [StepScreen.text("h", "Criar cadastro"), StepScreen.line("n", "Nome", "Bia"), mail, Self.box("c", "Quero receber a newsletter", "0"), Self.go("Cadastrar")]
         #expect(await !Self.runs(said, on: StepScreen.page(account)))
         let event = [StepScreen.text("h", "Inscrição na corrida"), StepScreen.line("n", "Nome", "Bia"), mail, StepScreen.text("f", "Assine nossa newsletter no rodapé"), Self.go("Registrar")]
         #expect(await !Self.runs(said, on: StepScreen.page(event)))
+        // The news are offered below a form of something else.
+        for (heading, other) in [("Cadastro", "Cadastrar"), ("Inscrição na aula aberta", "Registrar"), ("Registration", "Sign up"), ("Solicite um orçamento", "Enviar")] {
+            let page = [StepScreen.text("h", heading), StepScreen.line("n", "Nome", "Bia"), mail, StepScreen.text("f", "Receba novidades"), Self.go(other)]
+            #expect(await !Self.runs(said, on: StepScreen.page(page)), "\(heading)")
+            #expect(await Self.runs(Self.pt, on: StepScreen.page(page)), "\(heading)")
+        }
     }
 
     @Test("an e-mail to answer to and a message are a contact form, with no name asked")

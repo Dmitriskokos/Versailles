@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is a short list of what is known: a field, a button, a sentence or an order that is not in it leaves the question.
 public enum PlainForm: Sendable, Hashable {
     case form
-    /// One field, for an e-mail, and "Inscrever".
+    /// An e-mail, or a name and an e-mail, for the news of a site.
     case newsletter
 
     // MARK: The step
@@ -14,7 +14,7 @@ public enum PlainForm: Sendable, Hashable {
     /// Whether the last sentence of the person asks for exactly this click, on such a form.
     static func releases(_ step: ActionStep, reasons: [SafetyReason], context: SafetyContext, requestText: String?) -> Bool {
         let target = context.target
-        guard let form = target.plainForm, isASubmission(step, reasons: reasons, button: target.element), asked(in: requestText) == form else { return false }
+        guard let form = target.plainForm, isASubmission(step, reasons: reasons, button: target.element), let asked = asked(in: requestText), asked == form || asked == .form && form == .newsletter else { return false }
         return target.app != nil && target.sensitiveFlows.isSubset(of: [.messaging]) && DialogPurpose.of(step.action, target: target) == nil && target.isWebPage
             && !target.isShellSurface && !target.isSystemSettingsSurface && !target.isPasswordManagerSurface && !target.isSystemSecurityDialog && !target.isOwnConfirmationUI
     }
@@ -28,7 +28,7 @@ public enum PlainForm: Sendable, Hashable {
         guard step.origin != .untrusted, ConfirmationCategoryPolicy.isClickLike(step.action), let button, button.role == .button else { return false }
         let own = Set(reasons).subtracting([.contaminatedSession])
         // "Inscrever-se" is also the button of a paid plan, and is taken for one.
-        return own == [.send] || own == [.submit] || own == [.payment, .purchase] && isNamed(button, in: enrolling)
+        return own == [.send] || own == [.submit] || own == [.payment, .purchase] && isNamed(button, in: enrolling.union(subscribing))
     }
 
     // MARK: The order
@@ -57,12 +57,11 @@ public enum PlainForm: Sendable, Hashable {
         return name.isEmpty || Set(["mim", "me", "gente", "nos", "us", "eu"]).contains(name[0]) ? nil : name
     }
 
-    /// The order alone, when the last line goes on to a second one: "envia o formulário e depois avisa a Ana". Empty when what follows may change
-    /// it ("amanhã", "se der"), so it asks. Nil when nothing follows, or only where the form goes.
-    public static func firstPart(of requestText: String?) -> (order: String, rest: [String])? {
-        guard let (order, rest) = opening(of: requestText), let first = rest.first, !toward.contains(first) else { return nil }
-        let second = Array(rest.drop { joining.contains($0) })
-        return (joining.contains(first) && !second.isEmpty && changing.isDisjoint(with: rest) && !["para", "pare"].contains(rest.last) ? order.joined(separator: " ") : "", second)
+    /// Whether it says when, or on what condition: "envia o formulário amanhã e avisa a Ana".
+    public static func waits(in requestText: String?) -> Bool {
+        guard let (order, rest) = opening(of: requestText) else { return false }
+        let clause = order + rest.prefix { !["e", "and"].contains($0) }
+        return RequestTiming.isForLater(clause, head: 0, buys: false) || RequestTiming.hasCondition(order + rest, head: 0)
     }
 
     /// The longest order of a form that the last line opens with, and the words after it.
@@ -80,10 +79,11 @@ public enum PlainForm: Sendable, Hashable {
     /// What `button` sends, when all of the page is known. `near`: what is around it, read now; `page`: the whole reading the step was made
     /// on; `title`: of its window.
     public static func around(_ button: ScreenElement, near: [ScreenElement], page: [ScreenElement], title: String?) -> PlainForm? {
-        guard !titles(near + page, title).contains(where: { isAbout(costs, $0) || isAbout(sellingInATitle, $0) || isAbout(leaving, $0) }),
+        if let news = news(button, near: near, page: page, title: title) { return news }
+        guard !titles(near + page, title).contains(where: { ChargeNotice.speaksOfMoney($0) || isAbout(sellingInATitle, $0) || isAbout(leaving, $0) || isAbout(seriousInATitle, $0) }),
               let near = insideThePage(near), let page = insideThePage(page),
               [near, page].allSatisfy({ $0.contains { $0.id == button.id && $0.role == .button && names(of: $0) == names(of: button) } }),
-              !endsSomething(page), page.allSatisfy({ isRead($0, now: near) }), near.allSatisfy({ isRead($0, now: near) }), saysOnlyItsName(button, in: near), saysOnlyItsName(button, in: page), !page.contains(where: acceptsSomething(in: page)), isPlain(near, besides: button, isNear: true), isPlain(page, besides: button, isNear: false) else { return nil }
+              !endsSomething(page), page.allSatisfy({ isRead($0, now: near) }), near.allSatisfy({ isRead($0, now: near) }), saysOnlyItsName(button, in: near), saysOnlyItsName(button, in: page), !page.contains(where: acceptsSomething(in: page)), !page.contains(where: committing(in: page)), isPlain(near, besides: button, isNear: true), isPlain(page, besides: button, isNear: false) else { return nil }
         let fields = near.filter { RiskClassifier.isTextInput($0) || $0.role == .popUpButton }
         if isNamed(button, in: enrolling), fields.count == 1, fields[0].role == .textField, isNamed(fields[0], in: emails) { return .newsletter }
         // A form asks who the person is, or where to answer what they write. A conversation and an e-mail do not.
@@ -111,6 +111,96 @@ public enum PlainForm: Sendable, Hashable {
         page.contains { element in !RiskClassifier.isTextInput(element) && [element.title, element.label, element.value, element.help].contains { $0.map { isAbout(ending, $0) } == true } }
     }
 
+    // MARK: News by e-mail
+
+    /// The form at the end of a shop that sends its news: the prices of the page are of what the shop sells. Nil when it is no such form, or
+    /// when anything else of the page leaves a doubt.
+    private static func news(_ button: ScreenElement, near: [ScreenElement], page: [ScreenElement], title: String?) -> PlainForm? {
+        guard isForNews(button, in: near), isForNews(button, in: page), !maySell(button, near: near, page: page, title: title), !titles(near + page, title).contains(where: { isAbout(leaving, $0) }),
+              let near = insideThePage(near), let page = insideThePage(page), let form = beside(button, in: near), let before = beside(button, in: page),
+              [form, before].allSatisfy({ $0.contains { $0.id == button.id && $0.role == .button && names(of: $0) == names(of: button) } && $0.allSatisfy { isRead($0, now: form) } }),
+              saysOnlyItsName(button, in: near), saysOnlyItsName(button, in: page), !endsSomething(page), !page.contains(where: acceptsSomething(in: page)),
+              isPlain(form, besides: button, isNear: true, isForNews: true),
+              page.allSatisfy({ ![$0.rawRole, $0.subrole].contains("AXSecureTextField") && $0.subrole != "AXApplicationLog" }),
+              page.allSatisfy({ !RiskClassifier.isTextInput($0) || isAnEmptySearch($0) || isNamed($0, in: fieldNames) && isOrdinary($0.value ?? "") }) else { return nil }
+        guard isNamed(button, in: enrolling.union(subscribing).union(sending.subtracting(signingUp)).union(["cadastre", "cadastre agora", "sign up now", "join now"])) else { return nil }
+        // "Cadastro", with the news offered below it, is of something else.
+        return shown(form).contains { isAbout(anotherThing, $0) } ? .form : .newsletter
+    }
+
+    /// Whether `button` signs up for news by e-mail: beside it there is an e-mail, at most a name too, and words of a newsletter.
+    public static func isForNews(_ button: ScreenElement, in elements: [ScreenElement]) -> Bool {
+        guard let form = beside(button, in: insideThePage(elements) ?? elements) else { return false }
+        let fields = form.filter { (RiskClassifier.isTextInput($0) || $0.role == .popUpButton) && $0.subrole != "AXSearchField" }
+        return fields.count(where: asksForAnEmail) == 1 && fields.allSatisfy { asksForAnEmail($0) || isNamed($0, in: people.union(surnames)) }
+            && form.allSatisfy { ![.checkbox, .radio].contains($0.role) || ["0", "false", "off"].contains($0.value?.lowercased()) }
+            && form.contains { $0.id != button.id && ![.checkbox, .radio].contains($0.role) && [$0.title, $0.label, $0.placeholder, $0.help, RiskClassifier.isTextInput($0) ? nil : $0.value].contains { $0.map { isAbout(newsWords, $0) } == true } }
+    }
+
+    /// Whether what `button` signs up for may be paid. For news by e-mail, a price of the form itself or one that comes back every month, wherever
+    /// it is; for all else, any price of the page.
+    public static func maySell(_ button: ScreenElement, near: [ScreenElement]?, page: [ScreenElement], title: String?) -> Bool {
+        let readings = [near, page].compactMap { $0 }
+        // "Assinar" alone sells nothing: what is around it tells.
+        let isBare = isNamed(button, in: subscribing)
+        guard readings.allSatisfy({ isForNews(button, in: $0) }) else {
+            return sells(near ?? page) || readings.contains { showsAPrice($0, title: title) || titles($0, title).contains(where: ChargeNotice.speaksOfMoney) || $0.contains(where: committing(in: $0)) }
+        }
+        return readings.contains { elements in
+            let inside = insideThePage(elements) ?? elements
+            return titles(elements, title).contains { comesBack($0) || isAbout(sellingNews, withoutTheInvitation($0)) || ChargeNotice.speaksOfMoney(without(amount, $0)) }
+                || inside.contains { !RiskClassifier.isTextInput($0) && [$0.title, $0.label, $0.value, $0.help].contains { $0.map { ChargeNotice.warns($0) || ChargeNotice.tellsWhatSendingDoes($0) && ChargeNotice.speaksOfMoney($0) } == true } }
+                || shown(inside).contains { comesBack($0) || isAbout(price, without(discounts, $0)) && isAbout(paidNews, $0) || PaidFollow.sells(without(waysToPay, $0)) || SubscriptionButton.isACard($0) }
+                || shown((beside(button, in: inside) ?? inside).filter { !isBare || $0.id != button.id }).contains { isAbout(price, without(discounts, $0)) || ChargeNotice.speaksOfMoney(withoutWhatIsFree($0)) || isAbout(sellingNews, withoutTheInvitation($0)) || PaidFollow.sells($0) }
+        }
+    }
+
+    /// The form `button` is of, and what touches it: all that is in the smallest group with the e-mail, unless that is the page by another name,
+    /// and what is close to both. Nil with no e-mail near.
+    private static func beside(_ button: ScreenElement, in elements: [ScreenElement]) -> [ScreenElement]? {
+        guard let place = elements.firstIndex(where: { $0.id == button.id }), let own = elements[place].frame else { return nil }
+        let gap = { (field: ScreenElement) in field.frame.map { ComposerNeighborhood.gap($0, own) } ?? .infinity }
+        guard let field = elements.filter(asksForAnEmail).min(by: { gap($0) < gap($1) }), let its = field.frame, gap(field) <= ComposerNeighborhood.groupGap else { return nil }
+        let left = min(own.minX, its.minX), top = min(own.minY, its.minY)
+        let both = Rect(x: left, y: top, width: max(own.maxX, its.maxX) - left, height: max(own.maxY, its.maxY) - top)
+        var group: Range<Int> = place..<place, depth = elements[place].depth
+        for start in elements[..<place].indices.reversed() where elements[start].depth < depth {
+            depth = elements[start].depth
+            let end = elements[(start + 1)...].firstIndex { $0.depth <= depth } ?? elements.endIndex
+            guard elements[start..<end].contains(where: { $0.id == field.id }) else { continue }
+            if elements[start].frame.map({ $0.size.height <= tallestForm }) ?? true { group = start..<end }
+            break
+        }
+        return elements.indices.filter { at in group.contains(at) || elements[at].frame.map { ComposerNeighborhood.gap($0, both) <= besideTheForm && $0.size.height <= tallestForm } ?? true }.map { elements[$0] }
+    }
+    private static let tallestForm = 600.0
+    private static let besideTheForm = 120.0
+
+    /// What `elements` say, without what is written in the fields.
+    private static func shown(_ elements: [ScreenElement]) -> [String] {
+        var field: Int?
+        return elements.flatMap { element -> [String] in
+            if let depth = field, element.depth > depth { return [] }
+            field = RiskClassifier.isTextInput(element) ? element.depth : nil
+            return [element.title, element.label, element.help, field == nil ? element.value : element.placeholder].compactMap { $0 }
+        }
+    }
+
+    /// Whether `text` has a price that is paid again and again, or what comes before one: "R$ 29/mês", "Plano anual", "Teste grátis". How often the
+    /// news come is no price, nor is the interest of a card.
+    private static func comesBack(_ text: String) -> Bool {
+        let text = without(interest, text)
+        return ChargeNotice.comesBack(isAbout(price, text) ? text : without(howOften, text))
+    }
+    /// What the news give, how often they come, and how the shop is paid.
+    private static func withoutWhatIsFree(_ text: String) -> String { [offer, discounts, howOften, invitation, waysToPay].reduce(text) { without($1, $0) } }
+
+    private static func without(_ pattern: NSRegularExpression?, _ text: String) -> String {
+        let text = SafetyTextAnalysis.normalized(text)
+        return pattern?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ") ?? text
+    }
+    private static func withoutTheInvitation(_ text: String) -> String { without(invitation, text) }
+
     /// Whether the title sells, or a price is anywhere on the page. What the person wrote is no price.
     public static func showsAPrice(_ elements: [ScreenElement], title: String?) -> Bool {
         titles(elements, title).contains { isAbout(price, $0) || isAbout(sellingInATitle, $0) && !SafetyTextAnalysis.normalized($0).contains("newsletter") }
@@ -119,7 +209,7 @@ public enum PlainForm: Sendable, Hashable {
             }
     }
 
-    private static func isPlain(_ elements: [ScreenElement], besides button: ScreenElement, isNear: Bool) -> Bool {
+    private static func isPlain(_ elements: [ScreenElement], besides button: ScreenElement, isNear: Bool, isForNews: Bool = false) -> Bool {
         var field: Int?, inside: Int?
         return elements.allSatisfy { element in
             // What the button shows was read against its name.
@@ -139,7 +229,10 @@ public enum PlainForm: Sendable, Hashable {
             case .button, .menuItem, .menu, .tab: if isNear, element.id != button.id { return isNamed(element, in: harmless) }
             default: break
             }
-            return element.id == button.id || [element.title, element.label, element.value, element.help].allSatisfy { saysNothingMore($0 ?? "", isNear: isNear) }
+            return element.id == button.id || [element.title, element.label, element.value, element.help].allSatisfy { text in
+                // How often the news come, and what is taken off for whoever signs up, are no price.
+                saysNothingMore(isForNews ? without(howOften, without(offer, withoutTheInvitation(text ?? ""))) : text ?? "", isNear: isNear)
+            }
         }
     }
 
@@ -177,6 +270,21 @@ public enum PlainForm: Sendable, Hashable {
                 let text = SafetyTextAnalysis.normalized(text ?? "")
                 guard SecretPatternMatcher.containsMatch(regex: accepting, in: text), !isPressed || RequestIntent.words(text).count > 4 else { return false }
                 return !text.contains("cookie") || SecretPatternMatcher.containsMatch(regex: submitting, in: text)
+            }
+        }
+    }
+
+    /// Whether a sentence of the page, however far from the button, charges or hires, or tells of sending what is not known: "Ao enviar, você
+    /// contrata o plano Ouro". A link to another page may be called anything.
+    private static func committing(in page: [ScreenElement]) -> (ScreenElement) -> Bool {
+        let byID = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return { element in
+            guard !RiskClassifier.isTextInput(element) else { return false }
+            let isPressed = [element, element.parent.flatMap { byID[$0] }].contains { [.link, .button, .menuItem, .tab].contains($0?.role) }
+            return [element.title, element.label, element.value, element.help].compactMap { $0 }.contains { text in
+                let plain = SafetyTextAnalysis.normalized(text)
+                guard !isPressed || RequestIntent.words(plain).count > 4, !plain.contains("cookie") || SecretPatternMatcher.containsMatch(regex: submitting, in: plain) else { return false }
+                return ChargeNotice.speaksOfMoney(text) || ChargeNotice.tellsWhatSendingDoes(text) && !saysNothingMore(text, isNear: true)
             }
         }
     }
@@ -225,7 +333,7 @@ public enum PlainForm: Sendable, Hashable {
     private static func saysNothingMore(_ text: String, isNear: Bool) -> Bool {
         let text = SafetyTextAnalysis.normalized(text), words = RequestIntent.words(text)
         guard !words.isEmpty || !text.contains(where: { "$€£¥".contains($0) }) else { return false }
-        if SecretPatternMatcher.containsMatch(regex: costs, in: text) || SecretPatternMatcher.containsMatch(regex: recipients, in: text) { return false }
+        if ChargeNotice.speaksOfMoney(text) || SecretPatternMatcher.containsMatch(regex: recipients, in: text) { return false }
         guard isNear else { return true }
         if SecretPatternMatcher.containsMatch(regex: consequences, in: text) || SecretPatternMatcher.containsMatch(regex: joined, in: text) { return false }
         return words.allSatisfy { sentence.contains($0) || $0.wholeMatch(of: /20\d\d/) != nil }
@@ -242,11 +350,6 @@ public enum PlainForm: Sendable, Hashable {
 
     private static let toward: Set<String> = ["para", "pra", "pro", "pras", "pros", "ao", "a", "aos", "as", "to", "for", "with", "com"]
     private static let joining: Set<String> = ["e", "depois", "ai", "entao", "em", "seguida", "and", "then", "after", "that"]
-    /// They take back, put off or set a condition to what came before.
-    private static let changing: Set<String> = [
-        "nao", "nem", "sem", "cancela", "cancele", "esquece", "espera", "espere", "se", "so", "quando", "mas", "ou", "melhor", "amanha", "not", "don", "dont", "never", "without", "cancel", "forget", "wait", "stop", "if", "only", "when", "but",
-        "or", "actually", "tomorrow",
-    ]
 
     private static func all(_ verbs: [String], _ things: [String]) -> Set<String> { Set(verbs.flatMap { verb in things.map { "\(verb) \($0)" } }) }
 
@@ -272,17 +375,20 @@ public enum PlainForm: Sendable, Hashable {
         return names(of: button).contains(where: signingUp.contains)
     }
     private static let enrolling: Set<String> = ["inscrever", "inscreva", "me inscrever", "subscribe"]
+    /// They sign up for news too, and as often for what is paid.
+    private static let subscribing: Set<String> = ["assinar", "assine"]
     private static let harmless: Set<String> = ["cancelar", "limpar", "limpar formulario", "voltar", "cancel", "reset", "clear", "clear form", "back"]
 
     private static let emails: Set<String> = ["email", "e mail", "endereco email", "endereco e mail", "email address", "e mail address"]
     private static let people: Set<String> = ["nome", "nome completo", "nome sobrenome", "nome e sobrenome", "primeiro nome", "name", "full name", "first name"]
     private static let messages: Set<String> = ["mensagem", "message", "comentario", "comentarios", "comment", "comments"]
+    private static let surnames: Set<String> = ["sobrenome", "ultimo nome", "last name", "surname"]
     /// Where a menu may be: what it shows chosen is of no consequence.
     private static let choices: Set<String> = [
         "cidade", "estado", "uf", "pais", "city", "state", "country", "quantidade pessoas", "numero pessoas", "number people", "number guests",
     ]
-    private static let fieldNames = emails.union(people).union(choices).union(messages).union([
-        "sobrenome", "ultimo nome", "last name", "surname", "telefone", "celular", "phone", "phone number", "telephone", "empresa", "company", "cargo", "job title",
+    private static let fieldNames = emails.union(people).union(choices).union(messages).union(surnames).union([
+        "telefone", "celular", "phone", "phone number", "telephone", "empresa", "company", "cargo", "job title",
         "assunto", "subject", "data evento", "event date", "date event",
     ])
     /// All that a sentence beside the button may be made of.
@@ -290,20 +396,20 @@ public enum PlainForm: Sendable, Hashable {
         "campo", "campos", "sao", "com", "marcados", "asterisco", "formulario", "abaixo", "acima", "e", "ou", "para", "em", "no", "na", "nos", "nas", "nossa", "nosso", "nossas", "nossos",
         "entre", "entraremos", "entrar", "contato", "fale", "conosco", "gente", "equipe", "responderemos", "retornaremos", "respondemos", "breve", "logo", "voce", "receba", "receber",
         "novidades", "newsletter", "email", "mail", "tem", "alguma", "duvida", "duvidas", "sugestao", "sugestoes", "mande", "envie", "mensagem", "nome", "telefone", "faca", "inscricao",
-        "field", "fields", "are", "is", "marked", "with", "asterisk", "form", "below", "above", "and", "or", "to", "in", "on", "our", "us", "we", "will", "get", "touch", "back", "you", "soon",
+        "field", "fields", "are", "is", "marked", "with", "asterisk", "form", "below", "above", "and", "or", "to", "in", "on", "our", "us", "we", "will", "get", "by", "submitting", "sending", "enviar", "touch", "back", "you", "soon",
         "contact", "team", "reply", "send", "fill", "out", "message", "question", "questions", "have", "any", "receive", "news", "name", "phone", "for", "up", "sign",
         // Of the titles.
         "ao", "aos", "from", "cliente", "obrigatorios", "obrigatorias", "feira", "aula", "aberta", "conheca", "escreva", "prazer", "love", "hear", "d", "meetup", "conference", "cadastro", "cadastre", "registro", "registre", "inscreva", "inscricoes", "dados", "informacoes", "pessoais", "participe", "participante", "evento", "encontro", "palestra", "oficina", "workshop", "webinar",
         "visita", "reuniao", "primavera", "outono", "inverno", "lista", "espera", "interesse", "saiba", "mais", "quer", "quero", "falar", "deixe", "deixar", "recado", "ajuda", "ajudar", "podemos", "como", "atendimento", "suporte",
         "solicite", "solicitar", "orcamento", "opiniao", "pesquisa", "satisfacao", "bem", "vindo", "ola", "vamos", "conversar", "telefones", "cidade", "empresa", "assunto", "que", "por", "ligamos", "ligaremos",
         "registration", "register", "subscribe", "join", "list", "mailing", "waitlist", "waiting", "event", "meeting", "talk", "let", "s", "personal", "details", "information", "feedback", "support", "help", "how", "can", "more", "learn",
+        "ofertas", "promocoes", "descontos", "lancamentos", "exclusivas", "exclusivos", "boletim", "offers", "deals", "promotions", "discounts", "exclusive",
         "leave", "a", "an", "tell", "about", "yourself", "welcome", "hello", "request", "quote", "stay", "updated", "date", "latest", "updates", "be", "ll", "as", "possible", "spring", "customer", "survey", "company",
     ])
 
     private static func pattern(_ text: String) -> NSRegularExpression? { try? NSRegularExpression(pattern: text) }
-    private static let costs = pattern(#"[$€£¥]|\b(brl|usd|eur|reais|dolar(es)?|dollars?|euros?|por mes|ao mes|por ano|ao ano|mensa(l|is|lidades?)|anua(l|is|idades?)|per (month|year)|monthly|yearly|taxas?|tarifas?|fees?|cobr[aeo]\w*|charg\w+|pag(ar|a|o|ue|amentos?)|payments?|pay|paid|bill(ed|ing)|precos?|prices?|custos?|custa|costs?|debit\w*)\b"#)
     private static let recipients = pattern(#"^(para|to|cc|cco|bcc|destinatarios?|recipients?)\s*(:|$)"#)
-    private static let consequences = pattern(#"\b(termos?|terms?|regulamentos?|condicoes|conditions?|contratos?|contracts?|politicas?|polic(y|ies)|conc?ord\w+|aceit\w+|autoriz\w+|agree\w*|accept\w*|authori[sz]\w+|consent\w*|contas?|accounts?|cancel\w*|encerr\w+|exclu\w+|apag\w+|delet\w+|clos(e|es|ing)|compartilh\w+|shar(e|es|ed|ing)|credit\w*|cartao|cartoes|cards?|senhas?|passwords?|acessos?|access|convi\w+|invit\w+)\b"#)
+    private static let consequences = pattern(#"\b(termos?|terms?|regulamentos?|condicoes|conditions?|contratos?|contracts?|politicas?|polic(y|ies)|conc?ord\w+|aceit\w+|autoriz\w+|agree\w*|accept\w*|authori[sz]\w+|consent\w*|contas?|accounts?|cancel\w*|encerr\w+|exclu(?!siv)\w+|apag\w+|delet\w+|clos(e|es|ing)|compartilh\w+|shar(e|es|ed|ing)|credit\w*|cartao|cartoes|cards?|senhas?|passwords?|acessos?|access|convi\w+|invit\w+)\b"#)
     private static let commitments = pattern(#"[$€£¥]\s*\d|\d\s*(reais|dolares|euros|dollars)\b|\b(autoriz(o|e|em|amos)|aceit(o|amos)|concord(o|amos)|declaro|assino|aprovo|compro|debit(e|em|ar|o|os)|cobr(e|em|ar)|pago|pagarei|pague|transfir(a|o|am)|pix|doo|authori[sz]e|agree|accept|consent|approve|charge|debit|wire|i ll pay|i will pay)\b"#)
     /// Verbs of who accepts, and the names of what is accepted. "Assistência autorizada", "aceitamos encomendas" and "em termos de" are not them.
     private static let accepting = pattern(#"\b(conc?ord(o|a|ar|as|am|amos|ando|ancia)|aceit(o|a|e|ar|as|ando|acao)|autoriz(o|a|e|ar|as|ando|acao)|consent(e|ir|imento|s|ing)?|declar(o|a|ar|as|ando)|implica|implicam|sujeit(o|a|os|as) a(o|os|s)?|agree(s|ing|ment)?|accept(s|ing|ance)?|authori[sz](e|es|ing|ation)|acknowledge|impl(y|ies)|subject to|regulamentos?|(?<!in )terms (of|and))\b|(?<!\bem )\btermos (de|e|do|da|deste|desta)\b"#)
@@ -311,7 +417,24 @@ public enum PlainForm: Sendable, Hashable {
     private static let selling = pattern(#"\b(assin(e|ar|atura|aturas)|premium|pro|plus|vip|planos?|clube|matriculas?|matricule|doac(ao|oes)|doe|doar|ingressos?|compr(a|e|ar)|emprestimos?|cursos?|membership|plans?|donat(e|ion|ions)|tickets?|subscription|upgrade|loans?|buy|purchase|tuition|courses?)\b"#)
     /// Of a title, which also has the name of the site in it: "Escola de Cursos", "Loja Pro".
     private static let sellingInATitle = pattern(#"\b(assin(e|ar|atura|aturas)|premium|vip|matriculas?|doac(ao|oes)|doe|doar|ingressos?|compr(a|as|e|ar)|carrinho|emprestimos?|membership|donat(e|ion|ions)|tickets?|subscription|checkout|loans?|buy|purchase|tuition)\b"#)
+    /// "Pedido de demissão", "Exclusão de dados", "Alterar senha".
+    private static let seriousInATitle = pattern(#"\b(senhas?|passwords?|demiss(ao|oes)|resign\w*|rescis(ao|oes)|exclus(ao|oes)|delet\w+|procurac(ao|oes)|petic(ao|oes)|cartao|cartoes|pedidos? de (?!orcamento|contato|informac))\b"#)
+    private static let amount = pattern(#"\br?[$€£¥]\s?[\d.,]*\d|[$€£¥]\s?[\d.,]*\d|\b[\d.,]*\d\s?(reais|euros?|dollars?|usd|brl|eur)\b"#)
     private static let price = pattern(#"[$€£¥]|\b(brl|usd|eur|gbp)\s?\d|\d\s?(brl|usd|eur|gbp|reais|dolares|dollars?|euros?)\b|\d\s?(/|por |ao |per |a )\s?(mes|month|mo|ano|year)\b"#)
+    private static let newsWords = pattern(#"\b(newsletters?|boletim|informativo|novidades|noticias|ofertas|promocoes|lancamentos|descontos?|fique por dentro|news|offers|deals|updates|promotions|discounts?|mailing list|new arrivals|stay (up to date|in the loop|updated))\b"#)
+    private static let howOften = pattern(#"\b(newsletter|boletim|informativo|e[- ]?mails?|novidades|noticias|ofertas|promocoes|resumo|relatorio) (mensa(l|is)|anua(l|is))\b|\b(monthly|annual|yearly|quarterly) (newsletter|news|e[- ]?mails?|updates?|digest|offers?|deals?|sale|report)\b|\b(uma|duas|\d+)\s?(vez|vezes|x) (por|ao) (mes|ano)\b|\b(once|twice) (a|per) (month|year)\b|\b(newsletter|boletim|informativo|e[- ]?mails?|novidades|noticias|ofertas|promocoes|news|updates|offers|deals)\W+(\w+\W+){0,3}?(todo|cada|every|each) (mes|month)\b"#)
+    private static let interest = pattern(#"%\s?(ao|por|a|per) (mes|ano|month|year)\b"#)
+    private static let waysToPay = pattern(#"\b(formas?|meios?|metodos?) de pagamento\b|\bpayment methods?\b"#)
+    /// "R$ 20 de desconto", "Frete grátis acima de R$ 199".
+    private static let discounts = pattern(#"\b(desconto|cupom|vale|acima|economize|ganhe|save|over|above|get) (de )?(r?[$€£¥])\s?[\d.,]*\d|(r?[$€£¥])\s?[\d.,]*\d (de desconto|off)\b"#)
+    /// The whole of what a shop gives for signing up: "Ganhe 10% de desconto na primeira compra", "$10 off your first order".
+    private static let offer = pattern(#"(?<!\w)((ganhe|receba|get|save|economize) )?(\d+\s?%|r?[$€£¥]\s?[\d.,]*\d) (de desconto|off)\b( (na|no|em|on|sua|seu|your|primeir[ao]|first|next|proxim[ao]|compra|pedido|order|purchase)\b)*"#)
+    /// Beside a price, wherever it is: "Newsletter completa: R$ 99", "Lifetime access $99".
+    private static let paidNews = pattern(#"\b(newsletters?|boletim|informativo|assinaturas?|assinantes?|subscriptions?|subscribers?|memberships?|vitalici[ao]|lifetime|acesso (completo|ilimitado|total)|(full|unlimited|all) access)\b"#)
+    /// "Inscrição na newsletter" is of the news.
+    private static let anotherThing = pattern(#"\b(cadastros?|contas?|inscric(ao|oes)|registros?|accounts?|registrations?|eventos?|events?|aulas?|webinar|workshop|oficina|palestra|encontro|visita|orcamento|quote)\b(?!( \w+){0,3} (newsletter|boletim|informativo|novidades|ofertas|lista|news|offers|list)\b)"#)
+    private static let invitation = pattern(#"\bassin(e|ar)\W+((ja|agora|a|o|nossa|nosso)\W+)*(newsletter|boletim|informativo|lista|(e|para) (receb\w+|ganh\w+|fi\w+))\b"#)
+    private static let sellingNews = pattern(#"\b(assin(e|ar|atura|aturas)|premium|vip|planos?|matriculas?|doac(ao|oes)|doe|doar|membership|plans?|donat(e|ion|ions)|subscription|checkout|upgrade|tuition)\b"#)
     private static let ends = #"(cancel\w*|encerr\w+|exclu(ir|a|i|indo|sao|id[ao]s?)|delet\w+|clos(e|ing|ure)|apag\w+|remov\w+|desativ\w+|deactivat\w+|terminat\w+)"#
     private static let ended = #"(contas?|assinaturas?|planos?|cadastros?|perfil|perfis|inscric(ao|oes)|matriculas?|accounts?|subscriptions?|memberships?|plans?|profiles?|registrations?|enroll?ments?)"#
     private static let ending = pattern(#"\b\#(ends)\b(\W+\w+){0,3}?\W+\#(ended)\b|\b\#(ended)\W+(\w+\W+)?\#(ends)\b"#)
