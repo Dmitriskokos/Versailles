@@ -179,14 +179,25 @@ enum RequestStopSpotter {
     private static let refusals: Set<String> = ["cancela", "cancele", "cancel"]
 
     /// The same, and an answer to the question on the screen: after one of `names`, or alone while `question` waits.
-    /// `pauses`: after how many words the person was silent. `before`: how many of them were said before the question came.
+    /// `pauses`: after how many words the person was silent. `before`: how many of them were said before the question came. `opening`: the
+    /// word that opens the last sentence, which is all that an approval is read in.
     static func reading(
-        of text: String, isFinal: Bool, names: WakePhraseDetector?, pauses: Set<Int> = [], question: ExpectedAnswer? = nil, before: Int = 0
+        of text: String, isFinal: Bool, names: WakePhraseDetector?, pauses: Set<Int> = [], question: ExpectedAnswer? = nil, before: Int = 0,
+        opening: Int = 0
     ) -> ContinuousCommandSpotter.Reading {
+        let opening = max(before, opening)
         let called = names?.wordsAfterTheLastName(in: text, pauses: pauses)
-        func byName(_ answer: String) -> ContinuousCommandSpotter.Reading {
-            let count = WakeText.tokens(in: text).count - WakeText.tokens(in: answer).count
-            return .answer(.init(words: answer, isByName: true, first: max(0, count - 1)), isOver: isFinal)
+        func answer(_ heard: ContinuousCommandSpotter.HeardAnswer) -> ContinuousCommandSpotter.Reading {
+            guard let question, heard.first > opening, ConfirmationMatcher.mayApprove(heard.words, to: question.act),
+                  !leadsToAnAnswer(text, from: opening, to: heard.first, pauses: pauses, names: names, question: question)
+            else { return .answer(heard, isOver: isFinal) }
+            // The whole sentence, for the gate: its last word alone could mean the opposite.
+            let sentence = String(text[WakeText.tokens(in: text)[opening].range.lowerBound...])
+            return .answer(.init(words: sentence, isByName: false, first: opening), isOver: isFinal)
+        }
+        func byName(_ words: String) -> ContinuousCommandSpotter.Reading {
+            let count = WakeText.tokens(in: text).count - WakeText.tokens(in: words).count
+            return answer(.init(words: words, isByName: true, first: max(0, count - 1)))
         }
         let reading = reading(of: text, isFinal: isFinal, isAsked: question != nil)
         // "Cancela isso" ends the whole request, and not only what is asked.
@@ -196,18 +207,18 @@ enum RequestStopSpotter {
         if question != nil, let called, answers(called), let no = ConfirmationMatcher.refusal(before: called, in: text) {
             return .answer(.init(words: no, isByName: true, first: 0), isOver: isFinal)
         }
-        if question != nil, reading == .nothing, let no = refusal(in: text, pauses: pauses, after: before) { return .answer(no, isOver: isFinal) }
+        if question != nil, reading == .nothing, let no = refusal(in: text, pauses: pauses, after: before, opening: opening) { return .answer(no, isOver: isFinal) }
         if let called, answers(called) { return byName(called) }
         guard let question else { return reading }
-        if let answer = answerAlone(in: text, pauses: pauses, question: question), answers(answer.words) { return .answer(answer, isOver: isFinal) }
+        if let heard = answerAlone(in: text, pauses: pauses, question: question), answers(heard.words) { return answer(heard) }
         // "Versailles, não, o da Débora": with the question on the screen, nobody else hears who asked by name.
         if reading == .nothing, let called, question.act?.isCorrected(by: called) == true { return byName(called) }
         return reading
     }
 
     /// "Não. Sim.": what refuses in any part of what was said since the question came, whatever comes after it. A part that opens or ends as a
-    /// refusal ("não, acho que era outro", "acho que não") takes the place of a yes behind it too, and refuses nothing by itself.
-    private static func refusal(in text: String, pauses: Set<Int>, after before: Int) -> ContinuousCommandSpotter.HeardAnswer? {
+    /// refusal ("não, acho que era outro", "acho que não") takes the place of a yes behind it in the same sentence, and refuses nothing by itself.
+    private static func refusal(in text: String, pauses: Set<Int>, after before: Int, opening: Int) -> ContinuousCommandSpotter.HeardAnswer? {
         let tokens = WakeText.tokens(in: text)
         let starts = tokens.indices.dropFirst(before).filter { index in
             index == before || pauses.contains(index) || openers.contains(tokens[index].normalized)
@@ -218,7 +229,8 @@ enum RequestStopSpotter {
                 words: String(text[tokens[start].range.lowerBound..<tokens[end - 1].range.upperBound]), isByName: false, first: start)
         }
         return parts.first { ConfirmationMatcher.isRefusal($0.words) } ?? parts.dropLast().first {
-            ConfirmationMatcher.opensWithARefusal($0.words) || WakeText.tokens(in: $0.words).last.map { negations.contains($0.normalized) } == true
+            $0.first >= opening && (ConfirmationMatcher.opensWithARefusal($0.words)
+                || WakeText.tokens(in: $0.words).last.map { negations.contains($0.normalized) } == true)
         }
     }
 
@@ -243,16 +255,26 @@ enum RequestStopSpotter {
     }
 
     private static let openers: Set<String> = ["sim", "yes", "ok"]
+    private static let answerFiller: Set<String> = ["hum", "hmm", "hm", "e", "eh", "ah", "entao", "ta", "well", "uh"]
     private static let negations: Set<String> = [
         "nao", "nem", "nunca", "jamais", "sem", "not", "no", "never", "don", "dont", "don't", "without",
     ]
 
-    /// Whether an answer may follow `text` at once: nothing in it is the beginning of the person's own sentence.
-    static func leadsToAnAnswer(_ text: String, names: WakePhraseDetector?, question: ExpectedAnswer?) -> Bool {
-        let words = WakeText.tokens(in: text).map(\.normalized)
-        let aloud = question?.aloud.map { WakeText.tokens(in: $0).map(\.normalized) } ?? []
-        return words.allSatisfy(openers.contains) || isRead(words, from: aloud) || ConfirmationMatcher.isAnswerAlone(text, to: question?.act)
-            || names?.wordsAfterTheName(in: "\(text), sim") == "sim"
+    /// Whether an answer may follow the words of `text` from `first` to `end`: from pause to pause, none of them is somebody's own sentence.
+    static func leadsToAnAnswer(
+        _ text: String, from first: Int, to end: Int? = nil, pauses: Set<Int>, names: WakePhraseDetector?, question: ExpectedAnswer
+    ) -> Bool {
+        let tokens = WakeText.tokens(in: text), end = end ?? tokens.count
+        let aloud = question.aloud.map { WakeText.tokens(in: $0).map(\.normalized) } ?? []
+        if isRead(tokens[first..<end].map(\.normalized), from: aloud) { return true }
+        let starts = [first] + pauses.filter { $0 > first && $0 < end }.sorted()
+        return zip(starts, starts.dropFirst() + [end]).allSatisfy { start, next in
+            let part = String(text[tokens[start].range.lowerBound..<(next < tokens.count ? tokens[next].range.lowerBound : text.endIndex)])
+            let words = tokens[start..<next].map(\.normalized)
+            return !ConfirmationMatcher.isRefusal(part) && (words.allSatisfy { openers.contains($0) || answerFiller.contains($0) }
+                || isRead(words, from: aloud) || answerAlone(in: part, pauses: [], question: question) != nil
+                || names?.wordsAfterTheName(in: "\(part), sim") == "sim")
+        }
     }
 
     private static func stopsTheRequest(_ words: String) -> Bool {
@@ -385,6 +407,8 @@ public actor StopOnlyListener: StopOnlyListening {
     static let recognitionDelay: Duration = .seconds(1)
     /// The recognizer that says when a word was said takes a long one for this much shorter.
     static let wordStartError: Duration = .milliseconds(300)
+    /// After a silence this long the person begins another sentence.
+    static let sentencePause: Duration = .seconds(4)
 
     private let audioInput: any AudioInput
     private let recognizer: any OnDeviceSpeechRecognizing
@@ -449,10 +473,18 @@ public actor StopOnlyListener: StopOnlyListening {
     /// As `Transcript.wasRaised`.
     private var wasRaised = false
     private var pauses: Set<Int> = []
-    /// When the last word of the text before this one ended, if that was a sentence the person may still be saying.
-    private var sentenceEnd: UInt64?
-    /// Whether the current text is such a sentence.
-    private var isSentence = false
+    /// What was said since the last sentence began.
+    private struct Said {
+        var words: String
+        /// An answer may follow: none of it is a sentence of somebody's own.
+        var leadsToAnAnswer: Bool
+        /// At the latest.
+        var ended: ContinuousClock.Instant
+    }
+    /// Until the end of the text before this one, which a recognizer may close in the middle of a sentence, and of this one.
+    private var earlier: Said?, current: Said?
+    /// When the pill last said how to answer the question.
+    private var hintedAt: ContinuousClock.Instant?
     /// Runs out when the word after "role para" does not come.
     private var unfinishedTask: Task<Void, Never>?
     /// What it becomes when that time runs out.
@@ -540,10 +572,14 @@ public actor StopOnlyListener: StopOnlyListening {
     public func expectAnswer(_ question: ExpectedAnswer?) async {
         // Clicked, or out of time: a "confirmar" still being said was for it.
         if self.question != nil { onCommand?() }
-        (self.question, askedAt) = (question, clock.now())
+        (self.question, askedAt, hintedAt) = (question, clock.now(), nil)
         listenForTheEnd()
         // What waited for its next word was about the question before.
         if unfinishedAnswer != nil { stopWaiting() }
+    }
+
+    public func hintWasShown(for id: UUID) async {
+        if question?.id == id { hintedAt = clock.now() }
     }
 
     public func close() async { _ = await close(for: nil) }
@@ -623,12 +659,9 @@ public actor StopOnlyListener: StopOnlyListening {
         }
         microphoneOpen = true
         let openedHere = (asked, clock.now())
-        words = []
-        arrivals = []
-        times = nil
-        pauses = []
+        // What the one before was still writing was said all the same.
+        textEnded()
         cutAt = nil
-        sentenceEnd = nil
         wordsStart = WordsStart()
         listenForTheEnd()
         connection &+= 1
@@ -773,14 +806,28 @@ public actor StopOnlyListener: StopOnlyListening {
 
     /// Notes when the words of a text came, and reads it.
     private func read(_ transcript: Transcript, names: WakePhraseDetector?) -> ContinuousCommandSpotter.Reading {
-        note(WakeText.tokens(in: transcript.text).map(\.normalized), said: transcript.wordTimes)
+        let tokens = WakeText.tokens(in: transcript.text)
+        note(tokens.map(\.normalized), said: transcript.wordTimes)
         wasRaised = transcript.wasRaised
-        isSentence = !RequestStopSpotter.leadsToAnAnswer(transcript.text, names: names, question: question)
         let before = words.indices.prefix { mayHaveBeenSaid($0) < askedAt ?? mayHaveBeenSaid($0) }.count
+        let opening = words.indices.last(where: opensASentence) ?? 0
         func reading(_ question: ExpectedAnswer?) -> ContinuousCommandSpotter.Reading {
-            RequestStopSpotter.reading(of: transcript.text, isFinal: transcript.isFinal, names: names, pauses: pauses, question: question, before: before)
+            RequestStopSpotter.reading(of: transcript.text, isFinal: transcript.isFinal, names: names, pauses: pauses, question: question,
+                                       before: before, opening: opening)
         }
-        let heard = reading(question)
+        var heard = reading(question)
+        if !tokens.isEmpty {
+            let earlier = opening > 0 || opensASentence(0) ? nil : earlier
+            let said = String(transcript.text[tokens[opening].range.lowerBound...])
+            let leads = RequestStopSpotter.leadsToAnAnswer(
+                transcript.text, from: opening, pauses: pauses, names: names, question: question ?? ExpectedAnswer())
+            current = Said(words: [earlier?.words, said].compactMap(\.self).joined(separator: " "), leadsToAnAnswer: leads && earlier?.leadsToAnAnswer != false,
+                           ended: times?.last.flatMap(instant) ?? lastWordAt ?? clock.now())
+            if let question, before == 0, let earlier, !earlier.leadsToAnAnswer, case let .answer(answer, isOver) = heard,
+               ConfirmationMatcher.mayApprove(answer.words, to: question.act) {
+                heard = .answer(.init(words: earlier.words + " " + said, isByName: false, first: 0), isOver: isOver)
+            }
+        }
         guard activity == .request else { return heard }
         switch heard {
         case let .answer(answer, isOver) where isEarly(answer): return stopOnly(answer, isOver: isOver)
@@ -794,8 +841,31 @@ public actor StopOnlyListener: StopOnlyListening {
 
     /// The latest a word may have been said.
     private func mayHaveBeenSaid(_ index: Int) -> ContinuousClock.Instant {
-        guard let time = times?[index], let now = hostTime?(), now >= time else { return arrivals[index] }
-        return clock.now() - .nanoseconds(Int64(clamping: now - time)) + Self.wordStartError
+        times.flatMap { instant($0[index]) }.map { $0 + Self.wordStartError } ?? arrivals[index]
+    }
+
+    /// `time`, of `hostTime`, on the clock of this actor; nil when nobody can tell, or when it is still to come.
+    private func instant(_ time: UInt64) -> ContinuousClock.Instant? {
+        guard let now = hostTime?(), now >= time else { return nil }
+        return clock.now() - .nanoseconds(Int64(clamping: now - time))
+    }
+
+    /// Whether a word begins a sentence: after a long silence, or after a shorter one in which the question, or its hint, came. In doubt it
+    /// goes on with the one before: a word is written up to `recognitionDelay` after it is said, and takes no longer than that to say.
+    private func opensASentence(_ index: Int) -> Bool {
+        let ended: ContinuousClock.Instant, said: UInt64?
+        if index > 0 {
+            ended = times.flatMap { instant($0[index - 1]) }.map { $0 + Self.recognitionDelay } ?? arrivals[index - 1]
+            said = times?[index]
+        } else {
+            guard let earlier else { return true }
+            ended = earlier.ended
+            said = times.map { Transcript.earliestStart(of: $0, voice: wordsStart.voice) } ?? wordsStart.voice
+        }
+        let began = said.flatMap(instant) ?? arrivals[index] - Self.recognitionDelay
+        if began - ended >= Self.sentencePause { return true }
+        guard let asked = hintedAt ?? askedAt, began - ended >= Self.speechPause else { return false }
+        return ended <= asked && asked <= began - Self.wordStartError
     }
 
     /// Whether it may have been said before this microphone opened.
@@ -881,15 +951,9 @@ public actor StopOnlyListener: StopOnlyListening {
         return first - cutAt < Self.speechPause + Self.recognitionDelay
     }
 
-    /// The text closes sooner than a sentence ends: "a gente precisa", a breath, "confirmar".
-    private var goesOnAfterABreath: Bool {
-        guard let sentenceEnd, let first = times?.first, pauses.isEmpty else { return false }
-        return first < sentenceEnd || .nanoseconds(Int64(clamping: first - sentenceEnd)) < Self.speechPause
-    }
-
     /// The next text starts from nothing.
     private func textEnded() {
-        sentenceEnd = isSentence ? times?.last : nil
+        (earlier, current) = (current ?? earlier, nil)
         words = []
         arrivals = []
         times = nil
@@ -909,10 +973,9 @@ public actor StopOnlyListener: StopOnlyListening {
         let times = times.map { Array($0[answer.first...]) }
         // The voice that the microphone heard begin is that of the first word.
         let voice = answer.first == 0 ? wordsStart.voice : nil
-        if let start = times.map({ Transcript.earliestStart(of: $0, voice: voice) }) ?? voice, let now = hostTime?(), now >= start {
-            let time = clock.now()
-            began = time - .nanoseconds(Int64(clamping: now - start)) - Self.wordStartError
-            ended = times?.last.map { $0 < now ? time - .nanoseconds(Int64(clamping: now - $0)) : time }
+        if let start = times.map({ Transcript.earliestStart(of: $0, voice: voice) }) ?? voice, let start = instant(start) {
+            began = start - Self.wordStartError
+            ended = times?.last.map { instant($0) ?? clock.now() }
             isGuessed = false
         }
         var said = SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
@@ -932,7 +995,7 @@ public actor StopOnlyListener: StopOnlyListening {
             if case .direction = command, command == lastCommand { return }
             give(command)
         case let .answer(answer, isOver):
-            if !answer.isByName, goesOnAfterACut || goesOnAfterABreath && !ConfirmationMatcher.isRefusal(answer.words) { return stopWaiting() }
+            if !answer.isByName, goesOnAfterACut { return stopWaiting() }
             guard let (said, id) = spoken(answer), id != lastAnswer else { return stopWaiting() }
             guard isOver else { return waitForNextWord(orElse: .answer(said), id: id, in: opening) }
             stopWaiting()

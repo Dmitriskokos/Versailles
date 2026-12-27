@@ -15,6 +15,8 @@ actor FakeStopListener: StopOnlyListening {
 
     private(set) var activities: [StopListeningActivity] = []
     private(set) var expected: ExpectedAnswer?
+    /// The questions whose hint was on the screen.
+    private(set) var hinted: [UUID] = []
     /// The clock of what is heard.
     private let now: @Sendable () -> ContinuousClock.Instant
     /// Held, whoever is about to ask waits for it, with the question not on the screen yet.
@@ -45,6 +47,8 @@ actor FakeStopListener: StopOnlyListening {
         expected = question
         if question != nil { await preparing?.enterAndWait() }
     }
+
+    func hintWasShown(for id: UUID) async { hinted.append(id) }
 
     func open(locale: String) async -> AsyncStream<ContinuousVoiceCommand> { await open(locale: locale, during: .scroll) }
 

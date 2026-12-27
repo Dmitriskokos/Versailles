@@ -271,6 +271,8 @@ public actor SessionCoordinator {
         var act: ItemAct?
         /// The refusals that stand, by their words: on their way (`WordsOnTheirWay`) until those say something else.
         var refusals: [UUID: WordsOnTheirWay.Ticket] = [:]
+        /// The refusals heard since it was asked that were said to the one before.
+        var late: Set<UUID> = []
         /// What was on its way when it was asked (`WordsOnTheirWay.now`) says nothing of it: the first time, and the last.
         let firstHeardBefore: UInt64
         var heardBefore: UInt64
@@ -1728,20 +1730,21 @@ public actor SessionCoordinator {
     }
 
     /// `question`: the one on the screen as the words were said, which is the only one they answer. What is asked by the time they were
-    /// weighed may be another. `span`: when they were said.
+    /// weighed may be another. `span`: when they were said. `isARequest`: they answer no question that is over.
     private func processIncomingTranscript(
         _ transcript: Transcript, awaitCompletion: Bool, saidTo question: UUID?, createdItemApplication: AppRef? = nil,
-        during span: SpeechSpan
+        during span: SpeechSpan, isARequest: Bool = false
     ) async {
         // Before anything is waited for: a refusal waits for nothing.
         if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
         let number = dependencies.onTheirWay.number(of: transcript)
+        let isLate = pendingConfirmation.map { wasSaidToTheOneBefore(transcript, $0, during: span, number: number) } ?? false
         dependencies.onTheirWay.isRead(transcript)
         var span = span, past: PastQuestion?
         if let pending = pendingConfirmation {
             // Written before it was asked, as what was typed to the one before: it answers this one no more than words said then.
             if let number, number <= pending.heardBefore { span.hadBegun = min(span.hadBegun ?? pending.since, pending.since) - SpeechSpan.slack }
-        } else if question == nil {
+        } else if question == nil, !isARequest {
             past = pastQuestion(for: transcript, during: span, number: number)
         }
         // Words in doubt that were left before their turn began, too.
@@ -1863,7 +1866,7 @@ public actor SessionCoordinator {
         let answer: (PendingConfirmation) async -> StretchEnd = { [self] pending in
             let transcript = withoutTheName(transcript, to: pending), classification = classify(transcript.text, to: pending)
             // A request is one all the same.
-            if pending.id != question, classification != .bargeIn || pending.act?.isRefused(by: transcript.text) == true
+            if pending.id != question || isLate && classification != .approve, classification != .bargeIn || pending.act?.isRefused(by: transcript.text) == true
                 || another(transcript, than: pending.act) != nil {
                 diagnose("confirmation answer ignored reason=anotherQuestion")
                 return .turnOver
@@ -1947,7 +1950,8 @@ public actor SessionCoordinator {
             diagnose("confirmation answer ignored reason=theQuestionIsGone more=\(!rest.text.isEmpty)")
             await dependencies.router.cancelSpeculation()
             guard rest.text.isEmpty else {
-                return await processIncomingTranscript(rest, awaitCompletion: awaitCompletion, saidTo: nil, createdItemApplication: createdItemApplication, during: span)
+                return await processIncomingTranscript(rest, awaitCompletion: awaitCompletion, saidTo: nil, createdItemApplication: createdItemApplication, during: span,
+                                                             isARequest: true)
             }
             // What stopped says so for a moment, and then goes away by itself.
             if activeTurnTask == nil, pendingConfirmation == nil, state != .interrupted { await endRequestWithNothingToDo() }
@@ -2116,6 +2120,12 @@ public actor SessionCoordinator {
     public func heard(_ transcript: Transcript) {
         guard let pending = pendingConfirmation else { return }
         guard transcript.measured != .loudspeaker else { return takeBackTheRefusal(in: transcript.id) }
+        guard !wasSaidToTheOneBefore(transcript, pending, during: span(of: transcript), number: dependencies.onTheirWay.number(of: transcript))
+        else {
+            // One that is no refusal yet may still end as one of this question.
+            if ConfirmationMatcher.isRefusal(transcript.text) { pendingConfirmation?.late.insert(transcript.id) }
+            return
+        }
         let said = withoutTheName(transcript, to: pending)
         guard transcript.origin == .shortcut || transcript.origin == .typed
                 || !isOwnVoice(said.text, began: span(of: transcript).earliest, over: pending) else { return }
@@ -2246,6 +2256,12 @@ public actor SessionCoordinator {
         return past
     }
 
+    /// Whether `transcript` was written, or all said, before `pending` was asked, to a question that is over.
+    private func wasSaidToTheOneBefore(_ transcript: Transcript, _ pending: PendingConfirmation, during span: SpeechSpan, number: UInt64?) -> Bool {
+        pending.late.contains(transcript.id) || pastQuestion(for: transcript, during: span, number: number) != nil
+            && (number.map { $0 <= pending.firstHeardBefore } == true || span.began != nil && span.end <= pending.since)
+    }
+
     /// What `transcript` says besides an answer, empty when it says nothing else; nil when it opens with no answer.
     private func afterTheAnswer(in transcript: Transcript, to act: ItemAct?) -> Transcript? {
         let words = WakePhraseDetector(settings: .load()).wordsAfterTheName(in: transcript.text)
@@ -2334,7 +2350,12 @@ public actor SessionCoordinator {
         let willBeGone = await pending.quiet?.isAboutToSilence == true
         let left = reason == .saidOverSound && !willBeGone ? await obstacle(under: pending) : nil
         guard pendingConfirmation?.id == id else { return }
-        await dependencies.overlay.showConfirmationHint(line(left ?? reason))
+        await showHint(line(left ?? reason), of: id)
+    }
+
+    private func showHint(_ text: String, of id: UUID) async {
+        await dependencies.overlay.showConfirmationHint(text)
+        await dependencies.stopListener?.hintWasShown(for: id)
     }
 
     // MARK: - Answer with the shortcut held
@@ -2365,8 +2386,7 @@ public actor SessionCoordinator {
         if let pending = pendingConfirmation, isAsked {
             guard said else {
                 diagnose("confirmation answer ignored reason=noWords")
-                await dependencies.overlay.showConfirmationHint(
-                    SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsOfAYes))
+                await showHint(SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsOfAYes), of: id)
                 return .taken
             }
             let reading = classify(transcript.text, to: pending)
@@ -2376,7 +2396,7 @@ public actor SessionCoordinator {
             return .taken
         }
         guard questionExpired(id) else { return .closed }
-        return !said || stops || ConfirmationMatcher.isAnswer(transcript.text, to: endedQuestion?.act) ? .expired : .request
+        return !said || stops || ConfirmationMatcher.afterTheAnswer(in: transcript.text, to: endedQuestion?.act) == "" ? .expired : .request
     }
 
     /// Whether the question ended because nobody answered in time.
@@ -8601,7 +8621,8 @@ public actor SessionCoordinator {
         case .reject: diagnose("confirmation answer ignored reason=saidBeforeTheQuestion")
         case .nonAuthorizingAffirmative: await setAside(whyNot(heard, to: pending), pending.id)
         case .bargeIn:
-            guard answer.isByName, pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
+            guard answer.isByName else { return await setAside(.notTheWords, pending.id) }
+            guard pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
             let measured = await measure(answer.words, answer.wordTimes)
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             // "Versailles, não, o da Débora": the question about hers is asked as after the same words with the shortcut held.

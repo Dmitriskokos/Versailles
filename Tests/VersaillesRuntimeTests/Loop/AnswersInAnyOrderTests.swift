@@ -49,11 +49,12 @@ struct AnswersInAnyOrderTests {
             var random = SeededRandom(state: seed)
             let pieces = (0..<Int.random(in: 1...4, using: &random)).map { _ in Piece.allCases.randomElement(using: &random)! }
             let before = Int.random(in: 0..<3, using: &random) == 0 ? Int.random(in: 0..<pieces.count, using: &random) : 0
-            var text = "", times: [Double] = [], isAlone: [Bool] = [], hasPause: [Bool] = [], time = 1.0, askedAt = 0.5
+            var text = "", times: [Double] = [], isAlone: [Bool] = [], hasPause: [Bool] = [], time = 1.0, askedAt = 0.5, opening = before
             for (index, piece) in pieces.enumerated() {
                 let isMarked = index > 0 && Bool.random(using: &random)
-                let gap = index == 0 ? 0 : index == before ? 1.4 : [0, 0.3, 0.9, 2].randomElement(using: &random)!
+                let gap = index == 0 ? 0 : index == before ? 1.4 : [0, 0.3, 0.9, 2, 6].randomElement(using: &random)!
                 if index == before, index > 0 { askedAt = time + 0.7 }
+                if gap == 6 { opening = max(before, index) }
                 time += gap
                 hasPause.append(index == 0 || gap > 1)
                 isAlone.append(index == 0 || gap > 1 || isMarked)
@@ -66,12 +67,17 @@ struct AnswersInAnyOrderTests {
             }
             let said = pieces.indices.dropFirst(before), last = pieces.count - 1
             let refuses = said.contains { pieces[$0] == .no && isAlone[$0] && ($0 == last || isAlone[$0 + 1]) }
-            let isAgainst = said.contains { [.no, .half].contains(pieces[$0]) && isAlone[$0] }
-            let approves = !said.contains { [.no, .half].contains(pieces[$0]) } && pieces[last] == .yes && hasPause[last]
+            // The last sentence: what came before a long silence is another one.
+            let sentence = pieces.indices.dropFirst(opening)
+            let isAgainst = sentence.contains { [.no, .half].contains(pieces[$0]) && isAlone[$0] }
+            // "Confirmo não sei ainda" takes the yes back: it is a no, however long ago.
+            let approves = sentence.allSatisfy { pieces[$0] == .yes && hasPause[$0] }
+                && !said.contains { pieces[$0] == .no || pieces[$0] == .half && !isAlone[$0] }
+            let isIncomplete = sentence.contains { pieces[$0] == .other }
             let verdict = await Self.verdict(on: text, at: times + [time], askedAt: askedAt)
             let story = "seed \(seed): “\(text)”, \(times), asked at \(askedAt)"
             if refuses { #expect(verdict == .refuses, "\(story)") }
-            if approves { #expect(verdict == .approves, "\(story)") } else if isAgainst { #expect(verdict != .approves, "\(story)") }
+            if approves { #expect(verdict == .approves, "\(story)") } else if isAgainst || isIncomplete { #expect(verdict != .approves, "\(story)") }
             tally.update { $0[refuses ? "refused" : approves ? "approved" : "neither", default: 0] += 1 }
         }
         print("Answers in any order: \(tally.value)")
@@ -222,8 +228,8 @@ private final class Conversation: @unchecked Sendable {
     private var askedAt = Duration.zero
     /// Each "não" that stands, and what is written and not read. A stop has the name of its question.
     private var noes: Set<UUID> = [], unread: Set<UUID> = []
-    /// Written before it was asked.
-    private var old: Set<UUID> = []
+    /// Written before it was asked, the last time and the first.
+    private var old: Set<UUID> = [], older: Set<UUID> = []
     /// When each yes that began since then got there. A word is known to within `SpeechSpan.slack`.
     private var yeses: [Duration] = []
     private var isRefused = false, isClicked = false, isStopped = false
@@ -274,6 +280,7 @@ private final class Conversation: @unchecked Sendable {
         (asked, stop) = (await bench.overlay.confirmationRequests.last?.id, nil)
         shownAt = now - .milliseconds(500)
         isAsked(at: shownAt)
+        older = old
     }
 
     // MARK: What happens
@@ -415,6 +422,8 @@ private final class Conversation: @unchecked Sendable {
     }
 
     private func note(_ said: Transcript) {
+        // Of the question before: not even a no.
+        guard !older.contains(said.id) else { return }
         if ConfirmationMatcher.opensWithARefusal(said.text) || ConfirmationMatcher.isRefusal(said.text) {
             noes.insert(said.id)
             isRefused = isRefused || said.isFinal && ConfirmationMatcher.isRefusal(said.text)
