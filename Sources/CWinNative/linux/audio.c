@@ -131,7 +131,7 @@ int versailles_win_default_microphone_info(char *id, int capacity, int *kind, in
 
 int versailles_win_has_microphone(void) { return versailles_win_default_microphone_info(NULL, 0, NULL, NULL, NULL, NULL); }
 
-typedef struct { uint32_t *pids; int capacity, count, audible_only; } Processes;
+typedef struct { uint32_t *pids; int capacity, count, audible_only; uint32_t silent[64]; int silent_count; } Processes;
 
 static void add_process(Processes *found, pa_proplist *properties) {
     const char *text = pa_proplist_gets(properties, PA_PROP_APPLICATION_PROCESS_ID);
@@ -144,11 +144,20 @@ static int is_audible(const pa_sink_input_info *info) {
     return !info->corked && !info->mute && !(info->has_volume && pa_cvolume_is_muted(&info->volume));
 }
 
+// Muted, or with the volume at zero: what plays there does not reach the room. One that does not fit counts as heard.
+static void on_silent_sink(pa_context *context, const pa_sink_info *info, int end, void *data) {
+    (void)context;
+    Processes *found = data;
+    if (end || !info || (!info->mute && !pa_cvolume_is_muted(&info->volume))) return;
+    if (found->silent_count < (int)(sizeof found->silent / sizeof *found->silent)) found->silent[found->silent_count++] = info->index;
+}
+
 static void on_player(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
     (void)context;
     Processes *found = data;
     if (end || !info || info->corked) return;
     if (found->audible_only && !is_audible(info)) return;
+    for (int i = 0; i < found->silent_count; i++) if (found->silent[i] == info->sink) return;
     // The sounds of clicks and warnings are nobody's music.
     const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
     if (!role || strcmp(role, "event") != 0) add_process(found, info->proplist);
@@ -163,6 +172,7 @@ int versailles_win_audio_processes(int capturing, int audible_only, uint32_t *pi
     Server server = {0};
     if (!enter(&server)) return -1;
     Processes found = {.pids = pids, .capacity = capacity, .audible_only = audible_only};
+    if (!capturing && audible_only > 1) finish(&server, pa_context_get_sink_info_list(server.context, on_silent_sink, &found));
     const int done = finish(&server, capturing
         ? pa_context_get_source_output_info_list(server.context, on_listener, &found)
         : pa_context_get_sink_input_info_list(server.context, on_player, &found));

@@ -13,7 +13,11 @@ struct LinuxCallTests {
         (["/opt/google/chrome/chrome"], nil), (["/usr/lib/firefox/firefox-bin"], nil), (["/usr/libexec/webkitgtk-6.0/WebKitWebProcess"], nil),
         ([nil], nil), (["/usr/bin/spotify", nil], nil), (["/opt/google/chrome/chrome", "/usr/lib/slack/slack"], true),
     ] as [([String?], Bool?)])
-    func whatPlays(playing: [String?], isInACall: Bool?) { #expect(CoreAudioPlaybackProbe.isInACall(playing: playing) == isInACall) }
+    func whatPlays(playing: [String?], isInACall: Bool?) {
+        for isAudible in [true, nil] { #expect(CoreAudioPlaybackProbe.isInACall(playing: playing, isAudible: { isAudible }) == isInACall) }
+        // With its output muted, a page says nothing that the microphone hears. A program that is only for calls is still in one.
+        #expect(CoreAudioPlaybackProbe.isInACall(playing: playing, isAudible: { false }) == (isInACall ?? false))
+    }
 }
 
 @Suite("What Linux says of itself, and the keys")

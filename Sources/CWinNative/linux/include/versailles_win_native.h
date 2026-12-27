@@ -154,7 +154,8 @@ int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]
 // --- System sound -----------------------------------------------------------
 // Process ids with a running stream on any active endpoint (capturing: 1 =
 // microphones, 0 = outputs), system sounds left out. audible_only leaves out
-// the streams too quiet to be heard. -1 = unknown.
+// the streams too quiet to be heard; 2 leaves out also those of an output that
+// is muted or has the volume at zero. -1 = unknown.
 int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pids, int capacity);
 // Device id of the default output. for_listening: NULL for headphones and muted too, not only for none.
 char* versailles_win_default_output(int for_listening);
