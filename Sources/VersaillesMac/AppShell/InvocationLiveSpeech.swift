@@ -271,7 +271,7 @@ final class InvocationLiveSpeech {
         case let .stop(transcript):
             return transcript.conversation != .playing || StopPhrases.stopsTheAssistant(transcript.text)
                 || transcript.isFinal && isRequest(transcript)
-        case .deferred, .finalHandled, .corrected: return true
+        case .deferred, .finalHandled, .corrected, .takeBack: return true
         }
     }
 
@@ -306,7 +306,7 @@ final class InvocationLiveSpeech {
                 ShortcutTrace.log("live: final dedup skipped=\(request.skippedClauses) remaining-chars=0")
             case .corrected:
                 ShortcutTrace.log("live: final corrected an executed clause skipped=0 final-chars=\(finalCharacters)", level: .warning)
-            case .immediate, .clauseTurn, .deferred, .stop:
+            case .immediate, .clauseTurn, .deferred, .stop, .takeBack:
                 break
             }
         }
@@ -314,7 +314,7 @@ final class InvocationLiveSpeech {
 
     func enqueue(_ requests: [LiveSpeechRequest]) {
         guard !requests.isEmpty else { return }
-        var incoming: [LiveSpeechRequest] = [], neverStarted: [LiveSpeechRequest] = []
+        var incoming: [LiveSpeechRequest] = []
         for request in requests.flatMap(stoppingWhatItTakesBack) {
             switch request.kind {
             case .immediate, .clauseTurn, .deferred: ShortcutTrace.log("live: clause ready kind=\(request.clause.rawValue)")
@@ -324,7 +324,6 @@ final class InvocationLiveSpeech {
             switch request.kind {
             case .stop:
                 // Never queued: behind the turn running it would arrive when there is nothing left to stop.
-                neverStarted = (queue + incoming).filter(Self.isEarlyClause)
                 incoming.removeAll(where: Self.isEarlyClause)
                 stop()
             case .corrected:
@@ -335,7 +334,6 @@ final class InvocationLiveSpeech {
                 if dropped > 0 { ShortcutTrace.log("live: correction dropped queued=\(dropped)") }
                 incoming.append(request)
             default:
-                if let undone = request.takesBack, neverStarted.contains(where: { if case let .immediate(said) = $0.kind { said.id == undone } else { false } }) { continue }
                 incoming.append(request)
             }
         }
@@ -442,6 +440,10 @@ final class InvocationLiveSpeech {
                 needsFinalTurn = true
                 host.show(request.detail)
                 ShortcutTrace.log("live: deferred until release kind=\(request.clause.rawValue) chars=\(text.count)")
+            case let .takeBack(turn):
+                // One dropped before it started, by the stop in front of this, is no turn of the session's.
+                let isBack = await coordinator.takeBackTurn(of: turn)
+                ShortcutTrace.log("live: taken back=\(isBack)")
             case .stop:
                 // Handled when it arrives (`stop`), never queued.
                 break
@@ -554,7 +556,7 @@ final class InvocationLiveSpeech {
             if item(in: said) == nil { return [stop, request] }
             guard case .finalTurn = request.kind else { return [stop] }
             return [stop, LiveSpeechRequest(kind: .finalHandled, detail: request.detail)]
-        case .deferred, .finalHandled, .corrected, .stop: return [request]
+        case .deferred, .finalHandled, .corrected, .stop, .takeBack: return [request]
         }
     }
 
@@ -580,7 +582,7 @@ final class InvocationLiveSpeech {
     nonisolated static func isEarlyClause(_ request: LiveSpeechRequest) -> Bool {
         switch request.kind {
         case .immediate, .clauseTurn: true
-        case .deferred, .finalTurn, .finalHandled, .corrected, .stop: false
+        case .deferred, .finalTurn, .finalHandled, .corrected, .stop, .takeBack: false
         }
     }
 
@@ -593,7 +595,7 @@ final class InvocationLiveSpeech {
     private nonisolated static func isOfTheFinal(_ request: LiveSpeechRequest) -> Bool {
         switch request.kind {
         case .finalTurn, .finalHandled, .corrected: true
-        case .immediate, .clauseTurn, .deferred, .stop: false
+        case .immediate, .clauseTurn, .deferred, .stop, .takeBack: false
         }
     }
 

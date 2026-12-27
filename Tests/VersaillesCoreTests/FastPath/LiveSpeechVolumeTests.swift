@@ -14,15 +14,17 @@ import Testing
     private final class TestClock: @unchecked Sendable { var instant = ContinuousClock.now }
 
     /// A volume of 0 to 16 keys, and everything else that was asked for.
-    private struct Computer: Equatable { var volume: Double = 8, others: [String] = [] }
+    private struct Computer: Equatable { var volume: Double = 8, isMuted = false, others: [String] = [] }
+    /// At the ends the key moves nothing, and any key gives the sound back.
+    private static let beginnings = [Computer(), Computer(volume: 8, isMuted: true), Computer(volume: 16, isMuted: true), Computer(volume: 0, isMuted: true), Computer(volume: 1), Computer(volume: 15)]
 
     private struct Speech {
         let clock = TestClock(), engine = FastPathEngine(appResolver: Catalog()), locale: String
         var live: LiveSpeechCoordinator, computer = Computer()
 
-        init(_ locale: String) {
+        init(_ locale: String, _ computer: Computer = Computer()) {
             let clock = clock
-            self.locale = locale
+            (self.locale, self.computer) = (locale, computer)
             live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { Catalog.names }, now: { clock.instant })
         }
 
@@ -33,17 +35,21 @@ import Testing
 
         /// The words of the turns left for the end.
         var finals: [String] = []
+        /// How the volume was before each turn that ran early.
+        private var before: [UUID: Computer] = [:]
         /// A stop drops what was asked for with it, as the queue does.
         private mutating func run(_ requests: [LiveSpeechRequest]) {
             let stop = requests.lastIndex { if case .stop = $0.kind { true } else { false } } ?? -1
             for request in requests[(stop + 1)...] {
                 guard case let .immediate(order) = request.kind else {
+                    if case let .takeBack(turn) = request.kind, let was = before[turn] { (computer.volume, computer.isMuted) = (was.volume, was.isMuted) }
                     if case let .clauseTurn(order) = request.kind { ask(order.text) } else if case let .finalTurn(order) = request.kind {
                         finals.append(order.text)
                         ask(order.text)
                     }
                     continue
                 }
+                before[order.id] = computer
                 ask(order.text)
             }
         }
@@ -57,9 +63,12 @@ import Testing
                 }
             }
             let decision = engine.evaluate(transcript: transcript(text, final: true), sessionOpen: true, snapshot: nil, lastActionLine: nil)
-            if case let .volume(steps)? = decision.intent { computer.volume += Double(steps); return }
+            if case let .volume(steps)? = decision.intent {
+                (computer.volume, computer.isMuted) = (min(16, max(0, computer.volume + Double(steps))), false)
+                return
+            }
             if case let .press(combo)? = decision.actions.first, case let .volume(percent)? = combo.systemSetting, decision.actions.count == 1 {
-                computer.volume = Double(percent) * 16 / 100
+                (computer.volume, computer.isMuted) = (Double(percent) * 16 / 100, percent > 0 ? false : computer.isMuted)
                 return
             }
             let words = LiveSpeechTokens(text).words.drop { LiveSpeechSegmenter.connectors.contains($0) }
@@ -118,20 +127,22 @@ import Testing
     @Test(arguments: sentences, [" ", ", ", ". "])
     func whatComesAfterEndsAsTheWholeSentence(_ said: (half: String, rest: String, locale: String), joint: String) {
         let whole = said.half + joint + said.rest
-        var today = Speech(said.locale)
-        today.goOn(whole)
-        today.end(whole + ".")
-        var read = Speech(said.locale)
-        read.pause(after: said.half)
-        #expect(read.computer != Computer(), "it did not run early: \(whole)")
-        read.goOn(whole)
-        read.end(whole + ".")
-        #expect(read.computer == today.computer, "\(whole)")
-        // The final comes with no partial of the rest.
-        var short = Speech(said.locale)
-        short.pause(after: said.half)
-        short.end(whole + ".")
-        #expect(short.computer == today.computer, "no partial: \(whole)")
+        for beginning in Self.beginnings {
+            var today = Speech(said.locale, beginning)
+            today.goOn(whole)
+            today.end(whole + ".")
+            var read = Speech(said.locale, beginning)
+            read.pause(after: said.half)
+            #expect(read.computer != beginning, "it did not run early: \(whole)")
+            read.goOn(whole)
+            read.end(whole + ".")
+            #expect(read.computer == today.computer, "\(whole), from \(beginning)")
+            // The final comes with no partial of the rest.
+            var short = Speech(said.locale, beginning)
+            short.pause(after: said.half)
+            short.end(whole + ".")
+            #expect(short.computer == today.computer, "no partial: \(whole), from \(beginning)")
+        }
     }
 
     /// "E o brilho" says nothing without the verb before it. `rest`: what the end of the sentence asks for, whole or not.
@@ -182,7 +193,7 @@ import Testing
         }
     }
 
-    @Test func theStepBackSaysWhatItUndoes() throws {
+    @Test func theWayBackNamesTheTurnItUndoes() throws {
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine())
         func heard(_ text: String) -> Transcript {
             Transcript(id: UUID(), text: text, isFinal: false, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "parakeet-local", origin: .shortcut, endsSegment: true)
@@ -192,7 +203,7 @@ import Testing
         var end = heard("Aumenta o volume, cancela.")
         end.isFinal = true
         let after = live.ingest(end)
-        #expect(after.compactMap(\.takesBack) == [ran.id])
+        #expect(after.dropFirst().first?.kind == .takeBack(ran.id))
         guard case .stop? = after.first?.kind else { return #expect(Bool(false), "the stop goes first") }
     }
 }

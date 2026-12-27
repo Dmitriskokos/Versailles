@@ -392,6 +392,8 @@ public struct LiveSpeechRequest: Hashable, Sendable {
         /// cancelar" and "chega de rolar" too). The panel runs it at once, never behind the queue: it interrupts the turn
         /// running and drops the clauses emitted before it that have not started. The clauses after it run as usual.
         case stop(Transcript)
+        /// The turn that ran this transcript early asked for something else in the end: the session leaves things as they were before it.
+        case takeBack(UUID)
         case finalHandled
         case deferred(String)
         case corrected(alreadyActed: String, final: String)
@@ -405,17 +407,14 @@ public struct LiveSpeechRequest: Hashable, Sendable {
     public var application: FastPathApplication?
     /// For a final turn: clauses already done while the person spoke and left out of it.
     public var skippedClauses: Int
-    /// The early clause that this one undoes: with that one never started, this one is not run either.
-    public var takesBack: UUID?
 
     public init(kind: Kind, detail: String, clause: LiveSpeechClauseKind = .other,
-                application: FastPathApplication? = nil, skippedClauses: Int = 0, takesBack: UUID? = nil) {
+                application: FastPathApplication? = nil, skippedClauses: Int = 0) {
         self.kind = kind
         self.detail = detail
         self.clause = clause
         self.application = application
         self.skippedClauses = skippedClauses
-        self.takesBack = takesBack
     }
 
     /// What an early clause did, in the person's terms ("Opened Notes"); nil when there is no short way to say it.
@@ -446,7 +445,7 @@ public struct LiveSpeechRequest: Hashable, Sendable {
         case let .immediate(transcript), let .clauseTurn(transcript), let .finalTurn(transcript):
             let opening = LiveSpeechTokens(transcript.text).words.first { !LiveSpeechSegmenter.connectors.contains($0) }
             return opening.map { Self.createVerbs.contains($0) || DirectWriteRequest.writeVerbs.contains($0) } ?? false
-        case .deferred, .finalHandled, .corrected, .stop:
+        case .deferred, .finalHandled, .corrected, .stop, .takeBack:
             return false
         }
     }
@@ -676,7 +675,7 @@ public struct LiveSpeechCoordinator: Sendable {
     public func handedOver(_ request: LiveSpeechRequest) -> Bool {
         switch request.kind {
         case let .immediate(clause), let .clauseTurn(clause): acted.contains { $0.isOf(clause) }
-        case .deferred, .finalTurn, .finalHandled, .corrected, .stop: false
+        case .deferred, .finalTurn, .finalHandled, .corrected, .stop, .takeBack: false
         }
     }
 
@@ -842,14 +841,14 @@ public struct LiveSpeechCoordinator: Sendable {
 
     private enum VolumeGoesOn {
         case no, stillSaid
-        /// The clause asks for something else: what takes the step back, or nil when a number says where the volume ends anyway.
+        /// The clause asks for something else: what takes the step back, or nil when a number says where the sound ends anyway.
         case another(LiveSpeechRequest?)
     }
 
     /// "Aumenta o volume" ran at the first pause, and the person went on with it: "para 50", "um pouco", "do Spotify". The clause is then
     /// read whole, as if none of it had run. `isOver`: `text` is the final.
     private mutating func volumeGoesOn(in text: String, isOver: Bool) -> VolumeGoesOn {
-        guard !hasDeferred, let ran = acted.last, case let .volume(steps)? = ran.intent, volumeBack(steps) != nil else { return .no }
+        guard !hasDeferred, let ran = acted.last, case .volume? = ran.intent else { return .no }
         let read = segmenter.consumedWords, start = read.count - ran.segment.words.count
         let tokens = LiveSpeechTokens(text), words = tokens.words
         guard start >= 0, Array(read[start...]) == ran.segment.words, words.count > start, words.starts(with: read[..<start]) else { return .no }
@@ -874,15 +873,16 @@ public struct LiveSpeechCoordinator: Sendable {
             }
             return .no
         }
-        var isNumbered = false
-        if case let .press(combo)? = whole.action { isNumbered = combo.systemSetting != nil }
+        var level: Int?
+        if case let .press(combo)? = whole.action, case let .volume(percent)? = combo.systemSetting { level = percent }
         // The final wrote something else there: the usual reading of a final tells what. "Baixa" for "abaixa" is the same step.
         let isSameStep = end >= read.count && classify(tokens.text(of: start..<read.count), lastActionLine: ran.lineBefore).intent == ran.intent
-        if !isAsRead, !isNumbered, !isSameStep { guard case .volume? = whole.intent else { return .no } }
+        if !isAsRead, level == nil, !isSameStep { guard case .volume? = whole.intent else { return .no } }
         acted.removeLast()
         saidActionLine = ran.lineBefore
         segmenter.consumed = Array(words[..<start])
-        return .another(isNumbered ? nil : volumeBack(ran))
+        // Zero leaves the mute as it is, and any other number takes it off.
+        return .another(level.map { $0 > 0 } == true ? nil : volumeBack(ran))
     }
 
     /// "Aumenta o volume… cancela": the stop, and then the step back. `last`: what ran before these words.
@@ -892,20 +892,8 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     private func volumeBack(_ ran: Acted) -> LiveSpeechRequest? {
-        guard case let .volume(steps)? = ran.intent, let order = volumeBack(steps) else { return nil }
-        return LiveSpeechRequest(kind: .immediate(Self.transcript(order, like: source)), detail: localizedText("Ajustando a tela", "Adjusting the screen"),
-                                 clause: .screen, takesBack: ran.transcriptID)
-    }
-
-    /// The order that undoes `steps` of the volume, for the sizes with a word.
-    private func volumeBack(_ steps: Int) -> String? {
-        let isEnglish = source.locale.hasPrefix("en"), verb = isEnglish ? "turn \(steps > 0 ? "down" : "up") the volume" : steps > 0 ? "abaixa o volume" : "aumenta o volume"
-        return switch abs(steps) {
-        case 1: verb + (isEnglish ? " a bit" : " um pouco")
-        case 2: verb
-        case 4: verb + (isEnglish ? " a lot" : " bastante")
-        default: nil
-        }
+        guard case .volume? = ran.intent else { return nil }
+        return LiveSpeechRequest(kind: .takeBack(ran.transcriptID), detail: localizedText("Voltando atrás", "Going back"), clause: .screen)
     }
 
     /// The requests in `partial`, after which the person paused.
@@ -1236,7 +1224,7 @@ public struct LiveSpeechCoordinator: Sendable {
         switch clause.intent {
         case .fullScreen: return immediate(tail, clause: clause)
         // "Aumenta o volume do" goes on. Without the shortcut, who called by name ends the sentence with half a second of silence.
-        case let .volume(steps) where createsAfterPause && tail.words.last.map(Self.closingWords.contains) == true && volumeBack(steps) != nil:
+        case .volume where createsAfterPause && tail.words.last.map(Self.closingWords.contains) == true:
             return immediate(tail, clause: clause)
         default: return nil
         }
@@ -1420,7 +1408,8 @@ public struct LiveSpeechCoordinator: Sendable {
             source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now()))
             placed = placeWindows(isOver: true) ?? []
         }
-        if case let .another(back?) = volumeGoesOn(in: transcript.text, isOver: true) { placed.append(back) }
+        // In front: only the last turn can be taken back.
+        if case let .another(back?) = volumeGoesOn(in: transcript.text, isOver: true) { placed.insert(back, at: 0) }
         return placed + stoppingTheVolume(finalRequests(for: transcript), after: acted.last)
     }
 

@@ -683,6 +683,8 @@ public actor SessionCoordinator {
             return isBack
         }, ways: waysBack)
     }
+    /// `TurnDone.takeBack` of the last turn, if it is the one that ran `transcript`.
+    public func takeBackTurn(of transcript: UUID) async -> Bool { turnWaysBack.turn == transcript ? await lastTurnDid.takeBack() : false }
     /// What the questions of this turn were about.
     private var turnAsked: [ItemAct?] = []
     /// How to go back from what this turn does.
@@ -3030,7 +3032,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
-            turnWaysBack = WaysBack(recent: dependencies.recentRequest.moment)
+            turnWaysBack = WaysBack(turn: transcript.id, recent: dependencies.recentRequest.moment)
             turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
