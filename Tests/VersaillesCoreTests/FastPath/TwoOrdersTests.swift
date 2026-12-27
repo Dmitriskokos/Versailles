@@ -124,9 +124,10 @@ struct TwoOrdersTests {
 
     /// In a room, only what this Mac does by itself makes a second order, unless it was called: the rest may be said to somebody.
     @Test func inARoom() {
-        for text in ["próxima aba e rola pra baixo", "next tab and scroll down", "Versailles, próxima aba e rola pra baixo", "Versailles, rola pra baixo e traduz isso"] {
-            #expect(Self.read(text, .openMicrophone).route == .planner, "\(text)")
+        for text in ["próxima aba e rola pra baixo", "next tab and scroll down", "Versailles, próxima aba e rola pra baixo"] {
+            #expect(Self.read(text, .openMicrophone).actions.count == 2, "\(text): \(Self.read(text, .openMicrophone))")
         }
+        #expect(Self.read("Versailles, rola pra baixo e traduz isso", .openMicrophone).route == .planner)
         for text in ["rola pra baixo e traduz isso", "rola pra baixo, pega o sal pra mim"] {
             #expect(Self.read(text, .openMicrophone).actions == Self.read("rola pra baixo").actions, "\(text)")
         }
@@ -154,10 +155,10 @@ struct TwoOrdersTests {
     /// This runs at each partial: with more pieces or words than that, the sentence is left as the grammar read it.
     @Test func howMuchIsRead() {
         let slowly = "rola pra baixo e bem devagar e bem de leve"
-        #expect(Self.read(slowly + " e próxima aba").route == .planner)
+        #expect(Self.read(slowly + " e próxima aba").actions.count == 2)
         #expect(Self.read(slowly + " e sem pressa e próxima aba").actions == Self.read("rola pra baixo").actions)
         let further = "rola pra baixo bem devagar até chegar na parte onde aparece o nome do autor e a data em que o texto foi publicado "
-        #expect(Self.read(further + "e depois próxima aba").route == .planner)
+        #expect(Self.read(further + "e depois próxima aba").actions.count == 2)
         #expect(Self.read(further + "no site e depois próxima aba").actions == Self.read("rola pra baixo").actions)
     }
 }

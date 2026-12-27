@@ -38,4 +38,13 @@ struct SaidInOneSentenceLoopTests {
             #expect(did.done == ["title0", "video-play"] && !did.plays && did.asked == 0, "\(text): \(did)")
         }
     }
+
+    @Test("a scroll and a key said together are both done, with no model", arguments: [
+        ("rola pra baixo e minimiza a janela", ["other", "key m"]), ("próxima aba e rola pra baixo", ["key tab", "other"]),
+        ("scroll down and minimize the window", ["other", "key m"]), ("next tab and scroll down", ["key tab", "other"]),
+    ])
+    func bothDone(_ text: String, _ done: [String]) async {
+        let did = await VideoSession.say(text, .init(browser: VideoBrowser.all[0], isList: true))
+        #expect(did.done == done && did.asked == 0 && did.errors.isEmpty, "\(text): \(did)")
+    }
 }

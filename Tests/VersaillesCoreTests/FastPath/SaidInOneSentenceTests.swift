@@ -105,6 +105,29 @@ struct SaidInOneSentenceTests {
         #expect(all.early == [name] && all.all.map(\.text).count == 2 && all.all.last?.text.hasSuffix(name) == true, "\(all)")
     }
 
+    // MARK: - Two keys
+
+    @Test("two orders that are a scroll or a key are both done with no model, in the order said", arguments: [
+        ("rola pra baixo e minimiza a janela", "rola pra baixo", "minimiza a janela"), ("próxima aba e rola pra baixo", "próxima aba", "rola pra baixo"),
+        ("scroll down and minimize the window", "scroll down", "minimize the window"), ("next tab and scroll down", "next tab", "scroll down"),
+    ])
+    func bothHere(_ sentence: String, _ first: String, _ second: String) {
+        let decision = Self.read(sentence)
+        #expect(decision.route == .local && decision.actions == Self.read(first).actions + Self.read(second).actions, "\(decision)")
+        // Cut inside the first order, the person stopped in the middle of it.
+        for (cut, actions, given) in Self.everyCut(sentence, from: first.split(separator: " ").count) {
+            #expect(actions == decision.actions, "\(cut): \(given)")
+        }
+    }
+
+    @Test("with anything else the two go to the model", arguments: [
+        "fecha a aba e rola pra baixo", "rola pra baixo e aperta enter", "rola pra baixo e aumenta o volume", "rola pra baixo e apaga isso",
+        "close the tab and scroll down", "scroll down and press enter",
+    ])
+    func stillTheModel(_ text: String) {
+        #expect(Self.read(text).route == .planner, "\(text): \(Self.read(text))")
+    }
+
     // MARK: - A key after a dictation
 
     @Test("a key said after a dictated sentence is pressed, not written", arguments: [
