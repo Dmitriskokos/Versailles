@@ -18,8 +18,13 @@ import VersaillesTestSupport
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func itOffersNothingThatDoesNotWorkHere(_ language: String) async throws {
-        let bench = try Bench(languages: [language]) { $0.microphone = { .granted } }
+        let bench = try Bench(languages: [language]) {
+            $0.microphone = { .granted }
+            $0.computer = { HardwareInfo(chip: "Chip de exemplo", architecture: "x86_64", physicalMemoryBytes: 34_250_000_000, hasNeuralEngine: false,
+                                         osName: "Ubuntu", osVersion: OSVersion(major: 26, minor: 4, patch: 0)) }
+        }
         defer { bench.end() }
+        await bench.settings.start()
         await bench.settings.show(welcome: false)
         await bench.take("wake.enabled\t1")
         let lines = await bench.settings.lines, ids = Set(lines.compactMap(\.id)), said = SettingsLine.encode(lines)
