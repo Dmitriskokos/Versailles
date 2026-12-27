@@ -281,7 +281,7 @@ struct WhereThePartsMeetTests {
                     eventBus: EventBus(), gateContextEnrichmentProvider: isCheckout ? Checkout() : nil,
                     diagnostics: { [microphone] line in microphone.lines.update { $0.append(line) } }, stopListener: hears ? microphone : nil,
                     mediaPlayback: FakeMediaPlayback(), recentRequest: recent,
-                    measureVoice: { _, _ in voice }, hostTime: { [waits] in waits.host }),
+                    measureVoice: { _, _, _ in voice }, hostTime: { [waits] in waits.host }),
                 configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)), timeSource: clock ?? waits.source)
         }
 

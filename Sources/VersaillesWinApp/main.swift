@@ -63,6 +63,7 @@ func showUpdate() {
 
 MainActor.assumeIsolated {
     updates.isFree = { freedom.isFree }
+    if launch.isQuiet { updates.openedAtSignIn() }
     updates.announce = { detail in
         guard versailles_win_seconds_since_input() > 5 else { return false }
         return assembly.uiOverlay?.showNotice(UpdateText().noticeTitle, detail) ?? false
@@ -112,6 +113,8 @@ Task {
                     updates.settled()
                     Task { @MainActor in await updates.checkIfDue() }
                 }
+            } else {
+                await MainActor.run { updates.personUsedTheApp() }
             }
         }
     }
@@ -146,6 +149,12 @@ host.onAction = { action in
     // (nil) so the switch below owns the session interrupt.
     assembly.uiOverlay?.handleAction(action)
     invocation.heard(action)
+    switch action {
+    case .openSettings, .showRequested, .openReport, .openOnboarding, .invocationOpened, .listenRequested, .typeRequested,
+         .hotkeyPressed, .updateRequested:
+        Task { @MainActor in updates.personUsedTheApp() }
+    default: break
+    }
     switch action {
     case .listenRequested where !assembly.hearsSpeech:
         settings.open(section: .voice)

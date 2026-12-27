@@ -230,6 +230,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
     /// Keeps the agent's overlay from taking the next mouse event. Called before every event, not only before a move.
     private let letInputThrough: @Sendable () -> Void
     private let checkReach: @Sendable () throws -> Void
+    private let checkKeys: @Sendable () async throws -> Void
     private let modifiers: Modifiers
     /// Waits between the halves of a click (`ClickPacing`) and between wheel turns.
     private let pause: @Sendable (Duration) -> Void
@@ -249,6 +250,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
          pause: @escaping @Sendable (Duration) -> Void = WindowsInputDriver.pauseMouse,
          runMouseSequence: MouseSequence? = nil,
          checkReach: @escaping @Sendable () throws -> Void = WindowsInputDriver.refuseIfOutOfReach,
+         checkKeys: @escaping @Sendable () async throws -> Void = { try await WindowsInputDriver.waitForKeyWindow() },
          beforeVolumeKey: @escaping @Sendable () async -> Void = {}) {
         self.agentTag = agentTag
         self.hub = WindowsUserActivityHub(agentTag: agentTag)
@@ -257,6 +259,7 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
         self.letInputThrough = letInputThrough
         self.modifiers = modifiers
         self.checkReach = checkReach
+        self.checkKeys = checkKeys
         self.pause = pause
         self.runMouseSequence = runMouseSequence ?? Self.runOnThread
         self.beforeVolumeKey = beforeVolumeKey
@@ -334,7 +337,8 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
             }
         case .press(var combo):
             if combo.key.hasPrefix("volume-") { await beforeVolumeKey() }
-            try checkReach()
+            // Windows takes its own keys, whatever is in front or nothing at all: they have no window to wait for.
+            if combo.isSystemKey { try checkReach() } else { try await checkKeys() }
             if combo.key == "return", combo.modifiers.isEmpty, let field = focusedWindow(), Self.hasManyLines(field),
                try Self.insert("\r", into: field, checkReach: checkReach) { return }
             if combo.key == "w", combo.modifiers == [.command], let front = foregroundWindow() {
@@ -357,7 +361,11 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
             let blocks = UnicodeTypingChunker.chunk(text)
             for (index, block) in blocks.enumerated() {
                 try Task.checkCancellation()
-                try checkBeforeNext(sent: index, total: blocks.count)
+                do {
+                    try await checkKeys()
+                } catch let reason as ScreenOutOfReach where index > 0 {
+                    throw PartialInput(reason: reason, sent: index, total: blocks.count)
+                }
                 try send(block.flatMap { [Self.unicodeInput($0, keyUp: false, agentTag: agentTag), Self.unicodeInput($0, keyUp: true, agentTag: agentTag)] })
             }
         }
@@ -505,25 +513,54 @@ public final class WindowsInputDriver: InputDriver, @unchecked Sendable {
 
     /// An app opened as administrator, or a Windows password or permission window, throws away keys and clicks without a word.
     static func refuseIfOutOfReach() throws {
+        try checkInput(needsWindow: false)
+    }
+
+    private static func checkInput(needsWindow: Bool) throws {
         if let reason = ScreenOutOfReach.now() { throw reason }
-        guard let front = foregroundWindow() else { return }
-        let program = executableStem(ofPath: processExecutablePath(pid: front.pid) ?? "")
-        if let message = reachRefusal(program: program, frontElevated: Self.isElevated(front.pid),
-                                       selfElevated: Self.isElevated(Int32(bitPattern: GetCurrentProcessId()))) {
+        guard let front = foregroundWindow() else {
+            if needsWindow { throw ScreenOutOfReach.noForegroundWindow }
+            return
+        }
+        if ScreenOutOfReach.secureClasses.contains(windowClass(front.handle)) { throw ScreenOutOfReach.systemWindow }
+        let program = processExecutableName(pid: front.pid) ?? listedProcessName(pid: front.pid)
+        try refuseFront(program: program, frontElevated: Self.isElevated(front.pid),
+                        selfElevated: Self.isElevated(Int32(bitPattern: GetCurrentProcessId())))
+    }
+
+    /// Only an absent destination can become ready. A lock, a secure prompt or an unidentified owner stops the wait.
+    static func waitForKeyWindow(
+        check: () throws -> Void = { try checkInput(needsWindow: true) },
+        now: () -> ContinuousClock.Instant = { .now },
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async throws {
+        let deadline = now() + .milliseconds(500)
+        while true {
+            try Task.checkCancellation()
+            do {
+                try check()
+                return
+            } catch ScreenOutOfReach.noForegroundWindow {
+                let remaining = now().duration(to: deadline)
+                guard remaining > .zero else { throw ScreenOutOfReach.noForegroundWindow }
+                try await sleep(min(.milliseconds(50), remaining))
+            }
+        }
+    }
+
+    /// A window of the system may have come to the front since it was last asked: it is the same refusal as then.
+    static func refuseFront(program: String?, frontElevated: Bool, selfElevated: Bool) throws {
+        guard let program, !program.isEmpty else { throw ScreenOutOfReach.unknownScreen }
+        if ScreenOutOfReach.securePrograms.contains(program.lowercased()) { throw ScreenOutOfReach.systemWindow }
+        if let message = reachRefusal(frontElevated: frontElevated, selfElevated: selfElevated) {
             throw VersaillesError.invalidInput(message)
         }
     }
 
     /// Why the window in front cannot be reached, or nil when it can. A window of our own elevation can be reached.
-    static func reachRefusal(program: String, frontElevated: Bool, selfElevated: Bool,
+    static func reachRefusal(frontElevated: Bool, selfElevated: Bool,
                              preferredLanguages: [String] = Locale.preferredLanguages) -> String? {
-        if ScreenOutOfReach.securePrograms.contains(program.lowercased()) {
-            return InputFailureText.windowsAsksForPassword(preferredLanguages: preferredLanguages)
-        }
-        if frontElevated, !selfElevated {
-            return InputFailureText.administratorWindow(preferredLanguages: preferredLanguages)
-        }
-        return nil
+        frontElevated && !selfElevated ? InputFailureText.administratorWindow(preferredLanguages: preferredLanguages) : nil
     }
 
     /// One opened with the password of another account may not even answer: Windows throws the keys away all the same.

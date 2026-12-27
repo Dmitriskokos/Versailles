@@ -157,6 +157,7 @@ final class PerfectCanceller: EchoCancelling, @unchecked Sendable {
     let gain = Locked<Float>(0.5)
     let factors = Locked<[Float]>([])
     let resets = Locked(0)
+    let forgotten = Locked(0)
     /// What was played while the microphone was not heard.
     let unheard = Locked<[[Float]]>([])
     let blocks = Locked(0)
@@ -181,6 +182,7 @@ final class PerfectCanceller: EchoCancelling, @unchecked Sendable {
         gain.update { $0 *= factor }
     }
     func reset() { resets.update { $0 += 1 } }
+    func forgetTheSound() { forgotten.update { $0 += 1 } }
 }
 
 /// What came out of a microphone.
@@ -189,4 +191,40 @@ final class HeardAudio: Sendable {
     var emit: @Sendable (AudioChunk, Float) -> Void { { chunk, level in self.chunks.update { $0.append((chunk, level)) } } }
     var samples: Int { chunks.value.reduce(0) { $0 + $1.chunk.data.count / 2 } }
     var loudest: Float { chunks.value.map { ChunkRMSLevel.level(of: $0.chunk) }.max() ?? 0 }
+}
+
+/// The microphone that waits for the name and the one of a request, both open over music, with a voice heard by each.
+final class RoomWithMusic: Sendable {
+    let filter: MusicFilter
+    private let lanes: [MicrophoneLane], words: [UInt64], last: ReferenceRing.Position
+
+    init() async {
+        let mac = FakeMusicMac(), heard = HeardAudio(), frames = 1_360, length = Double(frames) / 16_000
+        let filter = MusicFilter(environment: mac.environment(cleansAtRest: true))
+        filter.queue.sync { FakeMusicMac.learnTheRoom(filter.room) }
+        mac.canceller.voice.value.loudness = 18
+        var lanes: [MicrophoneLane] = []
+        for microphone in [MusicFilter.Microphone.wake, .request] {
+            lanes.append(filter.lane(for: microphone, emit: heard.emit))
+            for index in 0..<21 {
+                let begin = mac.time.value
+                mac.advance(length, filter)
+                lanes.last?.take(FakeMusicMac.heard(from: begin, frames: frames), level: 0.15, at: begin)
+                filter.settle()
+                if lanes.count == 1, index == 0 { await mac.startCapture(filter, at: mac.time.value - 0.02) } else { mac.play(from: begin, seconds: length, filter) }
+            }
+        }
+        let end = heard.chunks.value.last?.chunk.hostTimeNanos ?? 0
+        words = [900, 600, 300].map { end - $0 * 1_000_000 }
+        last = .init(index: filter.reference.ring.written - 256, epoch: 1)
+        (self.filter, self.lanes) = (filter, lanes)
+    }
+
+    private static let turn: UInt64 = 21 * 85_000_000
+    /// Whether the last words said into `microphone` can still be judged.
+    func keeps(_ microphone: MusicFilter.Microphone) -> Bool {
+        let words = microphone == .request ? words : words.map { $0 - Self.turn }
+        return filter.voiceOrigin(ofWordsAt: words, from: microphone) == .room
+    }
+    var keepsWhatPlayed: Bool { filter.reference.ring.coverage(of: last, frames: 256) != .gone }
 }

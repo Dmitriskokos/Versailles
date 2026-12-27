@@ -19,6 +19,7 @@ import VersaillesPlatform
             $0.microphone = { .granted }
             $0.computer = { computer }
             $0.version = "0.3.0"
+            $0.loginItem = LinuxLoginItem(config: folder)
         }
         func write(_ bench: Bench, _ name: String, _ section: SettingsSection?) async throws {
             let line = try await JSONEncoder().encode(Message(open: SettingsLine.encode(bench.settings.lines), section: section?.rawValue))
@@ -30,6 +31,9 @@ import VersaillesPlatform
         try bench.voice.pretendToHave(.parakeet)
         await bench.settings.start()
         await bench.settings.show(welcome: false)
+        let words = UpdateText(preferredLanguages: [language])
+        await bench.settings.applyUpdates(status: words.status(.idle, restartsWhenFree: false, lastCheck: nil),
+                                          action: words.lookNow, actionId: "general.updates.look", automatic: true, canReplace: true)
         for section in SettingsSection.allCases { try await write(bench, section.rawValue, section) }
         await bench.take("provider.edit:jev\t")
         try await write(bench, "providers-edit", .providers)

@@ -228,6 +228,34 @@ struct WindowsPresenceTests {
         assembly.stopWake()
     }
 
+    /// The seconds of sound that the microphones leave to judge the last words: gone with whoever leaves, with the listening and with the app.
+    @Test("whoever leaves, turns the name off or quits leaves no sound", arguments: ["lock", "turn off", "quit"])
+    @MainActor func leavingForgetsTheSound(_ way: String) async {
+        let harness = PresenceHarness(), room = await RoomWithMusic()
+        let assembly = WindowsSessionAssembly(
+            secrets: InMemorySecretStore(),
+            microphone: WindowsAudioInput(device: FakeWindowsMicrophone().opened), voicesFolder: folderWithNoVoices(),
+            presence: { harness.makePresence() }
+        )
+        var hooks = WindowsSessionAssembly.TestHooks()
+        hooks.recognizer = WindowsParakeetProvider(hear: { _ in "" }, reserve: nil)
+        hooks.soundForgotten = { room.filter.forget(sparingARequest: $0) }
+        assembly.use(hooks)
+        assembly.applyWakeNow(WakeSettings(isEnabled: true, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        await assembly.start()
+        room.filter.settle()
+        #expect(room.keeps(.wake) && room.keeps(.request) && room.keepsWhatPlayed)
+        switch way {
+        case "lock": harness.lock()
+        case "turn off": assembly.applyWakeNow(WakeSettings(isEnabled: false, phrases: ["Versailles"], preferredLanguages: ["pt-BR"]))
+        default: await assembly.stop()
+        }
+        room.filter.settle()
+        #expect(!room.keeps(.wake))
+        #expect(room.keeps(.request) == (way == "turn off"), "of a request too, unless it goes on without the name")
+        await assembly.stop()
+    }
+
     /// A display that went off or a session disconnected is not said to be a locked screen.
     @Test func onlyALockIsCalledALock() {
         func said(_ absences: Set<SessionPresence.Absence>, _ screen: ScreenOutOfReach?) -> ScreenOutOfReach? {

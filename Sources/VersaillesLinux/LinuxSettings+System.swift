@@ -44,6 +44,7 @@ extension WindowsSettings {
             openCalculator: { await assembly.openCalculator() },
             computer: { await WindowsHardwareProfileProvider().current() },
             version: Self.installedVersion(),
+            loginItem: LinuxLoginItem(),
             sessionPartsChanged: { assembly.sessionPartsChanged() },
             acceptsClaudeRisk: { await Self.askAboutClaudeRisk(host) },
             showClaudeNotice: { _ = await host.ask(ClaudeCodeRiskNotice.title(), ClaudeCodeRiskNotice.body(), yes: nil) },

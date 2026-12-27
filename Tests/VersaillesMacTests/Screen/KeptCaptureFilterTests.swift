@@ -22,14 +22,14 @@ struct KeptCaptureFilterTests {
                     state.looks += 1
                     return state.now
                 }
-            }) { _ in
+            }, make: { _ in
                 let made = self.state.withValue { state in
                     state.listed += 1
                     return KeptCaptureFilter<Int>.Made(filter: state.listed, windows: state.windows, processes: state.processes)
                 }
                 afterListing(made.filter)
                 return made
-            }
+            }, clock: HandClock())  // no deadline here: a loaded machine must not be read as a silent system
         }
 
         var looks: Int { state.read { $0.looks } }
@@ -192,5 +192,218 @@ struct KeptCaptureFilterTests {
     @Test func thisScreenCanBeDescribedWithoutAPermission() {
         // Nil on a machine with no window server; otherwise at least one display.
         if let now = CaptureSurroundings.now(Self.request) { #expect(!now.displays.isEmpty) }
+    }
+}
+
+/// A make that never answers is given up at the deadline: no picture, and no
+/// second listing is started while the first is still out. Without the
+/// deadline this test never finishes (the suite time limit ends it).
+struct StuckListingTests {
+    @Test func aListingThatNeverAnswersIsGivenUpOnce() async throws {
+        let clock = HandClock()
+        let calls = MacLockedState(0)
+        let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+        let filters = KeptCaptureFilter<Int>(
+            surroundings: { _ in CaptureSurroundings(displays: ["1 main"], leftOut: [:]) },
+            make: { _ in
+                // The system that never answers: held until the test lets go.
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    release.withValue { $0.append(done) }
+                }
+                calls.withValue { $0 += 1 }
+                return KeptCaptureFilter<Int>.Made(filter: calls.read { $0 }, windows: [], processes: [])
+            },
+            timeout: .seconds(2), clock: clock)
+        let request = CaptureFilterRequest(excludeOwnWindows: true)
+
+        let first = Task { try? await filters.capture(request) { $0 } }
+        try await waitUntil("the listing was started") { calls.read { $0 } == 0 && !release.read { $0.isEmpty } }
+        clock.move(by: .seconds(3))
+        #expect(await first.value == nil, "past the deadline there is no picture")
+        #expect(calls.read { $0 } == 0, "the listing never answered")
+
+        // The next picture does not start a second listing while the first is out.
+        let second = Task { try? await filters.capture(request) { $0 } }
+        #expect(await second.value == nil)
+        #expect(release.read { $0.count } == 1, "no new call while the stuck one is out")
+
+        // When the system finally answers, its late filter is thrown away.
+        let late = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in late { done.resume() }
+        try await waitUntil("the stuck make came back") { calls.read { $0 } == 1 }
+        let third = Task { try? await filters.capture(request) { $0 } }
+        try await waitUntil("a fresh listing started") { !release.read { $0.isEmpty } }
+        let fresh = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in fresh { done.resume() }
+        #expect(await third.value == 2, "the next picture tries again with a fresh filter, not the late one")
+    }
+}
+
+/// Cancellation is the person moving on, not a silent system: a call
+/// cancelled mid-flight must not mark the slot, or the next picture would
+/// fail at once with no picture while the cancelled call is still out.
+struct CancelledCallDoesNotBlockNextTests {
+    @Test func aCancelledCallDoesNotBlockTheNextOne() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+
+        let first = Task { try await slot.run(timeout: .seconds(30), clock: clock) {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                release.withValue { $0.append(done) }
+            }
+            return 1
+        } }
+        try await waitUntil("the first call was started") { !release.read { $0.isEmpty } }
+        first.cancel()
+        do {
+            _ = try await first.value
+            Issue.record("the cancelled call should have thrown CancellationError")
+        } catch is CancellationError {
+            // The person moved on; nothing is marked.
+        }
+
+        // The next call starts at once, even though the cancelled one has
+        // not answered yet.
+        let second = try await slot.run(timeout: .seconds(30), clock: clock) { 2 }
+        #expect(second == 2, "the call after a cancellation runs")
+
+        // Let the cancelled call finish so nothing leaks past the test.
+        let held = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in held { done.resume() }
+    }
+}
+
+/// One deadline for the whole picture, counted from entry: each step waits
+/// only for the time that is left. Two listings that each answer within
+/// the budget but together pass it are still given up at the budget —
+/// with a fresh timeout per step this would wait twice as long.
+struct OneDeadlineForTheWholePictureTests {
+    @Test func twoStepsTogetherPastTheDeadlineAreGivenUp() async throws {
+        let clock = HandClock()
+        let now = MacLockedState<CaptureSurroundings?>(CaptureSurroundings(displays: ["1 main"], leftOut: [:]))
+        let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+        let filters = KeptCaptureFilter<Int>(
+            surroundings: { _ in now.read { $0 } },
+            make: { _ in
+                // Held until the test lets go: a listing that takes its time.
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    release.withValue { $0.append(done) }
+                }
+                return KeptCaptureFilter<Int>.Made(filter: 1, windows: [], processes: [])
+            },
+            timeout: .seconds(2), clock: clock)
+        let request = CaptureFilterRequest(excludeOwnWindows: true)
+
+        let picture = Task { try? await filters.capture(request) { filter -> Int in
+            // A window that must stay out came in while the picture was taken.
+            now.withValue { $0?.leftOut[99] = 20 }
+            return filter
+        } }
+        // First listing answers after 1.5 s of the 2 s budget.
+        try await waitUntil("the first listing was started") { !release.read { $0.isEmpty } }
+        clock.move(by: .milliseconds(1500))
+        let first = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in first { done.resume() }
+        // The picture forces a second listing, which never answers. The
+        // budget has 0.5 s left, not a fresh 2 s: 1 s more gives it up.
+        try await waitUntil("the second listing was started") { !release.read { $0.isEmpty } }
+        clock.move(by: .seconds(1))
+        #expect(await picture.value == nil, "past the one deadline there is no picture")
+
+        // A fresh picture while that listing is still out starts no second
+        // listing on top of it.
+        let next = Task { try? await filters.capture(request) { $0 } }
+        #expect(await next.value == nil)
+        #expect(release.read { $0.count } == 1, "no new call while the stuck one is out")
+
+        let held = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in held { done.resume() }
+    }
+}
+
+/// Calls the system never answers: held until the test lets them go.
+private final class Silent: Sendable {
+    private let held = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+    var calls: Int { held.read { $0.count } }
+
+    func answer() async {
+        await withCheckedContinuation { done in held.withValue { $0.append(done) } }
+    }
+
+    func letGoOfTheFirst() { held.withValue { $0.removeFirst() }.resume() }
+
+    func letGo() {
+        let all = held.read { $0 }
+        held.withValue { $0 = [] }
+        for done in all { done.resume() }
+    }
+}
+
+struct LostCallSlotTests {
+    private static func ask(
+        _ slot: TimeoutCallSlot, _ clock: HandClock, _ system: Silent
+    ) -> Task<Void, any Error> {
+        Task { try await slot.run(timeout: .seconds(5), clock: clock) { await system.answer() } }
+    }
+
+    /// One call more thirty seconds after a deadline, never more than two out.
+    @Test(.timeLimit(.minutes(1))) func aCallThatNeverReturnsDoesNotCloseTheSlotForGood() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let system = Silent()
+        func refused() async {
+            await #expect(throws: FinalizeTimeout.self) { try await Self.ask(slot, clock, system).value }
+        }
+        func giveUp(_ call: Task<Void, any Error>, asked: Int) async throws {
+            try await waitUntil("asked and timer armed") { system.calls == asked && clock.sleepers == 1 }
+            clock.move(by: .seconds(6))
+            await #expect(throws: FinalizeTimeout.self) { try await call.value }
+        }
+
+        try await giveUp(Self.ask(slot, clock, system), asked: 1)
+        clock.move(by: .seconds(29))
+        await refused()
+        clock.move(by: .seconds(1))
+        let second = Self.ask(slot, clock, system)
+        try await waitUntil("the one new call was asked") { system.calls == 2 }
+        await refused()  // one at a time while the first is out
+        try await giveUp(second, asked: 2)
+        clock.move(by: .seconds(3600))
+        await refused()
+        #expect(system.calls == 2, "never more than two out")
+
+        system.letGoOfTheFirst()
+        // The slot hears of it a moment later.
+        var third: Task<Void, any Error>?
+        try await waitUntil("a place is free again", { system.calls == 2 }, trying: {
+            guard system.calls == 1 else { return }
+            let call = Self.ask(slot, clock, system)
+            try await Task.sleep(for: .milliseconds(20))
+            if system.calls == 2 { third = call }
+        })
+        system.letGo()
+        try await third?.value
+    }
+
+    /// Stopping counts too: no wait for the next one, and still two at most.
+    @Test(.timeLimit(.minutes(1))) func cancelledCallsDoNotPileUp() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let system = Silent()
+        for round in 1...5 {
+            let call = Self.ask(slot, clock, system)
+            try await waitUntil("asked, or refused") { system.calls >= min(round, 2) }
+            try await Task.sleep(for: .milliseconds(20))
+            call.cancel()
+            _ = await call.result
+        }
+        #expect(system.calls == 2)
+        system.letGo()
     }
 }

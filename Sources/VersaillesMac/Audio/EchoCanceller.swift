@@ -172,6 +172,17 @@ final class EchoCanceller {
         detector = VoiceOverMusic()
     }
 
+    /// Nobody listens any more: the last ``historyBlocks`` go away, of the microphone and of what was played. The room stays known.
+    func forgetTheSound() {
+        for index in 0..<Self.channels * Self.historyBlocks { history[index].clear() }
+        for spectrum in [echoSpectrum[0], errorSpectrum[0], work[0]] { spectrum.clear() }
+        vDSP_vclr(referenceFrames, 1, vDSP_Length(Self.channels * Self.fftSize))
+        vDSP_vclr(time, 1, vDSP_Length(Self.fftSize))
+        vDSP_vclr(packed, 1, vDSP_Length(Self.fftSize))
+        vDSP_vclr(microphoneFrames, 1, vDSP_Length(Self.historyBlocks * Self.blockSize))
+        blocksHeard = 0
+    }
+
     /// The output volume changed by this linear factor: what was learned is multiplied, not learned again.
     func outputGainChanged(by factor: Float) {
         guard factor.isFinite, factor > 0 else { return }

@@ -817,6 +817,8 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
+    /// When its first word began, on the same clock (`Transcript.earliestStart`).
+    public var earliestStart: UInt64?
     /// As `Transcript.wasRaised`.
     public var wasRaised = false
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
@@ -825,13 +827,14 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var ticket: WordsOnTheirWay.Ticket?
 
     public init(words: String, isByName: Bool, began: ContinuousClock.Instant, ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
-                wordTimes: [UInt64]? = nil, question: UUID? = nil) {
+                wordTimes: [UInt64]? = nil, earliestStart: UInt64? = nil, question: UUID? = nil) {
         self.words = words
         self.isByName = isByName
         self.began = began
         self.ended = ended
         self.isGuessed = isGuessed
         self.wordTimes = wordTimes
+        self.earliestStart = earliestStart
         self.question = question
     }
 }
