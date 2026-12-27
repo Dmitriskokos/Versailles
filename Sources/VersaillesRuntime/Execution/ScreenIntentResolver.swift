@@ -32,6 +32,16 @@ public enum MenuCommandOutcome: String, Hashable, Sendable {
     case notPressed
 }
 
+/// Why a window did not go to the place it was asked for, when the system can tell.
+public enum WindowPlacementFailure: String, Hashable, Sendable {
+    /// The window or the system refused: it will not move, be resized, or take the size asked.
+    case refused
+    /// The time ran out before the window got there, and it never refused.
+    case timedOut
+    /// The person took the window in the hand meanwhile: nothing more was done to it, and nothing is said of it.
+    case taken
+}
+
 /// Presses an item of an app's menu bar by its title, in the system's language (`AXMenuCommand` on the Mac).
 public protocol MenuCommandPressing: Sendable {
     /// Presses the first enabled direct item of the app's top menus (never the Apple menu) whose title is one of
@@ -61,6 +71,10 @@ public protocol MenuCommandPressing: Sendable {
 
     /// Whether the window in front of `app` stopped at `place`, once it rests. Nil when nobody can tell, or somebody else moved it meanwhile.
     func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool?
+
+    /// Why the last window placement failed, when the system can tell. Nil when it went, when nobody knows, or when the person
+    /// took the window in the hand: of that one nothing is said.
+    func lastPlacementFailure() async -> WindowPlacementFailure?
 }
 
 extension MenuCommandPressing {
@@ -77,6 +91,8 @@ extension MenuCommandPressing {
     public func watchWindow(of app: AppRef, goingTo place: WindowPlace) async {}
 
     public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { nil }
+
+    public func lastPlacementFailure() async -> WindowPlacementFailure? { nil }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.

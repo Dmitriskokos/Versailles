@@ -720,13 +720,17 @@ public enum SpokenMessages: Sendable {
             : "I couldn't keep the text in the field: it ended up empty or unchanged."
     }
 
-    /// A window that did not go to the place it was asked to.
+    /// A window that did not go to the place it was asked to. `failure`: why, when the system can tell — a window that fitted
+    /// and ran out of time is not one that refused.
     public static func windowNotPlaced(
-        _ place: WindowPlace, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
+        _ place: WindowPlace, failure: WindowPlacementFailure? = nil,
+        preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
     ) -> String {
         let pt = isPortuguese(preferredLanguages)
         let said = pt ? "Não deu pra pôr a janela \(place.said(english: false))" : "I couldn't put the window \(place.said(english: true))"
-        return system == .linux ? said + (pt ? ": este programa não deixa." : ": this program doesn't allow it.") : said + "."
+        guard system == .linux else { return said + "." }
+        if failure == .timedOut { return said + (pt ? ": não deu tempo." : ": there was not enough time.") }
+        return said + (pt ? ": este programa não deixa." : ": this program doesn't allow it.")
     }
 
     // MARK: - One item, deleted

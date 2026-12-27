@@ -644,13 +644,16 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
+        var failure: WindowPlacementFailure?
         if fastPath.system != .windows, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, let place = WindowPlace(keys) {
             metrics.pressedMenuItem = await place.place(app, by: menuCommand)
-            if metrics.pressedMenuItem { steps.removeFirst() } else { missing = place }
+            failure = await menuCommand.lastPlacementFailure()
+            // Of a window the person took in the hand nothing is said, and it is not tried again: it stays where she left it.
+            if metrics.pressedMenuItem || failure == .taken { steps.removeFirst() } else { missing = place }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
         guard let missing else { return .steps(steps, metrics: metrics, route: .local) }
-        let told = PlannerAnswer(text: SpokenMessages.windowNotPlaced(missing), readsScreen: false)
+        let told = PlannerAnswer(text: SpokenMessages.windowNotPlaced(missing, failure: failure), readsScreen: false)
         return .planned(Self.stream(of: [.control(.answer(told))]), metrics: metrics)
     }
 

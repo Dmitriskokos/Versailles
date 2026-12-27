@@ -275,6 +275,30 @@ struct WindowRequestTests {
         #expect(SpokenMessages.windowNotPlaced(.left, preferredLanguages: ["en-US"], on: .mac) == "I couldn't put the window on the left.")
     }
 
+    @Test("On Linux a window that fitted and ran out of time is not one that refused", arguments: [
+        (WindowPlacementFailure.timedOut, "pt-BR", "Não deu pra pôr a janela na esquerda: não deu tempo."),
+        (WindowPlacementFailure.timedOut, "en-US", "I couldn't put the window on the left: there was not enough time."),
+        (WindowPlacementFailure.refused, "pt-BR", "Não deu pra pôr a janela na esquerda: este programa não deixa."),
+        (WindowPlacementFailure.refused, "en-US", "I couldn't put the window on the left: this program doesn't allow it."),
+        (nil as WindowPlacementFailure?, "pt-BR", "Não deu pra pôr a janela na esquerda: este programa não deixa."),
+        (WindowPlacementFailure.taken, "pt-BR", "Não deu pra pôr a janela na esquerda: este programa não deixa."),
+    ])
+    func tellsWhyItDidNotGo(_ failure: WindowPlacementFailure?, _ language: String, _ said: String) async throws {
+        #expect(SpokenMessages.windowNotPlaced(.left, failure: failure, preferredLanguages: [language], on: .linux) == said)
+        // The router says it as it happened, in the language of the system, and of a window taken by the person nothing is said.
+        let routed = try await route("põe essa janela na esquerda", menu: Menu(.notPressed, failure: failure), on: .linux)
+        if failure == .taken {
+            guard case let .steps(steps, _, _) = routed.decision else { Issue.record("taken: not local"); return }
+            #expect(steps.isEmpty, "A window taken by the hand is not tried again")
+        } else {
+            guard case let .planned(stream, _) = routed.decision else { Issue.record("not told"); return }
+            var told: [PlannedStep] = []
+            for try await step in stream { told.append(step) }
+            let expected = SpokenMessages.windowNotPlaced(.left, failure: failure, on: .linux)
+            #expect(told == [.control(.answer(PlannerAnswer(text: expected, readsScreen: false)))])
+        }
+    }
+
     @Test("The gate lets the keys run, also with nobody knowing what has the focus: the system takes them before any application", arguments: [left, right] + WindowPlace.allCases.dropFirst(2).map(named), HostSystem.allCases)
     func gate(_ line: String, _ system: HostSystem) throws {
         let action = try #require(Action(line: system == .windows ? Self.onWindows(line) : line, on: system))
@@ -293,6 +317,8 @@ struct WindowRequestTests {
 
     private actor Menu: MenuCommandPressing {
         let outcome: MenuCommandOutcome
+        /// Why the last placement failed, when the system can tell.
+        let failure: WindowPlacementFailure?
         /// Whether the window goes there when it is moved by itself.
         let moves: Bool
         /// Whether it stopped there by the item: nil when nobody can tell.
@@ -300,13 +326,14 @@ struct WindowRequestTests {
         let isAsked: Bool
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = []
-        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false) {
-            (self.outcome, self.moves, self.rests, self.isAsked) = (outcome, moves, rests, isAsked)
+        init(_ outcome: MenuCommandOutcome, failure: WindowPlacementFailure? = nil, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false) {
+            (self.outcome, self.failure, self.moves, self.rests, self.isAsked) = (outcome, failure, moves, rests, isAsked)
         }
 
         func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
         func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { watched.append(place) }
         func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { rests }
+        func lastPlacementFailure() async -> WindowPlacementFailure? { failure }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
             moved.append(place)

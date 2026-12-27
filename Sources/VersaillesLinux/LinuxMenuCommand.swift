@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
@@ -6,11 +7,40 @@ import VersaillesRuntime
 /// What the Window menu does on the Mac for the window in front: the shell does it here, for any program. As keys, F11 is a
 /// switch that could enter instead of leaving, Esc takes few programs out of full screen, and the ones that tile a window may be turned
 /// off, or be an arrow typed in it while the shortcut is held.
-struct LinuxWindowCommand: MenuCommandPressing {
-    var shell = GnomeShell()
+final class LinuxWindowCommand: MenuCommandPressing {
+    let shell: GnomeShell
+    /// Why the last placement failed, for the router to say it as it happened: a window that fitted and ran out of time is
+    /// not one that refused.
+    private let failure = Mutex<WindowPlacementFailure?>(nil)
+
+    init(shell: GnomeShell = GnomeShell()) { self.shell = shell }
+
     private struct FullScreen: Encodable, Sendable { var id: UInt64, on: Bool, byKey: Bool }
-    /// `part`: x, y, width and height, from 0 to 1, of what is free in the screen of the window.
-    private struct Place: Encodable, Sendable { var id: UInt64, part: [Double] }
+    /// `part`: x, y, width and height, from 0 to 1, of what is free in the screen of the window. `byKey` leaves a browser's
+    /// full screen with F11, as `FullScreen` does.
+    private struct Place: Encodable, Sendable { var id: UInt64, part: [Double], byKey: Bool }
+    /// What the shell answers: `true` from an older extension, or why the window did not go.
+    private enum PlaceAnswer: Decodable, Equatable {
+        case placed, saidRefused, saidTimedOut, saidTaken
+        init(from decoder: Decoder) throws {
+            let one = try decoder.singleValueContainer()
+            if let went = try? one.decode(Bool.self) { self = went ? .placed : .saidRefused; return }
+            self = switch try one.decode(String.self) {
+            case "timeout": .saidTimedOut
+            case "taken": .saidTaken
+            default: .saidRefused
+            }
+        }
+
+        var failure: WindowPlacementFailure? {
+            switch self {
+            case .placed: nil
+            case .saidRefused: .refused
+            case .saidTimedOut: .timedOut
+            case .saidTaken: .taken
+            }
+        }
+    }
 
     func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
         guard let on = Self.entersFullScreen(titles), let window = try? await shell.state().front, window.pid == app.pid,
@@ -37,8 +67,11 @@ struct LinuxWindowCommand: MenuCommandPressing {
                 WindowsTrace.log("window: not put in place \(place.rawValue), another one is in front")
                 return .notPressed
             }
-            guard try await shell.call("Place", Place(id: front.id, part: part), as: Bool.self) else {
-                WindowsTrace.log("window: did not go to place \(place.rawValue)")
+            let answer = try await shell.call(
+                "Place", Place(id: front.id, part: part, byKey: KnownApplications.isBrowser(app.bundleID)), as: PlaceAnswer.self)
+            failure.withLock { $0 = answer.failure }
+            guard answer == .placed else {
+                WindowsTrace.log("window: did not go to place \(place.rawValue): \(answer)")
                 return .notPressed
             }
         } catch {
@@ -47,4 +80,6 @@ struct LinuxWindowCommand: MenuCommandPressing {
         }
         return .pressed
     }
+
+    func lastPlacementFailure() async -> WindowPlacementFailure? { failure.withLock { $0 } }
 }
