@@ -57,11 +57,19 @@ struct LinuxCallTests {
             let window = #"{"id":1,"pid":0,"title":"\#($0)","kind":0,"wmClass":"firefox","frame":[0,0,800,600],"focused":true,"x11":false,"shown":true}"#
             return try JSONDecoder().decode(ShellState.self, from: Data(#"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false}"#.utf8))
         }
-        var source = CoreAudioPlaybackProbe.Source(processes: { capturing, _, pids, capacity in
-            let listed = (capturing != 0 ? heard : played).prefix(Int(capacity))
-            for (index, pid) in listed.enumerated() { pids[index] = pid }
-            return Int32(listed.count)
-        }, path: { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "/usr/lib/\($0)" } }, shell: { shell })
+        // With the output muted, what the room hears (2) has only this process.
+        @Sendable func lists(isMuted: Bool) -> CoreAudioPlaybackProbe.Source {
+            CoreAudioPlaybackProbe.Source(processes: { capturing, audible, pids, capacity in
+                let listed = (capturing != 0 ? heard : isMuted && audible == 2 ? [own] : played).prefix(Int(capacity))
+                for (index, pid) in listed.enumerated() { pids[index] = pid }
+                return Int32(listed.count)
+            }, path: { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "/usr/lib/\($0)" } }, shell: { shell })
+        }
+        CoreAudioPlaybackProbe.$source.withValue(lists(isMuted: true)) {
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsAudible() == false)
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        var source = lists(isMuted: false)
         CoreAudioPlaybackProbe.$source.withValue(source) {
             #expect(CoreAudioPlaybackProbe.isInACall() == isInACall)
             #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)

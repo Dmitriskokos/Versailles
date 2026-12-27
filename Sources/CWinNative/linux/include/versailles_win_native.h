@@ -117,9 +117,13 @@ int versailles_linux_voice_say(void* handle, const int64_t* sounds, size_t count
 void versailles_linux_voice_unload(void* handle);
 // 256 samples of the microphone, in one channel of 16 kHz, and what the computer played some moments before their echo, before
 // the volume of the loudspeaker: NULL when it did not come. `loudspeaker`: another number each time it is listened to again, 0
-// while nothing plays through any.
+// while nothing plays through any. `outputs`: what the computer plays then, of the two below.
 typedef void (*versailles_linux_audio_compared_callback)(const int16_t* heard, const float* left, const float* right, float volume,
-                                                         int loudspeaker, uint64_t ended_at, void* context);
+                                                         int loudspeaker, int outputs, uint64_t ended_at, void* context);
+// Something plays where `left` and `right` do not have it.
+#define VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE 1
+// `left` and `right` are of an output that says it is for the ears, which is not always true.
+#define VERSAILLES_LINUX_AUDIO_FOR_THE_EARS 2
 // From one thread, in this order. All are given.
 typedef struct {
     // It opened. The sound follows, and may take a while.
@@ -160,7 +164,8 @@ int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]
 // --- System sound -----------------------------------------------------------
 // Process ids with a running stream on any active endpoint (capturing: 1 =
 // microphones, 0 = outputs), system sounds left out. audible_only leaves out
-// the streams too quiet to be heard. -1 = unknown.
+// the streams too quiet to be heard; 2 leaves out also those of a device that
+// is muted or has the volume at zero. -1 = unknown.
 int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pids, int capacity);
 // Device id of the default output. for_listening: NULL for headphones and muted too, not only for none.
 // Whether the sound server answers at all.

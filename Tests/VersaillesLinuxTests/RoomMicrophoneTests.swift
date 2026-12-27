@@ -35,10 +35,10 @@ import VersaillesPlatform
         }
 
         func opens() { calls.on_open(context) }
-        func hears(_ sample: Int16, at moment: UInt64 = 0, over loudspeaker: Int32 = 0) {
-            calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, moment, context)
+        func hears(_ sample: Int16, at moment: UInt64 = 0, over loudspeaker: Int32 = 0, outputs: Int32 = 0) {
+            calls.on_block([Int16](repeating: sample, count: PlayedSound.block), nil, nil, 1, loudspeaker, outputs, moment, context)
         }
-        func hears(_ samples: [Int16], over played: [Float], at moment: UInt64) { calls.on_block(samples, played, played, 1, 1, moment, context) }
+        func hears(_ samples: [Int16], over played: [Float], at moment: UInt64) { calls.on_block(samples, played, played, 1, 1, 0, moment, context) }
         func moves() { calls.on_moved(40_000_000, context) }
         func end(_ why: Int) {
             guard let context else { return }
@@ -317,6 +317,17 @@ import VersaillesPlatform
         let other = try #require(listen(Ear.deaf, to: room))
         #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
         room.stop(other)
+    }
+
+    /// Another output is seen to play only after the words were judged once.
+    @Test func anAnswerStopsCountingWithAnotherOutputPlaying() async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        let words = speech(into: real, until: real.now)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+        real.hears(0, at: real.now + 16_000_000, outputs: VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+        room.stop(one)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil, "nor once the sound is gone")
     }
 
     @Test func aRequestIsToldThatTheMicrophoneIsMutedAndTheNameWaits() throws {
