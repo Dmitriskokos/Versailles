@@ -179,6 +179,11 @@ struct LastStepOfAPurchaseTests {
         #expect(await Self.asks(Screen(control: Self.control(name, .page), texts: [("Visa •••• 4242", 300)]), Self.buy))
     }
 
+    /// To look at what was bought is not to buy, with the card on the page too.
+    @Test(arguments: ["Order history", "Order details", "Book details", "Your orders", "Meus pedidos"]) func lookingWithTheCardOnThePageDoesNotAsk(_ name: String) async {
+        #expect(await !Self.asks(Screen(control: Self.control(name, .page), texts: [("Visa •••• 4242", 300)]), "clica em \(name)", .fastPath))
+    }
+
     // MARK: A whole purchase
 
     private static func purchase(_ names: [(String, ButtonsOfAPurchase.Place, [(String, Double)])]) -> [Screen] {

@@ -209,7 +209,7 @@ struct EndOfAPaymentTests {
 
     static let noWarnings = [
         "Você não será cobrado", "Você ainda não será cobrado", "Você não paga nada agora", "Nada será cobrado hoje", "Nenhuma cobrança será feita", "Nenhum valor será debitado", "Sem cobrança automática", "Sem renovação automática",
-        "Você só será cobrado quando o pedido for enviado", "Você paga menos no Pix", "Frete grátis acima de R$ 99", "Entrega em 3 dias", "Parcele em até 10x", "Quem paga o frete é a loja", "Pagamento seguro", "Escolha como pagar",
+        "Você só será cobrado quando o pedido for enviado", "Você paga menos no Pix", "Você paga somente na entrega", "Ao continuar, você aceita os termos sem nenhuma cobrança", "You pay nothing today", "You pay only when it ships", "Frete grátis acima de R$ 99", "Entrega em 3 dias", "Parcele em até 10x", "Quem paga o frete é a loja", "Pagamento seguro", "Escolha como pagar",
         "You won't be charged", "You will not be billed", "You’ll never be charged", "Nothing will be charged today", "No payment will be taken", "No recurring charges", "You will only be charged when it ships", "Never billed automatically",
         "Payment methods", "Secure payment", "Free delivery over $35", "Add a promo code", "Order summary", "Total: R$ 172,80", "Preços em reais", "Compra protegida",
         "Total a pagar no Pix", "Cobrança no boleto", "Entre para finalizar a compra", "Sign in to complete your order", "Taxa de entrega R$ 5", "Frete grátis depois de R$ 99", "Compare os planos",
