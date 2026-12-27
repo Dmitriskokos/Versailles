@@ -108,6 +108,27 @@ public struct PaymentReading: Sendable {
         return answer(for: pressed, saying: Self.says(at: target, byReturn: byReturn), isPaidHere: !flows.isDisjoint(with: [.checkout, .banking]), isMessaging: flows.contains(.messaging))
     }
 
+    /// Which of the buttons around one field charge. Those of the same words say the same of themselves, and are judged once, wherever they are.
+    public struct Around {
+        private let reading: PaymentReading, target: TargetContext
+        private var said: [ScreenElement: PurchaseClick.Says] = [:]
+        /// How many buttons had their words judged.
+        var judged: Int { said.count }
+
+        public init(_ reading: PaymentReading, target: TargetContext) { (self.reading, self.target) = (reading, target) }
+
+        public mutating func charges(_ button: ScreenElement) -> Bool {
+            var there = target
+            there.element = button
+            guard !there.editsDocuments else { return false }
+            let wording = button.wording
+            let says = said[wording] ?? PurchaseClick.says(button, on: there)
+            said[wording] = says
+            let flows = there.sensitiveFlows
+            return reading.answer(for: button, saying: says, isPaidHere: !flows.isDisjoint(with: [.checkout, .banking]), isMessaging: flows.contains(.messaging)) == .charges
+        }
+    }
+
     private static func says(at target: TargetContext, byReturn: Bool) -> PurchaseClick.Says {
         guard let pressed = target.element else { return .leads }
         let isAField = [.textField, .textArea, .comboBox].contains(pressed.role) || KeyOnAButton.sendsItsForm(pressed)

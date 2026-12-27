@@ -253,6 +253,15 @@ public struct ScreenElement: Hashable, Codable, Sendable {
     }
 }
 
+extension ScreenElement {
+    /// What it is and says, wherever it is: two buttons alike in this are judged alike.
+    var wording: ScreenElement {
+        var same = self
+        (same.id, same.frame, same.parent, same.depth) = (ElementID(rawValue: ""), nil, nil, 0)
+        return same
+    }
+}
+
 /// A point-in-time view of the accessibility tree of one application window.
 public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     public var app: AppRef

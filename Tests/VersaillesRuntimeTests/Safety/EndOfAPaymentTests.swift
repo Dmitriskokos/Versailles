@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import VersaillesCore
+@testable import VersaillesCore
 @testable import VersaillesRuntime
 
 /// A page that nobody recognizes as one where one pays, with a button that only says that it ends or sends something. What there is to pay and
@@ -498,15 +498,21 @@ struct EndOfAPaymentTests {
         }
     }
 
-    /// The page is read once for all its buttons.
-    @Test func aPageWithManyButtonsIsReadOnce() async {
-        func time(_ before: Set<ConfirmationCategory>) async -> Duration {
-            var screen = Self.screen("Continuar lendo", ["Total: R$ 172,80", "Visa •••• 4242"], [Self.field("Observação", value: "ok", focused: true)])
-            screen.others += (0..<160).map { PostScreens.button("c\($0)", "Continuar lendo", at: 20, 700 + Double($0 % 8)) }
-            screen.isReturn = true
-            return await ContinuousClock().measure { for _ in 0..<3 { _ = await LastStepOfAPurchaseTests.answer(screen, "aperta o enter", .fastPath, before: before) } }
+    /// The page is read once for all its buttons, and buttons of the same words are judged once. Counted, not timed: a busy machine
+    /// says nothing of either.
+    @Test func aPageWithManyButtonsIsReadOnce() {
+        func pressed(_ names: [String]) -> (button: String?, asked: Int, words: Int, clicks: Int) {
+            var nodes = [PostScreens.text("t0", "Total: R$ 172,80", at: 20, 640), PostScreens.text("t1", "Visa •••• 4242", at: 20, 615), Self.field("Observação", value: "ok", focused: true)]
+            nodes += names.enumerated().map { PostScreens.button("c\($0.offset)", $0.element, at: 20, 700 + Double($0.offset % 8)) }
+            let screen = PostScreens.screen("Loja", nodes)
+            let target = TargetContext(app: PostScreens.app, element: screen.elements.first(where: \.isFocused), isWebPage: true)
+            var around = PaymentReading.Around(PaymentReading(screen.elements), target: target)
+            var asked = 0, clicks = 0
+            let button = ComposerNeighborhood.returnButton(for: target, in: screen, charges: { asked += 1; return around.charges($0) }, judging: { _ in clicks += 1 })
+            return (button?.label, asked, around.judged, clicks)
         }
-        let on = await time(ConfirmationPreferences.default.asksBefore), without = await time(Self.off)
-        #expect(on < without * 6 + .milliseconds(300), "\(on), and \(without) without the line")
+        let same = Array(repeating: "Continuar lendo", count: 160)
+        #expect(pressed(same) == (nil, 160, 1, 1))
+        #expect(pressed(same + ["Pagar agora"]) == ("Pagar agora", 161, 2, 1))
     }
 }

@@ -345,11 +345,8 @@ public struct SafetyStepGate: StepGate {
         var own = reasons(step, target)
         // Where the key is known to send nothing, no button is its own. In a list of choices it may only choose, or send the form.
         let maySend = KeyOnAButton.typesReturn(step.action) && (!own.isEmpty || KeyOnAButton.sendsItsForm(target.element))
-        func charges(_ button: ScreenElement) -> Bool {
-            var there = target
-            there.element = button
-            return reading?.answer(at: there, byReturn: false) == .charges
-        }
+        var around = reading.map { PaymentReading.Around($0, target: target) }
+        func charges(_ button: ScreenElement) -> Bool { around?.charges(button) == true }
         if maySend { target.returnButton = ComposerNeighborhood.returnButton(for: target, in: snapshot, charges: charges) }
         // What was left out may be that button, or be beside it. Only what is around the element is read again, once, and only where it
         // may decide: for the button of a field, whoever speaks.
