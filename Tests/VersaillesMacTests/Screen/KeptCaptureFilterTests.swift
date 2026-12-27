@@ -326,3 +326,84 @@ struct OneDeadlineForTheWholePictureTests {
         for done in held { done.resume() }
     }
 }
+
+/// Calls the system never answers: held until the test lets them go.
+private final class Silent: Sendable {
+    private let held = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+    var calls: Int { held.read { $0.count } }
+
+    func answer() async {
+        await withCheckedContinuation { done in held.withValue { $0.append(done) } }
+    }
+
+    func letGoOfTheFirst() { held.withValue { $0.removeFirst() }.resume() }
+
+    func letGo() {
+        let all = held.read { $0 }
+        held.withValue { $0 = [] }
+        for done in all { done.resume() }
+    }
+}
+
+struct LostCallSlotTests {
+    private static func ask(
+        _ slot: TimeoutCallSlot, _ clock: HandClock, _ system: Silent
+    ) -> Task<Void, any Error> {
+        Task { try await slot.run(timeout: .seconds(5), clock: clock) { await system.answer() } }
+    }
+
+    /// One call more thirty seconds after a deadline, never more than two out.
+    @Test(.timeLimit(.minutes(1))) func aCallThatNeverReturnsDoesNotCloseTheSlotForGood() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let system = Silent()
+        func refused() async {
+            await #expect(throws: FinalizeTimeout.self) { try await Self.ask(slot, clock, system).value }
+        }
+        func giveUp(_ call: Task<Void, any Error>, asked: Int) async throws {
+            try await waitUntil("asked and timer armed") { system.calls == asked && clock.sleepers == 1 }
+            clock.move(by: .seconds(6))
+            await #expect(throws: FinalizeTimeout.self) { try await call.value }
+        }
+
+        try await giveUp(Self.ask(slot, clock, system), asked: 1)
+        clock.move(by: .seconds(29))
+        await refused()
+        clock.move(by: .seconds(1))
+        let second = Self.ask(slot, clock, system)
+        try await waitUntil("the one new call was asked") { system.calls == 2 }
+        await refused()  // one at a time while the first is out
+        try await giveUp(second, asked: 2)
+        clock.move(by: .seconds(3600))
+        await refused()
+        #expect(system.calls == 2, "never more than two out")
+
+        system.letGoOfTheFirst()
+        // The slot hears of it a moment later.
+        var third: Task<Void, any Error>?
+        try await waitUntil("a place is free again", { system.calls == 2 }, trying: {
+            guard system.calls == 1 else { return }
+            let call = Self.ask(slot, clock, system)
+            try await Task.sleep(for: .milliseconds(20))
+            if system.calls == 2 { third = call }
+        })
+        system.letGo()
+        try await third?.value
+    }
+
+    /// Stopping counts too: no wait for the next one, and still two at most.
+    @Test(.timeLimit(.minutes(1))) func cancelledCallsDoNotPileUp() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let system = Silent()
+        for round in 1...5 {
+            let call = Self.ask(slot, clock, system)
+            try await waitUntil("asked, or refused") { system.calls >= min(round, 2) }
+            try await Task.sleep(for: .milliseconds(20))
+            call.cancel()
+            _ = await call.result
+        }
+        #expect(system.calls == 2)
+        system.letGo()
+    }
+}

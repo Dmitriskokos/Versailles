@@ -633,37 +633,60 @@ struct Deadline: Sendable {
     var spent: Bool { remainingNow() <= .zero }
 }
 
-/// Gives one system call a deadline and a seat belt: past the deadline the
-/// caller is released with `FinalizeTimeout`, and while that abandoned call
-/// has not come back no other call starts through this slot. One abandoned
-/// call holds one thread; failed calls must never pile up behind it. The
-/// slot is cleared by the abandoned call itself when it finally returns.
-/// Cancellation never marks the slot: the caller moved on, and the next
-/// call must start at once even though the cancelled one has not answered.
+/// Gives one system call a deadline and a seat belt. Past the deadline the
+/// caller is released with `FinalizeTimeout`; a cancellation releases it with
+/// `CancellationError`. Either way the call may still be out, holding its
+/// thread, so it is counted until it comes back.
+///
+/// A call that never comes back must not close the slot until the app is
+/// opened again: `retryAfter` past a deadline, one new call is let through
+/// beside it. With two out, none is until one comes back. A cancellation asks
+/// for no wait (the person moved on, the next call starts at once) but counts.
+/// Calls already running side by side when the system goes silent are each
+/// counted: the limit is on what starts from then on.
 final class TimeoutCallSlot: @unchecked Sendable {
-    private let stuckToken = MacLockedState<UUID?>(nil)
+    static let retryAfter: Duration = .seconds(30)
+
+    private struct State {
+        /// Given up or cancelled, and not back yet.
+        var out: Set<UUID> = []
+        /// Opened when a deadline passes.
+        var pause: Deadline?
+        /// The one call let through while another is still out.
+        var trial: UUID?
+    }
+    private let state = MacLockedState(State())
 
     func run<T: Sendable>(
         timeout: Duration, clock: any Clock<Duration>,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        if stuckToken.read({ $0 != nil }) { throw FinalizeTimeout() }
+        let id = UUID()
+        let admitted = state.withValue { state -> Bool in
+            guard !state.out.isEmpty else { return true }
+            guard state.out.count < 2, state.trial == nil, state.pause?.spent != false else { return false }
+            state.trial = id
+            return true
+        }
+        guard admitted else { throw FinalizeTimeout() }
+        defer { state.withValue { if $0.trial == id { $0.trial = nil } } }
         let task = Task { try await operation() }
         do {
             return try await withTimeout(timeout, clock: clock) { try await task.value }
-        } catch is FinalizeTimeout {
-            // Only the deadline marks the call as stuck. A cancellation is
-            // the person moving on, not a silent system: the next call
-            // starts at once and the cancelled one is left to finish (or
-            // not) on its own thread, never counted against the next.
-            abandon(task: task)
-            throw FinalizeTimeout()
+        } catch let error as FinalizeTimeout {
+            abandon(id, task, pause: Deadline(clock: clock, budget: Self.retryAfter))
+            throw error
+        } catch let error as CancellationError {
+            abandon(id, task, pause: nil)
+            throw error
         }
     }
 
-    private func abandon<T: Sendable>(task: Task<T, any Error>) {
-        let token = UUID()
-        stuckToken.withValue { $0 = token }
-        Task { _ = await task.result; stuckToken.withValue { if $0 == token { $0 = nil } } }
+    private func abandon<T: Sendable>(_ id: UUID, _ task: Task<T, any Error>, pause: Deadline?) {
+        state.withValue { state in
+            state.out.insert(id)
+            if let pause { state.pause = pause }
+        }
+        Task { _ = await task.result; state.withValue { _ = $0.out.remove(id) } }
     }
 }

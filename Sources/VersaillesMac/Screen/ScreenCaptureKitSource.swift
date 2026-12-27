@@ -38,9 +38,8 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     private let oneShots: KeptCaptureFilter<OneShot>
 
     private let clock: any Clock<Duration>
-    /// One screenshot call at a time: a picture the system never answers
-    /// for is given up when the picture's deadline expires, and until it
-    /// comes back no second screenshot is started on top of it.
+    /// A picture the system never answers for is given up when the picture's
+    /// deadline expires; `TimeoutCallSlot` says when another may be asked.
     private let imageSlot = TimeoutCallSlot()
 
     public init(clock: any Clock<Duration> = SuspendingClock()) {
@@ -805,21 +804,16 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
         return configuration
     }
 
-    /// The stream's start and stop, each under the picture deadline: a
-    /// system that never calls back fails the start (and `stop()` unwinds)
-    /// instead of holding the caller forever. `waitForStartCompletion`
-    /// waits on the start above, so its deadline is this one.
+    /// No deadline here: `stop()` waits for this answer before it stops the
+    /// stream, and a start given up on would be left capturing when the
+    /// system confirms it later.
     private func startCapture(_ stream: SCStream) async throws {
-        struct StreamBox: @unchecked Sendable { let value: SCStream }
-        let boxed = StreamBox(value: stream)
-        try await withTimeout(captureTimeout, clock: clock) {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                boxed.value.startCapture { error in
-                    if let error {
-                        continuation.resume(throwing: ScreenCaptureErrorMapper.map(error))
-                    } else {
-                        continuation.resume()
-                    }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            stream.startCapture { error in
+                if let error {
+                    continuation.resume(throwing: ScreenCaptureErrorMapper.map(error))
+                } else {
+                    continuation.resume()
                 }
             }
         }
