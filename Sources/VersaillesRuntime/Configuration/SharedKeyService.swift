@@ -116,6 +116,11 @@ public extension ConfiguredProvider {
         }
     }
 
+    /// Reads the key of QuebraGalho from an address that is not its API.
+    var borrowsQuebraGalhoKey: Bool {
+        secretRef == SharedKeyService.quebraGalho.secretRef && sharedKeyService != .quebraGalho
+    }
+
     /// What pays for this OpenCode entry, by its address; nil for any other provider.
     var openCodePlan: OpenCodePlan? {
         guard let address = baseURL.flatMap(ConfigurationValidator.normalizeBaseURL) else { return nil }

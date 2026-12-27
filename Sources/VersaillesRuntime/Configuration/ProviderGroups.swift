@@ -324,8 +324,11 @@ public extension ProvidersConfiguration {
             throw VersaillesError.invalidInput("provider.displayName must not be empty")
         }
         let base = slug(from: trimmedName)
-        // A new address never starts on a key saved for another one.
-        let id = uniqueID(base: base, in: configuration, avoidingSavedKeys: secretRef == nil)
+        // A new address never starts on a key saved for another one, and the shared key of QuebraGalho is for its API alone.
+        var atService = ConfiguredProvider.quebraGalho()
+        atService.baseURL = baseURL
+        let id = uniqueID(base: base, in: configuration, avoidingSavedKeys: secretRef == nil,
+                          reserved: atService.borrowsQuebraGalhoKey ? [SharedKeyService.quebraGalho.rawValue] : [])
         let priority = nextReservePriority(in: .text, configuration: configuration)
         let resolvedRef = secretRef ?? SecretRef(name: "provider.\(id.rawValue).apiKey")
         switch type {
@@ -421,12 +424,12 @@ public extension ProvidersConfiguration {
 
     /// First unused id for `base` inside this configuration kind-agnostically:
     /// `base`, `base-b`, `base-c`, … (letter suffixes only; see `slug(from:)`).
-    /// `avoidingSavedKeys`: an id whose `provider.<id>.apiKey` some entry already reads is taken too.
+    /// `avoidingSavedKeys`: an id whose `provider.<id>.apiKey` some entry already reads is taken too, and so is a `reserved` one.
     static func uniqueID(
-        base: String, in configuration: ProvidersConfiguration, avoidingSavedKeys: Bool = false
+        base: String, in configuration: ProvidersConfiguration, avoidingSavedKeys: Bool = false, reserved: Set<String> = []
     ) -> ProviderID {
         let baseID = ConfigurationValidator.isValidIdentifier(base) ? base : "provider"
-        var existing = Set(configuration.providers.map { $0.id.rawValue })
+        var existing = Set(configuration.providers.map { $0.id.rawValue }).union(reserved)
         if avoidingSavedKeys {
             existing.formUnion(configuration.providers.compactMap(\.secretRef?.name).filter {
                 $0.hasPrefix("provider.") && $0.hasSuffix(".apiKey")

@@ -59,6 +59,8 @@ public final class QuebraGalhoAccount {
                 phase = .reconnect
                 return
             }
+            // A command already found out that this key is over.
+            if QuebraGalhoAPI.isRefused(key) { return requireReconnect() }
         } catch {
             // A vault that cannot be read now is no lost login. Listing the models says what is wrong.
             guard work == nil, !Task.isCancelled else { return }

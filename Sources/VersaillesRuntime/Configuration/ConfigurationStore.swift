@@ -950,7 +950,7 @@ public enum ConfigurationValidator: Sendable {
         var seenKeys: Set<String> = []
         for (index, entry) in configuration.providers.enumerated() {
             let path = "providers[\(index)]"
-            if let error = validate(entry, path: path) {
+            if let error = formatIssue(in: entry, path: path) {
                 throw VersaillesError.invalidInput(error)
             }
             let key = "\(entry.effectiveKind.rawValue):\(entry.id.rawValue)"
@@ -967,6 +967,12 @@ public enum ConfigurationValidator: Sendable {
 
     /// Validates a single provider entry with an explicit field path prefix (e.g. `providers[2]`).
     public static func validate(_ entry: ConfiguredProvider, path: String) -> String? {
+        if entry.borrowsQuebraGalhoKey { return "\(path).secretRef requires the QuebraGalho API address" }
+        return formatIssue(in: entry, path: path)
+    }
+
+    /// What makes a file unreadable. A key kept from its entry is not in here: it stops that entry, never the whole list.
+    private static func formatIssue(in entry: ConfiguredProvider, path: String) -> String? {
         if !isValidIdentifier(entry.id.rawValue) {
             return "\(path).id must match ^[a-z0-9][a-z0-9._-]{0,63}$ and contain no secret-like material"
         }
@@ -995,9 +1001,6 @@ public enum ConfigurationValidator: Sendable {
         }
 
         if let secretRef = entry.secretRef {
-            if secretRef == SharedKeyService.quebraGalho.secretRef, entry.sharedKeyService != .quebraGalho {
-                return "\(path).secretRef requires the QuebraGalho API address"
-            }
             if !isValidSecretRef(secretRef) {
                 return "\(path).secretRef must match ^[a-z0-9][a-z0-9._-]{0,63}$ (or a contract EnvironmentSecretStore ref) and contain no secret-like material"
             }
@@ -1141,6 +1144,7 @@ public enum ConfigurationValidator: Sendable {
 
         components.scheme = scheme
         components.host = host
+        if scheme == "https", components.port == 443 { components.port = nil }
 
         if encodedPath.isEmpty {
             components.percentEncodedPath = ""
@@ -1338,10 +1342,6 @@ public struct ConfigurationStore: Sendable {
 
     /// Strictly decodes and validates raw JSON configuration data (usable without filesystem I/O).
     public static func decode(_ data: Data) throws -> ProvidersConfiguration {
-        try validated(data).upgradingQuebraGalho()
-    }
-
-    private static func validated(_ data: Data) throws -> ProvidersConfiguration {
         let root = try StrictJSONParser.parse(data)
         try ConfigurationValidator.validateStrictJSON(root)
 
@@ -1387,16 +1387,28 @@ public struct ConfigurationStore: Sendable {
         return copy
     }
 
-    /// Commits the new reference only once its key is safe: while the vault refuses, the old entry goes on working and the
-    /// next opening tries again. The old item stays available for rollback.
+    /// The one that opens the app's settings: it turns the old QuebraGalho option into the current one, and gives a reference
+    /// of their own to the providers of other addresses that read the shared key.
+    /// Commits the new references only once their keys are safe: while the vault refuses, the old entry goes on working and
+    /// the next opening tries again. The old item stays available for rollback.
     public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        let original = try Self.validated(Data(contentsOf: fileURL))
-        let upgraded = original.upgradingQuebraGalho()
+        let original = try load()
+        let (separated, moved) = original.separatingBorrowedKeys()
+        let upgraded = separated.upgradingQuebraGalho()
         guard original != upgraded else { return original }
         let destination = SharedKeyService.quebraGalho.secretRef
         do {
-            if try await secrets.secret(for: destination)?.reveal().isEmpty != false,
+            var kept = try await secrets.secret(for: destination)
+            for entry in moved {
+                // A key of QuebraGalho never goes to another server; a key that is not one was typed for this address.
+                guard let kept, let own = entry.secretRef,
+                      entry.sharesOrigin(with: .quebraGalho()) || !kept.reveal().hasPrefix("qg-sk-") else { continue }
+                try await secrets.setSecret(kept, for: own)
+            }
+            // With nobody of the service reading it, the key was theirs, and the old option brings its own.
+            if !moved.isEmpty, !original.providers.contains(where: { $0.secretRef == destination && !$0.borrowsQuebraGalhoKey }) { kept = nil }
+            if kept?.reveal().isEmpty != false,
                let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
                 try await secrets.setSecret(key, for: destination)
             }

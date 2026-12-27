@@ -80,6 +80,7 @@ public struct JevDecisionProvider: DecisionProvider, Sendable {
         )
         try Self.validateBoxAndImages(request)
         let httpRequest = try Self.makeHTTPRequest(for: request, model: model, configuration: configuration)
+        try QuebraGalhoAPI.check(configuration.apiKey, for: httpRequest.url)
         let response: HTTPResponse
         do {
             response = try await transport.send(httpRequest)
@@ -93,7 +94,7 @@ public struct JevDecisionProvider: DecisionProvider, Sendable {
         guard (200..<300).contains(response.statusCode) else {
             throw ProviderRefusal.explaining(
                 DecisionSupport.httpError(status: response.statusCode, body: response.body, apiKey: configuration.apiKey),
-                from: httpRequest.url
+                from: httpRequest.url, key: configuration.apiKey
             )
         }
         let root = try DecisionSupport.parseJSONObject(response.body, providerName: "Jev")

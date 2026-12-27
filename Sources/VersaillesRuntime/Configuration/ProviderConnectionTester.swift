@@ -277,6 +277,8 @@ public struct ProviderConnectionTester: Sendable {
         of id: ProviderID, at baseURL: URL, model: String, key: Secret?
     ) async -> (Result<DecisionResponse, any Error>, RecordingTransport) {
         let recorder = RecordingTransport(wrapping: transport)
+        // The person asked for this call: a refusal of before does not answer it.
+        QuebraGalhoAPI.accept(key)
         let provider = JevDecisionProvider(
             configuration: JevDecisionProvider.Configuration(
                 id: id, baseURL: baseURL, model: model, apiKey: key, timeout: timeout
@@ -830,6 +832,7 @@ public struct ProviderConnectionTester: Sendable {
             ) {
                 return .failure(Self.report(refusal, providerID: providerID, status: response.statusCode, endpoint: request.url.path))
             }
+            if response.statusCode == 200, request.url.host?.lowercased() == QuebraGalhoAPI.host { QuebraGalhoAPI.accept(secret) }
             return mapStatus(response, checkedEndpoint: request.url.path, providerID: providerID, secret: secret)
         } catch {
             return .failure(mapError(error, providerID: providerID, checkedEndpoint: request.url.path))
