@@ -80,8 +80,7 @@ struct TabStripResolutionTests {
         #expect(resolve(.tab(.position(5)), screen) == .needsPlanner)
     }
 
-    /// With a tab out of sight there is no frame for all, and the tree is taken as it comes: in the order of the screen,
-    /// which the author checked with 30 tabs in Firefox and in Chrome, with one moved and one pinned.
+    /// With a tab out of sight not all have a frame, and the tree is taken as it comes, in the order of the screen.
     @Test func aStripWithATabOutOfSightKeepsTheTreeOrder() {
         // The first two tabs are on screen; the last two are out of sight and have no frame.
         // The tree lists them in the order of the screen, and that order is kept.

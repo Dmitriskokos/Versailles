@@ -49,8 +49,7 @@ package struct TabStrip {
     private static func inScreenOrder(_ tabs: [ScreenElement]) -> [ScreenElement] {
         let xs = tabs.compactMap { $0.frame?.minX }
         let ys = tabs.compactMap { $0.frame?.minY }
-        // With a tab out of sight there is no frame for all: the tree already comes in the order of the screen,
-        // which the author checked with 30 tabs in Firefox and in Chrome, with one moved and one pinned.
+        // With a tab out of sight not all have a frame. The tree already comes in the order of the screen, moved and pinned tabs too.
         guard xs.count == tabs.count, let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max()
         else { return tabs }
         let upright = bottom - top > right - left
