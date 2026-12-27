@@ -3,6 +3,8 @@ import VersaillesCore
 /// The result after reading the system back, including controls a device lacks.
 public enum SettingResult: Sendable, Equatable {
     case changed, already, unavailable, failed
+    /// The service that keeps the setting did not answer: not the same as having none.
+    case unanswered
 }
 
 /// The settings of this computer a request can change. One with no adapter is `unavailable`.
@@ -10,8 +12,10 @@ public struct SystemControls: Sendable {
     public var setVolume: @Sendable (Int) async -> SettingResult
     public var setBrightness: @Sendable (BrightnessChange) async -> SettingResult
     public var setDarkMode: @Sendable (Bool) async -> SettingResult
-    /// Nil on a computer with no Wi-Fi.
-    public var isWiFiOn: @Sendable () async -> Bool?
+    /// Nil on a computer with no Wi-Fi. Throws when that could not be found out: then nothing is turned off.
+    public var isWiFiOn: @Sendable () async throws -> Bool?
+    /// Whether this computer stays on the internet by another way, a cable: then turning Wi-Fi off is said nothing about.
+    public var keepsInternetWithoutWiFi: @Sendable () async throws -> Bool
     public var setWiFi: @Sendable (Bool) async -> SettingResult
     /// The system's own page, for what it does not let an app change. False when it could not be opened.
     public var showWiFiSettings: @Sendable () async -> Bool
@@ -21,12 +25,14 @@ public struct SystemControls: Sendable {
     public init(setVolume: @escaping @Sendable (Int) async -> SettingResult = { _ in .unavailable },
                 setBrightness: @escaping @Sendable (BrightnessChange) async -> SettingResult = { _ in .unavailable },
                 setDarkMode: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable },
-                isWiFiOn: @escaping @Sendable () async -> Bool? = { nil },
+                isWiFiOn: @escaping @Sendable () async throws -> Bool? = { nil },
+                keepsInternetWithoutWiFi: @escaping @Sendable () async throws -> Bool = { false },
                 setWiFi: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable },
                 showWiFiSettings: @escaping @Sendable () async -> Bool = { false },
                 hearsWithoutNetwork: @escaping @Sendable () async -> Bool = { true }) {
         (self.setVolume, self.setBrightness, self.setDarkMode) = (setVolume, setBrightness, setDarkMode)
         (self.isWiFiOn, self.setWiFi, self.showWiFiSettings) = (isWiFiOn, setWiFi, showWiFiSettings)
+        self.keepsInternetWithoutWiFi = keepsInternetWithoutWiFi
         self.hearsWithoutNetwork = hearsWithoutNetwork
     }
 

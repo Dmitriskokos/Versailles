@@ -11590,15 +11590,23 @@ public actor SessionCoordinator {
             case let .brightness(change): result = await dependencies.controls.setBrightness(change)
             case let .darkMode(on): result = await dependencies.controls.setDarkMode(on)
             case let .wifi(on):
-                // Said before the network goes: the voice may itself come from the internet.
-                if !on, await dependencies.controls.isWiFiOn() == true {
-                    var warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
-                                          "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
-                    if await !dependencies.controls.hearsWithoutNetwork() {
-                        warning += " " + appText("Para ligar de volta, use o menu do Wi-Fi: sem internet não consigo ouvir.",
-                                                 "To turn it back on, use the Wi-Fi menu: without internet I can't hear you.")
+                // Said before the network goes: the voice may itself come from the internet. With a cable it does not go.
+                if !on {
+                    do {
+                        if try await dependencies.controls.isWiFiOn() == true, try await !dependencies.controls.keepsInternetWithoutWiFi() {
+                            var warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
+                                                  "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
+                            if await !dependencies.controls.hearsWithoutNetwork() {
+                                warning += " " + appText("Para ligar de volta, use o menu do Wi-Fi: sem internet não consigo ouvir.",
+                                                         "To turn it back on, use the Wi-Fi menu: without internet I can't hear you.")
+                            }
+                            await presentNotice(warning, generation: generation)
+                        }
+                    } catch {
+                        // Whether to warn could not be found out: nothing is turned off.
+                        result = .unanswered
+                        break
                     }
-                    await presentNotice(warning, generation: generation)
                 }
                 // The warning waited: the person may have left, or the system may be asking now. Checked again
                 // right before changing anything, and before falling back to the system's own page.
@@ -11624,6 +11632,7 @@ public actor SessionCoordinator {
         case .already where hasMoreToDo: return .continueTurn
         case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
         case .unavailable: await presentFailure(Self.noControl(of: setting), generation: generation)
+        case .unanswered: await presentFailure(Self.noAnswer(of: setting), generation: generation)
         case .failed:
             await presentFailure(openedSettings
                 ? appText("Não consegui mudar o Wi-Fi daqui. Abri os ajustes de Wi-Fi.", "I couldn't change Wi-Fi from here. I opened the Wi-Fi settings.")
@@ -11638,6 +11647,15 @@ public actor SessionCoordinator {
         case .brightness: appText("Essa tela não tem controle de brilho.", "This screen has no brightness control.")
         case .wifi: appText("Este computador não tem Wi-Fi.", "This computer has no Wi-Fi.")
         case .darkMode: appText("Não dá para mudar a aparência neste computador.", "The appearance can't be changed on this computer.")
+        }
+    }
+
+    private static func noAnswer(of setting: SystemSetting) -> String {
+        switch setting {
+        case .volume: appText("O som não respondeu.", "The sound system didn't answer.")
+        case .brightness: appText("A tela não respondeu.", "The screen didn't answer.")
+        case .wifi: appText("Não consegui falar com a rede.", "I couldn't talk to the network.")
+        case .darkMode: couldNotChange(setting)
         }
     }
 

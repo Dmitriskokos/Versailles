@@ -170,8 +170,24 @@ final class SessionBus: @unchecked Sendable {
 
     /// Asks and waits here for the answer.
     func callNow(_ destination: String, _ path: String, _ interface: String, _ method: String, _ arguments: [BusArgument]) -> BusValue? {
-        guard let connection, let answer = g_dbus_connection_call_sync(
-            connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), 1000, nil, nil) else { return nil }
+        try? ask(destination, path, interface, method, arguments)
+    }
+
+    /// Nothing came from the other program in its second.
+    struct NoAnswer: Error {}
+
+    /// ``callNow`` that tells silence apart: nil when the answer is a no (no such program, object or property, or a refusal),
+    /// and ``NoAnswer`` when nothing came.
+    func ask(_ destination: String, _ path: String, _ interface: String, _ method: String,
+             _ arguments: [BusArgument]) throws(NoAnswer) -> BusValue? {
+        guard let connection else { return nil }
+        var error: UnsafeMutablePointer<GError>?
+        guard let answer = g_dbus_connection_call_sync(
+            connection, destination, path, interface, method, Self.tuple(arguments), nil, GDBusCallFlags(rawValue: 0), 1000, nil, &error) else {
+            defer { g_clear_error(&error) }
+            if let error, versailles_is_no_answer(error) != 0 { throw NoAnswer() }
+            return nil
+        }
         defer { g_variant_unref(answer) }
         return BusValue(answer)
     }

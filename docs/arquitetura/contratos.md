@@ -417,7 +417,8 @@ O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modi
 Na mesma frase, abrir um app e o volume ("abre o Safari e põe o volume em 50") saem os dois, na ordem dita.
 A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
 devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
-(já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
+(já estava assim), `unavailable` (sem controle), `failed` (não foi possível confirmar) e `unanswered` (o serviço
+do ajuste não respondeu: a frase diz isso, nunca que o controle não existe).
 Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
 acima de zero tira o mudo (`setMuted`), e tirar o mudo conta como `changed`.
 O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso, o pedido segue para o modelo como qualquer outro.
@@ -435,6 +436,11 @@ Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi 
 (`showWiFiSettings`). Nada nesse caminho usa a rede. O Linux escreve `WirelessEnabled` no NetworkManager, como a
 chave do GNOME, e não pede senha: o que o sistema recusar é `failed`. Uma chave física que segura o rádio
 (`WirelessHardwareEnabled`) também.
+
+Antes de desligar, a sessão pergunta duas coisas: se o Wi-Fi está ligado (`isWiFiOn`) e se o computador segue na
+internet sem ele (`keepsInternetWithoutWiFi`; no Linux, um cabo conectado em que o NetworkManager vê a internet
+inteira). Com o cabo não há aviso. Se uma das duas leituras não responde, nada é desligado. No Linux, um serviço que
+para de responder tem uns 3 s antes de o pedido virar `unanswered`.
 
 Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
 `OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
