@@ -89,6 +89,8 @@ struct PauseDraftReviewTests {
         let source = SwitchingScreen(frame: ScreenFrame(
             id: 1, display: DisplayID(rawValue: 1), capturedAt: Date(), frameInPoints: Rect(x: 0, y: 0, width: 10, height: 10),
             scale: 1, image: picture)) {
+                // The front changes only once the reading was told Safari: told the password manager, it drafts nothing.
+                _ = await waitUntil { reader.resolutionsAnswered > 0 }
                 reader.setSnapshots([page], frontmost: vault)
             }
         // These two limits run on the real clock. Past the reuse window a stalled machine reads the screen again, now with
@@ -102,9 +104,10 @@ struct PauseDraftReviewTests {
             voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
         await coordinator.beginPanelSpeech(handsOverPartials: true)
         await coordinator.speculate(partial: spoken())
-        _ = await waitUntil(timeout: .seconds(2)) { generator.starts >= 1 }
+        // What was not sent says something only once the draft has left.
+        try #require(await waitUntil { generator.starts >= 1 }, "the draft left")
         let front = try await reader.frontmostApplication()
-        #expect(front == vault, "the draft never left with the password manager in front")
+        #expect(front == vault, "the password manager came forward while the picture was taken")
         #expect(!generator.images.contains(picture), "the picture of the password manager left the Mac during the speech")
         await coordinator.stop()
     }
@@ -113,10 +116,10 @@ struct PauseDraftReviewTests {
 /// Takes the picture after `onCapture`: what is in front may have changed since the tree was read.
 final class SwitchingScreen: ScreenSource, @unchecked Sendable {
     private let frame: ScreenFrame
-    private let onCapture: @Sendable () -> Void
-    init(frame: ScreenFrame, onCapture: @escaping @Sendable () -> Void) { self.frame = frame; self.onCapture = onCapture }
+    private let onCapture: @Sendable () async -> Void
+    init(frame: ScreenFrame, onCapture: @escaping @Sendable () async -> Void) { self.frame = frame; self.onCapture = onCapture }
     func displays() async throws -> [DisplayInfo] { [] }
-    func capture(_ config: CaptureConfiguration) async throws -> ScreenFrame { onCapture(); return frame }
+    func capture(_ config: CaptureConfiguration) async throws -> ScreenFrame { await onCapture(); return frame }
     func frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error> { AsyncThrowingStream { _ in } }
     func setActivity(_ level: CaptureActivity) async {}
 }
