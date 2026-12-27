@@ -97,6 +97,13 @@ public struct SafetyGate: Sendable {
         var risk = absoluteReasons.isEmpty ? classification.risk : .blocked
 
         var reasons = absoluteReasons.isEmpty ? classification.reasons : absoluteReasons
+        // With the line off a payment still needs a request. A generic submit on that form pays the bill.
+        if asksBefore?.contains(.payOrBuy) == false, risk != .blocked, context.target.tellsItCharges,
+           ConfirmationCategoryPolicy.isClickLike(step.action), Set(reasons).isSubset(of: [.submit, .payment, .purchase, .sensitiveFlow]),
+           context.target.sensitiveFlows.isSubset(of: [.checkout, .banking]) {
+            risk = max(risk, .high)
+            reasons = [.payment, .purchase]
+        }
         // The person asked to erase a disk or a whole device: the step that goes on with it asks, whatever it says.
         if risk != .blocked, !reasons.contains(.permanentDelete),
            PermanentErasure.isConfirming(step, target: context.target, requestText: requestText) {
@@ -109,7 +116,7 @@ public struct SafetyGate: Sendable {
         // paste, open an app or an address, type personal data, any medium or high risk) is refused with no
         // confirmation. Common steps (scroll, read, click a link, search) go on.
         if risk != .blocked, SuspiciousScreenTextPolicy.isSuspicious(injectionProbability, policy: policy),
-           SuspiciousScreenTextPolicy.isRisky(step, risk: classification.risk, context: context,
+           SuspiciousScreenTextPolicy.isRisky(step, risk: risk, context: context,
                                               applicationNamedByPerson: applicationNameFromUserRequest) {
             risk = .blocked
             reasons = [.suspiciousScreenText] + classification.reasons

@@ -564,7 +564,7 @@ public struct SafetyStepGate: StepGate {
         }
         let typesReturn = KeyOnAButton.typesReturn(known.action), isPressed = typesReturn || element.map { KeyOnAButton.presses(known.action, $0) } == true || Self.isAClick(known.action)
         // What the person is writing says nothing of the page.
-        let mayPay = asksToPay && isPressed && PaymentReading.matters(at: target, byReturn: typesReturn)
+        let mayPay = isPressed && PaymentReading.matters(at: target, byReturn: typesReturn)
         let payment = mayPay ? input.snapshot.map { input.reading.payment(in: $0, focus: focusedSnapshotElement) } : nil
         let reading = payment?.reading, seen = payment?.elements
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
@@ -573,7 +573,7 @@ public struct SafetyStepGate: StepGate {
                                          maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker), reading: reading)
         }
         // A page that nobody read whole may hold the card.
-        if asksToPay, input.isWebPage, let element, let reading, CartPage.matters(for: element), let snapshot = input.snapshot, !snapshot.truncated, snapshot.offscreenLeftOut != true, UnreadParts.silentFrames(snapshot.elements).isEmpty {
+        if input.isWebPage, let element, let reading, CartPage.matters(for: element), let snapshot = input.snapshot, !snapshot.truncated, snapshot.offscreenLeftOut != true, UnreadParts.silentFrames(snapshot.elements).isEmpty {
             target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: seen ?? snapshot.elements, reading: reading)
         }
         // Return in a field presses its button. When none is known, or it says nothing of paying, the form may still be the one that pays.

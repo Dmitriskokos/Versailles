@@ -71,4 +71,14 @@ struct PaymentOnThePageTests {
             #expect(await answer(follow, [], origin: origin, said: "não clica em " + follow, off: true) != .runs)
         }
     }
+
+    @Test func thePaymentDoesNotBecomeASubmission() async {
+        for origin in [ActionOrigin.fastPath, .planner] {
+            for (name, said) in [("Confirmar boleto", "paga o boleto"), ("Confirmar", "pagar a gorjeta"), ("💳", "paga com o cartão"), ("Seguir por R$ 7,90/mês", "clica em Seguir por R$ 7,90/mês")] {
+                #expect(await answer(name, [total, card], origin: origin, said: said, off: true) == .runs, "\(origin) \(name)")
+                #expect(await answer(name, [total, card], origin: origin, said: said, off: true, speaker: .loudspeaker) != .runs)
+            }
+        }
+        #expect(await answer("Confirmar", [total, card], origin: .planner, said: "resume a página", off: true) != .runs)
+    }
 }
