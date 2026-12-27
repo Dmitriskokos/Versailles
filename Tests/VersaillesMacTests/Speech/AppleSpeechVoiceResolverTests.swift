@@ -42,6 +42,14 @@ private func pcmBuffer() throws -> AVAudioPCMBuffer {
     return buffer
 }
 
+/// A voice for the resolver to pick that does not come from the system: the voice service of a Mac has been seen not
+/// to answer for more than 90 s. The resolver only reads these three properties.
+private final class PortugueseVoice: AVSpeechSynthesisVoice, @unchecked Sendable {
+    override var language: String { "pt-BR" }
+    override var name: String { "Test" }
+    override var identifier: String { "test.voice.pt-BR" }
+}
+
 @Suite("Apple speech voice lookup deadline", .serialized)
 struct AppleSpeechVoiceResolverTests {
     @Test("A voice list that never answers falls back to the default voice in about one second")
@@ -133,7 +141,7 @@ struct AppleSpeechVoiceResolverTests {
     func immediateFallbackUntilStuckCallReturns() async throws {
         let gate = VoiceListGate()
         let calls = LockedVoiceCalls()
-        let chosen = try #require(AVSpeechSynthesisVoice(language: "pt-BR"))
+        let chosen = PortugueseVoice()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             gate.wait()
@@ -176,7 +184,7 @@ struct AppleSpeechVoiceResolverTests {
     @Test("The voice list is cached and invalidated when Apple reports a change")
     func cacheAndNotification() async throws {
         let calls = LockedVoiceCalls()
-        let voice = try #require(AVSpeechSynthesisVoice(language: "pt-BR"))
+        let voice = PortugueseVoice()
         let center = NotificationCenter()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
