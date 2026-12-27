@@ -280,4 +280,37 @@ struct ShellChannelTests {
         program.waitUntilExit()
         #expect(program.terminationStatus == 0, "\(said.suffix(600))")
     }
+
+    @Test("The time of a question counts from when it is asked, also when the loop of the bus never got to it")
+    func timeWithNoLoop() async {
+        let waiting = SessionBus.Waiting("Call", timeout: .milliseconds(50))
+        await #expect(throws: VersaillesError.system(operation: "Call", code: 24)) { try await withCheckedThrowingContinuation { _ = waiting.begin($0) } }
+        #expect(waiting.isOver)
+        await #expect(throws: CancellationError.self, "asked after it was over") { try await withCheckedThrowingContinuation { _ = waiting.begin($0) } }
+    }
+
+    @Test("Who gives up on a question does not wait for its answer")
+    func cancelled() async throws {
+        // A picture is written down away from the loop, which the other tests need.
+        let never = DispatchSemaphore(value: 0), shell = FakeShell(picture: Data(), whenToWrite: never), file = Pipe()
+        let asking = Task {
+            try await shell.way.call(GnomeShell.name, GnomeShell.path, GnomeShell.name, "Picture", [.handle(0), .flag(false)],
+                                     files: [file.fileHandleForWriting.fileDescriptor], timeout: .seconds(20))
+        }
+        await shell.wasAsked("Picture")
+        let began = ContinuousClock.now
+        asking.cancel()
+        await #expect(throws: CancellationError.self) { try await asking.value }
+        #expect(began.duration(to: .now) < .seconds(2))
+        never.signal()
+        shell.close()
+    }
+
+    @Test("Of the questions that come together only the first wakes the loop")
+    func gathered() {
+        var gathered = SessionBus.Gathered<Int>()
+        #expect([1, 2, 3].map { gathered.add($0) } == [true, false, false])
+        #expect(gathered.take() == [1, 2, 3])
+        #expect(gathered.add(4) && gathered.take() == [4] && gathered.take().isEmpty)
+    }
 }
