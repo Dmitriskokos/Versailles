@@ -21,7 +21,7 @@ enum PurchaseClick {
         // Only the name can decline. A hint can describe the other choice in the dialog.
         let namesOnButton = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
         let primary = namesOnButton.isEmpty ? [element.value].compactMap { $0 } : namesOnButton
-        if !primary.isEmpty, primary.allSatisfy({ givesUp([words(ShortcutHint.removed($0))]) }) { return false }
+        if !primary.isEmpty, primary.allSatisfy({ givesUp(words(ShortcutHint.removed(from: $0))) }) { return false }
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
@@ -87,12 +87,12 @@ enum PurchaseClick {
     // MARK: What a name says
 
     /// "Cancelar consulta", "Cancel order", "Agora não", with nothing else in it that pays. "Não, continuar sem seguro" goes on.
-    private static func givesUp(_ texts: [[String]]) -> Bool {
-        let rest = texts.map { $0.filter { !atOnce.contains($0) } }
-        // "Cancel order" cancels the order, as "Cancelar pedido" does.
-        func pays(_ words: ArraySlice<String>) -> Bool { words.contains { (paying.contains($0) || buying.contains($0)) && !nouns.contains($0) } }
-        if rest.contains(where: { $0.first.map(ActionVerbs.cancel.contains) == true }) { return !rest.contains { pays($0.dropFirst()) } }
-        return rest.contains { $0.first.map(["nao", "not", "no"].contains) == true } && !rest.contains { pays($0[...]) || !goingOn.isDisjoint(with: $0.dropFirst()) }
+    private static func givesUp(_ words: [String]) -> Bool {
+        let rest = words.filter { !atOnce.contains($0) }
+        guard let first = rest.first else { return false }
+        func pays(_ word: String) -> Bool { (paying.contains(word) || buying.contains(word)) && !nouns.contains(word) }
+        if ActionVerbs.cancel.contains(first) { return !rest.dropFirst().contains(where: pays) }
+        return ["nao", "not", "no"].contains(first) && !rest.contains(where: pays) && goingOn.isDisjoint(with: rest.dropFirst())
     }
 
     /// Whether one of the orders a piece gives spends the money: "Revisar e pagar" gives two.
