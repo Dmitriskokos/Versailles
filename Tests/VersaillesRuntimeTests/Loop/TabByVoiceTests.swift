@@ -80,6 +80,27 @@ struct TabStripResolutionTests {
         #expect(resolve(.tab(.position(5)), screen) == .needsPlanner)
     }
 
+    /// With a tab out of sight not all have a frame, and the tree is taken as it comes, in the order of the screen.
+    @Test func aStripWithATabOutOfSightKeepsTheTreeOrder() {
+        // The first two tabs are on screen; the last two are out of sight and have no frame.
+        // The tree lists them in the order of the screen, and that order is kept.
+        let titles = ["Receitas", "Futebol", "Clima", "Viagem"]
+        let elements = [element("w", .window, "AXWindow", depth: 0), element("g", .group, "AXTabGroup", depth: 1)]
+            + titles.enumerated().map { index, title in
+                var item = tab("t\(index + 1)", title, x: Double(index) * 110, selected: index == 0)
+                if index >= 2 { item.frame = nil }  // out of sight: the strip has no room for it
+                return item
+            }
+        let screen = snapshot(elements)
+        #expect(resolve(.tab(.position(1)), screen) == pressed("t1"))
+        #expect(resolve(.tab(.position(3)), screen) == pressed("t3"))
+        #expect(resolve(.tab(.last), screen) == pressed("t4"))
+        #expect(resolve(.tab(.secondToLast), screen) == pressed("t3"))
+        // By name it works the same, in sight or not.
+        #expect(resolve(named("clima"), screen) == pressed("t3"))
+        #expect(resolve(named("viagem"), screen) == pressed("t4"))
+    }
+
     /// Everything on screen was read, and tabs of the page out of sight were not: the last one read may not be the last.
     @Test func theLastTabOfAPageIsNotGuessedWhenSomethingOutOfSightWasLeftOut() {
         let editor = AppRef(bundleID: "com.example.editor", name: "Editor", pid: 44)

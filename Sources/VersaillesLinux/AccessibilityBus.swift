@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import VersaillesCore
 import VersaillesPlatform
 
@@ -172,7 +173,14 @@ final class AccessibilityBus: Sendable {
 
     /// The first half says whether the object matters; the second, what it says.
     /// - Parameter hiddenToo: no leaves what does not show at its states, for the menus of a large program have hundreds.
-    private func outline(_ object: Accessible, parent: Int?, depth: Int, hiddenToo: Bool = true) async -> AccessibleNode? {
+    private func outline(_ object: Accessible, parent: Int?, depth: Int, hiddenToo: Bool = true, listed: AccessibleListing.Item? = nil) async -> AccessibleNode? {
+        if let listed {
+            var node = AccessibleNode(object: object, role: listed.role, states: listed.states, parent: parent, depth: depth)
+            node.interfaces = listed.interfaces
+            node.extents = await extents(of: object)
+            if let size = node.extents?.size, size.width < 0 || size.height < 0 { node.extents = nil }
+            return node
+        }
         guard let states = await states(of: object) else { return nil }
         guard hiddenToo || states.contains(.showing) else { return AccessibleNode(object: object, role: 0, states: states, parent: parent, depth: depth) }
         async let extents = states.contains(.showing) ? placed(object) : extents(of: object)
@@ -202,24 +210,32 @@ final class AccessibilityBus: Sendable {
     static func isYetToBePlaced(_ extents: Rect?) -> Bool { extents?.size.width == -1 }
 
     /// - Parameter wholeText: of a field just written into; a long document is otherwise read up to a point.
-    private func filled(_ outline: AccessibleNode, wholeText: Bool = false) async -> AccessibleNode {
+    private func filled(_ outline: AccessibleNode, wholeText: Bool = false, listed: AccessibleListing.Item? = nil) async -> AccessibleNode {
         let object = outline.object
         let isField = Self.fields.contains(outline.role) || outline.states.contains(.editable)
-        async let name = name(of: object)
-        async let description = property(object, Interface.accessible, "Description")?.text
+        async let said: (name: String, description: String) = if let listed { (listed.name, listed.description) } else { await words(of: object) }
         async let actions = outline.offers(Interface.action) ? actions(of: object) : []
         async let range = outline.offers(Interface.value) && AccessibleKind.withRange.contains(outline.role) ? range(of: object) : nil
         // What is in a password field is not asked for, not even to be thrown away.
         async let text = outline.isSecret ? nil : words(of: outline, isField: isField, wholeText: wholeText)
         async let placeholder = isField ? placeholder(of: object) : nil
         var node = outline
-        node.name = await name
-        node.description = await description ?? ""
+        (node.name, node.description) = await said
         node.actions = await actions
         node.range = await range
         node.text = await text
         node.placeholder = await placeholder
+        // Listed as a field like any other, it may have become one of a password before its text was asked for.
+        if listed != nil, isField, node.text?.isEmpty == false, await role(of: object).map({ $0 == AccessibleKind.passwordText }) ?? true {
+            (node.role, node.text) = (AccessibleKind.passwordText, nil)
+        }
         return node
+    }
+
+    private func words(of object: Accessible) async -> (name: String, description: String) {
+        async let name = name(of: object)
+        async let description = property(object, Interface.accessible, "Description")?.text
+        return await (name, description ?? "")
     }
 
     private static let fields: Set<Int> = [11, 52, 60, 61, 76, 77, 79, 94, 96]
@@ -257,9 +273,10 @@ final class AccessibilityBus: Sendable {
     /// - Parameter isEnlarged: some screen shows everything larger; see `scale(ofPage:in:)`.
     /// - Parameter onlyPlaces: neither what the elements say nor the cells of the long lists and of the sheets.
     /// - Parameter pastItsEdges: what says that it shows is read wherever it says that it is.
+    /// - Parameter listing: of a program that gives one, not to ask again what it says.
     func tree(from root: Accessible, maxElements: Int, maxInPage: Int? = nil, maxDepth: Int, includeOffscreen: Bool, isEnlarged: Bool,
-              onlyPlaces: Bool = false, pastItsEdges: Bool = false) async -> Tree {
-        guard let first = await outline(root, parent: nil, depth: 0) else { return Tree() }
+              onlyPlaces: Bool = false, pastItsEdges: Bool = false, listing: AccessibleListing? = nil) async -> Tree {
+        guard let first = await outline(root, parent: nil, depth: 0, listed: listing?.items[root]) else { return Tree() }
         var tree = Tree()
         // The scale of the page each is in, nil outside of pages.
         var nodes = [first], pages: [Double?] = [first.role == AccessibleKind.webDocument ? 1 : nil], level = [0]
@@ -267,14 +284,22 @@ final class AccessibilityBus: Sendable {
         let area = pastItsEdges ? nil : first.extents
         while !level.isEmpty, nodes[level[0]].depth < maxDepth {
             var next: [Int] = []
-            let families = await together(level) { [nodes] in ($0, await self.contents(of: nodes[$0], in: area, withCells: !onlyPlaces)) }
+            let families = await together(level) { [nodes] index -> (Int, [Accessible]?) in
+                if let listing { return (index, listing.children[nodes[index].object] ?? []) }
+                return (index, await self.contents(of: nodes[index], in: area, withCells: !onlyPlaces))
+            }
             tree.unread = tree.unread || families.contains { $0.1 == nil }
             let asked = families.flatMap { parent, children in (children ?? []).map { (parent, $0) } }
             let depth = nodes[level[0]].depth + 1
             for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
-                let read = await together(part) { await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen) }
+                let read = await together(part) { [nodes] in
+                    await self.outline($0.1, parent: $0.0, depth: depth,
+                                       hiddenToo: Self.readsHiddenChildren(includeOffscreen: includeOffscreen, onlyPlaces: onlyPlaces,
+                                                                          parentRole: nodes[$0.0].role),
+                                       listed: listing?.items[$0.1])
+                }
                 tree.unread = tree.unread || read.contains { $0 == nil }
                 for case var node? in read {
                     let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
@@ -284,6 +309,13 @@ final class AccessibilityBus: Sendable {
                     if nodes[node.parent!].role == AccessibleKind.document { node.states.set(.focused, false) }
                     if let scale { node.extents = node.extents?.divided(by: scale) }
                     if !includeOffscreen, isOffscreen(node, in: area) {
+                        // A tab the strip has no room for is still asked for, by its name or its number. It is apart from the limit: with
+                        // some left out, another would be taken for the last one.
+                        if Self.keepsOffscreenTab(onlyPlaces: onlyPlaces, isInPage: page, node: node, parent: nodes[node.parent!]) {
+                            nodes.append(node)
+                            pages.append(nil)
+                            continue
+                        }
                         tree.leftOutOffscreen = tree.leftOutOffscreen || (page && node.states.contains(.visible))
                         continue
                     }
@@ -298,7 +330,7 @@ final class AccessibilityBus: Sendable {
         }
         // The last level was not asked what it holds.
         tree.unread = tree.unread || tree.truncated || !level.isEmpty
-        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0) })
+        tree.nodes = Self.inReadingOrder(onlyPlaces ? nodes : await together(nodes) { await self.filled($0, listed: listing?.items[$0.object]) })
         return tree
     }
 
@@ -373,6 +405,18 @@ final class AccessibilityBus: Sendable {
         return extents.intersection(area) == nil
     }
 
+    /// Whether the children of a node are read even when the program hides them: a tab strip scrolls, and the tabs it has
+    /// no room for are still asked for by name or by number.
+    static func readsHiddenChildren(includeOffscreen: Bool, onlyPlaces: Bool, parentRole: Int) -> Bool {
+        includeOffscreen || !onlyPlaces && parentRole == AccessibleKind.tabs
+    }
+
+    /// Whether a node outside the window stays in the tree: an open tab of a strip, which is asked for by name or number.
+    /// It is apart from the element limit, for with some left out another would be taken for the last one.
+    static func keepsOffscreenTab(onlyPlaces: Bool, isInPage: Bool, node: AccessibleNode, parent: AccessibleNode) -> Bool {
+        !onlyPlaces && !isInPage && node.isOpenTab(of: parent)
+    }
+
     private static func inReadingOrder(_ nodes: [AccessibleNode]) -> [AccessibleNode] {
         var children = [[Int]](repeating: [], count: nodes.count)
         for (index, node) in nodes.enumerated() { if let parent = node.parent { children[parent].append(index) } }
@@ -422,13 +466,135 @@ final class AccessibilityBus: Sendable {
         return told
     }
 
+    /// How late a program usually tells, and how late with other programs in the way, and whether it tells sooner when asked.
+    struct Lateness: Sendable { var usual: Duration, busy: Duration, isAsked: Bool }
+
+    /// How long after something is drawn in a window its program may still be about to tell of it, when that is long. Browsers draw a page first,
+    /// and the more came with it, the later they tell: Chrome took 0.7 s with 2000 lines, and 0.9 s when the computer had no processor to spare.
+    func lateness(of window: ShellWindow) async -> Lateness? {
+        for candidate in Self.alike(await siblings(of: window), window) {
+            switch await toolkit(of: candidate.object) {
+            case "Chromium": return Lateness(usual: .milliseconds(1000), busy: .milliseconds(1500), isAsked: true)
+            case "Gecko": return Lateness(usual: .milliseconds(100), busy: .milliseconds(200), isAsked: false)
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// What a window has yet to tell of what was drawn in it.
+    enum Untold: Sendable { case nothing, places, unknown }
+
+    /// Has Chrome tell at once all it has left to tell of the pages in a window. Asked what is at a point it asks the page there, and before that
+    /// answers it tells everything that changed, unless it is already telling something: that is let through first. A frame of another site is a
+    /// page of its own, asked through the ones around it. Things that only moved may still wait for `placesLate`, so with a password anywhere the
+    /// places are not known.
+    /// - Parameter hasChanged: whether something may be left to tell of what is at a place of the screen.
+    func hurry(_ window: ShellWindow, until limit: ContinuousClock.Instant, hasChanged: @escaping @Sendable (Rect) -> Bool) async -> Untold {
+        let candidates = Self.alike(await siblings(of: window), window)
+        guard candidates.count == 1, let holder = candidates.first, await toolkit(of: holder.object) == "Chromium" else { return .unknown }
+        let layout = window.layout(root: holder.extents)
+        var asked: Set<Accessible> = []
+        async let clear = PageRest.clear(browser: window.pid, until: limit)
+        // A frame may come to be known only after the page around it told of it.
+        for _ in 0..<3 {
+            guard let told = await pages(in: holder.object) else { return .unknown }
+            let left = told.pages.filter { !asked.contains($0.object) && ($0.around.isEmpty || hasChanged(layout.onScreen($0.place))) }
+            guard let threads = await clear else { return .unknown }
+            if left.isEmpty {
+                guard !asked.isEmpty, PageRest.areStill(threads, of: window.pid) else { return .unknown }
+                return told.hasAField ? .places : .nothing
+            }
+            let around = left.reduce(into: Set<Accessible>()) { $0.formUnion($1.around) }, inner = left.filter { !around.contains($0.object) }
+            guard inner.count <= 6 else { return .unknown }
+            for round in 0..<inner.count {
+                // Chrome keeps the last answer alone: the last to be asked is another each time, and then it is seen whether the question got there.
+                let last = inner[round % inner.count], others = inner.filter { $0.object != last.object }
+                guard await PageRest.after(threads, browser: window.pid, until: limit, {
+                    let wereAsked = await self.together(others) { await self.whatIsAt(the: $0) != nil }.allSatisfy { $0 }
+                    return await self.whatIsAt(the: last) != nil && wereAsked
+                }) else { return .unknown }
+                if !last.around.isEmpty { guard let found = await whatIsAt(the: last), await holds(last.object, found) else { return .unknown } }
+            }
+            asked.formUnion(left.map(\.object))
+        }
+        return .unknown
+    }
+
+    /// A page or a frame with one, where it is in its window and the ones it is in.
+    private struct Page: Sendable { var object: Accessible, place: Rect, around: Set<Accessible> }
+
+    private func whatIsAt(the page: Page) async -> Accessible? {
+        // In the middle of a frame is what it has; at the edge of the window is its border.
+        let point = page.around.isEmpty ? Point(x: page.place.minX + 1, y: page.place.minY + 1) : page.place.center
+        return try? await ask(page.object, Interface.component, "GetAccessibleAtPoint", [.int(Int32(point.x)), .int(Int32(point.y)), Self.ofWindow])[0].flatMap(Accessible.init)
+    }
+
+    private func holds(_ page: Accessible, _ object: Accessible) async -> Bool {
+        var current = object
+        for _ in 0..<80 where current != page {
+            guard let parent = await parent(of: current) else { return false }
+            current = parent
+        }
+        return current == page
+    }
+
+    /// For how long Chrome may keep to itself that something moved: half a second since it last told of one that did.
+    static let placesLate = Duration.milliseconds(510)
+
+    /// The pages of a window that show, and whether there is a password in any, seen or not.
+    private func pages(in window: Accessible) async -> (pages: [Page], hasAField: Bool)? {
+        guard let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)),
+              case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
+              told.count < Self.mostInAWindow else { return nil }
+        let parts = await together(objects) { ($0, await self.role(of: $0)) }
+        guard !parts.contains(where: { $0.1 == nil }) else { return nil }
+        let documents = Set(parts.filter { $0.1 == AccessibleKind.webDocument }.map(\.0))
+        let pages = await together(Array(documents)) { page -> (shows: Bool, page: Page?) in
+            guard await self.states(of: page)?.contains(.showing) != false else { return (false, nil) }
+            var around: Set<Accessible> = [], current = page
+            for _ in 0..<80 where current != window {
+                guard let parent = await self.parent(of: current) else { return (true, nil) }
+                if documents.contains(parent) { around.insert(parent) }
+                current = parent
+            }
+            guard current == window, let place = await self.extents(of: page), abs(place.minX) < 1e6, abs(place.minY) < 1e6 else { return (true, nil) }
+            return (true, Page(object: page, place: place, around: around))
+        }.filter(\.shows)
+        // One that nobody knows where it is may be anywhere.
+        guard !pages.isEmpty, pages.allSatisfy({ $0.page != nil }) else { return nil }
+        // Of a frame, what shows of it in the ones around. In a few points across there is no field.
+        let places = Dictionary(uniqueKeysWithValues: pages.compactMap { $0.page }.map { ($0.object, $0.place) })
+        let seen = pages.compactMap(\.page).compactMap { page -> Page? in
+            guard let place = page.around.reduce(page.place as Rect?, { left, one in places[one].flatMap { left?.intersection($0) } }) else { return nil }
+            guard page.around.isEmpty || ShellDrawn.mayHoldAField(place) else { return nil }
+            return Page(object: page.object, place: place, around: page.around)
+        }
+        return (seen, parts.contains { $0.1 == AccessibleKind.passwordText })
+    }
+
+    private static let moving = matches([AccessibleKind.animation, AccessibleKind.canvas, AccessibleKind.image, AccessibleKind.progressBar, AccessibleKind.video],
+                                        [.showing], most: 100)
+
+    /// Where a browser says that there are pictures and films, which change by themselves.
+    func films(in window: ShellWindow, isEnlarged: Bool) async -> [Rect] {
+        await together(Self.alike(await siblings(of: window), window)) { candidate in
+            let told = try? await self.ask(candidate.object, Interface.collection, "GetMatches", Self.moving, timeout: .seconds(2))
+            let films = await self.together((told?[0]?.list ?? []).compactMap(Accessible.init)) { await self.browserPart($0, isEnlarged: isEnlarged).place }
+            return films.compactMap { $0 }.map(window.layout(root: candidate.extents).onScreen)
+        }.flatMap { $0 }
+    }
+
     /// What a few questions tell of the passwords in a window of GTK 4. Of the other programs, some leave things out of the list.
-    private func verdict(on window: Accessible, toolkit: String) async -> AccessibleListing.Verdict {
-        guard toolkit == "GTK" else { return .unsure(passwords: [], unread: []) }
+    private func verdict(on window: Accessible, toolkit: String) async -> (verdict: AccessibleListing.Verdict, whole: AccessibleListing?) {
+        guard toolkit == "GTK" else { return (.unsure(passwords: [], unread: []), nil) }
         let cache = Accessible(program: window.program, path: "/org/a11y/atspi/cache")
         return await AccessibleListing.verdict(on: window, list: { try? await ask(cache, "org.a11y.atspi.Cache", "GetItems", timeout: .seconds(2)) },
                                                children: { await together($0) { ($0, await self.childrenTold(by: $0)) } })
     }
+
+    /// All that a window of GTK 4 has, in a few questions. Nil when that is not known: it is then read object by object.
+    func listing(of window: Accessible) async -> AccessibleListing? { await verdict(on: window, toolkit: await toolkit(of: window)).whole }
 
     func process(of object: Accessible) async -> Int32? {
         guard let bus = try? await connection.bus() else { return nil }
@@ -666,47 +832,132 @@ final class AccessibilityBus: Sendable {
 
     /// The password fields that show in a window, on the screen. Nil when nobody can tell: its program shows nothing to assistive technologies,
     /// did not answer, or has more in the window than is read.
-    func secrets(of window: ShellWindow, isEnlarged: Bool) async -> [Rect]? {
+    func secrets(of window: ShellWindow, isEnlarged: Bool) async -> Private? {
         // Of two that may be the one, both.
-        var found: [Rect] = [], candidates = Self.alike(await siblings(of: window), window)
+        var found = Private(), candidates = Self.alike(await siblings(of: window), window)
         if candidates.isEmpty { return nil }
         candidates = await together(candidates) { await self.wake($0.object); return $0 }
         for (candidate, fields) in await together(candidates, { ($0, await self.secrets(in: $0.object, isNormal: window.kind == 0, isEnlarged: isEnlarged)) }) {
             guard let fields else { return nil }
-            found += fields.map(window.layout(root: candidate.extents).onScreen)
+            let layout = window.layout(root: candidate.extents)
+            found.fields += fields.fields.map(layout.onScreen)
+            found.untold += fields.untold.map(layout.onScreen)
         }
         return found
     }
 
+    /// What of a window is not for a picture: the password fields, and the places with nothing told where a browser does not tell everything.
+    struct Private: Equatable, Sendable {
+        var fields: [Rect] = [], untold: [Rect] = []
+    }
+
     /// - Parameter isNormal: it is no dialog nor menu.
-    private func secrets(in window: Accessible, isNormal: Bool, isEnlarged: Bool) async -> [Rect]? {
+    private func secrets(in window: Accessible, isNormal: Bool, isEnlarged: Bool) async -> Private? {
         let toolkit = await toolkit(of: window)
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
         if ["Gecko", "Chromium"].contains(toolkit), let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)) {
             guard case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
                   told.count < Self.mostInAWindow else { return nil }
+            async let untold = isNormal ? behindNotices(in: window, isEnlarged: isEnlarged) : []
             let found = Self.passwords(in: await together(objects) { await self.browserPart($0, isEnlarged: isEnlarged) })
+            guard let untold = await untold else { return nil }
             // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
-            if found.sawAPage { return found.fields }
+            let fields = found.sawAPage ? found.fields
+                : await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && (toolkit == "Chromium" || untold.isEmpty))
+            return fields.map { Private(fields: $0, untold: untold) }
         }
-        return await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && toolkit == "Chromium")
+        return await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && toolkit == "Chromium").map { Private(fields: $0) }
+    }
+
+    private static let notices = matches([AccessibleKind.alert, AccessibleKind.dialog, AccessibleKind.panel, AccessibleKind.notification],
+                                         [.modal, .showing], most: 20)
+
+    /// The most things of a page looked at around a notice. What is beyond them counts as not told.
+    private static let telling = matches(Array(Seen.words.union(Seen.controls)), [.showing], most: 400)
+
+    /// Where the pages with a notice that lets nothing behind it be used show something nobody tells of. Browsers may leave out what is behind,
+    /// all of it or part: a password there is in no list. Of a notice of the browser itself, the window. Nil when it does not say.
+    private func behindNotices(in window: Accessible, isEnlarged: Bool) async -> [Rect]? {
+        guard let answer = try? await ask(window, Interface.collection, "GetMatches", Self.notices, timeout: .seconds(2)),
+              case let .list(told)? = answer[0], case let notices = told.compactMap(Accessible.init), notices.count == told.count else { return nil }
+        guard !notices.isEmpty else { return [] }
+        let holders = await together(notices) { await self.holder(ofNotice: $0, in: window) }
+        let pages = Dictionary(holders.compactMap { $0 }, uniquingKeysWith: { first, _ in first })
+        guard !holders.contains(where: { $0 == nil }) else { return nil }
+        let untold = await together(Array(pages)) { page, place -> [Rect] in
+            let told = try? await self.ask(page, Interface.collection, "GetMatches", Self.telling, timeout: .seconds(2))
+            let seen = await self.together((told?[0]?.list ?? []).compactMap(Accessible.init)) { await self.seen($0, isEnlarged: isEnlarged) }
+            return Self.untold(in: place, told: seen.compactMap { $0 })
+        }
+        return untold.flatMap { $0 }
+    }
+
+    /// The page a notice is in and where it is drawn, or the whole window when it is in none.
+    private func holder(ofNotice notice: Accessible, in window: Accessible) async -> (Accessible, Rect)? {
+        var current = notice
+        for _ in 0..<80 where current != window {
+            let here = current
+            async let told = role(of: here), above = parent(of: here)
+            let role = await told
+            guard role != nil, let parent = await above else { return nil }
+            if role == AccessibleKind.webDocument { return await placed(parent).map { (here, $0) } }
+            current = parent
+        }
+        return current == window ? await placed(window).map { (window, $0) } : nil
+    }
+
+    /// Something a browser tells of.
+    struct Seen {
+        /// Only what may have letters of its own, or is there to be used. A box may have something inside that nobody tells of.
+        static let words = AccessibleKind.wordsInText
+        static let controls: Set<Int> = [7, 11, 26, 27, 42, 43, 44, 48, 51, 52, 60, 61, 62, 76, 77, 79, 103]
+
+        var role: Int, place: Rect
+        var hasWords = false, isNamed = false, isWhole = true, isEditable = false
+
+        /// Whether it is what is seen there. What takes most of a page and is no field is what dims the rest, and tells nothing of what is behind.
+        func tells(in holder: Rect) -> Bool {
+            func size(_ rect: Rect) -> Double { rect.size.width * rect.size.height }
+            guard role != AccessibleKind.passwordText else { return false }
+            return isEditable || size(place) < size(holder) / 2 && (hasWords || isWhole && (isNamed || Self.controls.contains(role)))
+        }
+    }
+
+    private func seen(_ object: Accessible, isEnlarged: Bool) async -> Seen? {
+        guard let node = await outline(object, parent: nil, depth: 0), node.states.contains(.showing) else { return nil }
+        async let place = isEnlarged ? browserPart(object, isEnlarged: true).place : node.extents
+        async let text = node.offers(Interface.text) && !node.isSecret ? text(of: object, limit: 200) : nil
+        async let name = name(of: object), inside = childrenTold(by: object)
+        guard let place = await place else { return nil }
+        let hasWords = await text?.unicodeScalars.contains { !$0.properties.isWhitespace && $0 != TextNode.mark && $0 != FieldText.filling } == true
+        return Seen(role: node.role, place: place, hasWords: hasWords, isNamed: await !name.isEmpty, isWhole: await inside?.isEmpty == true,
+                    isEditable: node.states.contains(.editable))
+    }
+
+    /// The parts of `holder` with nothing of what was told.
+    static func untold(in holder: Rect, told: [Seen]) -> [Rect] {
+        told.filter { $0.tells(in: holder) }.map(\.place)
+            .map { Rect(x: $0.minX - 4, y: $0.minY - 4, width: $0.size.width + 8, height: $0.size.height + 8) }
+            .reduce([holder]) { left, seen in left.flatMap { uncovered($0, by: seen) } }
     }
 
     /// The places of the passwords in a window, read object by object when a few questions do not tell that it has none.
-    /// - Parameter hasAPage: a window of Chrome is there for a page: one that names none did not tell it yet.
+    /// - Parameter hasAPage: a window of a browser is there for a page: one that names none did not tell it yet.
     private func passwords(in window: Accessible, toolkit: String, isEnlarged: Bool, hasAPage: Bool = false, pastItsEdges: Bool = false) async -> [Rect]? {
         var passwords: [Accessible] = [], unread: [Accessible] = []
         // Where a password is matters as soon as the picture is taken: with one there, no question goes before the ones about its place.
         if await !connection.secretive.contains(window) {
-            switch await verdict(on: window, toolkit: toolkit) {
+            switch await verdict(on: window, toolkit: toolkit).verdict {
             case .clear: return []
             case .lost: return nil
             case let .unsure(had, untold): (passwords, unread) = (had, untold)
             }
         }
         let tree = await tree(from: window, maxElements: 1500, maxDepth: 60, includeOffscreen: false, isEnlarged: isEnlarged, onlyPlaces: true, pastItsEdges: pastItsEdges)
-        if hasAPage, !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
+        // Firefox also has windows with no page, as the one of the history: those have no tabs.
+        if hasAPage, toolkit == "Chromium" || tree.nodes.contains(where: { $0.role == AccessibleKind.tabs }),
+           !tree.nodes.contains(where: { $0.role == AccessibleKind.webDocument }) { return nil }
         let fields = Self.passwords(in: tree)
         if toolkit == "GTK", !passwords.isEmpty || !unread.isEmpty || fields?.isEmpty == false { await connection.keep(window) }
         return Self.missing(from: tree, passwords: passwords, unread: unread).isEmpty ? fields : nil
@@ -864,11 +1115,79 @@ final class AccessibilityBus: Sendable {
                 }
             }
         }
+        return (subscriptions + [await telling(on: bus)], program != nil)
+    }
+
+    /// While what it returns is held, the programs tell what changes in them.
+    private func telling(on bus: SessionBus) async -> SessionBus.Subscription {
         let tell: @Sendable (Bool) async -> Void = { [self] isListening in
-            for event in Self.events { _ = try? await registry(isListening ? "RegisterEvent" : "DeregisterEvent", event, on: bus) }
+            // At once: one after the other they are a tenth of a picture.
+            _ = await together(Self.events) { event in try? await self.registry(isListening ? "RegisterEvent" : "DeregisterEvent", event, on: bus) }
         }
         await connection.listen(1, tell)
-        return (subscriptions + [SessionBus.Subscription { [connection] in Task { await connection.listen(-1, tell) } }], program != nil)
+        return SessionBus.Subscription { [connection] in Task { await connection.listen(-1, tell) } }
+    }
+
+    /// What came to show or went away while it is held. A field that lives for less than the time between two readings is in neither.
+    final class Watch: Sendable {
+        struct Heard {
+            var roles: [Accessible: Int] = [:], came: Set<Accessible> = [], went: Set<Accessible> = []
+            /// What had nothing inside when its program first told of it.
+            var empty: Set<Accessible> = []
+
+            /// What came and went at once with something inside, that the program tells nobody of: only the outermost is told.
+            var closed: Set<Accessible> { came.intersection(went).subtracting(empty) }
+        }
+        fileprivate let heard = Mutex(Heard())
+        fileprivate let held = Mutex<[SessionBus.Subscription]>([])
+
+        /// Each program tells it in the order it happened, and before it answers anything asked after.
+        func hear(_ signal: SessionBus.Signal) {
+            heard.withLock { heard in
+                switch (signal.member, signal.values[0]?.text) {
+                case ("AddAccessible", _):
+                    if let told = signal.values[0], let object = Accessible(told[0]), let role = told[7]?.whole {
+                        heard.roles[object] = role
+                        if told[4]?.number == 0 { heard.empty.insert(object) }
+                    }
+                case ("ChildrenChanged", let change?):
+                    guard let child = Accessible(signal.values[3]) else { return }
+                    if change.hasPrefix("add") { heard.came.insert(child) } else { heard.went.insert(child) }
+                case ("StateChanged", "showing"), ("StateChanged", "visible"):
+                    let object = Accessible(program: signal.sender, path: signal.path)
+                    if signal.values[1]?.number == 1 { heard.came.insert(object) } else { heard.went.insert(object) }
+                default: break
+                }
+            }
+        }
+
+        var told: Heard { heard.withLock { $0 } }
+    }
+
+    /// The programs tell it only while somebody asks, and it costs nothing once let go of.
+    func watch() async -> Watch? {
+        guard let bus = try? await connection.bus() else { return nil }
+        let watch = Watch()
+        let heard: @Sendable (SessionBus.Signal) -> Void = { [weak watch] in watch?.hear($0) }
+        let subscriptions = [bus.listen(interface: "org.a11y.atspi.Event.Object", heard),
+                             bus.listen(interface: "org.a11y.atspi.Cache", member: "AddAccessible", heard), await telling(on: bus)]
+        watch.held.withLock { $0 = subscriptions }
+        return watch
+    }
+
+    /// The processes where a password came to show or went away since `watch` began.
+    func processesWithPasswords(in watch: Watch) async -> Set<Int32> {
+        let told = watch.told, closed = told.closed
+        let found = await together(Array(told.came.union(told.went))) { object -> Int32? in
+            var role = told.roles[object]
+            if role == nil { role = await self.role(of: object) }
+            if role != AccessibleKind.passwordText {
+                // In the pages of browsers this is most of what comes and goes: it would cover them all the time.
+                guard closed.contains(object), await !["Gecko", "Chromium"].contains(self.toolkit(of: object)) else { return nil }
+            }
+            return await self.process(of: object)
+        }
+        return Set(found.compactMap { $0 })
     }
 
     private func registry(_ method: String, _ event: String, on bus: SessionBus) async throws {

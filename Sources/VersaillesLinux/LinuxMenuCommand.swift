@@ -8,11 +8,13 @@ import VersaillesRuntime
 /// off, or be an arrow typed in it while the shortcut is held.
 struct LinuxWindowCommand: MenuCommandPressing {
     var shell = GnomeShell()
+    var placed = PlacedWindows.shared
     private struct FullScreen: Encodable, Sendable { var id: UInt64, on: Bool, byKey: Bool }
     /// `part`: x, y, width and height, from 0 to 1, of what is free in the screen of the window.
     private struct Place: Encodable, Sendable { var id: UInt64, part: [Double] }
 
     func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+        placed.forget()
         guard let on = Self.entersFullScreen(titles), let window = try? await shell.state().front, window.pid == app.pid,
               (try? await shell.call(
                 "FullScreen", FullScreen(id: window.id, on: on, byKey: KnownApplications.isBrowser(app.bundleID)), as: Bool.self)) == true
@@ -39,10 +41,21 @@ struct LinuxWindowCommand: MenuCommandPressing {
                 WindowsTrace.log("window: did not go to the half \(side)")
                 return .notPressed
             }
+            placed.wasPlaced(front.id, on: part)
         } catch {
             WindowsTrace.log("window: not put on the half \(side): \(error)")
             return .notPressed
         }
         return .pressed
     }
+
+    /// Whatever is asked of a window next, the one before is not taken back to its place.
+    func mayPlaceWindow(of app: AppRef) async -> Bool {
+        placed.forget()
+        return true
+    }
+
+    func forgetWindows() async { placed.forget() }
+
+    func watchWindow(of app: AppRef, goingTo place: WindowPlace) async { placed.keep(by: shell) }
 }
