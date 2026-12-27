@@ -95,6 +95,7 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         if let window = Self.openWindow(of: resolved) {
             try checkScreen()
             guard await Self.bringForward(window.handle) else {
+                try checkScreen()
                 throw VersaillesError.providerUnavailable(
                     ApplicationOpenFailure.launchFailedReason(resolved.displayName, detail: "Windows kept its window behind"))
             }
@@ -332,27 +333,45 @@ public final class WindowsApplicationController: ApplicationController, @uncheck
         }
         try checkScreen()
         guard await Self.bringForward(window.handle) else {
+            try checkScreen()
             throw VersaillesError.providerUnavailable("Failed to activate application: \(app.name)")
         }
     }
 
-    /// As a click on it in the taskbar. False when Windows keeps it behind.
-    static func bringForward(_ window: HWND) async -> Bool {
+    /// As a click on it in the taskbar. False when Windows keeps it behind, or when the screen is out of reach: a caller
+    /// with a failure to report asks `checkScreen` first, for the reason to be that one.
+    static func bringForward(
+        _ window: HWND,
+        isInReach: @Sendable () -> Bool = { ScreenOutOfReach.now() == nil },
+        ask: @Sendable (HWND, _ isSecondTry: Bool) -> Bool = { WindowsApplicationController.askForTheFront($0, isSecondTry: $1) },
+        hasTheKeys: @Sendable (HWND) -> Bool = { WindowsApplicationController.hasTheKeys($0) },
+        pause: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(20)) }
+    ) async -> Bool {
         // Also what comes a moment after a launch: the screen may have gone meanwhile.
-        guard ScreenOutOfReach.now() == nil else { return false }
+        guard isInReach() else { return false }
         if IsIconic(window) { _ = ShowWindowAsync(window, SW_RESTORE) }
         for isSecondTry in [false, true] {
-            if isSecondTry { takeTheTurn() }
-            // A question the window opened is what gets the keys.
-            guard SetForegroundWindow(GetLastActivePopup(window) ?? window) || isSecondTry else { continue }
+            // The first try may have been waited for, and the screen may have gone meanwhile.
+            guard !isSecondTry || isInReach() else { return false }
+            guard ask(window, isSecondTry) || isSecondTry else { continue }
             // A minimized one has the keys at once, and shows itself only when its program gets to it.
             for _ in 0..<25 {
-                if !IsIconic(window), let front = GetForegroundWindow(),
-                   GetAncestor(front, UINT(GA_ROOTOWNER)) == GetAncestor(window, UINT(GA_ROOTOWNER)) { return true }
-                try? await Task.sleep(for: .milliseconds(20))
+                if hasTheKeys(window) { return true }
+                await pause()
             }
         }
         return false
+    }
+
+    static func askForTheFront(_ window: HWND, isSecondTry: Bool) -> Bool {
+        if isSecondTry { takeTheTurn() }
+        // A question the window opened is what gets the keys.
+        return SetForegroundWindow(GetLastActivePopup(window) ?? window)
+    }
+
+    static func hasTheKeys(_ window: HWND) -> Bool {
+        guard !IsIconic(window), let front = GetForegroundWindow() else { return false }
+        return GetAncestor(front, UINT(GA_ROOTOWNER)) == GetAncestor(window, UINT(GA_ROOTOWNER))
     }
 
     /// Windows lets a program change the window in front only while the last event of the mouse or of the keyboard was for it, and
