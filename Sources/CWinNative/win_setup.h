@@ -275,7 +275,9 @@ inline void drawCalculatorScene(Graphics& g, const RECT& r, bool success, bool l
     const REAL scale = (std::min)({px(1, dpi), rw / 320.0f, rh / 354.0f}); // with the pointer, which goes past its left side
     const GraphicsState saved = g.Save();
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    g.TranslateTransform(r.left + rw / 2.0f, r.top + rh / 2.0f);
+    // Turned, it and its shadow go 184 below their middle, and 164 above: with less room than that, it is a little higher.
+    const REAL lift = (std::min)(13.0f, (std::max)(0.0f, 184.0f - rh / 2.0f / scale));
+    g.TranslateTransform(r.left + rw / 2.0f, r.top + rh / 2.0f - lift * scale);
     g.ScaleTransform(scale, scale);
     g.RotateTransform(-5.0f);
 
