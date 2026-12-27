@@ -4,9 +4,9 @@ import Foundation
 /// shows it, so it needs no question whoever spoke. What is changed there has its own rules.
 enum KnownPlace {
     /// Whether the local grammar opens it by an address of the tables. The whole address counts: one with anything more, or written
-    /// by a model or by the screen, may be of another place.
+    /// by a model or by the screen, may be of another place. And only when nothing else was asked for: more words may be about what is there.
     static func isOpenedByTheGrammar(_ step: ActionStep) -> Bool {
-        guard step.origin == .fastPath, case let .openURL(url) = step.action else { return false }
+        guard step.origin == .fastPath, step.isAllThatWasAsked, case let .openURL(url) = step.action else { return false }
         return settingsPages.contains(url.absoluteString) || folders.contains(url.absoluteString)
     }
 

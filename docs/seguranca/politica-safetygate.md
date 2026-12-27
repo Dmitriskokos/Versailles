@@ -423,11 +423,12 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 Abrir uma página dos Ajustes do Sistema ou uma pasta conhecida **não pergunta, tenha quem tiver falado**: com som tocando, com a janela aberta sem o nome, ou com o nome. Abrir só mostra; mudar alguma coisa ali tem as regras de sempre.
 
 - Vale só para o endereço **inteiro e igual** a um das tabelas do próprio app (`KnownPlace`): as páginas de `macSettingsPages` e as pastas Imagens, Músicas e Filmes da pessoa. No Windows, as páginas e as pastas das tabelas abrem pelo nome, e já não perguntavam.
+- Vale só quando o pedido é **só abrir** (`ActionStep.isAllThatWasAsked`, que o roteador marca). Se o pedido tem mais alguma coisa, abrir pergunta como qualquer outro endereço.
 - Vale só quando o passo veio da gramática local. O mesmo endereço escrito pelo modelo ou vindo da tela pergunta como antes.
 - Continua perguntando qualquer outro endereço que não é da web, quando a fala pode não ser da pessoa: o da tabela com algo a mais (`?input`), outra página dos Ajustes, outra pasta, uma pasta dentro da conhecida, `tel:`, `mailto:` e o de qualquer outro programa.
 - **Terminal e Ajustes do Sistema**, para quem já a tinha ligado (6.14), manda também aqui: cada página dos Ajustes pergunta, seja quem for que falou, no Mac e no Windows. Antes a opção só valia para abrir o app. Para as pastas ela não conta.
 - Isto muda só o que depende de **quem falou**. Se o texto da tela já foi a um modelo na mesma sessão, a página dos Ajustes, que é risco `medium`, pergunta como na matriz de 6.1, também com o atalho. A pasta, que é `low`, não.
-- Nenhuma página das tabelas muda algo só por abrir. A de atualização pode procurar atualizações sozinha, sem instalar.
+- Abrir uma página não muda nenhum ajuste, mas duas fazem algo enquanto estão abertas: a de Bluetooth deixa o Mac visível para aparelhos por perto, e a de atualização pode procurar atualizações, sem instalar.
 
 ### 6.14 As quatro linhas dos Ajustes (26/12/2026)
 

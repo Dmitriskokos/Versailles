@@ -18,18 +18,33 @@ struct KnownPlaceTests {
     private static let maybeNobody: [RequestSpeaker] = [.anyone, .overheard, .loudspeaker]
     private let front = AppRef(bundleID: "com.example.mail", name: "Mail", pid: 41)
 
-    /// What the grammar of the app makes of `text`.
-    private func said(_ text: String, on system: HostSystem = .mac) -> [Action] {
+    /// The steps the app takes for `text` before any model.
+    private func said(_ text: String, on system: HostSystem = .mac) async throws -> [ActionStep] {
         var config = FastPathConfig.default
         config.systemFolders = system == .mac ? FastPathConfig.macSystemFolders(home: FileManager.default.homeDirectoryForCurrentUser) : FastPathConfig.windowsSystemFolders
         let now = Date(timeIntervalSince1970: 0)
-        return FastPathEngine(config: config, appResolver: Apps(), system: system).evaluate(
+        let route = try await TurnRouterEngine(fastPath: FastPathEngine(config: config, appResolver: Apps(), system: system)).route(
             transcript: Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .wakePhrase),
-            sessionOpen: true, snapshot: nil, lastActionLine: nil).actions
+            context: RoutingContext(snapshot: nil, sessionOpen: true))
+        switch route {
+        case let .local(steps, _): return steps
+        case let .planner(stream):
+            var steps: [ActionStep] = []
+            for try await case let .action(step) in stream { steps.append(step) }
+            return steps
+        default: return []
+        }
+    }
+
+    /// `action`, when it is all that was asked for.
+    private func only(_ action: Action) -> ActionStep {
+        var step = ActionStep(id: UUID(), action: action, origin: .fastPath)
+        step.isAllThatWasAsked = true
+        return step
     }
 
     private func runs(
-        _ action: Action, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath, on system: HostSystem = .mac, choices: ConfirmationPreferences = .default,
+        _ asked: ActionStep, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath, on system: HostSystem = .mac, choices: ConfirmationPreferences = .default,
         afterReadingTheScreen: Bool = false
     ) async -> Bool {
         let store = InMemoryConfirmationPreferencesStore(choices)
@@ -37,23 +52,25 @@ struct KnownPlaceTests {
         var place = StepGateContext(snapshot: snapshot, focusedApp: front, screenTextInPrompt: origin == .planner || afterReadingTheScreen,
                                     userRequestText: "abre", turnID: UUID(), speaker: speaker)
         // The key of "a pasta Downloads" goes to the file manager that the step before it brought to the front.
-        if case .press = action { place.frontApplicationWasOpenedByThisRequest = true }
-        return await SafetyStepGate(preferencesStore: store, system: system).evaluate(step: ActionStep(id: UUID(), action: action, origin: origin), context: place) == .allow
+        if case .press = asked.action { place.frontApplicationWasOpenedByThisRequest = true }
+        var step = asked
+        step.origin = origin
+        return await SafetyStepGate(preferencesStore: store, system: system).evaluate(step: step, context: place) == .allow
     }
 
     @Test("said by anybody, over sound or not", arguments: [
         "abre os ajustes de som", "open Sound settings", "abre os ajustes de privacidade", "abre a pasta Imagens", "abre a pasta Músicas",
         "abre a pasta Filmes", "open the Pictures folder", "abre a pasta downloads", "abre os ajustes do sistema",
     ])
-    func opensForAnybody(_ text: String) async {
-        let steps = said(text)
+    func opensForAnybody(_ text: String) async throws {
+        let steps = try await said(text)
         #expect(!steps.isEmpty, "\(text)")
         for step in steps { for speaker in Self.everybody { #expect(await runs(step, speaker), "\(text) \(speaker) \(step)") } }
     }
 
     @Test("the same on Windows", arguments: ["abre as configurações de som", "open Bluetooth settings", "abre a pasta downloads", "abre a pasta imagens"])
-    func onWindows(_ text: String) async {
-        let steps = said(text, on: .windows)
+    func onWindows(_ text: String) async throws {
+        let steps = try await said(text, on: .windows)
         #expect(!steps.isEmpty, "\(text)")
         for step in steps { for speaker in Self.everybody { #expect(await runs(step, speaker, on: .windows), "\(text) \(speaker) \(step)") } }
     }
@@ -63,8 +80,25 @@ struct KnownPlaceTests {
             + FastPathConfig.macSystemFolders(home: FileManager.default.homeDirectoryForCurrentUser).values
         for address in Set(addresses) {
             let url = try #require(URL(string: address))
-            for speaker in Self.everybody { #expect(await runs(.openURL(url), speaker), "\(address) \(speaker)") }
+            for speaker in Self.everybody { #expect(await runs(only(.openURL(url)), speaker), "\(address) \(speaker)") }
         }
+    }
+
+    /// The place is opened for what comes next, and who asked for that may be nobody of the house.
+    @Test("a request for more than the opening asks first", arguments: [
+        "abre os ajustes de privacidade e ativa o firewall", "open Privacy settings and turn on the firewall",
+        "abre os ajustes de som e muda a saída para a TV", "open Sound settings and change the output to the TV",
+        "abre a pasta Imagens e apaga a foto da praia", "open the Pictures folder and delete the beach photo",
+    ])
+    func moreThanTheOpening(_ text: String) async throws {
+        let step = try #require(try await said(text).first, "\(text)")
+        guard case .openURL = step.action else { Issue.record("\(text): \(step.action)"); return }
+        for speaker in Self.everybody { #expect(await runs(step, speaker) == !Self.maybeNobody.contains(speaker), "\(text) \(speaker)") }
+    }
+
+    @Test func aStoredStepIsNeverAllThatWasAsked() throws {
+        let page = try #require(URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension"))
+        #expect(try JSONDecoder().decode(ActionStep.self, from: JSONEncoder().encode(only(.openURL(page)))).isAllThatWasAsked == false)
     }
 
     /// One more letter is another place.
@@ -78,13 +112,13 @@ struct KnownPlaceTests {
     func otherAddresses(_ written: String) async throws {
         let home = FileManager.default.homeDirectoryForCurrentUser.absoluteString
         let url = try #require(URL(string: written.replacingOccurrences(of: "HOME/", with: home.hasSuffix("/") ? home : home + "/")))
-        for speaker in Self.maybeNobody { #expect(await !runs(.openURL(url), speaker), "\(written) \(speaker)") }
+        for speaker in Self.maybeNobody { #expect(await !runs(only(.openURL(url)), speaker), "\(written) \(speaker)") }
     }
 
     /// The same address, when it was not the grammar that wrote it.
     @Test(arguments: ["abre os ajustes de som", "abre a pasta Imagens"])
     func fromTheModelOrTheScreen(_ text: String) async throws {
-        let step = try #require(said(text).first)
+        let step = try #require(try await said(text).first)
         for origin in [ActionOrigin.planner, .untrusted] {
             for speaker in Self.maybeNobody { #expect(await !runs(step, speaker, origin: origin), "\(text) \(origin) \(speaker)") }
         }
@@ -94,8 +128,8 @@ struct KnownPlaceTests {
     /// that line, so it is read here from what an older version saved.
     @Test func theLineOfTheSettingsHasTheLastWord() async throws {
         let choices = try saved(#"{"asksBefore":["deletePermanently","passwordManagersAndInstallers","terminalAndSystemSettings"]}"#)
-        let page = try #require(said("abre os ajustes de som").first), folder = try #require(said("abre a pasta Imagens").first)
-        let onWindows = try #require(said("abre as configurações de som", on: .windows).first)
+        let page = try #require(try await said("abre os ajustes de som").first), folder = try #require(try await said("abre a pasta Imagens").first)
+        let onWindows = try #require(try await said("abre as configurações de som", on: .windows).first)
         for speaker in Self.everybody {
             #expect(await !runs(page, speaker, choices: choices), "\(speaker)")
             #expect(await !runs(onWindows, speaker, on: .windows, choices: choices), "\(speaker)")
@@ -112,7 +146,7 @@ struct KnownPlaceTests {
         let choices = try saved(json)
         for (system, texts) in [(HostSystem.mac, ["abre os ajustes de som", "abre a pasta Imagens"]), (.windows, ["abre as configurações de som", "abre a pasta imagens"])] {
             for text in texts {
-                for step in said(text, on: system) { for speaker in Self.everybody { #expect(await runs(step, speaker, on: system, choices: choices), "\(text) \(speaker)") } }
+                for step in try await said(text, on: system) { for speaker in Self.everybody { #expect(await runs(step, speaker, on: system, choices: choices), "\(text) \(speaker)") } }
             }
         }
     }
@@ -121,7 +155,7 @@ struct KnownPlaceTests {
 
     /// Who spoke is one thing, and a model that has read the screen in this conversation is another: that rule stays as it was.
     @Test func afterAModelReadTheScreen() async throws {
-        let page = try #require(said("abre os ajustes de som").first), folder = try #require(said("abre a pasta Imagens").first)
+        let page = try #require(try await said("abre os ajustes de som").first), folder = try #require(try await said("abre a pasta Imagens").first)
         for speaker in Self.everybody {
             #expect(await !runs(page, speaker, afterReadingTheScreen: true), "\(speaker)")
             #expect(await runs(folder, speaker, afterReadingTheScreen: true), "\(speaker)")
