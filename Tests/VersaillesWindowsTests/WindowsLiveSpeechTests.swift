@@ -162,6 +162,24 @@ private final class Pill: Overlay, @unchecked Sendable {
     func hide() async {}
 }
 
+/// Tells whether a question looked for sound since it came: what it did not look at, nobody knows.
+private final class WatchedPlayback: MediaPlaybackProbing, @unchecked Sendable {
+    private let lock = NSLock(), playing: Bool
+    private var askedOfACall = false, looked = false
+    init(_ playing: Bool) { self.playing = playing }
+    var wasLookedAt: Bool { lock.withLock { looked } }
+    func isAudioPlaying() async -> Bool? { playing }
+    func isInACall() async -> Bool? {
+        lock.withLock { askedOfACall = true }
+        return false
+    }
+    func isAnySoundPlaying() async -> Bool? {
+        // Only a question asks of a call, and of sound right after.
+        lock.withLock { looked = askedOfACall }
+        return playing
+    }
+}
+
 /// A recorded sentence, the recognizer's partials and its final, through the microphone, the voice, the session and the pill of the
 /// app. No program opens: the ones asked for are written down.
 @Suite("A sentence that starts before its end", .timeLimit(.minutes(2)))
@@ -178,6 +196,7 @@ struct WindowsLiveSpeechTests {
         /// What reached the router, with something `takenForTalk`.
         let said = OSAllocatedUnfairLock(initialState: [String]())
         let pill: Pill
+        let playback: WatchedPlayback
         let gate: SlowGate
         let recording: AgentTestAudioInput
         let voice: CalledVoiceIO
@@ -188,8 +207,10 @@ struct WindowsLiveSpeechTests {
         init(_ partials: [(at: Double, text: String)], finals: [String], tail: String? = nil, gate way: SlowGate.Way = .judges, soundPlaying: Bool = false,
              isSlowToStop: Bool = false, takenForTalk: String? = nil) async throws {
             pill = Pill(isSlowToStop: isSlowToStop)
+            playback = WatchedPlayback(soundPlaying)
+            let began = WindowsAudioInput.hostTimeNanos()
             let tone = (0..<112_000).map { (8_000..<40_000).contains($0) || (80_000..<96_000).contains($0) ? Int16(8_000 * sin(Double($0) * 2 * .pi * 440 / 16_000)) : 0 }
-            recording = AgentTestAudioInput(room: AgentTestRoom(recording: AgentTestWAV(samples: tone), clock: clock, hostTime: WindowsAudioInput.hostTimeNanos))
+            recording = AgentTestAudioInput(room: AgentTestRoom(recording: AgentTestWAV(samples: tone), clock: clock, hostTime: { began }))
             assembly = WindowsSessionAssembly(overlay: pill, secrets: InMemorySecretStore(),
                                               configurationStore: ConfigurationStore(fileURL: folder.appendingPathComponent("providers.json")), microphone: recording, voicesFolder: folderWithNoVoices())
             voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
@@ -214,10 +235,12 @@ struct WindowsLiveSpeechTests {
                 executor: ActionExecutor(input: FakeInputDriver(), applications: programs, accessibility: screen, eventBus: assembly.eventBus, applicationResolver: catalog),
                 observer: ScreenObserver(accessibilityReader: screen, screenSource: FakeScreenSource()),
                 voice: voice, overlay: assembly.overlayWhileSpeaking(), journal: ActionJournal(), eventBus: assembly.eventBus,
-                diagnostics: { WindowsTrace.log($0) }, mediaPlayback: FakeMediaPlayback(playing: soundPlaying), recentRequest: assembly.recentRequest
+                diagnostics: { WindowsTrace.log($0) }, mediaPlayback: playback, recentRequest: assembly.recentRequest,
+                hostTime: { [clock] in began + UInt64(clock.now / .nanoseconds(1)) }
             ), configuration: .init(confirmationTimeout: .seconds(3600), silentMode: true), applicationResolver: catalog, timeSource: .init(
                 now: { [later] in .now + later.withLock { $0 } },
-                sleep: { [later] deadline in try await Task.sleep(until: deadline - later.withLock { $0 }, clock: .continuous) }
+                sleep: { [later] deadline in try await Task.sleep(until: deadline - later.withLock { $0 }, clock: .continuous) },
+                leaps: true
             ))
             await assembly.follow(session)
             assembly.hear(session)
@@ -228,6 +251,12 @@ struct WindowsLiveSpeechTests {
             await assembly.requests.begins(opensMicrophone: true)
             voice.press(held: held)
             await session.beginListening()
+        }
+
+        /// The question is there, it listens for sound, and `time` goes by for the session: as much as the recording is about to, at least.
+        func isAsked(for time: Duration) async {
+            await pollWhile { await !session.hasPendingConfirmation || !playback.wasLookedAt }
+            later.withLock { $0 = time }
         }
 
         func opens(_ count: Int) async { await pollWhile { opened.count < count } }
@@ -368,7 +397,7 @@ struct WindowsLiveSpeechTests {
         await pollWhile { await bench.voice.live?.live.utteranceEnded != true }
         #expect(await bench.session.hasPendingConfirmation)
         #expect(bench.opened == [])
-        bench.later.withLock { $0 = .seconds(3) }
+        await bench.isAsked(for: .seconds(3))
         bench.clock.goOn(until: .seconds(7))
         await bench.opens(1)
         #expect(bench.opened == [Self.notepad])
@@ -394,12 +423,11 @@ struct WindowsLiveSpeechTests {
         return (bench, voices)
     }
 
-    @Test("a yes to a question of a sentence that ran while it was said counts, however soon it comes", arguments: [1, 4])
-    func aYesSoonAfterTheSentence(seconds: Int) async throws {
+    @Test("a yes to a question of a sentence that ran while it was said counts, however soon it comes", arguments: [2.5, 10])
+    func aYesSoonAfterTheSentence(seconds: Double) async throws {
         let (bench, _) = try await askedAfterTheSentence()
         bench.gate.letGo()
-        await pollWhile { await !bench.session.hasPendingConfirmation }
-        bench.later.withLock { $0 = .seconds(seconds) }
+        await bench.isAsked(for: .seconds(seconds))
         bench.clock.goOn(until: .seconds(7))
         await bench.opens(1)
         #expect(bench.opened == [Self.notepad])

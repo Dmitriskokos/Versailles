@@ -8,6 +8,12 @@ import VersaillesTestSupport
 @testable import VersaillesWindows
 import WinSDK
 
+extension AgentTestAudioInput {
+    /// How much of the recording there would be by now, had it played in its own time. Heard sooner than that, words have a time that is
+    /// still to come, and those answer no question.
+    var playedByNowMs: Int { room.positionMs(ofHostTime: WindowsAudioInput.hostTimeNanos()) ?? 0 }
+}
+
 /// Time that jumps to whatever is waited for, up to `end`, and there stands still until it is let go.
 final class JumpingClock: AgentTestAudioClock, @unchecked Sendable {
     private let lock = NSLock()
@@ -436,10 +442,9 @@ extension WindowsPillTests {
         await recording.stop()
     }
 
-    @Test("a spoken yes in silence approves the question", .timeLimit(.minutes(1)))
-    @MainActor func theQuestionHearsAYes() async throws {
-        // What the pill says to say.
-        try await Self.answerTheQuestion(saying: "confirmar", playing: false, staysAsking: false, approves: true)
+    @Test("a spoken yes in silence approves the question", .timeLimit(.minutes(1)), arguments: ["confirmar", "sim"])
+    @MainActor func theQuestionHearsAYes(_ answer: String) async throws {
+        try await Self.answerTheQuestion(saying: answer, playing: false, staysAsking: false, approves: true)
     }
 
     @Test("a spoken no refuses the question", .timeLimit(.minutes(1)))
@@ -469,6 +474,8 @@ extension WindowsPillTests {
         (hooks.router, hooks.observer, hooks.executor) = (AsksBeforeQuitting(), NotepadInFront(), hands)
         hooks.stopRecognizer = WindowsOnDeviceParakeetProvider(inference: HearsOnly(text: answer))
         hooks.playback = SoundPlaying(playing)
+        // Nothing here is proved to be in the room, whatever this computer plays beside the test.
+        hooks.measured = playing ? .silence : nil
         hooks.silent = true
         assembly.use(hooks)
         await assembly.start()
@@ -487,15 +494,19 @@ extension WindowsPillTests {
         defer { ending.cancel() }
         let saying = Task {
             for step in 1...650 where !Task.isCancelled {
-                clock.goOn(until: .milliseconds(900 + 100 * step))
-                try? await Task.sleep(for: .milliseconds(5))
+                let next = 900 + 100 * step
+                while recording.playedByNowMs < next, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                clock.goOn(until: .milliseconds(next))
             }
         }
         defer { saying.cancel() }
         if staysAsking {
-            // It was heard, and the pill says what does answer.
-            let confirm = SpokenMessages.isPortuguese() ? "confirmar" : "confirm"
-            await until { assembly.uiOverlay?.presentedHint == AnswerSetAside.needsTheName.line(saying: confirm, name: "Versailles") }
+            // The pill says what does answer, and goes on saying it once a whole answer was heard.
+            let line = AnswerSetAside.mayBeTheComputer.line(saying: AnswerGate.words(portuguese: SpokenMessages.isPortuguese()))
+            await until { assembly.uiOverlay?.presentedHint == line }
+            let heard = recording.positionMs + 4_000
+            await until { recording.positionMs >= heard }
+            #expect(assembly.uiOverlay?.presentedHint == line)
             #expect(await session.state == .awaitingConfirmation, "a yes over sound must not approve")
             await assembly.interrupt()
         } else {
