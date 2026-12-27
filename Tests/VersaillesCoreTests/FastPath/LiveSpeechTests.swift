@@ -78,16 +78,16 @@ struct LiveSpeechTests {
         guard case let .finalTurn(remainder) = result[0].kind else { Issue.record("missing remainder"); return }
         #expect(remainder.text == "e cria uma nova nota")
     }
-    @Test func anAppleCorrectionStopsInsteadOfGuessingAnUndo() {
+    @Test func anAppleCorrectionToAnotherAppGoesOnWithTheFinal() {
         var (coordinator, advance) = makeCoordinator()
         _ = coordinator.ingest(transcript("abre o Notas e cria"))
         advance(.milliseconds(300))
         _ = coordinator.poll()
         let result = coordinator.ingest(transcript("abre o Safari e cria uma nova nota", final: true))
         #expect(result.count == 1)
-        guard case let .corrected(acted, final) = result[0].kind else { Issue.record("correction was not surfaced"); return }
-        #expect(acted == "abre o Notas")
-        #expect(final == "abre o Safari e cria uma nova nota")
+        guard case let .finalTurn(whole) = result[0].kind else { Issue.record("the request stopped"); return }
+        #expect(whole.text == "abre o Safari e cria uma nova nota")
+        #expect(whole.replacesTheOpening)
     }
     @Test func aWholeUtteranceParakeetResultRunsOnlyAtTheEnd() {
         var coordinator = LiveSpeechCoordinator(fastPath: engine)

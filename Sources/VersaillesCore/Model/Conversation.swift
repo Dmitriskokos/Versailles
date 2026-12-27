@@ -43,6 +43,8 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// These words hold what the turn just before already did, because it ran while they were still being said ("pausa a
     /// música", then "… quando acabar"): the request is whole, and that part is not done again.
     public var continuesLastAction = false
+    /// An application opened while these words were being said is not the one they name: what that opened goes.
+    public var replacesTheOpening = false
     /// The person is still saying the sentence these words are of, and is heard elsewhere: no other microphone opens for them. Never
     /// written down.
     public var isStillBeingSaid = false
@@ -139,7 +141,7 @@ public struct Transcript: Hashable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, text, isFinal, locale, confidence, startedAt, updatedAt, providerID, mentionedApplications, origin
-        case conversation, endsSegment, continuesLastAction, soundWhileSaid, isJudgedRequest
+        case conversation, endsSegment, continuesLastAction, replacesTheOpening, soundWhileSaid, isJudgedRequest
     }
 
     public init(from decoder: any Decoder) throws {
@@ -155,6 +157,7 @@ public struct Transcript: Hashable, Codable, Sendable {
         mentionedApplications = try container.decodeIfPresent([MentionedApplication].self, forKey: .mentionedApplications) ?? []
         endsSegment = try container.decodeIfPresent(Bool.self, forKey: .endsSegment) ?? false
         continuesLastAction = try container.decodeIfPresent(Bool.self, forKey: .continuesLastAction) ?? false
+        replacesTheOpening = try container.decodeIfPresent(Bool.self, forKey: .replacesTheOpening) ?? false
         origin = try container.decodeIfPresent(RequestOrigin.self, forKey: .origin)
             ?? Self.defaultOrigin(providerID: providerID)
         conversation = try container.decodeIfPresent(ConversationSound.self, forKey: .conversation)
@@ -181,6 +184,7 @@ public struct Transcript: Hashable, Codable, Sendable {
         try container.encodeIfPresent(conversation, forKey: .conversation)
         if endsSegment { try container.encode(endsSegment, forKey: .endsSegment) }
         if continuesLastAction { try container.encode(true, forKey: .continuesLastAction) }
+        if replacesTheOpening { try container.encode(true, forKey: .replacesTheOpening) }
         try container.encodeIfPresent(soundWhileSaid, forKey: .soundWhileSaid)
         if isJudgedRequest { try container.encode(isJudgedRequest, forKey: .isJudgedRequest) }
     }

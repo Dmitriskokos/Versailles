@@ -32,7 +32,8 @@ struct OpeningTakenBackLoopTests {
     }
 
     /// `placing`: what ran between the two. `rest`: what follows. `inPieces`: said with the shortcut held, in one session; else each part comes from a call, with its own.
-    private func said(_ rest: String, after placing: String? = nil, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false) async -> Outcome {
+    private func said(_ rest: String, after placing: String? = nil, then later: String? = nil, wasRunning: Bool?, inPieces: Bool, isTold: Bool = true, staysOpen: Bool = false,
+                      replaces: Bool = false, touched: UserInputEvent? = nil) async -> Outcome {
         let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened]), asked = Asked(), overlay = LoopFakeOverlay()
         if staysOpen { applications.refuseCommands() }
         func session() -> SessionCoordinator {
@@ -67,8 +68,10 @@ struct OpeningTakenBackLoopTests {
             await last.runTurn(transcript: between)
         }
         if !inPieces, isTold { await second.goesOn(with: last.lastTurnDid) }
+        if let touched { await second.handleUserInputEvent(touched) }
         var end = LoopTestFixtures.transcript(rest)
         end.providerID = "final-call"
+        end.replacesTheOpening = replaces
         // It began to be said with the first words.
         end.startedAt = beginning.startedAt.addingTimeInterval(-1)
         await second.runTurn(transcript: end)
@@ -87,6 +90,22 @@ struct OpeningTakenBackLoopTests {
         #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
         #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
         #expect(outcome.activated.isEmpty)
+    }
+
+    @Test("the final that names another app closes the one this request opened, and never one that was there",
+          arguments: [false, true, nil] as [Bool?])
+    func wrongOne(wasRunning: Bool?) async {
+        let outcome = await said("abre o Mapas", wasRunning: wasRunning, inPieces: true, replaces: true)
+        #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
+        #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
+        #expect(outcome.activated.isEmpty)
+    }
+
+    @Test("an app the person clicked or typed in stays", arguments: [UserInputEvent.mouseClicked, .keyPressed, .mouseMoved])
+    func touched(_ event: UserInputEvent) async {
+        let outcome = await said("abre o Mapas", wasRunning: false, inPieces: true, replaces: true, touched: event)
+        #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
+        #expect(outcome.quit == (event == .mouseMoved ? [Self.opened] : []))
     }
 
     @Test("only the app launched by this request goes when the same name means the website",

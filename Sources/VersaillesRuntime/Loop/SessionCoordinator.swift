@@ -675,6 +675,8 @@ public actor SessionCoordinator {
     private var openingBefore: Opening?
     /// The same, for the one request it was told for.
     private var openingToTakeBack: (request: UUID, opening: Opening)?
+    /// The person's last click or key: an app they touched is theirs, and is not closed for them.
+    private var lastTouch: Date?
 
     /// M8: the kind of new item the turn's request asks for, when it asks for one (`NewItemRequest.requestedKind`).
     private var turnRequestedNewItem: NewItemKind?
@@ -1245,6 +1247,7 @@ public actor SessionCoordinator {
 
     /// Exposed for `InputDriver.userActivity` consumers and unit tests.
     public func handleUserInputEvent(_ event: UserInputEvent) async {
+        if event == .mouseClicked || event == .keyPressed { lastTouch = Date() }
         // Always track Escape presses so Esc×2 stays accurate across rapid transitions.
         if case .escapePressed = event {
             // A continuous loop stops on the first Esc: it only repeats a step the person asked for, and stopping
@@ -10325,7 +10328,9 @@ public actor SessionCoordinator {
         // First, or closing the one in front would bring any other.
         if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
         var stillOpen: String?
-        if let start = opening.launchedSince {
+        // Nobody asked for this one to go: with the person in it since, it stays, and the right one comes over it.
+        let theirs = transcript.replacesTheOpening && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
+        if !theirs, let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
         }
         diagnoseMark("takenBack")
@@ -10341,7 +10346,8 @@ public actor SessionCoordinator {
     }
 
     private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {
-        OpeningTakenBack(transcript.text, opened: opening.app, locale: transcript.locale, fastPath: FastPathEngine(appResolver: applicationResolver))
+        if transcript.replacesTheOpening { return .replaced(by: transcript.text) }
+        return OpeningTakenBack(transcript.text, opened: opening.app, locale: transcript.locale, fastPath: FastPathEngine(appResolver: applicationResolver))
     }
 
     /// What the beginning of the same speech left, for the clause cut right after it, or for the final it was cut from.

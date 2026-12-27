@@ -668,6 +668,10 @@ public struct LiveSpeechCoordinator: Sendable {
     /// before the words and before each poll.
     public var hasRequestRunning = false
 
+    /// A final that names another app goes on in the place of the one opened. Off for a request held at a pause
+    /// (``RequestAtAPause``), which is asked whole instead.
+    var closesAWrongOpening = true
+
     /// Something was handed over already, so "pode cancelar" and "chega de rolar" are about it.
     private var hasWork: Bool { hasRequestRunning || acted.contains { $0.stop == nil } }
 
@@ -1296,6 +1300,13 @@ public struct LiveSpeechCoordinator: Sendable {
                 // The final is a new transcription of the whole utterance: it may write a clause that already ran
                 // with other words ("abra" for "abre"). Asking for the same thing, it is that clause; go on.
                 end = rewritten
+            } else if closesAWrongOpening, starts.count == acted.count - 1, opensAnother(than: clause, in: tokens, from: cursor) {
+                // "Abre o Contas" read for "abre o Mapas": the final is right. The session closes what this opened, and goes on.
+                var tail = transcript
+                tail.text = tokens.text(from: cursor)
+                tail.replacesTheOpening = true
+                return [LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"),
+                                          skippedClauses: starts.count)]
             } else {
                 return [LiveSpeechRequest(
                     kind: .corrected(alreadyActed: clause.segment.text, final: transcript.text),
@@ -1463,6 +1474,14 @@ public struct LiveSpeechCoordinator: Sendable {
             $0 == "don" || WithheldRequestData.negations.contains($0) || LiveSpeechSegmenter.actionVerbs.contains($0)
         }
         return differing.count <= 1 && !isAnotherRequest ? sameLength : nil
+    }
+
+    /// The final asks to open another application where `clause` opened one, and nothing ran after that.
+    private func opensAnother(than clause: Acted, in tokens: LiveSpeechTokens, from start: Int) -> Bool {
+        guard clause.clause == .open, clause.window == nil else { return false }
+        let asked = tokens.text(of: start..<LiveSpeechSegmenter.clauseEnd(in: tokens, from: start))
+        let reading = classify(asked, lastActionLine: clause.lineBefore)
+        return reading.kind == .open && reading.action != clause.action
     }
 
     /// What already ran, in the person's terms, then why nothing more runs.
