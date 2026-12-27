@@ -397,6 +397,29 @@ struct OpenOutputTests {
         #expect(!SystemOutput.isInside(source: nil, transport: nil))
     }
 
+    /// Some apps for calls keep an output open the whole day, and with music on that is no call.
+    @Test("an app for calls is on one while it hears the microphone or keeps the Mac awake, and not for being open", arguments: [
+        ("com.tinyspeck.slackmacgap.helper", false, false, false), ("com.tinyspeck.slackmacgap.helper", true, false, true),
+        ("com.tinyspeck.slackmacgap.helper", false, true, true), ("us.zoom.xos", false, false, false), ("us.zoom.xos", false, true, true),
+        ("com.apple.FaceTime", false, false, true), ("com.apple.Music", true, true, false), (nil, true, true, false),
+    ] as [(String?, Bool, Bool, Bool)])
+    func anAppForCalls(bundleID: String?, isHeard: Bool, isAwake: Bool, isOnACall: Bool) {
+        var asked: [String] = []
+        for capturing in [false, true] {
+            #expect(CoreAudioPlaybackProbe.isOnACall(bundleID: bundleID, capturing: capturing, isHeardByItsApp: {
+                asked.append($0)
+                return isHeard
+            }, keepsTheMacAwake: { isAwake }) == (isOnACall || capturing), "whoever plays and captures is on one, whatever it is")
+        }
+        #expect(asked.allSatisfy { bundleID?.hasPrefix($0) == true })
+    }
+
+    @Test func aHelperIsAPartOfItsApp() {
+        #expect(CoreAudioPlaybackProbe.app(of: Self.page) == "/Applications/Navegador.app/")
+        #expect(CoreAudioPlaybackProbe.app(of: "/Applications/Navegador.app/Contents/MacOS/Navegador") == "/Applications/Navegador.app/")
+        #expect(CoreAudioPlaybackProbe.app(of: Self.service) == nil && CoreAudioPlaybackProbe.app(of: nil) == nil)
+    }
+
     private static let page = "/Applications/Navegador.app/Contents/Frameworks/Ajudante.app/Contents/MacOS/Ajudante"
     private static let webProcess = "/System/Library/Frameworks/Web.framework/XPCServices/Som.xpc/Contents/MacOS/Som"
     private static let service = "/usr/libexec/servicod"

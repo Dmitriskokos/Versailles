@@ -52,7 +52,8 @@ public enum SoundSilence: Hashable, Sendable {
 }
 
 public protocol SoundSilencing: Sendable {
-    /// Returns once nothing comes out of it, or with the sound as it was.
+    /// Returns once nothing comes out of it, or with the sound as it was. Asked again for the same `question`, it is for an output
+    /// that came into use since: one raised again meanwhile is as the person wants it.
     func silence(for question: UUID) async -> SoundSilence
     /// The sound back as it was; nothing when it was not taken for `question`.
     func giveBack(after question: UUID) async

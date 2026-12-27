@@ -299,6 +299,48 @@ struct AnswerListeningTests {
         await untimed.close()
     }
 
+    @Test("from a recognizer that does not say when, it began with the voice, and a noise before is no voice of its own", arguments: [false, true])
+    func whenTheVoiceBegan(afterANoise: Bool) async throws {
+        let bench = try await Bench()
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        await bench.hear(Self.sound(false, 400, from: 0))
+        if afterANoise {
+            await bench.hear(Self.sound(true, 300, from: 400) + Self.sound(false, 800, from: 700))
+            bench.time.advance(by: .seconds(2))
+            await bench.hear(Self.sound(false, 400, from: 1_500))
+        }
+        let start = afterANoise ? 1_900 : 400
+        await bench.hear(Self.sound(true, 600, from: start))
+        await bench.say("pode confirmar")
+        await bench.settle(expecting: 1)
+        guard case let .answer(answer)? = bench.heard.values.last else { return }
+        #expect(!answer.isGuessed && answer.wordTimes == nil)
+        // The audio is stamped from the first second of its own clock.
+        let ago = Bench.host(.zero) - UInt64(1_000 + start) * 1_000_000
+        #expect(answer.began == bench.time.source.now() - bench.time.elapsed - .nanoseconds(Int64(ago)) - StopOnlyListener.wordStartError)
+        await bench.close()
+    }
+
+    @Test("whoever was already talking when the listening began, or after words were written, began nobody knows when")
+    func aVoiceNobodyHeardBegin() async throws {
+        for isWritten in [false, true] {
+            let bench = try await Bench()
+            await bench.listener.expectAnswer(ExpectedAnswer())
+            if isWritten {
+                await bench.hear(Self.sound(false, 400, from: 0))
+                await bench.say("pode confirmar")
+                await bench.hear(Self.sound(true, 600, from: 400))
+            } else {
+                await bench.hear(Self.sound(true, 600, from: 0))
+                await bench.say("pode confirmar")
+            }
+            await bench.settle(expecting: 1)
+            guard case let .answer(answer)? = bench.heard.values.last else { continue }
+            #expect(answer.isGuessed, "written=\(isWritten)")
+            await bench.close()
+        }
+    }
+
     @Test("a silence between the words is told by when they were said", arguments: [(UInt64(400), false), (1_500, true)])
     func silenceByTheWordTimes(milliseconds: UInt64, answers: Bool) async throws {
         let bench = try await Bench()

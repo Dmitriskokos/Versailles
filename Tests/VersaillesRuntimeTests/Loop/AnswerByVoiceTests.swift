@@ -62,12 +62,8 @@ struct AnswerByVoiceTests {
         let audio = FakeAudioInput.openMicrophone(), microphone: LeftMicrophone
         let voice: FakeVoiceIO, listener: StopOnlyListener, coordinator: SessionCoordinator
         let observer: FakeObserver, screen: ObservationUpdate, silencer: Silencer?
-        /// The words said by somebody in the room, by when they were said.
-        static let room: UInt64 = 7
-        static let aWordInTheRoom = [room, room]
-        /// The same while an output was open and played nothing.
-        static let nothing: UInt64 = 8
-        static let aWordOverNothing = [nothing, nothing]
+        /// What the microphone makes of words, written in the last digits of when they were said.
+        enum Heard: UInt64 { case noProof = 1, room = 7, overNothing = 8 }
         private static let portuguese = SpokenMessages.isPortuguese()
         static let confirm = portuguese ? "confirmar" : "confirm", delete = portuguese ? "pode apagar" : "yes, delete"
         static func line(_ reason: AnswerSetAside, _ words: String = confirm) -> String { reason.line(saying: words, name: "Versailles") }
@@ -92,7 +88,7 @@ struct AnswerByVoiceTests {
             voice = FakeVoiceIO(speakDelay: reading ?? .zero, waitClock: time.source)
             microphone = LeftMicrophone(base: audio)
             listener = StopOnlyListener(audioInput: microphone, recognizer: recognizer, names: { WakePhraseDetector(phrases: ["Versailles"]) },
-                                        clock: time.source)
+                                        clock: time.source, hostTime: { [time] in time.host })
             coordinator = SessionCoordinator(
                 dependencies: .init(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) },
@@ -100,8 +96,12 @@ struct AnswerByVoiceTests {
                     observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     gateContextEnrichmentProvider: injection.map(Enrichment.init), stopListener: listener, mediaPlayback: playback,
                     soundSilencer: silencer, measureVoice: {
-                        $1.allSatisfy { $0 == Bench.room } ? .room : $1.allSatisfy { $0 == Bench.nothing } ? .silence : nil
-                    }),
+                        switch Heard(rawValue: ($1.first ?? 0) % 1_000) {
+                        case .room?: .room
+                        case .overNothing?: .silence
+                        case .noProof?, nil: nil
+                        }
+                    }, hostTime: { [time] in time.host }),
                 configuration: SessionCoordinatorConfiguration(speakReplies: reading != nil, answerShortcut: shortcut), timeSource: time.source)
         }
 
@@ -135,13 +135,27 @@ struct AnswerByVoiceTests {
             time.advance(by: .seconds(2))
         }
 
-        func say(_ texts: String..., wordTimes: [UInt64]? = nil) async {
+        /// Of words that are said now.
+        func times(of words: String, _ heard: Heard) -> [UInt64] {
+            Array(repeating: time.host - 1_000 + heard.rawValue, count: WakeText.tokens(in: words).count + 1)
+        }
+
+        /// `heard`: nil from a recognizer that does not say when its words were said.
+        func say(_ texts: String..., heard: Heard? = .noProof) async {
             guard let session = await recognizer.sessions.last else { return }
             for text in texts {
                 let before = await listener.weighedForTesting
-                session.say(text, wordTimes: wordTimes)
+                session.say(text, wordTimes: heard.map { times(of: text, $0) })
                 #expect(await waitUntil { await listener.weighedForTesting > before }, "\(text)")
             }
+        }
+
+        /// Words that another microphone brings, begun now, a second after whatever was there before.
+        func said(_ words: String, _ origin: RequestOrigin, measured: MeasuredVoice?) -> Transcript {
+            time.advance(by: .seconds(1))
+            var said = LoopTestFixtures.transcript(words)
+            (said.origin, said.soundWhileSaid, said.measured, said.wordTimes) = (origin, true, measured, times(of: words, .noProof))
+            return said
         }
 
         /// Nothing more is said.
@@ -283,7 +297,7 @@ struct AnswerByVoiceTests {
         }
         #expect(await Set(bench.overlay.hints) == [Bench.line(reason, Bench.delete)])
         await bench.staysAsking()
-        // The person does what it says, and says it again. Untimed words may have begun a while before they were written.
+        // The person does what it says, and says it again.
         bench.playback.play(false)
         bench.time.advance(by: .seconds(3))
         await bench.say("pode apagar")
@@ -326,7 +340,7 @@ struct AnswerByVoiceTests {
         await bench.staysAsking()
         #expect(bench.silencer?.log == [], "a call is left as it is")
         // Shown to be of the room, the same words count at once.
-        await bench.say(question.words, wordTimes: [Bench.room] + question.words.split(separator: " ").map { _ in Bench.room })
+        await bench.say(question.words, heard: .room)
         await bench.settle()
         #expect(await bench.runs())
         await bench.end(turn)
@@ -369,7 +383,7 @@ struct AnswerByVoiceTests {
         bench.playback.play(true)
         let turn = await bench.ask()
         await bench.listening()
-        await bench.say("pode apagar", wordTimes: Bench.aWordInTheRoom + [Bench.room])
+        await bench.say("pode apagar", heard: .room)
         await bench.settle()
         #expect(await bench.runs())
         await bench.end(turn)
@@ -420,14 +434,14 @@ struct AnswerByVoiceTests {
     // MARK: Whose voice
 
     @Test("over sound, only a voice in the room approves with no name; the pill says why each time, and the question gets its time again once", arguments: [
-        (Bench.aWordInTheRoom as [UInt64]?, true), (Bench.aWordOverNothing, true), ([1, 2], false), (nil, false),
+        (Bench.Heard.room as Bench.Heard?, true), (.overNothing, false), (.noProof, false), (nil, false),
     ])
-    func overSound(wordTimes: [UInt64]?, approves: Bool) async {
+    private func overSound(heard: Bench.Heard?, approves: Bool) async {
         let bench = Bench()
         let turn = await bench.ask()
         await bench.listening()
         bench.playback.play(true)
-        await bench.say("confirmar", wordTimes: wordTimes)
+        await bench.say("confirmar", heard: heard)
         await bench.settle()
         if approves {
             #expect(await bench.runs())
@@ -435,7 +449,7 @@ struct AnswerByVoiceTests {
             for count in 1...3 {
                 #expect(await waitUntil { await bench.overlay.hints.count == count })
                 bench.time.advance(by: .seconds(2))
-                if count < 3 { await bench.say("confirmar", wordTimes: wordTimes) }
+                if count < 3 { await bench.say("confirmar", heard: heard) }
                 await bench.settle()
             }
             await bench.staysAsking()
@@ -534,7 +548,7 @@ struct AnswerByVoiceTests {
         await bench.listening()
         #expect(await bench.voice.spokenTexts.count == 1)
         for words in ["confirmar", "clicar no botão confirmar"] {
-            await bench.say(words, wordTimes: Bench.aWordInTheRoom + words.split(separator: " ").dropFirst().map { _ in Bench.room })
+            await bench.say(words, heard: .room)
             await bench.settle()
             await bench.staysAsking()
         }
@@ -611,20 +625,20 @@ struct AnswerByVoiceTests {
     // MARK: The conversation
 
     @Test("in a conversation the same words answer", arguments: [
-        ("confirmar", ConversationSound.silence, nil as [UInt64]?, true), ("confirm", .silence, nil, true), ("pode mandar", .silence, nil, true),
+        ("confirmar", ConversationSound.silence, nil as Bench.Heard?, true), ("confirm", .silence, nil, true), ("pode mandar", .silence, nil, true),
         ("sim", .silence, nil, false), ("confirmar presença no evento", .silence, nil, false),
-        ("confirmar", .playing, nil, false), ("confirmar", .playing, [1, 2], false), ("confirmar", .playing, Bench.aWordInTheRoom, true),
-        ("confirm", .playing, Bench.aWordOverNothing, true), ("sim", .playing, Bench.aWordOverNothing, false),
-        ("sim", .playing, Bench.aWordInTheRoom, false),
+        ("confirmar", .playing, nil, false), ("confirmar", .playing, .noProof, false), ("confirmar", .playing, .room, true),
+        ("confirm", .playing, .overNothing, true), ("sim", .playing, .overNothing, false), ("sim", .playing, .room, false),
     ])
-    func conversation(words: String, sound: ConversationSound, wordTimes: [UInt64]?, approves: Bool) async {
+    private func conversation(words: String, sound: ConversationSound, heard: Bench.Heard?, approves: Bool) async {
         let bench = Bench()
         let turn = await bench.ask(.openMicrophone, conversation: .silence)
         #expect(await waitUntil { await !bench.overlay.invitations.isEmpty }, "its microphone is open already")
         var said = LoopTestFixtures.transcript(words)
         said.origin = .openMicrophone
         said.conversation = sound
-        said.wordTimes = wordTimes
+        bench.time.advance(by: .seconds(1))
+        said.wordTimes = heard.map { bench.times(of: words, $0) }
         // What is more than an answer is the next request, which the panel hands over in its own turn.
         if words.count < 20 {
             await bench.coordinator.handleTranscript(said)
@@ -642,12 +656,13 @@ struct AnswerByVoiceTests {
         bench.playback.play(true)
         let turn = await bench.ask()
         await bench.listening()
-        await bench.say("Versailles, confirmar", wordTimes: Bench.aWordOverNothing + [Bench.nothing])
+        await bench.say("Versailles, confirmar", heard: .overNothing)
         await bench.settle()
         #expect(await bench.runs())
         await bench.end(turn)
     }
 
+    /// The output it left open is no sound for whoever looks at what comes out of it (`isAnySoundPlaying`).
     @Test("a paused video is silence: it answers a deletion for good and what a video may have asked", arguments: [
         ("Excluir permanentemente", "pode apagar", RequestOrigin.shortcut, nil as ConversationSound?),
         ("Delete permanently", "yes, delete", .shortcut, nil), ("Enviar", "confirmar", .openMicrophone, .playing),
@@ -657,16 +672,17 @@ struct AnswerByVoiceTests {
             let bench = Bench([label])
             bench.playback.play(true)
             let turn = await bench.ask(origin, conversation: conversation)
-            let times = Array(repeating: Bench.nothing, count: (name + words).split(separator: " ").count + 1)
+            bench.playback.play(false)
             if conversation == nil {
                 await bench.listening()
-                await bench.say(name + words, wordTimes: times)
+                await bench.say(name + words, heard: .overNothing)
                 await bench.settle()
             } else {
+                bench.time.advance(by: .seconds(1))
                 var said = LoopTestFixtures.transcript(words)
                 said.origin = name.isEmpty ? .openMicrophone : .wakePhrase
                 said.conversation = conversation
-                said.wordTimes = times
+                said.wordTimes = bench.times(of: words, .overNothing)
                 await bench.coordinator.handleTranscript(said)
             }
             #expect(await bench.runs(), "\(name)\(words)")
@@ -685,7 +701,7 @@ struct AnswerByVoiceTests {
         let bench = Bench([question.label])
         let turn = await bench.ask()
         bench.playback.play(true)
-        await bench.coordinator.handleTranscript(Self.said(question.words, .wakePhrase, measured: voice.measured))
+        await bench.coordinator.handleTranscript(bench.said(question.words, .wakePhrase, measured: voice.measured))
         if voice.counts, question.areTheWords {
             #expect(await bench.runs())
             #expect(await bench.overlay.hints.isEmpty)
@@ -702,13 +718,13 @@ struct AnswerByVoiceTests {
         // Its times say it is the loudspeaker's: the measure that came with it is the one that counts.
         let bench = Bench()
         let turn = await bench.ask()
-        await bench.coordinator.handleTranscript(Self.said("confirmar", .openMicrophone, measured: .room, wordTimes: [1, 2]))
+        await bench.coordinator.handleTranscript(bench.said("confirmar", .openMicrophone, measured: .room))
         #expect(await bench.runs())
         await bench.end(turn)
         for words in ["sim", "ok", "yes"] {
             let bench = Bench()
             let turn = await bench.ask()
-            await bench.coordinator.handleTranscript(Self.said(words, .openMicrophone, measured: .silence))
+            await bench.coordinator.handleTranscript(bench.said(words, .openMicrophone, measured: .silence))
             await bench.staysAsking()
             await bench.end(turn)
         }
@@ -716,9 +732,10 @@ struct AnswerByVoiceTests {
         let video = Bench()
         video.playback.play(true)
         let asked = await video.ask(.openMicrophone, conversation: .playing)
-        await video.coordinator.handleTranscript(Self.said("confirmar", .openMicrophone, measured: .partly))
+        await video.coordinator.handleTranscript(video.said("confirmar", .openMicrophone, measured: .partly))
         await video.staysAsking()
-        await video.coordinator.handleTranscript(Self.said("confirmar", .openMicrophone, measured: .silence))
+        video.playback.play(false)
+        await video.coordinator.handleTranscript(video.said("confirmar", .openMicrophone, measured: .silence))
         #expect(await video.runs())
         await video.end(asked)
     }
@@ -733,11 +750,13 @@ struct AnswerByVoiceTests {
             let turn = await bench.ask(.openMicrophone, conversation: conversation, inDoubt: measured)
             for (words, origin) in [("pode mandar", RequestOrigin.openMicrophone), ("yes, send", .openMicrophone), ("pode mandar", .wakePhrase)] {
                 for unproven in [MeasuredVoice.partly, .mixed, .loudspeaker] {
-                    await bench.coordinator.handleTranscript(Self.said(words, origin, measured: unproven))
+                    await bench.coordinator.handleTranscript(bench.said(words, origin, measured: unproven))
                     await bench.staysAsking(after: "\(words), \(origin), \(unproven)")
                 }
             }
-            await bench.coordinator.handleTranscript(Self.said("pode mandar", .openMicrophone, measured: proof))
+            // Silence is of the whole Mac, and not of the words alone.
+            if proof == .silence { bench.playback.play(false) }
+            await bench.coordinator.handleTranscript(bench.said("pode mandar", .openMicrophone, measured: proof))
             #expect(await bench.runs(), "\(proof)")
             await bench.end(turn)
         }
@@ -748,10 +767,10 @@ struct AnswerByVoiceTests {
         let bench = Bench()
         let turn = await bench.ask()
         for words in ["não", "confirmar", "abre o Safari"] {
-            await bench.coordinator.handleTranscript(Self.said(words, .openMicrophone, measured: .loudspeaker))
+            await bench.coordinator.handleTranscript(bench.said(words, .openMicrophone, measured: .loudspeaker))
             await bench.staysAsking()
         }
-        await bench.coordinator.handleTranscript(Self.said("não", .openMicrophone, measured: .room))
+        await bench.coordinator.handleTranscript(bench.said("não", .openMicrophone, measured: .room))
         #expect(await waitUntil { await bench.coordinator.hasPendingConfirmation == false })
         await bench.end(turn)
     }
@@ -763,7 +782,7 @@ struct AnswerByVoiceTests {
         let question = try #require(await bench.coordinator.pendingQuestion)
         await bench.coordinator.resolveConfirmation(id: question, approved: true)
         #expect(await bench.runs())
-        var late = Self.said("confirmar", .openMicrophone, measured: .room)
+        var late = bench.said("confirmar", .openMicrophone, measured: .room)
         late.conversation = .playing
         await bench.coordinator.handleAnswer(late, to: question)
         // Far longer than a request takes to ask its own.
@@ -782,7 +801,7 @@ struct AnswerByVoiceTests {
         guard measured != nil || words != "cancela" else { return }
         let bench = Bench()
         let turn = await bench.ask(.shortcut, conversation: .playing)
-        var said = Self.said(words, .openMicrophone, measured: measured)
+        var said = bench.said(words, .openMicrophone, measured: measured)
         said.conversation = .playing
         await bench.coordinator.handleTranscript(said)
         await bench.staysAsking()
@@ -795,22 +814,11 @@ struct AnswerByVoiceTests {
     func aPersonStopsIt(words: String, measured: MeasuredVoice?) async {
         let bench = Bench()
         let turn = await bench.ask(.shortcut, conversation: .playing)
-        var said = Self.said(words, .openMicrophone, measured: measured)
+        var said = bench.said(words, .openMicrophone, measured: measured)
         said.conversation = .playing
         await bench.coordinator.handleTranscript(said)
         #expect(await waitUntil { await !bench.coordinator.hasPendingConfirmation })
         await bench.end(turn)
-    }
-
-    private static func said(
-        _ words: String, _ origin: RequestOrigin, measured: MeasuredVoice?, wordTimes: [UInt64]? = nil
-    ) -> Transcript {
-        var said = LoopTestFixtures.transcript(words)
-        said.origin = origin
-        said.soundWhileSaid = true
-        said.measured = measured
-        said.wordTimes = wordTimes
-        return said
     }
 
     // MARK: The pill

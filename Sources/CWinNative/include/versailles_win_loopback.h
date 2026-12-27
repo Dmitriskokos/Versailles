@@ -58,9 +58,11 @@ typedef struct {
     int muted;
     // Its output is the default one.
     int usual;
+    // It stands for a whole output that did not say what plays on it, nor how loud.
+    int unreadable;
 } versailles_win_played_stream;
 
-// How many there are. -1 = unknown: some output did not say what plays on it.
+// How many there are. An output that does not list its streams is one, of no process, as loud as all that comes out of it. -1 = unknown.
 int versailles_win_played_streams(versailles_win_played_stream* streams, int capacity);
 
 #ifdef __cplusplus

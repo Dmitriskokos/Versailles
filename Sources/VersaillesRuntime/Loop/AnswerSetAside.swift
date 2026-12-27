@@ -7,6 +7,10 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
     case loudspeaker
     /// It was said before there was a question.
     case saidBeforeTheQuestion
+    /// Nobody knows when it began, and what is asked cannot be taken back.
+    case unknownStart
+    /// Somebody refused while it was said or weighed.
+    case refusedToo
     /// "Sim" to somebody else, or "confirmar" where the act has to be said.
     case notTheWords
     /// Sound is playing: after the name, it counts.
@@ -29,6 +33,8 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
         return switch self {
         case .loudspeaker: portuguese ? "Isso saiu do computador. Diga você: “\(words)”" : "That came from the computer. Say “\(words)” yourself"
         case .saidBeforeTheQuestion: portuguese ? "Ouvi antes da pergunta. Diga de novo: “\(words)”" : "I heard that too early. Say again: “\(words)”"
+        case .unknownStart: portuguese ? "Não ouvi o começo. Diga de novo: “\(words)”" : "I missed the beginning. Say again: “\(words)”"
+        case .refusedToo: portuguese ? "Ouvi um “não” junto. Diga de novo: “\(words)”" : "I heard a “no” too. Say again: “\(words)”"
         case .notTheWords: portuguese ? "Ouvi. Para confirmar, diga “\(words)”" : "I heard you. To confirm, say “\(words)”"
         case .needsTheName: portuguese ? "Há som tocando. Diga “\(name), \(words)”" : "Sound is playing. Say “\(name), \(words)”"
         case .saidOverSound: portuguese ? "Havia som tocando. Diga de novo: “\(words)”" : "Sound was playing. Say again: “\(words)”"

@@ -11,6 +11,7 @@ struct QuietWatchTests {
         private var playing = true
         private var call: Bool?
         init(call: Bool? = false) { self.call = call }
+        func start() { lock.withLock { playing = true } }
         func stop() { lock.withLock { playing = false } }
         func hangUp() { lock.withLock { call = false } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
@@ -30,7 +31,7 @@ struct QuietWatchTests {
     }
 
     @Test("an answer that began as the sound stopped was not said in silence; the next one was", arguments: [
-        (Duration.milliseconds(3_600) as Duration?, false), (.seconds(3), true), (nil, false),
+        (Duration.seconds(4) as Duration?, false), (.milliseconds(3_900), true), (nil, false),
     ])
     func aSoundThatJustStopped(saidAgo: Duration?, isQuiet: Bool) async {
         let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, now: time.source.now)
@@ -60,9 +61,28 @@ struct QuietWatchTests {
         #expect(await !watch.isPlaying())
         let gone = time.source.now()
         time.advance(by: .seconds(2))
-        #expect(await !watch.wasQuiet(since: gone + .milliseconds(400)))
-        #expect(await watch.wasQuiet(since: gone + .milliseconds(600)))
+        #expect(await !watch.wasQuiet(since: gone))
+        #expect(await watch.wasQuiet(since: gone + .milliseconds(100)))
         #expect(await silencer.silent == [id])
+        await watch.end()
+        #expect(await silencer.back == [id])
+    }
+
+    /// The person plugs in another output, and what played goes on there: the volume that went down is not that one's.
+    @Test("sound heard again after it was gone is taken away again, with nothing in between counting as silence")
+    func anotherOutput() async {
+        let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback), id = UUID()
+        let watch = QuietWatch(playback, silencer: silencer, for: id, now: time.source.now)
+        #expect(await !watch.isPlaying())
+        time.advance(by: .seconds(2))
+        let before = time.source.now()
+        time.advance(by: .seconds(1))
+        playback.start()
+        #expect(await !watch.isPlaying())
+        #expect(await silencer.silent == [id, id])
+        time.advance(by: .seconds(1))
+        #expect(await !watch.wasQuiet(since: before))
+        #expect(await watch.wasQuiet(since: time.source.now() - .milliseconds(900)))
         await watch.end()
         #expect(await silencer.back == [id])
     }
@@ -86,7 +106,7 @@ struct QuietWatchTests {
         #expect(await watch.soundLeft == reason)
     }
 
-    @Test("an answer may be from a call while one is heard, for as long as its echo, and when nobody can tell", arguments: [
+    @Test("an answer may be from a call while one is heard, and when nobody can tell", arguments: [
         (true as Bool?, true, AnswerSetAside.mayBeTheCall), (nil, true, .mayBeTheComputer), (false, false, .mayBeTheComputer),
     ])
     func fromACall(call: Bool?, may: Bool, soundLeft: AnswerSetAside) async {
@@ -96,7 +116,8 @@ struct QuietWatchTests {
         playback.stop()
         playback.hangUp()
         time.advance(by: .seconds(1))
-        #expect(await watch.mayBeFromACall(since: time.source.now() - .milliseconds(700)) == may, "begun as it ended")
+        #expect(await watch.mayBeFromACall(since: time.source.now() - .seconds(1)) == may, "begun as it ended")
+        #expect(await !watch.mayBeFromACall(since: time.source.now() - .milliseconds(900)))
         #expect(await watch.mayBeFromACall(since: nil) == may, "nobody knows when it began")
         #expect(await !watch.mayBeFromACall(since: time.source.now()))
         time.advance(by: .seconds(5))

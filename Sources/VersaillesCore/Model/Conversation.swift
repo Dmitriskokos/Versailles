@@ -50,6 +50,10 @@ public struct Transcript: Hashable, Codable, Sendable {
     /// recognizer does not say. A word's time may have the pause before it. Only good while the audio is fresh: never
     /// written down.
     public var wordTimes: [UInt64]?
+    /// The earliest the first of these words may have been said, by the microphone and not by the recognizer: when it heard the
+    /// voice begin or, for one too low to be told from the room, when it began to hear for these words. On the clock of
+    /// `wordTimes`, and never written down either; nil when nobody says.
+    public var heardSince: UInt64?
     /// Set only by who measured these words, and never written down. Of somebody near this Mac
     /// (`MeasuredVoice.isSomebodyNear`), they are read as words said in silence, by whoever decides whether they are for the
     /// assistant and by the safety gate. Nil: nobody can tell.
@@ -90,6 +94,13 @@ public struct Transcript: Hashable, Codable, Sendable {
         self.soundWhileSaid = soundWhileSaid
         self.isJudgedRequest = isJudgedRequest
         self.wordTimes = wordTimes
+    }
+
+    /// When the first word began, at the earliest, by the best that is known: its own time, or else what the microphone heard. The
+    /// time of a word may have the pause before it, and none takes a second to say.
+    public var earliestStart: UInt64? {
+        guard let times = wordTimes, let first = times.first else { return heardSince }
+        return times.count > 1 && times[1] > first + 1_000_000_000 ? times[1] - 1_000_000_000 : first
     }
 
     /// The person called the assistant for these words, so they are a request whatever their first word: a deliberate

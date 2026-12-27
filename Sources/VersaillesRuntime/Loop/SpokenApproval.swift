@@ -27,6 +27,11 @@ public enum HeldAnswerEnding: Hashable, Sendable {
 ///
 /// The shortcut held while they are said is as good as a click, on a call too, and only for the requests that the name is enough
 /// for.
+///
+/// Whoever says it, a yes is a stretch of speech, and three things are asked of all of it: it began after the question was there,
+/// no sound came with it that would undo its proof, and nobody refused since it began. When it began is told by the times of its
+/// words, or else by when the microphone heard the voice begin, or else by when the shortcut went down. With none of them, what
+/// cannot be taken back is not approved (`cannotBeTakenBack`): it is said again.
 enum SpokenApproval {
     /// `measured`: what is known of who said the words; nil when nobody can tell. `mayBeFromACall`: they may be of somebody at the
     /// other end of one.
@@ -92,6 +97,11 @@ enum SpokenApproval {
         let words = portuguese ? act.map { "pode \($0.0)" } ?? "confirmar" : act.map { "yes, \($0.1)" } ?? "confirm"
         return ConfirmationMatcher.classify(words, evaluation: evaluation, voiceAllowed: voiceAllowed, expectedTerms: terms) == .approve
             ? words : nil
+    }
+
+    /// Erased for good, or paid: a yes that nobody knows when it was said approves neither.
+    static func cannotBeTakenBack(_ evaluation: SafetyEvaluation?) -> Bool {
+        erasesForGood(evaluation) || evaluation.map { !Set($0.reasons).isDisjoint(with: [.payment, .purchase]) } ?? false
     }
 
     private static func erasesForGood(_ evaluation: SafetyEvaluation?) -> Bool {

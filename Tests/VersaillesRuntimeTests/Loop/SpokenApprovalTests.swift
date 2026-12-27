@@ -61,12 +61,15 @@ struct SpokenApprovalTests {
             coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
                 router: TurnRouterEngine(), gate: gate, executor: executor,
                 observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                diagnostics: { [lines] in lines.append($0) }, stopListener: listener, mediaPlayback: playback),
+                diagnostics: { [lines] in lines.append($0) }, stopListener: listener, mediaPlayback: playback, hostTime: { [time] in time.host }),
                 timeSource: time.source)
         }
 
+        /// Begun now, a second after whatever was there before.
         func said(_ text: String, _ origin: RequestOrigin, sound: Bool? = nil) -> Transcript {
+            time.advance(by: .seconds(1))
             var transcript = LoopTestFixtures.transcript(text)
+            transcript.heardSince = time.host
             transcript.origin = origin
             transcript.soundWhileSaid = sound
             return transcript

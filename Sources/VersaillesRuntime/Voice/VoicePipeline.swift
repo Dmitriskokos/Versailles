@@ -178,6 +178,8 @@ public actor VoicePipeline {
     private var heldVoice = HeldVoiceLevel()
     private var words = WordsEndpoint(marksPauses: false)
     private var atThePause = WordsAtThePause()
+    /// When the words of this utterance may have begun, at the earliest.
+    private var wordsStart = WordsStart()
     /// `userSpeechStarted` went out for this utterance.
     private var speechAnnounced = false
     /// Echo versus person while the assistant speaks (#29). Active exactly while `isSpeaking`.
@@ -691,6 +693,7 @@ public actor VoicePipeline {
         // (bounded by `finalDrainTimeout`, waking immediately on final) after
         // `finishInput()`, and drain again before leaving the loop.
         let pending = PendingTranscripts()
+        wordsStart = WordsStart()
         let transcriptTask = Task { [weak self] in
             defer { pending.markStreamFinished() }
             do {
@@ -706,9 +709,7 @@ public actor VoicePipeline {
         }
         defer {
             transcriptTask.cancel()
-            for transcript in pending.drain() {
-                eventsContinuation.yield(.transcript(transcript))
-            }
+            for transcript in pending.drain() { hand(transcript) }
         }
 
         do {
@@ -762,6 +763,7 @@ public actor VoicePipeline {
     private func forward(
         _ chunk: AudioChunk, session: any SpeechToTextSession, pending: PendingTranscripts, generation: UInt64
     ) async -> Bool {
+        wordsStart.hear(chunk)
         var activity = detector.ingest(chunk)
         let wordsEnded = words.ends(after: ReplyHeldAudio.duration(of: chunk), in: detector.background)
         if case .endpointReached? = activity, !manualEndpointing, words.areStillComing() {
@@ -770,7 +772,11 @@ public actor VoicePipeline {
         } else if activity == nil, wordsEnded, !manualEndpointing {
             activity = .endpointReached(hostTimeNanos: chunk.hostTimeNanos)
         }
-        if case .userSpeechStarted? = activity { announceSpeech() }
+        if case let .userSpeechStarted(onset)? = activity {
+            // With words written already, they were too low for the detector, and this is a later one.
+            if !words.hasWords { wordsStart.voiceBegan(in: onset, lasting: ReplyHeldAudio.duration(of: chunk)) }
+            announceSpeech()
+        }
         // The release ends it, and nothing else does.
         let isHeld = manualEndpointing || finishingGeneration == generation
         do {
@@ -784,7 +790,7 @@ public actor VoicePipeline {
             let goingOn = atThePause.hear(chunk, from: session, speaking: speechAnnounced || words.hasWords) { [weak self] in
                 await self?.pauseWasRead($0, $1)
             }
-            if let goingOn { eventsContinuation.yield(.transcript(goingOn)) }
+            if let goingOn { hand(goingOn) }
         }
         if case .endpointReached? = activity, isHeld {
             // Held to talk: a pause is not the end. The person's release is.
@@ -792,6 +798,8 @@ public actor VoicePipeline {
             speechAnnounced = false
         } else if case .endpointReached? = activity {
             atThePause.stopReading()
+            wordsStart.nothingCame()
+            wordsStart.cut(at: chunk.hostTimeNanos)
             do {
                 try await session.finishInput()
             } catch {
@@ -818,12 +826,20 @@ public actor VoicePipeline {
     /// The recognizer's own words, but for the late ones that say less than what was read at the pause.
     private func publish(_ transcript: Transcript) {
         guard transcript.isFinal || atThePause.isNews(transcript) else { return }
+        hand(transcript)
+    }
+
+    /// A final may come long after its speech was cut, with the next one under way: each has its own start.
+    private func hand(_ transcript: Transcript) {
+        var transcript = transcript
+        transcript.heardSince = transcript.heardSince ?? wordsStart.earliest
         eventsContinuation.yield(.transcript(transcript))
+        if transcript.isFinal { wordsStart.end() }
     }
 
     private func pauseWasRead(_ words: Transcript, _ reading: UUID) {
         guard let words = atThePause.accept(words, of: reading) else { return }
-        eventsContinuation.yield(.transcript(words))
+        hand(words)
     }
 
     private func announceSpeech() {

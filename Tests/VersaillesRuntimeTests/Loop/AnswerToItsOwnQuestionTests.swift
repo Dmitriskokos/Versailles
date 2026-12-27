@@ -9,7 +9,7 @@ import VersaillesTestSupport
 /// and gone.
 @Suite("An answer by voice: its own question, its whole length, its time", .timeLimit(.minutes(5)))
 struct AnswerToItsOwnQuestionTests {
-    private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
+    final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var sound: Bool? = false, call: Bool? = false, heard = 0, asked = 0
         func play(_ sound: Bool?, call: Bool? = false) { lock.withLock { (self.sound, self.call) = (sound, call) } }
@@ -27,7 +27,7 @@ struct AnswerToItsOwnQuestionTests {
         func isInACall() async -> Bool? { lock.withLock { call } }
     }
 
-    private struct Silencer: SoundSilencing {
+    struct Silencer: SoundSilencing {
         let playback: Playback
         func silence(for question: UUID) async -> SoundSilence {
             playback.play(false)
@@ -36,11 +36,13 @@ struct AnswerToItsOwnQuestionTests {
         func giveBack(after question: UUID) async {}
     }
 
-    private struct Bench {
+    struct Bench {
         let time = ManualTimeSource(), playback = Playback(), executor = FakeStepExecutor(), listener = FakeStopListener()
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), coordinator: SessionCoordinator
         /// Held, the check of who is at the computer waits for it. The same for the measure of a voice.
-        let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil)
+        let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil), voice = FakeVoiceIO()
+        /// What the microphone makes of any words.
+        let measure = Box<MeasuredVoice?>(.room)
         private let observer: FakeObserver, screen: ObservationUpdate
 
         /// `labels`: the buttons the plan clicks, one after the other. Each asks.
@@ -59,13 +61,13 @@ struct AnswerToItsOwnQuestionTests {
                 dependencies: .init(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) },
                     gate: SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore()),
-                    executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                    executor: executor, observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback) : nil,
-                    measureVoice: { [measuring] _, _ in
+                    measureVoice: { [measuring, measure] _, _ in
                         await measuring.value?.enterAndWait()
-                        return .room
+                        return measure.value
                     },
-                    hostTime: { [time] in Self.nanoseconds(time) },
+                    hostTime: { [time] in time.host },
                     confirmPresent: { [presence] in
                         await presence.value?.enterAndWait()
                         return true
@@ -73,9 +75,7 @@ struct AnswerToItsOwnQuestionTests {
                 timeSource: time.source)
         }
 
-        /// The clock of the words, which runs with the other one and began long before.
-        private static func nanoseconds(_ time: ManualTimeSource) -> UInt64 { 1_000_000_000_000 + UInt64(time.elapsed / .nanoseconds(1)) }
-        var now: UInt64 { Self.nanoseconds(time) }
+        var now: UInt64 { time.host }
 
         func ask(_ origin: RequestOrigin = .shortcut, inDoubt: Bool = false) async -> Task<Void, Never> {
             await observer.setObservation(screen)
@@ -240,13 +240,13 @@ struct AnswerToItsOwnQuestionTests {
     func aCallInTheMiddle(mark: Mark) async {
         let bench = Bench(["Excluir permanentemente"])
         let turn = await bench.ask()
-        let words = switch mark {
+        var words = switch mark {
         case .conversation: bench.said("pode apagar")
         case .sound: bench.said("pode apagar", conversation: nil, sound: false)
         case .measured: bench.said("pode apagar", conversation: nil, measured: .silence)
         }
         bench.time.advance(by: .seconds(2))
-        await bench.coordinator.handleVoiceEvent(.userSpeechStarted)
+        words.heardSince = bench.now
         bench.time.advance(by: .milliseconds(200))
         bench.playback.play(true, call: true)
         await bench.isHeard()
@@ -256,15 +256,16 @@ struct AnswerToItsOwnQuestionTests {
         await bench.staysAsking("\(mark)")
         // Said again with nothing playing, it counts at once.
         bench.time.advance(by: .seconds(2))
-        await bench.coordinator.handleVoiceEvent(.userSpeechStarted)
+        var again = bench.said("pode apagar")
+        again.heardSince = bench.now
         bench.time.advance(by: .milliseconds(700))
-        await bench.coordinator.handleTranscript(bench.said("pode apagar"))
+        await bench.coordinator.handleTranscript(again)
         #expect(await bench.runs())
         await bench.end(turn)
     }
 
-    /// What the loudspeaker said last is still in the room for a moment. A voice is told apart 300 ms after it begins.
-    @Test("an answer begun right after a sound was not said in silence", arguments: [(Duration.milliseconds(500), false), (.milliseconds(900), true)])
+    /// When a word began is known to within `StopOnlyListener.wordStartError`: a sound that ended that close to it may have been in it.
+    @Test("an answer begun right after a sound was not said in silence", arguments: [(Duration.milliseconds(300), false), (.milliseconds(350), true)])
     func rightAfterASound(after: Duration, counts: Bool) async {
         let bench = Bench(["Excluir permanentemente"])
         let turn = await bench.ask()
@@ -273,9 +274,10 @@ struct AnswerToItsOwnQuestionTests {
         await bench.isHeard()
         await bench.isQuiet()
         bench.time.advance(by: after)
-        await bench.coordinator.handleVoiceEvent(.userSpeechStarted)
+        var words = bench.said("pode apagar")
+        words.heardSince = bench.now
         bench.time.advance(by: .milliseconds(700))
-        await bench.coordinator.handleTranscript(bench.said("pode apagar"))
+        await bench.coordinator.handleTranscript(words)
         if counts { #expect(await bench.runs()) } else { await bench.staysAsking() }
         await bench.end(turn)
     }

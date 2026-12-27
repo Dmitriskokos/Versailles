@@ -108,7 +108,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// either, and in some versions of macOS a capture may hear nothing at all.
     static func mayBeUnheard(_ reading: PlayedSilence.Reading) -> String? {
         guard #available(macOS 14.2, *), let playing = playingProcesses() else { return "unknown" }
-        return mayBeUnheard(playing.map { (isACall($0), path(of: $0)) }, reading, displayStaysOn: displayStaysOn)
+        return mayBeUnheard(playing.map { (isOnACall($0), path(of: $0)) }, reading, displayStaysOn: displayStaysOn)
     }
 
     /// Browsers keep an output open for 5 s after the last sound, and alerts are short: more than this is somebody listening.
@@ -134,9 +134,12 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     @available(macOS 14.2, *)
     private static func path(of process: AudioObjectID) -> String? {
-        guard let pid = value(of: process, kAudioProcessPropertyPID) else { return nil }
+        value(of: process, kAudioProcessPropertyPID).flatMap { path(of: pid_t(bitPattern: $0)) }
+    }
+
+    private static func path(of pid: pid_t) -> String? {
         var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let length = proc_pidpath(pid_t(bitPattern: pid), &buffer, UInt32(buffer.count))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
         return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
     }
 
@@ -158,12 +161,41 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// Whether what plays is somebody on a call. Nil when the system cannot say.
     public static func isInACall() -> Bool? {
         guard #available(macOS 14.2, *) else { return nil }
-        return playingProcesses()?.contains(where: isACall)
+        return playingProcesses()?.contains(where: isOnACall)
     }
 
     @available(macOS 14.2, *)
-    private static func isACall(_ process: AudioObjectID) -> Bool {
-        isACall(bundleID: bundleID(of: process), capturing: value(of: process, kAudioProcessPropertyIsRunningInput) == UInt32(1))
+    private static func isOnACall(_ process: AudioObjectID) -> Bool {
+        isOnACall(bundleID: bundleID(of: process), capturing: isCapturing(process),
+                  // Not known who captures: it may be this one.
+                  isHeardByItsApp: { app in processObjects()?.contains { bundleID(of: $0)?.hasPrefix(app) == true && isCapturing($0) } ?? true },
+                  keepsTheMacAwake: { keepsTheMacAwake(path(of: process)) })
+    }
+
+    @available(macOS 14.2, *)
+    private static func isCapturing(_ process: AudioObjectID) -> Bool { value(of: process, kAudioProcessPropertyIsRunningInput) == UInt32(1) }
+
+    /// Whether a process that plays is on a call. An app for calls may keep its output open the whole day: it is on one while any part of
+    /// it hears the microphone, or while it keeps the Mac awake, as when the person only listens. `isHeardByItsApp`: given the beginning
+    /// of the identifiers of the app.
+    static func isOnACall(bundleID: String?, capturing: Bool, isHeardByItsApp: (String) -> Bool, keepsTheMacAwake: () -> Bool) -> Bool {
+        if capturing { return true }
+        guard let bundleID, let app = callApps.first(where: { bundleID.hasPrefix($0) }) else { return false }
+        // Those of the system only play in a call, and the microphone may be another service's.
+        return app.hasPrefix("com.apple.") || isHeardByItsApp(app) || keepsTheMacAwake()
+    }
+
+    /// Whether the app that `path` is a part of asked the Mac, or its screen, not to go to sleep. Not known: it may have.
+    private static func keepsTheMacAwake(_ path: String?) -> Bool {
+        var held: Unmanaged<CFDictionary>?
+        guard let app = app(of: path), IOPMCopyAssertionsByProcess(&held) == kIOReturnSuccess,
+              let held = held?.takeRetainedValue() as? [NSNumber: Any] else { return true }
+        return held.keys.contains { self.app(of: self.path(of: $0.int32Value)) == app }
+    }
+
+    /// "/Applications/App.app/Contents/Frameworks/Ajudante.app/…" is a part of "/Applications/App.app/".
+    static func app(of path: String?) -> String? {
+        path.flatMap { path in path.range(of: ".app/").map { String(path[..<$0.upperBound]) } }
     }
 
     static func isACall(bundleID: String?, capturing: Bool) -> Bool {

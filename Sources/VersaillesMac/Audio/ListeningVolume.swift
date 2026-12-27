@@ -200,6 +200,8 @@ public actor ListeningVolume: SoundSilencing {
     public func silence(for question: UUID) async -> SoundSilence {
         guard let isInACall = isInACall() else { return .impossible }
         guard !isInACall else { return .inACall }
+        if silentFor == question, let now = lowered, now.output == output.outputToLower(),
+           output.volume(of: now.output).map({ isSame($0, now.last) }) != true { return .impossible }
         silentFor = question
         lower()
         await movement?.value

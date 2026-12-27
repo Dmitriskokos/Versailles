@@ -75,6 +75,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         var pending: @Sendable () async -> UUID?
         /// Whether these words can only be an answer to it.
         var isAnswer: @Sendable (String) async -> Bool
+        /// Told of all words as they come, before they are judged (`SessionCoordinator.heard`).
+        var heard: @Sendable (Transcript) async -> Void = { _ in }
     }
 
     init(_ base: any WindowsRequestVoice, soundPlaying: @escaping @Sendable () async -> Bool = { false },
@@ -189,8 +191,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     var events: AsyncStream<VoiceEvent> {
         let (events, passed) = AsyncStream<VoiceEvent>.makeStream()
-        let forwarding = Task { [source = base.events, weak self] in
-            for await event in source {
+        let told = base.events.telling { [weak self] in await self?.tell($0) }
+        let forwarding = Task { [weak self] in
+            for await event in told {
                 guard let self else { break }
                 for event in await passEvents(event) { passed.yield(event) }
             }
@@ -199,6 +202,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         passed.onTermination = { _ in forwarding.cancel() }
         return events
     }
+
+    private func tell(_ transcript: Transcript) async { await lock.withLock({ question })?.heard(transcript) }
 
     private func passEvents(_ event: VoiceEvent) async -> [VoiceEvent] {
         guard let event = await pass(event) else { return [] }

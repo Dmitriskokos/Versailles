@@ -683,8 +683,10 @@ public final class InvocationPanelController {
     }
 
     private func subscribeToVoice() {
+        let session = (coordinator as? InvocationCoordinatorAdapter)?.session
         voiceTask = Task { [weak self, voice] in
-            for await event in voice.events {
+            // A "não" does not wait behind the words this reader is still busy with.
+            for await event in voice.events.telling({ await session?.heard($0) }) {
                 guard !Task.isCancelled else { break }
                 if let delivery = self?.liveSpeechDelivery {
                     if case let .transcript(said) = event, said.isFinal, self?.isOnlyAStop(said) == true { self?.live.stop() }

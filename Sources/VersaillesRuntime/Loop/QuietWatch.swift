@@ -5,8 +5,8 @@ import VersaillesPlatform
 /// word. Whatever cannot be read counts as sound.
 ///
 /// With a `silencer`, it also makes that silence: the question is one that only somebody in the room may answer, and over sound
-/// nobody could prove to be there. The first sound found is taken away, once, and given back at `end()`. A volume the person
-/// raises again meanwhile is theirs.
+/// nobody could prove to be there. The first sound found is taken away, and given back at `end()`. So is one that comes out of
+/// another output after that; a volume the person raises again meanwhile is theirs (`SoundSilencing`).
 actor QuietWatch {
     static let interval: Duration = .milliseconds(150)
     /// Longer than "Versailles, pode mandar" takes to say and to be recognized.
@@ -73,16 +73,16 @@ actor QuietWatch {
     /// What to tell somebody whose answer the sound that is left does not let count.
     var soundLeft: AnswerSetAside { isInACall ? .mayBeTheCall : cannotTell ? .cannotTell : .mayBeTheComputer }
 
-    /// What there was during an answer that ends now. `began`: the earliest its first word may have been said; without it, the answer is
-    /// taken to be as long as one can be. `nothing`: no output played, at any moment from a little before it to now. `mayBeFromACall`:
-    /// somebody was on one at any of those moments, which silence alone does not deny.
+    /// What there was during an answer that ends now. `began`: the earliest its first word may have been said, a little before it was;
+    /// without it, the answer is taken to be as long as one can be. `nothing`: no output played, at any moment from then to now.
+    /// `mayBeFromACall`: somebody was on one at any of those moments, which silence alone does not deny.
     func heard(since began: ContinuousClock.Instant? = nil) async -> (nothing: Bool, mayBeFromACall: Bool) {
         // Still playing as it ends: no beginning makes that silence, not even one read wrong.
         let isPlaying = await isPlaying()
         // Whoever mutes a call and says it again is heard at once.
         func reaches(_ last: ContinuousClock.Instant?) -> Bool {
             guard let last else { return false }
-            return began.map { $0 < last + Self.echoTail } ?? (now() - last <= Self.answerLength)
+            return began.map { $0 <= last } ?? (now() - last <= Self.answerLength)
         }
         return (!isPlaying && !reaches(lastSound), reaches(lastCall))
     }
@@ -111,8 +111,8 @@ actor QuietWatch {
         guard sound != false else { return false }
         lastSound = now()
         cannotTell = sound == nil
-        // Something is still heard: this is no silence.
-        if let silencedAt, asked > silencedAt { self.silencedAt = nil }
+        // Something is heard again: this is no silence. It may come out of an output that was not in use then.
+        if let silencedAt, asked > silencedAt { (self.silencedAt, silencing) = (nil, nil) }
         guard let silencer, !isReading, !isOver else { return true }
         let isFirst = silencing == nil
         let task = silencing ?? Task { [question] in await silencer.silence(for: question) }

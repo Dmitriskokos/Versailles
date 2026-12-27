@@ -469,6 +469,23 @@ private final class FakeOutputs: SoundOutput {
         #expect(written.withLock { $0.isEmpty })
     }
 
+    @Test("sound heard again during the question: another output goes down too, and one the person turned up is left")
+    func askedAgain() async {
+        let volume = make(), question = UUID()
+        #expect(await volume.silence(for: question) == .silent)
+        outputs.change { ($0.current, $0.volumes["screen"]) = ("screen", 0.8) }
+        #expect(await volume.silence(for: question) == .silent)
+        #expect(outputs.speakers == 0.5 && outputs.volume(of: "screen") == 0)
+        #expect(await volume.silence(for: question) == .silent, "nothing changed")
+        outputs.change { $0.volumes["screen"] = 0.3 }
+        #expect(await volume.silence(for: question) == .impossible)
+        #expect(outputs.volume(of: "screen") == 0.3)
+        await volume.giveBack(after: question)
+        await volume.settled()
+        #expect(outputs.speakers == 0.5 && outputs.volume(of: "screen") == 0.3)
+        #expect(written.withLock { $0.isEmpty })
+    }
+
     // MARK: What is worn
 
     @Test func headphonesAreToldFromLoudspeakers() {

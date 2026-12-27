@@ -168,17 +168,26 @@ public final class HeldAnswer {
             let text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
             guard heard.isFinal else { return show(text) }
-            var whole = heard
-            // One final brings the whole speech. If two ever come, none is lost: a "não" before a yes still counts.
-            if let before = words { whole.text = before.text + ". " + text }
-            whole.origin = .shortcut
+            let whole = Self.whole(heard, after: words)
             words = whole
             show(whole.text)
+            await session.heard(whole)
         case .endpointReached:
             await deliver()
         case .userSpeechStarted, .speechStarted, .speechFinished, .bargeInDetected:
             break
         }
+    }
+
+    /// One final brings the whole speech. If two ever come, none is lost: a "não" before a yes still counts, and it all began with the first.
+    static func whole(_ heard: Transcript, after before: Transcript?) -> Transcript {
+        var whole = heard
+        whole.origin = .shortcut
+        guard let before else { return whole }
+        whole.text = before.text + ". " + heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        whole.heardSince = before.earliestStart
+        whole.wordTimes = before.wordTimes.flatMap { first in heard.wordTimes.map { first + $0 } }
+        return whole
     }
 
     private func deliver() async {

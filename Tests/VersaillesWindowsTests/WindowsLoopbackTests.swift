@@ -19,6 +19,17 @@ struct WindowsLoopbackTests {
         #expect(Probe.isAudible(nil) == nil)
     }
 
+    /// One output that does not say what plays on it says nothing of the others.
+    @Test func anOutputThatCannotBeRead() {
+        let unread = Probe.PlayedStream(pid: 0, isUnreadable: true), quiet = Probe.PlayedStream(pid: 1, isQuiet: true)
+        #expect(Probe.isAudible([quiet, unread]) == nil, "it may be playing")
+        #expect(Probe.isAudible([unread, .init(pid: 2)]) == true, "and another is")
+        for isUnheard in [Probe.PlayedStream(pid: 0, isHeadphones: true, isUnreadable: true), .init(pid: 0, isMuted: true, isUnreadable: true)] {
+            #expect(Probe.isAudible([quiet, isUnheard]) == false, "whatever it plays, nobody here hears it")
+        }
+        #expect(Probe.isAudible([.init(pid: 0, isQuiet: true)]) == false, "its level says that nothing comes out")
+    }
+
     /// The usual output muted, or worn, says nothing of another loudspeaker.
     @Test func silenceIsOfEveryOutput() {
         let screen = Probe.PlayedStream(pid: 4, isUsual: false)

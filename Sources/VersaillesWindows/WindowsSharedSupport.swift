@@ -176,6 +176,8 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         var isMuted = false
         /// Its output is the one a program plays on when it chooses none, which is also the one the loopback hears.
         var isUsual = true
+        /// It stands for a whole output that did not say what plays on it, nor how loud.
+        var isUnreadable = false
 
         /// Headphones and a muted output are no sound: the microphone does not hear them.
         var reachesTheRoom: Bool { !isHeadphones && !isMuted }
@@ -190,8 +192,11 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         processes(capturing: false, audibleOnly: true).map { !$0.isEmpty }
     }
 
-    /// `streams`: nil when the system does not say what plays on every output.
-    static func isAudible(_ streams: [PlayedStream]?) -> Bool? { streams?.contains { $0.reachesTheRoom && !$0.isQuiet } }
+    /// `streams`: nil when the system does not say what plays. An output that could not be read may be playing, whatever the others say.
+    static func isAudible(_ streams: [PlayedStream]?) -> Bool? {
+        guard let heard = streams?.filter({ $0.reachesTheRoom && !$0.isQuiet }) else { return nil }
+        return heard.contains { !$0.isUnreadable } ? true : heard.isEmpty ? false : nil
+    }
 
     /// Whether the microphone may hear what the loopback does not: a stream runs on another output. Quiet or not, for it may have spoken
     /// a moment ago. When nobody can tell, it may.
@@ -204,7 +209,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         guard count >= 0 else { return nil }
         return streams.prefix(Int(count)).map {
             PlayedStream(pid: Int32(bitPattern: $0.pid), isQuiet: $0.quiet != 0, isHeadphones: $0.headphones != 0, isMuted: $0.muted != 0,
-                         isUsual: $0.usual != 0)
+                         isUsual: $0.usual != 0, isUnreadable: $0.unreadable != 0)
         }.filter { $0.pid != ProcessInfo.processInfo.processIdentifier }
     }
 

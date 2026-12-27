@@ -284,6 +284,19 @@ struct HeldAnswerTests {
         await waitWhile(every: .milliseconds(10)) { await !condition() }
     }
 
+    @Test("two finals of one press are one answer, which began with the first", arguments: [[1, 2] as [UInt64]?, nil])
+    func oneAnswer(times: [UInt64]?) {
+        func said(_ text: String, _ start: UInt64) -> Transcript {
+            var said = Transcript(id: UUID(), text: text, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "test")
+            (said.wordTimes, said.heardSince) = (times.map { $0.map { start + $0 } }, start)
+            return said
+        }
+        let first = HeldAnswer.whole(said("não", 100), after: nil), both = HeldAnswer.whole(said(" pode mandar ", 900), after: first)
+        #expect(first.origin == .shortcut && both.origin == .shortcut && both.text == "não. pode mandar")
+        #expect(both.earliestStart == (times == nil ? 100 : 101))
+        #expect(both.wordTimes == times.map { _ in [101, 102, 901, 902] })
+    }
+
     @Test("the invitation to answer by voice is for its own question, whichever of the two comes first")
     func theInvitationFindsItsQuestion() async {
         let overlay = NotchOverlay(reduceMotion: { true })
@@ -607,7 +620,9 @@ struct HeldAnswerTests {
 
     @Test("in a conversation, the button's word or the act said in silence answers, a yes alone does not, and none is a command", arguments: [
         ("pode fechar", false, nil as MeasuredVoice?, 1), ("confirmar", false, nil, 1), ("sim", false, nil, 0),
-        ("pode fechar", true, nil, 0), ("confirmar", true, nil, 0), ("confirmar", true, .room, 1), ("confirm", true, .silence, 1),
+        ("pode fechar", true, nil, 0), ("confirmar", true, nil, 0), ("confirmar", true, .room, 1),
+        // The question heard sound in it: a capture that says otherwise missed it.
+        ("confirm", true, .silence, 0),
         ("sim", true, .room, 0),
     ])
     func answeringInAConversation(words: String, playing: Bool, measured: MeasuredVoice?, steps: Int) async {

@@ -1,7 +1,7 @@
 import Foundation
 
-/// When the words being heard began to be said, told by the voice events of whoever holds the microphone. A yes that began
-/// before a question was on the screen answers something else.
+/// By when the words being heard had begun to be said, told by the voice events of whoever holds the microphone. A yes that began
+/// before a question was on the screen answers something else. It may have begun sooner: `Transcript.earliestStart` says when.
 struct SpeechStart {
     typealias Instant = ContinuousClock.Instant
     /// A voice is only told apart from a noise after it has lasted a little.
@@ -12,14 +12,12 @@ struct SpeechStart {
     static let forgotten: Duration = .seconds(5)
 
     private(set) var began: Instant?
-    /// Without it, `began` is when the first words were written, which is after they were said.
-    private(set) var heardTheVoice = false
     private var hasWords = false
     private var last: Instant?
 
     mutating func heardVoice(at now: Instant) {
         forgetOld(at: now)
-        if !hasWords { began = now - Self.recognitionOfAVoice; heardTheVoice = true }
+        if !hasWords { began = now - Self.recognitionOfAVoice }
         last = now
     }
 

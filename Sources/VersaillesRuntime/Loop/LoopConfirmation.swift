@@ -113,6 +113,12 @@ public enum ConfirmationMatcher: Sendable {
 
     static func isRefusal(_ text: String) -> Bool { genericRejectionPhrases.contains(normalize(text)) }
 
+    /// "Não, espera aí", "cancela isso aí": whatever else they say, no yes said just before them is sure.
+    static func opensWithARefusal(_ text: String) -> Bool {
+        let words = normalize(text) + " "
+        return genericRejectionPhrases.contains { words.hasPrefix($0 + " ") }
+    }
+
     /// "pode mandar", "yes, send".
     private static func namesItsAct(_ words: String) -> Bool {
         ["enviar", "pagar", "apagar", "fechar"].contains { term in

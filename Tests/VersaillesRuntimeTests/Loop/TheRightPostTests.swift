@@ -488,6 +488,8 @@ struct TheRightPostTests {
         await session.microphone.give(SpokenAnswer(words: talk, isByName: true, began: session.waits.time))
         try #require(await waitUntil { session.microphone.lines.value.contains { $0.contains("reason=noAnswer") } })
         #expect(await session.coordinator.hasPendingConfirmation)
+        // The shortcut goes down after the talk: a no in the same instant as a yes takes it back.
+        session.waits.pass(.milliseconds(500))
         try await session.answerWithTheShortcut("confirmar")
         await turn.value
         #expect(await session.reposted == [false, true, false])

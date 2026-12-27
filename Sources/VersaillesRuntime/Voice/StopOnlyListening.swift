@@ -389,6 +389,10 @@ public actor StopOnlyListener: StopOnlyListening {
     /// Tells when the person stopped talking, while a question waits.
     private var voice = VoiceEndpointingDetector()
     private var voiceEndedAt: ContinuousClock.Instant?
+    /// The first audio `voice` was given. Who talked already by then began before it, and nobody knows when.
+    private var voiceHeardFrom: UInt64?
+    /// When the current text may have begun, for a recognizer that does not say when its words were said.
+    private var wordsStart = WordsStart()
     /// An answer was written and no other word came.
     private var answerSettled = false
     /// The text being closed is cut with no silence.
@@ -588,6 +592,7 @@ public actor StopOnlyListener: StopOnlyListening {
         pauses = []
         cutAt = nil
         sentenceEnd = nil
+        wordsStart = WordsStart()
         listenForTheEnd()
         connection &+= 1
         let current = connection
@@ -794,19 +799,30 @@ public actor StopOnlyListener: StopOnlyListening {
         let now = clock.now()
         if let ended = voiceEndedAt {
             // A noise: no words came of it.
-            if now - ended > Self.recognitionDelay { listenForTheEnd() }
-        } else if case .endpointReached? = voice.ingest(chunk) {
-            voiceEndedAt = now
+            if now - ended > Self.recognitionDelay {
+                listenForTheEnd()
+                wordsStart.forgetTheVoice()
+            }
+        } else {
+            voiceHeardFrom = voiceHeardFrom ?? chunk.hostTimeNanos
+            switch voice.ingest(chunk) {
+            case .endpointReached?: voiceEndedAt = now
+            case let .userSpeechStarted(onset)? where onset != voiceHeardFrom && words.isEmpty:
+                wordsStart.voiceBegan(in: onset, lasting: ReplyHeldAudio.duration(of: chunk))
+            default: break
+            }
         }
         let isSilent = voiceEndedAt != nil && !words.isEmpty
         guard isSilent || answerSettled else { return false }
         isCutting = !isSilent
         listenForTheEnd()
+        wordsStart.cut(at: chunk.hostTimeNanos)
         return true
     }
 
     private func listenForTheEnd() {
         voice.reset()
+        voiceHeardFrom = nil
         voiceEndedAt = nil
         answerSettled = false
     }
@@ -834,17 +850,19 @@ public actor StopOnlyListener: StopOnlyListening {
         lastAnswer = nil
         cutAt = isCutting ? clock.now() : nil
         isCutting = false
+        wordsStart.end()
     }
 
     private func spoken(_ answer: ContinuousCommandSpotter.HeardAnswer) -> (SpokenAnswer, AnswerID)? {
         guard arrivals.indices.contains(answer.first) else { return nil }
         let since = arrivals[answer.first]
-        var began = since - Self.recognitionDelay
-        if let times, let now = hostTime?(), now >= times[answer.first] {
-            began = clock.now() - .nanoseconds(Int64(clamping: now - times[answer.first])) - Self.wordStartError
+        var began = since - Self.recognitionDelay, isGuessed = true
+        if let start = times.map({ $0[answer.first] }) ?? wordsStart.voice, let now = hostTime?(), now >= start {
+            began = clock.now() - .nanoseconds(Int64(clamping: now - start)) - Self.wordStartError
+            isGuessed = false
         }
-        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, wordTimes: times.map { Array($0[answer.first...]) },
-                             question: question?.id),
+        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, isGuessed: isGuessed,
+                             wordTimes: times.map { Array($0[answer.first...]) }, question: question?.id),
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))
     }
 

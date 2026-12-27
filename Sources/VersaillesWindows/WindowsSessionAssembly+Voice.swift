@@ -394,7 +394,8 @@ extension WindowsSessionAssembly {
         let (before, called) = stateLock.withLock { (voiceState.hearing, voiceState.called) }
         before?.cancel()
         guard let called else { return }
-        called.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) }))
+        called.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
+                              heard: { await coordinator.heard($0) }))
         let hearing = Task { [weak self] in
             for await event in called.events {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {

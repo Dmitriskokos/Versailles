@@ -944,6 +944,8 @@ final class ManualTimeSource: @unchecked Sendable {
     }
 
     var elapsed: Duration { lock.withLock { offset } }
+    /// The same moment on the clock of `Transcript.wordTimes`, which began long before.
+    var host: UInt64 { 1_000_000_000_000 + UInt64(elapsed / .nanoseconds(1)) }
     var sleeperCount: Int { lock.withLock { sleepers.count } }
     /// When the earliest sleeper wakes, counted as `elapsed`.
     var nextWake: Duration? { lock.withLock { sleepers.map(\.wake).min() } }
