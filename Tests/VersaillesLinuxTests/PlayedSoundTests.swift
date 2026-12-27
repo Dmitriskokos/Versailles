@@ -9,19 +9,23 @@ import VersaillesCore
     /// A loudspeaker 40 ms away for some seconds, with somebody from `start` on:
     /// what comes out, block by block, and who said the words of the last second when `read` writes down what played.
     private func heard(blocks: Int, saidFrom start: Int, read: ParakeetHearing? = nil) async -> (out: [Float], who: MeasuredVoice?) {
+        let first = min(start, blocks - 62) + 4, (sound, out) = sound(blocks: blocks, saidIn: start..<blocks)
+        return (out, await sound.whoSaid("abre agenda", at: [moment(first), moment(first + 20), moment(first + 40)], read: read))
+    }
+
+    private func sound(blocks: Int, saidIn voiced: Range<Int>) -> (PlayedSound, out: [Float]) {
         let sound = PlayedSound()
         var out: [Float] = []
         for index in 0..<blocks {
             let samples = index * block..<(index + 1) * block
             let played = samples.map { FakeMusicMac.music($0) }
-            let voice = samples.map { index < start ? 0 : 0.3 * FakeMusicMac.music($0 + 9_000_000) * abs(sin(Float($0) / 2_000)) }
+            let voice = samples.map { !voiced.contains(index) ? 0 : 0.3 * FakeMusicMac.music($0 + 9_000_000) * abs(sin(Float($0) / 2_000)) }
             let microphone = zip(samples, voice).map { Int16((0.3 * FakeMusicMac.music($0 - 640) + $1) * 32_767) }
             out += microphone.withUnsafeBufferPointer {
                 sound.take($0, reference: (played, played), volume: 1, loudspeaker: 1, endedAt: moment(index)).samples
             }
         }
-        let first = min(start, blocks - 62) + 4
-        return (out, await sound.whoSaid("abre agenda", at: [moment(first), moment(first + 20), moment(first + 40)], read: read))
+        return (sound, out)
     }
 
     private func moment(_ index: Int) -> UInt64 { UInt64(index + 1_000) * 16_000_000 }
@@ -33,6 +37,13 @@ import VersaillesCore
         #expect(level(out, 200..<290) < 0.008)
         #expect(level(out, 310..<370) > 0.02)
         #expect(who == .room)
+    }
+
+    /// The recognizer puts the pause before a word in its time.
+    @Test func aCoughBeforeAWordIsNoProofOfWhoSaidIt() async {
+        let sound = sound(blocks: 380, saidIn: 300..<330).0, words = [298, 370].map(moment)
+        #expect(await sound.whoSaid("confirmar", at: words, read: nil) == .room)
+        #expect(await sound.whoSaid("confirmar", at: words, since: moment(345), read: nil) == nil)
     }
 
     /// With nobody there, the sound proves nothing, and the words tell: what played had these very ones, some of them, or could not
