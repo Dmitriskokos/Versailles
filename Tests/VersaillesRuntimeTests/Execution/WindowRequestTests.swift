@@ -275,6 +275,23 @@ struct WindowRequestTests {
         await coordinator.stop()
     }
 
+    /// What types or presses any other key in it still waits for the focus (`ActionExecutor.awaitWindow`).
+    @Test("An application opened to have its window placed is waited for only until the window is there", arguments: [
+        (right, HostSystem.mac, true), (named(.topLeft), .mac, true), (right, .windows, false), ("press Cmd+T", .mac, false), ("type \"oi\"", .mac, false), (nil, .mac, false),
+    ] as [(String?, HostSystem, Bool)])
+    func opensForItsWindow(_ next: String?, _ system: HostSystem, isForItsWindow: Bool) async throws {
+        let lines = ["open \"Cartas\""] + (next.map { [$0] } ?? [])
+        let steps = try lines.map { ActionStep(id: UUID(), action: try #require(Action(line: system == .mac ? $0 : Self.onWindows($0), on: system)), origin: .fastPath) }
+        let executor = FakeStepExecutor()
+        let coordinator = SessionCoordinator(
+            dependencies: .init(router: FakeTurnRouter(routeHandler: { _, _ in .local(steps: steps, spokenReply: nil) }), gate: FakeStepGate(), executor: executor,
+                                observer: FakeObserver(snapshot: Self.screen()), voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: Self.installed, system: system)
+        await coordinator.runTurn(transcript: RoutingFixtures.transcript("abre o Cartas"))
+        #expect(await executor.executedSteps.first?.isForItsWindow == isForItsWindow)
+        await coordinator.stop()
+    }
+
     /// Said on, the sentence may take back what ran at a pause in it (`WaysBack`).
     @Test("A window goes back with an application that the same request started, and not with one that was open already", arguments: [true, false])
     func takenBack(isStarted: Bool) async throws {

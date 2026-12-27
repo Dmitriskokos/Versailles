@@ -7816,6 +7816,8 @@ public actor SessionCoordinator {
         var marked = ExistingTextProtection.marked(step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard)
         marked.mayBreakTheLine = mayBreakTheLine
         marked.deletedItem = deleted?.proof
+        // Nothing on Windows puts back a window that its application moves as it opens (`MenuCommandPressing.keepWindow`).
+        if system == .mac, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
