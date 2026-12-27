@@ -433,8 +433,8 @@ struct OpenOutputTests {
         ([nil], true, nil), ([nil], nil, nil), ([nil, false], false, false),
     ] as [([Bool?], Bool?, Bool?)])
     func whatMayBeACall(playing: [Bool?], isAudible: Bool?, isInACall: Bool?) {
-        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { false }, isAudible: { isAudible }) == isInACall)
-        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { true }, isAudible: { isAudible }) == (isInACall ?? false), "a video")
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { false }, isAudible: { isAudible }, showsAMeeting: { false }) == isInACall)
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { true }, isAudible: { isAudible }, showsAMeeting: { false }) == (isInACall ?? false), "a video")
     }
 
     /// The Mac waits for its own name with a service that hears the microphone the whole day.
@@ -444,6 +444,24 @@ struct OpenOutputTests {
     ] as [([(pid_t?, String?)]?, Bool)])
     func whoHearsTheMicrophone(capturing: [(pid_t?, String?)]?, isFree: Bool) {
         #expect(CoreAudioPlaybackProbe.isMicrophoneFree(capturing?.map { (pid: $0.0, path: $0.1) }, ownPID: 1) == isFree)
+    }
+
+    /// A browser with a tab in front, others behind it, and the page: what is written there is not looked at.
+    @Test("a meeting is found by the title of a window or of a tab, never inside the page", arguments: [
+        (["Notícias"], ["Notícias", "Meet - abc-defg-hij"], true), (["Meet - abc-defg-hij"], [], true), (["Notícias"], ["Notícias", "Receitas - YouTube"], false),
+        ([], [], false),
+    ] as [([String], [String], Bool)])
+    func whereAMeetingIsOpen(windows: [String], tabs: [String], isOpen: Bool) {
+        struct Element { var title: String?, role = "group", children: [Element] = [] }
+        let page = Element(title: nil, role: "page", children: [Element(title: "Meet - abc-defg-hij", role: "tab")])
+        let shown = windows.map { Element(title: $0, children: [page, Element(title: "Meet - barra", children: tabs.map { Element(title: $0, role: "tab") })]) }
+        func isFound(until most: Int) -> Bool {
+            var asked = 0
+            return AXMeetingPage.isOpen(in: shown, title: { asked += 1; return $0.title }, isTab: { $0.role == "tab" }, isPage: { $0.role == "page" },
+                                        children: { $0.children }, isPastDeadline: { asked >= most })
+        }
+        #expect(isFound(until: 100) == isOpen)
+        #expect(!isFound(until: 0), "with no time left nothing is asked")
     }
 
     @Test func aHelperIsAPartOfItsApp() {

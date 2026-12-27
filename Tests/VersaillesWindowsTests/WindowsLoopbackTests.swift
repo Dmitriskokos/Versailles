@@ -28,9 +28,18 @@ struct WindowsLoopbackTests {
         ([#"C:\Apps\ms-teams.exe"#], false, true), ([#"C:\Chrome\chrome.exe"#, #"C:\Apps\Zoom.exe"#], true, true),
     ] as [([String?], Bool?, Bool?)])
     func whatMayBeACall(playing: [String?], isAudible: Bool?, isInACall: Bool?) {
-        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: false, isAudible: { isAudible }) == isInACall)
-        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: true, isAudible: { isAudible }) == (isInACall ?? false), "a video")
+        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: false, isAudible: { isAudible }, showsAMeeting: { false }) == isInACall)
+        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: true, isAudible: { isAudible }, showsAMeeting: { false }) == (isInACall ?? false), "a video")
+        #expect(Probe.isInACall(playing: playing, isMicrophoneFree: true, isAudible: { isAudible }, showsAMeeting: { true }) == isInACall, "a meeting")
     }
+
+    /// A service of the sound card, or of the voice of Windows, hears the microphone the whole day.
+    @Test("the microphone is free while no browser and no app for calls hears it", arguments: [
+        ([], true), ([#"C:\Windows\System32\svchost.exe"#], true), ([#"C:\Windows\System32\DriverStore\RtkAudUService64.exe"#], true),
+        ([#"C:\Gravador\gravador.exe"#], true), ([#"C:\Program Files\Mozilla Firefox\firefox.exe"#], false), ([#"C:\Apps\Zoom.exe"#], false),
+        ([#"C:\Windows\System32\svchost.exe"#, #"C:\Chrome\chrome.exe"#], false), ([nil], false),
+    ] as [([String?], Bool)])
+    func whoHearsTheMicrophone(capturing: [String?], isFree: Bool) { #expect(Probe.isMicrophoneFree(capturing) == isFree) }
 
     /// One output that does not say what plays on it says nothing of the others.
     @Test func anOutputThatCannotBeRead() {

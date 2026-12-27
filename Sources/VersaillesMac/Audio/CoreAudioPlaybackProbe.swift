@@ -163,7 +163,8 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     public static func isInACall() -> Bool? {
         guard #available(macOS 14.2, *) else { return nil }
         return playingProcesses().flatMap {
-            isInACall($0.map(isOnACall), isMicrophoneFree: isMicrophoneFree, isAudible: { anotherProcessIsAudible() })
+            isInACall($0.map(isOnACall), isMicrophoneFree: isMicrophoneFree, isAudible: { anotherProcessIsAudible() },
+                      showsAMeeting: { AXMeetingPage.isOpen(inBrowsers: browsersThatDoNotSay) })
         }
     }
 

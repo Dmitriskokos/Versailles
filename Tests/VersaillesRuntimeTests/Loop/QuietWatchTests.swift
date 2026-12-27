@@ -196,17 +196,17 @@ struct QuietWatchTests {
 
     /// A browser that does not say what its page is. With nobody at the microphone it is a video: its sound is taken away, and the answer
     /// is heard in silence. What came out of the loudspeaker approves nothing, in a video or in a call.
-    @Test("a video in a browser waits for the answer, and what may be a call is left as it is", arguments: [true, false])
-    func aBrowser(isMicrophoneFree: Bool) async {
+    @Test("a video in a browser waits for the answer, and what may be a call is left as it is", arguments: [(true, false), (false, false), (true, true)])
+    func aBrowser(isMicrophoneFree: Bool, showsAMeeting: Bool) async {
         final class Page: MediaPlaybackProbing, SoundSilencing, @unchecked Sendable {
-            private let lock = NSLock(), isMicrophoneFree: Bool
+            private let lock = NSLock(), isMicrophoneFree: Bool, showsAMeeting: Bool
             private var playing = true
-            init(isMicrophoneFree: Bool) { self.isMicrophoneFree = isMicrophoneFree }
+            init(isMicrophoneFree: Bool, showsAMeeting: Bool) { (self.isMicrophoneFree, self.showsAMeeting) = (isMicrophoneFree, showsAMeeting) }
             func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
             func isAnySoundPlaying() async -> Bool? { lock.withLock { playing } }
             func isInACall() async -> Bool? {
                 let playing = lock.withLock { playing }
-                return Self.isInACall([nil], isMicrophoneFree: { isMicrophoneFree }, isAudible: { playing })
+                return Self.isInACall([nil], isMicrophoneFree: { isMicrophoneFree }, isAudible: { playing }, showsAMeeting: { showsAMeeting })
             }
             func silence(for question: UUID) async -> SoundSilence {
                 lock.withLock { playing = false }
@@ -214,7 +214,8 @@ struct QuietWatchTests {
             }
             func giveBack(after question: UUID) async { lock.withLock { playing = true } }
         }
-        let time = ManualTimeSource(), page = Page(isMicrophoneFree: isMicrophoneFree)
+        let time = ManualTimeSource(), page = Page(isMicrophoneFree: isMicrophoneFree, showsAMeeting: showsAMeeting)
+        let isAVideo = isMicrophoneFree && !showsAMeeting
         let watch = QuietWatch(page, silencer: page, longestPause: .seconds(60), now: time.source.now)
         let question = AnswerGate.Question(shownAt: time.source.now())
         time.advance(by: .seconds(1))
@@ -230,8 +231,9 @@ struct QuietWatchTests {
         time.advance(by: .seconds(3))
         await watch.look()
         time.advance(by: .seconds(1))
-        #expect(await says(.milliseconds(700), nil) == (isMicrophoneFree ? .approves : .asksAgain(.saidOverSound)))
+        #expect(await says(.milliseconds(700), nil) == (isAVideo ? .approves : .asksAgain(.saidOverSound)))
         #expect(await says(.milliseconds(700), .loudspeaker) == .asksAgain(.loudspeaker))
+        #expect(await page.isAnySoundPlaying() == !isAVideo, "the sound of a meeting is left as it is")
         await watch.end()
         #expect(await page.isAnySoundPlaying() == true)
     }

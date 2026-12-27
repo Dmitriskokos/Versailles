@@ -219,16 +219,26 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
               let capturing = processes(capturing: true) else { return nil }
         // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
         if !open.isDisjoint(with: capturing) { return true }
-        return isInACall(playing: playing.map { processExecutablePath(pid: $0) }, isMicrophoneFree: capturing.isEmpty, isAudible: { anotherProcessIsAudible() })
+        return isInACall(playing: playing.map { processExecutablePath(pid: $0) }, isMicrophoneFree: isMicrophoneFree(capturing.map { processExecutablePath(pid: $0) }),
+                         isAudible: { anotherProcessIsAudible() },
+                         showsAMeeting: { collectWindows().contains { MeetingPage.isTitled($0.title) && isABrowser(path: processExecutablePath(pid: $0.pid)) } })
+    }
+
+    /// `capturing`: who hears the microphone. A page in a call hears it in the browser itself, and an app for calls may open one: a service
+    /// that hears it all day, or a recorder, says nothing of what plays. One that Windows does not name may be anything.
+    static func isMicrophoneFree(_ capturing: [String?]) -> Bool {
+        capturing.allSatisfy { $0 != nil && !isABrowser(path: $0) && !isACallApp(path: $0) }
     }
 
     /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed, and Windows says only
     /// to an administrator which program is connected to somebody. Of one that may be, only what the microphone hears could answer here.
-    static func isInACall(playing: [String?], isMicrophoneFree: Bool, isAudible: () -> Bool?) -> Bool? {
-        isInACall(playing.map { path in
-            let isABrowser = path.map { KnownApplications.browserExecutableNames.contains(executableStem(ofPath: $0.lowercased())) } ?? false
-            return isACallApp(path: path) ? true : isABrowser ? nil : false
-        }, isMicrophoneFree: { isMicrophoneFree }, isAudible: isAudible)
+    static func isInACall(playing: [String?], isMicrophoneFree: Bool, isAudible: () -> Bool?, showsAMeeting: () -> Bool) -> Bool? {
+        isInACall(playing.map { isACallApp(path: $0) ? true : isABrowser(path: $0) ? nil : false },
+                  isMicrophoneFree: { isMicrophoneFree }, isAudible: isAudible, showsAMeeting: showsAMeeting)
+    }
+
+    private static func isABrowser(path: String?) -> Bool {
+        path.map { KnownApplications.browserExecutableNames.contains(executableStem(ofPath: $0.lowercased())) } ?? false
     }
 
     private static func isACallApp(path: String?) -> Bool { path.map { callApps.contains(executableStem(ofPath: $0.lowercased())) } ?? false }
