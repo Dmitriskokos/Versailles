@@ -148,6 +148,8 @@ public actor SessionCoordinator {
         public var stopListener: (any StopOnlyListening)?
         /// Whether something is playing, for the system's play/pause key. Nil: that is never known.
         public var mediaPlayback: (any MediaPlaybackProbing)?
+        /// The sound as it is, to put it back. Nil: a request that changed it at a pause cannot be taken back.
+        public var sound: (any SoundLevelKeeping)?
         /// What the request before left to go on with. The app gives every session the same one.
         public var recentRequest: RecentRequest
         /// What the microphone says of words heard while this Mac had an output open, by when each one was said
@@ -186,6 +188,7 @@ public actor SessionCoordinator {
             newItemMenuProbe: (any NewItemMenuProbing)? = nil,
             stopListener: (any StopOnlyListening)? = nil,
             mediaPlayback: (any MediaPlaybackProbing)? = nil,
+            sound: (any SoundLevelKeeping)? = nil,
             recentRequest: RecentRequest = RecentRequest(),
             measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
@@ -208,6 +211,7 @@ public actor SessionCoordinator {
             self.confirmPresent = confirmPresent
             self.keepsMicrophoneOnVoiceStop = keepsMicrophoneOnVoiceStop
             self.mediaPlayback = mediaPlayback
+            self.sound = sound
             self.gate = gate
             self.executor = executor
             self.observer = observer
@@ -652,9 +656,43 @@ public actor SessionCoordinator {
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
         fileprivate var steps: [Action], baseline: UUID?, opening: Opening?
-        public var hasOpened: Bool { steps.contains { if case .openApplication = $0 { true } else { false } } }
+        fileprivate var asked: [ItemAct?]
+        fileprivate var goBack: @Sendable () async -> Bool
+        fileprivate var ways: WaysBack
+        func settled() async { await ways.settled() }
+        /// All of it undone, as if it had never been asked, with no session. False: some of it stays, and whoever goes on should be told of it.
+        public func takeBack() async -> Bool { await goBack() }
+        /// Whether `words`, said since, are an answer to something this asked: then they are not the rest of its sentence.
+        public func isAnswered(by words: String) -> Bool { asked.contains { ConfirmationMatcher.isAnswer(words, to: $0) } }
+        /// Or placed its window, as "abre o Notas na direita" does with it in front already.
+        public var hasOpened: Bool {
+            steps.contains {
+                switch $0 {
+                case .openApplication: true
+                case let .openURL(url): WaysBack.application(of: url) != nil
+                case let .press(keys): WindowPlace(keys) != nil
+                default: false
+                }
+            }
+        }
     }
-    public var lastTurnDid: TurnDone { TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening) }
+    public var lastTurnDid: TurnDone {
+        TurnDone(steps: turnLocalSteps, baseline: turnJournalBaseline, opening: turnOpening, asked: turnAsked, goBack: { [ways = waysBack, dependencies, diagnostics = dependencies.diagnostics] in
+            let isBack = await ways.takeBack(with: dependencies)
+            diagnostics?("taken back at a pause=\(isBack)")
+            return isBack
+        }, ways: waysBack)
+    }
+    /// What the questions of this turn were about.
+    private var turnAsked: [ItemAct?] = []
+    /// How to go back from what this turn does.
+    private var turnWaysBack = WaysBack()
+    private var waysBack: WaysBack {
+        var ways = turnWaysBack
+        ways.said = turnRequest?.transcript.text
+        if let opening = turnOpening { ways.opening = .init(app: opening.app, launchedSince: opening.launchedSince, frontBefore: opening.frontBefore) }
+        return ways
+    }
     /// The next request is the rest of the sentence whose beginning `turn` did.
     public func goesOn(with turn: TurnDone) { (turnLocalSteps, turnJournalBaseline, openingBefore) = (turn.steps, turn.baseline, turn.opening) }
 
@@ -1178,6 +1216,8 @@ public actor SessionCoordinator {
 
     private func interrupt(source: InterruptSource, keepsMicrophone: Bool, saying detail: String) async {
         endVerification()
+        // Ahead of the guards: what placed the window is over by then.
+        Task { [executor = dependencies.executor] in await executor.forgetWindows() }
         guard isInterruptibleState || activeTurnTask != nil else { return }
         // Idempotency under concurrency: the first interrupt marks the bumped generation
         // synchronously (below, before any await), so a duplicate that enters during the
@@ -1662,6 +1702,7 @@ public actor SessionCoordinator {
                                        isQuestion: StopPhrases.endsAsAQuestion(transcript.text))
             if !stops { stops = await isAStopNow(transcript) }
         }
+        if stops { await dependencies.executor.forgetWindows() }
         if stops, !isAtWork, whichOne == nil {
             var isBare = StopPhrases.isBarePause(normalized: normalized, config: .default)
             // "pare" just after the assistant's last step is for the assistant, which already finished: the key
@@ -2989,6 +3030,8 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
+            turnWaysBack = WaysBack(recent: dependencies.recentRequest.moment)
+            turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
         }
@@ -3873,6 +3916,7 @@ public actor SessionCoordinator {
 
         case let .local(steps, spokenReply):
             await emitTiming(stage: .routeDecided, detail: "local")
+            if steps.isEmpty, spokenReply == nil { notePlacedWindow(transcript, front: currentObservation?.snapshot.app) }
             return await executeBatchRoute(
                 transcript: transcript,
                 steps: steps,
@@ -7778,6 +7822,7 @@ public actor SessionCoordinator {
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
+        let wayBack = await wayBack(from: step, context: gateContext)
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
                 marked, approvedTarget: target, approvedDropTarget: approvedDropTarget,
@@ -7819,6 +7864,7 @@ public actor SessionCoordinator {
         if case .wait = step.action {} else { lastStepOpened = executionResult.openedApplication }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
+        if executionResult.effectApplied || executionResult.outcome == .success { await keep(wayBack, after: executionResult) }
         if executionResult.outcome == .success {
             noteFollowUp(of: step)
             if case let .click(target, _, _) = step.action {
@@ -8008,6 +8054,8 @@ public actor SessionCoordinator {
                     message = SpokenMessages.textNotKept()
                 } else if reason.contains(ExistingTextProtection.unseenTextReason) {
                     message = SpokenMessages.textChangedMeanwhile()
+                } else if reason == ActionExecutor.windowTakenReason {
+                    message = SpokenMessages.windowLeft()
                 } else if let half = ActionExecutor.windowNotPlaced(reason) {
                     message = SpokenMessages.windowNotPlaced(half)
                 }
@@ -9056,6 +9104,7 @@ public actor SessionCoordinator {
         }
 
         endedQuestion = (request.id, outcome, act)
+        turnAsked.append(act)
         overlayTask.cancel()
         invitation.cancel()
         endListeningForAnswer()
@@ -9519,6 +9568,45 @@ public actor SessionCoordinator {
             onlyAnswer: onlyAnswer,
             generation: generation
         )
+    }
+
+    /// Kept before the step runs.
+    private func wayBack(from step: ActionStep, context: StepGateContext) async -> WaysBack.Step {
+        var way = WaysBack.Step(action: step.action, context: context)
+        if WaysBack.changesTheSound(step.action), !turnWaysBack.steps.contains(where: { WaysBack.changesTheSound($0.action) }) {
+            way.sound = await dependencies.sound?.level()
+        }
+        if case let .openURL(url) = step.action, let bundle = WaysBack.application(of: url), let applications = dependencies.applications {
+            way.wasOpen = try? await applications.runningApplications().contains { $0.bundleID == bundle }
+        }
+        return way
+    }
+
+    /// Once the step ran: only what it did is gone back from, and only from how it left things.
+    private func keep(_ way: WaysBack.Step, after result: ActionExecutionResult) async {
+        var way = way
+        let clock = timeSource
+        if WaysBack.changesTheSound(way.action), let sound = dependencies.sound,
+           let before = way.sound ?? turnWaysBack.steps.first(where: { WaysBack.changesTheSound($0.action) })?.sound {
+            way.soundLeft = Task { await WaysBack.soundLeft(after: before, in: sound, clock: clock) }
+        }
+        if WaysBack.otherTab(way.action) != nil, let before = way.context.snapshot {
+            way.tabLeft = Task { [observer = dependencies.observer] in await WaysBack.tabLeft(after: before, seenBy: observer, clock: clock) }
+        }
+        if result.outcome == .success, case let .openURL(url) = way.action, let bundle = WaysBack.application(of: url), let wasOpen = way.wasOpen {
+            // By its process: one the person opens later is another.
+            let app = try? await dependencies.applications?.runningApplications().first { $0.bundleID == bundle }
+            turnWaysBack.opening = .init(app: app ?? AppRef(bundleID: bundle, name: bundle, pid: 0), launchedSince: wasOpen ? nil : turnBegan, frontBefore: turnFrontBefore)
+        }
+        turnWaysBack.steps.append(way)
+    }
+
+    /// The router placed the window in front by itself, on a Mac (`WindowPlace.place`), and left no step and nothing to say: it is one of this turn all
+    /// the same.
+    private func notePlacedWindow(_ transcript: Transcript, front: AppRef?) {
+        guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
+        turnLocalSteps.append(.press(keys))
+        turnWaysBack.leavesAWindowPlaced = true
     }
 
     /// Remembers what the turn's own local steps did: the app it opened, the new item it created there.
@@ -11189,11 +11277,32 @@ public actor SessionCoordinator {
         let start = ContinuousClock.now
         await dependencies.eventBus.publish(.stepProposed(step))
         let result: SettingResult
+        var openedSettings = false, hasMoreToDo = false
         if step.origin == .fastPath, let transcript = turnRequest?.transcript,
-           FastPathEngine().evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions == [step.action],
-           canContinueGeneration(generation) {
+           // Read as the router read it, with the same list of apps: the sentence may open one too.
+           case let asked = FastPathEngine(appResolver: applicationResolver)
+               .evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil).actions,
+           asked.contains(step.action), canContinueGeneration(generation) {
+            hasMoreToDo = asked.last != step.action
             switch setting {
             case let .volume(percent): result = await dependencies.controls.setVolume(percent)
+            case let .brightness(change): result = await dependencies.controls.setBrightness(change)
+            case let .darkMode(on): result = await dependencies.controls.setDarkMode(on)
+            case let .wifi(on):
+                // Said before the network goes: the voice may itself come from the internet.
+                if !on, await dependencies.controls.isWiFiOn() == true {
+                    var warning = appText("Vou desligar o Wi-Fi. Sem internet, faço só os pedidos que não usam a IA.",
+                                          "I'm turning Wi-Fi off. Without internet, I can only do requests that don't use AI.")
+                    if await !dependencies.controls.hearsWithoutNetwork() {
+                        warning += " " + appText("Para ligar de volta, use o menu do Wi-Fi: sem internet não consigo ouvir.",
+                                                 "To turn it back on, use the Wi-Fi menu: without internet I can't hear you.")
+                    }
+                    await presentNotice(warning, generation: generation)
+                }
+                // A stop said over the warning leaves it on.
+                result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
+                // A system that wants an administrator: the person can still do it on its own page.
+                if result == .failed, canContinueGeneration(generation) { openedSettings = await dependencies.controls.showWiFiSettings() }
             }
         } else {
             result = .failed
@@ -11206,13 +11315,35 @@ public actor SessionCoordinator {
         guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
         switch result {
         case .changed: return .continueTurn
+        // It is as they asked: the app of the same sentence neither stays closed nor waits for words about this.
+        case .already where hasMoreToDo: return .continueTurn
         case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)
-        case .unavailable:
-            await presentFailure(appText("Essa saída não tem controle de volume.", "This output has no volume control."), generation: generation)
+        case .unavailable: await presentFailure(Self.noControl(of: setting), generation: generation)
         case .failed:
-            await presentFailure(appText("Não consegui ajustar o volume.", "I couldn't set the volume."), generation: generation)
+            await presentFailure(openedSettings
+                ? appText("Não consegui mudar o Wi-Fi daqui. Abri os ajustes de Wi-Fi.", "I couldn't change Wi-Fi from here. I opened the Wi-Fi settings.")
+                : Self.couldNotChange(setting), generation: generation)
         }
         return .stopTurnCleanly
+    }
+
+    private static func noControl(of setting: SystemSetting) -> String {
+        switch setting {
+        case .volume: appText("Essa saída não tem controle de volume.", "This output has no volume control.")
+        case .brightness: appText("Essa tela não tem controle de brilho.", "This screen has no brightness control.")
+        case .wifi: appText("Este computador não tem Wi-Fi.", "This computer has no Wi-Fi.")
+        case .darkMode: appText("Não dá para mudar a aparência neste computador.", "The appearance can't be changed on this computer.")
+        }
+    }
+
+    private static func couldNotChange(_ setting: SystemSetting) -> String {
+        switch setting {
+        case .volume: appText("Não consegui ajustar o volume.", "I couldn't set the volume.")
+        case .brightness: appText("Não consegui ajustar o brilho.", "I couldn't set the brightness.")
+        case .darkMode: appText("Não consegui mudar a aparência.", "I couldn't change the appearance.")
+        case .wifi(true): appText("Não consegui ligar o Wi-Fi.", "I couldn't turn Wi-Fi on.")
+        case .wifi(false): appText("Não consegui desligar o Wi-Fi.", "I couldn't turn Wi-Fi off.")
+        }
     }
 
     private func speakReply(_ text: String, generation: UInt64) async {

@@ -491,6 +491,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
                 step.textPlacement = fast.textPlacement
+                step.isAllThatWasAsked = actions.count == 1 && fast.remainder == nil
                 return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
@@ -636,7 +637,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// On Windows no menu does it: the step is done to the window itself.
     private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
                                 started: ContinuousClock.Instant) async throws -> RouteDecision? {
-        var metrics = metrics, missing: WindowPlace?
+        var metrics = metrics, missing: String?
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
@@ -646,12 +647,18 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action, let place = WindowPlace(keys) {
-            metrics.pressedMenuItem = try await place.place(app, by: menuCommand)
-            if metrics.pressedMenuItem { steps.removeFirst() } else { missing = place }
+            let isThere = try await place.place(app, by: menuCommand)
+            metrics.pressedMenuItem = isThere == true
+            if isThere != false {
+                steps.removeFirst()
+                if isThere == nil, steps.isEmpty { missing = SpokenMessages.windowLeft() }
+            } else {
+                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place) : ScreenOutOfReach.systemWindow.message()
+            }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
         guard let missing else { return .steps(steps, metrics: metrics, route: .local) }
-        let told = PlannerAnswer(text: SpokenMessages.windowNotPlaced(missing), readsScreen: false)
+        let told = PlannerAnswer(text: missing, readsScreen: false)
         return .planned(Self.stream(of: [.control(.answer(told))]), metrics: metrics)
     }
 
