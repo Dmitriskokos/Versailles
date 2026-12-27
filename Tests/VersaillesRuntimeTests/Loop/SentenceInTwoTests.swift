@@ -413,6 +413,15 @@ struct SentenceInTwoTests {
                                                                               "aumenta o volume para 80", "coloca o volume em", "coloca o volume em 30", "volume no máximo"])
     func numbersWait(request: String) { #expect(!Person().rules.mayRun(request, isCalled: true)) }
 
+    /// `WaysBack` keeps nothing of them.
+    @Test("a setting of the computer waits for the silence", arguments: ["ativa o modo escuro", "turn on dark mode", "aumenta o brilho", "brilho em 30", "liga o Wi-Fi", "desliga o Wi-Fi",
+                                                                         "ativa o modo escuro e abre o Safari"])
+    func settingsWait(request: String) {
+        let person = Person()
+        #expect(person.world.fastPath.evaluate(transcript: LoopTestFixtures.asked(request), sessionOpen: true, snapshot: nil, lastActionLine: nil).route == .local)
+        #expect(!person.rules.mayRun(request, isCalled: true) && person.rules.mayRunAlready(in: request, after: []) == nil)
+    }
+
     /// What ran at the pause asked something: a "sim" or a "não" right after is for the question, and not half of the sentence.
     @Test("an answer is not the rest of the sentence", arguments: ["aumenta o volume", "próxima aba", "abre a pasta downloads", "abre a calculadora"], ["sim", "não", "pode", "Sim."])
     func anAnswer(beginning: String, words: String) async {
