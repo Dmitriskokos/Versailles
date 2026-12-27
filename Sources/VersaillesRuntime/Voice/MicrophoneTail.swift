@@ -62,7 +62,7 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     /// How much is kept.
     public static let seconds = 4.0
-    /// The same while a call waits for who writes its request (``hold(since:)``).
+    /// The same while a call, or a press (``isAwaited``), waits for who writes its request.
     static let secondsOfACall = 8.0
     /// Pieces that whoever listens may have waiting: all that is kept comes in one go, 10 ms each from some microphones.
     public static let piecesWaiting = 1024
@@ -114,6 +114,8 @@ public final class MicrophoneTail: @unchecked Sendable {
         var isPressed = false
         var ends: UInt64?
         var releasedAt: UInt64?
+        /// When the last press reached the app, on ``now``. Its own stamp may be older: the keys may be told late.
+        var toldAt: UInt64 = 0
         /// The same moment, for the request that is listened to now.
         var limit: UInt64?
         /// Where the last microphone that joined took over: what it heard before that was given already.
@@ -216,7 +218,8 @@ public final class MicrophoneTail: @unchecked Sendable {
     public func beginAtThePress(at stamp: UInt64? = nil) {
         let moment = stamp ?? now()
         begin(at: moment - min(moment, 150_000_000))
-        withState { ($0.isPressed, $0.ends, $0.releasedAt) = (true, nil, nil) }
+        let toldAt = now()
+        withState { ($0.isPressed, $0.ends, $0.releasedAt, $0.toldAt) = (true, nil, nil, toldAt) }
     }
 
     /// The shortcut came up. Who listens for what was said with it, if not ready yet, gets nothing said after it.
@@ -245,6 +248,13 @@ public final class MicrophoneTail: @unchecked Sendable {
     public var isHearingTheAssistant: Bool {
         let moment = now()
         return withState { $0.repliesPlaying > 0 || moment < $0.quietAt }
+    }
+
+    /// The shortcut or the button was pressed and nobody listened yet, for ``secondsOfACall`` at most: a slow computer, or a keyring
+    /// that takes its time. What was said with it is only here, and the microphone that heard it stays open.
+    var isAwaited: Bool {
+        let moment = now()
+        return withState { $0.isPressed && moment < $0.toldAt + UInt64(Self.secondsOfACall * 1e9) }
     }
 
     // MARK: - The microphones
@@ -445,11 +455,15 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     private static func append(_ heard: Heard, to state: inout State) {
         guard state.repliesPlaying == 0, let heard = heard.since(state.quietAt) else { return }
+        // A press that waits for who listens: all that was said with it is kept, and what came after the release, which nobody gets,
+        // pushes none of it out.
+        let pressed = state.isPressed && heard.microphone == .request
+        if pressed, let ends = state.ends, heard.start >= ends { return }
         // A hole: what came before it can no longer be followed.
         if let last = state.line.last, heard.start > last.end + lost || heard.chunk.format != last.chunk.format { state.line = [] }
         state.line.append(heard)
         while let first = state.line.first, heard.end > first.end + UInt64(seconds * 1e9) {
-            if let held = state.held ?? state.rest, first.end > held, heard.end <= first.end + UInt64(secondsOfACall * 1e9) { break }
+            if let held = state.held ?? state.rest ?? (pressed ? state.begins : nil), first.end > held, heard.end <= first.end + UInt64(secondsOfACall * 1e9) { break }
             state.line.removeFirst()
         }
     }
