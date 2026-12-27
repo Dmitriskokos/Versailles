@@ -10,11 +10,20 @@ public struct SystemControls: Sendable {
     public var setVolume: @Sendable (Int) async -> SettingResult
     public var setBrightness: @Sendable (BrightnessChange) async -> SettingResult
     public var setDarkMode: @Sendable (Bool) async -> SettingResult
+    /// Nil on a computer with no Wi-Fi.
+    public var isWiFiOn: @Sendable () async -> Bool?
+    public var setWiFi: @Sendable (Bool) async -> SettingResult
+    /// The system's own page, for what it does not let an app change. False when it could not be opened.
+    public var showWiFiSettings: @Sendable () async -> Bool
 
     public init(setVolume: @escaping @Sendable (Int) async -> SettingResult = { _ in .unavailable },
                 setBrightness: @escaping @Sendable (BrightnessChange) async -> SettingResult = { _ in .unavailable },
-                setDarkMode: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable }) {
+                setDarkMode: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable },
+                isWiFiOn: @escaping @Sendable () async -> Bool? = { nil },
+                setWiFi: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable },
+                showWiFiSettings: @escaping @Sendable () async -> Bool = { false }) {
         (self.setVolume, self.setBrightness, self.setDarkMode) = (setVolume, setBrightness, setDarkMode)
+        (self.isWiFiOn, self.setWiFi, self.showWiFiSettings) = (isWiFiOn, setWiFi, showWiFiSettings)
     }
 
     /// Writes only what differs, and counts as done only what is read back. A system may take a while to show a change.

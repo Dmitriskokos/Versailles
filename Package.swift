@@ -217,6 +217,7 @@ targets += [
             .linkedLibrary("wtsapi32"),
             .linkedLibrary("wbemuuid"),
             .linkedLibrary("dxva2"),
+            .linkedLibrary("wlanapi"),
             .linkedLibrary("elscore"),
             .linkedLibrary("d3d11"),
             .linkedLibrary("dxgi"),

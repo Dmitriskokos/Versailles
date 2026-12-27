@@ -416,6 +416,10 @@ DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tel
 degraus: mais e menos valem quando a tela andou para o lado pedido (se não andou, tenta um passo de 1/8), e um
 número vale o degrau mais perto, o da lista da própria tela quando ela a diz.
 
+O Wi-Fi usa `press wifi-on` e `wifi-off`. Desligar avisa antes, e o aviso termina antes de a rede cair.
+Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
+(`showWiFiSettings`). Nada nesse caminho usa a rede.
+
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
 (privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
 
