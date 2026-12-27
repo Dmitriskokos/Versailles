@@ -120,12 +120,14 @@ final class FakeWakeSession: SpeechToTextSession, @unchecked Sendable {
     /// As a real one, it takes its time also when whoever waits was cancelled.
     private func untilItIsQuick() async { if isSlow.value { await Task { [isSlow] in _ = await SignalWait.poll { !isSlow.value } }.value } }
 
-    func say(_ text: String, isFinal: Bool, wordTimes: [UInt64]? = nil) {
+    func say(_ text: String, isFinal: Bool, wordTimes: [UInt64]? = nil, wasRaised: Bool = false) {
         let now = Date()
-        texts.give(Transcript(
+        var said = Transcript(
             id: UUID(), text: text, isFinal: isFinal, locale: "pt-BR", confidence: nil,
             startedAt: now, updatedAt: now, providerID: "fake", wordTimes: wordTimes
-        ))
+        )
+        said.wasRaised = wasRaised
+        texts.give(said)
     }
 
     func allTaken() async { await texts.allTaken() }
@@ -263,6 +265,20 @@ struct WakeListenerTests {
         session.say("Versailles, manda oi pra Ana", isFinal: true)
         #expect(await eventually { handler.activations.value.count == 1 })
         #expect(handler.activations.value.first?.soundWhileSaid == counts)
+        await listener.shutdown()
+    }
+
+    /// What it is worth as an answer is for the session to say.
+    @Test("a call tells whether its words were only understood read louder", arguments: [true, false])
+    func readLouder(wasRaised: Bool) async throws {
+        let recognizer = FakeWakeRecognizer()
+        let listener = listener(recognizer: recognizer)
+        await listener.start()
+        #expect(await eventually { audio.isOpen })
+        let session = try #require(await speakUntilRecognizing(recognizer))
+        session.say("Versailles, abre o YouTube", isFinal: true, wasRaised: wasRaised)
+        #expect(await eventually { handler.activations.value.count == 1 })
+        #expect(handler.activations.value.first?.wasRaised == wasRaised)
         await listener.shutdown()
     }
 

@@ -388,7 +388,7 @@ enum LoopDiagnostics {
     static func blockCode(forMessage message: String) -> String {
         func says(_ portuguese: String, _ english: String) -> Bool { message.contains(portuguese) || message.contains(english) }
         func either(_ refusal: ([String]) -> String) -> Bool { message == refusal(["pt-BR"]) || message == refusal(["en"]) }
-        if either(ControlCharacterPolicy.refusal(in:)) { return "controlCharacter" }
+        if either({ ControlCharacterPolicy.refusal(in: $0) }) { return "controlCharacter" }
         if says("do próprio Versailles", "Versailles's own window") { return "selfApproval" }
         if says("pedido de permissão do sistema", "system permission request") { return "permissionDialog" }
         if either(SafetyBlockMessage.paymentOrIdentityDataRefusal(in:)) { return "paymentOrIdentityData" }

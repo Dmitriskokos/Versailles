@@ -136,6 +136,19 @@ struct WindowsWordsTests {
         }
     }
 
+    @Test("Typing with a line break names each system key, in the description and in the refusal", arguments: [["pt-BR"], ["en-US"]])
+    func lineBreakKeyBySystem(languages: [String]) {
+        let typing = Action.typeText(text: "bom dia\n", into: nil)
+        let portuguese = languages == ["pt-BR"]
+        let onMac = SafetyTextAnalysis.actionDescription(typing, preferredLanguages: languages, on: .mac)
+        let onWindows = SafetyTextAnalysis.actionDescription(typing, preferredLanguages: languages, on: .windows)
+        #expect(onMac.contains(portuguese ? "apertar Return" : "press Return"), "\(onMac)")
+        #expect(onWindows.contains(portuguese ? "apertar Enter" : "press Enter"), "\(onWindows)")
+        #expect(ControlCharacterPolicy.refusal(in: languages, on: .mac).hasSuffix(portuguese ? "como o Return." : "such as Return."))
+        #expect(ControlCharacterPolicy.refusal(in: languages, on: .windows).hasSuffix(portuguese ? "como o Enter." : "such as Enter."))
+        #expect(MacWords.found(in: onWindows).isEmpty && MacWords.found(in: ControlCharacterPolicy.refusal(in: languages, on: .windows)).isEmpty)
+    }
+
     @Test("A program that does not open is Windows's to open", arguments: [["pt-BR"], ["en-US"]])
     func openingAProgram(languages: [String]) throws {
         let reason = ApplicationOpenFailure.launchFailedReason("Ardia", detail: "teste")

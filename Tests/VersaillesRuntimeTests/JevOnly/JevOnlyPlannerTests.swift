@@ -318,6 +318,20 @@ struct JevOnlyPlannerTests {
         #expect(reason.contains("demorou demais"))
     }
 
+    @Test(arguments: [500, 503])
+    func aDownJevSaysTheServiceIsDownNotTheKey(_ status: Int) async throws {
+        let broken = FakeDecisionProvider(rules: [], failure: .http(status: status, bodyPreview: "down"))
+        let planner = JevOnlyFixtures.planner(broken)
+        let planned = await round(planner, JevOnlyFixtures.transcript("clica no primeiro vídeo"), JevOnlyFixtures.resultsPage(adAbove: true))
+        #expect(JevOnlyFixtures.steps(planned).isEmpty)
+        guard case let .cannot(reason)? = JevOnlyFixtures.controls(planned).first else {
+            Issue.record("expected the server-down reason")
+            return
+        }
+        #expect(reason.contains("fora do ar"), "status \(status): \(reason)")
+        #expect(!reason.contains("chave"), "status \(status): \(reason)")
+    }
+
     // MARK: a page that is still loading
 
     @Test func nothingFittingOnTheFirstLookOfATurnIsFinalBecauseNothingChangedTheScreen() async throws {
