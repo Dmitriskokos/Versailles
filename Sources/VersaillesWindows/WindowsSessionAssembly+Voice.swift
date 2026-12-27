@@ -327,8 +327,9 @@ extension WindowsSessionAssembly {
     }
 
     /// One engine for each model folder. The second is kept apart so changing the chosen model never loads the wrong pair.
+    /// Nil for a model that was removed: a session made before that still asks for it, and it would be told as damaged.
     func localEngine(for model: WindowsVoiceModel, second: Bool = true) -> WindowsParakeet? {
-        guard let folder = voiceModels.folder(of: model) else { return nil }
+        guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock { () -> WindowsParakeet in
             let cached = second ? voiceState.secondParakeet : voiceState.parakeet
             let engine = cached.flatMap { $0.folder == folder && !$0.didFailToLoad ? $0 : nil }

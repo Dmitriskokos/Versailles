@@ -343,7 +343,7 @@ private struct Downloaded: Sendable {
         #expect(here.passes())
         _ = here.hash.take()
         let engine = WindowsParakeet(folder: here.folder, verify: { here.passes() },
-                                     hooks: .init(load: { _, _ in nil }, lastFault: { 0 }, unload: { _ in }, read: { _, _, _ in nil }))
+                                     hooks: .init(load: { _, _, _ in nil }, lastFault: { 0 }, unload: { _ in }, read: { _, _, _ in nil }))
         #expect(await !engine.waitUntilLoaded())
         #expect(here.hash.take() == Downloaded.libraries)
         #expect(here.passes())

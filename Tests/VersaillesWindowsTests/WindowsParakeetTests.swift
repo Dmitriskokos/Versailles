@@ -754,6 +754,54 @@ import VersaillesRuntime
         #expect(given.value.count == 2 && failures.value == 0 && !engine.didFailToLoad && state.secondUnloads == 1)
     }
 
+    /// Both engines have the files of the model mapped, and Windows does not delete those. Closed between two pieces, they would
+    /// take what was read with them.
+    @Test func aRemovalWaitsForTheLongDictationAndForItsSecondEngine() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), folder = "fake-waits", url = URL(fileURLWithPath: folder)
+        let session = Self.session(Self.losing(given, state: state, folder: folder)), audio = Self.speech(), key = WindowsParakeet.folderKey(url)
+        try await Self.say(audio[..<(31 * Self.second)], to: session)
+        try await Self.wait(session, said: 31 * Self.second) { given.value.count == 2 }
+        let removal = Task { await WindowsParakeet.beginRemoval(of: url); return [state.unloads, state.secondUnloads] }
+        await pollWhile {
+            guard WindowsParakeet.enterLoad(key: key) else { return false }
+            WindowsParakeet.leaveLoad(key: key)
+            return true
+        }
+        try await Self.say(audio[(31 * Self.second)...], to: session)
+        #expect(state.unloads == 0 && state.secondUnloads == 0)
+        try await session.finishInput()
+        #expect(await removal.value == [1, 1], "both closed before the files go")
+        WindowsParakeet.endRemoval(of: url)
+        #expect(try await Self.finals(session).map(\.text) == ["\(Self.before) \(Self.lost) \(Self.after) fim"])
+        #expect(state.loads == 1 && state.secondLoads == 1)
+    }
+
+    /// A dictation left in the middle does not hold the removal.
+    @Test func aRemovalDoesNotWaitForACancelledDictation() async throws {
+        let given = Locked<[[Float]]>([]), state = FakeNativeState(), folder = "fake-left", url = URL(fileURLWithPath: folder)
+        let session = Self.session(Self.losing(given, state: state, folder: folder))
+        try await Self.say(Self.speech()[..<(31 * Self.second)], to: session)
+        try await Self.wait(session, said: 31 * Self.second) { given.value.count == 2 }
+        await session.cancel()
+        await WindowsParakeet.beginRemoval(of: url)
+        WindowsParakeet.endRemoval(of: url)
+        #expect(state.unloads == 1 && state.secondUnloads == 1)
+    }
+
+    /// Nothing of it was read yet: no other text than all of it.
+    @Test func whenTheModelIsRemovedBeforeTheFirstReadingTheOtherRecognizerTakesAllTheAudio() async throws {
+        let given = Locked<[[Float]]>([]), folder = "fake-gone", url = URL(fileURLWithPath: folder)
+        let provider = WindowsParakeetProvider(inference: Self.engine(given, folder: folder), reserve: Reserve(), livePartials: false)
+        let session = try await provider.makeSession(locale: "pt-BR", format: Self.format)
+        let said = Self.voice(seconds: 20).map { Int16($0 * 32_767) }
+        try await session.append(Self.chunk(said))
+        await WindowsParakeet.beginRemoval(of: url)
+        defer { WindowsParakeet.endRemoval(of: url) }
+        try await session.finishInput()
+        #expect(given.value.isEmpty)
+        #expect(try await Self.finals(session).map(\.text) == ["reserva \(said.count * 2)"])
+    }
+
     @Test("a dictation cancelled while the second engine opens or reads closes it", arguments: [true, false])
     func cancelledWithTheSecondEngine(opening: Bool) async throws {
         let given = Locked<[[Float]]>([]), state = FakeNativeState(), gate = DispatchSemaphore(value: 0), reads = Locked(0)
