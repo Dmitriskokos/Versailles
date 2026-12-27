@@ -33,7 +33,7 @@ struct BareResumeTests {
     private func route(_ text: String, pressed: Bool, sound: Bool?, player: OpenPlayer? = nil) async throws
         -> (keys: [Action], said: String?, asksThePlayer: Bool) {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
-        context.playKeyWasPressed = pressed
+        context.pausePending = pressed
         context.openPlayer = player
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil,
@@ -89,7 +89,7 @@ struct BareResumeTests {
         screen.elements.append(ScreenElement(id: ElementID(rawValue: "button"), role: .button, rawRole: "AXButton", label: button,
                                              frame: Rect(x: 10, y: 140, width: 80, height: 30), actions: ["AXPress"], depth: 2))
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
-        context.playKeyWasPressed = true
+        context.pausePending = true
         context.openPlayer = .open
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
