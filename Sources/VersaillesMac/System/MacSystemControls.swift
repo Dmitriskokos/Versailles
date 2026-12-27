@@ -34,6 +34,9 @@ extension SystemControls {
             return await SystemControls.appearance(on, read: { (isDark(), MacAppearance.isAutomatic?() ?? false) }, write: {
                 MacAppearance.setAutomatic?(false)
                 setDark($0)
+            }, undo: {
+                setDark($0.isDark)
+                MacAppearance.setAutomatic?($0.isAutomatic)
             })
         }
         return controls

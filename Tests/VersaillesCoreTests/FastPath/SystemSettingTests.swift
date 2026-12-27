@@ -35,8 +35,10 @@ struct SystemSettingTests {
         ("abaixa o brilho para 20", "brightness-20"), ("turn the brightness up to 80", "brightness-80"),
         ("bota o brilho em 40", "brightness-40"), ("sobe o brilho pra 60", "brightness-60"), ("brilho 50", "brightness-50"),
         ("turn up the brightness to 80", "brightness-80"), ("put the brightness at 40", "brightness-40"),
-        ("ativa o modo escuro do Linux", "dark-mode-on"), ("desativa o modo escuro no Ubuntu", "dark-mode-off"),
-        ("turn on dark mode on Ubuntu", "dark-mode-on"), ("turn off dark mode on my Linux", "dark-mode-off"),
+        // Whose it is, the same in both languages.
+        ("ativa o modo escuro do Windows", "dark-mode-on"), ("turn on dark mode on Windows", "dark-mode-on"),
+        ("turn on dark mode on the Mac", "dark-mode-on"), ("turn on dark mode on Mac", "dark-mode-on"),
+        ("turn off dark mode on my system", "dark-mode-off"), ("turn off dark mode on my Windows", "dark-mode-off"),
     ])
     func wholeRequestIsDoneHere(_ text: String, _ key: String) {
         let decision = Self.decide(text)

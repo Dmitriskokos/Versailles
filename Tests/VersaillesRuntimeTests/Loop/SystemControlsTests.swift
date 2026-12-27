@@ -200,6 +200,11 @@ struct SystemControlsTests {
         #expect(await ask(true) == .already)
         #expect(await ask(false) == .changed)
         #expect(await SystemControls.appearance(true, read: { nil }, write: { _ in }, pause: {}) == .unavailable)
+        // A write that never shows leaves "Automatic" as it was.
+        screen = (false, true)
+        #expect(await SystemControls.appearance(true, read: { screen }, write: { _ in screen.isAutomatic = false },
+                                                undo: { screen = $0 }, pause: {}) == .failed)
+        #expect(screen == (false, true))
         // Written and never read back.
         #expect(await SystemControls.appearance(true, read: { (false, false) }, write: { _ in }, pause: {}) == .failed)
     }
