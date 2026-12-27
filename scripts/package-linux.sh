@@ -63,7 +63,7 @@ LIB="$STAGE/usr/lib/versailles" SHARE="$STAGE/usr/share"
 SHELL_FOLDER="$SHARE/gnome-shell/extensions/$EXTENSION"
 install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
-install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/way-back.js Resources/linux/AdwaitaSans-Regular.ttf Resources/NameSound/versailles.f16 "$LIB/"
+install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/key-press-motion.js Resources/linux/way-back.js Resources/linux/AdwaitaSans-Regular.ttf Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
 # What puts the next version in, as the administrator, and the key it checks it with: the one of the app.
 install -m 755 Resources/linux/versailles-install "$LIB/"
