@@ -521,6 +521,7 @@ extension WindowsSessionAssembly {
     private func leave() -> (any AudioInput)? { voiceSession.leave(at: (test.clock ?? ContinuousWakeClock()).now) }
 
     private func close(_ test: (any AudioInput)?) async {
+        forgetSound()
         await test?.stop()
         await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.personLeft()
@@ -539,6 +540,12 @@ extension WindowsSessionAssembly {
         await currentSession()?.interrupt(for: nil)
         // With its question gone, what is said to it is nobody's.
         await answerSettles()
+    }
+
+    /// The sound kept to judge who said the last words.
+    func forgetSound(sparingWhoListens: Bool = false) {
+        RoomMicrophone.shared.forgetSound(sparingWhoListens: sparingWhoListens)
+        test.soundForgotten?(sparingWhoListens)
     }
 
     /// The person is back, and what is shown is seen.

@@ -38,7 +38,7 @@ enum VoiceOrigin: String, Sendable {
 ///   some milliseconds: their correlation has a peak. A voice in the room has none.
 /// - **Its own rhythm.** What is left of a loudspeaker rises and falls with the reference, even distorted.
 ///
-/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and half a second
+/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and ``secondsAtRest``
 /// while ``keepsAudio(_:)`` says no. Any thread.
 final class VoiceEvidence: @unchecked Sendable {
     struct Reading: Equatable {
@@ -72,6 +72,8 @@ final class VoiceEvidence: @unchecked Sendable {
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
     static let seconds = 20.0
+    /// For the name and a request in one breath. With 4 s hardly any long one could be judged, and more than this changes nothing.
+    static let secondsAtRest = 5.0
 
     private static let block = EchoCanceller.blockSize
     private static let capacity = Int(seconds * EchoCanceller.sampleRate) / block
@@ -92,9 +94,9 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let shortestWord = 12
     private static let shortestVoice = 6
     private static let longestVoice = 12
-    /// 3 s, and what the copy in the last blocks takes: 0.6 s.
+    /// 3 s.
     private static let forgottenAfter = 188
-    private static let recent = 40
+    private static let recent = Int(secondsAtRest * EchoCanceller.sampleRate) / block
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -154,7 +156,8 @@ final class VoiceEvidence: @unchecked Sendable {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
             }
-            // Half at a time: taking the first one off moves all the others.
+            // The sound goes one block at a time, the numbers half at a time: taking the first one off moves all the others.
+            if blocks.count > Self.capacity { blocks[blocks.count - Self.capacity - 1].forget() }
             if blocks.count >= 2 * Self.capacity { blocks.removeFirst(blocks.count - Self.capacity) }
             blocks.append(Block(rest: reference == nil ? [] : rest, isKnown: isKnown,
                                 left: reference?.left ?? [], right: reference?.right ?? [],

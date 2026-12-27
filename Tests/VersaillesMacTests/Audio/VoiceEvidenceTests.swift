@@ -202,7 +202,8 @@ struct VoiceEvidenceTests {
 
     // MARK: What is kept at rest
 
-    @Test func atRestOnlyTheLastMomentIsKept() {
+    /// The name and the request come in one breath, and are asked about some tenths after the last word.
+    @Test func atRestOnlyTheLastSecondsAreKept() {
         let evidence = VoiceEvidence(keepsAudio: false)
         func hear(_ blocks: Range<Int>) {
             for index in blocks {
@@ -212,15 +213,17 @@ struct VoiceEvidenceTests {
                 evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
             }
         }
-        hear(0..<130)
-        #expect(evidence.reading(ofWordsAt: words) == .unknown)
+        hear(0..<150)
+        #expect(evidence.reading(ofWordsAt: words).origin == .room)
+        for _ in 0..<8 { hear(150..<200) }
+        #expect(evidence.reading(ofWordsAt: words) == .unknown, "a moment later nobody needs it")
         evidence.clear()
         evidence.keepsAudio(true)
         hear(0..<150)
         #expect(evidence.reading(ofWordsAt: words).origin == .room, "the window is open")
         evidence.keepsAudio(false)
         #expect(evidence.reading(ofWordsAt: words).origin == .room, "the last words are asked for after it closes")
-        for _ in 0..<4 { hear(150..<200) }
+        for _ in 0..<8 { hear(150..<200) }
         #expect(evidence.reading(ofWordsAt: words) == .unknown, "and then it is gone")
     }
 
@@ -239,6 +242,19 @@ struct VoiceEvidenceTests {
         }
         #expect(evidence.reading(ofWordsAt: [100, 112].map(Self.word)) == .unknown, "a minute ago")
         #expect(evidence.reading(ofWordsAt: [3_900, 3_912].map(Self.word)) != .unknown)
+    }
+
+    /// Every block past them goes away as the next one comes, and not many at a time.
+    @Test("an open microphone keeps the sound of its last seconds and no more", arguments: [1_300, 2_000, 2_499, 2_501])
+    func itKeepsTheLastSecondsOnly(blocks: Int) {
+        let evidence = VoiceEvidence(), sound = [Float](repeating: 0.01, count: Self.block)
+        for index in 0..<blocks {
+            evidence.add(rest: sound, reference: (sound, sound), voice: .init(loudness: 18), isKnown: true)
+            evidence.sent(1, endingAt: Double(Self.first) + Double(index + 1) * 16e6)
+        }
+        let kept = Int(VoiceEvidence.seconds / 0.016)
+        func isPlayed(_ index: Int) -> Bool { evidence.played(around: [index, index + 12].map(Self.word), lead: 0, trail: 0) != nil }
+        #expect(!isPlayed(blocks - kept - 20) && isPlayed(blocks - kept + 20))
     }
 
     // MARK: With the canceller

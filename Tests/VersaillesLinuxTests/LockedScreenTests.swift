@@ -189,6 +189,21 @@ private struct Echo: SpeechToTextProvider {
         await assembly.stop()
     }
 
+    /// The seconds of sound that a microphone leaves to judge the last words.
+    @Test("whoever leaves, or quits the app, leaves no sound", .timeLimit(.minutes(1)), arguments: [true, false])
+    func leavingForgetsTheSound(locks: Bool) async throws {
+        let bench = try Bench(), forgotten = Locked<[Bool]>([])
+        defer { bench.end() }
+        let assembly = WindowsSessionAssembly(overlay: FakeOverlay(), secrets: bench.secrets, transport: MockHTTPTransport(), configurationStore: bench.store)
+        assembly.voiceModels = bench.voice
+        assembly.test = .init(soundForgotten: { spared in forgotten.update { $0.append(spared) } })
+        await assembly.start()
+        #expect(forgotten.value.isEmpty)
+        if locks { await assembly.personLeft() } else { await assembly.stop() }
+        #expect(forgotten.value.first == false, "of a request too")
+        if locks { await assembly.stop() }
+    }
+
     @Test(.timeLimit(.minutes(1))) func theMicrophoneOfTheTestInSettingsClosesAndNothingOfItIsKept() async throws {
         let bench = try Bench(), microphone = FakeAudioInput(staysOpen: true)
         defer { bench.end() }
