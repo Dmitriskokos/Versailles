@@ -246,13 +246,6 @@ public struct AppNameMatcher: Sendable {
         return match(input)
     }
 
-    /// Every installed app that has `input` for a whole name, also where `match` settles for one of them.
-    public func apps(called input: String) -> [InstalledApp] {
-        let query = Self.normalize(input)
-        guard !query.isEmpty else { return [] }
-        return indexedApps.filter { entry in entry.names.contains { $0.text == query } }.map(\.app)
-    }
-
     /// The installed apps that answer equally well to `input` when `match` found none for that reason alone: the
     /// name is the start (or one whole word, or the same letters) of several apps' names and nothing sets one
     /// above the others ("System" for "System Settings" and "System Information"). Empty when `match` found an
@@ -266,6 +259,15 @@ public struct AppNameMatcher: Sendable {
             return Self.isBefore($0.entry.app, $1.entry.app)
         }
         return ordered.prefix(limit).map { present($0, guessed: true) }
+    }
+
+    /// Every app with exactly this spoken name, even when standing or catalog order would pick one.
+    public func sameNameApps(for input: String) -> [InstalledApp] {
+        let query = Self.normalize(input)
+        guard !query.isEmpty else { return [] }
+        return indexedApps.filter { entry in
+            entry.names.contains { $0.text == query }
+        }.map(\.app)
     }
 
     /// What a name came to: one app, a tie among the apps that answer to it equally well, or nothing.

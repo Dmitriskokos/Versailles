@@ -45,8 +45,13 @@ extension FastPathEngine {
     /// The installed application that `name` says, when it makes `kind`: "notas", "bloco de notas", "word". Normalized.
     func maker(named name: String, of kind: NewItemKind) -> FastPathApplication? {
         guard let appResolver else { return nil }
-        // On Linux two editors with the same name are a doubt, never the first of the catalog: the model, or a question, decides.
-        if system == .linux, Set(appResolver.applications(called: name).filter { makes($0, kind) }.map(\.bundleID)).count > 1 { return nil }
+        if system == .linux {
+            // Two programs answering to the same spoken name are a doubt, never the first of the catalog:
+            // with no tie-breaker the request is no local place at all (the model, or a question, decides).
+            let answering = appResolver.sameNameApplications(for: name).filter { makes($0, kind) }
+            if answering.count > 1 { return nil }
+            if let called = answering.first, makes(called, kind) { return called }
+        }
         if let called = appResolver.application(wholeNamed: name), makes(called, kind) { return called }
         guard ItemApplications.kind(keptIn: name, on: system) == kind else { return nil }
         return ItemApplications.makers(of: kind, on: system).lazy.compactMap { appResolver.resolveExactApplication(named: $0) }.first
@@ -55,7 +60,7 @@ extension FastPathEngine {
     /// The table says it, or the program itself does: an editor the person installed, which no table knows.
     func makes(_ application: FastPathApplication, _ kind: NewItemKind) -> Bool {
         ItemApplications.kinds(madeBy: application.bundleID, on: system).contains(kind)
-            || application.writesText && [.document, .file].contains(kind)
+            || system == .linux && application.writesText && [.document, .file].contains(kind)
     }
 
     /// The new item `request` wants a text in; nil when it names no such place, when it asks for something else too, or when the

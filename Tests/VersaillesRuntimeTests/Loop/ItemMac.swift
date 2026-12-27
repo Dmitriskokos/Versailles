@@ -330,6 +330,9 @@ struct ItemMacCatalog: FastPathApplicationResolving {
         let said = TextNormalizer.normalize(name)
         return installed.first { $0.bundleID == name || TextNormalizer.normalize($0.displayName) == said || $0.bundleID == Self.otherNames[said] }
     }
+    func resolveApplication(bundleID: String) -> FastPathApplication? {
+        installed.first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
+    }
     func defaultMailApplication() -> FastPathApplication? { mail.flatMap(resolveExactApplication) }
 }
 

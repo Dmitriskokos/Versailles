@@ -58,8 +58,9 @@ struct NewItemPlace: Sendable {
             } else if !known.contains(kind) {
                 continue
             }
-            // By its identifier in the catalog, as the step that opens it needs. On Linux another program may have it for a name.
-            if let installed = system == .linux ? resolver?.resolveApplication(bundleID: bundleID) : resolver?.resolveExactApplication(named: bundleID) { return (installed, titles) }
+            // Linux resolves the open editor by identity; the other systems keep their former lookup.
+            let installed = system == .linux ? resolver?.resolveApplication(bundleID: bundleID) : resolver?.resolveExactApplication(named: bundleID)
+            if let installed { return (installed, titles) }
         }
         return (ItemApplications.makers(of: kind, on: system).lazy.compactMap { resolver?.resolveExactApplication(named: $0) }.first, titles)
     }
