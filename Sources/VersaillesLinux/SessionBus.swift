@@ -83,6 +83,8 @@ enum BusArgument: Sendable {
 final class SessionBus: @unchecked Sendable {
     /// The programs of the person who is using the computer.
     static let session = SessionBus(connection: g_bus_get_sync(G_BUS_TYPE_SESSION, nil, nil))
+    /// The services of the computer itself, such as NetworkManager.
+    static let system = SessionBus(connection: g_bus_get_sync(G_BUS_TYPE_SYSTEM, nil, nil))
 
     /// Whether there is a bus at all: there is none in a container or over SSH.
     var isOpen: Bool { connection != nil }

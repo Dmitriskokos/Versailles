@@ -413,12 +413,16 @@ O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings
 O brilho usa `press brightness-up`, `brightness-down` (um passo de 1/16) e `brightness-N`. O Mac usa o
 DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tela do notebook. Há telas com dez
 degraus: mais e menos valem quando a tela andou para o lado pedido (se não andou, tenta um passo de 1/8), e um
-número vale o degrau mais perto, o da lista da própria tela quando ela a diz.
+número vale o degrau mais perto, o da lista da própria tela quando ela a diz. O Linux usa o Mutter
+(`org.gnome.Mutter.DisplayConfig`: `Backlight` e `SetBacklight`), porque o GNOME 50 não tem mais o brilho no
+serviço de energia; num monitor de mesa o Mutter não diz brilho nenhum.
 
 O Wi-Fi usa `press wifi-on` e `wifi-off`. Desligar avisa antes, e o aviso termina antes de a rede cair. Na leitura ao vivo,
 desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha ou apaga.
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
-(`showWiFiSettings`). Nada nesse caminho usa a rede.
+(`showWiFiSettings`). Nada nesse caminho usa a rede. O Linux escreve `WirelessEnabled` no NetworkManager, como a
+chave do GNOME, e não pede senha: o que o sistema recusar é `failed`. Uma chave física que segura o rádio
+(`WirelessHardwareEnabled`) também.
 
 Sem rede, a voz de nuvem não ouve nem fala: o Mac passa a usar o reconhecimento do próprio aparelho (Apple ou
 Parakeet, o que estiver pronto). Se nenhum estiver, `SystemControls.hearsWithoutNetwork` é falso e o aviso diz
