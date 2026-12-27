@@ -164,9 +164,16 @@ No Windows a regra é a mesma, com estas diferenças:
 - versões do Windows feitas antes de a chave entrar no código também só avisam: quem as tem baixa a
   próxima pela página, uma vez.
 
-No Linux o app só avisa e abre a página. Quem instala é a pessoa, com a senha de administrador, do
-mesmo jeito da primeira vez; as configurações, as chaves e a memória ficam. Um lançamento sem o `.deb`
-não é oferecido a quem usa o Linux.
+No Linux o app também baixa sozinho, com a mesma chave e as mesmas conferências do Windows, e a pessoa
+clica em "Instalar":
+
+- o sistema pede a senha de administrador na janela dele, e o app nunca a vê. Quem instala é o
+  `versailles-install` do pacote já instalado, que confere tudo de novo;
+- a versão nova vale depois de sair da conta e entrar de novo. As configurações, as chaves e a memória ficam;
+- se ela não abrir, a anterior volta (`docs/arquitetura/linux.md`, "O pacote");
+- sem o `.sha256` ou o `.sig`, o app só avisa e abre a página. Um lançamento sem o `.deb` não é
+  oferecido;
+- quem tem uma versão de antes do `versailles-install` baixa a próxima pela página, uma vez.
 
 Para provar no Mac antes de publicar, abra a versão antiga com um endereço deste Mac. Só vale arquivo
 local ou `localhost`, e todas as verificações de assinatura continuam valendo:

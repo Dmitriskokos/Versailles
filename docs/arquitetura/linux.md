@@ -115,7 +115,7 @@ A extensão conta o que a pessoa fez em um `WindowsUIAction`. A pergunta aberta 
 
 A regra é a do Mac e do Windows (`UpdateModel`), com a mesma linha em Configurações › Geral. Uma vez por dia, no fim de um pedido ou quando a pessoa volta ao computador, o app pergunta ao GitHub qual é a última versão, sem mandar nada sobre ela (`UpdateTransfer`). O primeiro olhar também pode vir 3 minutos depois de o app abrir. Fora isso nada roda (`LinuxUpdates`).
 
-Aqui ele só avisa. Instalar um pacote pede a senha de administrador, que é da pessoa, então o app não baixa nem instala nada: mostra o aviso uma vez por versão, quando não há pedido em andamento com a pessoa por perto e sem digitar há 5 s. Se não couber, tenta de novo por 2 minutos e depois espera o próximo pedido ou desbloqueio. O botão em Configurações › Geral abre a página do lançamento, também depois de reabrir o app. Um lançamento sem o pacote do Linux não conta como versão nova. Sem internet, com resposta estranha ou com versão igual ou menor, não há aviso. Um pacote com `~` na versão, como o de diagnóstico, não procura.
+O app baixa a versão nova sozinho e avisa, mas só instala quando a pessoa clica em Instalar: isso pede a senha de administrador, que é dela (“O pacote”, abaixo). O aviso aparece uma vez por versão, quando não há pedido em andamento com a pessoa por perto e sem digitar há 5 s. Se não couber, tenta de novo por 2 minutos e depois espera o próximo pedido ou desbloqueio. Uma cópia que não veio do pacote só avisa, e o botão abre a página do lançamento. Um lançamento sem o pacote do Linux não conta como versão nova. Sem internet, com resposta estranha ou com versão igual ou menor, não há aviso. Um pacote com `~` na versão, como o de diagnóstico, não procura.
 
 Para provar antes de publicar, uma compilação de depuração aceita `--update-feed <arquivo>`, no formato de `docs/publicar-versao.md`.
 
@@ -162,8 +162,12 @@ Cada mensagem é um objeto JSON:
 
 Quem monta usa `scripts/package-linux.sh`; os passos de uma versão estão em `docs/publicar-versao.md`. Sai um `.deb` só, que põe tudo em `/usr`: o programa em `/usr/lib/versailles`, a extensão em `/usr/share/gnome-shell/extensions`, o ícone e o atalho do menu.
 
-- **Instalar e atualizar:** `sudo apt install ./versailles_<versão>_amd64.deb`, sair da sessão e entrar de novo. O GNOME só lê uma extensão ao entrar, então até lá vale a antiga.
-- **Remover:** `sudo apt remove versailles`. O pacote não mexe na pasta de ninguém: configurações, memória e vozes baixadas ficam, e as chaves ficam no chaveiro do sistema.
+- **Instalar:** `sudo apt install ./versailles_<versão>_amd64.deb`, sair da sessão e entrar de novo. O GNOME só lê uma extensão ao entrar, então até lá vale a antiga.
+- **Atualizar:** `LinuxUpdateInstall` baixa o pacote novo e confere assinatura, nome, versão e soma. No clique, o `pkexec` pede a senha na janela do sistema e roda o `versailles-install` como administrador. O app continua aberto, na versão em que estava, até o próximo login.
+- **O que o `versailles-install` aceita:** um pacote assinado por quem publica e mais novo que o instalado, ou a volta ao anterior. Ele não confia em quem o chama. O pacote chega pela entrada padrão, com limite de tamanho, e nenhum arquivo ou pasta da pessoa é aberto como administrador. A senha é pedida a cada vez. Quem instala é o `apt`, que resolve o que faltar do sistema, espera até um minuto por outro instalador e nunca remove outro programa.
+- **Se a versão nova não abre:** antes de instalar, o `versailles-install` refaz o pacote da versão atual a partir dos arquivos dela. Depois, abre a nova como a pessoa, só para ela dizer a versão (`--update-probe`). Se ela não responde, ou se a instalação para no meio, a anterior volta com a mesma senha. Se ela responde mas cai antes de terminar de abrir, três vezes seguidas, a extensão oferece voltar (`back.js`). A versão recusada não é baixada de novo. O pacote anterior fica em `/var/lib/versailles`.
+- **O que isso não cobre:** uma extensão nova que não carrega não tem como oferecer a volta. A pessoa baixa a anterior pela página.
+- **Remover:** `sudo apt remove versailles`, que leva também o pacote anterior guardado. O pacote não mexe na pasta de ninguém: configurações, memória e vozes baixadas ficam, e as chaves ficam no chaveiro do sistema.
 - **Onde foi testado:** Ubuntu 26.04, GNOME 50, Wayland, 64 bits (Intel ou AMD), em máquinas virtuais.
 
 ## Testar sem uma tela
@@ -172,7 +176,7 @@ Quem monta usa `scripts/package-linux.sh`; os passos de uma versão estão em `d
 gnome-shell --headless --wayland-display versailles-0 --virtual-monitor 1600x900
 ```
 
-Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`. `gjs -m scripts/tests/linux-settings.js` testa essa janela a partir do clone; `scripts/tests/package-linux-test.sh` faz isso também com os arquivos do pacote.
+Num terminal, o `versailles-linux` não tem o canal e não vê a tela. Para quem compila, copie `Resources/linux/development.js` para a pasta da extensão, ao lado do `extension.js`, e entre de novo na sessão. Com ele, a extensão roda o comando pedido e lhe dá um canal. Esse arquivo nunca vai no pacote. Com `VERSAILLES_SHELL_TRUSTS=<pasta da compilação>/` (a barra no fim conta) no ambiente do shell, isso vale também para a compilação local, e `Open` abre o app dela. `VERSAILLES_RESOURCES=Resources/linux` diz a uma compilação de depuração onde está o `settings.js`. `gjs -m scripts/tests/linux-settings.js` testa essa janela a partir do clone; `scripts/tests/package-linux-test.sh` faz isso também com os arquivos do pacote. `scripts/tests/linux-install-test.sh` ensaia a instalação e a volta com o `dpkg` de verdade, numa pasta que faz as vezes do computador, sem senha e sem instalar nada.
 
 O mesmo arquivo desenha a pílula para uma foto, sem o app e sem mostrar a área de trabalho: `Draw` recebe a cena, a cor da parede e onde gravar o PNG, e responde onde ficou cada peça. A foto que vai para o modelo continua sem a pílula.
 

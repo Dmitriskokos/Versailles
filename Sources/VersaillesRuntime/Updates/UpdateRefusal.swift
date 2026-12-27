@@ -22,4 +22,13 @@ public enum UpdateRefusal: Error, Equatable {
     case installerDidNotStart
     /// The old copy could not be put back.
     case swapFailed
+    /// Another program is putting something in: it may be asked for again.
+    case busy
+    /// The system did not put it in, and nothing changed: it may be asked for again.
+    case notInstalled
+    /// It was put in and did not start, and the old one is back.
+    case putBack
+
+    /// The version that was brought is as good as before.
+    public var mayBeTriedAgain: Bool { self == .busy || self == .notInstalled }
 }

@@ -2,6 +2,14 @@ import Foundation
 import VersaillesCore
 import VersaillesRuntime
 
+/// The installer started this program only to see whether it starts: by now the system has loaded every library of it. It says which
+/// version it is and leaves, before it opens anything.
+public func leaveIfOnlyAsked(arguments: [String] = CommandLine.arguments) {
+    guard arguments.dropFirst().first == "--update-probe" else { return }
+    print(WindowsSettings.installedVersion() ?? "")
+    leave(0)
+}
+
 /// What the rule of the updates asks of the desktop.
 @MainActor
 enum UpdateHost {
@@ -11,8 +19,8 @@ enum UpdateHost {
 }
 
 extension UpdateModel {
-    /// The one of the app. It only tells: a package is installed with the password of the administrator, and that is the person's.
-    /// `arguments` may bring a local feed, to try a version before publishing it.
+    /// The one of the app. A package goes in with the password of the administrator, which only the person has: the system asks for
+    /// it, and never this app. `arguments` may bring a local feed, to try a version before publishing it.
     public static func live(arguments: [String] = CommandLine.arguments) -> UpdateModel {
         var source: UpdateSource? = .gitHub
         #if DEBUG
@@ -22,6 +30,11 @@ extension UpdateModel {
         #endif
         let current = source == nil ? nil : WindowsSettings.installedVersion().flatMap(AppVersionNumber.init)
         let transfer = UpdateTransfer(source: source ?? .gitHub)
+        if let current, LinuxUpdateInstall.canReplace(Bundle.main.executableURL?.deletingLastPathComponent()) {
+            let work = Work.live(LinuxUpdateInstall(current: current), from: transfer)
+            return UpdateModel(current: current, canReplace: true, settings: UpdateSettings(), work: work)
+        }
+        // Built here, or of a package from before the installer: it only tells.
         var work = Work.unavailable
         work.offer = { try await transfer.offer() }
         work = remembering(work, in: .standard)
@@ -44,6 +57,40 @@ extension UpdateModel {
     }
 }
 
+extension UpdateModel.Work {
+    static func live(_ install: LinuxUpdateInstall, from transfer: UpdateTransfer) -> Self {
+        var work = Self.unavailable
+        work.offer = { try await transfer.offer() }
+        work.bring = { try await install.bring($0, from: transfer) }
+        work.ready = { try install.readyVersion() }
+        work.discard = { try install.discardReady() }
+        work.refused = { install.refused }
+        work.install = { version, _ in try await install.putIn(version) }
+        work.hasPower = { UpdatePower.isEnough() }
+        work.staysOpen = true
+        return work
+    }
+}
+
+/// What bringing a version would spend. Asked only when there is one to bring.
+enum LinuxSpending {
+    /// The word of NetworkManager: 1 is yes, and 3 a guess that it is, as with the network of a phone. Nil when it does not say.
+    static func isMetered(_ answer: Int?) -> Bool { answer == 1 || answer == 3 }
+
+    /// Plugged in, or with battery to spare. The battery of a mouse is not one of the computer.
+    static func hasPower(_ supplies: URL = URL(fileURLWithPath: "/sys/class/power_supply", isDirectory: true)) -> Bool {
+        let all = (try? FileManager.default.contentsOfDirectory(at: supplies, includingPropertiesForKeys: nil)) ?? []
+        return !all.contains { supply in
+            func read(_ name: String) -> String? {
+                (try? String(contentsOf: supply.appending(path: name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard read("type") == "Battery", read("scope") != "Device", read("status") == "Discharging",
+                  let left = read("capacity").flatMap(Double.init) else { return false }
+            return left / 100 < UpdatePower.least
+        }
+    }
+}
+
 /// Looks for a new version once a day, tells of it once and shows it in Settings. Nothing of it runs in between: the end of a
 /// request, or the person coming back to the computer, is when it is asked whether a day went by.
 @MainActor
@@ -62,7 +109,7 @@ public final class LinuxUpdates {
 
     /// `notice` says whether it was shown. `sinceInput`: the seconds since the person last touched the computer; nil when nobody knows.
     public init(_ model: UpdateModel, settings: WindowsSettings, notice: @escaping (_ title: String, _ text: String) -> Bool,
-                sinceInput: @escaping () -> Double? = secondsSinceInput, center: NotificationCenter = .default,
+                sinceInput: @escaping () -> Double? = secondsSinceInput, installed: @escaping () -> Void = SystemNotice.askForLogin, center: NotificationCenter = .default,
                 pause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(10)) }) {
         (self.model, self.center, self.pause) = (model, center, pause)
         model.isFree = { [weak self] in self.map { [.idle, .interrupted, .error].contains($0.state) } ?? false }
@@ -75,6 +122,14 @@ public final class LinuxUpdates {
         model.changed = { [weak model] in if let model { settings.show(model) } }
         listen(.versaillesUpdateAutomatic) { $0.setAutomatic($1 as? Bool ?? true) }
         listen(.versaillesUpdateLook) { model, _ in model.check() }
+        // Nothing leaves: it goes in with the app open, which goes on as it was until the next login.
+        model.leave = { [weak model] in
+            Task {
+                _ = await model?.install()
+                if case .installed = model?.phase { installed() }
+            }
+        }
+        listen(.versaillesUpdateRestart) { model, _ in model.restart() }
         listen(.versaillesUpdatePage) { model, _ in
             if case let .available(version) = model.phase { model.openChanges(of: version) }
         }
@@ -98,6 +153,8 @@ public final class LinuxUpdates {
     public func start() {
         isOpen = true
         model.start()
+        // A version that never gets here three times is one that does not open: the extension then offers the one before.
+        GnomeShell().send("Opened")
     }
 
     public func change(to state: AgentState) async {

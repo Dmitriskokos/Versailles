@@ -45,7 +45,21 @@ check "the address goes beside the program" address_is "$good"
 check "only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/versailles/report_url.txt")" = 644
 check "the extension says which package it came in" python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["version-name"] != "9.8.7")' \
     "$WORK/open/usr/share/gnome-shell/extensions/versailles@versailles.dev/metadata.json"
+check "the installer of the next versions runs, and only the administrator writes it" test "$(stat -c %a "$WORK/open/usr/lib/versailles/versailles-install")" = 755
+check "it checks them with the key of the app" cmp "$WORK/open/usr/lib/versailles/update-key.pem" <("$ROOT/scripts/update-public-key.sh")
+check "the system asks for the password every time, and by that installer alone" python3 - "$WORK/open" <<'END'
+import sys, xml.etree.ElementTree as tree
+actions = tree.parse(sys.argv[1] + "/usr/share/polkit-1/actions/dev.versailles.install.policy").findall("action")
+notes = [{note.get("key").rsplit(".", 1)[1]: note.text for note in action.findall("annotate")} for action in actions]
+assert notes == [{"path": "/usr/lib/versailles/versailles-install", "argv1": word} for word in ("install", "back")], notes
+for action in actions:
+    assert [action.findtext("defaults/" + who) for who in ("allow_any", "allow_inactive", "allow_active")] == ["no", "no", "auth_admin"]
+    assert {message.get("{http://www.w3.org/XML/1998/namespace}lang") for message in action.findall("message")} == {None, "pt", "pt_BR"}
+END
 check "a package to try takes what is left of the last build" test -e "$OLD_BUILD"
+if command -v gjs >/dev/null; then
+    check "a version that does not open three times offers the one before" gjs -m "$ROOT/scripts/tests/linux-back.js"
+fi
 # The window of Settings, with the files as they are in a clone and as the package puts them.
 if gjs -c 'imports.gi.versions.Gtk = "4.0"; imports.gi.versions.Adw = "1"; imports.gi.Adw; if (!imports.gi.Gtk.init_check()) throw new Error("no display");' >/dev/null 2>&1; then
     window_draws() { gjs -m "$1/scripts/tests/linux-settings.js" > "$WORK/log" 2>&1; }
