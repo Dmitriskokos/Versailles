@@ -50,6 +50,8 @@ struct LiveSpeechTokens: Sendable {
             }
             let word = TextNormalizer.normalize(String(text[start..<index]))
             guard !word.isEmpty else { continue }
+            // "Notepad++": the signs of a name go with it when a clause is cut.
+            while index < text.endIndex, "+#".contains(text[index]) { index = text.index(after: index) }
             tokens.append(LiveSpeechToken(word: word, range: start..<index, punctuationAfter: false))
         }
         self.tokens = tokens

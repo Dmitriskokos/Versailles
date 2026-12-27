@@ -665,6 +665,15 @@ public struct CommandGrammar: Sendable {
         // not http or https is refused with a sentence.
         if isOpen, let address = addressMatch(rest: rest, original: originalObject) { return address }
 
+        // The words have no signs: "Notepad++" is told from "Notepad" by how it was written, said to be an app or not.
+        if let original = originalObject, original.contains(where: "+#".contains) {
+            let written = original.split(whereSeparator: \.isWhitespace)
+            let names = [written[...]] + (Self.withoutApplicationNoun(rest) == nil ? [] : [written.dropFirst(), written.dropLast()])
+            if let app = names.lazy.compactMap({ appResolver?.resolveExactApplication(named: $0.joined(separator: " ")) }).first {
+                return .local([.openApplication(name: app.displayName)])
+            }
+        }
+
         // "abre o app X", "open the X app": whatever "abre X" opens or asks about.
         if isOpen, let match = openSaidToBeAnApplication(rest, after: words.prefix(objectStart), snapshot: snapshot) { return match }
 
