@@ -20,7 +20,7 @@ struct AccessibleListingTests {
     private static func verdict(_ lines: [BusValue], later: [BusValue]? = nil, told: [String: [String]]) async -> AccessibleListing.Verdict {
         var lists = [lines, later ?? lines]
         return await AccessibleListing.verdict(on: object("window"), list: { .list([.list(lists.count > 1 ? lists.removeFirst() : lists[0])]) },
-                                               children: { $0.map { holder in (holder, told.first { object($0.key) == holder }?.value.map(object)) } })
+                                               children: { $0.map { holder in (holder, told.first { object($0.key) == holder }?.value.map(object)) } }).verdict
     }
 
     private static let unsure = AccessibleListing.Verdict.unsure(passwords: [], unread: [])
@@ -36,6 +36,28 @@ struct AccessibleListingTests {
           arguments: [AccessibleKind.passwordText, AccessibleKind.webDocument, AccessibleKind.webFrame], ["window", "other window"])
     func notClear(role: Int, parent: String) async {
         #expect(await Self.verdict([Self.window, Self.line("label", in: "window"), Self.line("field", in: parent, role: role)], told: ["window": ["label"]]) == Self.unsure)
+    }
+
+    @Test("What was read is used even with a password in the window, and never when something of it is not known")
+    func whole() async throws {
+        let list = BusValue.list([.list([Self.window, Self.line("field", in: "window", role: AccessibleKind.passwordText)])])
+        let known = try #require(await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, [Self.object("field")]) } }).whole)
+        #expect(known.children[Self.object("window")] == [Self.object("field")] && known.items[Self.object("field")]?.name == "Name of field")
+        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, nil) } }).whole == nil)
+    }
+
+    @Test("A list with a password that nothing in the window holds is not all of it; one of another window does not matter", arguments: [("window", false), ("lost", false), ("other", true)])
+    func stray(parent: String, isWhole: Bool) async {
+        let list = BusValue.list([.list([Self.window, Self.line("label", in: "window", role: 29), Self.line("other", in: "root", role: AccessibleKind.frame, children: 1),
+                                         Self.line("field", in: parent, role: AccessibleKind.passwordText)])])
+        let whole = await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, [Self.object("label")]) } }).whole
+        #expect((whole != nil) == isWhole)
+    }
+
+    @Test("A list of more than is worth going through is none")
+    func tooLong() {
+        func list(_ count: Int) -> AccessibleListing? { AccessibleListing(.list([.list((0..<count).map { Self.line("\($0)", in: "window") })])) }
+        #expect(list(AccessibleListing.most) != nil && list(AccessibleListing.most + 1) == nil)
     }
 
     @Test("A password that the window has is remembered")
@@ -83,7 +105,7 @@ struct AccessibleListingTests {
         #expect(await Self.verdict([window, label, box, inBox], later: [Self.window, label], told: ["window": ["label"], "box": ["field"]]) == .lost)
         #expect(await Self.verdict([window, label, field], later: [Self.window, label], told: ["window": ["label"]]) == .lost, "nobody named the password")
         var lists = [BusValue.list([.list([Self.window, label])])]
-        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { lists.popLast() }, children: { $0.map { ($0, [Self.object("label")]) } }) == .lost)
+        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { lists.popLast() }, children: { $0.map { ($0, [Self.object("label")]) } }).verdict == .lost)
     }
 
     @Test("A window with nothing inside, with nothing that shows, that is not listed or that another program draws in is not clear")
@@ -91,9 +113,9 @@ struct AccessibleListingTests {
         #expect(await Self.verdict([Self.line("window", in: "root")], told: [:]) == Self.unsure)
         #expect(await Self.verdict([Self.window, Self.line("box", in: "window", states: 0)], told: ["window": ["box"]]) == Self.unsure)
         #expect(await Self.verdict([], told: [:]) == .lost)
-        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { nil }, children: { _ in [] }) == Self.unsure)
+        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { nil }, children: { _ in [] }).verdict == Self.unsure)
         let elsewhere = Accessible(program: ":1.10", path: "/a11y/page"), list = BusValue.list([.list([Self.window])])
-        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, [elsewhere]) } })
+        #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, [elsewhere]) } }).verdict
             == .unsure(passwords: [], unread: [elsewhere]))
     }
 
@@ -111,14 +133,14 @@ struct AccessibleListingTests {
     func endless() async {
         var asked = 0
         let list = BusValue.list([.list([Self.window])])
-        let verdict = await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { asked += 1; return ($0, [Self.object("\(asked)")]) } })
+        let verdict = await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { asked += 1; return ($0, [Self.object("\(asked)")]) } }).verdict
         #expect(verdict == .lost && asked == 60)
         // Each time the list is asked for, the last box has just got another inside.
         var boxes = 0
         let growing = await AccessibleListing.verdict(on: Self.object("window"), list: {
             boxes += 1
             return .list([.list([Self.window] + (1...boxes).map { Self.line("\($0)", in: $0 == 1 ? "window" : "\($0 - 1)", children: $0 < boxes ? 1 : 0) })])
-        }, children: { $0.map { box in (box, [Self.object("\((Int(box.path.dropFirst("/a11y/".count)) ?? 0) + 1)")]) } })
+        }, children: { $0.map { box in (box, [Self.object("\((Int(box.path.dropFirst("/a11y/".count)) ?? 0) + 1)")]) } }).verdict
         #expect(growing == .unsure(passwords: [], unread: [Self.object("8")]) && boxes == 9)
     }
 

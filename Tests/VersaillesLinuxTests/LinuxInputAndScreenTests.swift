@@ -16,6 +16,8 @@ struct LinuxKeysTests {
         #expect(watching.change { $0.streams -= 1 } == nil, "a step ended, not the request")
         #expect(watching.change { $0.isWorking = false } == false)
         #expect(watching.change { $0.isWorking = false } == nil)
+        #expect(watching.change { $0.windows += 1 } == true, "a window is kept in its place after the request")
+        #expect(watching.change { $0.windows -= 1 } == false)
     }
 
     @Test("The end of a sum is a key in a calculator, and a letter everywhere else", arguments: [
@@ -42,6 +44,15 @@ struct LinuxKeysTests {
     ] as [(String, Set<Modifier>, [UInt32])])
     func chords(key: String, modifiers: Set<Modifier>, expected: [UInt32]) throws {
         #expect(try LinuxInputDriver.symbols(for: KeyCombo(key: key, modifiers: modifiers)) == expected)
+    }
+
+    @Test("Firefox goes to a tab by its number with Alt", arguments: [
+        ("9", [.command], "firefox_firefox", [.option]), ("1", [.command], "org.mozilla.firefox", [.option]), ("3", [.command], "zen", [.option]),
+        ("9", [.command], "google-chrome", [.command]), ("1", [.command], "org.gnome.Nautilus", [.command]), ("1", [.command], nil, [.command]),
+        ("0", [.command], "firefox", [.command]), ("t", [.command], "firefox", [.command]), ("1", [.command, .shift], "firefox", [.command, .shift]),
+    ] as [(String, Set<Modifier>, String?, Set<Modifier>)])
+    func tabByNumber(key: String, modifiers: Set<Modifier>, application: String?, expected: Set<Modifier>) throws {
+        #expect(try LinuxInputDriver.combo(KeyCombo(key: key, modifiers: modifiers), in: application) == KeyCombo(key: key, modifiers: expected))
     }
 
     /// What is asked, written and judged is what goes down: the same table for the keyboard and for the words.
@@ -125,6 +136,23 @@ struct LinuxPicturesTests {
         #expect((small.width, small.height) == (4, 2))
         #expect(Array(small.bytes.prefix(8)) == [0, 0, 7, 255, 2, 0, 7, 255])
         #expect(LinuxScreenSource.scaled(ramp(8, 4), maxDimension: 100) == ramp(8, 4))
+    }
+
+    @Test("The shell draws a screen as small as asked for, or some times that when it would leave pixels out", arguments: [
+        // Width of the screen, how much larger it shows things, the most asked for, and the width it is drawn with.
+        (1600.0, 1.0, 768, 768.0), (1600, 1, 0, 1600), (700, 1, 768, 700), (1600, 1, 1600, 1600), (1600, 2, 768, 1536), (1920, 1, 768, 1536), (3840, 1, 768, 2304),
+        (1000, 1, 990, 990),
+    ])
+    func drawnAt(width: Double, scale: Double, most: Int, drawn: Double) {
+        let found = LinuxScreenSource.scale(of: Rect(x: 0, y: 0, width: width, height: width * 0.6), on: scale, maxDimension: most)
+        #expect(abs(found * width - drawn) < 0.001)
+    }
+
+    @Test("A field is where it shows in the picture of its screen, with what it blurs into around it")
+    func inPixels() {
+        let picture = ramp(80, 50), screen = Rect(x: 1600, y: 100, width: 160, height: 100), field = Rect(x: 1620, y: 110, width: 40, height: 20)
+        #expect(LinuxScreenSource.inPixels(field, of: picture, showing: screen) == Rect(x: 10, y: 5, width: 20, height: 10))
+        #expect(LinuxScreenSource.inPixels(field, of: picture, showing: screen, margin: 2) == Rect(x: 8, y: 3, width: 24, height: 14))
     }
 
     @Test("How much changed")

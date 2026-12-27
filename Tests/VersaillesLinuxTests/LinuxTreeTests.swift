@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import VersaillesCore
 @testable import VersaillesLinux
@@ -6,6 +7,69 @@ import VersaillesCore
 
 @Suite("What programs show on Linux")
 struct LinuxTreeTests {
+    private func read(_ program: FakeProgram, on bus: AccessibilityBus, sweeping: Bool) async -> AccessibilityBus.Tree {
+        await AccessibilityBus.$sweeping.withValue(sweeping) {
+            await bus.tree(from: program.window, maxElements: 3_000, maxDepth: 8, includeOffscreen: true, isEnlarged: false)
+        }
+    }
+
+    @Test("A short question asked in the middle of a page sweep does not wait for the sweep", .timeLimit(.minutes(1)))
+    func shortBehindSweep() async {
+        let (underWay, begun) = AsyncStream<Void>.makeStream()
+        // Some of the labels are answered: the rest of the group is on its way.
+        let program = FakeProgram(labels: 300) { _, count in if count.answered == 10 { begun.yield() } }
+        let bus = AccessibilityBus(way: program.way)
+        async let tree = read(program, on: bus, sweeping: true)
+        for await _ in underWay { break }
+        let before = program.counted.answered
+        #expect(await bus.states(of: program.other) != nil)
+        // Behind three hundred objects at once, it would be some three hundred.
+        #expect(program.counted.answered - before < 150)
+        let read = await tree
+        #expect(read.nodes.count == 301 && !read.truncated)
+    }
+
+    @Test("A sweep nobody waits for stops asking, and what it read is not taken for all of it", .timeLimit(.minutes(1)),
+          arguments: [("GetChildren", 1), ("GetState", 30), ("Get", 30)])
+    func cancelled(method: String, nth: Int) async {
+        let (reached, there) = AsyncStream<Void>.makeStream()
+        let seen = Mutex(0)
+        let program = FakeProgram(labels: 100) { asked, _ in
+            if asked == method, seen.withLock({ $0 += 1; return $0 }) == nth { there.yield() }
+        }
+        let bus = AccessibilityBus(way: program.way)
+        let sweep = Task { await read(program, on: bus, sweeping: true) }
+        for await _ in reached { break }
+        sweep.cancel()
+        #expect(await sweep.value.truncated)
+        // What was on its way still arrives.
+        try? await Task.sleep(for: .milliseconds(300))
+        let asked = program.counted.asked
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(program.counted.asked == asked)
+    }
+
+    @Test("Only a cancelled sweep leaves the groups after the one under way", .timeLimit(.minutes(1)), arguments: [(true, 20), (false, 700)])
+    func cancelledGroups(sweeping: Bool, expected: Int) async {
+        let (underWay, begun) = AsyncStream<Void>.makeStream()
+        let ran = Mutex(0)
+        let asking = Task {
+            await AccessibilityBus.$sweeping.withValue(sweeping) {
+                await AccessibilityBus.shared.together(Array(0..<700)) { item in
+                    ran.withLock { $0 += 1 }
+                    guard item == 0 else { return }
+                    begun.yield()
+                    // Until the cancellation.
+                    try? await Task.sleep(for: .seconds(50))
+                }
+            }
+        }
+        for await _ in underWay { break }
+        asking.cancel()
+        _ = await asking.value
+        #expect(ran.withLock { $0 } == expected)
+    }
+
     private func node(_ role: Int, _ states: AccessibleStates = AccessibleStates(.enabled), name: String = "", text: String? = nil,
                       actions: [String] = [], range: [Double]? = nil) -> AccessibleNode {
         AccessibleNode(object: Accessible(program: ":1.5", path: "/a/1"), role: role, states: states, name: name, text: text, actions: actions, range: range)
@@ -22,6 +86,63 @@ struct LinuxTreeTests {
         #expect(secret.value == nil)
         #expect(secret.title == "Password")
         #expect(!String(describing: secret).contains("invented"))
+    }
+
+    @Test("A tab the strip has no room for is still found by its name and by its number")
+    func tabsOutOfSight() {
+        let strip = node(AccessibleKind.tabs, AccessibleStates(.visible, .showing))
+        #expect(node(AccessibleKind.tab, AccessibleStates(.visible)).isOpenTab(of: strip))
+        #expect(!node(AccessibleKind.tab).isOpenTab(of: strip), "hidden by the program")
+        #expect(!node(43, AccessibleStates(.visible)).isOpenTab(of: strip), "a button of the strip")
+        #expect(!node(AccessibleKind.tab, AccessibleStates(.visible)).isOpenTab(of: node(AccessibleKind.panel)))
+
+        let app = AppRef(bundleID: "firefox", name: "Firefox", pid: 7)
+        var elements = [ScreenElement(id: ElementID(rawValue: "strip"), role: .group, rawRole: "AXTabGroup", depth: 1, app: app)]
+        for (number, name) in ["Recipes", "Weather", "Bank", "Maps"].enumerated() {
+            var tab = node(AccessibleKind.tab, number < 2 ? AccessibleStates(.visible, .showing) : AccessibleStates(.visible), name: name)
+            (tab.object, tab.depth) = (Accessible(program: ":1.5", path: "/a/\(name)"), 2)
+            elements.append(tab.element(kind: .of(role: tab.role, states: tab.states), frame: Rect(x: Double(number) * 76, y: 0, width: 76, height: 44),
+                                        parent: elements[0].id, app: app))
+        }
+        #expect(elements.dropFirst().map { $0.frame != nil } == [true, true, false, false], "nowhere to click, in the reading and in the check before the press")
+        let screen = AccessibilitySnapshot(app: app, windowTitle: "Recipes", elements: elements, capturedAt: Date())
+        for (target, name) in [(TabTarget.named("bank", site: nil), "Bank"), (.last, "Maps"), (.position(3), "Bank"), (.position(1), "Recipes")] {
+            let asked = elements.first { $0.title == name }!.id
+            #expect(ScreenIntentResolver(on: .linux).selectTab(target, on: screen) == .actions([.performElementAction(asked, name: "AXPress")]))
+        }
+    }
+
+    @Test("The tree keeps an open tab the strip has no room for, and reads the strip's hidden children")
+    func offscreenTabKeptInTheTree() {
+        let strip = node(AccessibleKind.tabs, AccessibleStates(.visible, .showing))
+        let openTab = node(AccessibleKind.tab, AccessibleStates(.visible, .enabled), name: "Maps")
+        let hiddenTab = node(AccessibleKind.tab, AccessibleStates(.enabled), name: "Hidden")
+        let button = node(43, AccessibleStates(.visible, .enabled), name: "New tab")
+        let panel = node(AccessibleKind.panel, AccessibleStates(.visible, .showing))
+
+        // The strip's children are read even when the program hides them: a strip scrolls.
+        #expect(AccessibilityBus.readsHiddenChildren(includeOffscreen: false, onlyPlaces: false, parentRole: AccessibleKind.tabs),
+                "a tab strip reads its hidden children")
+        #expect(AccessibilityBus.readsHiddenChildren(includeOffscreen: true, onlyPlaces: true, parentRole: 0),
+                "includeOffscreen reads everything hidden")
+        #expect(!AccessibilityBus.readsHiddenChildren(includeOffscreen: false, onlyPlaces: false, parentRole: AccessibleKind.panel),
+                "a panel does not read its hidden children")
+        #expect(!AccessibilityBus.readsHiddenChildren(includeOffscreen: false, onlyPlaces: true, parentRole: AccessibleKind.tabs),
+                "onlyPlaces reads no hidden children")
+
+        // An open tab outside the window stays in the tree, apart from the element limit.
+        #expect(AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: openTab, parent: strip),
+                "an open tab of the strip stays")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: hiddenTab, parent: strip),
+                "a tab the program hides does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: button, parent: strip),
+                "a button of the strip does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: false, node: openTab, parent: panel),
+                "a tab outside a strip does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: false, isInPage: true, node: openTab, parent: strip),
+                "a tab inside a page does not stay")
+        #expect(!AccessibilityBus.keepsOffscreenTab(onlyPlaces: true, isInPage: false, node: openTab, parent: strip),
+                "onlyPlaces keeps no offscreen tab")
     }
 
     @Test("A password inside boxes with padding, which GTK leaves out of its place, is covered where it is")

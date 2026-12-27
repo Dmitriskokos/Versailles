@@ -49,6 +49,7 @@ package struct TabStrip {
     private static func inScreenOrder(_ tabs: [ScreenElement]) -> [ScreenElement] {
         let xs = tabs.compactMap { $0.frame?.minX }
         let ys = tabs.compactMap { $0.frame?.minY }
+        // With a tab out of sight not all have a frame, so the tree order is kept.
         guard xs.count == tabs.count, let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max()
         else { return tabs }
         let upright = bottom - top > right - left
