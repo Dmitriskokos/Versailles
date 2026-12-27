@@ -10,12 +10,10 @@ import St from 'gi://St';
 import {Answer} from './answer.js';
 import {Glass, reach} from './glass.js';
 import {DROP, css, drop, meter, ribbon, ring, shaded, symbol} from './look.js';
-import {CAPSULE, Motion, barHeight, ease} from './motion.js';
+import {CAPSULE, FALL, MOST_WIDE, Motion, barHeight, ease} from './motion.js';
 
-/** How far under the edge the capsule stops. */
-const FALL = 36;
 /** The highest it gets. What does not fit in it is scrolled. */
-const MOST_HIGH = 148, MOST_WIDE = 640;
+const MOST_HIGH = 148;
 const MARK = 32, METER = 77, GLOW = 18;
 const TURN_MS = 1450, SWAY = {by: 1.5, ms: 2000 * Math.PI / 5};
 const BUTTONS_COME_MS = 160;

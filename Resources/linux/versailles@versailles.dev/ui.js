@@ -14,6 +14,7 @@ import {ReadingTime} from './answer.js';
 import {Cursor, TargetMark} from './cursor.js';
 import {palette, symbol} from './look.js';
 import {OpenMicrophone} from './microphone.js';
+import {below} from './motion.js';
 import {Pill} from './pill.js';
 import {Shortcut} from './shortcut.js';
 
@@ -89,6 +90,10 @@ export class Interface {
         global.display.connectObject('notify::focus-window', () => this._place(), this);
         this.setTheme('system');
         Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
+        // A notice of the system comes down where the pill hangs, and it is to be read and clicked with nothing closed.
+        const later = () => this._after('notice', 0, () => this._makeRoom());
+        Main.messageTray.connectObject('notify::visible', later, this);
+        Main.messageTray.get_first_child()?.connectObject('notify::allocation', later, this);
         if (icon) this._buildIcon();
     }
 
@@ -104,6 +109,8 @@ export class Interface {
         this._microphone.destroy();
         this._dropAnswer();
         Main.layoutManager.disconnectObject(this);
+        Main.messageTray.disconnectObject(this);
+        Main.messageTray.get_first_child()?.disconnectObject(this);
         this._icon?.destroy();
         this._layer.destroy();
     }
@@ -224,7 +231,7 @@ export class Interface {
         if (!monitor) return;
         const edge = monitor.y + (monitor === monitors[primaryIndex] && Main.panel.visible && panelBox.visible ? Math.max(0, panelBox.y + panelBox.height - monitor.y) : 0);
         const middle = Math.round(monitor.x + monitor.width / 2);
-        let under = 0;
+        let under = this._underNotice(middle, edge);
         const hang = actor => {
             const [, width] = actor.get_preferred_width(-1), [, height] = actor.get_preferred_height(width);
             actor.set_position(Math.round(middle - width / 2), edge + 36 + under);
@@ -241,6 +248,25 @@ export class Interface {
         // Under what is being read, or in its place once that is gone.
         if (this._pill.isShown) under = this._pill.bottom - edge - 36 + 12;
         this._microphone.place(middle, edge + 36 + under);
+    }
+
+    /** How much lower everything hangs while a notice of the system is there. The notice is measured where it stops, not on its way. */
+    _underNotice(middle, edge) {
+        const tray = Main.messageTray, notice = tray.get_first_child();
+        if (!tray.visible || !notice) return 0;
+        return below({left: tray.x + notice.x, top: tray.y, width: notice.width, height: notice.height}, middle, edge);
+    }
+
+    /** Goes down under a notice, and back up once it is gone. */
+    _makeRoom() {
+        const actors = [this._pill.actor, this._microphone.actor, this._bar].filter(actor => actor.visible), before = actors.map(actor => actor.y);
+        this._place();
+        actors.forEach((actor, i) => {
+            const moved = before[i] - actor.y;
+            if (!moved) return;
+            actor.translation_y += moved;
+            actor.ease({translation_y: 0, duration: 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        });
     }
 
     _appear(actor) {
