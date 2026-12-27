@@ -72,7 +72,9 @@ private final class OpenWindow: Sendable {
                 gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: ActionExecutor(input: input, applications: FakeApplicationController(), accessibility: reader),
                 observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: journal, eventBus: EventBus()),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)),
+            // The turn's time limit stands still: on a starved machine a turn outlasts it by the real clock.
+            timeSource: ManualTimeSource().source)
     }
 
     /// The keys that reached the screen, and how many times the person was asked.

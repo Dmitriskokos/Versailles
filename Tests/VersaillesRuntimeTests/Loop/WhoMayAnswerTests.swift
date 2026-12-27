@@ -40,6 +40,9 @@ struct WhoMayAnswerTests {
                 time.advance(by: .milliseconds(50))
                 return await listener.isOpen
             })
+            // An answer counts only from `SpeechSpan.slack` after the question was on the screen. How often the wait above
+            // turned is up to the machine, so that time is given here.
+            time.advance(by: .milliseconds(500))
         }
 
         /// The words of the open conversation, as the panel hands them over.
