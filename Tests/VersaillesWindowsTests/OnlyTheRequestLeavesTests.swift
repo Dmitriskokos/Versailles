@@ -193,15 +193,15 @@ struct OnlyTheRequestLeavesTests {
     @Test("a press that opened nothing does not vouch for the next microphone")
     func aRefusedPress() async throws {
         let microphone = Microphone(), voice = CalledVoiceIO(microphone)
-        await voice.press(conversation: true) {}
+        await voice.press(conversation: true) { true }
         #expect(!voice.isConversing)
         try await voice.startListening(locale: "pt-BR", format: format)
         #expect(voice.listensFor == .answer)
         // One that came while the other was being refused is a request all the same.
-        await voice.press { voice.press() }
+        await voice.press { voice.press() > 0 }
         try await voice.startListening(locale: "pt-BR", format: format)
         #expect(voice.listensFor == .request(held: false))
-        await voice.press(held: true) { try? await voice.startListening(locale: "pt-BR", format: format) }
+        await voice.press(held: true) { (try? await voice.startListening(locale: "pt-BR", format: format)) != nil }
         #expect(voice.listensFor == .request(held: true))
         #expect(microphone.asked.withLock { $0 } == [false, true, true])
     }

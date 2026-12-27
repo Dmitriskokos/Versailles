@@ -111,15 +111,16 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
     }
     /// The same, with who opens the microphone. The session may refuse, with the screen locked: the next microphone, which nobody pressed
-    /// for, is then not for a request.
+    /// for, is then not for a request. `open` is false when another request goes on instead: "Ativar escuta" listens after that one.
     func press(held: Bool = false, conversation: Bool = false, origin: RequestOrigin = .shortcut,
-               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, open: @Sendable () async -> Void) async {
+               isJudged: Bool = false, unfinishedCall: UnwrittenCall? = nil, open: @Sendable () async -> Bool) async {
         let press = press(held: held, conversation: conversation, origin: origin, isJudged: isJudged, unfinishedCall: unfinishedCall)
-        await open()
+        let isOver = await open()
         lock.withLock {
             // Not of a press that came meanwhile.
             guard opening == .request, presses == press else { return }
-            (opening, conversing, self.held, self.isJudged, self.unfinishedCall) = (.answer, false, false, false, nil)
+            (opening, self.held, self.isJudged, self.unfinishedCall) = (.answer, false, false, nil)
+            if isOver { conversing = false }
         }
     }
     func finishUtterance() async {

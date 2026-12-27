@@ -122,6 +122,14 @@ public struct ShortcutHold: Sendable {
         if case .opening(_, .cancel, _) = phase { true } else { false }
     }
 
+    /// Something is said with it, or was: neither a tap nor called off.
+    public var isSpeech: Bool {
+        switch phase {
+        case .opening(_, .none, _), .opening(_, .end(.talk), _), .open: true
+        case .idle, .opening, .answering, .closedWhileHeld: false
+        }
+    }
+
     /// How long the keys have been down. Nil when no hold is being prepared or open, or it was let go already.
     public func heldFor(at now: ContinuousClock.Instant) -> Duration? {
         switch phase {

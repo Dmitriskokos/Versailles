@@ -57,6 +57,8 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
     /// A tap can be followed immediately by another press. Close the unused capture before the next one opens.
     private var opening: Task<Void, Never>?
     private var closing: Task<Void, Never>?
+    /// The request before still ends, and what is said waits for it.
+    private var waiting: Task<Void, Never>?
     private var lastKey: UInt64 = 0
     /// The rule counts in this clock, and the keys come in the one of the microphone.
     private let origin = (instant: ContinuousClock.now, moment: WindowsAudioInput.hostTimeNanos())
@@ -83,6 +85,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
         switch phase {
         case .pressed:
             let there = situation()
+            let isInLine = lock.withLock { waiting != nil }
             let action = lock.withLock { () -> ShortcutHold.Action in
                 if there.isTaken, !hold.isHolding {
                     hold.pressedForNothing()
@@ -92,6 +95,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                                         requestWaits: there.requestWaits, answerWaits: there.answerWaits)
                 if action == .open {
                     tail.beginAtThePress(at: moment)
+                    microphone.holdBegins()
                     let prepare = self.prepare
                     Task { await prepare() }
                     opening = Task { [microphone, configuration, closing] in
@@ -104,7 +108,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
             }
             apply(action)
             // The request said before is not dropped by this press: the person is told to wait for it.
-            if action == .none, there.requestWaits, !there.isTaken { pressedWhileWaiting() }
+            if action == .none, there.requestWaits || isInLine, !there.isTaken { pressedWhileWaiting() }
         case .released:
             let (action, wasHeld) = lock.withLock { () -> (ShortcutHold.Action, Bool) in
                 let wasHeld = hold.heldFor(at: now) != nil
@@ -114,8 +118,14 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
             // Of an answer: `HeldAnswer` knows whether it listens yet, or the one before it still does.
             case .endAnswer, .dropAnswer, .passThrough: break
             // Now, even with the bar still getting ready: what is said from here on is not for it.
-            default: if wasHeld { tail.endAtTheRelease(at: moment) }
+            default:
+                if wasHeld {
+                    tail.endAtTheRelease(at: moment)
+                    microphone.holdEnds()
+                }
             }
+            // A tap says nothing, and waits for nothing. What was said becomes words later: the pill tells it was heard.
+            if goesOnWaiting(), wasHeld { pressedWhileWaiting() }
             apply(action)
         case .cancelled:
             let action = lock.withLock { () -> ShortcutHold.Action in
@@ -124,6 +134,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
                 if hold.isCalledOff { letGoOfTheMicrophone() }
                 return action
             }
+            _ = goesOnWaiting()
             apply(action)
         }
     }
@@ -137,12 +148,38 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
             if hold.isHolding { letGoOfTheMicrophone() }
             hold.closed()
         }
+        _ = goesOnWaiting()
+    }
+
+    /// Waits for `turn` while what is said with the shortcut still counts. False: it no longer does, or was too long to keep.
+    func waits(for turn: @escaping @Sendable () async -> Void) async -> Bool {
+        let task = Task { await turn() }
+        lock.withLock { waiting = task }
+        _ = goesOnWaiting()
+        await task.value
+        return lock.withLock {
+            waiting = nil
+            return hold.isSpeech && !task.isCancelled && !microphone.lostTheHold
+        }
+    }
+
+    /// A question came up: the shortcut is needed for the answer, which is never what was said before it.
+    func stopsWaiting() { lock.withLock { waiting }?.cancel() }
+
+    private func goesOnWaiting() -> Bool {
+        lock.withLock {
+            guard let waiting else { return false }
+            if !hold.isSpeech { waiting.cancel() }
+            return hold.isSpeech
+        }
     }
 
     /// When the shortcut last went down or came up, on the clock of the microphone. The keys may be told late.
     var moment: UInt64 { lock.withLock { lastKey } }
     /// The shortcut is held, or was let go while the bar opens.
     public var isHolding: Bool { lock.withLock { hold.isHolding } }
+    /// What is said with it still counts: neither a tap nor called off.
+    var isSpeaking: Bool { lock.withLock { hold.isSpeech } }
     /// Another key joined while the bar was opening: there is nothing to open any more.
     public var isCalledOff: Bool { lock.withLock { hold.isCalledOff } }
 
@@ -158,6 +195,7 @@ public final class WindowsHoldToTalk: @unchecked Sendable {
 
     /// Only one that nobody listens to: whoever listens closes it.
     private func letGoOfTheMicrophone() {
+        microphone.dropTheHold()
         guard let opening else { return }
         self.opening = nil
         opening.cancel()

@@ -573,6 +573,8 @@ public actor SessionCoordinator {
     private var currentSpeaker = RequestSpeaker.person
     /// The stop-only microphone open for a request made without holding the shortcut, and the turn it serves.
     private var requestStop: (generation: UInt64, transcript: Transcript, activity: StopListeningActivity, task: Task<Void, Never>)?
+    /// Who waits in ``whenTheRequestEnds()``.
+    private var nextInLine = 0
     /// What the assistant is saying aloud now, so a stop word of its own is not taken for the person's.
     private var speakingNow: String?
     /// A reply is being read aloud, and nothing is asked: whoever calls now wants to speak, as after it ended.
@@ -915,13 +917,15 @@ public actor SessionCoordinator {
         await dependencies.overlay.hide()
     }
 
-    /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening.
-    public func beginListening(locale: String? = nil) async {
+    /// Triggers listening mode and runs parallel warm-up (observer + router) without blocking listening. False: a request said
+    /// meanwhile goes on, and the microphone did not open (``whenTheRequestEnds()``). Any other failure is told on the pill.
+    @discardableResult
+    public func beginListening(locale: String? = nil) async -> Bool {
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("listening skipped: session is not present")
-            return
+            return true
         }
-        guard !hasStopped else { return }
+        guard !hasStopped else { return true }
         // New turn opens: fence off any detached terminal cleanup still in flight from a
         // previous turn so its late steps never reach the shared ports (L-R5-3).
         invalidateTerminalCleanups()
@@ -940,7 +944,7 @@ public actor SessionCoordinator {
         if activeTurnTask != nil {
             await cancelActiveTurnAndWait()
             // Asked meanwhile, a request goes on: no listening opens over it. Nor over a session that closed.
-            guard activeTurnTask == nil, !hasStopped else { return }
+            guard activeTurnTask == nil, !hasStopped else { return hasStopped }
         }
         // A continuous loop's stop-only microphone is closed before the request microphone opens.
         if continuousRun != nil { await dependencies.stopListener?.close() }
@@ -982,7 +986,7 @@ public actor SessionCoordinator {
         } catch is CancellationError {
             await transition(to: .idle, detail: nil, expectedGeneration: generation)
         } catch {
-            guard canContinueGeneration(generation) else { return }
+            guard canContinueGeneration(generation) else { return true }
             let specific = dependencies.voiceFailureMessage?(error)
             await publishFailure(
                 error,
@@ -991,6 +995,7 @@ public actor SessionCoordinator {
                 expectedGeneration: generation
             )
         }
+        return true
     }
 
     /// ``stop()`` closes only a microphone that is open: one on its way would open after it, with nobody left to close it.
@@ -998,6 +1003,22 @@ public actor SessionCoordinator {
         guard !hasStopped else { throw CancellationError() }
         try await dependencies.voice.startListening(locale: locale, format: configuration.defaultAudioFormat)
         if hasStopped { await dependencies.voice.stopListening() }
+    }
+
+    /// A request runs, or still ends.
+    public var hasRequest: Bool { activeTurnTask != nil }
+
+    /// Returns when no request runs any more, for somebody whose next one is being said already: the reply of this one is only written.
+    /// Also when the caller is cancelled.
+    public func whenTheRequestEnds() async {
+        while let task = activeTurnTask, !Task.isCancelled {
+            let (running, end) = AsyncStream<Void>.makeStream()
+            Task { await task.value; end.finish() }
+            nextInLine += 1
+            for await _ in running {}
+            nextInLine -= 1
+            guard activeTurnTask != task else { return }
+        }
     }
 
     /// Goes on listening after a request ended, unless another one started meanwhile. False when it did not.
@@ -11160,7 +11181,7 @@ public actor SessionCoordinator {
         guard !trimmed.isEmpty, activeTurnGeneration == generation else { return }
         await dependencies.eventBus.publish(.assistantSpeech(trimmed))
         // Nor over the person, whose microphone would hear it.
-        guard configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
+        guard nextInLine == 0, configuration.speakReplies && !configuration.silentMode, turnRequest?.transcript.isStillBeingSaid != true else { return }
         guard !Task.isCancelled, activeTurnGeneration == generation else { return }
         speakingNow = trimmed
         try? await dependencies.voice.speak(trimmed, voice: nil, locale: configuration.defaultLocale)

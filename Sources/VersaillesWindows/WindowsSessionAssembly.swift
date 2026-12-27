@@ -224,6 +224,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public func handlePersonLeft() async {
         recentRequest.conversation.forget()
         await stopMicrophoneTest()
+        listening.dropTheHold()
         await voice.microphone.stop()
         await listening.closeIfUnused()
         await currentSession()?.interrupt(source: .safety)

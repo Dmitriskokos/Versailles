@@ -59,10 +59,16 @@ public actor SharedMicrophone {
         private var hearsBefore: Bool
         /// For an answer, a microphone just opened gives all it hears, at once: nothing is cut or held to follow the one before.
         private var givesItsOwn: Bool
+        private let held: HeldSpeech
+        /// The held speech goes on with all that this microphone hears, whoever else listens to it.
+        private var heldFollows = false
+        /// Up to here it was given already, with the held speech.
+        private var given: UInt64 = 0
 
-        init(_ configuration: AudioInputConfiguration, tail: MicrophoneTail, for listener: Listener?, hearsBefore: Bool, _ output: Output?) {
+        init(_ configuration: AudioInputConfiguration, tail: MicrophoneTail, held: HeldSpeech, for listener: Listener?, hearsBefore: Bool,
+             given: UInt64 = 0, _ output: Output?) {
             self.configuration = configuration
-            self.tail = tail
+            (self.tail, self.held, self.given) = (tail, held, given)
             self.listener = listener
             self.output = output
             self.hearsBefore = hearsBefore
@@ -75,6 +81,10 @@ public actor SharedMicrophone {
         /// Somebody listens from now on, first to what waited for them.
         func listen(_ listener: Listener, hearsBefore: Bool, _ output: Output) {
             lock.withLock {
+                if listener == .requests, let speech = held.take() {
+                    speech.chunks.forEach { output.yield($0) }
+                    given = speech.until
+                }
                 tail.opening(.request, toStop: listener == .commands && hearsBefore, changesHands: true)
                 (self.listener, self.output, self.hearsBefore, givesItsOwn) = (listener, output, hearsBefore, false)
             }
@@ -97,7 +107,11 @@ public actor SharedMicrophone {
                 case .commands: tail.isKept
                 case nil: true
                 }
+                heldFollows = heldFollows || tail.goesOn(with: .request)
                 let heard = tail.take(chunk, level: level, from: .request, keeps: keeps, isRead: listener != nil)
+                if listener != .requests {
+                    held.hear(heldFollows ? [MicrophoneTail.Heard(chunk: chunk, level: level, microphone: .request)] : heard)
+                }
                 if givesItsOwn { output?.yield(chunk) } else { give(heard) }
             }
         }
@@ -113,7 +127,9 @@ public actor SharedMicrophone {
 
         /// With the lock held.
         private func give(_ heard: [MicrophoneTail.Heard]) {
-            for piece in heard where hearsBefore || piece.microphone == .request { output?.yield(piece.chunk) }
+            for piece in heard where hearsBefore || piece.microphone == .request {
+                if let piece = piece.since(given) { output?.yield(piece.chunk) }
+            }
         }
     }
 
@@ -123,6 +139,9 @@ public actor SharedMicrophone {
     private let limits: HandoverLimits
     private let sleep: @Sendable (Duration) async throws -> Void
 
+    private let held = HeldSpeech()
+    /// Who listens to a held speech that was over before its turn came: no microphone is open for it.
+    private var replay: Capture.Output?
     private var capture: Capture?
     /// Closes a microphone nobody came to listen to.
     private var waiting: Task<Void, Never>?
@@ -172,8 +191,10 @@ public actor SharedMicrophone {
     private func start(_ configuration: AudioInputConfiguration, for listener: Listener, hearsBefore: Bool) async throws
         -> AsyncThrowingStream<AudioChunk, Error> {
         if let ahead { await ahead.value }
+        // A held speech comes in one go too, however long it is.
+        let isHeld = listener == .requests && held.until != nil
         let (stream, output) = AsyncThrowingStream<AudioChunk, Error>.makeStream(
-            bufferingPolicy: .bufferingNewest(MicrophoneTail.piecesWaiting))
+            bufferingPolicy: isHeld ? .unbounded : .bufferingNewest(MicrophoneTail.piecesWaiting))
         if let capture, !capture.hasListener {
             if capture.configuration == configuration {
                 stopWaiting()
@@ -186,11 +207,18 @@ public actor SharedMicrophone {
         isOpening = true
         defer { isOpening = false }
         await closing?.value
-        try await open(configuration, for: listener, hearsBefore: hearsBefore, output)
+        let speech = listener == .requests && capture == nil ? held.take() : nil
+        speech?.chunks.forEach { output.yield($0) }
+        if speech?.isWhole == true {
+            replay = output
+            return stream
+        }
+        try await open(configuration, for: listener, hearsBefore: hearsBefore, given: speech?.until ?? 0, output)
         return stream
     }
 
-    private func open(_ configuration: AudioInputConfiguration, for listener: Listener?, hearsBefore: Bool = true, _ output: Capture.Output?) async throws {
+    private func open(_ configuration: AudioInputConfiguration, for listener: Listener?, hearsBefore: Bool = true, given: UInt64 = 0,
+                      _ output: Capture.Output?) async throws {
         isOpening = true
         defer { isOpening = false }
         // One that is open already goes on, and this start fails.
@@ -202,7 +230,7 @@ public actor SharedMicrophone {
             if capture == nil { tail.closed(.request) }
             throw error
         }
-        let capture = Capture(configuration, tail: tail, for: listener, hearsBefore: hearsBefore, output)
+        let capture = Capture(configuration, tail: tail, held: held, for: listener, hearsBefore: hearsBefore, given: given, output)
         self.capture = capture
         Task { [weak self, tail] in
             var failure: (any Error)?
@@ -220,6 +248,10 @@ public actor SharedMicrophone {
     }
 
     private func stop(_ listener: Listener) async {
+        if listener == .requests, let replay {
+            self.replay = nil
+            return replay.finish()
+        }
         guard let capture else {
             // Nothing opened here: one that is still opening, for whoever asks.
             if ahead == nil { await base.stop() }
@@ -227,16 +259,39 @@ public actor SharedMicrophone {
         }
         // Somebody else listens by now.
         guard !capture.hasListener || capture.isFor(listener) else { return }
+        if capture.isFor(listener), held.needsTheMicrophone { return leave(capture) }
         await close(capture)
     }
 
     private func stop(_ listener: Listener, leavingItFor next: MicrophoneHandover) async {
         guard let capture, capture.isFor(listener) else { return await stop(listener) }
+        if held.needsTheMicrophone { return leave(capture) }
         // For the open window only with one to come, and never through a reply: what is heard then is the reply.
         if next == .nextRequest, !tail.isKept || tail.isHearingTheAssistant { return await close(capture) }
         capture.stopListening()
         wait(limits.handover, for: capture)
     }
+
+    /// To who holds the shortcut, and still waits for their turn.
+    private func leave(_ capture: Capture) {
+        capture.stopListening()
+        wait(limits.ahead, for: capture)
+    }
+
+    // MARK: - What is said with the shortcut held
+
+    /// The shortcut went down: all that is heard from now on is kept for ``theHoldIsNext()``, whatever happens meanwhile. After
+    /// ``MicrophoneTail/beginAtThePress(at:)``.
+    public nonisolated func holdBegins() { held.begin { tail.sinceThePress() } }
+    /// It came up. After ``MicrophoneTail/endAtTheRelease(at:)``.
+    public nonisolated func holdEnds() { if let ends = tail.endOfThePress { held.end(at: ends) } }
+    /// Nothing said with it is for anybody any more.
+    public nonisolated func dropTheHold() { held.drop() }
+    /// Who listens to the requests next does it for what is said with it: they hear it from the press on.
+    public nonisolated func theHoldIsNext() { held.isNext() }
+    /// It waited for too long, and can no longer be handed over.
+    public nonisolated var lostTheHold: Bool { held.wasLost }
+    nonisolated var heldUntil: UInt64? { held.until }
 
     // MARK: - Open, with nobody listening yet
 
@@ -288,6 +343,7 @@ public actor SharedMicrophone {
 
     private func gaveUp(on capture: Capture) async {
         guard self.capture === capture, !capture.hasListener else { return }
+        if held.needsTheMicrophone { return wait(limits.ahead, for: capture) }
         await close(capture)
     }
 

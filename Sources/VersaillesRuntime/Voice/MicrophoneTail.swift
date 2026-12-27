@@ -216,12 +216,18 @@ public final class MicrophoneTail: @unchecked Sendable {
 
     /// The shortcut came up. Who listens for what was said with it, if not ready yet, gets nothing said after it.
     public func endAtTheRelease(at stamp: UInt64? = nil) {
-        let released = stamp ?? now(), ends = released + UInt64((Self.afterTheRelease + latency()) / .nanoseconds(1))
+        let released = stamp ?? now(), ends = end(ofAReleaseAt: released)
         withState {
             $0.releasedAt = released
             if $0.isPressed { $0.ends = ends }
         }
     }
+
+    /// What was heard since the press, or just before it, by the microphone that is open.
+    func sinceThePress() -> [Heard] { withState { state in state.line.compactMap { $0.since(state.begins) } } }
+    /// Nothing heard after this was said with the shortcut held; nil while it is down.
+    var endOfThePress: UInt64? { releasedAt.map(end(ofAReleaseAt:)) }
+    private func end(ofAReleaseAt moment: UInt64) -> UInt64 { moment + UInt64((Self.afterTheRelease + latency()) / .nanoseconds(1)) }
 
     /// When the shortcut came up; nil while it is down.
     public var releasedAt: UInt64? { withState { $0.releasedAt } }

@@ -535,6 +535,11 @@ extension WindowsSessionAssembly {
             await session.beginListening(locale: Self.speechLocale())
         }
         await requests.cameBack(goesOn: false)
+        // Another request came first. Its own end brings the listening for the name back, and says that this call was not heard.
+        guard await !session.hasRequest else {
+            missedWords()
+            return false
+        }
         return true
     }
 
