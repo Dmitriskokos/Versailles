@@ -58,7 +58,6 @@ extension WindowsSettings {
                 Task { await open(page) }
             },
             openSignIn: { SignInSystem.openBrowser($0) },
-            device: "Computador com Linux",
             failureLog: assembly.failureLog,
             removeTraceLogs: { WindowsTrace.removeAllFiles() },
             reportEnvironment: {
@@ -72,6 +71,7 @@ extension WindowsSettings {
             saveReportFile: { host.save(String(decoding: $0, as: UTF8.self), as: "Versailles.json") ? nil : false },
             test: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).test($0) },
             testPaid: { await ProviderConnectionTester(secretStore: assembly.secrets, transport: transport).testJevWithRealCall($0) })
+        outside.device = onLinux(outside.device)
         outside.testBySpeaking(on: assembly)
         self.init(store: assembly.configurationStore, secrets: assembly.secrets, voice: assembly.voiceModels, outside: outside,
                   transport: transport)

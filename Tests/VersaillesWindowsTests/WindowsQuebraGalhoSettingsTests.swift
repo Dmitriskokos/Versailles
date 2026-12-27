@@ -14,6 +14,7 @@ import VersaillesTestSupport
 private let service = "https://app.quebragalho.dev"
 private let page = service + "/confirm?user_code=TEST-ABCD"
 private let issued = "qg-sk-fake_for_testing"
+private let device = Here.says("PC com Windows")
 private let keyName = "provider.quebragalho.apiKey"
 private let both = #"{"id":"writer","type":"text"},{"id":"decider","type":"decision"}"#
 
@@ -41,7 +42,7 @@ private struct ClosedVault: SecretStore {
 private extension Bench {
     /// The service as far as the login goes.
     func serve(token: (Int, String)? = nil, revoke: Int = 204, models: (Int, String) = (200, both)) throws {
-        let approved = #"{"access_token":"\#(issued)","api_key":{"name":"Versailles · PC com Windows"}}"#
+        let approved = #"{"access_token":"\#(issued)","api_key":{"name":"Versailles · \#(device)"}}"#
         for (address, status, body) in [
             (service + "/api/cli/v1/capabilities", 200, """
             {"data":{"device_flow":{"code_url":"\(service)/start","token_url":"\(service)/poll","verification_uri":"\(service)/confirm"},
@@ -93,6 +94,7 @@ private func opened(_ language: String = "pt-BR", saved: [ConfiguredProvider] = 
     let bench = try Bench(languages: [language], saved: saved, secrets: secrets) {
         if !waits { $0.signInClock = RecordingClock() }
         $0.version = "9.8.7"
+        $0.device = Here.says($0.device)
         $0.openSignIn = { visited.note($0.absoluteString); return browser }
         change(&$0)
     }
@@ -117,7 +119,7 @@ struct WindowsQuebraGalhoSettingsTests {
 
         await bench.signIn()
         lines = await bench.settings.providersPage
-        #expect(lines.contains(.row(say("Conectado", "Connected"), "Versailles · PC com Windows", mark: .check, on: .joined)))
+        #expect(lines.contains(.row(say("Conectado", "Connected"), "Versailles · \(device)", mark: .check, on: .joined)))
         #expect(lines.button("provider.quebragalho.signOut")?.title == say("Sair", "Sign Out"))
         #expect(!lines.contains { $0.id == "provider.new.key" || $0.id == "provider.new.models:text" })
         #expect(lines.list("provider.new.model:text")?.choices == ["writer"] && lines.list("provider.new.model:text")?.value == "writer")
@@ -137,7 +139,7 @@ struct WindowsQuebraGalhoSettingsTests {
         // What the service is told of this computer.
         let start = try #require(bench.transport.recordedRequests().first { $0.url.path == "/start" })
         #expect(start.headers["User-Agent"] == "versailles/9.8.7")
-        #expect(try JSONDecoder().decode([String: String].self, from: #require(start.body))["device_label"] == "PC com Windows")
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(start.body))["device_label"] == device)
     }
 
     @Test(arguments: ["pt-BR", "en-US"]) func theCodeIsOnThePageUntilItIsApprovedOrGivenUp(_ language: String) async throws {
@@ -282,7 +284,7 @@ struct WindowsQuebraGalhoSettingsTests {
     @Test func theLoginIsThereTheNextTimeTheAppOpens() async throws {
         let bench = try await opened(saved: [.jev(), .quebraGalho().withModel("writer")])
         defer { bench.end() }
-        bench.defaults.set("Versailles · PC com Windows", forKey: "quebraGalho.signIn.name")
+        bench.defaults.set("Versailles · \(device)", forKey: "quebraGalho.signIn.name")
         // Not the key of the other tests: one of them signs out of it.
         let key = Secret("qg-sk-fake_of_another_day")
         bench.defaults.set(QuebraGalhoAccount.mark(of: key), forKey: "quebraGalho.signIn.mark")

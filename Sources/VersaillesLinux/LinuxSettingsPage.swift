@@ -13,6 +13,7 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Windows did not store the key, and nothing was changed.", "The system keyring did not store the key, and nothing was changed. Save again and, if it asks for a password, type it."),
     ("é do Windows ou dos programas", "é do sistema ou dos programas"), ("belongs to Windows or to", "belongs to the system or to"),
     ("troca o idioma do teclado no Windows", "troca o idioma do teclado"), ("changes the keyboard language in Windows", "changes the keyboard language"),
+    ("PC com Windows", "Computador com Linux"),
     ("Pede ao Windows", "Pede ao sistema"), ("Asks Windows", "Asks the system"),
     ("Abrir Som no Windows", "Abrir Som nas Configurações"), ("Open Sound in Windows", "Open Sound in Settings"),
     ("Como o Windows", "Como o sistema"), ("Same as Windows", "Same as the system"),

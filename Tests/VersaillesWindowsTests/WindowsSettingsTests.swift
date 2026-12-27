@@ -1051,8 +1051,8 @@ extension SettingsLine {
             .row("", on: .flow), .status(.key, say("Chave salva", "Key saved")),
             .row("", "https://api.typesafe.ai/v1", on: .joined),
             .row("", on: .joined), .secret("provider.edit.key", typed: false, hint: say("Nova chave de API", "New API key")),
-            .row("", say("A chave fica no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
-                         "The key is kept in the Windows Credential Manager. Leave this blank to keep the current one."), on: .joined),
+            .row("", Here.says(say("A chave fica no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
+                                   "The key is kept in the Windows Credential Manager. Leave this blank to keep the current one.")), on: .joined),
             .row("", on: .flow), .button("provider.keyPage:jev", say("Conseguir uma chave", "Get a key"), .link),
             .row("", on: .joined),
         ])
