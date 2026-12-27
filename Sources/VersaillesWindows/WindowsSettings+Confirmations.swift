@@ -41,8 +41,9 @@ extension WindowsSettings {
                     .toggle("confirm.\(category.rawValue)", isOn, word: Shared.ask(locale: locale))]
         } + [
             .note(Shared.sectionFooter(locale: locale)),
-            .group(Shared.blockedTitle(locale: locale)),
-            .row(Shared.blockedDetails(locale: locale), Shared.blockedFooter(locale: locale)),
+            .group(Shared.blockedTitle(locale: locale), mark: .lock),
+            .row("", Shared.blockedDetails(locale: locale), on: .bare),
+            .note(Shared.blockedFooter(locale: locale)),
         ]
     }
 }

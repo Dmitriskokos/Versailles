@@ -22,7 +22,7 @@ enum SettingsLine: Equatable, Sendable {
     /// `small`: in the letters of a note, which a screen reader hears again when it changes.
     enum Tone: String, Sendable { case plain, ok, bad, key, accent, small }
     /// The drawing in a circle before the words. Only for the eye: the words of the line say the same.
-    enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice }
+    enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice, lock }
     /// What is under a row: its card, only a thin line below it, or nothing. `joined` and `parted`: the card of the row before goes on, and in
     /// `parted` a thin line comes between the two. `inline` goes on too, close to the words above: from the left, what its field is, the field,
     /// with what is typed in its middle, and the other words.

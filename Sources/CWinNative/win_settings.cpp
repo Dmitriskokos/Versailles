@@ -1097,7 +1097,20 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
     }
     case Kind::Group: {
         RECT words = r;
-        if (!item.mark.empty()) {
+        if (item.mark == L"lock") { // in the ink of the words, without the disc
+            Graphics canvas(dc);
+            smooth(canvas);
+            const REAL middle = (r.top + r.bottom) / 2.0f;
+            Gdiplus::GraphicsPath body;
+            dobra::roundRect(body, RectF(r.left + f(1.5), middle - f(1), f(10), f(7.5)), f(2));
+            Gdiplus::SolidBrush ink(t.text);
+            canvas.FillPath(&ink, &body);
+            Gdiplus::Pen shackle(t.text, f(1.7));
+            canvas.DrawArc(&shackle, r.left + f(3.6), middle - f(6), f(5.8), f(6.4), 180, 180);
+            canvas.DrawLine(&shackle, r.left + f(3.6), middle - f(2.9), r.left + f(3.6), middle);
+            canvas.DrawLine(&shackle, r.left + f(9.4), middle - f(2.9), r.left + f(9.4), middle);
+            words.left += s(22);
+        } else if (!item.mark.empty()) {
             Graphics canvas(dc);
             smooth(canvas);
             drawDisc(canvas, {r.left, (r.top + r.bottom - s(24)) / 2, r.left + s(24), (r.top + r.bottom - s(24)) / 2 + s(24)}, glyphOf(item.mark), 1, true);
@@ -1738,7 +1751,8 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
         case Kind::Group: {
             endPanel();
             y += s(hasAny ? (i > 0 && items[i - 1].kind == Kind::Subtitle ? 12 : 18) : g->setupMode ? 4 : 8);
-            item.at = {left, y - (item.mark.empty() ? 0 : s(2)), right, y + s(item.mark.empty() ? 20 : 22)};
+            const bool disc = !item.mark.empty() && item.mark != L"lock";
+            item.at = {left, y - (disc ? s(2) : 0), right, y + s(disc ? 22 : 20)};
             if (isHere(i + 1) && items[i + 1].kind == Kind::Button) {
                 Item& button = items[++i];
                 const int width = widthOf(button, wide), high = s(isAdd(button) ? 36 : 32);
