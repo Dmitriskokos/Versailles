@@ -425,7 +425,17 @@ Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do a
 `OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
 ainda pode ser lido aqui, e a voz nunca muda no meio. `NetworkLoss` lembra por 10 s que a rede caiu, para uma rede que
 oscila não trocar de voz a cada frase; depois disso, a frase seguinte volta para a voz escolhida. Ele só olha a rede
-quando há uma frase ou uma resposta, sem vigiar nada parado. Se nada no aparelho ouve e a nuvem não responde, a escuta
+quando há uma frase ou uma resposta, sem vigiar nada parado. Desistir de uma frase (Esc, escuta fechada) é
+`VersaillesError.cancelled`, nunca queda de rede.
+
+Com a rede ligada que não responde, quando o aparelho pode ouvir, a nuvem tem 4 s (`OfflineSpeechToText.patience`) sem
+sinal de vida; passado isso, o mesmo áudio é lido aqui, inteiro, e o que a nuvem responder depois é jogado fora. Sinal
+de vida é a transcrição ou a resposta a um HEAD sem chave ao endereço do serviço (`HTTPTransport.answers(_:)`, o mesmo
+pedido do aquecimento; `ReachableSpeechToText` no reconhecedor): um serviço que só demora continua esperado, com o prazo
+de antes. Sem voz no aparelho, o prazo é o de antes. Se a voz do aparelho falha, a nuvem ainda é tentada antes de a
+escuta fechar.
+
+Se nada no aparelho ouve e a nuvem não responde, a escuta
 fecha com `OfflineSpeechToText.nobodyHears` e a pílula mostra `warning(for:)`; `SystemControls.hearsWithoutNetwork` é
 falso, e o aviso de desligar o Wi-Fi diz para religar pelo menu. No Mac a voz do aparelho é Apple ou Parakeet, o que
 estiver pronto. No Windows, o Parakeet instalado já ouve primeiro; sem ele, a escuta fecha com o aviso, e a resposta é

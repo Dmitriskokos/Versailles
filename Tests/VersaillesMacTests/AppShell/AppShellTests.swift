@@ -1726,13 +1726,17 @@ struct AppShellTests {
         try await fixture.reachProviders()
         let cloud = ConfiguredProvider.openAISpeechToText(priority: 500, enabled: true)
         try await fixture.model.save(cloud, key: Secret(UUID().uuidString))
+        try await fixture.model.save(.openAITextToSpeech(priority: 500, enabled: true), key: Secret(UUID().uuidString))
         try await fixture.model.choose(.cloudBYOK)
 
-        let (speech, _) = try await fixture.model.voiceProviders()
+        let (speech, synthesis) = try await fixture.model.voiceProviders()
 
         // Still the chosen voice: what takes over does it sentence by sentence, inside the session.
         #expect(speech.id == cloud.id)
-        #expect(speech is OfflineSpeechToText)
+        let hearing = try #require(speech as? OfflineSpeechToText)
+        #expect(await hearing.here()?.id.rawValue == (onThisMac == .ready ? "apple-speech" : nil))
+        let speaking = try #require(synthesis as? OfflineTextToSpeech)
+        #expect(speaking.here is AppleTextToSpeechProvider)
         #expect(await fixture.model.hearsWithoutNetwork() == (onThisMac == .ready))
         #expect(fixture.transport.recordedRequests().isEmpty)
     }

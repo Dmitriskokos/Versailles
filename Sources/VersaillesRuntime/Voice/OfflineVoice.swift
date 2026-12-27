@@ -30,19 +30,27 @@ public actor NetworkLoss {
 /// microphone open.
 ///
 /// Each sentence is read whole by one of the two. The cloud gets it only at its end, which is when it would upload it
-/// anyway, so what was recorded is still here when the cloud is out of reach.
+/// anyway, so what was recorded is still here when the cloud is out of reach. Each reading has a session of its own, so
+/// nothing of one given up on is written later.
 public struct OfflineSpeechToText: SpeechToTextProvider, SpeechPrewarming {
     /// Nil: nothing on this computer can hear.
     public typealias Here = @Sendable () async -> (any SpeechToTextProvider)?
 
-    private let cloud: any SpeechToTextProvider
-    private let here: Here
-    private let network: NetworkLoss
+    /// How long the cloud may show no sign of life before this computer, when it can, reads the sentence.
+    public static let patience: Duration = .seconds(4)
 
-    public init(_ cloud: any SpeechToTextProvider, here: @escaping Here, network: NetworkLoss) {
+    private let cloud: any SpeechToTextProvider
+    public let here: Here
+    private let network: NetworkLoss
+    private let wait: @Sendable () async throws -> Void
+
+    /// `wait`: returns once ``patience`` went by.
+    public init(_ cloud: any SpeechToTextProvider, here: @escaping Here, network: NetworkLoss,
+                wait: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: OfflineSpeechToText.patience) }) {
         self.cloud = cloud
         self.here = here
         self.network = network
+        self.wait = wait
     }
 
     /// What ends the listening when the cloud is out of reach and nothing here can hear.
@@ -70,87 +78,127 @@ public struct OfflineSpeechToText: SpeechToTextProvider, SpeechPrewarming {
     }
 
     public func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
-        let session = OfflineSpeechSession(try await cloud.makeSession(locale: locale, format: format),
-                                           locale: locale, here: here, network: network)
-        await session.begin()
-        return session
+        OfflineSpeechSession(cloud, locale: locale, format: format, here: here, network: network, wait: wait)
     }
 }
 
 private actor OfflineSpeechSession: SpeechToTextSession {
+    private enum Heard: Sendable { case words([Transcript]), failed(any Error), silence }
+
     nonisolated let transcripts: AsyncThrowingStream<Transcript, Error>
     private nonisolated let published: AsyncThrowingStream<Transcript, Error>.Continuation
-    private let cloud: any SpeechToTextSession
+    private let cloud: any SpeechToTextProvider
     private let locale: String
+    private let format: AudioFormat
     private let here: OfflineSpeechToText.Here
     private let network: NetworkLoss
+    private let wait: @Sendable () async throws -> Void
     private var sentence: [AudioChunk] = []
+    private var startedAt = Date()
     private var isClosed = false
 
-    init(_ cloud: any SpeechToTextSession, locale: String, here: @escaping OfflineSpeechToText.Here, network: NetworkLoss) {
+    init(_ cloud: any SpeechToTextProvider, locale: String, format: AudioFormat, here: @escaping OfflineSpeechToText.Here,
+         network: NetworkLoss, wait: @escaping @Sendable () async throws -> Void) {
         (transcripts, published) = AsyncThrowingStream.makeStream()
         self.cloud = cloud
         self.locale = locale
+        self.format = format
         self.here = here
         self.network = network
-    }
-
-    func begin() {
-        Task { [cloud, published] in
-            do {
-                for try await transcript in cloud.transcripts { published.yield(transcript) }
-                published.finish()
-            } catch {
-                published.finish(throwing: error)
-            }
-        }
+        self.wait = wait
     }
 
     func append(_ chunk: AudioChunk) async throws {
         guard !isClosed else { throw VersaillesError.invalidInput("Speech session is cancelled") }
+        if sentence.isEmpty { startedAt = Date() }
         sentence.append(chunk)
     }
 
     func finishInput() async throws {
-        let said = sentence
+        let said = sentence, began = startedAt
         sentence = []
         guard !said.isEmpty, !isClosed else { return }
         let gone = await network.isGone()
-        if gone, try await readHere(said) { return }
+        let local = await here()
+        var failedHere: (any Error)?
+        if gone, let local {
+            do { return publish(try await readHere(local, said), since: began) } catch { failedHere = error }
+        }
         // With nothing here the cloud is still asked: a server on this network needs no internet.
         do {
-            for chunk in said { try await cloud.append(chunk) }
-            try await cloud.finishInput()
-        } catch VersaillesError.network {
-            await network.failed()
-            if !gone, try await readHere(said) { return }
-            throw OfflineSpeechToText.nobodyHears
-        }
+            if let words = try await readInCloud(said, mayGiveWay: !gone && local != nil) {
+                return publish(words, since: began)
+            }
+        } catch VersaillesError.network where !Task.isCancelled && !isClosed {}
+        // The cloud did not get there, or showed no sign of life.
+        await network.failed()
+        if let failedHere { throw failedHere }
+        guard let local else { throw OfflineSpeechToText.nobodyHears }
+        publish(try await readHere(local, said), since: began)
     }
 
-    /// False: nothing here can hear.
-    private func readHere(_ said: [AudioChunk]) async throws -> Bool {
-        guard let local = await here() else { return false }
-        let session = try await local.makeSession(locale: locale, format: said[0].format)
+    /// In one piece: a recognizer that takes sound as it is said may drop what comes all at once.
+    private func readHere(_ local: any SpeechToTextProvider, _ said: [AudioChunk]) async throws -> [Transcript] {
+        let whole = AudioChunk(format: said[0].format, data: said.reduce(into: Data()) { $0 += $1.data },
+                               hostTimeNanos: said[said.count - 1].hostTimeNanos)
+        return try await Self.read(local, [whole], locale: locale, format: format)
+    }
+
+    private static func read(_ provider: any SpeechToTextProvider, _ said: [AudioChunk], locale: String,
+                             format: AudioFormat) async throws -> [Transcript] {
+        let session = try await provider.makeSession(locale: locale, format: format)
         do {
-            // In one piece: a recognizer that takes sound as it is said may drop what comes all at once.
-            try await session.append(AudioChunk(format: said[0].format, data: said.reduce(into: Data()) { $0 += $1.data },
-                                                hostTimeNanos: said[said.count - 1].hostTimeNanos))
+            for chunk in said { try await session.append(chunk) }
             try await session.finishInput()
         } catch {
             await session.cancel()
             throw error
         }
         await session.cancel()
-        for try await transcript in session.transcripts where !isClosed { published.yield(transcript) }
-        return true
+        var words: [Transcript] = []
+        for try await transcript in session.transcripts { words.append(transcript) }
+        return words
+    }
+
+    /// What the cloud wrote. Nil when, `mayGiveWay`, it showed no sign of life in the time it has: neither the words nor
+    /// an answer to being asked whether it is there.
+    private func readInCloud(_ said: [AudioChunk], mayGiveWay: Bool) async throws -> [Transcript]? {
+        let (heard, tell) = AsyncStream<Heard>.makeStream()
+        let reading = Task { [cloud, locale, format] in
+            do { tell.yield(.words(try await Self.read(cloud, said, locale: locale, format: format))) }
+            catch { tell.yield(.failed(error)) }
+        }
+        let waiting = !mayGiveWay ? nil : Task { [cloud, wait] in
+            async let reached = (cloud as? any ReachableSpeechToText)?.isReached() == true
+            guard (try? await wait()) != nil, !(await reached) else { return }
+            tell.yield(.silence)
+        }
+        // Not waited for: what comes of it after this is nobody's.
+        defer {
+            reading.cancel()
+            waiting?.cancel()
+        }
+        for await event in heard {
+            switch event {
+            case let .words(words): return words
+            case let .failed(error): throw error
+            case .silence: return nil
+            }
+        }
+        throw CancellationError()
+    }
+
+    private func publish(_ words: [Transcript], since began: Date) {
+        for var transcript in words where !isClosed {
+            transcript.startedAt = began
+            published.yield(transcript)
+        }
     }
 
     func cancel() async {
         guard !isClosed else { return }
         isClosed = true
         sentence = []
-        await cloud.cancel()
         published.finish()
     }
 }
@@ -158,7 +206,7 @@ private actor OfflineSpeechSession: SpeechToTextSession {
 /// The voice in the cloud that reads the replies, with the one of this computer behind it.
 public struct OfflineTextToSpeech: TextToSpeechProvider {
     private let cloud: any TextToSpeechProvider
-    private let here: any TextToSpeechProvider
+    public let here: any TextToSpeechProvider
     private let network: NetworkLoss
 
     public init(_ cloud: any TextToSpeechProvider, here: any TextToSpeechProvider, network: NetworkLoss) {
@@ -184,7 +232,7 @@ public struct OfflineTextToSpeech: TextToSpeechProvider {
                             continuation.yield(chunk)
                         }
                         return continuation.finish()
-                    } catch VersaillesError.network where !spoke {
+                    } catch VersaillesError.network where !spoke && !Task.isCancelled {
                         // Nothing was heard yet: the whole reply can still be read in another voice.
                         await network.failed()
                     }

@@ -209,10 +209,13 @@ public protocol HTTPTransport: Sendable {
     /// Opens a connection to `host` ahead of the first real request (TCP, TLS, HTTP/2), with no
     /// credentials, no body and no model usage. Wrappers forward it; the default does nothing.
     func warmUp(host: String, port: Int) async
+    /// Whether whoever is at `url` says anything to a request with no credentials and no body, within a few seconds.
+    func answers(_ url: URL) async -> Bool
 }
 
 public extension HTTPTransport {
     func warmUp(host: String, port: Int) async {}
+    func answers(_ url: URL) async -> Bool { false }
 }
 
 /// Reuses one session so HTTP/2 connections can stay warm. Windows uses WinHTTP for safe cancellation.
@@ -341,7 +344,11 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         await Self.head(session: session, host: host, port: port)
     }
 
-    /// One HEAD with no credentials and no body; its answer does not matter, only the connection it leaves open.
+    public func answers(_ url: URL) async -> Bool {
+        await Self.head(session: session, url: url)
+    }
+
+    /// The warm-up: what comes back does not matter, only the connection it leaves open.
     private static func head(session: Session, host: String, port: Int) async {
         guard !host.isEmpty else { return }
         var components = URLComponents()
@@ -349,13 +356,18 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         components.host = host
         components.port = port
         guard let url = components.url else { return }
+        _ = await head(session: session, url: url)
+    }
+
+    /// One HEAD with no credentials and no body. Any answer at all counts.
+    private static func head(session: Session, url: URL) async -> Bool {
         #if os(Windows)
-        _ = try? await session.send(HTTPRequest(url: url, method: "HEAD", timeout: .seconds(3)))
+        return (try? await session.send(HTTPRequest(url: url, method: "HEAD", timeout: .seconds(3)))) != nil
         #else
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         request.timeoutInterval = 3
-        _ = try? await session.data(for: request)
+        return (try? await session.data(for: request)) != nil
         #endif
     }
 

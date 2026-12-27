@@ -103,7 +103,7 @@ enum SpeechHTTPError {
 /// `finishInput()`, emitting a single final transcript. The endpoint has no
 /// streaming mode in this contract, so the provider does not advertise
 /// `streamingSpeechToText`.
-public final class OpenAISpeechToTextProvider: SpeechToTextProvider, @unchecked Sendable {
+public final class OpenAISpeechToTextProvider: ReachableSpeechToText, @unchecked Sendable {
     public let id: ProviderID
     public let kind = ProviderKind.speechToText
     public let displayName: String
@@ -136,6 +136,10 @@ public final class OpenAISpeechToTextProvider: SpeechToTextProvider, @unchecked 
 
     public func supportedLocales() async -> [String] {
         configuration.sttLocales
+    }
+
+    public func isReached() async -> Bool {
+        await transport.answers(configuration.baseURL)
     }
 
     public func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
@@ -269,6 +273,8 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
         } catch let error as VersaillesError {
             throw error
         } catch {
+            // Given up on by whoever asked: said so, or it would be taken for a network that is gone.
+            if Task.isCancelled || error is CancellationError { throw VersaillesError.cancelled }
             throw VersaillesError.network(String(describing: error))
         }
         try SpeechHTTPError.check(response)

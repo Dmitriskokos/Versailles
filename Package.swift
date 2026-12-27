@@ -45,7 +45,7 @@ var targets: [Target] = [
     ),
     .testTarget(
         name: "VersaillesRuntimeTests",
-        dependencies: ["VersaillesRuntime", "VersaillesTestSupport"],
+        dependencies: ["VersaillesRuntime", "VersaillesTestSupport", "VersaillesTestServer"],
         path: "Tests/VersaillesRuntimeTests"
     ),
 ]
