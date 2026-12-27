@@ -154,6 +154,9 @@ extension WindowsSettings {
     /// What only this system has, at the end of a page: here, nothing.
     func ownLines(of section: SettingsSection) -> [SettingsLine] { [] }
 
+    /// Settings opens on the list of the providers here.
+    func openOnTheMain() async {}
+
     func takeOwn(_ id: String, _ value: String) async -> Taken { .elsewhere }
 
     static func systemName(of computer: HardwareInfo) -> String { "Windows \(computer.osVersion.patch >= 22_000 ? 11 : 10)" }

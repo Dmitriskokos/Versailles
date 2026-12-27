@@ -35,6 +35,9 @@ public protocol FastPathApplicationResolving: Sendable {
     /// ("System" for "System Settings" and "System Information"). Empty when one app (or none) answers. The
     /// person is asked which one is meant instead of the app being picked for them.
     func tiedApplications(for name: String) -> [FastPathApplication]
+    /// Every installed application with exactly this spoken name, including names that the general matcher would settle.
+    /// Used only where choosing one of equal names could write in the wrong editor.
+    func sameNameApplications(for name: String) -> [FastPathApplication]
     /// The system's default web browser, for "abre o navegador"; nil when the platform does not say. "The browser"
     /// is the one the person chose for the system, not whichever browser a model thinks of first (L8, 21/12/2026:
     /// Safari opened while Ardia was the default).
@@ -69,6 +72,7 @@ public extension FastPathApplicationResolving {
     func similarApplications(to name: String) -> [FastPathApplication] { [] }
     func isApplicationNameContinued(_ name: String) -> Bool? { nil }
     func tiedApplications(for name: String) -> [FastPathApplication] { [] }
+    func sameNameApplications(for name: String) -> [FastPathApplication] { [] }
     func defaultBrowser() -> FastPathApplication? { nil }
     func defaultMailApplication() -> FastPathApplication? { nil }
     func knownSite(named name: String) -> URL? { nil }
@@ -147,6 +151,7 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func similarApplications(to name: String) -> [FastPathApplication] { base.similarApplications(to: name) }
     public func isApplicationNameContinued(_ name: String) -> Bool? { base.isApplicationNameContinued(name) }
     public func tiedApplications(for name: String) -> [FastPathApplication] { base.tiedApplications(for: name) }
+    public func sameNameApplications(for name: String) -> [FastPathApplication] { base.sameNameApplications(for: name) }
     public func application(wholeNamed name: String) -> FastPathApplication? { base.application(wholeNamed: name) }
     public func otherNames(of application: FastPathApplication) -> [String] { base.otherNames(of: application) }
 }

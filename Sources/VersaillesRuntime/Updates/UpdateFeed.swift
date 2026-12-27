@@ -76,7 +76,7 @@ public struct UpdateOffer: Hashable, Sendable {
             case sha256(String)
             /// A file with the digest, as `shasum` writes it.
             case listed(at: URL)
-            /// That file and the signature of who publishes. Windows does not say who made a program, so the app asks for both.
+            /// That file and the signature of who publishes. Windows and Linux do not say who made a program, so the app asks for both.
             case signed(at: URL, signature: URL)
         }
 
@@ -144,7 +144,7 @@ public enum UpdateFeed {
             return UpdateOffer(version: version, image: nil)
         }
         let digest: UpdateOffer.Image.Digest
-        if system == .windows {
+        if system != .mac {
             guard let (_, list) = file(name + ".sha256"), let (_, signature) = file(name + ".sha256.sig") else {
                 return UpdateOffer(version: version, image: nil)
             }

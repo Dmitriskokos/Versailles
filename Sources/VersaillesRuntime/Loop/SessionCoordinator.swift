@@ -683,6 +683,8 @@ public actor SessionCoordinator {
             return isBack
         }, ways: waysBack)
     }
+    /// `TurnDone.takeBack` of the last turn, if it is one that ran one of `transcripts`.
+    public func takeBackTurn(of transcripts: [UUID]) async -> Bool { turnWaysBack.turn.map(transcripts.contains) == true ? await lastTurnDid.takeBack() : false }
     /// What the questions of this turn were about.
     private var turnAsked: [ItemAct?] = []
     /// How to go back from what this turn does.
@@ -1334,7 +1336,7 @@ public actor SessionCoordinator {
     public func handleVoiceFailure(_ error: VersaillesError) async {
         let generation = activeTurnGeneration
         guard !expiredTurnGenerations.contains(generation) else { return }
-        let specific = dependencies.voiceFailureMessage?(error)
+        let specific = dependencies.voiceFailureMessage?(error) ?? OfflineSpeechToText.warning(for: error)
         await publishFailure(
             error,
             detail: appText("A escuta foi interrompida.", "Listening was interrupted."),
@@ -2451,9 +2453,17 @@ public actor SessionCoordinator {
             let left = await withTaskCancellationHandler { await pending.value } onCancel: { pending.cancel() }
             if verification == pending { verification = nil }
             try Task.checkCancellation()
-            if let left { return (left, true) }
+            if let left, await isStillInFront(left) { return (left, true) }
+            try Task.checkCancellation()
         }
         return (try await currentObservationForLoop(), false)
+    }
+
+    /// Whether the person is still in the application of `left`. They may have gone to another one before it was handed over: then
+    /// it is not their screen, and what is typed by it would go to the application they left.
+    private func isStillInFront(_ left: ObservationUpdate) async -> Bool {
+        guard let front = await dependencies.observer.frontNow()?.snapshot.app else { return true }
+        return Self.sameApplication(front, left.snapshot.app)
     }
 
     /// A model is about to be asked about the screen in hand: it is read again, with its picture.
@@ -3030,7 +3040,7 @@ public actor SessionCoordinator {
             turnJournalBaseline = await dependencies.journal.entries().last?.id
             turnStepsDoneWhileSpeaking = []
             turnLocalSteps = []
-            turnWaysBack = WaysBack(recent: dependencies.recentRequest.moment)
+            turnWaysBack = WaysBack(turn: transcript.id, recent: dependencies.recentRequest.moment)
             turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
@@ -4142,9 +4152,10 @@ public actor SessionCoordinator {
         let results = sum?.results
         var displaysBefore = 0
         let several = steps.first?.rationale == SeveralSums.rationale ? SeveralSums.read(transcript.text) : nil
+        let volumeDone = volumeDoneWhileSpeaking(of: steps)
         for (index, step) in steps.enumerated() {
             guard !Task.isCancelled, activeTurnGeneration == generation else { return nil }
-            if wasDoneWhileSpeaking(step) { continue }
+            if volumeDone.map({ index < $0 }) ?? wasDoneWhileSpeaking(step) { continue }
             let isTheSum = results != nil && index == steps.count - 1
             if isTheSum, let results, let screen = currentObservation?.snapshot { displaysBefore = SeenDone.displays(of: results, on: screen) }
             if [TabCommands.closeRationale, NamedClose.inFrontRationale].contains(step.rationale) {
@@ -5457,7 +5468,9 @@ public actor SessionCoordinator {
         let mayBeAnswered = transcript.text.contains("?") || StandaloneQuestion.searchWords(transcript.text).isQuestion || LongerSentence.hasAQuestion(transcript.text)
             || LongerSentence.asksForWords(transcript.text) || turnEarlier.last.map { $0.isAboutAnAnswer || $0.asks } == true
         // What the model ends with is held against what was seen: one new round for the whole request.
-        var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system)
+        var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
+                                  locale: transcript.locale)
+        var clocksForgiven = false
 
         while let stream = currentStream, !Task.isCancelled, activeTurnGeneration == generation {
             if timeSource.now() >= turnDeadline { return reachTimeLimit(generation: generation) }
@@ -5577,7 +5590,7 @@ public actor SessionCoordinator {
                     if case let .answering(answer) = plannedStep {
                         // A step refused on the way is what the person will be told: no answer is begun over it. Nor is one that
                         // will be asked for again. A refusal waits to be whole: what comes after it may be what takes it back.
-                        guard untoldRefusal == nil, unreadableLines.isEmpty,
+                        guard untoldRefusal == nil, unreadableLines.isEmpty, ends.wrongSum(on: currentObservation?.snapshot) == nil,
                               !mayDoubt || ends.isSpent
                                 || !EndCheck.mayRefuse(answer.text) && doubt(.answer(answer.text), ends, worked: worked) == nil else { continue }
                         await showAnswer(answer, isComplete: false, generation: generation)
@@ -5729,9 +5742,9 @@ public actor SessionCoordinator {
                                 draftScreenScored = true
                                 scoreScreenOfDraft(step)
                             }
-                            guard let carried = draftStepCarriedOver(
-                                step, routed: routedScreen, focusIsThePlanned: !draftMovedFocus
-                            ) else {
+                            guard let carried = PlannerRoundPolicy.forgivingClocksOnce(&clocksForgiven, {
+                                draftStepCarriedOver(step, routed: routedScreen, focusIsThePlanned: !draftMovedFocus, clocksForgiven: $0)
+                            }) else {
                                 diagnose("planner draft cut action=\(LoopDiagnostics.verb(of: step.action)): "
                                     + "it does not hold on the screen in front")
                                 shouldReplan = true
@@ -5742,7 +5755,9 @@ public actor SessionCoordinator {
                            PlannerRoundPolicy.pointsAtEarlierScreen(step.action) {
                             // M11: cut only when the change touched what the step points at (gone, moved, another
                             // role). A new value elsewhere (a calculator's display) leaves it as it was planned.
-                            guard let carried = plannerStepCarriedOver(step, written: writtenFields) else {
+                            guard let carried = PlannerRoundPolicy.forgivingClocksOnce(&clocksForgiven, {
+                                plannerStepCarriedOver(step, written: writtenFields, clocksForgiven: $0)
+                            }) else {
                                 diagnose("planner round=\(iteration) cut: step for the screen before the last change")
                                 pendingPlannerNote = PlannerRoundPolicy.joinedNotes(
                                     pendingPlannerNote, PlannerRoundPolicy.cutAnswerNote(ran: ranThisAnswer)
@@ -5751,7 +5766,10 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             if carried.provenance?.snapshotGeneration != step.provenance?.snapshotGeneration {
-                                diagnose("planner round=\(iteration) step kept after the screen change: its target did not change")
+                                // The number the model wrote and the one it has now, and no text of the screen.
+                                let numbers = zip(Self.elementReferences(in: step.action), Self.elementReferences(in: carried.action))
+                                    .map { " @\($0.rawValue) -> @\($1.rawValue)" }.joined()
+                                diagnose("planner round=\(iteration) step kept after the screen change: its target did not change\(numbers)")
                             }
                             step = carried
                         }
@@ -6371,6 +6389,12 @@ public actor SessionCoordinator {
                 await emitTiming(stage: .turnFinished, detail: answered ? "answered" : "failed")
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return
+            }
+            // The one new round is spent, and the number told would not be the one of the sum asked for.
+            if sawTerminal, finalAnswer != nil, ends.isSpent, ends.wrongSum(on: currentObservation?.snapshot) != nil {
+                _ = await readScreenAnew(generation: generation)
+                guard canContinueGeneration(generation) else { return }
+                if let wrong = ends.wrongSum(on: currentObservation?.snapshot) { return await tellNotDone(wrong, round: iteration, generation: generation) }
             }
             if sawTerminal, let finalAnswer { return await tellTheAnswer(finalAnswer) }
 
@@ -7091,6 +7115,9 @@ public actor SessionCoordinator {
             return .stopTurnLimitReached
         }
 
+        // Behind the lock, a system window or an unknown screen no step acts: a system setting, which never
+        // reaches the executor, would change the computer unseen, and a question would wait for nobody.
+        if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
         // The drawn cursor of the request before is a window of ours: the check below must not find it over the target.
         await dependencies.executor.pointerGone()
         guard !Task.isCancelled, activeTurnGeneration == generation else {
@@ -7798,6 +7825,8 @@ public actor SessionCoordinator {
         var marked = ExistingTextProtection.marked(step, request: currentRequestText, mayBeNobody: currentSpeaker == .loudspeaker, mayBeForAnother: currentSpeaker == .overheard)
         marked.mayBreakTheLine = mayBreakTheLine
         marked.deletedItem = deleted?.proof
+        // Nothing on Windows puts back a window that its application moves as it opens (`MenuCommandPressing.keepWindow`).
+        if system == .mac, case let .awaitReady(.press(keys)) = afterwards { marked.isForItsWindow = WindowPlace(keys) != nil }
         await keepWhatIsThere(before: step, in: resolvedElement)
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
@@ -9159,13 +9188,13 @@ public actor SessionCoordinator {
 
     /// The step addressed to the screen as it is now, or nil when the change touched what it points at (or the
     /// screen it was planned on is no longer known): then the answer is cut there, as before.
-    private func plannerStepCarriedOver(_ step: ActionStep, written: [ScreenElement]) -> ActionStep? {
+    private func plannerStepCarriedOver(_ step: ActionStep, written: [ScreenElement], clocksForgiven: Bool) -> ActionStep? {
         guard let observation = currentObservation, let nowGeneration = observation.generation else { return nil }
         guard let planned = step.provenance?.snapshotGeneration, planned > 0 else { return nil }
         if planned == nowGeneration { return step }
         guard let earlier = recentScreens.last(where: { $0.generation == planned })?.snapshot else { return nil }
         return PlannerRoundPolicy.carriedOver(
-            step, plannedOn: earlier, now: observation.snapshot, nowGeneration: nowGeneration, written: written
+            step, plannedOn: earlier, now: observation.snapshot, nowGeneration: nowGeneration, written: written, clocksForgiven: clocksForgiven
         )
     }
 
@@ -9178,13 +9207,13 @@ public actor SessionCoordinator {
 
     /// `plannerStepCarriedOver` for a step of a plan drafted while the person spoke (`draftCarriedOver`).
     private func draftStepCarriedOver(
-        _ step: ActionStep, routed: AccessibilitySnapshot?, focusIsThePlanned: Bool
+        _ step: ActionStep, routed: AccessibilitySnapshot?, focusIsThePlanned: Bool, clocksForgiven: Bool
     ) -> ActionStep? {
         guard let routed, let observation = currentObservation, let nowGeneration = observation.generation,
               let earlier = plannedScreen(of: step) else { return nil }
         return PlannerRoundPolicy.draftCarriedOver(
             step, plannedOn: earlier, routed: routed, now: observation.snapshot, nowGeneration: nowGeneration,
-            focusIsThePlanned: focusIsThePlanned
+            focusIsThePlanned: focusIsThePlanned, clocksForgiven: clocksForgiven
         )
     }
 
@@ -9229,6 +9258,15 @@ public actor SessionCoordinator {
     /// The request's own local step that ran while the person was still speaking: never done twice.
     private func wasDoneWhileSpeaking(_ step: ActionStep) -> Bool {
         step.origin == .fastPath && turnStepsDoneWhileSpeaking.contains(step.action)
+    }
+
+    /// How many of `steps` were done while the person was still speaking, when all of them are one key that raises or lowers the volume. "Aumenta o
+    /// volume… bastante" is four, and two are done; "aumenta o volume… mais um pouco" is one more than what was done. Nil for anything else.
+    private func volumeDoneWhileSpeaking(of steps: [ActionStep]) -> Int? {
+        guard let step = steps.first, [ScreenIntentResolver.volumeUpKey, ScreenIntentResolver.volumeDownKey].contains(step.action),
+              steps.allSatisfy({ $0.action == step.action }) else { return nil }
+        let done = turnStepsDoneWhileSpeaking.count { $0 == step.action }
+        return done < steps.count ? done : 0
     }
 
     /// Logs how long after the end of speech (or the start of the turn, for typed text) a milestone came.
@@ -10300,9 +10338,9 @@ public actor SessionCoordinator {
     ) async -> Bool {
         guard let writer = dependencies.router as? any DirectTextWriting else { return false }
         let isInApplication = !place.isOnlyInApplication || place.application.map { Self.sameApplication(currentObservation?.snapshot.app, Self.reference(to: $0)) } == true
-        // "Escreve X no Mousepad" is of that application: a new item there, never the one already open,
-        // whatever its field looks like. Only a place that is not of one application may go to the cursor.
-        let isThere = !place.isOnlyInApplication && !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
+        // Only Linux treats a named editor as a request for a new item. Mac and Windows keep the cursor.
+        let isThere = (system != .linux || !place.isOnlyInApplication) && !place.name.isEmpty && isInApplication
+            && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
         var text = ItemText(title: place.title)
         switch place.content {
         case let .words(words):
@@ -10442,8 +10480,12 @@ public actor SessionCoordinator {
         openingToTakeBack = nil
         guard let applications = dependencies.applications, let opening = before, let taken = takenBack(opening, by: transcript) else { return nil }
         spokenPart = nil
-        // First, or closing the one in front would bring any other.
-        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
+        // First, and only while what this opened is still in front: closing it here would bring any other.
+        if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) {
+            if let front = try? await dependencies.observer.readNow().snapshot.app, front.pid == opening.app.pid {
+                try? await applications.activate(before)
+            }
+        }
         var stillOpen: String?
         if let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
@@ -11272,8 +11314,12 @@ public actor SessionCoordinator {
                     }
                     await presentNotice(warning, generation: generation)
                 }
+                // The warning waited: the person may have left, or the system may be asking now. Checked again
+                // right before changing anything, and before falling back to the system's own page.
+                if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A stop said over the warning leaves it on.
                 result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
+                if result == .failed, let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A system that wants an administrator: the person can still do it on its own page.
                 if result == .failed, canContinueGeneration(generation) { openedSettings = await dependencies.controls.showWiFiSettings() }
             }

@@ -252,23 +252,6 @@ public struct AppNameMatcher: Sendable {
     /// app, when no app answers, and when the doubt is only of spelling (a tie between near misses is for
     /// `similarApps`). Sorted by display name; the apps that share one name are told apart by their labels.
     public func tiedApps(for input: String, limit: Int = 3) -> [InstalledApp] {
-        // Two programs with the very same spoken name are a tie even when a tolerant tier would pick
-        // one by standing or order: asking for that name alone cannot say which is meant.
-        let query = Self.normalize(input)
-        if !query.isEmpty {
-            let exact = indexedApps.filter { entry in
-                entry.names.contains { $0.text == query }
-            }
-            let distinct = Set(exact.map(\.app.bundleID))
-            if distinct.count > 1 {
-                let ordered = exact.sorted {
-                    let names = $0.app.displayName.localizedCaseInsensitiveCompare($1.app.displayName)
-                    if names != .orderedSame { return names == .orderedAscending }
-                    return Self.isBefore($0.app, $1.app)
-                }
-                return ordered.prefix(limit).map { present(Candidate(entry: $0, quality: 0), guessed: true) }
-            }
-        }
         guard case let .tied(candidates) = lookup(input) else { return [] }
         let ordered = candidates.sorted {
             let names = $0.entry.app.displayName.localizedCaseInsensitiveCompare($1.entry.app.displayName)
@@ -276,6 +259,15 @@ public struct AppNameMatcher: Sendable {
             return Self.isBefore($0.entry.app, $1.entry.app)
         }
         return ordered.prefix(limit).map { present($0, guessed: true) }
+    }
+
+    /// Every app with exactly this spoken name, even when standing or catalog order would pick one.
+    public func sameNameApps(for input: String) -> [InstalledApp] {
+        let query = Self.normalize(input)
+        guard !query.isEmpty else { return [] }
+        return indexedApps.filter { entry in
+            entry.names.contains { $0.text == query }
+        }.map(\.app)
     }
 
     /// What a name came to: one app, a tie among the apps that answer to it equally well, or nothing.

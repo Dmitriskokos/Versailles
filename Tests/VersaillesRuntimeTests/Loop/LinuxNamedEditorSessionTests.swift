@@ -25,13 +25,18 @@ struct LinuxNamedEditorSessionTests {
         }
     }
 
-    @Test func newItemInTheNamedEditorLeavesTheOpenDocumentAlone() async {
-        var editor = ItemMac.editor("Mousepad", "org.xfce.mousepad", pid: 501, menu: "New Document")
+    @Test("A named editor gets a new item only on Linux", arguments: [
+        (HostSystem.linux, "Mousepad", "org.xfce.mousepad", "escreve bom dia no Mousepad", true),
+        (HostSystem.mac, "Notas", "com.apple.Notes", "escreve bom dia no Notas", false),
+        (HostSystem.windows, "Bloco de Notas", #"C:\Windows\System32\notepad.exe"#, "escreve bom dia no Bloco de Notas", false),
+    ])
+    func namedEditorDestination(_ system: HostSystem, _ name: String, _ bundleID: String, _ said: String, _ makesNewItem: Bool) async {
+        var editor = ItemMac.editor(name, bundleID, pid: 501, menu: "New Document")
         editor.pages = ["CONTEUDO QUE JA EXISTE NAO APAGAR"]
         editor.cursor = 0
-        let mac = ItemMac(front: "Mousepad", [editor])
-        let catalog = Catalog(apps: [InstalledApp(displayName: "Mousepad", bundleID: "org.xfce.mousepad", path: "/tmp/org.xfce.mousepad.desktop", writesText: true)])
-        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .linux),
+        let mac = ItemMac(front: name, [editor])
+        let catalog = Catalog(apps: [InstalledApp(displayName: name, bundleID: bundleID, path: "/tmp/editor.desktop", writesText: system == .linux)])
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: system),
                                        generator: WritingByVoiceTests.Model(plans: [], texts: ["bom dia"]))
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60), firstTextBeforeNewTry: .seconds(60))
         let overlay = LoopFakeOverlay(confirmationBehavior: .deny())
@@ -43,14 +48,18 @@ struct LinuxNamedEditorSessionTests {
                 observer: mac, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(),
                 eventBus: EventBus(), diagnostics: { _ in }, frontWaiter: mac, newItemMenuProbe: mac, openApplications: mac),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(1), speakReplies: false),
-            applicationResolver: catalog, system: .linux, timeSource: mac.clock)
-        await coordinator.runTurn(transcript: Transcript(id: UUID(), text: "escreve bom dia no Mousepad", isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "test", origin: .shortcut))
+            applicationResolver: catalog, system: system, timeSource: mac.clock)
+        await coordinator.runTurn(transcript: Transcript(id: UUID(), text: said, isFinal: true, locale: "pt-BR", startedAt: Date(), updatedAt: Date(), providerID: "test", origin: .shortcut))
         await coordinator.stop()
-        let pages = mac.pages("Mousepad")
-        #expect(pages.first == "CONTEUDO QUE JA EXISTE NAO APAGAR", "\(pages) \(mac.done)")
-        #expect(pages.count == 2 && pages.last == "bom dia", "\(pages) \(mac.done)")
-        #expect(mac.done.contains("cmd+n Mousepad"), "\(mac.done)")
-        #expect(await overlay.confirmationRequests.isEmpty, "\(mac.done)")
+        let pages = mac.pages(name)
+        if makesNewItem {
+            #expect(pages == ["CONTEUDO QUE JA EXISTE NAO APAGAR", "bom dia"], "\(system) \(pages) \(mac.done)")
+        } else {
+            #expect(pages.count == 1 && pages[0].hasPrefix("CONTEUDO QUE JA EXISTE NAO APAGAR") && pages[0].hasSuffix("bom dia"),
+                    "\(system) \(pages) \(mac.done)")
+        }
+        #expect(mac.done.contains("cmd+n \(name)") == makesNewItem, "\(system) \(mac.done)")
+        #expect(await overlay.confirmationRequests.isEmpty, "\(system) \(mac.done)")
     }
 
     /// Deterministic catalog by name (first match), like `InstalledAppResolver` over equal names:
@@ -67,7 +76,7 @@ struct LinuxNamedEditorSessionTests {
             apps.first { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
                 .map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID, writesText: $0.writesText) }
         }
-        func tiedApplications(for name: String) -> [FastPathApplication] {
+        func sameNameApplications(for name: String) -> [FastPathApplication] {
             let said = TextNormalizer.normalize(name)
             return apps.filter { TextNormalizer.normalize($0.displayName) == said || $0.alternateNames.contains { TextNormalizer.normalize($0) == said } }
                 .map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID, writesText: $0.writesText) }
