@@ -81,11 +81,13 @@ public enum ShellChannel {
     /// Asks the extension for the program that works, or for its Settings when it is open. False when there is no extension to ask.
     public static func openTheOther(quiet: Bool = false) -> Bool {
         // At login the two start together. An extension GNOME has not found will not come before the next one.
-        for attempt in 0..<10 {
+        // Quiet (the autostart entry) waits longer: a slow shell must not lose the start, and never bails on `enabled` not yet true.
+        let attempts = quiet ? 40 : 10
+        for attempt in 0..<attempts {
             if SessionBus.session.callNow(shell, GnomeShell.path, GnomeShell.name, quiet ? "StartQuietly" : "Open", []) != nil { return true }
             let known = SessionBus.session.callNow(shell, "/org/gnome/Shell", "org.gnome.Shell.Extensions", "GetExtensionInfo", [.text(GnomeShell.extensionID)])
             if !quiet, known?[0]?["enabled"]?.flag != true { return false }
-            if attempt < 9 { usleep(500_000) }
+            if attempt < attempts - 1 { usleep(500_000) }
         }
         return false
     }

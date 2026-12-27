@@ -12,4 +12,11 @@ struct MacLoginItemTests {
         event.setParam(NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem)), forKeyword: AEKeyword(keyAEPropData))
         #expect(MacLoginItem.launchedAtLogin(event))
     }
+
+    @Test func notFoundBeforeFirstRegistrationIsOffNotUnavailable() {
+        #expect(MacLoginItem.status(.notFound) == .off)
+        #expect(MacLoginItem.status(.notRegistered) == .off)
+        #expect(MacLoginItem.status(.enabled) == .on)
+        #expect(MacLoginItem.status(.requiresApproval) == .requiresApproval)
+    }
 }

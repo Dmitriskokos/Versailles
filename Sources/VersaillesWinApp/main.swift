@@ -64,7 +64,7 @@ func showUpdate() {
 MainActor.assumeIsolated {
     updates.isFree = { freedom.isFree }
     updates.announce = { detail in
-        guard versailles_win_seconds_since_input() > 5 else { return false }
+        guard !launch.isQuiet, versailles_win_seconds_since_input() > 5 else { return false }
         return assembly.uiOverlay?.showNotice(UpdateText().noticeTitle, detail) ?? false
     }
     updates.changed = { Task { @MainActor in showUpdate() } }

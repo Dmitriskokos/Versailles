@@ -45,8 +45,11 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         super.init()
     }
 
+    private var wasLaunchedAtLogin = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let atLogin = MacLoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
+        wasLaunchedAtLogin = atLogin
         if !testing, AppLocation.mustMove() {
             mustMove = true
             if !atLogin { AppLocation.askToMove() }
@@ -280,9 +283,9 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Not over what the person is typing.
+    /// Not over what the person is typing, and never for opening the session: an update found at sign-in waits for the menu.
     private func announce(_ text: String) -> Bool {
-        guard configured, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 5
+        guard !wasLaunchedAtLogin, configured, CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 5
         else { return false }
         return overlay.showNotice(UpdateText().noticeTitle, text)
     }
