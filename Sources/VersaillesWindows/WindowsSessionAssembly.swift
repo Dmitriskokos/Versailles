@@ -34,6 +34,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let journal = ActionJournal()
     let pointerTrail = PointerTrail()
     public let recentRequest = RecentRequest()
+    /// Of every microphone of the app, and of what is typed.
+    let onTheirWay = WordsOnTheirWay()
     public let eventBus = EventBus()
     public let catalog: InstalledAppsCatalog
     public let installedApplicationsMonitor: WindowsInstalledApplicationsMonitor
@@ -212,7 +214,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     /// Nobody is at the computer any more: forget the conversation, close the microphone, and stop any active action.
     private func personBecameAbsent() {
-        recentRequest.conversation.forget()
+        recentRequest.conversation.personLeft()
         Task { [weak self] in
             guard let self else { return }
             await self.handlePersonLeft()
@@ -222,11 +224,18 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Closes listening and interrupts any running action when the session locks, sleeps, or switches user.
     /// Screen readings still ask `ScreenOutOfReach` whether the screen can be seen.
     public func handlePersonLeft() async {
-        recentRequest.conversation.forget()
+        recentRequest.conversation.personLeft()
         await stopMicrophoneTest()
         await voice.microphone.stop()
         await listening.closeIfUnused()
-        await currentSession()?.interrupt(source: .safety)
+        let absences = await MainActor.run { activePresence?.absences ?? [] }
+        await currentSession()?.interrupt(for: Self.reasonForLeaving(absences: absences, screen: ScreenOutOfReach.now()))
+    }
+
+    /// Locked only when Windows announced the lock or the screen reads as locked. A display that went off, a sleep or a
+    /// session disconnected without one is not called a lock.
+    static func reasonForLeaving(absences: Set<SessionPresence.Absence>, screen: ScreenOutOfReach?) -> ScreenOutOfReach? {
+        absences.contains(.locked) || screen == .locked ? .locked : nil
     }
 
     /// Reloads `ProvidersConfiguration` and rebuilds the running session so
@@ -313,8 +322,11 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         }
         let executor: any StepExecutor = hooks.executor ?? makeExecutor()
         let called = await makeVoice(registry: registry, install: install)
+        var controls = SystemControls.windows(volume: voice.volume)
+        controls.hearsWithoutNetwork = { [weak self] in self?.onDeviceSpeechToText() != nil }
         var dependencies = SessionCoordinator.Dependencies(
             router: router,
+            controls: controls,
             gate: makeGate(),
             executor: executor,
             observer: hooks.observer ?? detailedObserver,
@@ -327,7 +339,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             recentRequest: recentRequest,
             mayTakeWordsInDoubt: mayTakeWordsInDoubt,
             confirmPresent: { [weak self] in await self?.confirmSessionPresent() ?? true },
-            keepsMicrophoneOnVoiceStop: { [weak self, weak called] in called?.isConversing == true && self?.hearsHere == true }
+            keepsMicrophoneOnVoiceStop: { [weak self, weak called] in called?.isConversing == true && self?.hearsHere == true },
+            onTheirWay: onTheirWay
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
@@ -376,6 +389,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// addressed to the assistant).
     public func submitText(_ text: String, mentioning apps: [MentionedApplication] = []) async {
         guard let (transcript, session) = await typed(text, mentioning: apps) else { return }
+        session.isComing(transcript)
         await requests.begins(opensMicrophone: false)
         await session.runTurn(transcript: transcript)
         await requests.cameBack(goesOn: true)

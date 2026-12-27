@@ -23,6 +23,20 @@ public extension Notification.Name {
 
 /// General: the app and the computer.
 extension WindowsSettings {
+    /// What this page shows of the updates now.
+    @MainActor public func show(_ updates: UpdateModel) {
+        let words = UpdateText(preferredLanguages: languages)
+        let status = updates.lastRefusal.map(words.refusal)
+            ?? words.status(updates.phase, restartsWhenFree: updates.restartsWhenFree, lastCheck: updates.lastCheck)
+        let action = switch updates.phase {
+        case .checking, .downloading, .installing, .installed: ("", "")
+        case .ready: (updates.restartsWhenFree ? words.cancel : HostSystem.current == .linux ? words.install : words.restartNow, "general.updates.restart")
+        case .available: (words.openPage, "general.updates.page")
+        default: (words.lookNow, "general.updates.look")
+        }
+        showUpdates(status: status, action: action.0, actionId: action.1, automatic: updates.automatic, canReplace: updates.canReplace)
+    }
+
     func takeGeneral(_ id: String, _ value: String) async -> Taken {
         switch id {
         case "general.welcome":
@@ -49,37 +63,27 @@ extension WindowsSettings {
     func lookAtComputer() async { if general.computer == nil { general.computer = await outside.computer() } }
 
     var generalPage: [SettingsLine] {
-        let about = general.computer.map { computer in
-            let memory = (Double(computer.physicalMemoryBytes) / 1_073_741_824).rounded()
-            return "\(computer.chip), \(Int(memory)) GB, \(Self.systemName(of: computer))"
-        }
         let words = UpdateText(preferredLanguages: languages)
         var lines: [SettingsLine] = [
             .page(.general, title: text("Geral", "General")),
-            .group(text("Sobre", "About")),
-            .row("Versailles", outside.version.map { text("Versão \($0)", "Version \($0)") } ?? text("Versão de desenvolvimento", "Development version")),
+            .row(outside.version.map { "Versailles \($0)" } ?? "Versailles",
+                 general.hasUpdates ? general.updateStatus : outside.version == nil ? text("Versão de desenvolvimento", "Development version") : ""),
         ]
         if general.hasUpdates {
-            lines.append(.row(text("Atualização", "Update"), general.updateStatus))
             if !general.updateAction.isEmpty {
                 lines.append(.button(general.updateActionId, general.updateAction,
                                      general.updateActionId == "general.updates.look" ? .plain : .main))
             }
-            let automaticTitle = general.canReplace
-                ? words.automatic
-                : text("Avisar sobre versão nova", "Notify about new versions")
-            let automaticDetail = general.canReplace
-                ? words.automaticDetail
-                : text("Uma vez por dia, pergunta ao GitHub se há versão nova, sem enviar nada sobre você, e avisa. Você baixa pela página. Desligado, só procura quando você pede.",
-                       "Once a day, asks GitHub if there is a new version, without sending anything about you, and lets you know. You download it from the page. When off, it only checks when you ask.")
-            lines.append(.row(automaticTitle, automaticDetail))
-            lines.append(.toggle("general.updates.automatic", general.automatic))
+            lines.append(general.canReplace
+                ? .row(words.automatic, words.automaticDetail)
+                : .row(text("Avisar sobre versão nova", "Notify about new versions"),
+                       text("Uma vez por dia, pergunta ao GitHub se há versão nova, sem enviar nada sobre você, e avisa. Você baixa pela página. Desligado, só procura quando você pede.",
+                            "Once a day, asks GitHub if there is a new version, without sending anything about you, and lets you know. You download it from the page. When off, it only checks when you ask.")))
+            lines.append(.toggle("general.updates.automatic", general.automatic, side: .left))
         }
-        lines += [
-            .row(text("Este computador", "This computer"), about ?? ""),
+        return lines + [
             .row(text("Assistente inicial", "Welcome guide"), text("Refaz a primeira configuração.", "Goes through the first setup again.")),
             .button("general.welcome", text("Abrir", "Open")),
         ]
-        return lines
     }
 }

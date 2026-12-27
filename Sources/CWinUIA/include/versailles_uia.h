@@ -37,6 +37,10 @@ char* versailles_uia_snapshot_for_window(uintptr_t hwnd, int max_elements, int m
 // Those are told among what the window holds, before the rest of it; one that is there already is not told twice.
 char* versailles_uia_snapshot_for_windows(const uintptr_t* hwnds, int count, int max_elements, int max_in_page, int max_depth,
                                           int interactive_only, int include_offscreen, int options);
+char* versailles_uia_snapshot_desktop(int max_elements, int max_in_page, int max_depth, int interactive_only, int include_offscreen);
+// Why the last of these two readings on this thread gave NULL: where it stopped, what Windows answered and after how long.
+// Nothing of what is on the screen is in it. "" when it gave something. To be asked on the same thread, right after.
+const char* versailles_uia_why_no_snapshot(void);
 // For `options`. Of a page, only what is pressed, dragged or written in, asked for all at once.
 #define VERSAILLES_UIA_CONTROLS_ONLY 1
 // No step will point at what is read: it takes the place of nothing that one may.
@@ -45,7 +49,6 @@ char* versailles_uia_snapshot_for_windows(const uintptr_t* hwnds, int count, int
 #define VERSAILLES_UIA_STOP_AT_PAGE 4
 // An element and what shows inside it.
 char* versailles_uia_snapshot_of_element(const char* runtime_id, int max_elements, int max_depth);
-char* versailles_uia_snapshot_desktop(int max_elements, int max_in_page, int max_depth, int interactive_only, int include_offscreen);
 char* versailles_uia_element_from_point(int x, int y);
 char* versailles_uia_element_by_runtime_id(const char* runtime_id);
 char* versailles_uia_focused_element(void);
@@ -53,8 +56,10 @@ char* versailles_uia_focused_element(void);
 char* versailles_uia_page_address(uintptr_t hwnd);
 // Where the password fields of a window are, wherever in it: x, y, width and height each. How many were written,
 // or -1 when they could not be checked (no answer, a page still to come, a failed read, an unusable position): the
-// caller covers the whole window then. Zero is a complete read that found none.
-int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity);
+// caller covers the whole window then. Zero is a complete read that found none. A window of a browser (`is_browser`)
+// is read only once its page is there, however long that takes; where only a notice of it is read, or a notice is told as
+// modal, the window around the notice comes back too, to be covered.
+int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, int is_browser);
 // For tests: as if no program had been asked for its page. `patience_ms`: how long until one with none is taken to have none,
 // 0 for the usual.
 void versailles_uia_forget_pages(unsigned int patience_ms);

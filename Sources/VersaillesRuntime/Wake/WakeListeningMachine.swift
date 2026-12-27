@@ -36,6 +36,8 @@ public struct WakeTimings: Hashable, Sendable {
     public var riseWindow: Duration
     /// How far back new speech is still read again, when what came before it was something else.
     public var lookBack: Duration
+    /// The longest sentence, with its name, read at a short pause. "Versailles, abre os ajustes do sistema" takes over 2.5 s.
+    public var pauseReach: Duration
     /// While a sound goes on, checks that find no name come at most once in this long, after `spareChecks` in a row.
     public var checkInterval: Duration
     public var spareChecks: Int
@@ -48,6 +50,7 @@ public struct WakeTimings: Hashable, Sendable {
         midSentence: Duration = .milliseconds(1_200),
         riseWindow: Duration = .milliseconds(2_500),
         lookBack: Duration = .milliseconds(3_500),
+        pauseReach: Duration = .milliseconds(3_500),
         checkInterval: Duration = .seconds(10),
         spareChecks: Int = 2
     ) {
@@ -58,6 +61,7 @@ public struct WakeTimings: Hashable, Sendable {
         self.midSentence = midSentence
         self.riseWindow = riseWindow
         self.lookBack = lookBack
+        self.pauseReach = pauseReach
         self.checkInterval = checkInterval
         self.spareChecks = spareChecks
     }
@@ -270,6 +274,8 @@ public struct WakeListeningMachine: Sendable {
         var startedAt: ContinuousClock.Instant
         var inFollowUp: Bool
         var lastText = ""
+        /// The last words written of it. The last reading may write nothing, and `lastText` is then empty.
+        var lastWords = ""
         var heardPhrase = false
         /// No name so far, and the words may still be of a call (`UnwrittenName`): what they were when that began. The rest is
         /// heard only for the name, and goes to no log.
@@ -352,7 +358,7 @@ public struct WakeListeningMachine: Sendable {
     /// Whether the grammar does these words now, for what follows a name that only the sound had.
     private let actsAtOnce: @Sendable (String) -> Bool
     /// Whether a request may run at a short pause. Nil: none does, and no pause is read.
-    private let mayRunAtAPause: (@Sendable (String) -> Bool)?
+    private let mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)?
     /// The next order of a sentence still being said that may run, after those that did (`RequestAtAPause.mayRunAlready(in:after:)`).
     private let mayRunAlready: (@Sendable (String, [String]) -> String?)?
     /// Whether this computer is known to have been quiet since the voice began.
@@ -388,7 +394,7 @@ public struct WakeListeningMachine: Sendable {
         clock: any WakeClock = ContinuousWakeClock(),
         isOrder: (@Sendable (String) -> Bool)? = nil,
         actsAtOnce: (@Sendable (String) -> Bool)? = nil,
-        mayRunAtAPause: (@Sendable (String) -> Bool)? = nil,
+        mayRunAtAPause: (@Sendable (_ request: String, _ isCalled: Bool) -> Bool)? = nil,
         mayRunAlready: (@Sendable (String, [String]) -> String?)? = nil
     ) {
         self.mayRunAtAPause = mayRunAtAPause
@@ -615,7 +621,7 @@ public struct WakeListeningMachine: Sendable {
               recognition.heldSince == nil, !recognition.wasRise, recognition.pausesRead < 3 else { return false }
         let elapsed = clock.now - recognition.startedAt
         // The name alone is shorter, and most people pause after it.
-        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= timings.lookBack - .seconds(1)
+        return (recognition.inFollowUp || elapsed >= .seconds(1)) && elapsed <= (recognition.inFollowUp ? timings.lookBack - .seconds(1) : timings.pauseReach)
     }
 
     /// It was a pause: the sentence is read again from its first word, with what comes now.
@@ -630,20 +636,23 @@ public struct WakeListeningMachine: Sendable {
     /// The words before the pause. A whole request runs; anything else waits for the end, which then has nothing left to wait for.
     private mutating func readAtThePause(_ recognition: Recognition) -> [WakeEffect] {
         var recognition = recognition
-        var request = recognition.inFollowUp ? recognition.lastText : nil
+        var request = recognition.inFollowUp ? recognition.lastText : nil, isCalled = false
         if case .match(_, let asked) = detector.evaluate(recognition.lastText, isFinal: true) {
-            request = asked
+            (request, isCalled) = (asked, true)
             // Known from here on, however long it takes to be written again.
             if !recognition.inFollowUp { recognition.heardPhrase = true }
         }
         // A sound may have begun since.
-        if let request, isKnownToBeQuiet, mayRunAtAPause?(request) == true {
+        if let request, isKnownToBeQuiet, mayRunAtAPause?(request, isCalled) == true {
             recognition.endedBy = .pause
             let effects = conclude(recognition)
             for case .openVoiceMode(let call) in effects { ranAtAPause = (call, recognition.lastText) }
             return effects
         }
         recognition.pause = .read
+        // Read again with the rest of the sentence, the same name may be written as something else ("Versailles." and then "Versaíris,
+        // abre"): it was said, and what follows it decides, as when the sound has it.
+        if recognition.heardPhrase, !recognition.inFollowUp { recognition.sound = .scored(1) }
         phase = .recognizing(recognition)
         return []
     }
@@ -782,6 +791,13 @@ public struct WakeListeningMachine: Sendable {
         return [.finishRecognizer]
     }
 
+    /// The same sentence is read again from its first word: the person went on after a pause, whether or not any of it was written
+    /// yet, or stopped in the middle of it.
+    var isReadAgain: Bool {
+        guard case .recognizing(let recognition) = phase else { return false }
+        return recognition.restOf == nil && (recognition.isBehind || recognition.unfinished != nil)
+    }
+
     /// Read again after a pause, a sentence says nothing new until it is back where it was, or past what ran.
     func saysNothingNew(_ text: String) -> Bool {
         guard case .recognizing(let recognition) = phase, recognition.isBehind else { return false }
@@ -800,6 +816,7 @@ public struct WakeListeningMachine: Sendable {
         if isFinal || WakeText.tokens(in: text).count > WakeText.tokens(in: recognition.lastText).count { recognition.isBehind = false }
         if text != recognition.lastText { recognition.textSince = clock.now }
         recognition.lastText = text
+        if recognition.hasWords { recognition.lastWords = text }
         // More words than were known: the person went on, whatever the level of the sound says.
         if recognition.pausedSince != nil, let known = recognition.unfinished,
            WakeText.tokens(in: text).count > WakeText.tokens(in: known).count { recognition.pausedSince = nil }
@@ -934,6 +951,13 @@ public struct WakeListeningMachine: Sendable {
         return callByTheSound(nil, score: score)
     }
 
+    /// The last reading wrote nothing, and one before it wrote the name alone, in whatever words, as the sound says. Never a
+    /// request: what is asked is only what the last reading writes.
+    private func calledBeforeAnEmptyEnd(_ recognition: Recognition) -> WakeActivation? {
+        guard !recognition.hasWords, let call = calledByTheSound(recognition.lastWords, recognition), call.request == nil else { return nil }
+        return call
+    }
+
     private func show(_ call: WakeActivation, in recognition: inout Recognition) -> [WakeEffect] {
         guard !recognition.tookBack, recognition.shown != call else { return [] }
         recognition.shown = call
@@ -969,7 +993,7 @@ public struct WakeListeningMachine: Sendable {
         }
 
         guard case .match(let phrase, let request) = detector.evaluate(text, isFinal: true) else {
-            if var call = calledByTheSound(text, recognition) {
+            if var call = calledByTheSound(text, recognition) ?? calledBeforeAnEmptyEnd(recognition) {
                 changedBy = recognition.endedBy
                 call.wasTakenBack = recognition.tookBack
                 return openApp(call)

@@ -18,7 +18,7 @@ public enum SpokenMessages: Sendable {
     private static func undoKeys(_ system: HostSystem, isSpoken: Bool = false) -> String {
         switch system {
         case .mac: isSpoken ? "Command Z" : "⌘Z"
-        case .windows: isSpoken ? "Control Z" : "Ctrl+Z"
+        case .windows, .linux: isSpoken ? "Control Z" : "Ctrl+Z"
         }
     }
 
@@ -127,16 +127,19 @@ public enum SpokenMessages: Sendable {
     public enum DecisionProblem: Equatable, Sendable {
         /// No readable key for a decision model.
         case notConfigured
+        /// One is saved, and the system did not let it be read.
+        case unreadableKey(SecretAccessProblem)
         /// There is a key, and the person chose local mode.
         case localMode
         case timedOut
         case rateLimited
-        case refusedKey
+        case refusedKey, reconnectQuebraGalho
         case openCode(OpenCodeRefusal)
         case failed
 
         /// What a failed decision call means for the person: a limit and a refused key have their own sentence.
         init(failure error: Error) {
+            if QuebraGalhoAPI.rejected(error) { self = .reconnectQuebraGalho; return }
             if let refusal = OpenCodeRefusal(error) {
                 self = .openCode(refusal)
                 return
@@ -186,7 +189,8 @@ public enum SpokenMessages: Sendable {
     }
 
     public static func localModeOnly(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
-        if system == .windows {
+        // There the switch is on the page itself.
+        if system != .mac {
             return appText("O modo local só faz comandos simples. Desligue-o em \(providersPage(system)).",
                            "Local mode only runs simple commands. Turn it off in Settings › Providers.",
                            preferredLanguages: preferredLanguages)
@@ -231,6 +235,8 @@ public enum SpokenMessages: Sendable {
         switch problem {
         case .notConfigured:
             return needsDecisionKey(preferredLanguages: preferredLanguages, on: system)
+        case let .unreadableKey(problem):
+            return problem.message(preferredLanguages: preferredLanguages, on: system)
         case .localMode:
             return localModeOnly(preferredLanguages: preferredLanguages, on: system)
         case .timedOut:
@@ -241,6 +247,8 @@ public enum SpokenMessages: Sendable {
             return portuguese
                 ? "O modelo de decisão atingiu o limite de uso. Espere um minuto e tente de novo; se continuar, o limite do dia pode ter acabado."
                 : "The decision model hit its usage limit. Wait a minute and try again; if it keeps happening, today's limit may be used up."
+        case .reconnectQuebraGalho:
+            return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system)
         case .refusedKey:
             return portuguese
                 ? "O modelo de decisão recusou a chave. Confira a chave em \(providersPage(system))."
@@ -267,18 +275,12 @@ public enum SpokenMessages: Sendable {
             : "Click the button, or hold \(shortcut) and say “\(words)”"
     }
 
-    /// A yes that would count after the name.
-    public static func howToConfirm(calling name: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Clique no botão ou diga “\(name), confirmar”" : "Click the button, or say “\(name), confirm”"
+    /// Under a question that a voice can answer: what to say.
+    public static func answerByVoice(saying words: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Diga “\(words)” ou “cancelar”" : "Say “\(words)” or “cancel”"
     }
 
-    /// Under a question that a voice can answer: the two buttons, in the words they show, after the name when it takes one.
-    public static func answerByVoice(after name: String? = nil, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        let call = name.map { "\($0), " } ?? ""
-        return isPortuguese(preferredLanguages) ? "Diga “\(call)confirmar” ou “cancelar”" : "Say “\(call)confirm” or “cancel”"
-    }
-
-    /// Under a question that a voice answers only with the shortcut held.
+    /// Under a question with no microphone open for its answer.
     public static func answerWithTheShortcut(
         _ shortcut: String, saying words: String, preferredLanguages: [String] = Locale.preferredLanguages
     ) -> String {
@@ -356,6 +358,13 @@ public enum SpokenMessages: Sendable {
         }
     }
 
+    public static func reconnectQuebraGalho(
+        preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
+    ) -> String {
+        appText("O QuebraGalho recusou o acesso. Para conectar novamente, abra \(providersPage(system)).",
+                "QuebraGalho refused access. To reconnect, open Settings › Providers.", preferredLanguages: preferredLanguages)
+    }
+
     /// Why the text model gave no plan, for the pill. Nil for an error that is not the model's
     /// (the caller keeps its own wording). Never quotes the server's message: it can echo anything.
     public static func textModelFailure(
@@ -364,6 +373,7 @@ public enum SpokenMessages: Sendable {
         on system: HostSystem = .current
     ) -> String? {
         let pt = isPortuguese(preferredLanguages)
+        if QuebraGalhoAPI.rejected(error) { return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system) }
         if let timedOut = error as? TextModelTimedOut {
             let seconds = max(1, Int(timedOut.limit.components.seconds))
             switch timedOut.phase {
@@ -724,8 +734,17 @@ public enum SpokenMessages: Sendable {
     }
 
     /// A window that did not go to the place it was asked to.
-    public static func windowNotPlaced(_ place: WindowPlace, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        isPortuguese(preferredLanguages) ? "Não deu pra pôr a janela \(place.said(english: false))." : "I couldn't put the window \(place.said(english: true))."
+    public static func windowNotPlaced(
+        _ place: WindowPlace, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
+    ) -> String {
+        let pt = isPortuguese(preferredLanguages)
+        let said = pt ? "Não deu pra pôr a janela \(place.said(english: false))" : "I couldn't put the window \(place.said(english: true))"
+        return system == .linux ? said + (pt ? ": este programa não deixa." : ": this program doesn't allow it.") : said + "."
+    }
+
+    /// The person took the window while it was on its way.
+    public static func windowLeft(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Deixei a janela onde você pôs." : "I left the window where you put it."
     }
 
     // MARK: - One item, deleted

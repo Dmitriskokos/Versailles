@@ -7,16 +7,18 @@ import VersaillesPlatform
 /// A list has one "Archive" per row. When a row leaves, the ones below move up, and the "Archive" that is now in the
 /// planned place belongs to another message. Role, name and place cannot tell; the row's own texts can.
 ///
-/// It is the same item when it keeps a text without digits that no other item like it has, on both screens. The rest
-/// may change: a counter, a percentage, "2 min ago", "typing…". Without such a text the answer is no: the step is cut
+/// It is the same item when it says all it said, and keeps a text without digits that no other item like it has, on
+/// both screens. What a clock counts ("2 min ago", "40%") is let go from the second time on. In doubt the step is cut
 /// and planned again from the screen in front, which costs a round; the other mistake acts on something the person did
-/// not ask for. A screen where nothing at all changed raises no doubt.
+/// not ask for. In a dialog, all it says outside its controls has to be the same. A screen where nothing at all changed
+/// raises no doubt.
 enum TargetIdentity {
     /// `after` was already found on `now` by role, name and place. `written`: the fields this same answer typed into
-    /// since `earlier`, with nothing but typing and waiting in between.
+    /// since `earlier`, with nothing but typing and waiting in between. `clocksForgiven`: what a clock counts in the item of
+    /// a list is not compared (`PlannerRoundPolicy.forgivingClocksOnce`).
     static func isSameItem(
         _ before: ScreenElement, on earlier: AccessibilitySnapshot,
-        _ after: ScreenElement, on now: AccessibilitySnapshot, written: [ScreenElement] = []
+        _ after: ScreenElement, on now: AccessibilitySnapshot, written: [ScreenElement] = [], clocksForgiven: Bool = false
     ) -> Bool {
         // The name rules of the final check before acting: a text, a link or a cell without a name is its value.
         guard ElementIdentity.mismatch(approved: before, live: after) == nil else { return false }
@@ -24,6 +26,8 @@ enum TargetIdentity {
         if !isAnotherPage, earlier.windowTitle == now.windowTitle, earlier.elements == now.elements { return true }
 
         let old = Screen(earlier, target: before), new = Screen(now, target: after)
+        // A question is told by all it says: "Cancelar" and "Esta ação não pode ser desfeita" come with any of them.
+        guard old.question == new.question else { return false }
         let repeated = old.hasTwins || new.hasTwins
         // Alone on the screen, what is around it may read alike on two pages of a site ("Order 1001", "Order 1002"):
         // the address tells them apart.
@@ -32,6 +36,24 @@ enum TargetIdentity {
         guard let (was, item) = items(old, new, repeated: repeated) else { return false }
         // Nothing around it to compare, and one of its kind on the screen: its name and place are enough.
         guard let was, let item else { return !repeated }
+        // In a list, the whole of what the item says: "Fatura 12 min" and "Outro 12 min" share their number, "Alice 12" and "Beto 12" too.
+        if repeated || was.kind == .row {
+            let oldTexts = old.texts(of: was), newTexts = new.texts(of: item)
+            func compared(_ texts: [String]) -> [String] { (clocksForgiven ? texts.map(DraftScreen.withoutClocks) : texts).sorted() }
+            if compared(oldTexts) != compared(newTexts) {
+                // A button that steps a number ("+", "−", "Aumentar") is still the same when only the numbers on its line
+                // changed: pressing it changes the number itself. Any other button may now belong to the next item.
+                // It only keeps the click when its line keeps a word of its own, with no digit, that no other line has,
+                // on both screens: two rows called "Unidades" cannot tell which one is left when one goes away.
+                if isStepButton(old.target), isStepButton(new.target), withoutNumbers(oldTexts) == withoutNumbers(newTexts) {
+                    let names = was.names.union(item.names)
+                    let elsewhereBefore = old.namesInOtherItems(names, than: was), elsewhereNow = new.namesInOtherItems(names, than: item)
+                    let ownBefore = was.names.subtracting(elsewhereBefore), ownNow = item.names.subtracting(elsewhereNow)
+                    if !ownBefore.intersection(ownNow).isEmpty { return true }
+                }
+                return wroteIn(was, item, old: old, new: new, written: written)
+            }
+        }
         if was.names.isEmpty, !repeated { return true }
 
         let names = was.names.union(item.names)
@@ -40,9 +62,44 @@ enum TargetIdentity {
         // A text that went from one item to another says the list moved, even if a word that belongs to the place and
         // not to the item ("selected") stayed.
         let moved = ownBefore.intersection(elsewhereNow).union(ownNow.intersection(elsewhereBefore))
+        // What a control says is what it does, and the same ones come with another item: a "Cancelar" in every question. With other words
+        // of its own to compare, one of them has to be kept.
+        let saidBefore = was.said.subtracting(elsewhereBefore), saidNow = item.said.subtracting(elsewhereNow)
+        if !saidBefore.isEmpty || !saidNow.isEmpty, saidBefore.isDisjoint(with: saidNow) {
+            return wroteIn(was, item, old: old, new: new, written: written)
+        }
+        // With others like it, and told by what the controls beside it say alone: only where nothing around it changed, neither its
+        // words, nor where those alike are, nor what the group around it says.
+        if repeated, saidBefore.isEmpty, saidNow.isEmpty, !ownBefore.isDisjoint(with: ownNow),
+           was.names != item.names || old.alikePlaces(in: was) != new.alikePlaces(in: item) || old.nearestGroup()?.names != new.nearestGroup()?.names {
+            return wroteIn(was, item, old: old, new: new, written: written)
+        }
         if ownBefore.intersection(ownNow).count > moved.count { return true }
         if moved.isEmpty, ownBefore.isEmpty, ownNow.isEmpty, old.everyItemStayed(was, on: new, item) { return true }
         return wroteIn(was, item, old: old, new: new, written: written)
+    }
+
+    /// The names of a button that steps a number, folded: "Aumentar", "Mais um", "Increase", "Increment".
+    private static let stepNames: Set<String> = [
+        "aumentar", "diminuir", "mais um", "menos um", "increase", "decrease", "increment", "decrement",
+    ]
+
+    /// The symbols a step button shows: plus, minus sign, hyphen.
+    private static let stepSymbols: Set<String> = ["+", "−", "-"]
+
+    /// Whether the control steps a number: a step symbol, a step name, or the system's stepper role (`AXIncrementor`).
+    private static func isStepButton(_ element: ScreenElement) -> Bool {
+        if ["AXIncrementor", "AXStepper"].contains(element.rawRole) || ["AXIncrementor", "AXStepper"].contains(element.subrole ?? "") {
+            return true
+        }
+        let names = [element.label, element.title].compactMap { clean($0) }
+        if names.contains(where: { stepSymbols.contains($0) }) { return true }
+        return names.contains { stepNames.contains(ControlName.normalized($0)) }
+    }
+
+    /// Every text with its numbers replaced: "Pedido 1234" and "Pedido 1235" read the same.
+    private static func withoutNumbers(_ texts: [String]) -> [String] {
+        texts.map { $0.replacingOccurrences(of: #"\d+"#, with: "#", options: .regularExpression) }.sorted()
     }
 
     /// Whether another control of the screen has its role and name.
@@ -72,7 +129,9 @@ enum TargetIdentity {
         if let oldRow = rows.0, let newRow = rows.1 { return (old.item(in: oldRow, .row), new.item(in: newRow, .row)) }
         guard rows.0 == nil, rows.1 == nil else { return nil }
         guard repeated else {
-            // One of its kind: the nearest group that says something in words.
+            // One of its kind: the nearest group that says something in words. A text that is a number alone ("17 min") says nothing
+            // of its own: what is written beside it does.
+            if isUnnamed(old.target), clean(old.target.value)?.contains(where: \.isNumber) == true { return (old.band(), new.band()) }
             guard let was = old.nearestGroup() else { return (nil, nil) }
             return (was, new.nearestGroup() ?? Item.nothing)
         }
@@ -108,6 +167,8 @@ enum TargetIdentity {
         var members: [Int] = []
         /// Its texts with letters and no digits, without the control's own name.
         var names: Set<String> = []
+        /// Those of them that no control says: what the item is about, and not what can be done with it.
+        var said: Set<String> = []
         var isWordless = true
 
         static let nothing = Item(kind: .band)
@@ -227,8 +288,10 @@ enum TargetIdentity {
             lineage.indices.contains(levels) ? item(in: lineage[levels], .group) : nil
         }
 
+        /// A dialog and a window hold what is asked in them as a group does.
         func nearestGroup() -> Item? {
-            for holder in lineage.dropFirst() where [.group, .other].contains(elements[holder].role) {
+            for holder in lineage.dropFirst() where [.group, .other, .window].contains(elements[holder].role)
+                || ["AXSheet", "AXPopover"].contains(elements[holder].rawRole) {
                 let item = item(in: holder, .group)
                 if !item.names.isEmpty { return item }
             }
@@ -256,12 +319,27 @@ enum TargetIdentity {
         private func item(_ kind: Item.Kind, _ holder: Int?, _ members: [Int]) -> Item {
             var item = Item(kind: kind, holder: holder, members: members)
             for member in members {
+                let isControl = Self.doing.contains(elements[member].role)
                 eachWord(of: member) {
                     item.isWordless = false
-                    if isName($0) { item.names.insert($0) }
+                    guard isName($0) else { return }
+                    item.names.insert($0)
+                    if !isControl { item.said.insert($0) }
                 }
             }
             return item
+        }
+
+        /// The roles whose words say what they do. A link, a tab and a menu item name what they lead to.
+        private static let doing: Set<ElementRole> = [.button, .checkbox, .radio, .popUpButton, .comboBox, .slider, .textField, .textArea, .menu, .menuBar]
+
+        /// Where the target and those like it are inside `item`.
+        func alikePlaces(in item: Item) -> Set<String> {
+            let members = Set(item.members)
+            return Set((twins + (lineage.first.map { [$0] } ?? [])).compactMap { index in
+                guard members.contains(index) || index == lineage.first else { return nil }
+                return elements[index].frame.map { "\(Int($0.origin.x.rounded())) \(Int($0.origin.y.rounded()))" }
+            })
         }
 
         /// As tall as a line or so: a page-sized group is at every height.
@@ -355,6 +433,23 @@ enum TargetIdentity {
         }
 
         // MARK: Texts
+
+        /// All that the dialog around the target says outside its controls, what a clock counts left out. Nil outside a dialog.
+        var question: [String]? {
+            guard let dialog = lineage.dropFirst().first(where: { DialogText.isDialog(elements[$0]) }) else { return nil }
+            var said: [String] = []
+            for index in item(in: dialog, .group).members where !Self.doing.contains(elements[index].role) {
+                eachWord(of: index, all: true) { said.append(DraftScreen.withoutClocks($0)) }
+            }
+            return said.sorted()
+        }
+
+        /// Every word of an item, the target's own name apart.
+        func texts(of item: Item) -> [String] {
+            var texts: [String] = []
+            for member in item.members { eachWord(of: member) { texts.append($0) } }
+            return texts
+        }
 
         /// What the target holds, without itself: the value of an unnamed field is what someone is writing.
         var textsInsideTarget: [String] {
