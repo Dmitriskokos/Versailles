@@ -9,7 +9,7 @@ public enum CartPage {
 
     /// Whether `button` only leaves the cart that `elements`, all there is on the page, show.
     public static func isLeft(by button: ScreenElement, url: URL?, title: String?, elements: [ScreenElement], reading: PaymentReading) -> Bool {
-        guard matters(for: button), isACart(url: url, title: title), reading.hasRead(button), reading.answer(for: button, saying: .goesOn) != .charges, !reading.hasWhatPays(around: button) else { return false }
+        guard matters(for: button), isACart(url: url, title: title), reading.hasRead(button), reading.answer(for: button, saying: .goesOn) != .charges, !reading.hasWhatPays(around: button), !reading.warnsOfPayment(around: button) else { return false }
         // The bookmarks of the browser are over every page.
         return !elements.enumerated().contains { index, element in element.id != button.id && reading.isOnAPage(index) && isToPayWith(element) }
     }

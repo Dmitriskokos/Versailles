@@ -98,4 +98,15 @@ struct PaymentOnThePageTests {
             #expect(await answer("Continuar", [text], in: .checkout) == .runs, "\(text)")
         }
     }
+
+    @Test func aDiscountAndDistanceDoNotHideThePayment() async {
+        for text in ["Forma de pagamento: Pix selecionado com desconto de 5%", "Pagamento: Pix com desconto de 5%", "Payment method: debit (5% off)"] {
+            #expect(await answer("Concluir", [total, text]) == .pays, "\(text)")
+        }
+        #expect(await answer("Concluir", [total, "5% de desconto no Pix"]) == .runs)
+        #expect(await answer("Finalizar compra", [total, "Você será cobrado agora"], in: .checkout, cart: true, distance: 450) == .pays)
+        for name in ["Continuar", "Concluir", "OK"] {
+            #expect(await answer(name, ["Pacote especial por R$ 76,30", card], distance: 590) == .pays)
+        }
+    }
 }

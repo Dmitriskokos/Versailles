@@ -88,7 +88,9 @@ public struct PaymentReading: Sendable {
         if isMessaging, !ends { return .no }
         // People tell each other of money, and "Enviar" sends that too: there only what one pays with counts, not the word for it.
         let isTold = isMessaging || PurchaseClick.sendsSomething(button) && has(.message)
-        let isPayable = isReady || !isTold && (has(.way) || PurchaseClick.namesWhatPays(button)), isOwed = has(.total, .bare) || isBeside(.price)
+        let isPayable = isReady || !isTold && (has(.way) || PurchaseClick.namesWhatPays(button))
+        let singlePrice = isReady && !isMessaging && !PurchaseClick.sendsSomething(button) && found.lazy.filter { $0.kind == .price }.prefix(2).count == 1
+        let isOwed = has(.total, .bare) || isBeside(.price) || singlePrice
         let isDue = found.contains { $0.kind == .total && Self.isDue(Said($0.text)) }
         if isOwed, isPayable { return .charges }
         // "Continuar" is on every step, beside the same total and the same "Pix" of the foot of the page. "OK" says yes to that total.
@@ -130,11 +132,12 @@ public struct PaymentReading: Sendable {
     public func toPay(around button: ScreenElement) -> [String] {
         let mine = inReach(of: button)
         // Keep order and repetitions. A subtotal can remain beside a new total, and installments can change independently.
+        let prices = signs.lazy.filter { $0.kind == .price && mine.contains($0) }.prefix(2).count
         var details = signs.compactMap { sign -> String? in
             guard mine.contains(sign) else { return nil }
             switch sign.kind {
             case .total, .bare, .card, .chosen, .way, .named: return sign.text
-            case .price: return Self.isNear(sign.frame, button.frame) || sign.text.range(of: #"\d+\s*[xX]\b|\bparcela"#, options: .regularExpression) != nil ? sign.text : nil
+            case .price: return prices == 1 || Self.isNear(sign.frame, button.frame) || sign.text.range(of: #"\d+\s*[xX]\b|\bparcela"#, options: .regularExpression) != nil ? sign.text : nil
             case .message, .cookies: return nil
             }
         }
@@ -144,6 +147,12 @@ public struct PaymentReading: Sendable {
         return details.map {
             SafetyTextAnalysis.normalized($0).replacingOccurrences(of: #"\d+(?::\d\d)+|\d+ ?(?:s|seg\w*|sec\w*|min\w*|h|horas?|hours?)\b"#, with: "", options: .regularExpression)
         }
+    }
+
+    /// An explicit warning on the same cart can be above the entire order.
+    func warnsOfPayment(around button: ScreenElement) -> Bool {
+        let mine = inReach(of: button)
+        return sentences.indices.contains { mine.contains(sentences[$0].index, of: sentences[$0].page) && warnings.word(of: sentences[$0], at: $0) == .warning }
     }
 
     /// Whether something around `button` is what pays, whatever there is to pay.
@@ -355,8 +364,9 @@ public struct PaymentReading: Sendable {
     /// "Forma de pagamento: Pix", "Pagamento: boleto", "Boleto selecionado". "À vista no Pix" and "10x no cartão" sell, and choose nothing.
     private static func namesWhatPays(_ said: Said) -> Bool {
         if paysOnDelivery(said) { return true }
-        guard isNamed(said), !isOffered(said), !said.text.contains("%") else { return false }
-        return saysPayment(said) || !chosen.isDisjoint(with: said.words) || said.words.count <= 4 && ["pagamento", "payment"].contains(where: said.words.contains)
+        guard isNamed(said) else { return false }
+        if saysPayment(said) || !chosen.isDisjoint(with: said.words) || said.normal.hasPrefix("pagamento:") || said.normal.hasPrefix("payment:") { return true }
+        return !isOffered(said) && !said.text.contains("%") && said.words.count <= 4 && ["pagamento", "payment"].contains(where: said.words.contains)
     }
     private static let chosen: Set<String> = ["selecionado", "selecionada", "escolhido", "escolhida", "selected", "chosen", "escolheu", "selecionou", "chose"]
 
