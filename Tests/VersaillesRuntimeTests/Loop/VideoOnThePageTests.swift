@@ -140,6 +140,20 @@ struct VideoOnThePageTests {
         }
     }
 
+    /// Its button pressed, it offers to enter full screen still: told, and not pressed again.
+    @Test("a full screen that does not come is told", arguments: VideoBrowser.all)
+    func noFullScreen(browser: VideoBrowser) async {
+        let button = Action.performElementAction(ElementID(rawValue: "video-full"), name: "AXPress")
+        for text in ["coloca o vídeo em tela cheia", "put the video in full screen"] {
+            for model in [nil, [button]] {
+                let did = await VideoSession.say(text, .init(browser: browser, second: 60, obeys: false), model: model)
+                #expect(did.done == ["video-full"] && !did.isFullScreen && did.errors.count == 1, "\(text) \(did)")
+            }
+            let fine = await VideoSession.say(text, .init(browser: browser, second: 60))
+            #expect(fine.done == ["video-full"] && fine.isFullScreen && fine.errors.isEmpty, "\(text) \(fine)")
+        }
+    }
+
     @Test("what it played by itself is no way forward", arguments: VideoBrowser.all)
     func playbackAloneIsNotASkip(browser: VideoBrowser) async {
         let did = await VideoSession.say("avança 10 segundos", .init(browser: browser, second: 60, arrow: 0), model: [Self.right, .wait(milliseconds: 8_000)])

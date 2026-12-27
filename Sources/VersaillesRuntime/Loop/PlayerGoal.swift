@@ -10,6 +10,8 @@ struct PlayerGoal: Sendable {
         case at(Int)
         /// A time was asked for and where the media was is not known: short of so many seconds it is wrong, and nothing proves it right.
         case unseen(atLeast: Int)
+        /// In full screen, or out of it: its button then offers the other way.
+        case fullScreen(Bool)
     }
 
     enum Reading: Equatable, Sendable {
@@ -42,9 +44,13 @@ struct PlayerGoal: Sendable {
         (self.end, self.heard, wasCalledSo, since) = (end, heard, !isNameProof, now)
     }
 
-    /// The button that `transcript`, a play or a pause and nothing else, was answered with. Nil for any other step.
+    /// The button that `transcript`, a play, a pause or a full screen and nothing else, was answered with. Nil for any other step.
     init?(_ transcript: Transcript, pressed action: Action, on snapshot: AccessibilitySnapshot?, at now: ContinuousClock.Instant) {
         guard case let .performElementAction(id, _) = action, let button = snapshot?.elements.first(where: { $0.id == id }), let frame = button.frame else { return nil }
+        if case let .fullScreen(enter)? = Self.order(in: transcript)?.intent, VideosOnScreen.does(button, enter ? .fullScreen : .leavingFullScreen) {
+            (end, place, isPressed, since) = (.fullScreen(enter), frame, true, now)
+            return
+        }
         // Which of the two it is, the button says: "coloca o vídeo de novo" plays, and so does "volta".
         let isPause = VideosOnScreen.does(button, .pause)
         guard isPause || VideosOnScreen.does(button, .play), PlayerControls.playsOrPauses(transcript) || VideosOnScreen.request(in: transcript) != nil else { return nil }
@@ -74,6 +80,10 @@ struct PlayerGoal: Sendable {
                 end = .unseen(atLeast: max(seconds, 0))
             }
         case let .seekTo(seconds): end = .at(max(seconds, 0))
+        case let .fullScreen(enter):
+            // With no button of a player in sight, it may be the window that is meant.
+            guard snapshot?.elements.contains(where: { VideosOnScreen.does($0, .fullScreen) || VideosOnScreen.does($0, .leavingFullScreen) }) == true else { return nil }
+            end = .fullScreen(enter)
         default: return nil
         }
         guard let snapshot else { return }
@@ -141,6 +151,10 @@ struct PlayerGoal: Sendable {
         case let .at(second): place(second, on: snapshot, at: now)
         case let .unseen(second):
             ScreenIntentResolver.mediaTime(in: snapshot).map { $0.current < min(second, $0.total) - Self.slack } == true ? .notSo : .unsure
+        case let .fullScreen(enter):
+            // Its controls may be away in full screen: only the same way offered again says that nothing changed.
+            snapshot.elements.contains { VideosOnScreen.does($0, enter ? .leavingFullScreen : .fullScreen) } ? .so
+                : snapshot.elements.contains { VideosOnScreen.does($0, enter ? .fullScreen : .leavingFullScreen) } ? .notSo : .untold
         }
     }
 
@@ -174,7 +188,7 @@ struct PlayerGoal: Sendable {
         case .playing: play(on: snapshot).only.map { .performElementAction($0.id, name: "AXPress") }
         case .stopped: pause(on: snapshot).only.map { .performElementAction($0.id, name: "AXPress") }
         // Where to is not known: nothing of the player is pressed for it.
-        case .unseen: nil
+        case .unseen, .fullScreen: nil
         case .at:
             if case let .actions(actions) = ScreenIntentResolver().resolve(intent(on: snapshot, at: now), on: snapshot) { actions.only } else { nil }
         }
@@ -185,7 +199,7 @@ struct PlayerGoal: Sendable {
         switch end {
         case .playing: play(on: snapshot).only
         case .stopped: pause(on: snapshot).only
-        case .at, .unseen: nil
+        case .at, .unseen, .fullScreen: nil
         }
     }
 
@@ -199,6 +213,7 @@ struct PlayerGoal: Sendable {
                 .skip(seconds: skip.seconds)
             } else { .seekTo(seconds: second) }
         case let .unseen(second): .seekTo(seconds: second)
+        case let .fullScreen(enter): .fullScreen(enter: enter)
         }
     }
 
@@ -264,12 +279,16 @@ struct PlayerGoal: Sendable {
             case .playing: pt ? "Não consegui confirmar se está tocando." : "I couldn't confirm that it is playing."
             case .stopped: pt ? "Não consegui confirmar se pausou." : "I couldn't confirm that it paused."
             case .at, .unseen: pt ? "Não consegui confirmar se o vídeo chegou a esse ponto." : "I couldn't confirm that the video got to that point."
+            case .fullScreen: pt ? "Não consegui confirmar se a tela cheia mudou." : "I couldn't confirm that full screen changed."
             }
         }
         return switch end {
         case .playing: PlaybackRequest.notPlayingMessage(opened: false, preferredLanguages: preferredLanguages)
         case .stopped: pt ? "Não consegui pausar: continua tocando." : "I couldn't pause it: it is still playing."
         case .at, .unseen: pt ? "Não consegui levar o vídeo até esse ponto." : "I couldn't move the video to that point."
+        case let .fullScreen(enter):
+            enter ? (pt ? "Não consegui colocar o vídeo em tela cheia." : "I couldn't make the video full screen.")
+                : (pt ? "Não consegui sair da tela cheia." : "I couldn't leave full screen.")
         }
     }
 }
