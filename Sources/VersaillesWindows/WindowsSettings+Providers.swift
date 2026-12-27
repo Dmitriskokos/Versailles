@@ -1340,29 +1340,42 @@ extension WindowsSettings {
 
     private func listTitle(_ loading: Bool) -> String { loading ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models") }
 
-    /// It opens over the page, by the "List Models" button: it goes right after that button.
+    /// On Windows it opens over the page, by the "List Models" button: it goes right after that button. The window of Linux shows it in the
+    /// page, with a title and a way to close it.
     private func modelSearchLines(_ id: String, value: String, _ catalog: [String]) -> [SettingsLine] {
-        [
-            .search(id, value: value, hint: text("Buscar modelos", "Search models"), of: text("de", "of"),
-                    none: text("Nenhum modelo encontrado.", "No models found."), rows: 7, clear: text("Limpar busca", "Clear search"),
-                    catalog.map { .init(value: $0, title: $0) }),
+        var lines: [SettingsLine] = []
+        #if !os(Windows)
+        lines += [
+            .row(text("Escolher modelo", "Choose model"),
+                 text("Digite para filtrar e pressione Enter para escolher.", "Type to filter and press Enter to choose.")),
+            .button("\(id).close", text("Fechar", "Close")),
         ]
+        #endif
+        lines.append(.search(id, value: value, hint: text("Buscar modelos", "Search models"), of: text("de", "of"),
+                             none: text("Nenhum modelo encontrado.", "No models found."), rows: 7, clear: text("Limpar busca", "Clear search"),
+                             catalog.map { .init(value: $0, title: $0) }))
+        return lines
     }
 
-    /// What pays for OpenCode: the two side by side, after their words, and what the app found beside them.
-    private func planLines(_ id: String, _ plan: OpenCodePlan, note: String = "") -> [SettingsLine] {
-        [
-            .row(text("Pago com", "Paid with"), note, on: .inline),
-            .tabs(id, value: plan.rawValue, [OpenCodePlan.balance, .go].map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
-        ]
+    /// What pays for OpenCode. `note`: what the app found, when it is looking for it. On Windows, the two side by side as on the Mac.
+    private func planLines(_ id: String, _ plan: OpenCodePlan, note: String? = nil) -> [SettingsLine] {
+        let choice = { (plan: OpenCodePlan) in SettingsLine.Choice(value: plan.rawValue, title: plan.title(preferredLanguages: languages)) }
+        #if os(Windows)
+        return [.row(text("Pago com", "Paid with"), note ?? "", on: .inline), .tabs(id, value: plan.rawValue, [OpenCodePlan.balance, .go].map(choice))]
+        #else
+        return [.row(text("Plano do OpenCode", "OpenCode plan"), note ?? text("Escolha como esta chave paga.", "Choose how this key pays.")),
+                .list(id, value: plan.rawValue, width: 200, OpenCodePlan.allCases.map(choice))]
+        #endif
     }
 
-    /// The models of Claude, side by side. Nothing beside them says what they are: only a screen reader is told.
+    /// The models of Claude. On Windows side by side, as on the Mac: nothing beside them says what they are, only a screen reader is told.
     private func claudeModelLines(_ id: String, _ model: String) -> [SettingsLine] {
-        [
-            .row("", text("Modelo", "Model"), on: .inline),
-            .tabs(id, value: model, ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
-        ]
+        let choices = ClaudeCodeSubscriptionModel.suggestedModels.map { SettingsLine.Choice(value: $0, title: ClaudeCodeLabels.model($0)) }
+        #if os(Windows)
+        return [.row("", text("Modelo", "Model"), on: .inline), .tabs(id, value: model, choices)]
+        #else
+        return [.row(text("Modelo", "Model")), .list(id, value: model, width: 200, choices)]
+        #endif
     }
 
     private var addChoicesLines: [SettingsLine] {
@@ -1407,7 +1420,11 @@ extension WindowsSettings {
                 lines += [.row("", use.switchTitle(preferredLanguages: languages)),
                           .toggle("provider.new.use:\(use.keyName)", shared.chosen.contains(use), side: .left)]
                 guard shared.chosen.contains(use) else { continue }
+                #if os(Windows)
                 let title = text("Modelo", "Model") // the switch over it says what for, as on the Mac
+                #else
+                let title = use == .decision ? text("Modelo para decidir", "Model for deciding") : text("Modelo para escrever", "Model for writing")
+                #endif
                 if signedIn {
                     lines += quebraGalhoModelLines("provider.new.model:\(use.keyName)", title, entry: entry(for: use, of: shared))
                     continue

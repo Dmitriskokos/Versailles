@@ -87,8 +87,8 @@ enum SettingsLine: Equatable, Sendable {
     /// Text to read, to select and to copy, not to change: what is about to be sent.
     case preview(String, lines: Int)
     /// A field that searches a list, and the list. The window finds by itself, and says beside the title how many there are: "3 `of` 40", or
-    /// `none`. It opens over the page, by the button before it. `clear`: the name of what empties the field. What comes back is the choice, `id`,
-    /// or that the person gave it up, `id.close`.
+    /// `none`. On Windows it opens over the page, by the button before it; `clear`: the name of what empties its field there. What comes back is the
+    /// choice, `id`, or that the person gave it up, `id.close`.
     case search(String, value: String, hint: String, of: String, none: String, rows: Int = 7, clear: String = "", [Choice])
 
     case keys([String])

@@ -35,10 +35,6 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Microfone sem permissão", "Nenhum microfone encontrado"), ("Microphone not allowed", "No microphone found"),
     // The words of the Mac, where the pages of Windows have others.
     ("Voltar à lista", "Lista"), ("Back to list", "List"),
-    ("e programas que bloqueiam", "e apps que bloqueiam"), ("and programs that block", "and apps that block"),
-    ("de uma vez, sem digitar", "de uma vez sem digitar"),
-    ("Traz o programa para a frente", "Traz o app para a frente"), ("Brings the program to the front", "Brings the app to the front"),
-    ("o programa vem para a frente", "o app vem para a frente"), ("the program comes to the front", "the app comes to the front"),
     ("Mexer no mouse ou teclado pausa o Versailles.", "Clicar ou digitar pausa o Versailles."),
     ("Using the mouse or keyboard pauses Versailles.", "Clicking or typing pauses Versailles."),
 ]
