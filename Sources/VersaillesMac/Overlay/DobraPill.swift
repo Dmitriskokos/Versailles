@@ -441,7 +441,7 @@ struct DobraButtons: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .scrollBounceBehavior(.basedOnSize)
-                        if let hint { AnswerLine(text: hint, truncation: heard == nil ? .tail : .head, palette: palette) }
+                        if let hint { AnswerLine(text: hint, truncation: heard == nil ? .middle : .head, palette: palette) }
                     }
                 }
                 Group {
@@ -461,10 +461,10 @@ struct DobraButtons: View {
     }
 }
 
-/// The one line under a question.
+/// The one line under a question. One longer than the widest pill loses its middle: it ends with the word to say.
 private struct AnswerLine: View {
     let text: String
-    var truncation = Text.TruncationMode.tail
+    var truncation = Text.TruncationMode.middle
     let palette: DobraPalette
 
     var body: some View {

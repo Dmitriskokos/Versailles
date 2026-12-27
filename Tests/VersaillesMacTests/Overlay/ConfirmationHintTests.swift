@@ -189,6 +189,19 @@ struct ConfirmationHintTests {
         }
     }
 
+    @Test("past the widest pill, the line loses its middle and the word to say stays")
+    func theWordStays() throws {
+        let shortcut = "Control+Option+Shift+Command+Control+Option+Shift+Command+PageDown"
+        let drawn = try ["sim", "não"].map { word in
+            let line = SpokenMessages.answerWithTheShortcut(shortcut, saying: word, preferredLanguages: ["pt-BR"])
+            // Too long even at 80% of its size, in the 362 points the widest pill has for it.
+            #expect((line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width * 0.8 > 362)
+            #expect(DobraLayout.questionWidth("Enviar?", line: line, least: 360) == 640)
+            return try render(line, question: "Enviar?", width: 640 - 68).tiffRepresentation
+        }
+        #expect(drawn[0] != drawn[1])
+    }
+
     @Test("a line that arrives with the question on the screen widens the pill to it, keeping its buttons",
           DesktopSession.screen, .timeLimit(.minutes(5)))
     func thePillGrowsWithTheLine() async throws {

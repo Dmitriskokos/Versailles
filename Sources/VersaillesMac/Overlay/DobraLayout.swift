@@ -45,7 +45,7 @@ struct DobraLayout {
     }
 
     /// As wide as a question is: its title with the buttons, and the line under it whole, at its own size. A pill as
-    /// wide as its title cut that line, and the word to say was the first thing lost. Past 640 the line shrinks a little.
+    /// wide as its title cut that line, and the word to say was the first thing lost. Past 640 the line shrinks a little, then is cut.
     static func questionWidth(_ summary: String, line: String?, least: CGFloat) -> CGFloat {
         func width(_ text: String, _ font: NSFont) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
         // Around the title: the mark, the paddings and the buttons. Around the line under it, 10 less.
