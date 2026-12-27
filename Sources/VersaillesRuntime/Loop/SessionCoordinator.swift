@@ -4233,6 +4233,10 @@ public actor SessionCoordinator {
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
             routingContext.pausePending = dependencies.recentRequest.pause.isPending(routingContext.openPlayer)
+            routingContext.videoPlays = await VideoThatMayGoOn.isPlaying(
+                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource,
+                read: { await self.treeAsItIs()?.snapshot })
+            try Task.checkCancellation()
         }
         turnPointer = await pointerForItem()
         routingContext.pointer = turnPointer

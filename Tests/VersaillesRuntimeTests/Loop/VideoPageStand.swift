@@ -400,7 +400,8 @@ struct VideoSession {
 
     /// `model`: the steps it answers with, for a request that goes to it whatever the app would have decided.
     static func say(
-        _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true, then next: String? = nil
+        _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true, then next: String? = nil,
+        after earlier: [String] = []
     ) async -> Outcome {
         let time = PassingTime(), stand = VideoStand(page, time: time), engine = TurnRouterEngine(), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay()
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
@@ -420,7 +421,7 @@ struct VideoSession {
             // Said, and done, before the first reading behind the press comes back.
             await stand.whenDone { await coordinator.runTurn(transcript: LoopTestFixtures.asked(next)) }
         }
-        await coordinator.runTurn(transcript: LoopTestFixtures.asked(text))
+        for said in earlier + [text] { await coordinator.runTurn(transcript: LoopTestFixtures.asked(said)) }
         await stand.meanwhileIsOver()
         let took = time.elapsed, readings = await stand.readings, after = await stand.readAfter
         await coordinator.stop()

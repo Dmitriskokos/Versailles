@@ -185,6 +185,8 @@ public struct RoutingContext: Sendable {
     public var plannerHint: String? = nil
     /// The play key paused something that nothing resumed since (`PendingPause`). Read for a bare "continua" only.
     var pausePending = false
+    /// The video that a bare "continua" would press goes on already (`VideoThatMayGoOn`).
+    var videoPlays = false
     /// A player of the person that is open. Read only for "continua" said alone.
     var openPlayer: OpenPlayer?
     /// The line of the last request of an earlier turn, only while `RecentRequest.window` has not passed since it ran:

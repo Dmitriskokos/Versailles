@@ -30,6 +30,7 @@ extension TurnRouterEngine {
                 return step
             }, metrics: initial, route: .local)
         }
+        if context.videoPlays { return answer(SpokenMessages.alreadyPlaying()) }
         switch ScreenIntentResolver(on: plannerPromptBuilder.configuration.system)
             .resolve(.media(.play), on: snapshot, audioPlaying: context.audioPlaying) {
         case .alreadyDone:

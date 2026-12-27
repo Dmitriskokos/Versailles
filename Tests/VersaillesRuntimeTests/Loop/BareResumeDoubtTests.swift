@@ -5,9 +5,71 @@ import VersaillesPlatform
 import VersaillesTestSupport
 @testable import VersaillesRuntime
 
-/// "Continua" and "toca" after a pause that may be over.
-@Suite("Going on, said alone, after a pause", .timeLimit(.minutes(5)))
+/// "Continua" and "toca" where the name of the button, the sound or what was paused before say one thing and the player another.
+@Suite("Going on, said alone, where the clues disagree", .timeLimit(.minutes(5)))
 struct BareResumeDoubtTests {
+    static let words = ["continua", "toca", "continue"]
+
+    private static func leftAlone(_ did: VideoSession.Outcome) -> Bool {
+        did.done.isEmpty && did.plays && did.errors.isEmpty
+            && did.lines.contains { $0.contains("actions=[answer] chars=\(SpokenMessages.alreadyPlaying().count)") }
+    }
+
+    @Test("a video that plays behind a button called Play for good is not stopped", arguments: VideoBrowser.all, [false, true])
+    func oneNameForPlaying(browser: VideoBrowser, saysItIsDown: Bool) async {
+        for text in Self.words {
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: true, alwaysSaysPlay: true, saysItIsDown: saysItIsDown))
+            #expect(Self.leftAlone(did), "\(text) \(did)")
+        }
+    }
+
+    @Test("with no time to read, one that sounds is left as it is", arguments: VideoBrowser.all)
+    func noTime(browser: VideoBrowser) async {
+        let did = await VideoSession.say("continua", .init(browser: browser, second: 60, plays: true, alwaysSaysPlay: true, tellsTime: false))
+        #expect(Self.leftAlone(did), "\(did)")
+    }
+
+    @Test("the button that says it is down says so with no sound either", arguments: VideoBrowser.all)
+    func downAndSilent(browser: VideoBrowser) async {
+        let did = await VideoSession.say("continua", .init(browser: browser, second: 60, plays: true, alwaysSaysPlay: true, saysItIsDown: true, muted: true))
+        #expect(Self.leftAlone(did), "\(did)")
+    }
+
+    @Test("a stopped one goes on while something else sounds", arguments: VideoBrowser.all, [nil, true] as [Bool?])
+    func stoppedWithSoundElsewhere(browser: VideoBrowser, oneName: Bool?) async {
+        for text in Self.words {
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: oneName), soundElsewhere: true)
+            #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty, "\(text) \(did)")
+        }
+    }
+
+    @Test("after a pause by voice it goes on, its sound still open or not", arguments: VideoBrowser.all, [Duration.zero, .seconds(5)])
+    func afterAPause(browser: VideoBrowser, soundStays: Duration) async {
+        for text in Self.words {
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: true, soundStays: soundStays), after: ["pausa o vídeo"])
+            #expect(did.done == ["video-play", "video-play"] && did.plays && did.errors.isEmpty, "\(text) \(did)")
+        }
+    }
+
+    /// No wait and no reading stands between the words and the press where nothing says the video may play.
+    @Test(arguments: VideoBrowser.all, [false, true])
+    func aStoppedOneIsNotWaitedFor(browser: VideoBrowser, soundElsewhere: Bool) async {
+        let stand = VideoStand(.init(browser: browser, second: 60, plays: false), time: PassingTime())
+        let page = await stand.snapshot
+        let reads = Count()
+        let plays = await VideoThatMayGoOn.isPlaying(
+            on: page, audioPlaying: soundElsewhere, system: .mac, clock: PassingTime().source,
+            read: { await reads.add(); return page })
+        // With sound the time is read until it has stood long enough; without it, not once.
+        let read = await reads.value
+        #expect(!plays && (read == 0) == !soundElsewhere)
+    }
+
+    private actor Count {
+        private(set) var value = 0
+        func add() { value += 1 }
+    }
+
     // MARK: - What was paused
 
     private actor Speakers: MediaPlaybackProbing {
