@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cwctype>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -615,14 +616,14 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1,
     const Theme& t = g->theme;
     const RectF whole = exact(r);
     const REAL u = whole.Width / 28;
-    const bool ringed = !heads || t.highContrast, adds = glyph == Glyph::Add;
-    const REAL thick = u * (adds ? 1.3f : 0.8f);
+    const bool ringed = !heads || t.highContrast;
+    const REAL thick = f(1);
     RectF ring = whole;
     if (ringed) ring.Inflate(-thick / 2, -thick / 2);
     Gdiplus::SolidBrush fill(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength));
     canvas.FillEllipse(&fill, ring);
-    Gdiplus::LinearGradientBrush prism(whole, dobra::rgb(0x65c8f0, strength), dobra::rgb(0x3b3fd0, strength), adds ? Gdiplus::LinearGradientModeForwardDiagonal : Gdiplus::LinearGradientModeHorizontal);
-    if (adds) dobra::setStops(prism, dobra::evenly({dobra::rgb(0x65f3ff, strength), dobra::rgb(0x1d49d8, strength), dobra::rgb(0x8f6fe0, strength)}));
+    Gdiplus::LinearGradientBrush prism(whole, Color(), Color(), Gdiplus::LinearGradientModeForwardDiagonal);
+    dobra::setStops(prism, dobra::prism(strength));
     Gdiplus::SolidBrush plain(t.text);
     Gdiplus::Pen edge(t.highContrast ? static_cast<Gdiplus::Brush*>(&plain) : &prism, thick);
     if (ringed) canvas.DrawEllipse(&edge, ring);
@@ -904,6 +905,29 @@ Face storyTitleFace() {
 
 Face storyBodyFace() { return g->setup().step == 1 ? WelcomeBody : StoryBody; }
 
+// The lines of a big title. The system would have them farther from each other than the Mac does, and would break them too early: it
+// measures letters set closer together as if they were not. A hard space keeps its two words together.
+std::vector<std::wstring> titleLines(const std::wstring& text, Face face, int width) {
+    HDC dc = GetDC(g->main);
+    HGDIOBJ old = SelectObject(dc, g->fonts[face]);
+    const auto fits = [&](const std::wstring& line) {
+        SIZE size{};
+        GetTextExtentPoint32W(dc, line.c_str(), static_cast<int>(line.size()), &size);
+        return size.cx + trackingOf(face) * static_cast<int>(line.size()) <= width;
+    };
+    std::vector<std::wstring> lines{L""};
+    std::wistringstream words(text);
+    for (std::wstring word; std::getline(words, word, L' ');) {
+        const std::wstring longer = lines.back().empty() ? word : lines.back() + L" " + word;
+        if (lines.back().empty() || fits(longer)) lines.back() = longer;
+        else lines.push_back(word);
+    }
+    SelectObject(dc, old);
+    ReleaseDC(g->main, dc);
+    return lines;
+}
+int titlePitch(Face face) { return MulDiv(measure(L"A", face).cy, 88, 100); }
+
 // The button that goes on, at the end of the setup's footer: a dark capsule with an arrow.
 void drawPrimary(Graphics& canvas, const RECT& r, double strength, double lit) {
     const Theme& t = g->theme;
@@ -912,11 +936,11 @@ void drawPrimary(Graphics& canvas, const RECT& r, double strength, double lit) {
         box(canvas, r, radius, strength < 1 ? t.window : t.solid, strength < 1 ? t.off : t.solid);
     } else {
         const RectF area = exact(r);
+        if (strength == 1) dobra::shadow(canvas, RectF(area.X + f(2), area.Y, area.Width - f(4), area.Height), area.Height / 2, f(3), f(1.5), 0x305bff, 0.2);
         Gdiplus::GraphicsPath shape;
         dobra::roundRect(shape, area, area.Height / 2);
         Gdiplus::LinearGradientBrush fill(Gdiplus::PointF(area.X, area.Y), Gdiplus::PointF(area.GetRight(), area.GetBottom()), t.solid, t.solid);
-        dobra::setStops(fill, dobra::evenly({dobra::rgb(t.light ? 0x616265 : 0x4b4c4e, strength), dobra::rgb(t.light ? 0x434649 : 0x292c2f, strength),
-                                             dobra::rgb(t.light ? 0x2c2f33 : 0x15181b, strength)}));
+        dobra::setStops(fill, dobra::evenly({dobra::rgb(0x585756, 0.85 * strength), dobra::rgb(0x292a2d, 0.85 * strength), dobra::rgb(0x101114, 0.85 * strength)}));
         canvas.FillPath(&fill, &shape);
         box(canvas, r, radius, dobra::rgb(0xffffff, lit), dobra::rgb(0xffffff, 0.3 * strength));
     }
@@ -1066,15 +1090,22 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
     const bool hover = g->hovered == item.window;
     switch (item.kind) {
     case Kind::Subtitle: write(dc, item.text, r, Body, t.text2, kWrapped); return;
-    case Kind::StoryTitle: write(dc, item.text, r, storyTitleFace(), t.text, kWrapped); return;
+    case Kind::StoryTitle: {
+        RECT line = r;
+        for (const std::wstring& words : titleLines(item.text, storyTitleFace(), r.right - r.left)) {
+            write(dc, words, line, storyTitleFace(), t.text, DT_SINGLELINE | DT_NOCLIP);
+            line.top += titlePitch(storyTitleFace());
+        }
+        return;
+    }
     case Kind::StoryBody: write(dc, item.text, r, storyBodyFace(), t.soft, kWrapped); return;
     case Kind::StoryDetail: write(dc, item.text, r, Small, t.soft, kWrapped); return;
     case Kind::Scene: {
         Graphics canvas(dc);
         smooth(canvas);
-        if (item.look == L"calendar") settings_setup::drawCalendarScene(canvas, r, item.value, t.light, g->dpi);
+        if (item.look == L"calendar") settings_setup::drawCalendarScene(canvas, r, item.value);
         else if (item.look == L"calculator") settings_setup::drawCalculatorScene(canvas, r, item.value == L"1", t.light, g->dpi);
-        else if (item.look == L"completion") settings_setup::drawCompletionScene(canvas, r, t.accent, t.light, g->dpi);
+        else if (item.look == L"completion") settings_setup::drawCompletionScene(canvas, r, g->dpi);
         return;
     }
     case Kind::FooterHint: {
@@ -1271,7 +1302,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             smooth(canvas);
             const double capsule = (face.bottom - face.top) / 2.0 * 96 / g->dpi;
             if (isPrimary(item)) {
-                drawPrimary(canvas, face, item.enabled ? 1 : 0.46, item.enabled && (hover || down) ? (down ? 0.16 : 0.07) : 0);
+                drawPrimary(canvas, face, item.enabled ? 1 : 0.48, item.enabled && (hover || down) ? (down ? 0.16 : 0.07) : 0);
             } else if (isBack(item)) {
                 box(canvas, face, capsule, t.face, t.line);
                 if (!t.highContrast && (hover || down)) box(canvas, face, capsule, t.face);
@@ -2086,8 +2117,8 @@ void place() {
             rightWidths.push_back(w);
             rightTotal += w + s(2 * kRing);
         }
-        if (rightButtons.size() > 1) rightTotal += s(10) * static_cast<int>(rightButtons.size() - 1);
-        int rx = mainRect.right - footMargin - rightTotal;
+        if (rightButtons.size() > 1) rightTotal += s(14 - 2 * kRing) * static_cast<int>(rightButtons.size() - 1);
+        int rx = mainRect.right - footMargin + s(kRing) - rightTotal; // the room for the focus mark is past the margin
         for (size_t idx = 0; idx < rightButtons.size(); ++idx) {
             Item& btn = *rightButtons[idx];
             const int w = rightWidths[idx], h = s(isPrimary(btn) ? 48 : 32);
@@ -2112,16 +2143,18 @@ void place() {
         const int side = s(wide ? settings_setup::kSetupSideWide : settings_setup::kSetupSideNarrow);
         const int pageW = static_cast<int>(mainRect.right);
         const auto layoutStory = [&](int sx, int sw, int sy) -> int {
-            int y = sy;
+            int y = sy, after = 0;
             const Face titleFace = storyTitleFace();
             for (Item& item : items) {
                 if (!item.story) continue;
                 const Face face = item.kind == Kind::StoryTitle ? titleFace : item.kind == Kind::StoryBody ? storyBodyFace() : Small;
-                const SIZE sz = measure(item.text, face, sw);
+                SIZE sz = measure(item.text, face, item.kind == Kind::StoryTitle ? 0 : sw);
+                if (item.kind == Kind::StoryTitle) sz.cy += titlePitch(face) * static_cast<int>(titleLines(item.text, face, sw).size() - 1);
                 item.at = {sx, y, sx + sw, y + sz.cy};
-                y += sz.cy + s(item.kind == Kind::StoryTitle ? 14 : 10);
+                after = s(item.kind == Kind::StoryTitle ? 14 : item.kind == Kind::StoryBody ? 16 : 10);
+                y += sz.cy + after;
             }
-            return y > sy ? y - s(10) : sy;
+            return y - after;
         };
 
         const bool hasAside = std::any_of(items.begin(), items.end(), [](const Item& item) { return item.aside; });
@@ -2134,7 +2167,9 @@ void place() {
             const int ctrlRight = pageW - side;
             const int ctrlEnd = placeFlow(items, ctrlLeft, ctrlRight, s(8), true);
             const int storyH = storyEnd - s(8), ctrlH = ctrlEnd - s(8);
-            const int visibleH = pageH - s(24);
+            // The pictures of the first and the last step stand 8 points higher, in the middle of the window's own room as on the Mac.
+            const bool picture = std::any_of(items.begin(), items.end(), [](const Item& item) { return item.look == L"calendar" || item.look == L"completion"; });
+            const int visibleH = pageH - s(picture ? 40 : 24);
             // Center the story inside the visible viewport so long scrollable stages (like Providers) never push the story off screen.
             const int storyShift = (std::max)(0, (visibleH - storyH) / 2);
             const int ctrlShift = ctrlH < visibleH ? (visibleH - ctrlH) / 2 : 0;
