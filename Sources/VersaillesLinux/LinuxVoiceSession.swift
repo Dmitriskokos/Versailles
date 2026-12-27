@@ -228,6 +228,8 @@ extension WindowsSessionAssembly {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
         dependencies.sound = listeningVolume
+        dependencies.soundSilencer = listeningVolume
+        dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
         // Behind a locked screen no microphone opens and no request begins.
         dependencies.confirmPresent = { [voiceSession] in voiceSession.isPresent() }
     }
@@ -263,7 +265,8 @@ extension WindowsSessionAssembly {
             audioOutput: assistantSpeakers,
             hostTime: { WindowsAudioInput.hostTimeNanos() },
             releasedAt: { [tail] in tail.releasedAt },
-            voiceHeard: { MicrophoneVoiceMemory().learn($0) }
+            voiceHeard: { MicrophoneVoiceMemory().learn($0) },
+            onTheirWay: onTheirWay
         )), soundPlaying: { [soundPlaying] in soundPlaying() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
@@ -276,7 +279,7 @@ extension WindowsSessionAssembly {
             isItsTargetHere: { [weak self] in await self?.hasItsTarget($0, measured: $1) == true },
             wordsCount: { [uiHost] in uiHost?.invocationGivesWay() ?? true },
             heard: { [voiceSession] event in voiceSession.invocation.state.withLock { $0.hears }?(event) },
-            hears: { [voiceSession] in voiceSession.openWindow.hear($0) }, recognizer: recognizer)
+            hears: { [voiceSession] in voiceSession.openWindow.hear($0) }, recognizer: recognizer, onTheirWay: onTheirWay)
         // While a request runs, the same microphone hears only what stops it, and over a question its answer. Only with a
         // recognizer on this computer: nobody asked for that sound to go anywhere.
         let stopListener = parakeet.map { engine in
@@ -284,7 +287,7 @@ extension WindowsSessionAssembly {
                 audioInput: listening.commands, recognizer: ParakeetSentences(inference: engine),
                 mayOpenMicrophone: { [voiceSession] in !voiceSession.isAway && versailles_win_has_microphone() != 0 },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
-                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
+                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         }
         return Voice(io: voice, stopListener: stopListener, speechToText: speechToText is UnavailableSpeechToTextProvider ? nil : speechToText)
     }
@@ -298,7 +301,8 @@ extension WindowsSessionAssembly {
             await conversation?.handle($0)
             await requests.handle($0)
         }
-        voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) }))
+        voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
+                              heard: { await coordinator.heard($0) }))
         if let voice { await actBeforeTheEnd(of: coordinator, over: voice) { await tell(.stateChanged($0)) } }
         let said = voice?.events
         followTheHands()
