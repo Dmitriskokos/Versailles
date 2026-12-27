@@ -92,6 +92,17 @@ struct OpenThenActTests {
         }
     }
 
+    /// The wait for the player would go to its end, and the rest to the model, with the reason lost.
+    @Test("a screen that locks while the video is waited for ends the request with that reason", arguments: VideoBrowser.all)
+    func locksWhileWaiting(browser: VideoBrowser) async {
+        for (text, locks) in [(Self.pausing[0], 500), ("abre o vídeo do gato astronauta e avança 1 minuto", 500), (Self.pausing[0], 2_500)] {
+            let page = VideoStand.Page(browser: browser, isList: true, takes: .seconds(2), startsByItself: false, locks: .milliseconds(locks))
+            let did = await VideoSession.say(text, page)
+            #expect(did.asked == 0 && did.done == ["title0"] && did.shown.contains(ScreenOutOfReach.locked.message()), "\(text) \(locks) \(did)")
+            #expect(!did.shown.contains(OpenThenAct.alreadyStoppedMessage()), "\(did)")
+        }
+    }
+
     @Test("goes to full screen by the video's own button", arguments: VideoBrowser.all)
     func fullScreen(browser: VideoBrowser) async {
         for text in ["abre o vídeo do gato astronauta e coloca em tela cheia", "open the gato astronauta video and put it in full screen"] {

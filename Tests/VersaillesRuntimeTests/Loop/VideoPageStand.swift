@@ -153,6 +153,8 @@ actor VideoStand: Observer {
         var showsTabs = false
         /// The radio opens in a tab that was not there.
         var inANewTab = false
+        /// The screen locks this long after the video was pressed: nothing is read of it from then on.
+        var locks: Duration?
         /// What the page of the video is called, where that is not its name.
         var pageTitle = VideoStand.title
     }
@@ -311,15 +313,18 @@ actor VideoStand: Observer {
         return browser.page(page.pageTitle, elements)
     }
 
-    private func reading() -> ObservationUpdate {
+    private var isLocked: Bool { page.locks.flatMap { locks in openedAt.map { time.elapsed >= $0 + locks } } == true }
+
+    private func reading() throws -> ObservationUpdate {
+        if isLocked { throw ScreenOutOfReach.locked }
         (readings, readAfter) = (readings + 1, time.elapsed - doneAt)
         return ObservationUpdate(snapshot: snapshot, generation: 1)
     }
-    func currentObservation() async throws -> ObservationUpdate { reading() }
+    func currentObservation() async throws -> ObservationUpdate { try reading() }
     func reobserve(after action: Action) async throws -> ObservationUpdate {
         // Nothing settled any sooner.
         time.pass(.milliseconds(450))
-        return reading()
+        return try reading()
     }
     func readNow() async throws -> ObservationUpdate {
         if !done.isEmpty, let meanwhile {
@@ -329,7 +334,7 @@ actor VideoStand: Observer {
             // The reading comes back only after it.
             await task.value
         }
-        return reading()
+        return try reading()
     }
 }
 

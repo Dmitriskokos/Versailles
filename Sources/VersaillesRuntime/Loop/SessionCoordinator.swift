@@ -5114,8 +5114,13 @@ public actor SessionCoordinator {
 
     /// The screen this instant, with no picture where the observer can do without one.
     private func treeAsItIs() async -> ObservationUpdate? {
+        (try? await treeOrWhyNot()) ?? nil
+    }
+
+    /// The same, and a screen that nobody may read now says why: what is waited for on it would never come.
+    private func treeOrWhyNot() async throws(ScreenOutOfReach) -> ObservationUpdate? {
         if let tree = await dependencies.observer.treeNow() { return tree }
-        return try? await dependencies.observer.readNow()
+        do { return try await dependencies.observer.readNow() } catch let reason as ScreenOutOfReach { throw reason } catch { return nil }
     }
 
     /// The turn ends asking which item: a short answer goes on with it (`ItemQuestion`). An answer is not asked about again.
@@ -5676,7 +5681,9 @@ public actor SessionCoordinator {
         var isThere = false, isReady = false, isRevealed = false
         var ceiling = min(turnDeadline, timeSource.now().advanced(by: OpenThenAct.pageWait))
         while canContinueGeneration(generation) {
-            if let now = await treeAsItIs(), canContinueGeneration(generation) {
+            let seen: ObservationUpdate?
+            do throws(ScreenOutOfReach) { seen = try await treeOrWhyNot() } catch { return await endHeld(by: error, generation: generation) }
+            if let now = seen, canContinueGeneration(generation) {
                 currentObservation = now
                 observationLacksPicture = true
                 guard await isOnTheVideo(generation: generation) else { return }
@@ -5689,6 +5696,8 @@ public actor SessionCoordinator {
                     if chain.pauses {
                         isReady = await playbackStarted(soundBefore: soundBefore == true, screenBefore: before, acted: true, turnDeadline: turnDeadline,
                                                         generation: generation, wait: timeSource.now().duration(to: ceiling))
+                        // The wait looks past a screen that cannot be read: nothing is made of what was last seen on it.
+                        do throws(ScreenOutOfReach) { _ = try await treeOrWhyNot() } catch { return await endHeld(by: error, generation: generation) }
                         guard await isOnTheVideo(generation: generation) else { return }
                         break
                     }
