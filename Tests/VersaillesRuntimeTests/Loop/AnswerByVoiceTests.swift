@@ -155,6 +155,28 @@ struct AnswerByVoiceTests {
             }
         }
 
+        /// Audio as it is heard: the clock goes on with it, and it returns once the listener took it.
+        func hear(loud: Bool, _ milliseconds: Int) async throws {
+            let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+            let session = try #require(await recognizer.sessions.last)
+            let samples = (0..<320).map { Int16(loud ? ($0 % 40 < 20 ? 8_000 : -8_000) : 0) }
+            for _ in 0..<(milliseconds / 20) {
+                time.advance(by: .milliseconds(20))
+                audio.deliver(AudioChunk(format: format, data: samples.withUnsafeBufferPointer { Data(buffer: $0) }, hostTimeNanos: time.host))
+                let end = AudioChunk(format: format, data: Data(), hostTimeNanos: time.host + 1)
+                audio.deliver(end)
+                try #require(await waitUntil { session.emptyChunkTaken == end.hostTimeNanos })
+            }
+        }
+
+        /// A final text that tells no times of its words.
+        func write(_ text: String) async throws {
+            let session = try #require(await recognizer.sessions.last)
+            let before = await listener.weighedForTesting
+            session.say(text, isFinal: true)
+            #expect(await waitUntil { await listener.weighedForTesting > before }, "\(text)")
+        }
+
         /// The shortcut goes down over the question, and `words` are said with it held.
         func hold(_ words: String, _ heard: Heard = .noProof) async throws {
             let question = try #require(await coordinator.pendingQuestion)
@@ -204,6 +226,60 @@ struct AnswerByVoiceTests {
     }
 
     // MARK: Yes and no
+
+    @Test("with no times of its words, a text began with the first voice heard since the text before", arguments: [true, false])
+    func untimed(saidBefore: Bool) async throws {
+        let bench = Bench(["Enviar", "Excluir permanentemente"])
+        // By name, one microphone stays open across the questions of the request.
+        let turn = await bench.ask(.wakePhrase)
+        await bench.listening()
+        let first = try #require(await bench.coordinator.pendingQuestion)
+        let sessions = await bench.recognizer.sessions.count
+        try await bench.hear(loud: false, 400)
+        if saidBefore {
+            try await bench.hear(loud: true, 600)
+            // Long enough for a voice with no words to be taken for a noise.
+            try await bench.hear(loud: false, 1_800)
+        }
+        await bench.coordinator.resolveConfirmation(id: first, approved: true)
+        await bench.asked(2)
+        try #require(await waitUntil { let now = await bench.coordinator.pendingQuestion; return now != nil && now != first })
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        #expect(await bench.recognizer.sessions.count == sessions)
+        try await bench.write("Versailles yes")
+        #expect(await waitUntil { let runs = await bench.executor.executedSteps.count, hints = await bench.overlay.hints; return runs > 1 || !hints.isEmpty })
+        #expect(await bench.executor.executedSteps.count == (saidBefore ? 1 : 2))
+        #expect(await bench.overlay.hints == (saidBefore ? [Bench.line(.saidBeforeTheQuestion)] : []))
+        await bench.coordinator.stop()
+        await turn.value
+    }
+
+    @Test("a voice heard with no question up is one of those")
+    func untimedWithNoQuestion() async throws {
+        let bench = Bench()
+        let answers = Box<[SpokenAnswer]>([])
+        let commands = await bench.listener.open(locale: "pt-BR", during: .request)
+        let reading = Task {
+            for await case let .answer(answer) in commands { answers.update { $0.append(answer) } }
+        }
+        try #require(await waitUntil { await bench.listener.gaveAudioForTesting })
+        try await bench.hear(loud: false, 400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 200)
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        let shown = bench.time.source.now()
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        try #require(await waitUntil { !answers.value.isEmpty })
+        let answer = try #require(answers.value.first)
+        #expect(try #require(SpeechSpan(answer, now: bench.time.source.now()).hadBegun) < shown)
+        await bench.listener.close()
+        await reading.value
+    }
 
     @Test("with the text of the screen in the request, the word alone approves in silence, whatever is asked", arguments: [
         ("Enviar", "sim"), ("Send", "yes"), ("Pagar agora", "Sim."), ("Comprar", "sim"), ("Excluir", "pode"), ("Excluir permanentemente", "sim"),

@@ -134,7 +134,8 @@ struct SpeechSpan: Hashable, Sendable {
     init(_ answer: SpokenAnswer, now: Instant) {
         let end = min(answer.ended ?? now, now)
         // A short word, or one just heard, may be over sooner than that.
-        self.init(began: answer.isGuessed || answer.began > end ? nil : min(answer.began + Self.slack, end), end: end, hadBegun: answer.began)
+        self.init(began: answer.isGuessed || answer.began > end ? nil : min(answer.began + Self.slack, end), end: end,
+                  hadBegun: min(answer.mayHaveBegun ?? answer.began, answer.began))
     }
 
     /// The first moment in which it may have begun.

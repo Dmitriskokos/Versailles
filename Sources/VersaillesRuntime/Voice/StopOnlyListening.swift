@@ -439,6 +439,8 @@ public actor StopOnlyListener: StopOnlyListening {
     private var askedAt: ContinuousClock.Instant?
     /// Tells when the person stopped talking, while a question waits.
     private var voice = VoiceEndpointingDetector()
+    /// Hears every voice, with a question up or not (`WordsStart.unwritten`).
+    private var everyVoice = VoiceEndpointingDetector()
     private var voiceEndedAt: ContinuousClock.Instant?
     /// The first audio `voice` was given. Who talked already by then began before it, and nobody knows when.
     private var voiceHeardFrom: UInt64?
@@ -663,6 +665,7 @@ public actor StopOnlyListener: StopOnlyListening {
         textEnded()
         cutAt = nil
         wordsStart = WordsStart()
+        everyVoice = VoiceEndpointingDetector()
         listenForTheEnd()
         connection &+= 1
         let current = connection
@@ -913,7 +916,13 @@ public actor StopOnlyListener: StopOnlyListening {
     /// silent, or, over sound, when no word comes after an answer, the recognizer is asked for all it heard, and only that
     /// text answers.
     private func wantsTheFinal(after chunk: AudioChunk, in opening: UInt64) -> Bool {
-        guard generation == opening, question != nil, activity != .scroll else { return false }
+        guard generation == opening, activity != .scroll else { return false }
+        switch everyVoice.ingest(chunk) {
+        case let .userSpeechStarted(onset)?: wordsStart.heardAVoice(in: onset, lasting: ReplyHeldAudio.duration(of: chunk))
+        case .endpointReached?: everyVoice.reset()
+        case nil: break
+        }
+        guard question != nil else { return false }
         let now = clock.now()
         if let ended = voiceEndedAt {
             // A noise: no words came of it.
@@ -982,6 +991,8 @@ public actor StopOnlyListener: StopOnlyListening {
         var said = SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
                                 wordTimes: times, earliestStart: start, question: question?.id)
         said.wasRaised = wasRaised
+        // With no times, the voice heard last may not be the one these words were said with.
+        if times == nil { said.mayHaveBegun = wordsStart.unwritten.flatMap(instant).map { $0 - Self.wordStartError } }
         return (said,
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))
     }
