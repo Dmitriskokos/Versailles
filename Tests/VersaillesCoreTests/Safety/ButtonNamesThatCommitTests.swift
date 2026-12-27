@@ -28,7 +28,7 @@ struct ButtonNamesThatCommitTests {
                 // "Assinar" alone is also how one subscribes, which spends money. "Sign" is not.
                 if before.contains(.payOrBuy), known.contains(/(?i)assinar$|assinar aqui/) { continue }
                 let mine = Self.judge(name, by: speaker, origin: origin, before: before, asks: asks), other = Self.judge(known, by: speaker, origin: origin, before: before, asks: asks)
-                #expect(mine.verdict == other.verdict && mine.risk == other.risk && mine.reasons == other.reasons && mine.voiceApproval == other.voiceApproval, "\(speaker) \(origin) \(before.count) \(asks)")
+                #expect(mine.verdict == other.verdict && mine.risk == other.risk && mine.reasons == other.reasons && mine.voiceConfirmationAllowed == other.voiceConfirmationAllowed, "\(speaker) \(origin) \(before.count) \(asks)")
             }
         }
         #expect(Self.judge(name, by: .person, origin: .untrusted).verdict == .block, "what a page wrote is refused")
