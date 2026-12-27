@@ -92,12 +92,10 @@ struct SeenDoneTests {
 
     @Test("Other words, only some of them, or more to do after them", arguments: [
         ("abre o app Editor de Texto e escreve bom dia pessoal", "bom dia"), ("abre o app Editor de Texto e escreve bom dia pra Ana", "bom dia"),
-        ("abre o app Editor de Texto, escreve bom dia e salva", "bom dia"), ("abre o app Editor de Texto, escreve bom dia e copia tudo", "bom dia"),
-        ("abre o app Editor de Texto e escreve bom dia, depois fecha", "bom dia"), ("open Notes, write good morning and send it to Ana", "good morning"),
         ("abre o app Editor de Texto e escreve bom dia em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
         ("abre o Editor de Texto e escreve um número negativo -5", "5"), ("open Notes and write good morning twice", "good morning"), ("abre as Notas e escreve 3,5", "35"),
         ("abre o Editor de Texto, maximiza a janela e escreve bom dia", "bom dia"),
-        ("abre o Editor de Texto e escreve bom dia e manda pra Ana", "bom dia"), ("abre o Editor de Texto, escreve bom dia e traduz tudo", "bom dia"),
+        ("abre o Editor de Texto, escreve bom dia e traduz tudo", "bom dia"),
         ("abre o Editor de Texto e escreve bom dia e depois faz um resumo", "bom dia"), ("open Notes and write three reasons to travel", "good morning"),
         ("abre o Editor de Texto e escreve bom dia e traduz em inglês", "good morning"), ("open Notes and write good morning twice", "good morning"),
         ("abre o Editor de Texto e faz um resumo e escreve bom dia", "bom dia"),
@@ -106,6 +104,17 @@ struct SeenDoneTests {
         let run = await MacInFront(answers: ["type \"\(typed)\" @e2", "done"]).run(request)
         #expect(run.typed == [typed])
         #expect(run.calls == 2)
+    }
+
+    @Test("What was asked after the text and never done is asked for once, and then the person is told", arguments: [
+        ("abre o app Editor de Texto, escreve bom dia e salva", "salva"), ("abre o app Editor de Texto, escreve bom dia e copia tudo", "copia tudo"),
+        ("abre o app Editor de Texto e escreve bom dia, depois fecha", "fecha"), ("abre o Editor de Texto e escreve bom dia e manda pra Ana", "manda pra Ana"),
+        ("open Notes, write bom dia and send it to Ana", "send it to Ana"),
+    ])
+    func moreAfterTheWords(_ request: String, _ left: String) async {
+        let run = await MacInFront(answers: ["type \"bom dia\" @e2", "done"]).run(request)
+        #expect(run.typed == ["bom dia"] && run.calls == 3)
+        #expect(run.errors == [SpokenMessages.partNotDone(left)])
     }
 
     @Test("A sheet to save is open over the text, the page still loads, the screen was not read to its end, or another application came to the front",
@@ -207,7 +216,7 @@ struct SeenDoneTests {
     @Test("No result yet, another one, one that was there before, or one the display cuts", arguments: [
         ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8", "type \"12*9=\"", "108", "0"),
         ("abre o app Calculadora e faz 12 vezes 8", "type \"12*8=\"", "96", "96"), ("abre o app Calculadora e faz 10 dividido por 3", "type \"10/3=\"", "3,3333333", "0"),
-        ("abre o app Calculadora e faz 12 vezes 8 e copia o resultado", "type \"12*8=\"", "96", "0"), ("open the app Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
+        ("open the app Calculator and do 12 times 8 and then add 3", "type \"12*8=\"", "96", "0"),
         ("abre o app Calculadora, me diz quanto é 12 vezes 8", "type \"12*8=\"", "96", "0"),
         ("open the app Calculator, tell me what is 12 times 8", "type \"12*8=\"", "96", "0"),
         ("abre o app Calculadora e faz 12 vezes 8, quanto dá?", "type \"12*8=\"", "96", "0"), ("abre o app Calculadora e faz 12 vezes 8 dá quanto", "type \"12*8=\"", "96", "0"),
@@ -220,11 +229,26 @@ struct SeenDoneTests {
 
     @Test("The page still loads, a question opened over it, nothing changed, or there is more to do", arguments: [
         ("abre o example.com e clica em Continuar", "loading"), ("abre o example.com e clica em Continuar", "dialog"), ("abre o example.com e entra no primeiro", "page"), ("abre o example.com e clica em Continuar", "same"),
-        ("abre o example.com, clica em Continuar e preenche o nome", "page"), ("open example.com, click Continuar and accept it", "page"), ("abre o example.com e clica em Aceitar", "page"),
+        ("abre o example.com e clica em Aceitar", "page"),
     ])
     func notThePress(_ request: String, _ after: String) async {
         let run = await MacInFront(answers: ["click @e3", "done"], show: { _, done in MacInFront.site(done, after: after) }).run(request)
         #expect(run.calls == 2)
+    }
+
+    @Test("What was asked of the page the press opened is asked for once, and then the person is told", arguments: [
+        ("abre o example.com, clica em Continuar e preenche o nome", "preenche o nome"), ("open example.com, click Continuar and accept it", "accept it"),
+    ])
+    func moreAfterThePress(_ request: String, _ left: String) async {
+        let run = await MacInFront(answers: ["click @e3", "done"], show: { _, done in MacInFront.site(done, after: "page") }).run(request)
+        #expect(run.calls == 3 && run.errors == [SpokenMessages.partNotDone(left)])
+    }
+
+    @Test("A sum to be copied, and nothing was copied")
+    func sumNotCopied() async {
+        let run = await MacInFront(answers: ["type \"12*8=\"", "done"], show: { MacInFront.calculator($0, $1, result: "96", before: "0") })
+            .run("abre o app Calculadora e faz 12 vezes 8 e copia o resultado")
+        #expect(run.calls == 3 && run.errors == [SpokenMessages.partNotDone("copia o resultado")])
     }
 
     @Test("A title to write as well has its own way, and what is not whole is not read", arguments: [

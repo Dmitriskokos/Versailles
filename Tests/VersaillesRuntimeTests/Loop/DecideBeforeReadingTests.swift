@@ -193,7 +193,8 @@ struct DecideBeforeReadingTests {
         let harness = LoopTestHarness(observer: observer, router: router, executor: FakeStepExecutor())
         await harness.coordinator.runTurn(transcript: LoopTestFixtures.transcript("abre o Mapas e clica em Enviar"))
         #expect(await observer.currentCount == 0, "nothing read before the opening")
-        #expect(await router.continuationContexts.map { $0.snapshot?.windowTitle } == ["Nova"])
+        // The second time is for the press the model did not make.
+        #expect(await router.continuationContexts.map { $0.snapshot?.windowTitle } == ["Nova", "Nova"])
         await harness.coordinator.stop()
     }
 

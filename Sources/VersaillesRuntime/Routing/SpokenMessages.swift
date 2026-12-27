@@ -328,6 +328,15 @@ public enum SpokenMessages: Sendable {
             : "I didn't understand the request “\(shown)”. I did nothing."
     }
 
+    /// The request ended with `part` of it not done. What is never typed for the person is not shown back either.
+    static func partNotDone(_ part: String) -> String {
+        guard !WithheldRequestData.isNamed(in: Set(RequestHints.words(part))) else {
+            return appText("Não terminei: faltou a última parte do pedido.", "I did not finish: the last part of the request is still to be done.")
+        }
+        let shown = shortened(AnswerText.withoutPasswords(part), maxCharacters: 60)
+        return appText("Não terminei: faltou “\(shown)”.", "I did not finish: “\(shown)” is still to be done.")
+    }
+
     /// OpenCode answered, and what is missing is in the person's account.
     public static func openCodeRefusal(
         _ refusal: OpenCodeRefusal, preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current

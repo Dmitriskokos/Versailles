@@ -31,6 +31,10 @@ enum EndCheck {
         let system: HostSystem
         private let goesOn: Bool
         private(set) var isSpent = false
+        /// The part the last new round was asked for. The one after it is another thing to do, with a round of its own.
+        private(set) var partAsked: LaterPart?
+        /// The request's own steps that ran while it was still being said.
+        private var ranAhead: [RepeatedStepGuard.Worked] = []
         private var doubted: PlannedStep?
         private var round = 0
         /// The screen each answer was asked on.
@@ -53,13 +57,34 @@ enum EndCheck {
         func doubt(_ end: End, now: AccessibilitySnapshot?, worked: [RepeatedStepGuard.Worked], copies: Int?) -> Doubt? {
             EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
-                now: now, worked: worked, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } }, goesOn: goesOn
+                now: now, worked: worked, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
+                goesOn: goesOn
             ))
+        }
+
+        mutating func ranAhead(_ action: Action) {
+            ranAhead.append(.init(action: action, scene: StepScene(), changedScreen: true, round: 0, byModel: false))
+        }
+
+        /// Whether `doubt` gets a new round: the one of the request, or the one of a part further on than the last one asked for.
+        func mayAsk(for doubt: Doubt) -> Bool {
+            guard case let .partLeft(part) = doubt else { return !isSpent }
+            return part.index > partAsked?.index ?? 0
+        }
+
+        /// Whether the round asked for a part that is left does again what the request has done: opens the same page, or sends, pays or deletes.
+        func repeats(_ action: Action, scene: StepScene, focusTakesText: Bool, after worked: [RepeatedStepGuard.Worked], round: Int) -> Bool {
+            guard let partAsked else { return false }
+            if partAsked.opensAgain(action, after: ranAhead + worked, round: round) { return true }
+            let asked = ConfirmationCategoryPolicy.requestedCategories(in: partAsked.text)
+            return asked.isDisjoint(with: ConfirmationCategoryPolicy.requestedCategories(in: scene.targetName))
+                && RepeatedStepGuard.repeatsForGood(action, scene: scene, focusTakesText: focusTakesText, after: worked, round: round, on: system)
         }
 
         /// The note the new round is asked with, in the place of `end`.
         mutating func spend(on doubt: Doubt, of end: PlannedStep) -> String {
             isSpent = true
+            if case let .partLeft(part) = doubt { partAsked = part }
             doubted = end
             return doubt.note(on: system)
         }
@@ -82,6 +107,8 @@ enum EndCheck {
         var now: AccessibilitySnapshot?
         /// Every step that acted, in order.
         var worked: [RepeatedStepGuard.Worked] = []
+        /// What ran while the request was still being said.
+        var ranAhead: [RepeatedStepGuard.Worked] = []
         /// The answer being ended.
         var round = 0
         /// Whether something was copied since the request began; nil when nobody can tell.
@@ -100,11 +127,15 @@ enum EndCheck {
         case offered(String)
         /// It asks whether to do more of what was just done, and the request goes on from it (`goesOn`).
         case offeredMore(String)
+        /// A step led to another page, and what was asked to be done there was not tried.
+        case partLeft(LaterPart)
+
+        var isPartLeft: Bool { if case .partLeft = self { true } else { false } }
 
         /// Seen on the screen, which may be a moment behind: it is read again before it is held against the end.
         var isReadOnTheScreen: Bool {
             switch self {
-            case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder: true
+            case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder, .partLeft: true
             case .nothingCopied, .unseen, .offered, .offeredMore: false
             }
         }
@@ -136,6 +167,8 @@ enum EndCheck {
             if let pasted = wroteNothing(seen) { return .nothingWritten(pasted: pasted) }
             if !savingWords.isDisjoint(with: words), asksToSave(seen.now) { return .saveStillAsked }
             if RequestHints.asksForAReminderInTime(words), !showsTheTime(words, seen) { return .noTimeOnReminder }
+            if let part = LaterPart.left(of: request, after: seen.ranAhead + seen.worked, on: seen.now,
+                                         isTold: !asksToBeTold(words) && !leftUntold(request, words, seen)) { return .partLeft(part) }
             if asksToBeTold(words) || onlyOpenedTheWay(words, seen) || leftUnanswered(words, seen) || leftUntold(request, words, seen) || leftBlank(words, seen)
                 || leftUnwritten(request, seen) { return .unseen }
             return changedNothing(seen) ? .nothingChanged : nil
@@ -561,6 +594,11 @@ extension EndCheck.Doubt {
             "Your last answer did nothing and said: \"\(PlannerRoundPolicy.oneLine(text))\" The request goes on from the one just done, so the "
                 + "answer is yes: do the same again with it now, in the same place, after what is already there. Add nothing of your own, and do "
                 + "nothing the request does not ask for."
+        case let .partLeft(part):
+            // Its verb alone: the request is above, and what it says to type is told once.
+            "This part of the request is not done yet: the one that begins with \"\(RequestHints.words(part.text).first ?? "")\" (part \(part.index + 1)). This is the "
+                + "screen as it is now: do that part here, and what comes after it. What <history> shows is done: never open, send, buy or delete it again. "
+                + "What it asks to be told goes in answer. If this screen shows that it cannot be done, or that it is already so, say that in answer."
         }
     }
 
@@ -580,6 +618,8 @@ extension EndCheck.Doubt {
             appText("Não vi a data no lembrete. Confira se ela ficou marcada.", "I did not see the date on the reminder. Check that it was set.")
         case .unseen, .offered, .offeredMore:
             nil
+        case let .partLeft(part):
+            SpokenMessages.partNotDone(part.text)
         }
     }
 
@@ -594,6 +634,7 @@ extension EndCheck.Doubt {
         case .unseen: "unseen"
         case .offered: "offered"
         case .offeredMore: "offered-more"
+        case .partLeft: "part-left"
         }
     }
 }

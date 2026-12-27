@@ -241,7 +241,7 @@ struct EarlyRoundTests {
 
     @Test("a change announced meanwhile ends the call at once, and there is no second early one")
     func changeAnnounced() async throws {
-        let session = makeSession(["click @a\n", nil, "done\n"])
+        let session = makeSession(["click @a\n", nil, "click @b\ndone\n"])
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.requests.count == 2 })
@@ -257,7 +257,7 @@ struct EarlyRoundTests {
 
     @Test("a call refused before the wait is over is asked again, as if it had never been made")
     func refused() async throws {
-        let session = makeSession(["click @a\n", "!", "done\n"])
+        let session = makeSession(["click @a\n", "!", "click @b\ndone\n"])
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.answered == 2 })
@@ -270,7 +270,7 @@ struct EarlyRoundTests {
 
     @Test("a call refused only after the round took it is asked again too")
     func refusedAfterwards() async throws {
-        let session = makeSession(["click @a\n", nil, "done\n"])
+        let session = makeSession(["click @a\n", nil, "click @b\ndone\n"])
         await session.observer.onWait { early in
             await show(second, early, until: session.writer)
             #expect(await waitUntil { session.writer.requests.count == 2 })

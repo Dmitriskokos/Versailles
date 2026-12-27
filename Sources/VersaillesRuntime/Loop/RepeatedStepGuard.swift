@@ -19,6 +19,8 @@ enum RepeatedStepGuard {
         var byModel = true
         /// Its line in the history the model is shown.
         var stepID: UUID?
+        /// Another page, application or window came with it, or with the wait after it.
+        var leads = false
     }
 
     enum Kind: Equatable, Sendable {
@@ -51,6 +53,14 @@ enum RepeatedStepGuard {
             done += 1
         }
         return done >= asked
+    }
+
+    /// Whether `action` would send, pay for or delete, in a later answer, what an earlier one already did, whatever ran in between.
+    static func repeatsForGood(
+        _ action: Action, scene: StepScene, focusTakesText: Bool, after worked: [Worked], round: Int, on system: HostSystem = .current
+    ) -> Bool {
+        kind(of: action, scene: scene, focusTakesText: focusTakesText, on: system) == .once
+            && worked.contains { $0.round < round && isSame(action, scene, $0) }
     }
 
     /// The same plain key, alone in this many answers of the model in a row, is a request already done.
