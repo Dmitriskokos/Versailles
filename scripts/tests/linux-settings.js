@@ -31,6 +31,8 @@ if (voice.get_y() !== general.get_y() || voice.get_x() >= general.get_x() || gen
     throw new Error('Both sections must sit side by side above the selected page');
 const written = words[0].get_pango_context();
 if (written.load_font(written.get_font_description()).describe().get_family() !== 'Adwaita Sans') throw new Error('The window has the face that comes with it');
+// The measures below are those of GNOME, whose font a computer may not use: in this process alone, and after the face was looked at.
+Gtk.Settings.get_default().gtk_font_name = 'Adwaita Sans 11';
 
 /** Draws one description again and says where each word is. */
 function draw(description, page, height = 554) {

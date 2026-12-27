@@ -131,11 +131,13 @@ struct LinuxQuestionTests {
         let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
         await overlay.giveMoreTime(to: UUID(), until: Date().addingTimeInterval(60))
-        await overlay.giveMoreTime(to: question.id, until: Date().addingTimeInterval(20))
+        let until = Date().addingTimeInterval(20)
+        await overlay.giveMoreTime(to: question.id, until: until)
         await gnome.wasAsked("MoreTime")
-        // The seconds are what is left when it is asked, which on a busy computer is a little later.
+        // The seconds are what is left when it is asked, which on a busy computer is later: no less than what is left by now.
+        let left = max(1, Int(until.timeIntervalSinceNow.rounded(.up)))
         let asked = gnome.everythingAsked.filter { $0.method == "MoreTime" }.map { try? JSONDecoder().decode([String: Int].self, from: Data($0.arguments.utf8)) }
-        #expect(asked.count == 1 && asked.first??.keys.elementsEqual(["seconds"]) == true && (18...20).contains(asked.first??["seconds"] ?? 0), "\(asked)")
+        #expect(asked.count == 1 && asked.first??.keys.elementsEqual(["seconds"]) == true && (left...20).contains(asked.first??["seconds"] ?? 0), "\(asked)")
         gnome.tell("stop")
         _ = await approved.value
         host.stop()

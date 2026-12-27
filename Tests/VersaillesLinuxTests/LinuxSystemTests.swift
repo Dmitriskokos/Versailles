@@ -375,7 +375,9 @@ struct LinuxSystemTests {
           .timeLimit(.minutes(1)), arguments: After.allCases)
     func keptInItsPlace(_ after: After) async throws {
         let desktop = Desktop(), gnome = FakeShell(reply: { desktop.reply($0) }, picture: nil)
-        let placed = PlacedWindows(limit: .milliseconds(1_500), rest: .milliseconds(100)), shell = GnomeShell(bus: gnome.way)
+        // Both on the real clock, and both far from what a busy computer takes: the window is watched for longer than any change takes to be
+        // told (12 s were measured), and it rests for much longer than the 20 ms between two changes in a row, however late they come.
+        let placed = PlacedWindows(limit: .seconds(20), rest: .seconds(1)), shell = GnomeShell(bus: gnome.way)
         let command = LinuxWindowCommand(shell: shell, placed: placed), app = AppRef(bundleID: nil, name: "Terminal", pid: 40)
         @Sendable func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
         func told(_ id: Int = 7) {
