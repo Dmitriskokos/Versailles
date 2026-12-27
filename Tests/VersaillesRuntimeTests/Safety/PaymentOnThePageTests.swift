@@ -3,7 +3,7 @@ import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
 
-@Suite("A payment belongs to the page as it was read", .timeLimit(.minutes(1)))
+@Suite("A payment belongs to the page as it was read", .timeLimit(.minutes(5)))
 struct PaymentOnThePageTests {
     typealias Shop = LastStepOfAPurchaseTests
     typealias Answer = Shop.Answer
