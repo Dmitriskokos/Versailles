@@ -65,6 +65,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     var test = TestHooks()
     private var rebuilding: Task<Void, Never>?
     private var needsRebuild = false
+    private var finishedVoiceModelRemovals = false
     var storedWake: WindowsWakeState?
     private let makePresence: @MainActor @Sendable () -> SessionPresence
     @MainActor private var activePresence: SessionPresence?
@@ -154,6 +155,12 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// Builds a fresh coordinator (providers, router, voice) and starts it.
     /// No-op while a session is alive.
     public func start() async {
+        let firstOpening = stateLock.withLock { () -> Bool in
+            guard !finishedVoiceModelRemovals else { return false }
+            finishedVoiceModelRemovals = true
+            return true
+        }
+        if firstOpening { await finishVoiceModelRemovals() }
         await ensureSession()
         await MainActor.run { [self] in
             if storedWake == nil { applyWakeNow(WakeSettings.load()) }

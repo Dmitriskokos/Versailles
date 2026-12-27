@@ -117,6 +117,11 @@ extension WindowsSessionAssembly {
     public var speakers: WindowsAudioOutput { voice.speakers }
     var voiceModels: WindowsVoiceModels { voice.models }
 
+    /// Finishes voice-model removals left by the previous opening before any session uses the models.
+    private func finishVoiceModelRemovals() async {
+        await voiceModels.finishRemovals()
+    }
+
     // MARK: - In a session
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {

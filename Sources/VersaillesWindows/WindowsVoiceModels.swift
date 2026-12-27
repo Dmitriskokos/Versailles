@@ -102,7 +102,7 @@ actor WindowsVoiceModels {
         case failed(String, Failure)
     }
 
-    enum Failure: Error { case download, space, engine, removal, damaged }
+    enum Failure: Error { case download, space, engine, removal, removalLater, damaged }
 
     enum Command: Equatable {
         case use(String), download(String), remove(String), cancel, off
@@ -122,6 +122,7 @@ actor WindowsVoiceModels {
 
     static let choiceKey = "Versailles.voiceModel"
     static let off = "off"
+    private static let removalMarker = ".versailles-removing"
 
     nonisolated let root: URL?
     private nonisolated(unsafe) let defaults: UserDefaults
@@ -135,6 +136,10 @@ actor WindowsVoiceModels {
     /// Until it ends, the session may still hold the model that was put out of use.
     private var lettingGo: Task<Void, Never>?
     private var moved: (@Sendable () -> Void)?
+    #if DEBUG
+    private var toolRunner: (@Sendable (_ program: String, _ arguments: String, _ folder: URL,
+        _ tick: @Sendable () async -> Void) async throws -> Int32)?
+    #endif
 
     /// `settings`: a suite of its own instead of the app's, in tests.
     init(root: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
@@ -143,6 +148,24 @@ actor WindowsVoiceModels {
         (self.root, self.models) = (root, models)
         defaults = settings.flatMap { UserDefaults(suiteName: $0) } ?? .standard
     }
+
+    /// Finishes every removal left by an earlier opening, one after another. Called once when the app opens.
+    func finishRemovals() async {
+        for model in models where folder(of: model).map(Self.removalIsPending) == true {
+            guard job == nil else { return }
+            phase = .removing(model.id)
+            moved?()
+            await end(of: model, remove(model))
+        }
+    }
+
+    #if DEBUG
+    /// Test-only replacement for the system tools; production always uses `tool` below.
+    func setToolRunnerForTest(_ runner: (@Sendable (_ program: String, _ arguments: String, _ folder: URL,
+        _ tick: @Sendable () async -> Void) async throws -> Int32)?) {
+        toolRunner = runner
+    }
+    #endif
 
     /// `changed`: another model, or none, is in use from now on; its task ends when nobody holds the one before.
     /// `moved`: `phase` is another one.
@@ -236,26 +259,49 @@ actor WindowsVoiceModels {
     }
 
     /// Off first: the engine holds the files it reads. Wait for any load of this folder to finish before deleting files.
-    /// Its two libraries stay in memory until the app closes, so they may stay in the folder; without the model they
-    /// count for nothing and the next download uses them.
     private func remove(_ model: WindowsVoiceModel) async -> Failure? {
         guard let folder = folder(of: model) else { return nil }
         if inUse == model { choose(models.first { $0 != model && isInstalled($0) }?.id ?? Self.off) }
         await lettingGo?.value
+        try? Data().write(to: folder.appendingPathComponent(Self.removalMarker))
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
+        let left = await Self.removeFiles(of: model, in: folder)
+        if left.modelAndIndex.isEmpty {
+            // The engine's libraries may stay mapped until the app closes. Without the model they count for nothing;
+            // the marker makes the next opening try them once more, silently.
+            damaged.remove(model.id)
+            return nil
+        }
+        return .removalLater
+    }
+
+    private static func removalIsPending(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(removalMarker).path)
+    }
+
+    /// Tries every file of the model, its index and the engine. Model and index files get ten tries; a library gets one,
+    /// as before, because it is normally still mapped by the engine until the app closes.
+    private static func removeFiles(of model: WindowsVoiceModel, in folder: URL) async -> (modelAndIndex: [String], libraries: [String]) {
         let files = FileManager.default
-        for name in model.files.reversed().flatMap({ [$0.name, $0.name + ".part"] }) + VoiceModelIndex.files + WindowsVoiceModel.engineParts.keys + [WindowsVoiceModel.engine.name + ".part"] {
+        let modelAndIndex = model.files.reversed().flatMap({ [$0.name, $0.name + ".part"] }) + VoiceModelIndex.files
+        let libraries = Array(WindowsVoiceModel.engineParts.keys) + [WindowsVoiceModel.engine.name, WindowsVoiceModel.engine.name + ".part"]
+        for name in modelAndIndex {
             let url = folder.appendingPathComponent(name)
             for _ in 0..<10 where files.fileExists(atPath: url.path) {
-                if (try? files.removeItem(at: url)) != nil || WindowsVoiceModel.engineParts[name] != nil { break }
+                if (try? files.removeItem(at: url)) != nil { break }
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
+        for name in libraries where files.fileExists(atPath: folder.appendingPathComponent(name).path) {
+            try? files.removeItem(at: folder.appendingPathComponent(name))
+        }
         if (try? files.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? files.removeItem(at: folder) }
-        guard !isInstalled(model) else { return .removal }
-        damaged.remove(model.id)
-        return nil
+        let leftModel = modelAndIndex.filter { files.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        let leftLibraries = libraries.filter { files.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        if leftModel.isEmpty && leftLibraries.isEmpty { try? files.removeItem(at: folder.appendingPathComponent(removalMarker)) }
+        // With only libraries left, the marker stays: the next opening collects them silently.
+        return (leftModel, leftLibraries)
     }
 
     // MARK: - Download
@@ -309,6 +355,7 @@ actor WindowsVoiceModels {
         let files = FileManager.default
         await WindowsParakeet.beginRemoval(of: folder)
         defer { WindowsParakeet.endRemoval(of: folder) }
+        try? files.removeItem(at: folder.appendingPathComponent(removalMarker))
         for name in VoiceModelIndex.files { try? files.removeItem(at: folder.appendingPathComponent(name)) }
         for (name, sha) in WindowsVoiceModel.engineParts {
             let url = folder.appendingPathComponent(name)
@@ -331,6 +378,8 @@ actor WindowsVoiceModels {
     private func fetch(_ model: WindowsVoiceModel) async throws {
         guard let folder = folder(of: model) else { throw Failure.download }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // A new download cancels the pending removal before its first byte; otherwise the next opening would erase it.
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.removalMarker))
         try await Self.removeMismatchedFiles(of: model, in: folder)
         var done: Int64 = 0
         let needed = model.downloadBytes - Self.size(of: folder)
@@ -342,7 +391,7 @@ actor WindowsVoiceModels {
             let packed = try await fetch(WindowsVoiceModel.engine, into: folder, done: done, of: model)
             defer { try? FileManager.default.removeItem(at: packed) }
             let names = WindowsVoiceModel.engineParts.keys.map { "\"\(WindowsVoiceModel.engineFolder)/\($0)\"" }.joined(separator: " ")
-            guard try await Self.tool("tar.exe", "-xf \"\(packed.lastPathComponent)\" --strip-components 2 \(names)", in: folder) == 0,
+            guard try await tool("tar.exe", "-xf \"\(packed.lastPathComponent)\" --strip-components 2 \(names)", in: folder) == 0,
                   WindowsVoiceModel.engineParts.allSatisfy({ Self.sha256(folder.appendingPathComponent($0)) == $1 }) else {
                 throw Failure.engine
             }
@@ -366,7 +415,7 @@ actor WindowsVoiceModels {
             if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
             if Self.bytes(at: part) > file.bytes { try? FileManager.default.removeItem(at: part) }
             if Self.bytes(at: part) < file.bytes {
-                _ = try await Self.tool("curl.exe", arguments, in: folder) {
+                _ = try await tool("curl.exe", arguments, in: folder) {
                     await self.progress((done + Self.bytes(at: part)) * 100 / max(1, model.downloadBytes), of: model)
                 }
             }
@@ -384,7 +433,10 @@ actor WindowsVoiceModels {
         moved?()
     }
 
-    private static func tool(_ program: String, _ arguments: String, in folder: URL, tick: @Sendable () async -> Void = {}) async throws -> Int32 {
+    private func tool(_ program: String, _ arguments: String, in folder: URL, tick: @Sendable () async -> Void = {}) async throws -> Int32 {
+        #if DEBUG
+        if let toolRunner { return try await toolRunner(program, arguments, folder, tick) }
+        #endif
         guard let handle = versailles_win_tool_start(program, arguments, folder.path.replacingOccurrences(of: "/", with: "\\")) else {
             WindowsTrace.log("voice model: \(program) did not start")
             throw Failure.download
@@ -409,6 +461,7 @@ actor WindowsVoiceModels {
 
     private static func size(of folder: URL) -> Int64 {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { $0 != removalMarker }
             .reduce(0) { $0 + bytes(at: folder.appendingPathComponent($1)) }
     }
 }
@@ -433,6 +486,8 @@ extension WindowsVoiceModels.Failure {
                               preferredLanguages: preferredLanguages)
         case .removal: appText("Não deu para remover. Feche o Versailles, abra de novo e tente outra vez.",
                                "Could not remove it. Close Versailles, open it and try again.", preferredLanguages: preferredLanguages)
+        case .removalLater: appText("Alguns arquivos estão em uso. A remoção termina na próxima vez que o app abrir.",
+                                    "Some files are in use. Removal will finish the next time the app opens.", preferredLanguages: preferredLanguages)
         case .damaged: appText("Não deu para carregar esta voz. Os arquivos podem estar estragados.",
                                "Could not load this voice. The files may be damaged.", preferredLanguages: preferredLanguages)
         }
