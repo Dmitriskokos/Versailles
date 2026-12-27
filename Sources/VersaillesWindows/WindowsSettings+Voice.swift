@@ -614,7 +614,7 @@ extension WindowsSettings {
     }
 
     private var recommended: SettingsLine {
-        .status(.accent, text("recomendado para este computador", "recommended for this computer"))
+        .status(.accent, OnboardingStrings.recommendedBadge(locale: .system(preferredLanguages: languages)))
     }
 
     private var wakeLines: [SettingsLine] {

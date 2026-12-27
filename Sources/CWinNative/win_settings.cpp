@@ -1170,7 +1170,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             canvas.FillEllipse(&white, x - knob, middle - knob, knob * 2, knob * 2);
             drawFocus(item.window, canvas, inset(track, -s(kRing)), kSwitchHigh / 2.0 + kRing);
         }
-        if (!item.word.empty()) write(dc, item.word, {r.left + s(kRing + kSwitchWide + 9), r.top, r.right, r.bottom}, Body, item.enabled ? t.text : t.off);
+        if (!item.word.empty()) write(dc, item.word, {r.left + s(kRing + kSwitchWide + 9), r.top, r.right, r.bottom}, Strong, item.enabled ? t.text : t.off);
         return;
     }
     case Kind::Option: {
@@ -1583,7 +1583,7 @@ bool gripped(HWND window, const Item& item, UINT message, WPARAM w, LPARAM l, LR
 // The width a control asks for in its row.
 int widthOf(const Item& item, int room) {
     switch (item.kind) {
-    case Kind::Switch: return s(kSwitchWide) + (item.word.empty() ? 0 : s(9) + measure(item.word, Body).cx + 1);
+    case Kind::Switch: return s(kSwitchWide) + (item.word.empty() ? 0 : s(9) + measure(item.word, Strong).cx + 1);
     case Kind::Button: case Kind::Recorder: {
         if (isChip(item)) return measure(item.badge, Notice).cx + s(12 + 2 + kChipCross) + 1;
         if (isIcon(item)) return s(isAdd(item) ? 52 : isMinus(item) ? 28 : 32);
