@@ -74,6 +74,16 @@ check(bySaying.has_css_class('caption') && bySaying.accessible_role === Gtk.Acce
 const history = [...all(window.content, Gtk.Switch)][0];
 check(Gtk.test_accessible_has_property(history, Gtk.AccessibleProperty.DESCRIPTION) && bounds('Only here').get_y() > bounds('History').get_y(), 'What it does is under the switch, and said with it');
 
+// With a voice, it asks to speak: what to say, large, the keys, and a card with what was heard. The other way is a small link.
+const speaking = surface => `window\tSetup\nsetup\t6\t7\tStep\t316\tLast\tHold the keys and say:\nrequest\t“Open it”\ncolumn\tleft\nrow\t\t\t\tbare\nbutton\twelcome.demo\tWithout speaking\tquiet\ncolumn\tright\nkeys\tCtrl\tSpace\nrow\tHold to start\tThen let go\tmicrophone\t${surface}`;
+draw(speaking('said'), null);
+const role = text => words.find(w => w.label === text).accessible_role;
+check(words.find(w => w.label === '“Open it”').has_css_class('to-say') && bounds('Hold the keys and say:').get_y() < bounds('“Open it”').get_y(), 'What to say is large, under how to say it');
+check([...all(window.content, Gtk.Button)].find(b => b.name === 'welcome.demo').has_css_class('link'), 'The way without speaking is small');
+check(role('Hold to start') === Gtk.AccessibleRole.STATUS && words.find(w => w.label === 'Hold to start').get_ancestor(Gtk.ListBoxRow).has_css_class('heard-card'), 'The card says what changed');
+draw(speaking('heard'), null);
+check(role('Hold to start') !== Gtk.AccessibleRole.STATUS, 'It does not talk over the person');
+
 // The capsule that divides a page is at the left, and the button after it at the right. A note stays under what it explains.
 draw('window\tExample\npage\tparts\tParts\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nbutton\tadd\tAdd\ticon\nnote\tWhat it is\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\n'
     + `row\tBeta\tTwo\t\tline\nhandle\tmove:b\tUp\tDown\nrow\tGamma\tThree\t\tline\nhandle\tmove:c\tUp\tDown\nnote\tAbout Gamma\nrow\tDelta\tFour\tcheck\tbare\nswitch\tdelta\t1\t\t\tleft\n${close}`, 'parts');
@@ -270,7 +280,7 @@ named('words').text = 'GitHub, Figma,';
 check(!named('words').text && !named('words.add').sensitive, 'A comma ends the word, and the field is ready for the next one');
 
 // The shortcut in use is said by the keys, and at the end of the title.
-const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
+const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tcurrent\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The page of the shortcut says it beside the title');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
