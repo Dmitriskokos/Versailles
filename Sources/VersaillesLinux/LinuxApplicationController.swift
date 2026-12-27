@@ -44,13 +44,19 @@ public final class LinuxApplicationController: ApplicationController, @unchecked
         let shown = entries.filter(\.value.isShown)
         // An installed Word is Word: only without it do the words lead to its likeness.
         let taken = Set(shown.values.flatMap { $0.names.values }.map { $0.lowercased() })
+        // Nor is "Text Editor", the kind an installed editor calls itself, a name of it where GNOME's is installed.
+        let spoken = taken.union(shown.keys.flatMap { otherNames[$0] ?? [] }.map { $0.lowercased() })
         return shown.map { key, entry in
             let name = entry.name(in: languages)
             let given = (otherNames[key] ?? []).filter { !taken.contains($0.lowercased()) || entry.names.values.contains($0) }
             // Its names in the two languages the assistant hears, and what it calls the kind of program it is.
-            let own = [entry.names, entry.otherNames].flatMap { names in ["", "pt_BR", "pt", "en"].compactMap { names[$0] } }
-            let others = Set(own + given + [entry.program].compactMap { $0 }).subtracting([name])
-            return InstalledApp(displayName: name, bundleID: entry.identifier, path: entry.path, alternateNames: others.sorted())
+            func said(_ names: [String: String]) -> [String] { ["", "pt_BR", "pt", "en"].compactMap { names[$0] } }
+            let kinds = said(entry.otherNames).filter { kind in
+                !spoken.contains(kind.lowercased()) || entry.names.values.contains(kind) || otherNames[key]?.contains(kind) == true
+            }
+            let others = Set(said(entry.names) + kinds + given + [entry.program].compactMap { $0 }).subtracting([name])
+            return InstalledApp(displayName: name, bundleID: entry.identifier, path: entry.path, alternateNames: others.sorted(),
+                                writesText: entry.writesText)
         }.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 

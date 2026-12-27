@@ -71,10 +71,13 @@ extension FastPathEngine {
     /// The same of what comes after "abre o Notas", which opened `application` while the rest was still being said: "escreve comprar pão". Only when it
     /// `wasInFront` may the cursor there be where the person was writing.
     public func textPlace(in application: AppRef, after rest: String, wasInFront: Bool) -> TextPlace? {
-        let kinds = ItemApplications.kinds(madeBy: application.bundleID, on: system)
-        guard let bundleID = application.bundleID, let kind = [NewItemKind.note, .document].first(where: kinds.contains),
+        guard let bundleID = application.bundleID else { return nil }
+        let installed = appResolver?.resolveApplication(bundleID: bundleID)
+        let opened = FastPathApplication(displayName: application.name, bundleID: bundleID,
+                                         writesText: installed?.bundleID == bundleID && installed?.writesText == true)
+        guard let kind = [NewItemKind.note, .document].first(where: { makes(opened, $0) }),
               let words = DictatedItem.words(in: Self.withoutCourtesy(LiveSpeechTokens(rest)), afterVerbAt: 0) else { return nil }
-        return TextPlace(kind: kind, application: FastPathApplication(displayName: application.name, bundleID: bundleID),
+        return TextPlace(kind: kind, application: opened,
                          name: wasInFront ? TextNormalizer.normalize(application.name) : "", content: .words(words), isOnlyInApplication: true)
     }
 }

@@ -58,8 +58,8 @@ struct NewItemPlace: Sendable {
             } else if !known.contains(kind) {
                 continue
             }
-            // By its name in the catalog, as the step that opens it needs.
-            if let installed = resolver?.resolveExactApplication(named: bundleID) { return (installed, titles) }
+            // By its identifier in the catalog, as the step that opens it needs. On Linux another program may have it for a name.
+            if let installed = system == .linux ? resolver?.resolveApplication(bundleID: bundleID) : resolver?.resolveExactApplication(named: bundleID) { return (installed, titles) }
         }
         return (ItemApplications.makers(of: kind, on: system).lazy.compactMap { resolver?.resolveExactApplication(named: $0) }.first, titles)
     }
