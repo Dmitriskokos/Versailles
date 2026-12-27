@@ -27,6 +27,8 @@ struct LastStepOfAPurchaseTests {
         var address: String?
         /// What a second look around the button finds. Nil when nobody can look again.
         var again: [String]?
+        var title = "Loja"
+        var url: String? = "https://loja.example/fone"
     }
 
     static func asks(
@@ -41,7 +43,7 @@ struct LastStepOfAPurchaseTests {
             if let dialog = screen.dialog {
                 nodes.append(PostScreens.group("d", Rect(x: 0, y: 500, width: 600, height: 300), subrole: "AXApplicationDialog", [PostScreens.text("dt", dialog, at: 20, 520)] + (screen.written.map { [$0] } ?? []) + [button]))
             } else { nodes.append(button) }
-            var snapshot = PostScreens.screen("Loja", nodes)
+            var snapshot = PostScreens.screen(screen.title, nodes)
             if !isPage { snapshot.elements.removeAll { $0.rawRole == "AXWebArea" || PostScreens.name($0.id) == "address" } }
             return snapshot
         }
@@ -52,7 +54,7 @@ struct LastStepOfAPurchaseTests {
         if let bookmark = screen.bookmark { for index in snapshot.elements.indices where PostScreens.name(snapshot.elements[index].id) == "browser" { snapshot.elements[index].label = bookmark } }
         if !isPage { snapshot.app = app; for index in snapshot.elements.indices { snapshot.elements[index].app = app } }
         var context = StepGateContext(
-            snapshot: snapshot, focusedApp: app, screenTextInPrompt: origin == .planner, url: isPage ? URL(string: "https://loja.example/fone") : nil,
+            snapshot: snapshot, focusedApp: app, screenTextInPrompt: origin == .planner, url: isPage ? screen.url.flatMap(URL.init(string:)) : nil,
             sensitiveFlows: control.flows.union(screen.isMessaging ? [.messaging] : []), userRequestText: said, turnID: UUID(), speaker: speaker, isWebPage: isPage)
         context.linkAddress = screen.address.flatMap(URL.init(string:))
         let around = screen.again.map { reading($0.map { ($0, 40) }) }

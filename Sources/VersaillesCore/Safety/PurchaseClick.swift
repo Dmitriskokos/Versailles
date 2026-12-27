@@ -17,6 +17,8 @@ enum PurchaseClick {
         let isInABox = DialogPurpose.ofReturn(target) == .pay && !target.paysOnlyInTheDraft, isPaidHere = isInABox || !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
         guard let element = target.element else { return takesMoney || own.contains(.sensitiveFlow) && isPaidHere }
         guard !givesUp(texts(of: element)) else { return false }
+        // The cart, that one leaves to pay somewhere else.
+        if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
         // An option to choose, whatever it is called.
         if [.radio, .checkbox, .popUpButton].contains(element.role) { return false }
@@ -255,6 +257,18 @@ enum PurchaseClick {
         return texts(of: element).contains { $0.first.map(goingOn.contains) == true || following($0[...]) } ? .goesOn : nil
     }
 
+    /// "Finalizar compra", "Fechar pedido (2 itens)", "Checkout": the names that shops give to the way out of a cart, and to a last step too
+    /// (`CartPage`). With a price or anything else on it, it is another button.
+    static func leavesACart(_ element: ScreenElement) -> Bool {
+        let texts = texts(of: element)
+        return [.button, .link].contains(element.role) && !SafetyTextAnalysis.namesAnAmount(element) && !texts.isEmpty && texts.allSatisfy { text in
+            let order = text.filter { !between.contains($0) && !["item", "itens", "items"].contains($0) && !$0.allSatisfy(\.isNumber) }
+            guard text.filter({ $0.allSatisfy(\.isNumber) }).count <= 1 else { return false }
+            return [["checkout"], ["check", "out"]].contains(order)
+                || order.count == 2 && (ActionVerbs.forms(["finalizar"]).contains(order[0]) && order[1] == "compra" || ActionVerbs.forms(["fechar"]).contains(order[0]) && order[1] == "pedido")
+        }
+    }
+
     // MARK: Words
 
     /// They spend at the press, wherever they are.
@@ -368,7 +382,7 @@ enum PurchaseClick {
         "file", "photo", "comment", "review", "pergunta", "duvida", "resposta", "sugestao", "opiniao", "convite", "question", "answer", "suggestion", "invite",
     ]
     /// They are paid by themselves, each in its own window or at once.
-    private static let wallets: Set<String> = ["paypal", "gpay", "picpay", "mercadopago", "pago", "venmo", "zelle", "klarna", "affirm", "afterpay", "alipay"]
+    static let wallets: Set<String> = ["paypal", "gpay", "picpay", "mercadopago", "pago", "venmo", "zelle", "klarna", "affirm", "afterpay", "alipay"]
     /// To add one of them is to pay for it.
     private static let funds: Set<String> = [
         "saldo", "fundos", "dinheiro", "creditos", "dolar", "dolares", "moeda", "moedas", "divida", "dividas", "fatura", "emprestimo", "funds", "money", "credits", "balance", "debt", "loan", "bill", "coins", "crypto", "pontos", "milhas", "cashback", "points", "miles",

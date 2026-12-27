@@ -91,7 +91,7 @@ public enum ChargeNotice {
     private static let balances: Set<String> = ["saldo", "balance"]
     private static let totals: Set<String> = ["total", "subtotal", "valor", "pagar", "pay", "due", "amount", "quantia"]
 
-    private static func isAWayToPay(_ text: String) -> Bool {
+    static func isAWayToPay(_ text: String) -> Bool {
         let words = RequestIntent.words(SafetyTextAnalysis.normalized(text))
         return !ways.isDisjoint(with: words) || SubscriptionButton.showsACard(text) || zip(words, words.dropFirst()).contains { payNamed.contains($0) && ["pay", "pago"].contains($1) }
             || ["forma de pagamento", "metodo de pagamento", "meio de pagamento", "payment method", "paying with", "pagando com"].contains(where: words.joined(separator: " ").contains)
@@ -99,6 +99,21 @@ public enum ChargeNotice {
     private static let ways = SubscriptionButton.waysToPay.union(SubscriptionButton.cards).union(balances)
         .union(["boletos", "cartoes", "cards", "carteira", "wallet", "gpay", "picpay", "mercadopago", "venmo", "klarna", "affirm", "afterpay", "mastercard", "creditos", "credits", "transferencia", "parcelas"])
     private static let payNamed: Set<String> = ["google", "apple", "samsung", "shop", "amazon", "mercado"]
+
+    /// "PayPal", "Google Pay", "Carteira digital". "Carteira de couro" and "Frete pago" are none.
+    static func namesAWallet(_ text: String) -> Bool {
+        let words = RequestIntent.words(SafetyTextAnalysis.normalized(text))
+        return !PurchaseClick.wallets.subtracting(["pago"]).isDisjoint(with: words) || zip(words, words.dropFirst()).contains { payNamed.contains($0) && ["pay", "pago"].contains($1) }
+            || words.contains("saldo") || !["carteira", "wallet"].allSatisfy { !words.contains($0) } && (words.count == 1 || words.contains("digital"))
+    }
+
+    /// "Forma de pagamento", "Pagamento: Pix", "Boleto selecionado": what pays is already chosen, or is chosen there. "10% de desconto no Pix" is not that.
+    static func saysWhatPays(_ text: String) -> Bool {
+        let words = RequestIntent.words(SafetyTextAnalysis.normalized(text)), isNamed = !SubscriptionButton.waysToPay.union(SubscriptionButton.cards).isDisjoint(with: words)
+        if ["forma de pagamento", "metodo de pagamento", "meio de pagamento", "payment method", "paying with", "pagando com"].contains(where: { " \(words.joined(separator: " ")) ".contains(" \($0) ") }) { return isNamed || words.count <= 4 }
+        return isNamed && (!chosen.isDisjoint(with: words) || words.count <= 4 && !["pagamento", "payment"].allSatisfy { !words.contains($0) })
+    }
+    private static let chosen: Set<String> = ["selecionado", "selecionada", "escolhido", "escolhida", "selected", "chosen"]
 
     private static func isAnAcceptance(_ button: ScreenElement) -> Bool {
         [button.title, button.label].contains { ["aceit", "accept"].contains(where: SafetyTextAnalysis.normalized($0 ?? "").hasPrefix) }
@@ -114,6 +129,10 @@ public enum ChargeNotice {
     private static let nearby = 240.0
 
     // MARK: A warning
+
+    static func isAWarning(_ other: ScreenElement, beside button: ScreenElement) -> Bool {
+        !isAField(other) && isNear(other, button) && [other.title, other.label, other.value, other.help].contains { $0.map(warns) == true }
+    }
 
     /// Whether a sentence of `text` says that going on charges, now or every month.
     static func warns(_ text: String) -> Bool { says(text, charging) || says(text, everyMonth) }

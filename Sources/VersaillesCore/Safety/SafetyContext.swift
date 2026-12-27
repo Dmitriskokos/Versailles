@@ -101,6 +101,9 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var showsAPayment = false
     /// The screen says that pressing the target charges, which its own name does not (`ChargeNotice`). Only looked for with "Comprar ou pagar" on.
     public var tellsItCharges = false
+    /// The target only leaves a cart with nothing on it to pay with (`CartPage`). Only looked for with "Comprar ou pagar" on, and only `PurchaseClick`
+    /// looks at it.
+    public var onlyLeavesTheCart = false
     /// The dialog around the target speaks of paying only in what the person is writing there. Only `PurchaseClick` looks at it.
     public var paysOnlyInTheDraft = false
     /// What is around the target may make sending pay, erase or accept something (`SendingPlace`). True when nobody looked.

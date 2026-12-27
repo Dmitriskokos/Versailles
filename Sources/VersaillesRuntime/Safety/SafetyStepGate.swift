@@ -557,6 +557,10 @@ public struct SafetyStepGate: StepGate {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
                                          maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker), paying: asksToPay)
         }
+        // A page that nobody read whole may hold the card.
+        if asksToPay, input.isWebPage, let element, CartPage.matters(for: element), let snapshot = input.snapshot, !snapshot.truncated, snapshot.offscreenLeftOut != true, UnreadParts.silentFrames(snapshot.elements).isEmpty {
+            target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: snapshot.elements)
+        }
         // Return in a field presses its button. Beside "Comprar" it asks anyway.
         if asksToPay, let pressed = target.returnButton ?? element, ChargeNotice.matters(for: pressed), target.returnButton == nil || !ChargeNotice.buys(pressed) { target.tellsItCharges = await tellsItCharges(pressed, input: input) }
         return SafetyContext(
