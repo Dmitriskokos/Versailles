@@ -310,8 +310,10 @@ extension WindowsSessionAssembly {
             await conversation?.handle($0)
             await requests.handle($0)
         }
-        voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
-                              heard: { await coordinator.heard($0) }))
+        // Weakly: the session holds the voice, and one replaced on a rebuild would never leave memory, with the recognizer it has.
+        voice?.answers(.init(pending: { [weak coordinator] in await coordinator?.pendingQuestion },
+                             isAnswer: { [weak coordinator] in await coordinator?.isAnswer($0) == true },
+                             heard: { [weak coordinator] in await coordinator?.heard($0) }))
         if let voice { await actBeforeTheEnd(of: coordinator, over: voice) { await tell(.stateChanged($0)) } }
         let said = voice?.events
         followTheHands()

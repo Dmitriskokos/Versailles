@@ -473,6 +473,17 @@ actor CountingHands: StepExecutor {
         try await eventually("the one left behind knows it") { wasLeft.withLock { $0 } }
     }
 
+    /// What changes in Settings, as the voice model, builds the session again: the one before leaves memory with its recognizer.
+    @Test func aSessionReplacedLeavesMemory() async throws {
+        final class Before: @unchecked Sendable { weak var session: SessionCoordinator? }
+        let app = try await App(hears: "abra a calculadora"), before = Before()
+        before.session = app.assembly.currentSession()
+        #expect(before.session != nil)
+        await app.assembly.sessionPartsChanged().value
+        try await eventually("the one before is gone") { before.session == nil }
+        await app.end()
+    }
+
     /// The keyring does not answer, and the session is never built.
     @Test func aSessionThatIsNeverReadyDoesNotKeepTheNextPress() async throws {
         let app = try await App(hears: "abra a calculadora")
