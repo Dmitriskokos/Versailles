@@ -41,11 +41,24 @@ private final class SlowPage: @unchecked Sendable {
                         SlowPage.questionsToGo -= 1
                         if SlowPage.questionsToGo == 0 { PostMessageW(window, UINT(WM_APP), 0, 0) }
                     } else if message == UINT(WM_APP + 1) {
-                        // Another window of the same program, one a person can resize, whose page never comes.
-                        let other = CreateWindowExW(DWORD(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW), wideString("Chrome_WidgetWin_test"), nil,
-                                                    DWORD(WS_POPUP) | DWORD(WS_VISIBLE) | DWORD(WS_THICKFRAME), -9000, -8800, 100, 100,
-                                                    nil, nil, GetModuleHandleW(nil), nil)
+                        // Another window of the same program, whose page never comes. Far from any screen, whatever its size.
+                        let kind = SlowPage.Another(rawValue: Int(wide)) ?? .resizable
+                        let width = kind == .fullScreen ? GetSystemMetrics(SM_CXVIRTUALSCREEN) : 100
+                        let height = kind == .fullScreen ? GetSystemMetrics(SM_CYVIRTUALSCREEN) : 100
+                        let other = CreateWindowExW(DWORD(WS_EX_NOACTIVATE | (kind == .menu ? WS_EX_TOOLWINDOW : 0)),
+                                                    wideString("Chrome_WidgetWin_test"), nil,
+                                                    DWORD(WS_POPUP) | DWORD(WS_VISIBLE) | (kind == .fullScreen ? 0 : DWORD(WS_THICKFRAME)),
+                                                    -30_000, -30_000, width, height, nil, nil, GetModuleHandleW(nil), nil)
                         return LRESULT(Int(bitPattern: other))
+                    } else if message == UINT(WM_APP + 2) {
+                        // A notice, over the page when there is one: `wide` says whether the rest of it is still read.
+                        let page = FindWindowExW(window, nil, wideString("RICHEDIT50W"), nil)
+                        if page != nil, wide == 0 { DestroyWindow(FindWindowExW(page, nil, wideString("BUTTON"), nil)) }
+                        let size = Int32(long)
+                        let notice = CreateWindowExW(0, wideString("#32770"), nil, DWORD(WS_CHILD | WS_VISIBLE), (100 - size) / 2, (100 - size) / 2,
+                                                     size, size, page ?? window, nil, GetModuleHandleW(nil), nil)
+                        _ = CreateWindowExW(0, wideString("BUTTON"), nil, DWORD(WS_CHILD | WS_VISIBLE), 0, 0, 10, 10,
+                                            notice, nil, GetModuleHandleW(nil), nil)
                     } else if message == UINT(WM_APP) {
                         // Windows tells a rich text of many lines as a document.
                         let page = CreateWindowExW(0, wideString("RICHEDIT50W"), nil, DWORD(WS_CHILD | WS_VISIBLE | ES_MULTILINE), 0, 0, 100, 100,
@@ -70,8 +83,16 @@ private final class SlowPage: @unchecked Sendable {
 
     func showItsPage() { SendMessageW(window, UINT(WM_APP), 0, 0) }
 
+    /// What else a browser opens: a window of its own, one in full screen, which has no frame, and a menu, which has one.
+    enum Another: Int { case resizable, fullScreen, menu }
+
+    /// A notice `size` wide and tall in the middle of a window, over its page when it has one.
+    func showNotice(in window: HWND?, keepingThePage: Bool = false, size: Int = 40) {
+        SendMessageW(window, UINT(WM_APP + 2), WPARAM(keepingThePage ? 1 : 0), LPARAM(size))
+    }
+
     /// It goes with this one, when this one is closed.
-    func openAnotherWindow() -> HWND? { HWND(bitPattern: Int(SendMessageW(window, UINT(WM_APP + 1), 0, 0))) }
+    func openAnotherWindow(_ kind: Another) -> HWND? { HWND(bitPattern: Int(SendMessageW(window, UINT(WM_APP + 1), WPARAM(kind.rawValue), 0))) }
 
     func close() {
         PostMessageW(window, UINT(WM_CLOSE), 0, 0)
@@ -81,11 +102,11 @@ private final class SlowPage: @unchecked Sendable {
 }
 
 /// Each picture looks for the page once more, and on a busy computer one look may get no answer: asked as the app asks,
-/// until the window is read, and not for longer than a minute.
+/// until something of the window is in sight, and not for longer than a minute.
 private func coverOnceRead(of window: HWND, isBrowser: Bool? = nil) -> [Rect]? {
-    let clock = ContinuousClock(), end = clock.now + .seconds(60)
+    let clock = ContinuousClock(), end = clock.now + .seconds(60), whole = wholeWindowRect(window).map { [$0] }
     var cover = passwordRects(of: window, isBrowser: isBrowser)
-    while cover != [], clock.now < end {
+    while cover == whole, clock.now < end {
         Sleep(50)
         cover = passwordRects(of: window, isBrowser: isBrowser)
     }
@@ -146,8 +167,59 @@ struct WindowsAccessibilityStreamTests {
         #expect(passwordRects(of: window, isBrowser: true) == [whole], "its page has still not come")
         browser.showItsPage()
         #expect(coverOnceRead(of: window, isBrowser: true) == [], "it was read, and there is nothing to cover")
-        let other = try #require(browser.openAnotherWindow()), all = try #require(wholeWindowRect(other))
-        #expect(passwordRects(of: other, isBrowser: true) == [all], "the page of one window says nothing about another")
+        for kind in [SlowPage.Another.resizable, .fullScreen] {
+            let other = try #require(browser.openAnotherWindow(kind)), all = try #require(wholeWindowRect(other))
+            #expect(passwordRects(of: other, isBrowser: true) == [all], "the page of one window says nothing about another")
+        }
+        let menu = try #require(browser.openAnotherWindow(.menu))
+        #expect(coverOnceRead(of: menu, isBrowser: true) == [], "a menu has no page to wait for")
+    }
+
+    /// What is not read of a page stays covered, and the notice that is read is left to be seen.
+    @Test func whereOnlyANoticeIsReadTheRestOfThePageIsCovered() throws {
+        let browser = SlowPage(questions: .max)
+        defer { browser.close() }
+        let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
+        browser.showItsPage()
+        browser.showNotice(in: window)
+        let cover = try #require(coverOnceRead(of: window, isBrowser: true))
+        #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight")
+        for corner in [Point(x: whole.minX + 1, y: whole.minY + 1), Point(x: whole.maxX - 1, y: whole.maxY - 1),
+                       Point(x: whole.minX + 1, y: whole.center.y), Point(x: whole.center.x, y: whole.maxY - 1)] {
+            #expect(cover.contains { $0.contains(corner) }, "the page around it is covered")
+        }
+    }
+
+    /// A notice of a site's cookies takes nothing of the page away.
+    @Test func aNoticeBesideThePageCoversNothing() throws {
+        let browser = SlowPage(questions: .max)
+        defer { browser.close() }
+        let window = try #require(browser.window)
+        browser.showItsPage()
+        browser.showNotice(in: window, keepingThePage: true)
+        #expect(coverOnceRead(of: window, isBrowser: true) == [])
+    }
+
+    @Test func aNoticeAsLargeAsThePageLeavesNothingInSight() throws {
+        let browser = SlowPage(questions: .max)
+        defer { browser.close() }
+        let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
+        browser.showItsPage()
+        browser.showNotice(in: window, size: 100)
+        #expect(passwordRects(of: window, isBrowser: true) == [whole])
+    }
+
+    @Test func aNoticeOfABrowserWithNoPageIsLeftInSight() throws {
+        let browser = SlowPage(questions: .max)
+        defer { browser.close() }
+        let window = try #require(browser.window)
+        browser.showItsPage()
+        #expect(coverOnceRead(of: window, isBrowser: true) == [])
+        let other = try #require(browser.openAnotherWindow(.resizable)), whole = try #require(wholeWindowRect(other))
+        browser.showNotice(in: other)
+        let cover = try #require(passwordRects(of: other, isBrowser: true))
+        #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight")
+        #expect(cover.contains { $0.contains(Point(x: whole.minX + 1, y: whole.minY + 1)) }, "the rest is covered")
     }
 
     /// Some programs are made with a browser and never tell of a page: covered for ever, nothing could be done in them.

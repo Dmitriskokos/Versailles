@@ -242,16 +242,149 @@ bool hasPage(IUIAutomation* uia, IUIAutomationElement* root) {
         && SUCCEEDED(walker->GetFirstChildElement(page.get(), inside.out())) && inside;
 }
 
-// Whether the page of a browser window has been read. A window the person can resize holds a page of its own, looked for
-// in it: another window of the program says nothing about it. The rest, menus and bubbles, go by what the program showed.
-// One with no browser in it has none to wait for.
+// Whether a window holds a page of its own: one the person can resize, or one as large as its monitor, which is what is
+// left of it in full screen. Menus and bubbles are tool windows, and a menu may have a sizing frame for its shadow.
+bool holdsOwnPage(HWND window) {
+    if (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return false;
+    if (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) return true;
+    RECT at{};
+    MONITORINFO monitor{sizeof(monitor)};
+    return GetWindowRect(window, &at) && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)
+        && at.right - at.left >= monitor.rcMonitor.right - monitor.rcMonitor.left
+        && at.bottom - at.top >= monitor.rcMonitor.bottom - monitor.rcMonitor.top;
+}
+
+// Whether the page of a browser window has been read. A window with a page of its own is asked for it: another window of
+// the program says nothing about it. The rest go by what the program showed. One with no browser in it has none to wait for.
 bool isPageRead(IUIAutomation* uia, IUIAutomationElement* root, HWND window) {
     const DWORD pid = pageProcess(window);
     if (pid == 0) return true;
-    if (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) return hasPage(uia, root);
+    if (holdsOwnPage(window)) return hasPage(uia, root);
     std::lock_guard<std::mutex> lock(pagesMutex);
     const auto page = pages.find(pid);
     return page != pages.end() && page->second.isHere;
+}
+
+// A dialog of a page or of its program.
+bool isNotice(IUIAutomationElement* element) {
+    VARIANT dialog;
+    VariantInit(&dialog);
+    if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_IsDialogPropertyId, &dialog)) && dialog.vt == VT_BOOL && dialog.boolVal) return true;
+    VariantClear(&dialog);
+    BSTR name = nullptr;
+    const bool isOne = SUCCEEDED(element->get_CurrentClassName(&name)) && name && wcscmp(name, L"#32770") == 0;
+    SysFreeString(name);
+    return isOne;
+}
+
+// A wrapper with nothing to show, as what a page dims itself with.
+bool isEmptyBox(IUIAutomationElement* element) {
+    CONTROLTYPEID type = 0;
+    BSTR name = nullptr;
+    const bool isOne = SUCCEEDED(element->get_CurrentControlType(&type)) && (type == UIA_GroupControlTypeId || type == UIA_PaneControlTypeId)
+        && SUCCEEDED(element->get_CurrentName(&name)) && SysStringLen(name) == 0;
+    SysFreeString(name);
+    return isOne;
+}
+
+// Whether all that is read under `parent` is in notices, which are added to `notices`: 1 when it is, 0 when something else
+// is there, or more than `left` elements would have to be asked, and -1 when the program did not answer.
+int readsOnlyNotices(IUIAutomationTreeWalker* walker, IUIAutomationElement* parent, std::vector<RECT>& notices, int& left) {
+    ComPtr<IUIAutomationElement> child;
+    if (FAILED(walker->GetFirstChildElement(parent, child.out()))) return -1;
+    while (child) {
+        if (--left < 0) return 0;
+        if (isNotice(child.get())) {
+            RECT at{};
+            if (FAILED(child->get_CurrentBoundingRectangle(&at))) return -1;
+            notices.push_back(at);
+        } else {
+            ComPtr<IUIAutomationElement> inside;
+            if (FAILED(walker->GetFirstChildElement(child.get(), inside.out()))) return -1;
+            if (!inside && !isEmptyBox(child.get())) return 0;
+            if (inside) {
+                const int within = readsOnlyNotices(walker, child.get(), notices, left);
+                if (within != 1) return within;
+            }
+        }
+        ComPtr<IUIAutomationElement> next;
+        if (FAILED(walker->GetNextSiblingElement(child.get(), next.out()))) return -1;
+        child = std::move(next);
+    }
+    return 1;
+}
+
+// What is left of `areas` outside `hole`.
+void cutOut(std::vector<RECT>& areas, const RECT& hole) {
+    std::vector<RECT> left;
+    for (const RECT& area : areas) {
+        RECT cut{};
+        if (!IntersectRect(&cut, &area, &hole)) {
+            left.push_back(area);
+            continue;
+        }
+        const RECT parts[] = {{area.left, area.top, area.right, cut.top}, {area.left, cut.bottom, area.right, area.bottom},
+                              {area.left, cut.top, cut.left, cut.bottom}, {cut.right, cut.top, area.right, cut.bottom}};
+        for (const RECT& part : parts) {
+            if (part.right > part.left && part.bottom > part.top) left.push_back(part);
+        }
+    }
+    areas.swap(left);
+}
+
+// What a browser window has to be covered with, beside its fields. A program may leave what is behind a notice out of what
+// it tells, while it is still in sight, dimmed: what is not read stays covered, and only the notice is left to be seen.
+// False when the whole window has to be covered.
+bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, std::vector<RECT>& covers) {
+    std::vector<RECT> notices;
+    RECT area{};
+    VARIANT value;
+    value.vt = VT_I4;
+    value.lVal = UIA_DocumentControlTypeId;
+    if (isPageRead(uia, root, window)) {
+        ComPtr<IUIAutomationCondition> isDocument;
+        ComPtr<IUIAutomationTreeWalker> walker;
+        ComPtr<IUIAutomationElement> page;
+        if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, value, isDocument.out()))
+            || FAILED(uia->get_ControlViewWalker(walker.out())) || !walker
+            || FAILED(root->FindFirst(TreeScope_Descendants, isDocument.get(), page.out()))) return false;
+        if (!page) return true; // a menu or a bubble
+        int left = 100;
+        const int only = readsOnlyNotices(walker.get(), page.get(), notices, left);
+        if (only < 0) return false;
+        if (only == 0 || notices.empty()) return true;
+        if (FAILED(page->get_CurrentBoundingRectangle(&area))) return false;
+    } else {
+        // No page: a notice of the browser itself may be all that there is to see.
+        value.vt = VT_BOOL;
+        value.boolVal = VARIANT_TRUE;
+        VARIANT name;
+        name.vt = VT_BSTR;
+        name.bstrVal = SysAllocString(L"#32770");
+        ComPtr<IUIAutomationCondition> isDialog, isDialogBox, either;
+        ComPtr<IUIAutomationElementArray> dialogs;
+        const bool isMade = SUCCEEDED(uia->CreatePropertyCondition(UIA_IsDialogPropertyId, value, isDialog.out()))
+            && SUCCEEDED(uia->CreatePropertyCondition(UIA_ClassNamePropertyId, name, isDialogBox.out()))
+            && SUCCEEDED(uia->CreateOrCondition(isDialog.get(), isDialogBox.get(), either.out()));
+        VariantClear(&name);
+        int count = 0;
+        if (!isMade || FAILED(root->FindAll(TreeScope_Descendants, either.get(), dialogs.out())) || !dialogs
+            || FAILED(dialogs->get_Length(&count)) || count <= 0 || !GetWindowRect(window, &area)) return false;
+        for (int i = 0; i < count; ++i) {
+            ComPtr<IUIAutomationElement> dialog;
+            RECT at{};
+            if (FAILED(dialogs->GetElement(i, dialog.out())) || !dialog || FAILED(dialog->get_CurrentBoundingRectangle(&at))) return false;
+            notices.push_back(at);
+        }
+    }
+    covers.push_back(area);
+    for (const RECT& notice : notices) {
+        // One as large as what it is over does not say where the notice itself is.
+        const bool isAllOfIt = notice.right - notice.left >= (area.right - area.left) * 9 / 10
+            && notice.bottom - notice.top >= (area.bottom - area.top) * 9 / 10;
+        if (!isAllOfIt) cutOut(covers, notice);
+    }
+    return true;
 }
 
 bool awaitPage(IUIAutomation* uia, IUIAutomationElement* root, HWND window, bool isLooked) {
@@ -2058,13 +2191,22 @@ int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, i
         // it is reported unchecked and covered whole, without holding the picture up.
         if (!uia || !rects || capacity < 0 || IsHungAppWindow(reinterpret_cast<HWND>(hwnd))
             || !windowElement(uia, hwnd, root, true, &isKnown) || !isKnown
-            || (is_browser && !isPageRead(uia, root.get(), reinterpret_cast<HWND>(hwnd)))
             || FAILED(uia->CreateCacheRequest(cache.out())) || FAILED(cache->AddProperty(UIA_BoundingRectanglePropertyId))
             || FAILED(uia->CreatePropertyCondition(UIA_IsPasswordPropertyId, yes, isPassword.out()))) return -1;
+        std::vector<RECT> covers;
+        if (is_browser && !browserCover(uia, root.get(), reinterpret_cast<HWND>(hwnd), covers)) return -1;
         const auto turn = rowsTurn(root.get());
         if (FAILED(root->FindAllBuildCache(TreeScope_Descendants, isPassword.get(), cache.get(), fields.out())) || !fields) return -1;
         int length = 0, count = 0;
         if (FAILED(fields->get_Length(&length)) || length < 0) return -1;
+        for (const RECT& cover : covers) {
+            if (count >= capacity) break;
+            double* out = rects + 4 * count++;
+            out[0] = cover.left;
+            out[1] = cover.top;
+            out[2] = cover.right - cover.left;
+            out[3] = cover.bottom - cover.top;
+        }
         for (int i = 0; i < length && count < capacity; ++i) {
             ComPtr<IUIAutomationElement> field;
             RECT rect{};
