@@ -102,6 +102,48 @@ struct ScreenOutOfReachSettingsTests {
         await coordinator.stop()
     }
 
+    /// The screen goes out of reach only after the change already landed: the person hears that it is done,
+    /// not that the screen could not be reached, and no settings page is opened behind a screen nobody can see.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func wifiChangedBeforeTheScreenGoesOutOfReachIsReportedDone(_ reason: ScreenOutOfReach) async {
+        let calls = Calls(), executor = FakeStepExecutor(), voice = FakeVoiceIO(), overlay = LoopFakeOverlay()
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(
+                isWiFiOn: { true },
+                setWiFi: { value in executor.unreachable.value = reason; return await calls.wifi(value) },
+                showWiFiSettings: { await calls.showSettings() }),
+            gate: SafetyStepGate(), executor: executor, observer: FakeObserver(),
+            voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
+        await coordinator.runTurn(transcript: LoopTestFixtures.asked("desliga o Wi-Fi"))
+        #expect(await calls.wifi == [false])
+        #expect(await calls.shownSettings == 0)
+        #expect(await voice.spokenTexts.contains(reason.message()) == false)
+        #expect(await overlay.states.compactMap(\.1).contains(reason.message()) == false)
+        await coordinator.stop()
+    }
+
+    /// The opposite: the change failed and the screen went out of reach with it. The turn still stops there,
+    /// and the system's own page is not opened behind a screen nobody can see.
+    @Test(arguments: ScreenOutOfReach.allCases)
+    func wifiFailedWhileTheScreenGoesOutOfReachStillStops(_ reason: ScreenOutOfReach) async {
+        let calls = Calls(), executor = FakeStepExecutor(), voice = FakeVoiceIO(), overlay = LoopFakeOverlay()
+        let coordinator = SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.wifi]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(
+                isWiFiOn: { true },
+                setWiFi: { value in executor.unreachable.value = reason; _ = await calls.wifi(value); return .failed },
+                showWiFiSettings: { await calls.showSettings() }),
+            gate: SafetyStepGate(), executor: executor, observer: FakeObserver(),
+            voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus()))
+        await coordinator.runTurn(transcript: LoopTestFixtures.asked("desliga o Wi-Fi"))
+        #expect(await calls.wifi == [false])
+        #expect(await calls.shownSettings == 0)
+        #expect(await overlay.states.compactMap(\.1).contains(reason.message()))
+        #expect(await voice.spokenTexts.contains(reason.message()) == (reason != .locked))
+        await coordinator.stop()
+    }
+
     /// Every other way a request changes the computer goes through a step, and the same guard stops it before
     /// any confirmation is shown: opening, pressing, typing, a window, media and undo are ordinary steps here.
     @Test(arguments: ScreenOutOfReach.allCases)

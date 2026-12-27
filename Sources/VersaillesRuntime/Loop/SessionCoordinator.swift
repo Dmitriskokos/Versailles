@@ -11293,7 +11293,7 @@ public actor SessionCoordinator {
                 if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A stop said over the warning leaves it on.
                 result = canContinueGeneration(generation) ? await dependencies.controls.setWiFi(on) : .failed
-                if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
+                if result == .failed, let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
                 // A system that wants an administrator: the person can still do it on its own page.
                 if result == .failed, canContinueGeneration(generation) { openedSettings = await dependencies.controls.showWiFiSettings() }
             }
