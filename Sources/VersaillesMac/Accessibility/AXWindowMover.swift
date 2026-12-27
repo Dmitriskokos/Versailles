@@ -53,9 +53,9 @@ enum AXWindowMover {
     /// Whether `window` stopped at `place`, moved by somebody else: nothing is told to it. The menu slides it there, so it is read until it rests; one that
     /// never moved gets longer, since it may not have begun, and only that one is false. Nil for one that stopped somewhere else, where the person may
     /// have put it with a key meanwhile, for one that is no longer shown, and when it does not answer or `isOver` comes first.
-    /// `systemKnowsBetter`: nil too for one that never moved. Beside the strip of Stage Manager it may be in its place already.
+    /// `hasStageManager`: nil too for one that never moved. Beside its strip it may be in its place already. The margins are known (`widestMargin`).
     static func rests<Window: MovableWindow>(
-        _ window: Window, at place: WindowPlace, in area: Rect, systemKnowsBetter: Bool = false, isOver: () -> Bool, pause: () -> Void
+        _ window: Window, at place: WindowPlace, in area: Rect, hasStageManager: Bool = false, isOver: () -> Bool, pause: () -> Void
     ) -> Bool? {
         let wanted = place.frame(in: area)
         var last: Rect?, still = 0, hasMoved = false
@@ -66,7 +66,7 @@ enum AXWindowMover {
                 if still >= (hasMoved ? 10 : 25) {
                     // One that was there already, with the margins of the system around it, has nowhere to go.
                     let isThere = leans(now, on: place, in: area, within: hasMoved || hasTheSize(now, of: wanted, within: 2 * widestMargin) ? widestMargin : tolerance)
-                    return isThere ? true : hasMoved || systemKnowsBetter || !window.isShown ? nil : false
+                    return isThere ? true : hasMoved || hasStageManager || !window.isShown ? nil : false
                 }
             }
             last = now
@@ -138,8 +138,10 @@ enum AXWindowMover {
     /// Whether the system places windows in less than `area`, or with something between them, as only it can tell: with its margins on, and with Stage
     /// Manager, which keeps a strip of the screen for the other windows. `written`: what `com.apple.WindowManager` has under a name.
     static func systemKnowsBetter(version: Int, written: (String) -> CFPropertyList?) -> Bool {
-        leavesMargins(written("EnableTiledWindowMargins"), version: version) || written("GloballyEnabled") as? Bool == true
+        leavesMargins(written("EnableTiledWindowMargins"), version: version) || hasStageManager(written: written)
     }
+
+    static func hasStageManager(written: (String) -> CFPropertyList?) -> Bool { written("GloballyEnabled") as? Bool == true }
 
     /// The part of the screen `window` is on that the menu bar and the Dock leave free, from the top left of the main screen, as Accessibility counts.
     /// `screens`: as AppKit gives them, from the bottom left, the main one first.
@@ -289,7 +291,7 @@ extension AXMenuCommand {
     public func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? {
         guard app.pid > 0, AXIsProcessTrusted() else { return nil }
         let screens = await Self.screens(), pid = app.pid, isCancelled = OSAllocatedUnfairLock(initialState: false)
-        let hands = WindowsOnTheirWay.shared.request(pid).hands, systemKnowsBetter = Self.systemKnowsBetter
+        let hands = WindowsOnTheirWay.shared.request(pid).hands, hasStageManager = AXWindowMover.hasStageManager(written: Self.windowSettings())
         let isThere: Bool? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -299,7 +301,7 @@ extension AXMenuCommand {
                     }
                     let deadline = ContinuousClock.now.advanced(by: .seconds(2))
                     continuation.resume(returning: AXWindowMover.rests(
-                        window, at: place, in: area, systemKnowsBetter: systemKnowsBetter,
+                        window, at: place, in: area, hasStageManager: hasStageManager,
                         isOver: { isCancelled.withLock { $0 } || ContinuousClock.now >= deadline || hands.haveTouched(window.frame) },
                         pause: { usleep(10_000) }))
                 }
@@ -318,11 +320,14 @@ extension AXMenuCommand {
     }
 
     private static var systemKnowsBetter: Bool {
+        AXWindowMover.systemKnowsBetter(version: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, written: windowSettings())
+    }
+
+    /// What is written now in the settings of the windows.
+    private static func windowSettings() -> (String) -> CFPropertyList? {
         let windows = "com.apple.WindowManager" as CFString
         CFPreferencesAppSynchronize(windows)
-        return AXWindowMover.systemKnowsBetter(version: ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
-            CFPreferencesCopyAppValue($0 as CFString, windows)
-        }
+        return { CFPreferencesCopyAppValue($0 as CFString, windows) }
     }
 
     /// A second at most, and as soon as the window is there.

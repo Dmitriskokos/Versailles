@@ -262,14 +262,28 @@ struct AXWindowMoverTests {
 
     @Test("Beside the strip of Stage Manager, a window that the menu left where it was may be in its place") func besideTheStrip() {
         let window = Window(Rect(x: 100, y: 25, width: 910, height: 1055))
-        func rests(_ systemKnowsBetter: Bool) -> Bool? {
+        func rests(_ hasStageManager: Bool) -> Bool? {
             var left = 200
-            return AXWindowMover.rests(window, at: .left, in: Self.area, systemKnowsBetter: systemKnowsBetter, isOver: { left <= 0 }, pause: { left -= 1 })
+            return AXWindowMover.rests(window, at: .left, in: Self.area, hasStageManager: hasStageManager, isOver: { left <= 0 }, pause: { left -= 1 })
         }
         #expect(rests(true) == nil && rests(false) == false)
         // With a margin around it, the system's place is still told.
         window.now = Rect(x: 8, y: 33, width: 944, height: 1039)
         #expect(rests(true) == true && window.moves == 0)
+    }
+
+    /// The menu goes first with both. Its item did nothing here, and false is what has the window moved by itself.
+    @Test("A window that the menu left where it was is moved where the system leaves margins, and not with Stage Manager", arguments: [
+        (["EnableTiledWindowMargins": true], false), (["GloballyEnabled": true], nil), (["GloballyEnabled": true, "EnableTiledWindowMargins": true], nil), ([:], false),
+    ] as [([String: Bool], Bool?)])
+    func leftByTheMenu(_ written: [String: Bool], rests: Bool?) {
+        let window = Window(Rect(x: 300, y: 200, width: 700, height: 450))
+        func read(_ key: String) -> CFPropertyList? { written[key].map { $0 as CFPropertyList } }
+        var left = 200
+        #expect(AXWindowMover.systemKnowsBetter(version: 26, written: read))
+        #expect(AXWindowMover.rests(window, at: .left, in: Self.area, hasStageManager: AXWindowMover.hasStageManager(written: read), isOver: { left <= 0 },
+                                    pause: { left -= 1 }) == rests)
+        #expect(window.moves == 0)
     }
 
     @Test("Where only the system knows the places, a window is not moved to one by itself after its menu", arguments: [
