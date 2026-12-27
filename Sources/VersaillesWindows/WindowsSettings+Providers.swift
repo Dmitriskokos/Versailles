@@ -1111,14 +1111,33 @@ extension WindowsSettings {
         case .list:
             lines += listLines
         case let .edit(state):
-            lines += editLines(state)
+            lines += [explanation(of: provider.tab)] + localOnlyLines + editLines(state) + whereItGoesLines
         case .add:
             lines += addChoicesLines
         case let .addKind(state):
-            lines += newProviderLines(state)
+            // The form of a service covers two tabs.
+            lines += (state.shared == nil ? [explanation(of: provider.tab)] : []) + localOnlyLines + newProviderLines(state) + whereItGoesLines
         }
 
         return lines
+    }
+
+    /// The rows of a form go on in the card of its title, as on the Mac.
+    private func inOneCard(_ lines: [SettingsLine]) -> [SettingsLine] {
+        lines.map { line in
+            switch line {
+            case .row("", "", _, .card), .row("", "", _, .bare): .row("", on: .flow)
+            case let .row(title, detail, _, .card), let .row(title, detail, _, .bare): .row(title, detail, on: .joined)
+            case let .note(words, _): .row("", words, on: .joined)
+            default: line
+            }
+        }
+    }
+
+    /// The guide says it in another place.
+    private var whereItGoesLines: [SettingsLine] {
+        welcome ? [] : [.row("", text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
+                                      "Decision and text providers may receive your command, text and images from your screen."), on: .bare)]
     }
 
     private func explanation(of group: ProviderFunctionGroup) -> SettingsLine {
@@ -1139,10 +1158,7 @@ extension WindowsSettings {
             lines += decisionMissingLines(missing)
         }
 
-        // The guide has a button for this at the bottom.
-        if provider.tab == .decision, !welcome, provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile {
-            lines += localOnlyLines
-        }
+        lines += localOnlyLines
 
         if let notice = provider.notice {
             lines += [.row("", on: .bare), .status(notice.tone, notice.message)]
@@ -1154,11 +1170,7 @@ extension WindowsSettings {
             lines.append(.note(text("Arraste pela alça ou use as setas para ordenar as reservas.",
                                     "Drag the handle or use the arrow keys to reorder backups.")))
         }
-        if !welcome {
-            lines.append(.row("", text("Provedores de decisão e geração podem receber seu comando, textos e imagens da tela.",
-                                       "Decision and text providers may receive your command, text and images from your screen."), on: .bare))
-        }
-        return lines
+        return lines + whereItGoesLines
     }
 
     /// Where the Claude subscription stands, and the notice again. `active` as on the Mac: turned on and risk accepted.
@@ -1176,6 +1188,8 @@ extension WindowsSettings {
     }
 
     private var localOnlyLines: [SettingsLine] {
+        // The guide has a button for this at the bottom.
+        guard provider.tab == .decision, !welcome, provider.localOnly || provider.onboardingCompleted || !provider.hasSavedFile else { return [] }
         var lines: [SettingsLine] = [
             .row("", text("Usar só o modo local, sem internet", "Use only local mode, no internet"), on: .bare),
             .toggle("provider.localOnly", provider.localOnly, enabled: !provider.localOnlyUnreadable, side: .left),
@@ -1222,83 +1236,56 @@ extension WindowsSettings {
 
     private func editLines(_ state: ProviderPageState.EditState) -> [SettingsLine] {
         let entry = state.entry
-        let name = displayName(of: entry)
         let canList = entry.type != .apple && entry.type != .claudeCodeSubscription && (entry.type != .jev || entry.sharedKeyService != nil)
-        let keyHint = state.hasSavedKey
-            ? text("Chave salva. Deixe em branco para manter.", "Key saved. Leave blank to keep it.")
-            : text("Cole sua chave de API", "Paste your API key")
-
-        var lines: [SettingsLine] = [
-            explanation(of: entry.functionGroup),
-            .group(name),
-            .button("provider.back", text("Voltar à lista", "Back to list"), .link),
-            .row(text("Ativo", "Enabled"), state.hasUnsavedChanges ? text("Alterações ainda não salvas.", "Unsaved changes.") : ""),
-        ]
-        if !state.hasUnsavedChanges, entry.type != .claudeCodeSubscription {
-            lines.append(badge(for: entry))
+        var lines: [SettingsLine] = []
+        if !state.hasUnsavedChanges, entry.type != .claudeCodeSubscription, entry.type != .chatGPTSubscription {
+            lines += [.row(""), badge(for: entry)]
         }
-        lines.append(.toggle("provider.edit.enabled", entry.enabled))
-        if entry.type == .chatGPTSubscription { lines += chatGPTLines(main: false) }
-        // Without the account there is nothing to list or to test.
-        let canConnect = canConnect(state)
-        let hasLogin = usesQuebraGalhoLogin(entry), signedIn = hasLogin && quebraGalho.connected
-
-        if entry.type == .claudeCodeSubscription {
-            lines += claudeStateLines(active: entry.enabled && provider.claudeState != .riskNotAccepted, noticeID: "provider.edit.claudeNotice")
-        }
-
         if entry.enabled, let issue = provider.issues.first(where: { $0.providerID == entry.id }), let problem = issue.secretAccessProblem {
             lines += [.row(""), .status(.bad, problem.message(preferredLanguages: languages, on: .current))]
         } else if !state.hasUnsavedChanges, entry.enabled, let error = connectionError(for: entry) {
             lines += [.row(""), .status(.bad, error)]
         }
+        if entry.type == .chatGPTSubscription { lines += chatGPTLines(main: false) }
+        if entry.type == .claudeCodeSubscription {
+            lines += claudeStateLines(active: entry.enabled && provider.claudeState != .riskNotAccepted, noticeID: "provider.edit.claudeNotice")
+        }
+        // Without the account there is nothing to list or to test.
+        let canConnect = canConnect(state)
+        let hasLogin = usesQuebraGalhoLogin(entry), signedIn = hasLogin && quebraGalho.connected
 
         if let url = entry.baseURL, entry.type != .chatGPTSubscription, entry.type != .claudeCodeSubscription {
-            lines.append(.row(text("Endereço da API", "API address"), url.absoluteString))
+            lines.append(.row("", url.absoluteString))
         }
-
         if hasLogin { lines += quebraGalhoLines(manual: state.manual, main: !canConnect) }
         if entry.secretRef != nil, entry.type != .chatGPTSubscription, entry.type != .claudeCodeSubscription {
-            if !hasLogin || state.manual { lines += [
-                .row(text("Chave de API", "API key"),
-                     text("Fica guardada no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
-                          "Kept in the Windows Credential Manager. Leave blank to keep the current one.")),
-                .secret("provider.edit.key", typed: !state.key.isEmpty, hint: keyHint),
-            ] }
-            if !hasLogin || state.manual, let page = ProviderKeyPage.url(for: entry) {
+            if !hasLogin || state.manual {
                 lines += [
-                    .row(text("Onde pegar a chave", "Where to get a key"), page.absoluteString),
-                    .button("provider.keyPage:\(entry.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link),
-                ]
+                    .row("", on: .joined),
+                    .secret("provider.edit.key", typed: !state.key.isEmpty, hint: text("Nova chave de API", "New API key")),
+                    .row("", text("A chave fica no Gerenciador de Credenciais do Windows. Deixe em branco para manter a atual.",
+                                  "The key is kept in the Windows Credential Manager. Leave this blank to keep the current one.")),
+                ] + keyPageLines(entry)
+                if entry.type == .geminiDecision || entry.type == .gemini {
+                    lines.append(.row("", DecisionKeyHelp.geminiFreeTier(preferredLanguages: languages)))
+                }
             }
             if entry.type == .geminiDecision {
-                if editing.geminiAlsoWrites {
-                    lines.append(.row(text("Usar para escrever", "Use for writing"),
-                                      text("A mesma chave também serve para escrever.", "The same key also works for writing.")))
-                } else {
-                    lines += [
-                        .row(text("Usar para escrever", "Use for writing"),
-                             text("Use a mesma chave do Gemini também para gerar texto.", "Use the same Gemini key for writing too.")),
-                        .button("provider.geminiWrite", text("Usar esta chave também para escrever", "Use this key for writing too")),
-                    ]
-                }
+                lines += editing.geminiAlsoWrites
+                    ? [.row("", text("A mesma chave também serve para escrever.", "The same key also works for writing."))]
+                    : [.row(""), .button("provider.geminiWrite", text("Usar esta chave também para escrever", "Use this key for writing too"))]
             }
             if state.key.isEmpty, let service = entry.sharedKeyService,
                let use = SharedKeyService.Use.allCases.first(where: { $0.group == entry.functionGroup }) {
                 let other = use.other
-                let alsoTitle = other == .decision
-                    ? text("Usar esta chave também para decidir", "Use this key for deciding too")
-                    : text("Usar esta chave também para escrever", "Use this key for writing too")
-                let sharedNote = other == .decision
-                    ? text("A mesma chave também serve para decidir.", "The same key also works for deciding.")
-                    : text("A mesma chave também serve para escrever.", "The same key also works for writing.")
                 if provider.configuration.missingUses(of: service).contains(other) {
-                    lines += [
-                        .row(other == .decision ? text("Usar para decidir", "Use for deciding") : text("Usar para escrever", "Use for writing"), ""),
-                        .button("provider.edit.otherUse", alsoTitle),
-                    ]
+                    lines += [.row(""), .button("provider.edit.otherUse", other == .decision
+                        ? text("Usar esta chave também para decidir", "Use this key for deciding too")
+                        : text("Usar esta chave também para escrever", "Use this key for writing too"))]
                 } else {
-                    lines.append(.note(sharedNote))
+                    lines.append(.row("", other == .decision
+                        ? text("A mesma chave também serve para decidir.", "The same key also works for deciding.")
+                        : text("A mesma chave também serve para escrever.", "The same key also works for writing.")))
                 }
             }
         }
@@ -1313,78 +1300,60 @@ extension WindowsSettings {
 
         if entry.type == .claudeCodeSubscription {
             lines += [
-                .row(text("Modelo", "Model"), ""),
+                .row(text("Modelo", "Model")),
                 .list("provider.edit.claudeModel", value: entry.model, width: 200,
                       ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
             ]
         } else if signedIn {
             lines += quebraGalhoModelLines("provider.edit.model", text("Modelo", "Model"), entry: entry, replaced: state.modelReplaced)
         } else {
-            lines += [
-                .row(text("Modelo", "Model"), state.loadingModels ? text("Carregando modelos…", "Loading models…") : ""),
-                .text("provider.edit.model", value: entry.model, width: 260, hint: text("Nome do modelo", "Model name")),
-            ]
+            lines += [.row("", on: .joined), .text("provider.edit.model", value: entry.model, width: 260, hint: text("Modelo", "Model"), name: text("Modelo", "Model"))]
+            if canList {
+                lines.append(.button("provider.edit.models", listTitle(state.loadingModels), enabled: canConnect && !state.loadingModels && !state.testing))
+            }
         }
-        if canList, !signedIn {
-            lines.append(.button("provider.edit.models",
-                                 state.loadingModels ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models"),
-                                 enabled: canConnect && !state.loadingModels && !state.testing))
-        }
-        if let catalog = state.modelCatalog {
-            lines += [
-                .row(text("Escolher modelo", "Choose model"),
-                     text("Digite para filtrar e pressione Enter para escolher.", "Type to filter and press Enter to choose.")),
-                .button("provider.edit.modelSearch.close", text("Fechar", "Close")),
-                .search("provider.edit.modelSearch", value: entry.model,
-                        hint: text("Buscar modelos", "Search models"),
-                        of: text("de", "of"),
-                        none: text("Nenhum modelo encontrado.", "No models found."),
-                        rows: 7,
-                        catalog.map { .init(value: $0, title: $0) }),
-            ]
-        }
-        if let listError = state.modelListError {
-            lines += [.row(""), .status(.bad, listError)]
-        }
+        if let catalog = state.modelCatalog { lines += modelSearchLines("provider.edit.modelSearch", value: entry.model, catalog) }
+        if let listError = state.modelListError { lines += [.row(""), .status(.bad, listError)] }
 
-        lines.append(.row("", state.hasUnsavedChanges ? text("O teste salva as alterações.", "Testing saves your changes.") : ""))
-        if let feedback = state.feedback {
-            lines.append(.status(feedback.tone, feedback.message))
-        }
+        lines += [.row(""), .button("provider.edit.save", text("Salvar", "Save"), .main, enabled: !state.testing && (!hasLogin || canConnect))]
         if entry.type == .claudeCodeSubscription {
-            lines.append(.button(
-                "provider.edit.testClaude",
-                text("Testar conexão", "Test connection"),
-                enabled: entry.enabled && !state.testing && provider.claudeState != nil
-            ))
+            lines.append(.button("provider.edit.testClaude", text("Testar conexão", "Test connection"),
+                                 enabled: entry.enabled && !state.testing && provider.claudeState != nil))
         } else {
-            lines.append(.button(
-                "provider.edit.test",
-                entry.needsPaidTest ? text("Testar localmente", "Test Locally") : text("Testar conexão", "Test connection"),
-                enabled: canConnect && entry.enabled && !state.testing
-            ))
+            lines.append(.button("provider.edit.test", entry.needsPaidTest ? text("Testar localmente", "Test Locally") : text("Testar conexão", "Test connection"),
+                                 enabled: canConnect && entry.enabled && !state.testing))
         }
-        lines.append(.button("provider.edit.save", text("Salvar", "Save"), .main, enabled: !state.testing && (!hasLogin || canConnect)))
+        if state.hasUnsavedChanges { lines.append(.status(.small, text("O teste salva as alterações.", "Testing saves your changes."))) }
         if entry.type == .claudeCodeSubscription {
-            lines.append(.note(text("O teste usa o limite do seu plano.", "The test counts toward your plan's usage limit.")))
+            lines.append(.row("", text("O teste usa o limite do seu plano.", "The test counts toward your plan's usage limit.")))
         }
-
         if entry.needsPaidTest {
-            lines += [
-                .row(text("Chamada real", "Real call"),
-                     text("O Jev não tem teste gratuito; esta opção faz uma chamada mínima paga para conferir a chave.",
-                          "Jev has no free test; this option makes one minimal paid call to verify the key.")),
-                .button("provider.edit.paidTest",
-                        text("Testar com chamada real (pode custar centavos)", "Test with a Real Call (May Cost a Few Cents)"),
-                        enabled: entry.enabled && !state.testing),
-            ]
+            lines += [.row(""), .button("provider.edit.paidTest",
+                                        text("Testar com chamada real (pode custar centavos)", "Test with a Real Call (May Cost a Few Cents)"),
+                                        enabled: entry.enabled && !state.testing)]
         }
+        // Under the buttons, so that none of them moves when the answer comes.
+        if let feedback = state.feedback { lines += [.row(""), .status(feedback.tone, feedback.message)] }
 
-        if entry.type == .geminiDecision || entry.type == .gemini {
-            lines.append(.note(DecisionKeyHelp.geminiFreeTier(preferredLanguages: languages)))
-        }
+        return [.row(displayName(of: entry)), .button("provider.back", text("Lista", "List"), .back),
+                .toggle("provider.edit.enabled", entry.enabled, word: text("Ativo", "Enabled"))] + inOneCard(lines)
+    }
 
-        return lines
+    private func keyPageLines(_ entry: ConfiguredProvider) -> [SettingsLine] {
+        guard ProviderKeyPage.url(for: entry) != nil else { return [] }
+        return [.row(""), .button("provider.keyPage:\(entry.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link)]
+    }
+
+    private func listTitle(_ loading: Bool) -> String { loading ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models") }
+
+    private func modelSearchLines(_ id: String, value: String, _ catalog: [String]) -> [SettingsLine] {
+        [
+            .row(text("Escolher modelo", "Choose model"),
+                 text("Digite para filtrar e pressione Enter para escolher.", "Type to filter and press Enter to choose.")),
+            .button("\(id).close", text("Fechar", "Close")),
+            .search(id, value: value, hint: text("Buscar modelos", "Search models"), of: text("de", "of"),
+                    none: text("Nenhum modelo encontrado.", "No models found."), rows: 7, catalog.map { .init(value: $0, title: $0) }),
+        ]
     }
 
     private var addChoicesLines: [SettingsLine] {
@@ -1414,24 +1383,16 @@ extension WindowsSettings {
     }
 
     private func newProviderLines(_ state: ProviderPageState.NewState) -> [SettingsLine] {
-        var lines: [SettingsLine] = [
-            .group(state.kind.title(preferredLanguages: languages)),
-            .button("provider.back", text("Voltar à lista", "Back to list"), .link),
-        ]
+        var lines: [SettingsLine] = []
+        func modelLines(_ id: String, value: String, name: String, list: String, loading: Bool, enabled: Bool) -> [SettingsLine] {
+            [.row("", on: .joined), .text(id, value: value, width: 260, hint: name, name: name), .button(list, listTitle(loading), enabled: enabled)]
+        }
 
         if let shared = state.shared {
-            lines.append(.note(text("Uma chave só pode servir para decidir e para escrever.",
-                                    "One key can be used for both deciding and writing.")))
             let hasLogin = shared.service == .quebraGalho, signedIn = hasLogin && quebraGalho.connected, goesOn = canConfigure(state, shared)
             if hasLogin { lines += quebraGalhoLines(manual: state.manual, main: !goesOn) }
             // With a login the key comes first: what it is for is asked once there is one.
-            if hasLogin, !signedIn, goesOn { lines += sharedKeyLines(shared, preset: state.kind.preset) }
-            for use in shared.uses where goesOn {
-                lines += [
-                    .row(use.switchTitle(preferredLanguages: languages)),
-                    .toggle("provider.new.use:\(use.keyName)", shared.chosen.contains(use)),
-                ]
-            }
+            if !signedIn, goesOn { lines += sharedKeyLines(shared, preset: state.kind.preset) }
             if shared.service == .openCode {
                 lines += [
                     .row(text("Plano do OpenCode", "OpenCode plan"), shared.planNote(preferredLanguages: languages)),
@@ -1439,144 +1400,87 @@ extension WindowsSettings {
                           OpenCodePlan.allCases.map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
                 ]
             }
-            if !hasLogin { lines += sharedKeyLines(shared, preset: state.kind.preset) }
-            for use in shared.uses where goesOn && shared.chosen.contains(use) {
+            for use in shared.uses where goesOn {
+                lines += [.row("", use.switchTitle(preferredLanguages: languages)),
+                          .toggle("provider.new.use:\(use.keyName)", shared.chosen.contains(use), side: .left)]
+                guard shared.chosen.contains(use) else { continue }
                 let title = use == .decision ? text("Modelo para decidir", "Model for deciding") : text("Modelo para escrever", "Model for writing")
                 if signedIn {
                     lines += quebraGalhoModelLines("provider.new.model:\(use.keyName)", title, entry: entry(for: use, of: shared),
                                                    replaced: state.modelReplaced.contains(use))
                     continue
                 }
-                let isLoading = state.loadingModels && state.listingUse == use
-                lines += [
-                    .row(title, isLoading ? text("Carregando modelos…", "Loading models…") : ""),
-                    .text("provider.new.model:\(use.keyName)", value: shared.names[use] ?? "", width: 260, hint: text("Nome do modelo", "Model name")),
-                    .button("provider.new.models:\(use.keyName)", isLoading ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models"),
-                            enabled: !state.loadingModels),
-                ]
+                lines += modelLines("provider.new.model:\(use.keyName)", value: shared.names[use] ?? "", name: title, list: "provider.new.models:\(use.keyName)",
+                                    loading: state.loadingModels && state.listingUse == use, enabled: !state.loadingModels)
                 if state.listingUse == use, let catalog = state.modelCatalog {
-                    lines += [
-                        .row(text("Escolher modelo", "Choose model"),
-                             text("Digite para filtrar e pressione Enter para escolher.", "Type to filter and press Enter to choose.")),
-                        .button("provider.new.modelSearch.close", text("Fechar", "Close")),
-                        .search("provider.new.modelSearch", value: shared.names[use] ?? "",
-                                hint: text("Buscar modelos", "Search models"),
-                                of: text("de", "of"),
-                                none: text("Nenhum modelo encontrado.", "No models found."),
-                                rows: 7,
-                                catalog.map { .init(value: $0, title: $0) }),
-                    ]
+                    lines += modelSearchLines("provider.new.modelSearch", value: shared.names[use] ?? "", catalog)
                 }
             }
-            if let listError = state.modelListError {
-                lines += [.row(""), .status(.bad, listError)]
-            }
-            if goesOn || state.feedback != nil { lines.append(.row("")) }
-            if let feedback = state.feedback { lines.append(.status(feedback.tone, feedback.message)) }
-            if shared.service == .openCode {
-                lines.append(.button("provider.new.testKey", text("Testar chave", "Test Key"),
-                                     enabled: !(shared.needsKey && shared.key.isEmpty) && !state.saving))
-            }
+            if let listError = state.modelListError { lines += [.row(""), .status(.bad, listError)] }
+            if goesOn || shared.service == .openCode { lines.append(.row("")) }
             if goesOn {
                 lines.append(.button("provider.new.save", text("Salvar provedor", "Save Provider"), .main,
                                      enabled: canSave(state, shared) && !state.saving))
             }
-            return lines
-        }
-
-        if state.kind == .openAI || state.kind == .anthropic {
-            lines += [
-                .row(text("Nome do provedor", "Provider name")),
-                .text("provider.new.title", value: state.title, width: 318, hint: text("Ex.: Meu servidor", "e.g. My server")),
-                .row(text("Endereço da API", "API address")),
-                .text("provider.new.address", value: state.address, width: 318, hint: "https://"),
-            ]
-        } else if state.kind != .chatGPT, let endpoint = state.kind.preset?.baseURL?.absoluteString {
-            lines.append(.row(text("Endereço da API", "API address"), endpoint))
-        }
-
-        if state.kind == .chatGPT {
-            lines += chatGPTLines(main: true)
-        } else if state.kind != .claudeCode {
-            lines += [
-                .row(text("Chave de API", "API key"),
-                     text("Ao listar modelos, a chave é enviada ao endereço acima. Confira o endereço antes de continuar.",
-                          "Listing models sends the key to the address above. Check the address before you continue.")),
-                .secret("provider.new.key", typed: !state.key.isEmpty, hint: text("Cole sua chave de API", "Paste your API key")),
-            ]
-            if let preset = state.kind.preset, let page = ProviderKeyPage.url(for: preset) {
-                lines += [
-                    .row(text("Onde pegar a chave", "Where to get a key"), page.absoluteString),
-                    .button("provider.keyPage:\(preset.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link),
-                ]
+            if shared.service == .openCode {
+                lines.append(.button("provider.new.testKey", text("Testar chave", "Test Key"),
+                                     enabled: !(shared.needsKey && shared.key.isEmpty) && !state.saving))
             }
-        }
-
-        if state.kind == .claudeCode {
-            lines += claudeStateLines(active: false, noticeID: "provider.new.claudeNotice")
-            lines += [
-                .row(text("Modelo", "Model"), ""),
-                .list("provider.new.claudeModel", value: state.model, width: 200,
-                      ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
-            ]
         } else {
-            lines += [
-                .row(text("Modelo", "Model"), state.loadingModels ? text("Carregando modelos…", "Loading models…") : ""),
-                .text("provider.new.model", value: state.model, width: 260, hint: text("Nome do modelo", "Model name")),
-            ]
-            lines.append(.button("provider.new.models",
-                                 state.loadingModels ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models"),
-                                 enabled: !state.loadingModels && (state.kind != .chatGPT || chatGPT.isConnected)))
+            switch state.kind {
+            case .chatGPT: lines += chatGPTLines(main: true)
+            case .claudeCode:
+                lines += claudeStateLines(active: false, noticeID: "provider.new.claudeNotice")
+                lines += [
+                    .row(text("Modelo", "Model")),
+                    .list("provider.new.claudeModel", value: state.model, width: 200,
+                          ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
+                ]
+            default:
+                if state.kind == .openAI || state.kind == .anthropic {
+                    for (id, value, name) in [("title", state.title, text("Nome do provedor", "Provider name")),
+                                              ("address", state.address, text("Endereço da API", "API address"))] {
+                        lines += [.row("", on: .joined), .text("provider.new.\(id)", value: value, width: 318, hint: name, name: name)]
+                    }
+                } else if let endpoint = state.kind.preset?.baseURL?.absoluteString {
+                    lines.append(.row("", endpoint))
+                }
+                lines += [
+                    .row("", on: .joined), .secret("provider.new.key", typed: !state.key.isEmpty, hint: text("Chave de API", "API key")),
+                    .row("", text("Ao listar modelos, a chave é enviada ao endereço acima. Confira o endereço antes de continuar.",
+                                  "Listing models sends the key to the address above. Check the address before you continue.")),
+                ]
+                if let preset = state.kind.preset { lines += keyPageLines(preset) }
+            }
+            if state.kind != .claudeCode {
+                lines += modelLines("provider.new.model", value: state.model, name: text("Modelo", "Model"), list: "provider.new.models",
+                                    loading: state.loadingModels, enabled: !state.loadingModels && (state.kind != .chatGPT || chatGPT.isConnected))
+            }
+            if let catalog = state.modelCatalog { lines += modelSearchLines("provider.new.modelSearch", value: state.model, catalog) }
+            if let listError = state.modelListError { lines += [.row(""), .status(.bad, listError)] }
+            lines += [.row(""), .button("provider.new.save", text("Salvar provedor", "Save Provider"),
+                                        state.kind != .chatGPT || chatGPT.isConnected ? .main : .plain, enabled: !state.saving)]
         }
-        if let catalog = state.modelCatalog {
-            lines += [
-                .row(text("Escolher modelo", "Choose model"),
-                     text("Digite para filtrar e pressione Enter para escolher.", "Type to filter and press Enter to choose.")),
-                .button("provider.new.modelSearch.close", text("Fechar", "Close")),
-                .search("provider.new.modelSearch", value: state.model,
-                        hint: text("Buscar modelos", "Search models"),
-                        of: text("de", "of"),
-                        none: text("Nenhum modelo encontrado.", "No models found."),
-                        rows: 7,
-                        catalog.map { .init(value: $0, title: $0) }),
-            ]
-        }
-        if let listError = state.modelListError {
-            lines += [.row(""), .status(.bad, listError)]
-        }
+        if let feedback = state.feedback { lines += [.row(""), .status(feedback.tone, feedback.message)] }
 
-        lines.append(.row(""))
-        if let feedback = state.feedback { lines.append(.status(feedback.tone, feedback.message)) }
-        lines.append(.button("provider.new.save", text("Salvar provedor", "Save Provider"),
-                             state.kind != .chatGPT || chatGPT.isConnected ? .main : .plain, enabled: !state.saving))
-        return lines
+        // The logins have a "Cancel" of their own.
+        let hasCancel = state.kind == .chatGPT || state.shared?.service == .quebraGalho
+        return [.row(state.kind.title(preferredLanguages: languages)),
+                .button("provider.back", hasCancel ? text("Voltar", "Back") : text("Cancelar", "Cancel"))] + inOneCard(lines)
     }
 
     private func sharedKeyLines(_ shared: SharedKeyForm, preset: ConfiguredProvider?) -> [SettingsLine] {
-        var lines: [SettingsLine] = []
-        if shared.needsKey {
-            lines += [
-                .row(text("Chave de API", "API key"),
-                     text("A chave só vai para \(shared.service.host). Fica guardada no Gerenciador de Credenciais do Windows.",
-                          "The key only goes to \(shared.service.host). Kept in the Windows Credential Manager.")),
-                .secret("provider.new.key", typed: !shared.key.isEmpty, hint: text("Cole sua chave de API", "Paste your API key")),
-            ]
-            if shared.keySaved {
-                lines.append(.button("provider.new.ownKey", text("Usar a chave salva", "Use saved key"), .link))
-            }
-        } else {
-            lines += [
-                .row(text("Chave de API", "API key"),
-                     text("Já existe uma chave salva do \(shared.service.displayName).", "A \(shared.service.displayName) key is already saved.")),
-                .button("provider.new.ownKey", text("Usar outra chave", "Use another key"), .link),
+        guard shared.needsKey else {
+            return [
+                .row("", text("Usa a chave do \(shared.service.displayName) que já está salva.", "Uses the \(shared.service.displayName) key that is already saved.")),
+                .button("provider.new.ownKey", text("Usar outra chave", "Use another key")),
             ]
         }
-        if let preset, let page = ProviderKeyPage.url(for: preset) {
-            lines += [
-                .row(text("Onde pegar a chave", "Where to get a key"), page.absoluteString),
-                .button("provider.keyPage:\(preset.id.rawValue)", text("Conseguir uma chave", "Get a key"), .link),
-            ]
-        }
+        var lines: [SettingsLine] = [.row("", on: .joined), .secret("provider.new.key", typed: !shared.key.isEmpty, hint: text("Chave de API", "API key"))]
+        let page = preset.map(keyPageLines) ?? []
+        lines += page.isEmpty ? [.row("")] : page
+        if shared.keySaved { lines.append(.button("provider.new.ownKey", text("Usar a chave salva", "Use saved key"))) }
+        lines.append(.status(.small, text("A chave só vai para \(shared.service.host).", "The key only goes to \(shared.service.host).")))
         return lines
     }
 

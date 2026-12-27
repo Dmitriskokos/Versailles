@@ -12,8 +12,8 @@ enum SettingsLine: Equatable, Sendable {
         let value: String
         let title: String
     }
-    /// `add`: a plain one with a plus before its words.
-    enum Look: String, Sendable { case plain, main, link, add }
+    /// `add`: a plain one with a plus before its words. `back`: before the words of its row, with an arrow: the way back to the list.
+    enum Look: String, Sendable { case plain, main, link, add, back }
     /// What is drawn on a button without words: a character of the icon font of Windows.
     /// `minus`: a small circle with a minus, that takes away the field or the words beside it.
     enum Icon: String, Sendable { case edit = "\u{E70F}", remove = "\u{E74D}", add = "\u{E710}", minus = "\u{E738}" }
@@ -25,8 +25,8 @@ enum SettingsLine: Equatable, Sendable {
     enum Mark: String, Sendable { case none = "", cloud, check, attention, words, voice, lock }
     /// What is under a row: its card, only a thin line below it, or nothing. `joined` and `parted`: the card of the row before goes on, and in
     /// `parted` a thin line comes between the two. `inline` goes on too, close to the words above: from the left, what its field is, the field,
-    /// with what is typed in its middle, and the other words.
-    enum Surface: String, Sendable { case card = "", line, bare, joined, parted, inline }
+    /// with what is typed in its middle, and the other words. `flow` goes on with no words of its own: its controls, from the left.
+    enum Surface: String, Sendable { case card = "", line, bare, joined, parted, inline, flow }
     /// The bar with a theme, drawn beside its option.
     enum Sample: String, Sendable { case none = "", both, dark, light }
     /// Static illustration on a setup page (the last frame, as on the Mac with reduced motion).
