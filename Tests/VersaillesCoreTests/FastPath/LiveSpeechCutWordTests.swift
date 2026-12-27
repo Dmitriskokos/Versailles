@@ -84,6 +84,33 @@ import Testing
         #expect(speech.hear("Abre o Terminal na direita e depois abre a Calculadora na esquerda").count == 1)
     }
 
+    /// "Na" may be the beginning of "não, o Chrome", and "the" of "then". The name alone does not open yet: another one begins with it.
+    @Test(arguments: ["Abre o Safari na", "Abre o Word na", "open Safari to", "open Safari on the"])
+    func aPlaceBegunByACutWordWaits(_ said: String) {
+        var speech = Speech(Self.installed + ["Safari", "Safari Technology Preview", "Word", "WordPress"])
+        #expect(speech.hear(said) == [])
+        #expect(speech.hear(said, cut: false).count == (said == "open Safari to" ? 0 : 1), "the word is whole")
+    }
+
+    @Test(arguments: ["Abre o Safari na direita", "open Safari on the right", "Abre o Word na esquerda"])
+    func aSideIsWholeInACutWord(_ said: String) {
+        var speech = Speech(Self.installed + ["Safari", "Safari Technology Preview", "Word", "WordPress"])
+        #expect(speech.hear(said).count == 1)
+    }
+
+    @Test func theWordBeforeTheCutOneStillBeginsThePlace() {
+        var speech = Speech(Self.installed + ["Safari", "Safari Technology Preview"])
+        #expect(speech.hear("Abre o Safari na dire") == ["Abre o Safari"])
+        #expect(speech.hear("Abre o Safari na direita") == ["põe Safari na direita"])
+    }
+
+    @Test func aCutWordAfterTheSideMayTakeItBack() {
+        var speech = Speech(Self.installed)
+        #expect(speech.hear("Abre o Terminal na") == ["Abre o Terminal"])
+        #expect(speech.hear("Abre o Terminal na direita nã") == [])
+        #expect(speech.hear("Abre o Terminal na direita e") == ["põe Terminal na direita"])
+    }
+
     /// Nothing after the "e" can be read as a request yet.
     @Test(arguments: [("Abre o Notas e", "Abre o Notas"), ("Abre o Google Chrome e cri", "Abre o Google Chrome"), ("Open Notas and create", "Open Notas"),
                       ("Pausa a música e além", "Pausa a música"), ("Aumenta o volume e a", "Aumenta o volume"), ("Rola para baixo e", "Rola para baixo"),

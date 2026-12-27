@@ -725,7 +725,7 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         let paused = createsAfterPause && !speaksAgain
             && lastChange.duration(to: now()) >= LiveSpeechSegmenter.pauseDelay
-        if let windows = placeWindows(isOver: paused) { return windows }
+        if let windows = placeWindows(isOver: paused, isCut: isCut) { return windows }
         let ingested = segmenter.ingestTokens(lastPartial)
         if !paused, let tail = ingested.tail, classify(tail.text, lastActionLine: lastLocalActionLine).isStop,
            ingested.ready.contains(where: { classify($0.text, lastActionLine: lastLocalActionLine).isForTheSession }) {
@@ -778,9 +778,9 @@ public struct LiveSpeechCoordinator: Sendable {
     /// The name of the application and the beginning of a place open it; the side, said later, only moves its window
     /// (Apple's words come in blocks 0.9 s apart, and "na" often ends one). Once windows have run, leave everything else for the final,
     /// including an order with no verb the segmenter knows ("e faz várias contas").
-    private mutating func placeWindows(isOver: Bool) -> [LiveSpeechRequest]? {
+    private mutating func placeWindows(isOver: Bool, isCut: Bool = false) -> [LiveSpeechRequest]? {
         guard !hasDeferred else { return nil }
-        let windows = SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
+        let windows = isCut ? windowsBeforeACutWord() : SpokenWindow.prefix(of: lastPartial, using: fastPath, isOver: isOver)
         guard !windows.isEmpty else { return nil }
         let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, read = segmenter.consumedWords.count
         guard words.starts(with: segmenter.consumedWords), !RequestAtAPause.held(lastPartial, locale: source.locale) else { return [] }
@@ -802,6 +802,17 @@ public struct LiveSpeechCoordinator: Sendable {
             requests.append(request)
         }
         return requests
+    }
+
+    /// "Na" may be the beginning of "não, o Chrome": without the last word, a place that is begun still opens the application. The cut word
+    /// counts when it is a side, or comes after a name that opens by itself.
+    private func windowsBeforeACutWord() -> [SpokenWindow] {
+        let tokens = LiveSpeechTokens(lastPartial), words = tokens.words, windows = SpokenWindow.prefix(of: lastPartial, using: fastPath)
+        guard let last = words.last, !WindowPlace.mayBeSaid(in: [last]) else { return windows }
+        if let begun = windows.last, begun.isBegun, isOnlyName(endingIn: words[begun.start..<begun.nameEnd], of: begun.application.displayName) { return windows }
+        let before = SpokenWindow.prefix(of: tokens.text(of: 0..<(words.count - 1)), using: fastPath)
+        // "Na direita nã…": whole without it, and it may take the side back.
+        return before.last?.isBegun == true ? before : windows.filter { !$0.isBegun }
     }
 
     /// The requests in `partial`, after which the person paused.
@@ -1065,10 +1076,15 @@ public struct LiveSpeechCoordinator: Sendable {
         guard case let .openApplication(name)? = classify(tail.text, lastActionLine: lastLocalActionLine).action else {
             return tail.words.last.map(Self.wholeWords.contains) == true ? reversibleTailClause(tail) : nil
         }
-        let said = (1..<tail.words.count).lazy.map { tail.words.suffix($0).joined(separator: " ") }
+        return isOnlyName(endingIn: tail.words[...], of: name) ? stableTailOpening(tail, paused: false) : nil
+    }
+
+    /// `words` end in the whole name of the application `name`, and no other installed name begins with it.
+    private func isOnlyName(endingIn words: ArraySlice<String>, of name: String) -> Bool {
+        let said = (1..<(words.count + 1)).lazy.map { words.suffix($0).joined(separator: " ") }
             .first { fastPath.appResolver?.application(wholeNamed: $0)?.displayName == name }
-        guard let said, applicationNames?().map(LiveSpeechSegmenter.identity).contains(where: { $0 != said && $0.hasPrefix(said) }) == false else { return nil }
-        return stableTailOpening(tail, paused: false)
+        guard let said else { return false }
+        return applicationNames?().map(LiveSpeechSegmenter.identity).contains { $0 != said && $0.hasPrefix(said) } == false
     }
 
     /// "Abre o Notas e cri…": the "e" says that the words before it are whole, before the verb after it can be read. Only for an
