@@ -3325,6 +3325,9 @@ void* versailles_win_ui_start(int enable_shell, int portuguese, versailles_win_u
     e->portuguese = portuguese != 0;
     e->callback = callback;
     e->callbackContext = context;
+    // These are of the whole process, and a host can stop before its thread takes the command that gives them back.
+    liquid::barTheme = 0;
+    liquid::highContrastOverride = -1;
     e->readyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     e->thread = CreateThread(nullptr, 0, uiThreadProc, e, 0, &e->threadId);
     if (!e->thread) {
