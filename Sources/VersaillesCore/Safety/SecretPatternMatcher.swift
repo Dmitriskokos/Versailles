@@ -189,8 +189,13 @@ public enum SecretPatternMatcher {
             guard let range = Range(card, in: text), isLikelyPaymentCardNumber(String(text[range])) else { return false }
             return !codes.contains { NSIntersectionRange($0, card).length > 0 }
         }
+        let cards = paymentCardMatches(in: text).map(\.range) + grouped
+        // A card is covered before the numbers of documents are looked for: one it reaches into goes with it whole, or its end would stay.
+        let cut = (governmentIDRegex?.matches(in: text, range: whole).map(\.range) ?? []).filter { id in
+            cards.contains { NSIntersectionRange($0, id).length > 0 }
+        }
         // Two that share digits are one place to cover.
-        return (paymentCardMatches(in: text).map(\.range) + grouped).sorted { $0.location < $1.location }.reduce(into: []) { ranges, next in
+        return (cards + cut).sorted { $0.location < $1.location }.reduce(into: []) { ranges, next in
             if let last = ranges.last, next.location < NSMaxRange(last) { ranges[ranges.count - 1] = NSUnionRange(last, next) } else { ranges.append(next) }
         }
     }

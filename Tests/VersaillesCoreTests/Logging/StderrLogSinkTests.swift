@@ -15,5 +15,5 @@ import Testing
     #expect(line.contains(#"ui\nforged-category"#))
     #expect(line.contains(#"first\rsecond\n"#))
     #expect(!line.contains("stderrsecretvalue123"))
-    #expect(line.contains(PrivacyRedactor.recorded("api_key=stderrsecretvalue123")), "as the reports write it")
+    #expect(line.contains("<redacted:api-key>"), "as the reports write it")
 }
