@@ -87,8 +87,8 @@ public struct CommandGrammar: Sendable {
         // --- screen commands said whole: full screen, play/pause, seek, leaving the media, continuous scroll
         if let intent = MediaCommands.intent(words: words) { return .intent(intent) }
 
-        // --- composite guard: two action verbs joined by "e"/"and" -> planner/decision
-        if isComposite(words) { return .noMatch(.compositeCommand) }
+        // --- composite guard: two action verbs joined by "e"/"and", or a second order after an application -> planner/decision
+        if isComposite(words) || namesAnApplicationThenOrders(words, original: originalRemainder) { return .noMatch(.compositeCommand) }
 
         // "vai para o fim da página", "volta para o topo": before the scroll phrases, which would read "desce a
         // pagina ate o fim" as one short scroll.
@@ -178,6 +178,29 @@ public struct CommandGrammar: Sendable {
     }
 
     // MARK: - composite detection
+
+    private static let closingVerbs: Set<String> = ["fecha", "feche", "fechar", "close", "quit", "encerra", "encerre"]
+
+    /// "Abre o Finder. Escreve bom dia", "open Notes then type hello": the name an opening or a closing asks for ends
+    /// where another order starts: after the punctuation the recognizer writes, a word of sequence or the whole name
+    /// of an installed application. Read as part of the name, the second order was lost.
+    private func namesAnApplicationThenOrders(_ words: [String], original: String?) -> Bool {
+        guard words.count >= 3, CompoundRequest.openingVerbs.contains(words[0]) || Self.closingVerbs.contains(words[0]) else { return false }
+        let alignment = OriginalAlignment(words: words, original: original)
+        func isNamed(_ range: Range<Int>) -> Bool {
+            appResolver?.application(wholeNamed: words[range].joined(separator: " ")) != nil
+        }
+        // "Abre o Dr. Play Studio": the whole of it is an installed application's name, dot and all.
+        if isNamed((["o", "a", "the"].contains(words[1]) ? 2 : 1)..<words.count) { return false }
+        return (2..<words.count).contains { index in
+            CompoundRequest.opensAnOrder(words, at: index)
+                // After "não" or "deixa pra lá" the next order takes the place of the first, and is read as such.
+                && !words[1..<index].contains { CompoundRequest.takingBack.contains($0) || DeniedOrder.isDenial($0) }
+                && (alignment.startsClause(atWord: index) || ["depois", "then", "entao"].contains(words[index])
+                    // "Abre o Finder escreve bom dia": a name, then an order, and the two together name nothing.
+                    || (1..<index).contains { isNamed($0..<index) && !isNamed($0..<words.count) })
+        }
+    }
 
     private func isComposite(_ words: [String]) -> Bool {
         guard words.count >= 5 else { return false }

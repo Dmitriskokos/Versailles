@@ -220,13 +220,25 @@ public enum SpokenMessages: Sendable {
         } else {
             done = portuguese ? "Fiz o primeiro passo." : "I did the first step."
         }
+        // The pill has two lines beside its button, and where to connect a model comes last: what was done and what was
+        // asked are said only when that still fits.
         if let missingDecision {
-            return "\(done) " + decisionUnavailable(missingDecision, preferredLanguages: preferredLanguages, on: system)
+            let why = decisionUnavailable(missingDecision, preferredLanguages: preferredLanguages, on: system)
+            // These sentences are longer words for words than the one below; measured on the pill of the Mac.
+            return system != .mac || "\(done) \(why)".count <= 119 ? "\(done) \(why)" : why
         }
-        let rest = remainder.map { " (“\(shortened($0, maxCharacters: 80))”)" } ?? ""
-        return portuguese
-            ? "\(done) Para fazer o resto\(rest), conecte um modelo de texto (ChatGPT, Claude ou Gemini) em \(providersPage(system))."
-            : "\(done) To do the rest\(rest), connect a text model (ChatGPT, Claude or Gemini) in Settings › Providers."
+        // A quote brings wider text: less of it fits.
+        let room = 110
+        func message(_ rest: String) -> String {
+            portuguese
+                ? "\(done) Para \(rest), conecte um modelo de texto em \(providersPage(system))."
+                : "\(done) For \(rest), connect a text model in Settings › Providers."
+        }
+        // The request is quoted as far as it fits; a few letters of it say nothing.
+        let unquoted = message(portuguese ? "o resto" : "the rest")
+        let spare = room - message("“”").count
+        guard spare >= 12, let remainder else { return unquoted }
+        return message("“\(shortened(remainder.trimmingCharacters(in: CharacterSet(charactersIn: ".!?,;: ")), maxCharacters: spare))”")
     }
 
     /// The decision model gave no answer and no text model can take over.
@@ -336,7 +348,7 @@ public enum SpokenMessages: Sendable {
 
     public static func plannerGaveNoAction(preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current) -> String {
         isPortuguese(preferredLanguages)
-            ? "O modelo de texto respondeu sem nenhuma ação que eu possa fazer. Tente de novo ou escolha um modelo maior em \(providersPage(system))."
+            ? "O modelo de texto não deu nenhuma ação que eu possa fazer. Tente de novo ou escolha um maior em \(providersPage(system))."
             : "The text model answered without any action I can take. Try again or pick a larger model in Settings › Providers."
     }
 
