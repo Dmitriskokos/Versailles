@@ -102,9 +102,12 @@ final class HiddenSettings: @unchecked Sendable {
 
     var pageWindow: HWND? { children("VersaillesSettingsPage", of: window).first }
 
-    /// The controls of the page, from top to bottom.
+    /// What is over the page while a list is searched.
+    var popover: HWND? { pageWindow.flatMap { children("VersaillesSettingsPopover", of: $0).first } }
+
+    /// The controls of the page, from top to bottom, and after them the ones of its popover.
     func controls(_ kind: String) -> [HWND] {
-        pageWindow.map { children(kind, of: $0) } ?? []
+        (pageWindow.map { children(kind, of: $0) } ?? []) + (popover.map { children(kind, of: $0) } ?? [])
     }
 
     /// All that the person can use, and what they read.
@@ -873,7 +876,7 @@ extension WindowsPillTests {
     @Test(arguments: ["Esc", "a line"]) func theAppMayTakeTheSearchAwayAsItEnds(_ how: String) throws {
         let settings = HiddenSettings([
             .page(.voice, title: "Voz"), .row("Um nome"),
-            .search("name", value: "b", hint: "Buscar", of: "de", none: "Nada", rows: 3, [.init(value: "a", title: "Letra A"), .init(value: "b", title: "Letra B")]),
+            .search("name", value: "b", hint: "Buscar", of: "de", none: "Nada", rows: 3, clear: "Limpar", [.init(value: "a", title: "Letra A"), .init(value: "b", title: "Letra B")]),
         ])
         defer { settings.host.stop() }
         let field = try #require(settings.controls("EDIT").first), list = try #require(settings.controls("LISTBOX").first)

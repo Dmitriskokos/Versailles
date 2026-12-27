@@ -87,8 +87,9 @@ enum SettingsLine: Equatable, Sendable {
     /// Text to read, to select and to copy, not to change: what is about to be sent.
     case preview(String, lines: Int)
     /// A field that searches a list, and the list. The window finds by itself, and says beside the title how many there are: "3 `of` 40", or
-    /// `none`. What comes back is the choice, `id`, or that Esc gave it up, `id.close`.
-    case search(String, value: String, hint: String, of: String, none: String, rows: Int = 7, [Choice])
+    /// `none`. It opens over the page, by the button before it. `clear`: the name of what empties the field. What comes back is the choice, `id`,
+    /// or that the person gave it up, `id.close`.
+    case search(String, value: String, hint: String, of: String, none: String, rows: Int = 7, clear: String = "", [Choice])
 
     case keys([String])
     /// Words outside the cards, under what came before them. `explains`: they say what the switch before them does, and a screen reader says them with it.
@@ -133,8 +134,8 @@ enum SettingsLine: Equatable, Sendable {
         case .level: [["level"]]
         case let .paragraph(id, value, lines, hint): [["paragraph", id, Self.inOneLine(value), String(lines), hint]]
         case let .preview(text, lines): [["preview", Self.inOneLine(text), String(lines)]]
-        case let .search(id, value, hint, of, none, rows, choices):
-            [["search", id, value, hint, of, none, String(rows)]] + choices.map { ["item", $0.value, $0.title] }
+        case let .search(id, value, hint, of, none, rows, clear, choices):
+            [["search", id, value, hint, of, none, String(rows), clear]] + choices.map { ["item", $0.value, $0.title] }
         case let .keys(names): [["keys"] + names]
         case let .note(text, explains): [["note", text] + (explains ? ["switch"] : [])]
         case let .column(side): [["column", side.rawValue]]

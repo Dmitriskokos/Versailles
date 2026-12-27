@@ -1294,20 +1294,10 @@ extension WindowsSettings {
             }
         }
 
-        if let plan = entry.openCodePlan {
-            lines += [
-                .row(text("Plano do OpenCode", "OpenCode plan"), text("Escolha como esta chave paga.", "Choose how this key pays.")),
-                .list("provider.edit.plan", value: plan.rawValue, width: 200,
-                      OpenCodePlan.allCases.map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
-            ]
-        }
+        if let plan = entry.openCodePlan { lines += planLines("provider.edit.plan", plan) }
 
         if entry.type == .claudeCodeSubscription {
-            lines += [
-                .row(text("Modelo", "Model")),
-                .list("provider.edit.claudeModel", value: entry.model, width: 200,
-                      ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
-            ]
+            lines += claudeModelLines("provider.edit.claudeModel", entry.model)
         } else if signedIn {
             lines += quebraGalhoModelLines("provider.edit.model", text("Modelo", "Model"), entry: entry)
         } else {
@@ -1350,13 +1340,28 @@ extension WindowsSettings {
 
     private func listTitle(_ loading: Bool) -> String { loading ? text("Carregando…", "Loading…") : text("Listar modelos", "List Models") }
 
+    /// It opens over the page, by the "List Models" button: it goes right after that button.
     private func modelSearchLines(_ id: String, value: String, _ catalog: [String]) -> [SettingsLine] {
         [
-            .row(text("Escolher modelo", "Choose model"),
-                 text("Digite para filtrar e pressione Enter para escolher.", "Type to filter and press Enter to choose.")),
-            .button("\(id).close", text("Fechar", "Close")),
             .search(id, value: value, hint: text("Buscar modelos", "Search models"), of: text("de", "of"),
-                    none: text("Nenhum modelo encontrado.", "No models found."), rows: 7, catalog.map { .init(value: $0, title: $0) }),
+                    none: text("Nenhum modelo encontrado.", "No models found."), rows: 7, clear: text("Limpar busca", "Clear search"),
+                    catalog.map { .init(value: $0, title: $0) }),
+        ]
+    }
+
+    /// What pays for OpenCode: the two side by side, after their words, and what the app found beside them.
+    private func planLines(_ id: String, _ plan: OpenCodePlan, note: String = "") -> [SettingsLine] {
+        [
+            .row(text("Pago com", "Paid with"), note, on: .inline),
+            .tabs(id, value: plan.rawValue, [OpenCodePlan.balance, .go].map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
+        ]
+    }
+
+    /// The models of Claude, side by side. Nothing beside them says what they are: only a screen reader is told.
+    private func claudeModelLines(_ id: String, _ model: String) -> [SettingsLine] {
+        [
+            .row("", text("Modelo", "Model"), on: .inline),
+            .tabs(id, value: model, ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
         ]
     }
 
@@ -1397,18 +1402,12 @@ extension WindowsSettings {
             if hasLogin { lines += quebraGalhoLines(manual: state.manual, main: !goesOn) }
             // With a login the key comes first: what it is for is asked once there is one.
             if !signedIn, goesOn { lines += sharedKeyLines(shared, preset: state.kind.preset) }
-            if shared.service == .openCode {
-                lines += [
-                    .row(text("Plano do OpenCode", "OpenCode plan"), shared.planNote(preferredLanguages: languages)),
-                    .list("provider.new.plan", value: shared.plan.rawValue, width: 200,
-                          OpenCodePlan.allCases.map { .init(value: $0.rawValue, title: $0.title(preferredLanguages: languages)) }),
-                ]
-            }
+            if shared.service == .openCode { lines += planLines("provider.new.plan", shared.plan, note: shared.planNote(preferredLanguages: languages)) }
             for use in shared.uses where goesOn {
                 lines += [.row("", use.switchTitle(preferredLanguages: languages)),
                           .toggle("provider.new.use:\(use.keyName)", shared.chosen.contains(use), side: .left)]
                 guard shared.chosen.contains(use) else { continue }
-                let title = use == .decision ? text("Modelo para decidir", "Model for deciding") : text("Modelo para escrever", "Model for writing")
+                let title = text("Modelo", "Model") // the switch over it says what for, as on the Mac
                 if signedIn {
                     lines += quebraGalhoModelLines("provider.new.model:\(use.keyName)", title, entry: entry(for: use, of: shared))
                     continue
@@ -1434,11 +1433,7 @@ extension WindowsSettings {
             case .chatGPT: lines += chatGPTLines(main: true)
             case .claudeCode:
                 lines += claudeStateLines(active: false, noticeID: "provider.new.claudeNotice")
-                lines += [
-                    .row(text("Modelo", "Model")),
-                    .list("provider.new.claudeModel", value: state.model, width: 200,
-                          ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
-                ]
+                lines += claudeModelLines("provider.new.claudeModel", state.model)
             default:
                 if state.kind == .openAI || state.kind == .anthropic {
                     for (id, value, name) in [("title", state.title, text("Nome do provedor", "Provider name")),

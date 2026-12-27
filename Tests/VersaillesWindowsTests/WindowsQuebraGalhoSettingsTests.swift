@@ -124,6 +124,7 @@ struct WindowsQuebraGalhoSettingsTests {
         #expect(!lines.contains { $0.id == "provider.new.key" || $0.id == "provider.new.models:text" })
         #expect(lines.list("provider.new.model:text")?.choices == ["writer"] && lines.list("provider.new.model:text")?.value == "writer")
         #expect(lines.list("provider.new.model:decision")?.choices == ["decider"] && lines.list("provider.new.model:decision")?.value == "decider")
+        #expect(lines.filter { $0 == .row(say("Modelo", "Model"), on: .inline) }.count == 2, "both say what the Mac says")
         #expect(lines.button("provider.new.save")?.enabled == true && lines.button("provider.new.save")?.look == .main)
         #expect(bench.asked.take().contains("session"), "the session is built again with the key")
         #expect(Here.foreignWords(in: SettingsLine.encode(lines)) == [])
