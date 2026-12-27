@@ -233,14 +233,14 @@ export function padlock() {
     return picture(13, 16, (cr, width, height, art) => {
         const {red, green, blue, alpha} = art.get_color();
         cr.setSourceRGBA(red, green, blue, alpha);
-        capsule(cr, 1, 7, 11, 8, 2);
+        capsule(cr, 1, 7.2, 9.6, 7.3, 1.8);
         cr.fill();
-        cr.setLineWidth(1.7);
+        cr.setLineWidth(1.5);
         cr.newPath();
-        cr.moveTo(3.4, 7);
-        cr.lineTo(3.4, 4.6);
-        cr.arc(6.5, 4.6, 3.1, TURN / 2, TURN);
-        cr.lineTo(9.6, 7);
+        cr.moveTo(3.2, 7.2);
+        cr.lineTo(3.2, 4.6);
+        cr.arc(5.8, 4.6, 2.6, TURN / 2, TURN);
+        cr.lineTo(8.4, 7.2);
         cr.stroke();
     });
 }

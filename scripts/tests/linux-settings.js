@@ -168,6 +168,8 @@ const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(n
 check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
 check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
 const minus = place(named('wake.phrase.remove:1').child);
+const softness = named('wake.phrase.remove:1').child.get_color().alpha;
+check(Math.abs(softness - .51) < .01 || Math.abs(softness - .55) < .01, `The minus is as soft as on the Mac, not ${softness}`);
 check(minus.get_width() === 16 && minus.get_height() === 16, 'What takes a phrase away is in a circle, as large as on the Mac');
 check(place(named('wake.phrase:1')).get_height() === 34 && typed.get_height() === 34, `A field is as high as on the Mac, not ${typed.get_height()}`);
 check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:Linear')).get_y(), 'The words are side by side');
