@@ -158,6 +158,20 @@ struct LastStepOfAPurchaseTests {
         for name in ["Fone Bluetooth X200", "Blog da loja", "Continuar", "Confirmar endereço", "Seus pedidos", "Termos de uso", "Cancelar", "Fone R$ 129,00"] { #expect(await !asks(name), "\(name)") }
     }
 
+    /// The last step in the shops of other languages, on any page.
+    @Test(arguments: [
+        "Pagar ahora", "Comprar ahora", "Realizar pedido", "Hacer el pedido", "Tramitar pedido", "Payer", "Payer maintenant", "Acheter maintenant", "Valider la commande", "Passer la commande", "Jetzt kaufen", "Jetzt bezahlen",
+        "Kostenpflichtig bestellen", "Zahlungspflichtig bestellen", "Kauf abschließen", "Paga ora", "Acquista ora", "Ordina ora", "Conferma l’ordine", "Completa l'acquisto", "Payer 172,80 €",
+    ]) func otherLanguagesAsk(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.page, .checkout] { for role in [ElementRole.button, .link] {
+            let screen = Screen(control: Control(name: name, place: place, role: role))
+            for origin in [ActionOrigin.planner, .fastPath] { #expect(await Self.asks(screen, "clica em \(name)", origin), "\(place) \(role) \(origin)") }
+        } }
+    }
+    @Test(arguments: ["Añadir al carrito", "Ver pedido", "Ajouter au panier", "In den Warenkorb", "Zur Kasse", "Aggiungi al carrello"]) func otherLanguagesLeadOnToo(_ name: String) async {
+        #expect(await !Self.asks(Screen(control: Self.control(name, .page)), "clica em \(name)", .fastPath))
+    }
+
     /// A page cut in the middle is looked at again around the button. Where one pays, what nobody could see asks.
     @Test func aPageCutInTheMiddleIsLookedAtAgain() async {
         func screen(_ again: [String]?, _ place: ButtonsOfAPurchase.Place = .checkout) -> Screen { Screen(control: Self.control("Continuar", place), truncated: true, again: again) }
@@ -233,6 +247,6 @@ struct LastStepOfAPurchaseTests {
         target.tellsItCharges = true
         let step = LoopTestFixtures.step(.performElementAction(ElementID(rawValue: "b"), name: "AXPress"), origin: .planner)
         let found = SafetyGate().evaluate(step: step, context: SafetyContext(target: target, now: Date()), taint: .clean, asksBefore: ConfirmationPreferences.default.asksBefore, requestText: "clica em continuar")
-        #expect(found.verdict == .confirm && found.voiceConfirmationAllowed && found.voiceApproval == .byName)
+        #expect(found.verdict == .confirm && found.voiceConfirmationAllowed && found.risk == .high && found.reasons.contains(.payment))
     }
 }

@@ -562,7 +562,7 @@ public struct SafetyStepGate: StepGate {
             target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: snapshot.elements)
         }
         // Return in a field presses its button. Beside "Comprar" it asks anyway.
-        if asksToPay, let pressed = target.returnButton ?? element, ChargeNotice.matters(for: pressed), target.returnButton == nil || !ChargeNotice.buys(pressed) { target.tellsItCharges = await tellsItCharges(pressed, input: input) }
+        if asksToPay, let pressed = target.returnButton ?? element, ChargeNotice.matters(for: pressed, wherePaid: !input.sensitiveFlows.isDisjoint(with: [.checkout, .banking])), target.returnButton == nil || !ChargeNotice.buys(pressed) { target.tellsItCharges = await tellsItCharges(pressed, input: input) }
         return SafetyContext(
             target: target,
             clipboard: input.clipboard,

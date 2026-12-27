@@ -93,7 +93,7 @@ enum PurchaseClick {
     private static func closes(_ part: [String], _ place: Place) -> Bool {
         // "Transferir arquivos", "Transfer call", "Assinar contrato".
         guard moving.isDisjoint(with: part) || moved.isDisjoint(with: part) else { return false }
-        if isOneClick(part) { return true }
+        if isOneClick(part) || elsewhere.contains(part.filter { !$0.allSatisfy(\.isNumber) }.joined(separator: " ")) { return true }
         return part.split(whereSeparator: joining.contains).contains { order in
             // "Dom Casmurro R$ 30,00 Comprar agora": a price ends the name of the product.
             let afterAPrice = order.lastIndex { $0.allSatisfy(\.isNumber) }.map { order[($0 + 1)...] } ?? []
@@ -233,13 +233,23 @@ enum PurchaseClick {
     /// trial, whether the card is already there.
     enum Unsaid {
         case goesOn, ends, sends, isATrial, buys
+        /// An arrow, no name at all, or "Concluir" on what does not say that it is a button: the last step only where one pays.
+        case mayEnd
         /// The name of a last step: "Concluir", "Enviar". "Continuar" is of one in the middle.
         var ends: Bool { self == .ends || self == .sends }
     }
 
     static func unsaid(by element: ScreenElement) -> Unsaid? {
-        guard [.button, .link, .menuItem, .other].contains(element.role) else { return nil }
+        let isPressed = [.button, .link, .menuItem, .other].contains(element.role)
+        guard isPressed || [.group, .image, .staticText, .cell, .row].contains(element.role) else { return nil }
+        let written = [element.title, element.label, element.value, element.help].compactMap { $0 }.joined()
+        if isPressed, !written.contains(where: { $0.isLetter || $0.isNumber }) {
+            return written.contains(where: "→➔➜➝➞›»❯▶►⟶⇒>✓✔".contains) || element.role == .button && !written.contains { !$0.isWhitespace } ? .mayEnd : nil
+        }
         let parts = parts(of: element)
+        if !isPressed {
+            return parts.contains { $0.count <= 3 && opening(of: $0).first.map(finishing.union(submitting).union(paying).contains) == true && contacts.union(confirming).union(messages).isDisjoint(with: $0) } ? .mayEnd : nil
+        }
         if parts.contains(where: isATrial) { return .isATrial }
         // "Order history" and "Book details" are names of what was bought.
         func buys(_ order: ArraySlice<String>) -> Bool {
@@ -271,6 +281,21 @@ enum PurchaseClick {
 
     // MARK: Words
 
+    /// The last step in the shops of other languages, by the whole name.
+    private static let elsewhere: Set<String> = [
+        // Spanish.
+        "pagar ahora", "comprar ahora", "comprar ya", "realizar pedido", "realizar el pedido", "hacer pedido", "hacer el pedido", "tramitar pedido", "tramitar el pedido", "finalizar la compra", "terminar compra",
+        "terminar la compra", "confirmar el pedido", "confirmar la compra", "confirmar y pagar", "realizar pago", "realizar el pago", "reservar ahora", "suscribirse ahora",
+        // French.
+        "payer", "payer maintenant", "acheter maintenant", "commander maintenant", "passer commande", "passer la commande", "valider la commande", "valider ma commande", "confirmer la commande", "finaliser la commande",
+        "valider et payer", "confirmer et payer", "commander et payer", "valider le paiement", "confirmer le paiement", "reserver maintenant",
+        // German.
+        "bezahlen", "jetzt bezahlen", "jetzt zahlen", "jetzt kaufen", "jetzt bestellen", "kostenpflichtig bestellen", "zahlungspflichtig bestellen", "kauf abschließen", "kauf abschliessen", "bestellung abschließen",
+        "bestellung abschliessen", "bestellung abschicken", "bestellung aufgeben", "jetzt buchen",
+        // Italian.
+        "paga ora", "paga adesso", "acquista ora", "compra ora", "ordina ora", "effettua ordine", "effettua l ordine", "invia ordine", "invia l ordine", "conferma ordine", "conferma l ordine", "conferma e paga",
+        "completa acquisto", "completa l acquisto", "effettua il pagamento", "prenota ora",
+    ]
     /// They spend at the press, wherever they are.
     private static let paying = ActionVerbs.forms(["pagar", "apostar", "transferir", "arrematar", "vender"]).subtracting(["aposta"]).union(["pay", "bet", "transfer", "sell"])
     /// They only lead to where one pays, on a page: "Comprar", "Reserve".

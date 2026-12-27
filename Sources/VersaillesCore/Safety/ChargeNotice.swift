@@ -4,7 +4,9 @@ import Foundation
 /// and the card beside "Concluir", the price by the month after a free trial, the card already chosen beside "Comprar".
 public enum ChargeNotice {
     /// Whether the name of `element` leaves it to the screen. Only then is the rest worth reading.
-    public static func matters(for element: ScreenElement) -> Bool { PurchaseClick.unsaid(by: element) != nil }
+    public static func matters(for element: ScreenElement, wherePaid: Bool) -> Bool {
+        PurchaseClick.unsaid(by: element).map { $0 != .mayEnd || wherePaid } == true
+    }
 
     /// Whether its name is of a last step: "Concluir", "Enviar".
     public static func endsSomething(_ element: ScreenElement) -> Bool { PurchaseClick.unsaid(by: element)?.ends == true }
@@ -18,11 +20,13 @@ public enum ChargeNotice {
     /// Whether pressing `element` charges, by what is written in `elements`. `isMessaging`: whether people write to each other there.
     /// `wherePaid`: whether it is a page where one pays.
     public static func isGiven(for element: ScreenElement, among elements: [ScreenElement], isMessaging: Bool = false, wherePaid: Bool = false) -> Bool {
-        guard let unsaid = PurchaseClick.unsaid(by: element) else { return false }
-        if unsaid.ends, evidence(for: element, unsaid, among: elements, isMessaging: isMessaging) == .whole { return true }
-        return elements.contains { other in
+        guard let unsaid = PurchaseClick.unsaid(by: element), unsaid != .mayEnd || wherePaid else { return false }
+        if unsaid.ends || unsaid == .mayEnd, evidence(for: element, unsaid, among: elements, isMessaging: isMessaging) == .whole { return true }
+        let pieced = pieced(elements)
+        return elements.indices.contains { index in
+            let other = elements[index]
             guard !isAField(other) else { return false }
-            let texts = [other.title, other.label, other.value, other.help].compactMap { $0 }
+            let texts = [other.title, other.label, other.value, other.help, pieced[index]].compactMap { $0 }
             if [.isATrial, .buys].contains(unsaid), texts.contains(where: { SubscriptionButton.isACard($0) || unsaid == .isATrial && PaidFollow.sells($0) }) { return true }
             return isNear(other, element) && texts.contains { warns($0) || wherePaid && unsaid == .goesOn && sumsUp($0) }
         }
@@ -48,26 +52,49 @@ public enum ChargeNotice {
         if isAnAcceptance(button), elements.contains(where: { isNear($0, button) && [$0.title, $0.label, $0.value].contains { $0?.lowercased().contains("cookie") == true } }) { return .none }
         // People tell each other of money, and "Enviar" sends that too: there only what one pays with counts, not the word for it.
         let isTold = isMessaging || unsaid == .sends && elements.contains(where: isForAMessage)
-        var amount = false, way = false, isCertain = false, page: Int?
-        for other in elements where other.id != button.id {
+        let pieced = pieced(elements)
+        var amount = false, way = false, isCertain = false, page: Int?, before = ""
+        for (index, other) in elements.enumerated() where other.id != button.id {
             if let depth = page, other.depth <= depth { page = nil }
             if page == nil, other.rawRole == "AXWebArea" { page = other.depth }
             // A bookmark called "PayPal", in the browser's own bar, pays nothing.
             if isPage, page == nil { continue }
             let named = [other.title, other.label, other.placeholder].compactMap { $0 }
             // What is typed in a field is of the person: its name says what it is for. In a list, the value is what was chosen.
-            let texts = [.textField, .textArea].contains(other.role) ? named : named + (other.value.map { [$0] } ?? [])
+            let texts = ([.textField, .textArea].contains(other.role) ? named : named + (other.value.map { [$0] } ?? [])) + (pieced[index].map { [$0] } ?? [])
             // Every shop has prices, and a box for its news: there the amount is the total, or is beside the button.
             amount = amount || texts.contains { isToPay($0) && (unsaid != .sends || isNear(other, button) || isATotal($0)) }
             // "Valor", with "50,00" typed in it.
             amount = amount || isAField(other) && named.contains(where: isATotal) && other.value?.contains { $0.isNumber && $0 != "0" } == true
-            let isChosen = isAField(other) || [.radio, .checkbox, .popUpButton].contains(other.role)
-            if texts.contains(where: { SubscriptionButton.showsACard($0) || isChosen && isAWayToPay($0) }) { (way, isCertain) = (true, true) }
-            if !isTold, !way { way = texts.contains(where: isAWayToPay) }
+            // "Pago com Visa •••• 4242" is of an order from before.
+            if !texts.contains(where: isPaid), !endsBeforeWhatPaid(before), texts.contains(where: showsACard) || isChosenToPay(other) { (way, isCertain) = (true, true) }
+            if !isTold, !way { way = texts.contains { namesWhatPays($0) || isAPixToPay($0) || isTheNameOfWhatPays(before) && isNamed($0) && RequestIntent.words($0).count <= 4 } }
             if amount, way { return .whole }
+            if other.role == .staticText, let said = texts.first(where: { $0.contains { $0.isLetter || $0.isNumber } }) { before = said }
         }
         return amount && !isTold || isCertain ? .half : .none
     }
+
+    /// Many shops write a price in pieces: "Total", "R$" and "172,80", each a text of its own, and the card too ("Visa", "••••", "4242"). For each
+    /// element that goes on from the ones right before it, in the order they are read, what they say together.
+    private static func pieced(_ elements: [ScreenElement]) -> [Int: String] {
+        var found: [Int: String] = [:], run: [String] = []
+        func has(_ pattern: String, _ text: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+        for (index, element) in elements.enumerated() {
+            guard !isAField(element) else { run = []; continue }
+            guard let text = [element.value, element.label, element.title].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) else { continue }
+            let isAPiece = text.count <= 24 && has(piece, SafetyTextAnalysis.normalized(text)), isANumber = text.contains(where: \.isNumber)
+            // A second number is only the cents of the first: "R$", "172", "80".
+            let goesOn = isAPiece && !run.isEmpty && run.count < 7
+                && (!isANumber || !run.contains { $0.contains(where: \.isNumber) } || !run.contains { has(#"[.,]\d{2}$"#, $0) } && has(#"^[.,]?\d{2}$"#, text))
+            if goesOn {
+                run.append(text)
+                found[index] = run.joined(separator: " ")
+            } else { run = isANumber && !isAPiece ? [] : [text] }
+        }
+        return found
+    }
+    private static let piece = #"^(?:r\$|us\$|[$€£/]|brl|usd|eur|reais|[\d.,:]+|[•●∙·*]+|por|per|a|mes|month|mo|ano|year|\s)+$"#
 
     /// "Mensagem", "Escreva um comentário".
     private static func isForAMessage(_ field: ScreenElement) -> Bool {
@@ -91,11 +118,55 @@ public enum ChargeNotice {
     private static let balances: Set<String> = ["saldo", "balance"]
     private static let totals: Set<String> = ["total", "subtotal", "valor", "pagar", "pay", "due", "amount", "quantia"]
 
-    static func isAWayToPay(_ text: String) -> Bool {
+    static func isAWayToPay(_ text: String) -> Bool { isNamed(text) || saysPayment(text) }
+    private static func isNamed(_ text: String) -> Bool {
         let words = RequestIntent.words(SafetyTextAnalysis.normalized(text))
-        return !ways.isDisjoint(with: words) || SubscriptionButton.showsACard(text) || zip(words, words.dropFirst()).contains { payNamed.contains($0) && ["pay", "pago"].contains($1) }
-            || ["forma de pagamento", "metodo de pagamento", "meio de pagamento", "payment method", "paying with", "pagando com"].contains(where: words.joined(separator: " ").contains)
+        return !ways.isDisjoint(with: words) || showsACard(text) || zip(words, words.dropFirst()).contains { payNamed.contains($0) && ["pay", "pago"].contains($1) }
     }
+    private static func saysPayment(_ text: String) -> Bool {
+        let text = " \(RequestIntent.words(SafetyTextAnalysis.normalized(text)).joined(separator: " ")) "
+        return ["forma de pagamento", "metodo de pagamento", "meio de pagamento", "payment method", "paying with", "pagando com"].contains { text.contains(" \($0) ") }
+    }
+
+    /// "Visa •••• 4242", "**** 4242", "Terminado em 4242". "Final 2026" is of a match.
+    private static func showsACard(_ text: String) -> Bool {
+        SubscriptionButton.showsACard(text) || text.range(of: #"\*{2,}[-\s]*\d{4}(?!\d)"#, options: .regularExpression) != nil
+            || SubscriptionButton.isACard(text) && RequestIntent.words(text).count <= 4 && !text.contains("…") && !text.contains("..")
+    }
+
+    /// The field of a card, an option that is marked, what a list shows as chosen. One whose mark was not read may have it.
+    private static func isChosenToPay(_ element: ScreenElement) -> Bool {
+        let named = [element.title, element.label, element.placeholder].compactMap { $0 }, value = element.value ?? "", isEmpty = value.isEmpty
+        return switch element.role {
+        case .textField, .textArea: named.contains(where: isAWayToPay)
+        case .comboBox, .popUpButton: isEmpty ? named.contains(where: isNamed) : isNamed(value)
+        case .radio, .checkbox: !["0", "false", "off"].contains(value.lowercased()) && named.contains(where: isNamed)
+        case .button, .tab: ["1", "true", "on"].contains(value.lowercased()) && named.contains(where: isNamed)
+        default: false
+        }
+    }
+
+    /// "Forma de pagamento: Pix", "Pagamento: boleto", "Boleto selecionado". "À vista no Pix" and "10x no cartão" sell, and choose nothing.
+    private static func namesWhatPays(_ text: String) -> Bool {
+        guard isNamed(text), !isPaid(text), !text.contains("%") else { return false }
+        let words = RequestIntent.words(SafetyTextAnalysis.normalized(text))
+        return saysPayment(text) || !chosen.isDisjoint(with: words) || words.count <= 4 && !["pagamento", "payment"].allSatisfy { !words.contains($0) }
+    }
+    private static let chosen: Set<String> = ["selecionado", "selecionada", "escolhido", "escolhida", "selected", "chosen"]
+
+    /// "Forma de pagamento", over the text that says which.
+    private static func isTheNameOfWhatPays(_ text: String) -> Bool { RequestIntent.words(text).count <= 4 && saysPayment(text) && !isNamed(text) }
+
+    /// The code to pay with is on the screen: "Pix copia e cola", "QR Code do Pix".
+    private static func isAPixToPay(_ text: String) -> Bool {
+        let words = RequestIntent.words(SafetyTextAnalysis.normalized(text))
+        return words.count <= 8 && (words.contains("qr") || words.contains("pix") && !["copia", "cola", "codigo", "code"].allSatisfy { !words.contains($0) }) || text.lowercased().contains("br.gov.bcb.pix")
+    }
+
+    private static func isPaid(_ text: String) -> Bool { SafetyTextAnalysis.normalized(text).range(of: paid + #"\b"#, options: .regularExpression) != nil }
+    private static func endsBeforeWhatPaid(_ text: String) -> Bool { SafetyTextAnalysis.normalized(text).range(of: paid + #":? *$"#, options: .regularExpression) != nil }
+    /// Not "Mercado Pago com…", "a ser pago com…" nor "to be paid with…".
+    private static let paid = #"(?<!mercado )(?<!ser )(?<!sera )(?<!be )\b(?:pago|paid) (?:com|via|por|pelo|no|na|em|with|by|using|on)"#
     private static let ways = SubscriptionButton.waysToPay.union(SubscriptionButton.cards).union(balances)
         .union(["boletos", "cartoes", "cards", "carteira", "wallet", "gpay", "picpay", "mercadopago", "venmo", "klarna", "affirm", "afterpay", "mastercard", "creditos", "credits", "transferencia", "parcelas"])
     private static let payNamed: Set<String> = ["google", "apple", "samsung", "shop", "amazon", "mercado"]
@@ -109,11 +180,8 @@ public enum ChargeNotice {
 
     /// "Forma de pagamento", "Pagamento: Pix", "Boleto selecionado": what pays is already chosen, or is chosen there. "10% de desconto no Pix" is not that.
     static func saysWhatPays(_ text: String) -> Bool {
-        let words = RequestIntent.words(SafetyTextAnalysis.normalized(text)), isNamed = !SubscriptionButton.waysToPay.union(SubscriptionButton.cards).isDisjoint(with: words)
-        if ["forma de pagamento", "metodo de pagamento", "meio de pagamento", "payment method", "paying with", "pagando com"].contains(where: { " \(words.joined(separator: " ")) ".contains(" \($0) ") }) { return isNamed || words.count <= 4 }
-        return isNamed && (!chosen.isDisjoint(with: words) || words.count <= 4 && !["pagamento", "payment"].allSatisfy { !words.contains($0) })
+        namesWhatPays(text) || isTheNameOfWhatPays(text) || isAPixToPay(text)
     }
-    private static let chosen: Set<String> = ["selecionado", "selecionada", "escolhido", "escolhida", "selected", "chosen"]
 
     private static func isAnAcceptance(_ button: ScreenElement) -> Bool {
         [button.title, button.label].contains { ["aceit", "accept"].contains(where: SafetyTextAnalysis.normalized($0 ?? "").hasPrefix) }

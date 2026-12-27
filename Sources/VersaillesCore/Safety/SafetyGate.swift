@@ -182,8 +182,15 @@ public struct SafetyGate: Sendable {
                 applicationNameFromUserRequest: applicationNameFromUserRequest
             )
             // The question of "Comprar ou pagar": nothing below takes it back.
-            closesAPurchase = verdict == .confirm && preferenceChanged && asksBefore.contains(.payOrBuy)
+            closesAPurchase = verdict == .confirm && asksBefore.contains(.payOrBuy)
                 && PurchaseClick.mayClose(step, reasons: reasons, context: context, requestText: requestText)
+            // "Concluir" that pays is "Pagar" by another name: the same risk, the same question and the same answers.
+            if closesAPurchase {
+                risk = max(risk, .high)
+                if Set(reasons).isDisjoint(with: [.payment, .purchase]) {
+                    reasons = (context.target.sensitiveFlows.contains(.banking) ? [.payment] : [.payment, .purchase]) + reasons.filter { ![.send, .submit].contains($0) }
+                }
+            }
             // Personal data the person dictated is typed without a question; taken from a page, it asks.
             if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
                ConfirmationCategoryPolicy.isDictatedPersonalData(step, reasons: reasons, requestText: requestText, target: context.target, speaker: speaker) {
@@ -279,8 +286,6 @@ public struct SafetyGate: Sendable {
             sessionRememberAllowed: sessionRememberAllowed,
             voiceApproval: .needed(for: step, risk: risk, reasons: reasons, context: context, bundleIdentifier: bundleIdentifier)
         )
-        // A voice says yes to it by the name, as to any payment, also when the button does not say that it charges.
-        if closesAPurchase { evaluation.voiceApproval = min(evaluation.voiceApproval, .byName) }
         if verdict == .confirm {
             evaluation.shown = ConfirmationQuestion.shown(for: step.typed, replacing: step.replacement, context: context, reasons: reasons)
         }
