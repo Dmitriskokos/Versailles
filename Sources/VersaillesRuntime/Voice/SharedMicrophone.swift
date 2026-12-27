@@ -343,7 +343,7 @@ public actor SharedMicrophone {
         }
     }
 
-    private func gaveUp(on capture: Capture, isLast: Bool) async {
+    private func gaveUp(on capture: Capture, isLast: Bool = false) async {
         guard self.capture === capture, !capture.hasListener else { return }
         // With the shortcut up, only its last sound is still to come: a microphone that died would never bring it.
         if held.needsTheMicrophone, !isLast { return wait(limits.ahead, for: capture, isLast: held.wasLetGo) }
