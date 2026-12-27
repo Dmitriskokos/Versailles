@@ -72,9 +72,11 @@ struct CatalogAndFolders: FastPathApplicationResolving {
 /// `InvokedRouter`: the outbound snapshot is pruned of our own UI and stripped
 /// of secure/hidden values before it can reach a provider, and a FastPath
 /// "set aside" still produces the spoken explanation instead of silence.
-struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting {
+struct WindowsInvokedRouter: TurnRouter, DirectTextWriting, EarlyRoundPlanning, ScreenlessRouting, LeftoverRouting {
     let engine: TurnRouterEngine
     let agent: AgentProcessIdentity
+
+    func hasLocalPath(_ transcript: Transcript) -> Bool { engine.hasLocalPath(transcript) }
 
     /// Keep the original observation available to the safety gate. Only the
     /// outbound tree is pruned, including descendants whose owner was not

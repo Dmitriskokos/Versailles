@@ -47,6 +47,16 @@ import VersaillesTestSupport
         #expect(steps.isEmpty && reply == nil)
     }
 
+    @Test("What is left after opening something takes the way with no model, through the app's router",
+          arguments: ["coloca em tela cheia", "avança 10 segundos", "skip ahead 10 seconds in the video"])
+    func leftoverHasALocalPath(_ words: String) throws {
+        let app: any TurnRouter = router()
+        let leftovers = try #require(app as? any LeftoverRouting)
+        let now = Date(timeIntervalSince1970: 0)
+        #expect(leftovers.hasLocalPath(Transcript(id: UUID(), text: words, isFinal: true, locale: "pt-BR", startedAt: now,
+                                                  updatedAt: now, providerID: FastPathEngine.typedProviderID, origin: .typed)))
+    }
+
     @Test("What is told names what there is on this system")
     func namesWhatThereIs() {
         #expect(WindowsOverlay.asCalledHere("Conecte um em Ajustes › Provedores.") == "Conecte um em Configurações › Provedores.")

@@ -369,26 +369,29 @@ struct VideoSession {
         var lines: [String]
     }
 
-    /// The app's own router; what is asked of a model is written down.
+    /// The app's own router; what is asked of a model is written down. Each answer is the app router's: what it does
+    /// not have, this does not have either.
     private struct Router: TurnRouter, ScreenlessRouting, LeftoverRouting {
-        let engine: TurnRouterEngine
+        let app: InvokedRouter
         let model: [PlannedStep]?
         let asked: Lines
 
-        func screenNeed(_ transcript: Transcript, context: RoutingContext) -> ScreenNeed { engine.screenNeed(transcript, context: context) }
+        func screenNeed(_ transcript: Transcript, context: RoutingContext) -> ScreenNeed { app.screenNeed(transcript, context: context) }
         func settles(_ transcript: Transcript, on snapshot: AccessibilitySnapshot, context: RoutingContext) -> Bool {
-            engine.settles(transcript, on: snapshot, context: context)
+            app.settles(transcript, on: snapshot, context: context)
         }
         func needsNoModel(_ transcript: Transcript, on snapshot: AccessibilitySnapshot, context: RoutingContext) -> Bool {
-            engine.needsNoModel(transcript, on: snapshot, context: context)
+            app.needsNoModel(transcript, on: snapshot, context: context)
         }
-        func hasLocalPath(_ transcript: Transcript) -> Bool { engine.hasLocalPath(transcript) }
+        func hasLocalPath(_ transcript: Transcript) -> Bool {
+            (app as any TurnRouter as? any LeftoverRouting)?.hasLocalPath(transcript) ?? false
+        }
         func warmUp() async {}
         func speculate(transcript: Transcript, context: RoutingContext) async -> PreparedRoute? { nil }
         func cancelSpeculation() async {}
         func route(transcript: Transcript, context: RoutingContext) async throws -> TurnRoute {
             if let model { return .planner(stream: makePlannedStream(model)) }
-            let route = try await engine.route(transcript: transcript, context: context)
+            let route = try await app.route(transcript: transcript, context: context)
             if case .planner = route { asked.add("planner") }
             return route
         }
@@ -404,7 +407,8 @@ struct VideoSession {
     ) async -> Outcome {
         let time = PassingTime(), stand = VideoStand(page, time: time), engine = TurnRouterEngine(), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay()
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
-        let router = Router(engine: engine, model: model == nil ? nil : steps, asked: asked)
+        let router = Router(app: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                            model: model == nil ? nil : steps, asked: asked)
         let coordinator = SessionCoordinator(
             dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: FakeStepGate(),
