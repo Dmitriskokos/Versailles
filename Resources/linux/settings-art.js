@@ -479,3 +479,93 @@ export function wave(label) {
     art.connect('unmap', stop);
     return art;
 }
+
+// The glass of the guide, as `SetupGlass` and its shader (`Mare.metal`) have it on the Mac: a veil thin at the edge, four folds of light and
+// a rim that shines towards one point. There the light follows the pointer: here it stays where it begins, and nothing is drawn again for it.
+const GUIDE = {radius: 43, rim: 22, light: {x: 516, y: 70}, folds: 4, seen: 0.789};
+const smoothstep = (from, to, at) => {
+    const t = Math.min(1, Math.max(0, (at - from) / (to - from)));
+    return t * t * (3 - 2 * t);
+};
+
+/** How much of the light comes back at a point of the rim, `depth` inside it, whose edge looks to `(nx, ny)`. */
+export function gleam(x, y, nx, ny, depth) {
+    const [dx, dy] = [GUIDE.light.x - x, GUIDE.light.y - y], shine = Math.abs((dx * nx + dy * ny) / Math.max(1, Math.hypot(dx, dy))) ** 9;
+    const bevel = 1 - smoothstep(0, GUIDE.rim, depth), lip = Math.exp(-Math.abs(1.4 - depth) * 1.36);
+    return Math.min(1, lip * (0.31 + shine * 0.67) + bevel * shine * 0.26);
+}
+
+/** Behind `child`, all over the window. */
+export function guideGlass(child) {
+    const area = new Gtk.DrawingArea({accessible_role: Gtk.AccessibleRole.PRESENTATION}), style = Adw.StyleManager.get_default();
+    for (const change of ['notify::dark', 'notify::high-contrast']) style.connect(change, () => area.queue_draw());
+    area.set_draw_func((one, cr, width, height) => {
+        const night = style.dark, window = one.get_root(), {rim} = GUIDE;
+        // All of the screen has no rim, and who asks for more contrast gets the plain paper of the window.
+        if (style.high_contrast || window.maximized || window.fullscreened) {
+            cr.$dispose();
+            return;
+        }
+        const r = GUIDE.radius;
+        // What the words are over, and the system's glass, which the veil leaves in sight only at the edge.
+        const [ground, glass] = night ? [[25, 34, 38], [68, 72, 74]] : [[247, 252, 255], [236, 241, 243]];
+        const whole = depth => box(cr, depth, depth, width - 2 * depth, height - 2 * depth, Math.max(0, r - depth));
+        const put = ([red, green, blue], alpha) => cr.setSourceRGBA(red / 255, green / 255, blue / 255, alpha);
+        whole(0);
+        cr.clip();
+        put(ground, 1);
+        cr.paint();
+        for (let i = 0; i < GUIDE.folds; i++) {
+            const y = height * (0.24 + i * 0.25), light = new Cairo.LinearGradient(0, y, width, y);
+            for (const [at, red, green, blue, alpha] of [[0, 0x59, 0x92, 0x98, 0.09], [0.5, 0x59, 0x92, 0x98, 0], [0.5, 255, 255, 255, 0], [1, 255, 255, 255, 0.055]])
+                light.addColorStopRGBA(at, red / 255, green / 255, blue / 255, alpha);
+            cr.moveTo(0, y);
+            cr.curveTo(width * 0.48, y + height * 0.45, width * 0.62, y - height * 0.56, width, y - height * 0.3);
+            cr.lineTo(width, height);
+            cr.lineTo(0, height);
+            cr.closePath();
+            cr.setSource(light);
+            cr.fill();
+        }
+        const STEP = 0.5, PIECES = 32;
+        for (let depth = STEP / 2; depth < rim; depth += STEP) {
+            cr.setLineWidth(STEP * 1.1);
+            whole(depth);
+            put(glass, GUIDE.seen * (1 - smoothstep(-7, 15, depth)));
+            cr.strokePreserve();
+            put([8, 26, 36], 0.16 * Math.exp(-Math.abs(6 - depth) * 0.55));
+            cr.stroke();
+            const shine = (x, y, nx, ny) => gleam(x, y, nx, ny, depth);
+            // Along each side it changes little by little, and round a corner with where the edge looks to.
+            for (const [x1, y1, x2, y2, nx, ny] of [[r, depth, width - r, depth, 0, -1], [r, height - depth, width - r, height - depth, 0, 1],
+                [depth, r, depth, height - r, -1, 0], [width - depth, r, width - depth, height - r, 1, 0]]) {
+                const along = new Cairo.LinearGradient(x1, y1, x2, y2);
+                for (let i = 0; i <= 24; i++) along.addColorStopRGBA(i / 24, 0.96, 1, 1, shine(x1 + (x2 - x1) * i / 24, y1 + (y2 - y1) * i / 24, nx, ny));
+                cr.moveTo(x1, y1);
+                cr.lineTo(x2, y2);
+                cr.setSource(along);
+                cr.stroke();
+            }
+            for (const [cx, cy, turn] of [[width - r, r, -1], [width - r, height - r, 0], [r, height - r, 1], [r, r, 2]]) {
+                for (let i = 0; i < PIECES; i++) {
+                    const from = (turn + i / PIECES) * Math.PI / 2, to = from + Math.PI / 2 / PIECES, middle = (from + to) / 2, [nx, ny] = [Math.cos(middle), Math.sin(middle)];
+                    cr.newPath();
+                    cr.arc(cx, cy, Math.max(0.1, r - depth), from, to);
+                    cr.setSourceRGBA(0.96, 1, 1, shine(cx + nx * (r - depth), cy + ny * (r - depth), nx, ny));
+                    cr.stroke();
+                }
+            }
+        }
+        const edge = new Cairo.LinearGradient(0, 0, width, height), ink = night ? 1 : 0;
+        [[1, 0.83], [1, 0.12], [ink, 0.12], [1, 0.57]].forEach(([tone, alpha], i) => edge.addColorStopRGBA(i / 3, tone, tone, tone, alpha));
+        whole(0.6);
+        cr.setSource(edge);
+        cr.setLineWidth(1.2);
+        cr.stroke();
+        cr.$dispose();
+    });
+    const all = new Gtk.Overlay({child: area});
+    all.add_overlay(child);
+    all.set_measure_overlay(child, true);
+    return all;
+}

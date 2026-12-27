@@ -14,13 +14,13 @@
     /* The label colour of the Mac is 85% of black, and what follows is a part of it, so that it is right over the guide too. */
     --edge: rgb(0 0 0 / 7.6%);
     --field-edge: rgb(0 0 0 / 14%);
-    --tab-fill: rgb(0 0 0 / 5.1%);
-    --tab-selected: rgb(0 0 0 / 4.7%);
+    --tab-fill: rgb(0 0 0 / 4.3%);
+    --tab-selected: rgb(0 0 0 / 3.7%);
     --surface-fill: rgb(0 0 0 / 3.8%);
     --card-fill: rgb(0 0 0 / 3.4%);
     --card-chosen: rgb(0 0 0 / 6.4%);
-    --button-fill: rgb(0 0 0 / 4.9%);
-    --switch-off: rgb(0 0 0 / 5.5%);
+    --button-fill: rgb(0 0 0 / 3.3%);
+    --switch-off: rgb(0 0 0 / 4.2%);
     --switch-edge: rgb(0 0 0 / 8%);
     --capsule: 999px;
     --body: .8864rem;
@@ -43,14 +43,14 @@
     --success: #63e4a4;
     --edge: rgb(255 255 255 / 7.6%);
     --field-edge: rgb(255 255 255 / 14%);
-    --tab-fill: rgb(255 255 255 / 5.1%);
-    --tab-selected: rgb(255 255 255 / 7%);
+    --tab-fill: rgb(255 255 255 / 6.2%);
+    --tab-selected: rgb(255 255 255 / 19.4%);
     --surface-fill: rgb(255 255 255 / 3.8%);
     --card-fill: rgb(255 255 255 / 3.4%);
     --card-chosen: rgb(255 255 255 / 6.4%);
-    --button-fill: rgb(255 255 255 / 6%);
-    --switch-off: rgb(255 255 255 / 5%);
-    --switch-edge: rgb(255 255 255 / 7%);
+    --button-fill: rgb(255 255 255 / 20%);
+    --switch-off: rgb(255 255 255 / 20.8%);
+    --switch-edge: rgb(255 255 255 / 6.5%);
 }
 .versailles.contrast { --paper: white; --ink: black; --strong: black; --soft: black; --edge: rgb(0 0 0 / 50%); --field-edge: black; --switch-edge: rgb(0 0 0 / 60%); }
 .versailles.night.contrast { --paper: black; --ink: white; --strong: white; --soft: white; --edge: rgb(255 255 255 / 50%); --field-edge: white; --switch-edge: rgb(255 255 255 / 60%); }
@@ -272,8 +272,9 @@
 .versailles.contrast:not(.night) switch:not(:checked) slider { background: black; }
 
 /* ShellView, SetupGlass: the whole window is the glass. */
-.versailles.guide { background: linear-gradient(123deg, #f9fdff, #f8fdff 50%, #ecf1f3); border-radius: 43px; }
-.versailles.guide.night { background: linear-gradient(123deg, #30383c, #141d22 50%, #121b20); }
+/* Under what `guideGlass` draws. */
+.versailles.guide { background: #f7fcff; border-radius: 43px; }
+.versailles.guide.night { background: #192226; }
 .versailles.guide.contrast { background: var(--paper); }
 .versailles.guide.maximized, .versailles.guide.fullscreen, .versailles.guide.tiled { border-radius: 0; }
 .guide-header { padding: 20px 34px; min-height: 34px; }
@@ -300,7 +301,7 @@
 .footer { padding: 8px 42px 28px; }
 /* Along the diagonal of the button and of the window, as there: "to bottom right" of a wide box runs almost straight down. */
 .versailles .footer .next {
-    background: linear-gradient(107deg, #646667, #45484b 50%, #34373b);
+    background: linear-gradient(107deg, #4b4d52, #2b2f37 50%, #15171f);
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%), 0 4px 10px alpha(var(--accent), .2);
     min-width: 96px;
     min-height: 48px;
@@ -309,10 +310,8 @@
     color: white;
     padding: 0 24px;
 }
-.versailles.night .footer .next { background: linear-gradient(107deg, #4b4d4e, #2e3134 50%, #1b1e21); }
 /* Each layer of it is seen through by itself, as there: all at once it would be paler. */
-.versailles .footer .next:disabled { opacity: 1; background: linear-gradient(107deg, rgb(100 102 103 / 46%), rgb(69 72 75 / 46%) 50%, rgb(52 55 59 / 46%)); color: rgb(255 255 255 / 46%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%); }
-.versailles.night .footer .next:disabled { background: linear-gradient(107deg, rgb(75 77 78 / 46%), rgb(46 49 52 / 46%) 50%, rgb(27 30 33 / 46%)); }
+.versailles .footer .next:disabled { opacity: 1; background: linear-gradient(107deg, rgb(75 77 82 / 46%), rgb(43 47 55 / 46%) 50%, rgb(21 23 31 / 46%)); color: rgb(255 255 255 / 46%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%); }
 .versailles .footer .next:disabled .mark { opacity: .46; }
 .versailles.contrast .footer .next { background: var(--accent); color: var(--paper); }
 .versailles.contrast .footer .next:disabled { background: transparent; color: rgb(from var(--ink) r g b / 46%); box-shadow: inset 0 0 0 1px var(--edge); }
