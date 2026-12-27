@@ -47,7 +47,7 @@ import Testing
         ("Abreu o terminal na direita.", "Abre o terminal na direita."), ("Abriu terminal na direita.", "Abre terminal na direita."),
         ("abri o terminal em cima à direita", "abre o terminal em cima à direita"), ("Abriu o terminal embaixo", "Abre o terminal embaixo"),
         ("Abriu o terminal em cima.", "Abre o terminal em cima."), ("Abriu o terminal na direita, por favor.", "Abre o terminal na direita, por favor."),
-        ("Abriu o terminal na direita, tá.", "Abre o terminal na direita, tá."), ("Abriu o terminal na direita please", "Abre o terminal na direita please"),
+        ("Abriu o terminal na direita please", "Abre o terminal na direita please"),
         ("Abriu o terminal embaixo por favor", "Abre o terminal embaixo por favor"),
         ("Abriu o terminal na direita e a calculadora na esquerda.", "Abre o terminal na direita e a calculadora na esquerda."),
         ("Abriu o terminal na direita e abre a calculadora embaixo, por favor.", "Abre o terminal na direita e abre a calculadora embaixo, por favor."),
@@ -80,10 +80,11 @@ import Testing
         }
     }
 
-    /// Somebody called so, other endings of the verb, no place or no whole name.
+    /// Somebody called so, other endings of the verb, no place or no whole name. "Tá" at the end asks whether it did.
     @Test(arguments: ["Abreu, o terminal na direita", "Abriu, o terminal na direita", "Abrem o terminal na direita",
                       "Abria o terminal na direita", "Abres o terminal na direita", "Abril terminal na direita", "Abriu o terminal", "Abriu terminal na",
-                      "Abriu a loja na esquerda", "Abriu o termina na direita", "Ele abriu o terminal na direita"])
+                      "Abriu a loja na esquerda", "Abriu o termina na direita", "Ele abriu o terminal na direita",
+                      "Abriu o terminal na direita, tá.", "Abriu a calculadora na esquerda, tá."])
     func theseStayAsTheyWereSaid(_ said: String) {
         #expect(asked(said).final == [said])
         #expect(asked(said).early == [])

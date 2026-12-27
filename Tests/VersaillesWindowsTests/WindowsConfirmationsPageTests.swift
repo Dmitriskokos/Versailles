@@ -18,7 +18,12 @@ import VersaillesRuntime
         defer { bench.end() }
         let page = await bench.settings.confirmationsPage, locale = OnboardingLocale.system(preferredLanguages: [language])
         let words = try #require(page.firstIndex(of: .note(ConfirmationPreferencesStrings.sectionFooter(locale: locale))))
-        #expect(page[words - 1].id?.hasPrefix("confirm.") == true && page[words + 1] == .group(ConfirmationPreferencesStrings.blockedTitle(locale: locale)))
+        #expect(page[words - 1].id?.hasPrefix("confirm.") == true)
+        #expect(Array(page[(words + 1)...]) == [
+            .group(ConfirmationPreferencesStrings.blockedTitle(locale: locale), mark: .lock),
+            .row("", ConfirmationPreferencesStrings.blockedDetails(locale: locale), on: .bare),
+            .note(ConfirmationPreferencesStrings.blockedFooter(locale: locale)),
+        ])
     }
 
     @Test func theFourLinesAreShownInOrderAndSendingAsksWithoutTheShortcutByDefault() async throws {

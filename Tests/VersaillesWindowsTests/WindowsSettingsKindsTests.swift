@@ -87,7 +87,7 @@ private extension HiddenSettings {
         (.handle("provider.move:jev", up: "Mover para cima", down: "Mover para baixo"), "handle\tprovider.move:jev\tMover para cima\tMover para baixo"),
         (.toggle("a", true, side: .left), "switch\ta\t1\t\t\tleft"),
         (.option("v", value: "x", on: true, title: "T", detail: "D"), "option\tv\tx\t1\tT\tD\t\t\t"),
-        (.status(.accent, "recomendado"), "status\taccent\trecomendado"),
+        (.status(.accent, "recomendado"), "status\taccent\trecomendado"), (.status(.small, "ou fale"), "status\tsmall\tou fale"),
         (.recorder("r", "Clique", recording: "Pressione"), "recorder\tr\tClique\tPressione"),
         (.recorder("r", "Clique", recording: "Pressione", wide: true, hint: "A mudança é imediata."), "recorder\tr\tClique\tPressione\twide\tA mudança é imediata."),
         (.row("Frases", "Dica", on: .parted), "row\tFrases\tDica\t\tparted"),
@@ -586,6 +586,38 @@ extension WindowsPillTests {
         #expect(settings.heard() == ["new=outra"])
         settings.update(words(["outra", "uma"]))
         #expect(try settings.focused == settings.button("Remover outra"))
+    }
+
+    @Test func aCommaEndsTheWordAndTheNextOneMayAlreadyBeOnItsWay() throws {
+        let settings = HiddenSettings(words(["um"]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0]
+        settings.enter(field)
+        settings.type("dois,", in: field)
+        #expect(settings.heard() == ["new=dois,"] && settings.text(field).isEmpty)
+        settings.type("tr", in: field)
+        settings.update(words(["dois", "um"]))
+        #expect(settings.text(settings.fields[0]) == "tr" && settings.focused == settings.fields[0] && settings.heard().isEmpty)
+        // A number is not a list.
+        settings.type("1,5", in: settings.fields[1])
+        #expect(settings.text(settings.fields[1]) == "1,5" && settings.heard().isEmpty)
+    }
+
+    @Test func onlyANewPressOfBackspaceInTheEmptyFieldAsksForTheNewestWord() throws {
+        let settings = HiddenSettings(words(["dois", "um"]))
+        defer { settings.host.stop() }
+        let field = settings.fields[0]
+        settings.enter(field)
+        settings.type("a", in: field)
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard().isEmpty, "it erases what is typed")
+        settings.type("", in: field)
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1 | 1 << 30)
+        #expect(settings.heard().isEmpty, "still held")
+        SendMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard() == ["new.add=newest"] && settings.focused == field)
+        SendMessageW(settings.fields[1], UINT(WM_KEYDOWN), WPARAM(VK_BACK), 1)
+        #expect(settings.heard().isEmpty)
     }
 
     @Test func theWordsOfAListAreOneStopForTabAndTheKeysThatEraseTakeThemAway() throws {

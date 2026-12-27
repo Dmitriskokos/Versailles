@@ -213,6 +213,93 @@ struct AXWindowMoverTests {
         #expect(told.withLock { $0 } == [.right])
     }
 
+    /// The item was pressed in an application that has just opened, and the person dragged the window somewhere else, or nobody can tell why it is there.
+    @Test("Only a window that got to its place is kept there", arguments: [(true, false, 1, 0), (nil, false, 0, 0), (false, true, 1, 0), (false, nil, 0, 0), (false, false, 0, 1)] as [(Bool?, Bool?, Int, Int)])
+    func keptOnlyOnceThere(rests: Bool?, moves: Bool?, kept: Int, told: Int) async {
+        struct Resting: MenuCommandPressing {
+            let rests: Bool?, moves: Bool?
+            func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome { .pressed }
+            func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { rests }
+            func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? { moves }
+        }
+        let watch = WindowsOnTheirWay(), count = OSAllocatedUnfairLock(initialState: (kept: 0, told: 0))
+        watch.whenNotPlaced { _, _ in count.withLock { $0.told += 1 } }
+        watch.watch(AppRef(name: "Lumora", pid: 7), goingTo: .right, by: Resting(rests: rests, moves: moves)) {
+            count.withLock { $0.kept += 1 }
+            return true
+        }
+        await watch.settled(7)
+        #expect(count.withLock { $0 } == (kept, told))
+    }
+
+    /// The menu, the look at where the window stopped and the keeper all count from here.
+    @Test("What the person does and the time that passes count from the request, until the next one for the same window") func countedFromTheRequest() async {
+        let watch = WindowsOnTheirWay()
+        watch.begin(7)
+        let first = watch.request(7)
+        watch.watch(AppRef(name: "Lumora", pid: 7), goingTo: .left, by: Menu())
+        await watch.settled(7)
+        #expect(watch.request(7).since == first.since && watch.request(7).hands === first.hands)
+        #expect(watch.request(8).hands !== first.hands)
+        watch.begin(7)
+        #expect(watch.request(7).since > first.since && watch.request(7).hands !== first.hands)
+    }
+
+    private static let shown = Rect(x: 300, y: 200, width: 700, height: 450)
+    @Test("The person has the window with the mouse on it, or with a shortcut, and not with a plain key or a press elsewhere", arguments: [
+        ("a key", [.init(isKeyDown: true)], false), ("keys, one after the other", [.init(isKeyDown: true), .init(isKeyDown: true)], false),
+        ("a shortcut", [.init(isKeyDown: true, hasModifiers: true)], true), ("a short one, let go already", [.init(hasModifiers: true), .init(isKeyDown: true)], true),
+        ("only the modifier", [.init(hasModifiers: true), .init()], false), ("a key long after it", [.init(hasModifiers: true), .init(), .init(isKeyDown: true)], false),
+        ("the title bar", [.init(press: Point(x: 600, y: 210))], true), ("its edge", [.init(press: Point(x: 1004, y: 400))], true),
+        ("another window", [.init(press: Point(x: 1300, y: 210))], false), ("the menu bar", [.init(press: Point(x: 200, y: 10), isOnMenuBar: true)], true),
+        ("and it stays theirs", [.init(press: Point(x: 600, y: 210)), .init(), .init()], true),
+    ] as [(String, [Hands.Reading], Bool)])
+    func inHand(_ what: String, _ readings: [Hands.Reading], isTheirs: Bool) {
+        var memory = Hands.Memory()
+        for reading in readings { memory.see(reading, window: Self.shown) }
+        #expect(memory.hasTouched == isTheirs, "\(what)")
+    }
+
+    @Test("Beside the strip of Stage Manager, a window that the menu left where it was may be in its place") func besideTheStrip() {
+        let window = Window(Rect(x: 100, y: 25, width: 910, height: 1055))
+        func rests(_ hasStageManager: Bool) -> Bool? {
+            var left = 200
+            return AXWindowMover.rests(window, at: .left, in: Self.area, hasStageManager: hasStageManager, isOver: { left <= 0 }, pause: { left -= 1 })
+        }
+        #expect(rests(true) == nil && rests(false) == false)
+        // With a margin around it, the system's place is still told.
+        window.now = Rect(x: 8, y: 33, width: 944, height: 1039)
+        #expect(rests(true) == true && window.moves == 0)
+    }
+
+    /// The menu goes first with both. Its item did nothing here, and false is what has the window moved by itself.
+    @Test("A window that the menu left where it was is moved where the system leaves margins, and not with Stage Manager", arguments: [
+        (["EnableTiledWindowMargins": true], false), (["GloballyEnabled": true], nil), (["GloballyEnabled": true, "EnableTiledWindowMargins": true], nil), ([:], false),
+    ] as [([String: Bool], Bool?)])
+    func leftByTheMenu(_ written: [String: Bool], rests: Bool?) {
+        let window = Window(Rect(x: 300, y: 200, width: 700, height: 450))
+        func read(_ key: String) -> CFPropertyList? { written[key].map { $0 as CFPropertyList } }
+        var left = 200
+        #expect(AXWindowMover.systemKnowsBetter(version: 26, written: read))
+        #expect(AXWindowMover.rests(window, at: .left, in: Self.area, hasStageManager: AXWindowMover.hasStageManager(written: read), isOver: { left <= 0 },
+                                    pause: { left -= 1 }) == rests)
+        #expect(window.moves == 0)
+    }
+
+    @Test("Where only the system knows the places, a window is not moved to one by itself after its menu", arguments: [
+        (true, true, .no), (false, true, .byMenu), (true, false, .moved), (false, false, .moved),
+    ] as [(Bool, Bool, AXWindowMover.Keeping)])
+    func whoKeeps(isThere: Bool, systemKnowsBetter: Bool, _ keeping: AXWindowMover.Keeping) {
+        #expect(AXWindowMover.keeping(isThere: isThere, systemKnowsBetter: systemKnowsBetter) == keeping)
+        guard keeping == .byMenu else { return }
+        // Pressed once, the item leaves it beside the strip, and it is not asked for again.
+        var index = 0, puts = 0
+        #expect(AXWindowMover.keep(
+            isThere: false, isByMenu: true, at: .left, window: { index < 3 ? nil : (puts > 0 ? Rect(x: 100, y: 25, width: 910, height: 1055) : saved, Self.area) }, appeared: {},
+            isTouched: { false }, isCancelled: { false }, passed: { Double(index) / 10 }, put: { puts += 1; return true }, pause: { index += 1 }))
+        #expect(puts == 1)
+    }
+
     @Test("Once the person says to stop, no window on its way is moved") func forgotten() async {
         /// It is on its way until nobody looks any more.
         struct Sliding: MenuCommandPressing {

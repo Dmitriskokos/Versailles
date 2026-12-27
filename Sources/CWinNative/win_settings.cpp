@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cwctype>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -218,7 +219,10 @@ std::vector<Page> pagesOf(const std::vector<Fields>& lines) {
         if (kind == L"note") {
             item = {Kind::Note, L"", field(1)};
             const auto before = std::find_if(items.rbegin(), items.rend(), [](const Item& other) { return other.kind == Kind::Switch; });
-            if (field(2) == L"switch" && before != items.rend()) before->help = sentences(before->help, field(1));
+            if (field(2) == L"switch" && before != items.rend()) {
+                before->help = sentences(before->help, field(1));
+                item.look = L"switch";
+            }
         }
         else if (kind == L"switch") {
             item.kind = Kind::Switch;
@@ -507,8 +511,8 @@ bool isDense() { return onPage(L"actions") || onPage(L"confirmations"); }
 bool isProviders() { return onPage(L"providers") || (g->setupMode && g->setup().step == 4); }
 bool isPermissions() { return onPage(L"permissions") || (g->setupMode && g->setup().step == 2); }
 // A state with a mark before it. In Permissions the mark is at the start of the row.
-bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"accent" && !isPermissions(); }
-Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : Body; }
+bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"small" && item.look != L"accent" && !isPermissions(); }
+Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : status.look == L"small" ? Small : Body; }
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -607,19 +611,21 @@ void drawWave(Graphics& canvas, const RECT& r, double level) {
 
 // Our own drawings in the dark disc of the Mac, as wide and as thick as the ones it has there.
 enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice };
-// `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker.
+// `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker. Its key has none either.
 void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1, bool heads = false) {
     const Theme& t = g->theme;
     const RectF whole = exact(r);
     const REAL u = whole.Width / 28;
     const bool ringed = !heads || t.highContrast;
+    const REAL thick = f(1);
     RectF ring = whole;
-    if (ringed) ring.Inflate(-u * 0.4f, -u * 0.4f);
+    if (ringed) ring.Inflate(-thick / 2, -thick / 2);
     Gdiplus::SolidBrush fill(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength));
     canvas.FillEllipse(&fill, ring);
-    Gdiplus::LinearGradientBrush prism(whole, dobra::rgb(0x65c8f0, strength), dobra::rgb(0x3b3fd0, strength), Gdiplus::LinearGradientModeHorizontal);
+    Gdiplus::LinearGradientBrush prism(whole, Color(), Color(), Gdiplus::LinearGradientModeForwardDiagonal);
+    dobra::setStops(prism, dobra::prism(strength));
     Gdiplus::SolidBrush plain(t.text);
-    Gdiplus::Pen edge(t.highContrast ? static_cast<Gdiplus::Brush*>(&plain) : &prism, u * 0.8f);
+    Gdiplus::Pen edge(t.highContrast ? static_cast<Gdiplus::Brush*>(&plain) : &prism, thick);
     if (ringed) canvas.DrawEllipse(&edge, ring);
 
     const Color ink = t.highContrast ? t.text : dobra::rgb(heads ? 0x65f3ff : 0xc9ecf8, strength), wash = t.highContrast ? t.window : dobra::rgb(0xc9ecf8, 0.28 * strength);
@@ -649,11 +655,20 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1,
         if (glyph == Glyph::Check) { line(10.4, 14.4, 12.8, 17); line(12.8, 17, 17.6, 10.8); }
         else { line(14, 9.4, 14, 15); canvas.FillEllipse(&full, x(13), y(17), u * 2, u * 2); }
         return;
-    case Glyph::Add: line(14, 7, 14, 21); line(7, 14, 21, 14); return;
-    case Glyph::Key:
-        canvas.DrawEllipse(&pen, x(10), y(5.5), u * 8, u * 8);
-        line(14, 13.5, 14, 22.5); line(14, 18, 17, 18); line(14, 22, 17, 22);
+    case Glyph::Add:
+        pen.SetWidth(u * 2.5f);
+        line(14, 6.8, 14, 21.2); line(6.8, 14, 21.2, 14);
         return;
+    case Glyph::Key: { // solid: at this size an outline is a thread
+        const Gdiplus::SolidBrush hole(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength));
+        canvas.FillEllipse(&full, x(8), y(2.6), u * 12, u * 12);
+        canvas.FillEllipse(&hole, x(12.4), y(5.2), u * 3.2f, u * 3.2f);
+        pen.SetWidth(u * 4);
+        line(14, 13, 14, 23.2);
+        pen.SetWidth(u * 2.6f);
+        line(14, 18.2, 17.6, 18.2); line(14, 22.6, 16.8, 22.6);
+        return;
+    }
     case Glyph::Keyboard:
         sheet(6.5, 9, 15, 10, 2, soft);
         for (const double at : {9.6, 12.5, 15.4, 18.3}) canvas.FillEllipse(&full, x(at - 0.7), y(11.3), u * 1.4f, u * 1.4f);
@@ -890,6 +905,29 @@ Face storyTitleFace() {
 
 Face storyBodyFace() { return g->setup().step == 1 ? WelcomeBody : StoryBody; }
 
+// The lines of a big title. The system would have them farther from each other than the Mac does, and would break them too early: it
+// measures letters set closer together as if they were not. A hard space keeps its two words together.
+std::vector<std::wstring> titleLines(const std::wstring& text, Face face, int width) {
+    HDC dc = GetDC(g->main);
+    HGDIOBJ old = SelectObject(dc, g->fonts[face]);
+    const auto fits = [&](const std::wstring& line) {
+        SIZE size{};
+        GetTextExtentPoint32W(dc, line.c_str(), static_cast<int>(line.size()), &size);
+        return size.cx + trackingOf(face) * static_cast<int>(line.size()) <= width;
+    };
+    std::vector<std::wstring> lines{L""};
+    std::wistringstream words(text);
+    for (std::wstring word; std::getline(words, word, L' ');) {
+        const std::wstring longer = lines.back().empty() ? word : lines.back() + L" " + word;
+        if (lines.back().empty() || fits(longer)) lines.back() = longer;
+        else lines.push_back(word);
+    }
+    SelectObject(dc, old);
+    ReleaseDC(g->main, dc);
+    return lines;
+}
+int titlePitch(Face face) { return MulDiv(measure(L"A", face).cy, 88, 100); }
+
 // The button that goes on, at the end of the setup's footer: a dark capsule with an arrow.
 void drawPrimary(Graphics& canvas, const RECT& r, double strength, double lit) {
     const Theme& t = g->theme;
@@ -898,11 +936,11 @@ void drawPrimary(Graphics& canvas, const RECT& r, double strength, double lit) {
         box(canvas, r, radius, strength < 1 ? t.window : t.solid, strength < 1 ? t.off : t.solid);
     } else {
         const RectF area = exact(r);
+        if (strength == 1) dobra::shadow(canvas, RectF(area.X + f(2), area.Y, area.Width - f(4), area.Height), area.Height / 2, f(3), f(1.5), 0x305bff, 0.2);
         Gdiplus::GraphicsPath shape;
         dobra::roundRect(shape, area, area.Height / 2);
         Gdiplus::LinearGradientBrush fill(Gdiplus::PointF(area.X, area.Y), Gdiplus::PointF(area.GetRight(), area.GetBottom()), t.solid, t.solid);
-        dobra::setStops(fill, dobra::evenly({dobra::rgb(t.light ? 0x616265 : 0x4b4c4e, strength), dobra::rgb(t.light ? 0x434649 : 0x292c2f, strength),
-                                             dobra::rgb(t.light ? 0x2c2f33 : 0x15181b, strength)}));
+        dobra::setStops(fill, dobra::evenly({dobra::rgb(0x585756, 0.85 * strength), dobra::rgb(0x292a2d, 0.85 * strength), dobra::rgb(0x101114, 0.85 * strength)}));
         canvas.FillPath(&fill, &shape);
         box(canvas, r, radius, dobra::rgb(0xffffff, lit), dobra::rgb(0xffffff, 0.3 * strength));
     }
@@ -1052,15 +1090,22 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
     const bool hover = g->hovered == item.window;
     switch (item.kind) {
     case Kind::Subtitle: write(dc, item.text, r, Body, t.text2, kWrapped); return;
-    case Kind::StoryTitle: write(dc, item.text, r, storyTitleFace(), t.text, kWrapped); return;
+    case Kind::StoryTitle: {
+        RECT line = r;
+        for (const std::wstring& words : titleLines(item.text, storyTitleFace(), r.right - r.left)) {
+            write(dc, words, line, storyTitleFace(), t.text, DT_SINGLELINE | DT_NOCLIP);
+            line.top += titlePitch(storyTitleFace());
+        }
+        return;
+    }
     case Kind::StoryBody: write(dc, item.text, r, storyBodyFace(), t.soft, kWrapped); return;
     case Kind::StoryDetail: write(dc, item.text, r, Small, t.soft, kWrapped); return;
     case Kind::Scene: {
         Graphics canvas(dc);
         smooth(canvas);
-        if (item.look == L"calendar") settings_setup::drawCalendarScene(canvas, r, item.value, t.light, g->dpi);
+        if (item.look == L"calendar") settings_setup::drawCalendarScene(canvas, r, item.value);
         else if (item.look == L"calculator") settings_setup::drawCalculatorScene(canvas, r, item.value == L"1", t.light, g->dpi);
-        else if (item.look == L"completion") settings_setup::drawCompletionScene(canvas, r, t.accent, t.light, g->dpi);
+        else if (item.look == L"completion") settings_setup::drawCompletionScene(canvas, r, g->dpi);
         return;
     }
     case Kind::FooterHint: {
@@ -1083,7 +1128,20 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
     }
     case Kind::Group: {
         RECT words = r;
-        if (!item.mark.empty()) {
+        if (item.mark == L"lock") { // in the ink of the words, without the disc
+            Graphics canvas(dc);
+            smooth(canvas);
+            const REAL middle = (r.top + r.bottom) / 2.0f;
+            Gdiplus::GraphicsPath body;
+            dobra::roundRect(body, RectF(r.left + f(1.5), middle - f(1), f(10), f(7.5)), f(2));
+            Gdiplus::SolidBrush ink(t.text);
+            canvas.FillPath(&ink, &body);
+            Gdiplus::Pen shackle(t.text, f(1.7));
+            canvas.DrawArc(&shackle, r.left + f(3.6), middle - f(6), f(5.8), f(6.4), 180, 180);
+            canvas.DrawLine(&shackle, r.left + f(3.6), middle - f(2.9), r.left + f(3.6), middle);
+            canvas.DrawLine(&shackle, r.left + f(9.4), middle - f(2.9), r.left + f(9.4), middle);
+            words.left += s(22);
+        } else if (!item.mark.empty()) {
             Graphics canvas(dc);
             smooth(canvas);
             drawDisc(canvas, {r.left, (r.top + r.bottom - s(24)) / 2, r.left + s(24), (r.top + r.bottom - s(24)) / 2 + s(24)}, glyphOf(item.mark), 1, true);
@@ -1136,7 +1194,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             {
                 Graphics canvas(dc);
                 smooth(canvas);
-                drawDisc(canvas, {r.left, (r.top + r.bottom - s(18)) / 2, r.left + s(18), (r.top + r.bottom - s(18)) / 2 + s(18)}, Glyph::Key);
+                drawDisc(canvas, {r.left, (r.top + r.bottom - s(18)) / 2, r.left + s(18), (r.top + r.bottom - s(18)) / 2 + s(18)}, Glyph::Key, 1, true);
             }
             words.left += s(24);
             write(dc, item.text, words, Strong, t.accent, kWrapped);
@@ -1144,7 +1202,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
         const bool marked = hasMark(item);
-        const Color& color = item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
+        const Color& color = item.look == L"small" ? t.soft : item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
         if (marked) {
             write(dc, item.look == L"ok" ? L"\uE930" : L"\uE7BA", {r.left, r.top, r.left + s(14), r.top + s(19)}, Icon, color);
             words.left += s(22);
@@ -1244,7 +1302,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             smooth(canvas);
             const double capsule = (face.bottom - face.top) / 2.0 * 96 / g->dpi;
             if (isPrimary(item)) {
-                drawPrimary(canvas, face, item.enabled ? 1 : 0.46, item.enabled && (hover || down) ? (down ? 0.16 : 0.07) : 0);
+                drawPrimary(canvas, face, item.enabled ? 1 : 0.48, item.enabled && (hover || down) ? (down ? 0.16 : 0.07) : 0);
             } else if (isBack(item)) {
                 box(canvas, face, capsule, t.face, t.line);
                 if (!t.highContrast && (hover || down)) box(canvas, face, capsule, t.face);
@@ -1667,7 +1725,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             endPanel();
             const bool underGroupOnly = i > 0 && items[i - 1].kind == Kind::Group;
             const bool underGroupButton = i > 1 && items[i - 1].kind == Kind::Button && items[i - 2].kind == Kind::Group;
-            y += underGroupOnly ? -s(4) : underGroupButton ? -s(4) : s(hasAny ? 8 : 12);
+            y += underGroupOnly ? -s(4) : underGroupButton ? -s(4) : s(!hasAny ? 12 : g->setupMode && item.look == L"switch" ? kRing + 1 : 8);
             words(item, Small, left, wide);
             if (isHere(i + 1) && (items[i + 1].kind == Kind::Title || items[i + 1].kind == Kind::Option || items[i + 1].kind == Kind::Keys)) y += s(aside ? 15 : 10);
             break;
@@ -1705,12 +1763,17 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             int h = item.look == L"completion"
                 ? (twoColumn ? s(220) : s(180))
                 : item.look == L"calculator"
-                    ? (twoColumn ? s(348) : s(188))
+                    ? (twoColumn ? s(354) : s(188))
                     : (twoColumn ? s(348) : s(224));
             if (item.look == L"calendar") { // the first step has nothing to scroll to
                 RECT page;
                 GetClientRect(g->page, &page);
                 h = (std::max)(s(160), (std::min)(h, static_cast<int>(page.bottom) - y - s(20)));
+            }
+            if (item.look == L"calculator" && twoColumn) { // room for its shadow, when that brings no scroll
+                RECT page;
+                GetClientRect(g->page, &page);
+                h = (std::max)(h, (std::min)(h + s(20), static_cast<int>(page.bottom) - y - s(20)));
             }
             item.at = {left, y, right, y + h};
             y += h;
@@ -1719,7 +1782,8 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
         case Kind::Group: {
             endPanel();
             y += s(hasAny ? (i > 0 && items[i - 1].kind == Kind::Subtitle ? 12 : 18) : g->setupMode ? 4 : 8);
-            item.at = {left, y - (item.mark.empty() ? 0 : s(2)), right, y + s(item.mark.empty() ? 20 : 22)};
+            const bool disc = !item.mark.empty() && item.mark != L"lock";
+            item.at = {left, y - (disc ? s(2) : 0), right, y + s(disc ? 22 : 20)};
             if (isHere(i + 1) && items[i + 1].kind == Kind::Button) {
                 Item& button = items[++i];
                 const int width = widthOf(button, wide), high = s(isAdd(button) ? 36 : 32);
@@ -2053,8 +2117,8 @@ void place() {
             rightWidths.push_back(w);
             rightTotal += w + s(2 * kRing);
         }
-        if (rightButtons.size() > 1) rightTotal += s(10) * static_cast<int>(rightButtons.size() - 1);
-        int rx = mainRect.right - footMargin - rightTotal;
+        if (rightButtons.size() > 1) rightTotal += s(14 - 2 * kRing) * static_cast<int>(rightButtons.size() - 1);
+        int rx = mainRect.right - footMargin + s(kRing) - rightTotal; // the room for the focus mark is past the margin
         for (size_t idx = 0; idx < rightButtons.size(); ++idx) {
             Item& btn = *rightButtons[idx];
             const int w = rightWidths[idx], h = s(isPrimary(btn) ? 48 : 32);
@@ -2079,16 +2143,18 @@ void place() {
         const int side = s(wide ? settings_setup::kSetupSideWide : settings_setup::kSetupSideNarrow);
         const int pageW = static_cast<int>(mainRect.right);
         const auto layoutStory = [&](int sx, int sw, int sy) -> int {
-            int y = sy;
+            int y = sy, after = 0;
             const Face titleFace = storyTitleFace();
             for (Item& item : items) {
                 if (!item.story) continue;
                 const Face face = item.kind == Kind::StoryTitle ? titleFace : item.kind == Kind::StoryBody ? storyBodyFace() : Small;
-                const SIZE sz = measure(item.text, face, sw);
+                SIZE sz = measure(item.text, face, item.kind == Kind::StoryTitle ? 0 : sw);
+                if (item.kind == Kind::StoryTitle) sz.cy += titlePitch(face) * static_cast<int>(titleLines(item.text, face, sw).size() - 1);
                 item.at = {sx, y, sx + sw, y + sz.cy};
-                y += sz.cy + s(item.kind == Kind::StoryTitle ? 14 : 10);
+                after = s(item.kind == Kind::StoryTitle ? 14 : item.kind == Kind::StoryBody ? 16 : 10);
+                y += sz.cy + after;
             }
-            return y > sy ? y - s(10) : sy;
+            return y - after;
         };
 
         const bool hasAside = std::any_of(items.begin(), items.end(), [](const Item& item) { return item.aside; });
@@ -2101,7 +2167,9 @@ void place() {
             const int ctrlRight = pageW - side;
             const int ctrlEnd = placeFlow(items, ctrlLeft, ctrlRight, s(8), true);
             const int storyH = storyEnd - s(8), ctrlH = ctrlEnd - s(8);
-            const int visibleH = pageH - s(24);
+            // The pictures of the first and the last step stand 8 points higher, in the middle of the window's own room as on the Mac.
+            const bool picture = std::any_of(items.begin(), items.end(), [](const Item& item) { return item.look == L"calendar" || item.look == L"completion"; });
+            const int visibleH = pageH - s(picture ? 40 : 24);
             // Center the story inside the visible viewport so long scrollable stages (like Providers) never push the story off screen.
             const int storyShift = (std::max)(0, (visibleH - storyH) / 2);
             const int ctrlShift = ctrlH < visibleH ? (visibleH - ctrlH) / 2 : 0;
@@ -2523,6 +2591,8 @@ void boxChanged(const Item& item, bool here) {
     InvalidateRect(g->page, &edge, FALSE);
 }
 
+const Item* adderOf(const Item& field);
+
 LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     const Item* item = g ? itemOf(window) : nullptr;
     if (!item) return DefSubclassProc(window, message, w, l);
@@ -2538,6 +2608,12 @@ LRESULT CALLBACK fieldProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
         if (!isTallOne || !(GetWindowLongPtrW(window, GWL_STYLE) & WS_VSCROLL)) return SendMessageW(g->page, message, w, l);
         break;
     case WM_KEYDOWN: // from the field to its list
+        // Only a new press: holding Backspace to erase the text must not go on into the list.
+        if (const Item* adder = w == VK_BACK && !(l & (1 << 30)) && !GetWindowTextLengthW(window) ? adderOf(*item) : nullptr) {
+            commit(const_cast<Item&>(*item));
+            tell(adder->id, L"newest");
+            return 0;
+        }
         if (item->kind != Kind::Search || (w != VK_DOWN && w != VK_UP)) break;
         if (const Item& list = item[1]; !list.found.empty()) {
             const LRESULT at = SendMessageW(list.window, LB_GETCURSEL, 0, 0), last = static_cast<LRESULT>(list.found.size()) - 1;
@@ -2596,8 +2672,8 @@ LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 }
 
 // The font of now, and what each kind of control works out again when the font changes.
-void dress(HWND window, Kind kind = Kind::Note, bool isSmall = false) {
-    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[isSmall ? Badge : kind == Kind::Detail ? Small : Body]), FALSE);
+void dress(HWND window, Kind kind = Kind::Note, const std::wstring& look = L"") {
+    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[kind == Kind::Status && look == L"accent" ? Badge : kind == Kind::Detail || (kind == Kind::Status && look == L"small") ? Small : Body]), FALSE);
     if (kind == Kind::Text || kind == Kind::Secret || kind == Kind::Search || isTall(kind)) SendMessageW(window, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     if (kind == Kind::Found) SendMessageW(window, LB_SETITEMHEIGHT, 0, s(32));
     if (kind == Kind::Found || isTall(kind)) SetWindowTheme(window, g->theme.light ? L"Explorer" : L"DarkMode_Explorer", nullptr); // its scroll bar
@@ -2688,7 +2764,7 @@ void create(Item& item, bool startsOptions) {
     default: item.window = make(L"STATIC", item.text, SS_LEFT | SS_NOPREFIX | WS_GROUP, parent, controlProc); break;
     }
     if (!item.enabled) EnableWindow(item.window, FALSE);
-    dress(item.window, item.kind, item.kind == Kind::Status && item.look == L"accent");
+    dress(item.window, item.kind, item.look);
     if (item.kind == Kind::Found) fillFound(item);
     if (item.kind == Kind::List || item.kind == Kind::Found || isField(item)) setName(item.window, Name_Property_GUID, item.text);
     setName(item.window, HelpText_Property_GUID, item.help);
@@ -2721,6 +2797,12 @@ const Item* fieldOf(const Item& adder) {
         if (&item == &adder) return field;
         if (item.kind == Kind::Text) field = &item;
     }
+    return nullptr;
+}
+
+// The button that adds what is typed in this field.
+const Item* adderOf(const Item& field) {
+    for (const Item& item : g->items()) if (item.needsText && fieldOf(item) == &field) return &item;
     return nullptr;
 }
 
@@ -3128,6 +3210,13 @@ void heard(HWND control, UINT code) {
     if (code == EN_CHANGE && isTall(item->kind)) fitBar(control);
     if (code == EN_CHANGE && item->kind == Kind::Text) turnAdders();
     if (g->ours) return;
+    // In a field that adds to a list, a comma ends the word, as on the Mac. The field is emptied here: the next word may be on its way.
+    if (code == EN_CHANGE && item->kind == Kind::Text && adderOf(*item) && textOf(control).find(L',') != std::wstring::npos) {
+        commit(*item);
+        item->value.clear();
+        SetWindowTextW(control, L"");
+        return;
+    }
     switch (item->kind) {
     case Kind::Switch:
         if (code != BN_CLICKED) return;
@@ -3349,7 +3438,7 @@ void look() {
     for (HWND tab : g->tabs) dress(tab);
     if (!g->pages.empty()) {
         g->ours = true;
-        for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind, item.kind == Kind::Status && item.look == L"accent");
+        for (const Item& item : g->items()) if (item.window) dress(item.window, item.kind, item.look);
         placeTabs();
         place();
         g->ours = false;

@@ -605,6 +605,11 @@ extension SettingsLine {
         #expect(await !bench.settings.lines.contains(.chip("words.remove:Fulana", word: "Fulana", name: "Remover “Fulana”")))
         #expect(bench.asked.take() == ["session"])
 
+        // Backspace in the empty field takes the newest away, and of an empty list, nothing.
+        await bench.take("words\tNova", "words.add\tnewest")
+        #expect(PersonalWords.load(from: bench.defaults).words == ["GitHub", "de Exemplo"])
+        _ = bench.asked.take()
+
         // Filling to the limit turns the field off, collapses past 24 with Show All / Show Fewer, and re-enables after remove.
         await bench.take("words\t\((1...105).map { "palavra\($0)" }.joined(separator: ","))")
         #expect(PersonalWords.load(from: bench.defaults).words.count == PersonalWords.maximumCount)

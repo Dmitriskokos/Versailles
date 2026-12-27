@@ -57,7 +57,7 @@ struct SpokenWindow {
         // "Abreu, o terminal na direita" calls somebody.
         guard let verb = tokens.tokens.first, ["abriu", "abreu", "abri"].contains(verb.word), !verb.punctuationAfter, !sentence.contains("?") else { return sentence }
         let asked = sentence.replacingCharacters(in: verb.range, with: sentence[verb.range].first?.isUppercase == true ? "Abre" : "abre")
-        let end = (tokens.words.lastIndex { !["por", "favor", "please", "ta"].contains($0) } ?? 0) + 1
+        let end = (tokens.words.lastIndex { !["por", "favor", "please"].contains($0) } ?? 0) + 1
         let windows = prefix(of: LiveSpeechTokens(asked).text(of: 0..<end), using: fastPath, isOver: true)
         return windows.last?.end == end && windows.allSatisfy { !$0.isBegun } ? asked : sentence
     }

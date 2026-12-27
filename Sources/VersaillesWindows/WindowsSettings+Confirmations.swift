@@ -39,18 +39,11 @@ extension WindowsSettings {
                 : model.preferences.asks(before: category)
             return [.row(Shared.title(category, locale: locale), detail),
                     .toggle("confirm.\(category.rawValue)", isOn, word: Shared.ask(locale: locale))]
-        } + blockedLines(locale)
-    }
-
-    /// What no choice changes. On Linux it is written on the page itself, as on the Mac. The window of Windows draws no lock.
-    private func blockedLines(_ locale: OnboardingLocale) -> [SettingsLine] {
-        typealias Shared = ConfirmationPreferencesStrings
-        let title = Shared.blockedTitle(locale: locale), details = Shared.blockedDetails(locale: locale), footer = Shared.blockedFooter(locale: locale)
-        let section = SettingsLine.note(Shared.sectionFooter(locale: locale))
-        #if os(Linux)
-        return [section, .group(title, mark: .lock), .note(details), .note(footer)]
-        #else
-        return [section, .group(title), .row(details, footer)]
-        #endif
+        } + [
+            .note(Shared.sectionFooter(locale: locale)),
+            .group(Shared.blockedTitle(locale: locale), mark: .lock),
+            .row("", Shared.blockedDetails(locale: locale), on: .bare),
+            .note(Shared.blockedFooter(locale: locale)),
+        ]
     }
 }

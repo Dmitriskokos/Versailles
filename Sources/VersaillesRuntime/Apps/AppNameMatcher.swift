@@ -186,6 +186,11 @@ public struct AppNameMatcher: Sendable {
         }
     }
 
+    /// The alternate names of the installed app with this bundle identifier.
+    func otherNames(of bundleID: String) -> [String] {
+        indexedApps.first { $0.app.bundleID == bundleID }?.app.alternateNames ?? []
+    }
+
     /// Exact identity lookup for execution: no aliases, prefixes, or edit distance.
     ///
     /// Several apps can answer to one exact name (an installed app and a development copy whose file has the
@@ -285,7 +290,7 @@ public struct AppNameMatcher: Sendable {
                 guard let index = entry.names.firstIndex(where: { $0.text == normalizedTarget }) else { return nil }
                 return Candidate(entry: entry, quality: index == 0 ? 0 : 1)
             }
-            return found(pick(targetMatches, guess: true))
+            return found(pick(Self.written(target, targetMatches), guess: true))
         }
 
         let exactMatches = indexedApps.compactMap { entry -> Candidate? in
@@ -293,7 +298,7 @@ public struct AppNameMatcher: Sendable {
             if entry.normalizedLabel == query { return Candidate(entry: entry, quality: 0, viaLabel: true) }
             return entry.names.contains { $0.text == query } ? Candidate(entry: entry, quality: 1) : nil
         }
-        if !exactMatches.isEmpty { return found(pick(exactMatches, guess: true)) }
+        if !exactMatches.isEmpty { return found(pick(Self.written(trimmed, exactMatches), guess: true)) }
 
         func tier(_ matches: (IndexedName) -> Bool) -> [Candidate] {
             indexedApps.compactMap { entry -> Candidate? in
@@ -326,6 +331,16 @@ public struct AppNameMatcher: Sendable {
         }
 
         return found(fuzzyMatch(query))
+    }
+
+    /// Without its signs "Notepad++" is "notepad" too. When an app has the name as it was asked for, whatever the case and the
+    /// accents, the ones that only come to it that way are not meant.
+    private static func written(_ asked: String, _ candidates: [Candidate]) -> [Candidate] {
+        guard candidates.count > 1 else { return candidates }
+        func plain(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        let asked = plain(asked)
+        let same = candidates.filter { row in row.viaLabel || ([row.entry.app.displayName] + row.entry.app.alternateNames).contains { plain($0) == asked } }
+        return same.isEmpty ? candidates : same
     }
 
     /// One app out of the candidates that all answer to the name being looked up.

@@ -648,8 +648,12 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
            fastPath.system == .mac || fastPath.system == .linux && keys.windowsCommand == nil, let place = WindowPlace(keys) {
-            metrics.pressedMenuItem = await place.place(app, by: menuCommand)
-            if metrics.pressedMenuItem { steps.removeFirst() } else {
+            let isThere = await place.place(app, by: menuCommand)
+            metrics.pressedMenuItem = isThere == true
+            if isThere != false {
+                steps.removeFirst()
+                if isThere == nil, steps.isEmpty { missing = SpokenMessages.windowLeft() }
+            } else {
                 missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place) : ScreenOutOfReach.systemWindow.message()
             }
         }
