@@ -7,6 +7,8 @@ final class PillSignals {
     var level = 0.0
     var pointing = false
     var settled = false
+    /// The buttons of a question take no press that began before this moment (`NSEvent.timestamp`).
+    var clicksFrom: TimeInterval = 0
     var confirmationControlsInstalled = false
     /// How to answer the question on the screen, after a spoken yes that did not count.
     var confirmationHint: String?
@@ -447,10 +449,10 @@ struct DobraButtons: View {
                 Group {
                     Text(PillButtons.cancel)
                         .modifier(PillLabel(width: 90, palette: palette))
-                        .overlay { ConfirmationClick { respond(false) } }
+                        .overlay { ConfirmationClick(notBefore: { signals?.clicksFrom ?? 0 }) { respond(false) } }
                     Text(PillButtons.confirm)
                         .modifier(PillLabel(width: 100, primary: true, palette: palette))
-                        .overlay { ConfirmationClick { respond(true) } }
+                        .overlay { ConfirmationClick(notBefore: { signals?.clicksFrom ?? 0 }) { respond(true) } }
                 }
                 .opacity(visible ? 1 : 0)
             }

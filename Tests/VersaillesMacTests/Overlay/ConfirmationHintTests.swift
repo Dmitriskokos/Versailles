@@ -202,17 +202,40 @@ struct ConfirmationHintTests {
         #expect(drawn[0] != drawn[1])
     }
 
-    @Test("a line that arrives with the question on the screen widens the pill to it, keeping its buttons",
-          DesktopSession.screen, .timeLimit(.minutes(5)))
-    func thePillGrowsWithTheLine() async throws {
+    /// A click on a button of the question as the person makes it, with the moments it went down and came up.
+    private func click(_ accepted: Bool, of own: OwnOverlay, downAt: TimeInterval, upAt: TimeInterval) throws {
+        let panel = try #require(own.interactive)
+        let host = try #require(panel.contentView as? NSHostingView<DobraButtons>)
+        host.layoutSubtreeIfNeeded()
+        let point = CGPoint(x: host.bounds.maxX - (accepted ? 50 : 155), y: host.bounds.midY)
+        let button = try #require(host.hitTest(point) as? ConfirmationClick.ClickView)
+        button.isFromPerson = { _ in true }
+        for (type, moment) in [(NSEvent.EventType.leftMouseDown, downAt), (.leftMouseUp, upAt)] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: moment,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { button.mouseDown(with: event) } else { button.mouseUp(with: event) }
+        }
+    }
+
+    private func question() -> ConfirmationRequest {
+        ConfirmationRequest(id: UUID(), summary: "Enviar?", risk: .medium,
+                            step: ActionStep(id: UUID(), action: .wait(milliseconds: 1), origin: .planner),
+                            expiresAt: .distantFuture)
+    }
+
+    private static let longLine = "Clique no botão ou segure Option+Espaço e diga “sim”"
+
+    @Test("a line that arrives with the question on the screen widens the pill to it, keeping its buttons, and neither takes a press that began in the meantime",
+          DesktopSession.screen, .timeLimit(.minutes(5)), arguments: [true, false])
+    func thePillGrowsWithTheLine(button: Bool) async throws {
         func needed(_ line: String) -> CGFloat {
             ceil((line as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 278
         }
-        let invitation = "Diga “sim” ou “cancelar”", hint = "Clique no botão ou segure Option+Espaço e diga “sim”"
-        let overlay = NotchOverlay(reduceMotion: { false })
-        let question = ConfirmationRequest(id: UUID(), summary: "Enviar?", risk: .medium,
-                                           step: ActionStep(id: UUID(), action: .wait(milliseconds: 1), origin: .planner),
-                                           expiresAt: .distantFuture)
+        let invitation = "Diga “sim” ou “cancelar”"
+        let own = OwnOverlay()
+        let overlay = own { NotchOverlay(reduceMotion: { false }) }
+        let question = question()
         let asking = Task { await overlay.requestConfirmation(question) }
         await waitWhile(every: .milliseconds(10)) { !overlay.isAsking }
         #expect(overlay.presentedWidth == 360)
@@ -220,18 +243,52 @@ struct ConfirmationHintTests {
         await overlay.inviteSpokenAnswer(invitation, to: question.id)
         #expect((overlay.presentedWidth ?? 0) >= needed(invitation))
         await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth == nil }
-        await overlay.showConfirmationHint(hint)
+        let before = ProcessInfo.processInfo.systemUptime
+        await overlay.showConfirmationHint(Self.longLine)
+        let after = ProcessInfo.processInfo.systemUptime
         let grown = try #require(overlay.presentedWidth)
-        #expect(grown >= needed(hint))
+        #expect(grown >= needed(Self.longLine))
         #expect(overlay.presentedButtonsWidth != nil, "the buttons stay")
-        let token = try #require(overlay.presentedToken)
-        overlay.press(true, token: token)
-        #expect(overlay.isAsking, "a confirm that was on its way when the pill grew answers nothing")
         await overlay.showConfirmationHint("Para isto, clique no botão")
         #expect(overlay.presentedWidth == grown)
         await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth != grown - 68 }
-        overlay.press(false, token: token)
-        #expect(await asking.value == false)
+        // Down before the pill grew, and down while it waits: however late the button comes up.
+        for wentDown in [before - 1, before + 0.2] {
+            try click(button, of: own, downAt: wentDown, upAt: after + 2)
+        }
+        // Were one of those taken, it would be the answer and not this one.
+        try click(!button, of: own, downAt: after + 1, upAt: after + 1.1)
+        #expect(await asking.value == !button)
+    }
+
+    @MainActor private final class Screen { var number = 0 }
+
+    @Test("a line that arrives after the person went to another screen shows the pill there as a new one",
+          DesktopSession.screen, .timeLimit(.minutes(5)))
+    func thePillGrowsOnAnotherScreen() async throws {
+        let screens = [0, 1440].map {
+            DobraLayout(screen: CGRect(x: $0, y: 0, width: 1440, height: 900), topInset: 0, menuHeight: 24, left: nil, right: nil)
+        }
+        let screen = Screen(), own = OwnOverlay()
+        let overlay = own { NotchOverlay(reduceMotion: { true }, screenLayout: { screens[screen.number] }) }
+        // AppKit rounds the frame of a window to whole points.
+        func isOn(_ number: Int) -> Bool { abs((overlay.presentedPillFrame?.midX ?? -1) - screens[number].anchor.x) <= 1 }
+        let question = question()
+        let asking = Task { await overlay.requestConfirmation(question) }
+        await waitWhile(every: .milliseconds(10)) { overlay.presentedButtonsWidth == nil }
+        screen.number = 1
+        await overlay.showConfirmationHint(Self.longLine)
+        #expect(isOn(1))
+        #expect(overlay.presentedButtonsWidth == nil, "the buttons come as they do on a new pill")
+        // Back to the first screen with the other app: the pill follows.
+        screen.number = 0
+        for _ in 0..<200 where !isOn(0) {
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(isOn(0))
+        asking.cancel()
+        _ = await asking.value
     }
 
     @Test func theOverlaysInFrontPassItOn() async {

@@ -48,14 +48,13 @@ public final class NotchOverlay: Overlay {
     /// Told each answer once, whole, when it is on the pill (the test mode's report).
     public var answered: (String) -> Void = { _ in }
     private var lastAnchor: CGPoint?
+    private let screenLayout: @MainActor () -> DobraLayout?
     private var state = AgentState.idle { didSet { notice = nil } }
     /// The title of a notice of the app, until another state takes the pill. It gives way to any request.
     private var notice: String?
     private var detail: String?
     private var controls = PillControls.none
-    private(set) var presentedToken: UUID?
-    /// "Confirmar" answers from then on, after the pill grew under the person's pointer.
-    private var confirmFrom: ContinuousClock.Instant?
+    private var presentedToken: UUID?
     /// The question on the pill, and the invitation to answer one by voice, which may come before it does.
     private var presentedQuestion: UUID?
     private var invitation: (question: UUID, text: String)?
@@ -85,7 +84,9 @@ public final class NotchOverlay: Overlay {
              NSPasteboard.general.clearContents()
              NSPasteboard.general.setString($0, forType: .string)
          },
-         reduceMotion: @escaping @MainActor () -> Bool) {
+         reduceMotion: @escaping @MainActor () -> Bool,
+         screenLayout: @escaping @MainActor () -> DobraLayout? = { DobraLayout.current }) {
+        self.screenLayout = screenLayout
         self.copy = copy
         self.targetWindow = targetWindow
         self.reduceMotion = reduceMotion
@@ -121,7 +122,7 @@ public final class NotchOverlay: Overlay {
             for await _ in changes {
                 guard let self else { return }
                 if name == NSWorkspace.didActivateApplicationNotification {
-                    if self.lastAnchor == DobraLayout.current?.anchor { continue }
+                    if self.lastAnchor == screenLayout()?.anchor { continue }
                 } else {
                     self.clearMarks()
                 }
@@ -218,6 +219,7 @@ public final class NotchOverlay: Overlay {
     var presentedDetail: String? { detail }
     var presentedSummary: String? { if case let .confirmation(question) = controls { question } else { nil } }
     var presentedWidth: CGFloat? { motion?.toWidth }
+    var presentedPillFrame: CGRect? { pill.isVisible ? pill.frame : nil }
     var presentedButtonsWidth: CGFloat? { buttons.isVisible ? buttons.frame.width : nil }
 
     /// The point is the original mouseDown in Quartz global points. A missing point
@@ -294,16 +296,16 @@ public final class NotchOverlay: Overlay {
     private var lineUnderTheQuestion: String? { signals.confirmationHint ?? signals.invitation }
 
     /// A longer line came under the question on the screen: the pill grows to it with the morph of any other change.
-    /// Buttons already there stay and go with its edges, and "Confirmar" waits as long as when they appear: what was
-    /// outside the pill a moment ago may be under it now. It never narrows meanwhile, which would put it where
-    /// "Cancelar" was.
+    /// Buttons already there stay and go with its edges, and neither takes a press for as long as they take to appear:
+    /// each one moves to where the other or nothing was. It never narrows meanwhile.
     private func growToTheLine() {
         guard case .confirmation(let summary) = controls, let shown = motion, !shown.closing,
-              let layout = DobraLayout.current else { return }
+              let layout = screenLayout() else { return }
         let width = min(layout.availableWidth,
                         DobraLayout.questionWidth(summary, line: lineUnderTheQuestion, least: state.pillWidth))
         guard width > shown.toWidth else { return }
-        guard signals.confirmationControlsInstalled else { return render() }
+        // On another screen it is shown there from the start, as when the person goes to another app.
+        guard layout.anchor == lastAnchor, signals.confirmationControlsInstalled else { return render() }
         let now = CACurrentMediaTime()
         // With reduced motion it is at its new size at once: a fade would leave the buttons on nothing.
         let next = reduceMotion()
@@ -312,7 +314,7 @@ public final class NotchOverlay: Overlay {
         motion = next
         transition?.cancel()
         draw(next, width: width, in: layout)
-        confirmFrom = ContinuousClock.now + .milliseconds(850)
+        signals.clicksFrom = ProcessInfo.processInfo.systemUptime + 0.85
         transition = Task { [weak self] in
             while !Task.isCancelled, let self {
                 let now = CACurrentMediaTime(), edge = next.frame(at: now).width
@@ -516,7 +518,7 @@ public final class NotchOverlay: Overlay {
     /// The drawing's panel, made once at the largest size an answer takes: it never changes while the pill grows in it.
     private func placeAnswer() {
         guard let answer else { return }
-        guard let layout = DobraLayout.current, layout.availableWidth >= 320 else {
+        guard let layout = screenLayout(), layout.availableWidth >= 320 else {
             dropAnswer()
             pill.dismiss()
             motion = nil
@@ -546,7 +548,7 @@ public final class NotchOverlay: Overlay {
     }
 
     private func installAnswerPointer(_ answer: AnswerPresentation) {
-        guard let layout = DobraLayout.current else { return }
+        guard let layout = screenLayout() else { return }
         let size = answer.targetSize
         let frame = CGRect(x: layout.anchor.x - size.width / 2, y: layout.anchor.y - 36 - size.height,
                            width: size.width, height: size.height)
@@ -658,7 +660,7 @@ public final class NotchOverlay: Overlay {
         transition?.cancel()
         buttons.dismiss()
         signals.confirmationControlsInstalled = false
-        guard let layout = DobraLayout.current, layout.availableWidth >= 320 else {
+        guard let layout = screenLayout(), layout.availableWidth >= 320 else {
             gate.cancel()
             pill.dismiss()
             motion = nil
@@ -729,7 +731,7 @@ public final class NotchOverlay: Overlay {
         let view = DobraButtons(controls: controls, signals: signals) { [weak self] accepted in
             guard let self else { return }
             if let token {
-                self.press(accepted, token: token)
+                self.gate.answer(accepted, token: token)
             } else if self.state == .error {
                 self.dismiss()
                 if accepted { self.onRetry?() }
@@ -745,12 +747,6 @@ public final class NotchOverlay: Overlay {
         if case .confirmation = controls {
             signals.confirmationControlsInstalled = true
         }
-    }
-
-    /// A press on a button of a question.
-    func press(_ accepted: Bool, token: UUID) {
-        if accepted, let confirmFrom, ContinuousClock.now < confirmFrom { return }
-        gate.answer(accepted, token: token)
     }
 
     public func highlight(_ rect: Rect, style: HighlightStyle) async {
