@@ -230,7 +230,7 @@ enum PurchaseClick {
         if closesAnOrder(order, place) { return .unknown }
         if nouns.contains(verb), order.dropFirst().first.map(kinds.contains) == true { return .leads }
         if place.isPage, goesOn(verb), order.contains("checkout"), namesTheStep(order.filter { !["r", "us", "usd", "brl"].contains($0) }[...]) { return .leads }
-        if verb == "nao" || !place.isPriced && goesOn(verb) && namesTheStep(order) { return .leads }
+        if verb == "nao" || order.elementsEqual(["no"]) || !place.isPriced && goesOn(verb) && namesTheStep(order) { return .leads }
         if ["em frente", "adiante"].contains(order.dropFirst().joined(separator: " ")) { return .goesOn }
         guard leads(order, place) else { return .unknown }
         // "Accept all" agrees too, to more than what it says.
@@ -409,7 +409,7 @@ enum PurchaseClick {
         "documento", "documentos", "contrato", "contratos", "termo", "termos", "ata", "procuracao", "declaracao", "recibo", "pdf", "digitalmente", "eletronicamente",
     ]
     /// The same letters are also the name of what was ordered.
-    private static let nouns: Set<String> = ["compra", "order", "purchase", "book", "transfer", "bet", "rent", "pay", "renew"]
+    private static let nouns: Set<String> = ["booking", "reservation", "compra", "order", "purchase", "book", "transfer", "bet", "rent", "pay", "renew"]
     /// They call a car, which is paid at the end of the ride.
     private static let hailing = ActionVerbs.forms(["confirmar", "solicitar", "chamar", "pedir"]).union(["confirm", "request"])
     private static let joining: Set<String> = ["e", "and", "ou", "or", "then", "depois"]

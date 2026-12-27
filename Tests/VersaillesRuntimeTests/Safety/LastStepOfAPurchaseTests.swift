@@ -334,4 +334,9 @@ struct LastStepOfAPurchaseTests {
     @Test func installmentsAtABankAsk() async {
         #expect(await Self.at("Parcelar em 12x", .bank, Self.paidWith) == .pays)
     }
+
+    @Test(arguments: ["No, continue without insurance", "Booking details", "Reservation details"])
+    func aPlainNoAndTheDetailsDoNot(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
+    }
 }
