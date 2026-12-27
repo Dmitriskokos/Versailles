@@ -63,7 +63,9 @@ struct WhoSpokeTurnTests {
             try? await Task.sleep(for: WhoSpokeTurnTests.answerTime)
         }
 
+        /// Said a second after whatever was there before.
         func said(_ text: String, _ origin: RequestOrigin, conversation: ConversationSound? = nil) -> Transcript {
+            time.advance(by: .seconds(1))
             var transcript = LoopTestFixtures.transcript(text)
             transcript.origin = origin
             transcript.conversation = conversation
@@ -139,15 +141,15 @@ struct WhoSpokeTurnTests {
         let turn = Task { await bench.coordinator.runTurn(transcript: bench.said("manda oi pra Ana", origin)) }
         #expect(await waitUntil { await !bench.overlay.confirmationRequests.isEmpty })
         #expect(await bench.listens(), "it listens while it asks")
+        bench.time.advance(by: .seconds(1))
         await bench.listener.hearAnswer(words)
         await turn.value
         #expect(await bench.executor.executedSteps.count == steps)
         await bench.coordinator.stop()
     }
 
-    /// The request was made in silence, so over sound the name is enough.
-    @Test("in a conversation, 'sim' answers only with the name", arguments: [
-        (true, ConversationSound.silence, true), (true, .playing, true), (false, .silence, false), (false, .playing, false),
+    @Test("in a conversation, 'sim' answers in silence, and not even the name does over sound", arguments: [
+        (true, ConversationSound.silence, true), (true, .playing, false), (false, .silence, true), (false, .playing, false),
     ])
     func whoAnswersInAConversation(named: Bool, sound: ConversationSound, confirms: Bool) async {
         let bench = Bench(playing: sound == .playing, voiceMayAnswer: true)
@@ -170,7 +172,7 @@ struct WhoSpokeTurnTests {
     }
 
     @Test("the session's own microphone hears the name with the answer", arguments: [
-        ("Versailles, sim", false, true), ("Versailles sim", false, true), ("sim", false, false), ("Versailles, sim", true, false),
+        ("Versailles, sim", false, true), ("Versailles sim", false, true), ("sim", false, true), ("Versailles, sim", true, false), ("sim", true, false),
     ])
     func theNameInTheAnswer(words: String, playing: Bool, confirms: Bool) async {
         let bench = Bench(playing: playing, voiceMayAnswer: true)
@@ -218,9 +220,9 @@ struct WhoSpokeTurnTests {
     /// An accepted answer runs its step a moment after the words were handed over: long enough to see it run.
     fileprivate static let answerTime: Duration = .milliseconds(150)
 
-    /// What was asked may have been the Mac's own sound: over sound, not even the shortcut held answers it.
-    @Test("a 'sim' without the name, or with it while the Mac plays, answers nothing; the button does", arguments: [
-        (RequestOrigin.openMicrophone, true as Bool?, false), (.openMicrophone, nil, false), (.openMicrophone, false, false),
+    /// The Mac itself may have said it: over sound, not even the shortcut held answers.
+    @Test("a 'sim' while the Mac plays, or when nobody can tell, answers nothing; the button does", arguments: [
+        (RequestOrigin.openMicrophone, true as Bool?, false), (.openMicrophone, nil, false), (.openMicrophone, false, true),
         (.shortcut, true, false), (.shortcut, false, true), (.wakePhrase, true, false), (.wakePhrase, nil, false), (.wakePhrase, false, true),
     ])
     func whoMayAnswerTheQuestion(origin: RequestOrigin, playing: Bool?, confirms: Bool) async throws {

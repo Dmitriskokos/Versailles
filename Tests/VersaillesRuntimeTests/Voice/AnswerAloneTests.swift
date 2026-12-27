@@ -19,7 +19,7 @@ struct AnswerAloneTests {
     }
 
     @Test("the whole utterance is the answer", arguments: [
-        "sim", "Sim.", "pode", "yes", "aprovo", "go ahead", "não apaga não", "não, obrigado", "espera", "deixa pra lá", "sim, mas não",
+        "sim", "Sim.", "pode", "yes", "aprovo", "go ahead", "não apaga não", "não, obrigado",
         "confirmar", "Confirma.", "confirmo", "pode confirmar", "confirm", "Confirm!", "pode mandar", "pode fechar", "pode pagar", "yes, send",
         "cancelar", "Cancela.", "não", "Não.", "cancel", "no",
     ])
@@ -30,7 +30,7 @@ struct AnswerAloneTests {
     }
 
     @Test("a yes the recognizer made up, or said before the word, changes nothing", arguments: [
-        ("Sim. Confirmar", "Confirmar"), ("yes, confirm", "confirm"), ("ok, pode mandar", "pode mandar"), ("Sim. Sim. Cancelar", "Cancelar"),
+        ("Sim. Confirmar", "Confirmar"), ("yes, confirm", "confirm"), ("ok, pode mandar", "pode mandar"), ("Sim. Sim. Cancelar", "Cancelar"), ("sim, mas não", "mas não"),
     ])
     func afterAYes(_ text: String, words: String) {
         #expect(answer(text) == words)
@@ -51,7 +51,7 @@ struct AnswerAloneTests {
         }
         #expect(reading("cancela a reunião de amanhã", asked: true) == .nothing)
         #expect(reading("cancela a reunião de amanhã", asked: false) == .command(.stop), "as before, with no question")
-        for text in ["cancela isso", "pare", "para", "stop", "cancel that please"] {
+        for text in ["cancela isso", "pare", "para", "stop", "cancel that please", "espera", "deixa pra lá"] {
             #expect(reading(text, asked: true) == .command(.stop), "\(text)")
         }
     }

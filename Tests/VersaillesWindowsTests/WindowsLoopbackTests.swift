@@ -19,6 +19,18 @@ struct WindowsLoopbackTests {
         #expect(Probe.isAudible(nil) == nil)
     }
 
+    /// The page of a call may have the microphone closed, and Windows does not say who is connected to somebody.
+    @Test("what plays in a browser may be a call, while it can be heard in the room", arguments: [
+        ([#"C:\Program Files\Google\Chrome\Application\chrome.exe"#], true as Bool?, nil as Bool?),
+        ([#"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"#], nil, nil),
+        ([#"C:\Program Files\Mozilla Firefox\firefox.exe"#], false, false),
+        ([#"C:\Spotify\Spotify.exe"#], true, false), ([], true, false), ([nil], true, false),
+        ([#"C:\Apps\ms-teams.exe"#], false, true), ([#"C:\Chrome\chrome.exe"#, #"C:\Apps\Zoom.exe"#], true, true),
+    ] as [([String?], Bool?, Bool?)])
+    func whatMayBeACall(playing: [String?], isAudible: Bool?, isInACall: Bool?) {
+        #expect(Probe.isInACall(playing: playing, isAudible: { isAudible }) == isInACall)
+    }
+
     /// One output that does not say what plays on it says nothing of the others.
     @Test func anOutputThatCannotBeRead() {
         let unread = Probe.PlayedStream(pid: 0, isUnreadable: true), quiet = Probe.PlayedStream(pid: 1, isQuiet: true)

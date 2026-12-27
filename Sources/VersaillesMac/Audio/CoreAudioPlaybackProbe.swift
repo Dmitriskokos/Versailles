@@ -2,6 +2,7 @@ import AppKit
 import CoreAudio
 import Foundation
 import IOKit.pwr_mgt
+import VersaillesCore
 import VersaillesPlatform
 
 /// Asks Core Audio which processes are running output, the assistant's own left out. Property reads only: no tap, no

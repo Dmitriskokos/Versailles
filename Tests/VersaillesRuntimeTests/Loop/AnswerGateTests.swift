@@ -220,7 +220,7 @@ struct AnswerGateTests {
         #expect(Self.history(blind: heard).during(span) == (sign == .yes ? .unknown : sign))
     }
 
-    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unknown), (10.2...10.4, .no), (0...10.2, .unknown), (12...14, .no), (10.7...20, .unknown)]
+    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unknown), (10.2...10.4, .no), (0...10.2, .unknown), (12...14, .no), (10.4...20, .unknown)]
         as [(ClosedRange<Double>, Sign)])
     func nobodyLooked(skipping: ClosedRange<Double>, sign: Sign) {
         #expect(Self.history(skipping: skipping).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == sign)

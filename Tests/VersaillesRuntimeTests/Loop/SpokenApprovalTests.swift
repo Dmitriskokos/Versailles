@@ -90,7 +90,8 @@ struct SpokenApprovalTests {
         /// From now on `sound` plays, or nothing, for longer than an answer takes: none of it reaches back to what played before.
         func plays(_ sound: Bool?) async {
             playback.play(sound)
-            guard sound == false else { return }
+            // Said a second after the question came: only the sound keeps the answer from counting.
+            guard sound == false else { return time.advance(by: .seconds(1)) }
             let before = playback.timesAsked
             #expect(await waitUntil { playback.timesAsked > before + 1 })
             time.advance(by: .seconds(6))
@@ -409,6 +410,7 @@ struct SpokenApprovalTests {
         let bench = await Bench("Enviar", playing: true)
         let turn = await bench.ask("Enviar", sound: true)
         #expect(await waitUntil { await bench.listener.isOpen })
+        await bench.plays(true)
         for times in 1...3 {
             await bench.listener.hearAnswer("pode mandar")
             #expect(await waitUntil { await bench.overlay.hints.count == times })

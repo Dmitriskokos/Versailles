@@ -29,7 +29,10 @@ struct AnswerToItsOwnQuestionTests {
 
     struct Silencer: SoundSilencing {
         let playback: Playback
+        /// Held, the volume takes until it opens to go down.
+        let isSlow: Box<LoopLatch?>
         func silence(for question: UUID) async -> SoundSilence {
+            await isSlow.value?.enterAndWait()
             playback.play(false)
             return .silent
         }
@@ -40,7 +43,7 @@ struct AnswerToItsOwnQuestionTests {
         let time: ManualTimeSource, playback = Playback(), executor = FakeStepExecutor(), listener: FakeStopListener
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), coordinator: SessionCoordinator
         /// Held, the check of who is at the computer waits for it. The same for the measure of a voice.
-        let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil), voice = FakeVoiceIO()
+        let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil), silencing = Box<LoopLatch?>(nil), voice = FakeVoiceIO()
         /// What the microphone makes of any words.
         let measure = Box<MeasuredVoice?>(.room)
         private let observer: FakeObserver, screen: ObservationUpdate
@@ -64,7 +67,7 @@ struct AnswerToItsOwnQuestionTests {
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) },
                     gate: SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: executor, observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                    stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback) : nil,
+                    stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback, isSlow: silencing) : nil,
                     measureVoice: { [measuring, measure] _, _ in
                         await measuring.value?.enterAndWait()
                         return measure.value

@@ -72,7 +72,9 @@ struct WhoMayAnswerTests {
         let turn = bench.ask("clica em \(label)")
         await bench.question()
         await bench.listener.hearAnswer(words)
-        // The pill says how to answer only when the words were weighed and refused.
+        // The listener keeps the last thing heard: the first is taken by then. The pill answers the second.
+        try? await Task.sleep(for: .milliseconds(150))
+        await bench.listener.hearAnswer("ok")
         #expect(await waitUntil { await !bench.overlay.hints.isEmpty })
         #expect(await bench.executor.executedSteps.isEmpty)
         #expect(await bench.coordinator.state == .awaitingConfirmation)

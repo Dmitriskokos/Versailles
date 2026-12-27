@@ -850,12 +850,22 @@ struct LoopTestHarness {
                 newItemMenuProbe: newItemMenuProbe,
                 mediaPlayback: mediaPlayback,
                 recentRequest: recentRequest,
+                hostTime: { time.host },
                 clipboardChanges: clipboardChanges
             ),
             configuration: configuration,
             system: system,
             timeSource: time.source
         )
+    }
+
+    /// `words`, said with the shortcut held a second after the question can be read.
+    func answer(_ words: String) async {
+        _ = await waitUntil { await !overlay.confirmationRequests.isEmpty }
+        time.advance(by: .seconds(1))
+        var said = LoopTestFixtures.transcript(words)
+        (said.origin, said.heardSince) = (.shortcut, time.host)
+        await coordinator.handleTranscript(said)
     }
 }
 
