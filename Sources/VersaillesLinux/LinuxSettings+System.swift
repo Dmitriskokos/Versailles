@@ -58,6 +58,7 @@ extension WindowsSettings {
                 Task { await open(page) }
             },
             openSignIn: { SignInSystem.openBrowser($0) },
+            device: "Computador com Linux",
             failureLog: assembly.failureLog,
             removeTraceLogs: { WindowsTrace.removeAllFiles() },
             reportEnvironment: {
@@ -158,8 +159,6 @@ extension WindowsSettings {
         guard !provider.isUnreadable, let first = provider.configuration.groupedForUI(preferredLanguages: languages).first?.entries.first?.provider else { return }
         await openProviderEditor(first.id)
     }
-
-    var editsWithinTheList: Bool { true }
 
     func ownLines(of section: SettingsSection) -> [SettingsLine] {
         guard section == .voice, let answers = own.answers, let model = answers.models.first else { return [] }
