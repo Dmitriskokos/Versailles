@@ -1,7 +1,11 @@
 import Testing
 import VersaillesRuntime
 import VersaillesTestSupport
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 @Suite("The pill of the open window", .timeLimit(.minutes(1)))
 @MainActor

@@ -257,9 +257,11 @@ targets += [
 #if os(Linux)
 // The desktop part needs the libraries of the desktop (`docs/arquitetura/linux.md`). A computer without them, such as the
 // container of the CI, still builds and tests everything portable.
-let hasDesktopLibraries = ["glib-2.0/gio/gio.h", "libsecret-1/libsecret/secret.h", "gcrypt.h", "png.h", "turbojpeg.h", "pulse/simple.h", "sqlite3.h"].allSatisfy {
-    FileManager.default.fileExists(atPath: "/usr/include/" + $0)
-}
+// `scripts/test.sh` reads this line too.
+let desktopLibraries = ["glib-2.0/gio/gio.h", "libsecret-1/libsecret/secret.h", "gcrypt.h", "png.h", "turbojpeg.h", "pulse/simple.h", "sqlite3.h"]
+let missingLibraries = desktopLibraries.filter { !FileManager.default.fileExists(atPath: "/usr/include/" + $0) }
+let hasDesktopLibraries = missingLibraries.isEmpty
+if !hasDesktopLibraries { print("VersaillesLinux is left out: /usr/include has no \(missingLibraries.joined(separator: ", "))") }
 // The parts of the Mac layer that touch no Apple framework, or guard the ones that do: one copy of each rule.
 // One file a line, in alphabetical order. Not whole paths: `PortSurvey` reads those here as the files Windows compiles.
 let sharedWithMac: [String] = [
@@ -292,18 +294,30 @@ let sharedTests: [String] = [
     "VersaillesMacTests/Audio/EchoCancellerTests.swift",
     "VersaillesMacTests/Audio/NearbyVoiceTests.swift",
     "VersaillesMacTests/Audio/VoiceEvidenceTests.swift",
-    "VersaillesMacTests/Support/SignalPolling.swift",
     "VersaillesMacTests/Support/Locked.swift",
+    "VersaillesMacTests/Support/SignalPolling.swift",
     "VersaillesMacTests/Support/TestEnvironment.swift",
     "VersaillesMacTests/Updates/UpdateModelTests.swift",
     "VersaillesMacTests/Updates/UpdateTransferTests.swift",
+    "VersaillesMacTests/Wake/CallDuringTheDoubtTests.swift",
+    "VersaillesMacTests/Wake/MentionOfTheVoiceTestTests.swift",
+    "VersaillesMacTests/Wake/NameInTheSoundCallTests.swift",
+    "VersaillesMacTests/Wake/OrderWithItsTargetTests.swift",
+    "VersaillesMacTests/Wake/SecondReaderTests.swift",
+    "VersaillesMacTests/Wake/VideoInTheOpenWindowTests.swift",
+    "VersaillesMacTests/Wake/WakeControllerTests.swift",
+    "VersaillesMacTests/Wake/WakeFakes.swift",
+    "VersaillesMacTests/Wake/WhichOneInTheWindowTests.swift",
+    "VersaillesWindowsTests/OpenWindowPillTests.swift",
     "VersaillesWindowsTests/RequestUnderWayTests.swift",
     "VersaillesWindowsTests/UnusedInvocationTests.swift",
     "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
     "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
+    "VersaillesWindowsTests/WindowsParakeetTests.swift",
     "VersaillesWindowsTests/WindowsQuebraGalhoSettingsTests.swift",
     "VersaillesWindowsTests/WindowsSettingsTests.swift",
     "VersaillesWindowsTests/WindowsVoicePageTests.swift",
+    "VersaillesWindowsTests/WindowsWakeStateTests.swift",
 ]
 if hasDesktopLibraries {
     targets += [

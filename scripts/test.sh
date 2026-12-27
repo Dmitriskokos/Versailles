@@ -77,6 +77,13 @@ case " $* " in
 esac
 [ -z "$target" ] || set -- --test-product "$target" "$@"
 
+# Without the libraries of the desktop, Linux builds and tests only what is portable. Swift says so once, and then remembers.
+if [ "$(uname)" = Linux ]; then
+    for header in $(sed -n 's/^let desktopLibraries = \[\(.*\)\]$/\1/p' Package.swift | tr -d '",'); do
+        [ -e "/usr/include/$header" ] || echo "test.sh: VersaillesLinux is left out, untested: /usr/include has no $header." >&2
+    done
+fi
+
 # Says where the tests stopped, if they do. `exec` keeps this process number, so it knows which run is its own.
 scripts/where-tests-stop.sh $$ &
 

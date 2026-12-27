@@ -17,7 +17,7 @@ app.connect('activate', () => {
             app.quit();
             return;
         }
-        const {open, section, update, ask, copy, save, level, close} = JSON.parse(line);
+        const {open, section, update, ask, copy, save, level, close, drawn} = JSON.parse(line);
         if (open) {
             settings.show(open, section);
             settings.window.present();
@@ -25,6 +25,7 @@ app.connect('activate', () => {
         if (update) settings.show(update);
         if (ask) settings.ask(ask);
         if (level !== undefined) settings.showLevel(level);
+        if (drawn) settings.showDrawn(drawn.mask);
         if (copy !== undefined) settings.window.get_clipboard().set(copy);
         if (save) settings.save(save);
         if (close) settings.window.close();
