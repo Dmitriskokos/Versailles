@@ -83,11 +83,14 @@ final class FakeShell: @unchecked Sendable {
     private func serve(_ method: String, _ values: BusValue, _ invocation: OpaquePointer) {
         let isPicture = method.hasPrefix("Picture"), place = values[2]?.list.compactMap(\.whole).map(String.init) ?? []
         let call = isPicture ? Call(method: method, arguments: (place + (values[3]?.number.map { ["\($0)"] } ?? [])).joined(separator: " ")) : Call(method: values[0]?.text ?? "", arguments: values[1]?.text ?? "")
+        // As the extension: the answer is made before anybody can know that it was asked. Who waits for the call and then changes
+        // something does not change the answer to it.
+        let answer = isPicture ? nil : reply(call)
         asked.withLock { $0.append(call) }
         heard.yield(call)
         func refuse() { g_dbus_method_invocation_return_dbus_error(invocation, GnomeShell.name + ".Failed", "No") }
         guard isPicture else {
-            guard let text = reply(call) else { return refuse() }
+            guard let text = answer else { return refuse() }
             var parts: [OpaquePointer?] = [g_variant_new_string(text)]
             return g_dbus_method_invocation_return_value(invocation, g_variant_new_tuple(&parts, 1))
         }
