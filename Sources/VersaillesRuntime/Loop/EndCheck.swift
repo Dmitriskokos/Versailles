@@ -91,12 +91,52 @@ enum EndCheck {
         }
 
         /// Whether the round asked for a part that is left does again what the request has done: opens the same page, or sends, pays or deletes.
-        func repeats(_ action: Action, scene: StepScene, focusTakesText: Bool, after worked: [RepeatedStepGuard.Worked], round: Int) -> Bool {
+        /// In this round an unnamed control already acted on in the request is not acted on again either. An element ID holds only within one
+        /// reading of the screen, so the same ID, the same place or the same size in the same window and role all count as the same control.
+        func repeats(_ action: Action, scene: StepScene, element: ElementID? = nil, focusTakesText: Bool,
+                     after worked: [RepeatedStepGuard.Worked], round: Int) -> Bool {
             guard let partAsked else { return false }
             if partAsked.opensAgain(action, after: ranAhead + worked, round: round) { return true }
+            if scene.targetName == nil, let earlier = (ranAhead + worked).first(where: { earlier in
+                guard earlier.scene.targetName == nil, earlier.round < round,
+                      earlier.scene.windowTitle == scene.windowTitle, earlier.scene.targetRole == scene.targetRole else { return false }
+                if let element, let earlierID = Self.elementID(of: earlier.action), earlierID == element { return true }
+                if PlannerRoundPolicy.isSamePlace(earlier.scene.targetFrame, scene.targetFrame) { return true }
+                return Self.isSameSize(earlier.scene.targetFrame, scene.targetFrame)
+            }), Self.sameControl(action, scene: scene, as: earlier) {
+                return true
+            }
             let asked = ConfirmationCategoryPolicy.requestedCategories(in: partAsked.text)
             return asked.isDisjoint(with: ConfirmationCategoryPolicy.requestedCategories(in: scene.targetName))
                 && RepeatedStepGuard.repeatsForGood(action, scene: scene, focusTakesText: focusTakesText, after: worked, round: round, on: system)
+        }
+
+        private static func elementID(of action: Action) -> ElementID? {
+            switch action {
+            case let .click(target, _, _), let .scroll(target, _, _):
+                if case let .element(id) = target { return id }
+                return nil
+            case let .performElementAction(id, _), let .setValue(id, _): return id
+            case let .typeText(_, target):
+                guard case let .element(id)? = target else { return nil }
+                return id
+            default: return nil
+            }
+        }
+
+        /// The frame's size, within two points: a button that moved down with the page is still the same button.
+        private static func isSameSize(_ lhs: Rect?, _ rhs: Rect?) -> Bool {
+            guard let lhs, let rhs else { return false }
+            return abs(lhs.size.width - rhs.size.width) <= 2 && abs(lhs.size.height - rhs.size.height) <= 2
+        }
+
+        private static func sameControl(_ action: Action, scene: StepScene, as earlier: RepeatedStepGuard.Worked) -> Bool {
+            switch (action, earlier.action) {
+            case (.click, .click), (.click, .performElementAction), (.performElementAction, .click), (.performElementAction, .performElementAction):
+                return true
+            default:
+                return action == earlier.action
+            }
         }
 
         /// The note the new round is asked with, in the place of `end`.

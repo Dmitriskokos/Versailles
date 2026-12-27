@@ -5837,7 +5837,9 @@ public actor SessionCoordinator {
                             step.action, scene: scene(of: step.action, on: currentObservation),
                             focusTakesText: focusTakesText, after: worked.last, before: worked.dropLast(), round: iteration,
                             request: transcript.text
-                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation), focusTakesText: focusTakesText, after: worked, round: iteration) {
+                        ) || ends.repeats(step.action, scene: scene(of: step.action, on: currentObservation),
+                                          element: Self.elementReferences(in: step.action).first,
+                                          focusTakesText: focusTakesText, after: worked, round: iteration) {
                             // Never run and never in the journal: the history already has the step, as done.
                             let verb = LoopDiagnostics.verb(of: step.action)
                             if repeatRefused {
