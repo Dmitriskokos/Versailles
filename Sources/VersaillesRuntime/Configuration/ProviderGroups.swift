@@ -324,11 +324,11 @@ public extension ProvidersConfiguration {
             throw VersaillesError.invalidInput("provider.displayName must not be empty")
         }
         let base = slug(from: trimmedName)
-        // A new address never starts on a key saved for another one, and the shared key of QuebraGalho is for its API alone.
-        var atService = ConfiguredProvider.quebraGalho()
-        atService.baseURL = baseURL
+        // A new address never starts on a key saved for another one, and the key of a service is for its address alone.
+        var probe = ConfiguredProvider.quebraGalho()
+        probe.baseURL = baseURL
         let id = uniqueID(base: base, in: configuration, avoidingSavedKeys: secretRef == nil,
-                          reserved: atService.borrowsQuebraGalhoKey ? [SharedKeyService.quebraGalho.rawValue] : [])
+                          reserved: Set(SharedKeyService.allCases.filter { !$0.isOrigin(of: probe) }.map(\.rawValue)))
         let priority = nextReservePriority(in: .text, configuration: configuration)
         let resolvedRef = secretRef ?? SecretRef(name: "provider.\(id.rawValue).apiKey")
         switch type {

@@ -43,7 +43,7 @@ public final class QuebraGalhoAccount {
         /// `entry` with the key of the login, while there is one.
         public func withLogin(_ entry: ConfiguredProvider) -> ConfiguredProvider {
             var entry = entry
-            if connected { entry.secretRef = QuebraGalhoSignIn.reference }
+            if connected, entry.sharedKeyService == .quebraGalho { entry.secretRef = QuebraGalhoSignIn.reference }
             return entry
         }
 

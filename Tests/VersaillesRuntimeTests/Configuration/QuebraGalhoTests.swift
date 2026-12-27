@@ -73,22 +73,23 @@ struct QuebraGalhoTests {
 
     // MARK: - The shared reference at another address
 
-    private func custom(_ address: String, anthropic: Bool = false) -> ConfiguredProvider {
-        var entry = anthropic ? ConfiguredProvider.anthropic() : .openAI()
-        entry.id = ProviderID(rawValue: "quebragalho")
+    private func custom(_ address: String, key service: SharedKeyService = .quebraGalho) -> ConfiguredProvider {
+        var entry = ConfiguredProvider.openAI()
+        entry.id = ProviderID(rawValue: service.rawValue)
         entry.baseURL = URL(string: address)
-        entry.secretRef = shared
+        entry.secretRef = service.secretRef
         return entry
     }
 
-    /// Whatever the file says, Settings open: the entry gets a reference of its own, and the key of QuebraGalho never goes
+    /// Whatever the file says, Settings open: the entry gets a reference of its own, and the key of the service never goes
     /// with it to another server.
     @Test(arguments: [
-        ("https://api.quebragalho.dev", true, "qg-sk-fixture", true), ("https://api.quebragalho.dev/other", false, "qg-sk-fixture", true),
-        ("https://proxy.example/v1", false, "qg-sk-fixture", false), ("https://api.quebragalho.dev:8443/v1", false, "qg-sk-fixture", false),
-        ("https://proxy.example/v1", false, "key-of-the-proxy", true),
-    ]) func anEntryAtAnotherAddressNeverStopsTheFile(address: String, anthropic: Bool, key: String, keepsKey: Bool) async throws {
-        let entry = custom(address, anthropic: anthropic)
+        (SharedKeyService.quebraGalho, "https://proxy.example/v1", "qg-sk-fixture", false),
+        (.quebraGalho, "https://api.quebragalho.dev:8443/v1", "qg-sk-fixture", false),
+        (.quebraGalho, "https://proxy.example/v1", "key-of-the-proxy", true),
+        (.openCode, "https://proxy.example/v1", "fixture", false), (.openCode, "https://opencode.ai.example/v1", "fixture", false),
+    ]) func anEntryAtAnotherAddressNeverStopsTheFile(service: SharedKeyService, address: String, key: String, keepsKey: Bool) async throws {
+        let entry = custom(address, key: service), shared = service.secretRef
         let vault = InMemorySecretStore(secrets: [shared: Secret(key)])
         try await withFile([.anthropic(), entry]) { store in
             #expect(try store.load().providers.count == 2)
@@ -109,6 +110,18 @@ struct QuebraGalhoTests {
         try await withFile([entry]) { store in
             let loaded = try await store.loadIfPresent(migratingKeysIn: Locked())
             #expect(loaded?.providers == [entry])
+        }
+    }
+
+    /// The path is no matter: the key still goes to the server it is of.
+    @Test(arguments: [(SharedKeyService.quebraGalho, "https://api.quebragalho.dev"), (.openCode, "https://opencode.ai/another/v1")])
+    func anotherPathOfTheServiceKeepsItsKey(service: SharedKeyService, address: String) async throws {
+        let entry = custom(address, key: service)
+        let vault = InMemorySecretStore(secrets: [service.secretRef: Secret("fixture")])
+        try await withFile([entry]) { store in
+            let loaded = try await store.loadIfPresent(migratingKeysIn: vault)
+            #expect(loaded?.providers == [entry])
+            #expect(ConfigurationValidator.validate(entry) == nil)
         }
     }
 
@@ -133,13 +146,13 @@ struct QuebraGalhoTests {
         }
     }
 
-    @Test(arguments: ["https://api.quebragalho.dev", "https://proxy.example/v1", "https://api.quebragalho.dev:443/v1"])
-    func aProviderNamedAsTheServiceCanBeAdded(address: String) async throws {
+    @Test(arguments: ["https://api.quebragalho.dev", "https://proxy.example/v1", "https://api.quebragalho.dev:443/v1"], ["QuebraGalho", "OpenCode"])
+    func aProviderNamedAsAServiceCanBeAdded(address: String, name: String) async throws {
         guard let url = URL(string: address) else { return }
         for anthropic in [true, false] {
             var list = ProvidersConfiguration()
-            let added = anthropic ? try list.addAnthropicCompatible(displayName: "QuebraGalho", baseURL: url, model: "m")
-                : try list.addOpenAICompatible(displayName: "QuebraGalho", baseURL: url, model: "m")
+            let added = anthropic ? try list.addAnthropicCompatible(displayName: name, baseURL: url, model: "m")
+                : try list.addOpenAICompatible(displayName: name, baseURL: url, model: "m")
             #expect(added.secretRef != nil && ConfigurationValidator.validate(added) == nil)
             try await withFile(list.providers) { store in
                 let loaded = try store.load()
@@ -199,14 +212,34 @@ struct QuebraGalhoTests {
         #expect(try await vault.secret(for: destination) == Secret("legacy"))
     }
 
-    @Test func aSharedKeyCannotBeSentToAnotherOrigin() async throws {
-        var entry = ConfiguredProvider.quebraGalho()
-        entry.baseURL = URL(string: "https://other.example/v1")
+    /// Neither the test of the connection nor a command: only that entry stops, and the others go on.
+    @Test(arguments: SharedKeyService.allCases, SharedKeyService.Use.allCases)
+    func aSharedKeyCannotBeSentToAnotherOrigin(service: SharedKeyService, use: SharedKeyService.Use) async throws {
+        for name in [service.secretRef.name, service.secretRef.name.lowercased()] {
+            var entry = service.preset(use)
+            entry.baseURL = URL(string: "https://other.example/v1")
+            entry.secretRef = SecretRef(name: name)
+            let good = SharedKeyService.allCases.filter { $0 != service }.map { $0.preset(.text) }
+            let transport = MockHTTPTransport()
+            let vault = InMemorySecretStore(secrets: Dictionary(uniqueKeysWithValues: ([entry] + good).map { ($0.secretRef!, Secret("fixture")) }))
+            let tester = ProviderConnectionTester(secretStore: vault, transport: transport)
+            #expect(await tester.test(entry).failure == .invalidConfiguration)
+            _ = await tester.catalog(for: entry)
+            #expect(transport.recordedRequests().isEmpty)
+            let built = await ProviderFactory(secretStore: vault, transport: transport).build(configuration: .init(providers: [entry] + good))
+            #expect(built.registeredIDs == good.map(\.id))
+            #expect(built.issues.map(\.kind) == [.invalidConfiguration])
+        }
+    }
+
+    @Test(arguments: SharedKeyService.Use.allCases) func aTestThatGetsA401OffersReconnection(use: SharedKeyService.Use) async throws {
+        let entry = SharedKeyService.quebraGalho.preset(use)
         let transport = MockHTTPTransport()
-        let vault = InMemorySecretStore(secrets: [SharedKeyService.quebraGalho.secretRef: Secret("fixture")])
+        transport.addResponse(.init(statusCode: 401), for: try #require(URL(string: "https://api.quebragalho.dev/v1/models")))
+        let vault = InMemorySecretStore(secrets: [shared: Secret("fixture-" + UUID().uuidString)])
         let report = await ProviderConnectionTester(secretStore: vault, transport: transport).test(entry)
-        #expect(report.failure == .invalidConfiguration)
-        #expect(transport.recordedRequests().isEmpty)
+        #expect(report.httpStatus == 401)
+        #expect(report.messagePtBR == SpokenMessages.reconnectQuebraGalho())
     }
 
     @Test func a401OffersReconnectionForBothUses() async throws {

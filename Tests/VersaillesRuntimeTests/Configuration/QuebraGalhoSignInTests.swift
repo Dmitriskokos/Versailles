@@ -151,6 +151,17 @@ struct QuebraGalhoSignInTests {
         }
     }
 
+    /// Whatever comes after `#` never reaches the server: an address that has it is not one of the service.
+    @Test(arguments: ["/start", "/poll", "/confirm", "/revoke"]) func anAddressWithAFragmentIsRefused(path: String) async {
+        var bad = discovery
+        bad.body = Data(String(decoding: bad.body, as: UTF8.self).replacingOccurrences(of: host + path, with: host + path + "#part").utf8)
+        let server = DeviceServer([bad, code])
+        await #expect(throws: QuebraGalhoSignIn.Failure.unavailable) {
+            try await client(server).signIn(clock: clock) { _ in Issue.record("Unexpected browser request") }
+        }
+        #expect(await server.requests.count == 1)
+    }
+
     @Test func signOutRemovesOnlyAfterRevocationOrWarnsOffline() async throws {
         for status in [204, 401, 503, 0] {
             let server = DeviceServer([status == 0 ? nil : discovery, response(status)])
@@ -229,6 +240,8 @@ struct QuebraGalhoSignInTests {
         var ownKey = ConfiguredProvider.quebraGalho()
         ownKey.secretRef = SecretRef(name: "provider.quebragalho-2.apiKey")
         #expect(account.state.withLogin(ownKey).secretRef == ref)
+        ownKey.baseURL = URL(string: "https://other.example/v1")
+        #expect(account.state.withLogin(ownKey) == ownKey)
         #expect(!account.state.allows(.quebraGalho(model: "not-allowed")))
         let request = try #require(await server.requests.last)
         #expect(request.url.absoluteString == "https://api.quebragalho.dev/v1/models")

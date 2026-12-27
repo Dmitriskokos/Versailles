@@ -967,7 +967,7 @@ public enum ConfigurationValidator: Sendable {
 
     /// Validates a single provider entry with an explicit field path prefix (e.g. `providers[2]`).
     public static func validate(_ entry: ConfiguredProvider, path: String) -> String? {
-        if entry.borrowsQuebraGalhoKey { return "\(path).secretRef requires the QuebraGalho API address" }
+        if let service = entry.borrowedKey { return "\(path).secretRef only goes to the address of \(service.displayName)" }
         return formatIssue(in: entry, path: path)
     }
 
@@ -1388,7 +1388,7 @@ public struct ConfigurationStore: Sendable {
     }
 
     /// The one that opens the app's settings: it turns the old QuebraGalho option into the current one, and gives a reference
-    /// of their own to the providers of other addresses that read the shared key.
+    /// of their own to the providers of other addresses that read the key of a service.
     /// Commits the new references only once their keys are safe: while the vault refuses, the old entry goes on working and
     /// the next opening tries again. The old item stays available for rollback.
     public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
@@ -1400,14 +1400,14 @@ public struct ConfigurationStore: Sendable {
         let destination = SharedKeyService.quebraGalho.secretRef
         do {
             var kept = try await secrets.secret(for: destination)
-            for entry in moved {
-                // A key of QuebraGalho never goes to another server; a key that is not one was typed for this address.
-                guard let kept, let own = entry.secretRef,
-                      entry.sharesOrigin(with: .quebraGalho()) || !kept.reveal().hasPrefix("qg-sk-") else { continue }
-                try await secrets.setSecret(kept, for: own)
+            // A key of QuebraGalho says so and stays; another one saved there was typed for these addresses, and goes with them.
+            // Nothing tells whose key the one of OpenCode is: it stays, and the person pastes theirs again.
+            let borrowers = moved.filter { $0.service == .quebraGalho }
+            if !borrowers.isEmpty, let foreign = kept, !foreign.reveal().hasPrefix("qg-sk-") {
+                for borrower in borrowers { try await secrets.setSecret(foreign, for: borrower.own) }
+                // With nobody of the service reading it, the old option brings its own.
+                if !original.providers.contains(where: { $0.secretRef == destination && $0.borrowedKey == nil }) { kept = nil }
             }
-            // With nobody of the service reading it, the key was theirs, and the old option brings its own.
-            if !moved.isEmpty, !original.providers.contains(where: { $0.secretRef == destination && !$0.borrowsQuebraGalhoKey }) { kept = nil }
             if kept?.reveal().isEmpty != false,
                let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
                 try await secrets.setSecret(key, for: destination)
