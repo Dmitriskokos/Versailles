@@ -128,4 +128,15 @@ struct PaymentOnThePageTests {
             #expect(await answer("Trocar cartão", [], in: .bank, origin: origin) == .runs)
         }
     }
+
+    @Test func choosingAndReviewingBeforePayment() async {
+        for name in ["3x de R$ 40,00 sem juros", "À vista", "Pix R$ 120,00", "+", "Não, continuar sem seguro", "Book details", "Ver oferta R$ 99,90", "Ir para o checkout R$ 299,90", "Entrega padrão R$ 12,90"] {
+            #expect(await answer(name, [total, card], in: .checkout, origin: .planner) == .runs, "\(name)")
+        }
+        for role in [ElementRole.row, .link] {
+            let screen = Shop.Screen(control: .init(name: "Fone Bluetooth R$ 129,00", place: .checkout, role: role))
+            #expect(await Shop.answer(screen, "clica em Fone Bluetooth R$ 129,00", .planner) == .runs)
+        }
+        #expect(await answer("R$ 129,90", ["Fone Bluetooth"], origin: .planner) == .runs)
+    }
 }

@@ -34,7 +34,7 @@ enum PurchaseClick {
         if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
         if parts.contains(where: { closes($0, place) }) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
-            || isPriced && !place.isPage && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
+            || isPriced && isStore(target) && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
             return isPriced || isPaidHere || !isFree(step, element, reasons: reasons, context: context, requestText: requestText)
         }
         // Where one pays, a name that nobody knows may be the one that does. In a box that asks to pay, so may "Pronto".
@@ -55,8 +55,11 @@ enum PurchaseClick {
     }
 
     private static func isAPage(_ target: TargetContext) -> Bool {
+        target.isWebPage && !isStore(target)
+    }
+    private static func isStore(_ target: TargetContext) -> Bool {
         let app = target.app?.bundleID?.lowercased() ?? ""
-        return target.isWebPage && !stores.contains(where: app.contains)
+        return stores.contains(where: app.contains)
     }
     private static let stores = ["appstore", "winstore", "steam", "itunes", "com.apple.ibooks", "com.apple.music", "com.apple.tv", "epicgames"]
 
@@ -118,6 +121,7 @@ enum PurchaseClick {
     private static func closes(_ order: ArraySlice<String>, of part: [String], _ place: Place) -> Bool {
         guard let verb = order.first else { return false }
         let rest = order.dropFirst()
+        if nouns.contains(verb), rest.first.map(kinds.contains) == true { return false }
         if closesAnOrder(order, place) || paysWithIt(order) || starting.contains(verb) && !subscriptions.isDisjoint(with: rest) || hailing.contains(verb) && rest.contains(where: isARide) { return true }
         // What follows is also said of what costs nothing.
         guard place.speaksOfMoney, asked.isDisjoint(with: rest) else { return false }
@@ -202,6 +206,8 @@ enum PurchaseClick {
         guard let verb = order.first else { return .leads }
         // "Fechar pedido" does not close a window, and "Não" before "continuar sem seguro" declines.
         if closesAnOrder(order, place) { return .unknown }
+        if nouns.contains(verb), order.dropFirst().first.map(kinds.contains) == true { return .leads }
+        if place.isPage, goesOn(verb), order.contains("checkout"), namesTheStep(order.filter { !["r", "us", "usd", "brl"].contains($0) }[...]) { return .leads }
         if verb == "nao" || !place.isPriced && goesOn(verb) && namesTheStep(order) { return .leads }
         if ["em frente", "adiante"].contains(order.dropFirst().joined(separator: " ")) { return .goesOn }
         guard leads(order, place) else { return .unknown }
