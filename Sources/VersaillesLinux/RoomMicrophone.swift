@@ -1,5 +1,6 @@
 import CWinNative
 import Foundation
+import VersaillesCore
 
 /// The microphone, open once for all who listen: the name, a request, "pare". What the computer plays is taken out of it by what
 /// was learned of the room, and that is lost when it opens again: a film would be heard for a second after each name.
@@ -18,6 +19,9 @@ final class RoomMicrophone: @unchecked Sendable {
         var latency: @Sendable (Handle) -> Int64 = { versailles_win_audio_input_latency($0) }
         var isMuted: @Sendable (Handle) -> Bool = { versailles_linux_audio_input_is_muted($0) != 0 }
         var stop: @Sendable (Handle) -> Void = { versailles_win_audio_input_stop($0) }
+        var after: @Sendable (_ seconds: Double, _ work: @escaping @Sendable () -> Void) -> Void = {
+            DispatchQueue.global().asyncAfter(deadline: .now() + $0, execute: $1)
+        }
     }
 
     private struct Listener {
@@ -29,6 +33,8 @@ final class RoomMicrophone: @unchecked Sendable {
         let played = PlayedSound()
         /// Guarded by the lock of the room, as who holds it to the end.
         var handle: Handle?
+        /// Guarded by the lock of the room too: when it closed, up to when its words were judged, and whether the person left meanwhile.
+        var closed: UInt64?, judged: UInt64 = 0, leavesNothing = false
         /// Held while they are told: who stopped is never told again.
         private let state = NSCondition()
         private var listeners: [Handle: Listener] = [:]
@@ -101,8 +107,65 @@ final class RoomMicrophone: @unchecked Sendable {
 
     init(_ device: Device = Device()) { self.device = device }
 
-    /// Of the last one that opened, still there after it closed: words are asked for a moment after they were said.
-    var played: PlayedSound? { lock.withLock { opening }?.played }
+    // MARK: - Who spoke
+
+    /// The sound of one that closed is there to judge the last words said into it, and goes away once they are. Nobody asks this many
+    /// seconds after it closed, as on the Mac (`MusicFilter`).
+    static let forgottenAfter = 3.0
+    /// A listening ends with the words that were over this many nanoseconds before: 0.7 s of silence end a request, and the sentence
+    /// before had to have that and a word after it.
+    private static let endsWithin: UInt64 = 1_500_000_000
+
+    /// Whether the sound of the last one that opened is still here.
+    var keepsSound: Bool { lock.withLock { opening?.leavesNothing == false } }
+
+    /// ``PlayedSound/whoSaid(_:at:read:)`` of the last one that opened. An answer is the last question about these words; with nil
+    /// they may be asked about again.
+    func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
+        guard let opening = lock.withLock({ opening?.leavesNothing == false ? opening : nil }) else { return nil }
+        let measured = await opening.played.whoSaid(words, at: times, read: read)
+        if measured != nil, let last = times?.max() {
+            lock.withLock {
+                opening.judged = max(opening.judged, last)
+                forgetIfJudged(opening)
+            }
+        }
+        return measured
+    }
+
+    /// The person left, the app quits, or the listening was turned off: nothing that was heard is left. `sparingWhoListens`: whoever
+    /// still listens goes on, and is judged as always.
+    func forgetSound(sparingWhoListens: Bool = false) {
+        lock.withLock {
+            guard let opening else { return }
+            guard opening.handle != nil else { return self.opening = nil }
+            guard !sparingWhoListens else { return }
+            opening.leavesNothing = true
+            opening.played.forget()
+        }
+    }
+
+    /// With the lock held.
+    private func forgetIfJudged(_ opening: Opening) {
+        guard self.opening === opening, let closed = opening.closed, closed <= opening.judged + Self.endsWithin else { return }
+        self.opening = nil
+    }
+
+    /// The real one closed at `moment`, and told all it had.
+    private func closed(_ opening: Opening, at moment: UInt64) {
+        let waits = lock.withLock { () -> Bool in
+            guard self.opening === opening else { return false }
+            opening.closed = moment
+            if opening.leavesNothing { self.opening = nil } else { forgetIfJudged(opening) }
+            return self.opening != nil
+        }
+        guard waits else { return }
+        device.after(Self.forgottenAfter) { [weak self, weak opening] in
+            self?.lock.withLock { if let self, let opening, self.opening === opening { self.opening = nil } }
+        }
+    }
+
+    // MARK: - Who listens
 
     func start(rate: Int32, channels: Int32, onChunk: versailles_win_audio_chunk_callback, onError: versailles_win_audio_error_callback,
                context: UnsafeMutableRawPointer) -> Handle? {
@@ -113,6 +176,9 @@ final class RoomMicrophone: @unchecked Sendable {
             handles += 1
             guard let id = Handle(bitPattern: handles) else { return nil }
             if let opening, opening.handle != nil, opening.join(listener, as: id) {
+                // The person is back. Of what it heard meanwhile nobody asks.
+                if opening.leavesNothing { opening.played.forget() }
+                opening.leavesNothing = false
                 openings[id] = opening
                 return id
             }
@@ -150,7 +216,12 @@ final class RoomMicrophone: @unchecked Sendable {
             return (opening, opening.handle)
         }
         guard let opening else { return }
-        if let last { device.stop(last) } else { opening.waitForWhatWasHeard(until: now, limit: Date(timeIntervalSinceNow: 0.2)) }
+        if let last {
+            device.stop(last)
+            closed(opening, at: now)
+        } else {
+            opening.waitForWhatWasHeard(until: now, limit: Date(timeIntervalSinceNow: 0.2))
+        }
         opening.leave(handle)
     }
 

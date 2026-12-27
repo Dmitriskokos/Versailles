@@ -21,6 +21,7 @@ extension WindowsSessionAssembly {
             knownVoiceLevel: { MicrophoneVoiceMemory().level },
             soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() },
             whoSaid: { [weak self] in await self?.whoSaid([$0.phrase, $0.request].compactMap { $0 }.joined(separator: " "), at: $0.wordTimes) },
+            forgetSound: { [weak self] in self?.forgetSound(sparingWhoListens: true) },
             isOrder: { [weak self, recentRequest] in
                 recentRequest.isAnswered(byName: $0) || self?.stateLock.withLock { self?.fastPath }?.isAnOrderHeardWrong($0) == true
             },

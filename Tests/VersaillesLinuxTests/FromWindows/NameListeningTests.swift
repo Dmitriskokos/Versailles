@@ -76,6 +76,25 @@ struct NameListeningTests {
         #expect(room.state.opened == 1)
     }
 
+    @Test("the sound of the microphone goes away with the listening for the name, and with it alone", arguments: ["off", "lock", "quit"])
+    func theSoundGoesAwayWithTheListening(way: String) async {
+        let room = Room(hears: "")
+        await room.names.personReturned()
+        await room.until { $0.isOpen }
+        await room.names.apply()
+        await room.names.settle()
+        #expect(room.state.forgotten == 0)
+        switch way {
+        case "off":
+            room.change { $0.isOn = false }
+            await room.names.apply()
+        case "lock": await room.names.personLeft()
+        default: await room.names.stop()
+        }
+        await room.names.settle()
+        #expect(!room.state.isOpen && room.state.forgotten == 1)
+    }
+
     /// The screen locks while it is told who called, and somebody comes back before that is known, or before anybody was told.
     @Test func whatWasHeardBeforeTheLockIsNoCallAfterIt() async {
         let room = Room(hears: "Versailles, abre a calculadora", isPlaying: true, who: .room)
@@ -138,7 +157,7 @@ struct NameListeningTests {
 private final class Room: @unchecked Sendable {
     struct State {
         var isOn = true, hasModel = true, hasMicrophone = true, isBusy = false
-        var isOpen = false, opened = 0, sessionsOver = 0, locks = 0
+        var isOpen = false, opened = 0, sessionsOver = 0, locks = 0, forgotten = 0
         var calls: [WakeActivation] = [], waits: [Int] = []
     }
     static let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
@@ -170,6 +189,7 @@ private final class Room: @unchecked Sendable {
             await whileItIsMeasured()
             return who
         }
+        app.forgetSound = { [self] in change { $0.forgotten += 1 } }
         app.nameSound = nameScore.map(SameScore.init)
         app.actsAtOnce = { $0.hasPrefix("abre ") }
         app.clock = StoppedClock()

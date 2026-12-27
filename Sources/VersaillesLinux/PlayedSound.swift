@@ -50,6 +50,9 @@ final class PlayedSound: @unchecked Sendable {
         return (ready.flatMap(\.samples), last)
     }
 
+    /// What was heard until now goes away. Any thread.
+    func forget() { evidence.clear() }
+
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
     /// of `MusicFilter.whoSaid` in the Mac layer. Nil when nobody can tell.

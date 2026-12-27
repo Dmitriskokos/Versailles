@@ -20,6 +20,8 @@ actor NameListening {
         var soundPlaying: @Sendable () async -> Bool?
         /// Of a call said over that.
         var whoSaid: @Sendable (WakeActivation) async -> MeasuredVoice? = { _ in nil }
+        /// Nobody waits for the name any more: the sound of a microphone that closed goes away.
+        var forgetSound: @Sendable () -> Void = {}
         /// "Versailles abriu notas", with an application called so.
         var isOrder: @Sendable (String) -> Bool = { _ in false }
         /// What knows the name by its sound, for when it is written as something else, and whether the grammar does words now.
@@ -132,6 +134,7 @@ actor NameListening {
         self.listener = nil
         await listener.shutdown()
         tail.keep(false)
+        app.forgetSound()
         WindowsTrace.log("name: not listening")
     }
 

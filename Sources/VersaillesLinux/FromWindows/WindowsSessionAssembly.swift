@@ -265,6 +265,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
         /// In the place of the models and the services that write what is said.
         var recognizer: (any OnDeviceSpeechRecognizing)?
+        /// Told when the sound kept to judge the last words is forgotten, and whether who still listens is spared.
+        var soundForgotten: (@Sendable (_ sparingWhoListens: Bool) -> Void)?
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -429,6 +431,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             return current
         }
         listeningTask?.cancel()
+        forgetSound()
         await names?.stop()
         listeningVolume.giveBackBeforeQuitting()
         await cancelSpokenTestListening(forRequest: true)
