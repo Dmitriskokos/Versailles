@@ -582,8 +582,6 @@ public extension ConfiguredProvider {
         guard host == Self.quebraGalhoBaseURL.host else { return nil }
         return model.lowercased().hasPrefix("gpt-") ? "none" : "low"
     }
-
-
 }
 
 public extension ProvidersConfiguration {

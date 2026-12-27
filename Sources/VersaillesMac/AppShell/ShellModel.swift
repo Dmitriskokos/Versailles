@@ -21,10 +21,12 @@ public final class ShellModel {
     private let factory: ProviderFactory
     let modelTransport: any HTTPTransport
     let secrets: any SecretStore
+    @ObservationIgnored var openBrowser: (URL) -> Bool = { SignInSystem.openBrowser($0) }
     @ObservationIgnored private(set) lazy var quebraGalho = QuebraGalhoAccount(
         client: QuebraGalhoSignIn(secrets: secrets, transport: modelTransport, version: AppVersion.current, device: SignInSystem.deviceLabel),
-        defaults: defaults, open: { _ = SignInSystem.openBrowser($0) },
-        changed: { [weak self] in await self?.quebraGalhoChanged() }
+        defaults: defaults, open: { [weak self] in self?.openBrowser($0) ?? false },
+        changed: { [weak self] in await self?.quebraGalhoChanged() },
+        modelsLoaded: { [weak self] in await self?.updateQuebraGalhoModels() }
     )
     @ObservationIgnored private(set) lazy var chatGPT = ChatGPTSignInModel(
         secretStore: secrets, transport: modelTransport, defaults: defaults,
@@ -507,6 +509,20 @@ public final class ShellModel {
         try await flow.skipDemo()
         await update()
         notice = appText("Teste pulado. Você pode refazê-lo em Ajustes, na aba Atalho.", "Test skipped. You can run it again in Settings, on the Shortcut tab.")
+    }
+
+    /// One key for both uses: another account can change the models of each, even with the editor of only one open.
+    private func updateQuebraGalhoModels() async {
+        let entries = quebraGalho.replacements(in: configuration)
+        guard !entries.isEmpty else { return }
+        do {
+            try await save(entries, key: nil)
+            let names = entries.map(\.model).joined(separator: ", ")
+            notice = appText("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: \(names).",
+                             "QuebraGalho doesn't allow the model that was chosen. Now in use: \(names).")
+        } catch {
+            notice = appText("Não foi possível salvar os modelos do QuebraGalho.", "Couldn’t save the QuebraGalho models.")
+        }
     }
 
     private func quebraGalhoChanged() async {

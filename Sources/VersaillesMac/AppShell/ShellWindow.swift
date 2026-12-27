@@ -224,6 +224,7 @@ public final class ShellWindow: NSObject, NSWindowDelegate {
         window.contentView = nil
         // The page is taken down at once, and its own `onChange` does not run.
         if onboarding { model.permissionsPageChanged(shown: false) }
+        model.quebraGalho.cancel()
         resetStage()
     }
 }

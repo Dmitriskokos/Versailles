@@ -10,7 +10,7 @@ import VersaillesTestSupport
 
 @Suite("OpenCode and QuebraGalho in Settings", .timeLimit(.minutes(5))) @MainActor
 struct SharedKeyProviderTests {
-    @MainActor private final class Harness {
+    @MainActor final class Harness {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shared-key-\(UUID().uuidString)")
         let suite = "Versailles.SharedKeyProviderTests." + UUID().uuidString
         let shortcut = GlobalShortcut {}

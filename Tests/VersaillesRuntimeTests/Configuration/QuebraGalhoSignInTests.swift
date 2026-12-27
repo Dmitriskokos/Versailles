@@ -9,10 +9,15 @@ import VersaillesTestSupport
 private actor DeviceServer: HTTPTransport {
     private(set) var requests: [HTTPRequest] = []
     var queue: [HTTPResponse?]
-    init(_ queue: [HTTPResponse?]) { self.queue = queue }
+    let answering: @Sendable (HTTPRequest) async -> Void
+    init(_ queue: [HTTPResponse?], answering: @escaping @Sendable (HTTPRequest) async -> Void = { _ in }) {
+        self.queue = queue
+        self.answering = answering
+    }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         requests.append(request)
+        await answering(request)
         guard !queue.isEmpty else { throw URLError(.badServerResponse) }
         guard let response = queue.removeFirst() else { throw URLError(.notConnectedToInternet) }
         return response
@@ -20,6 +25,26 @@ private actor DeviceServer: HTTPTransport {
 
     nonisolated func stream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { $0.finish() }
+    }
+}
+
+/// A vault that refuses to write, to read, or neither.
+private actor StubbornVault: SecretStore {
+    private var kept: Secret?
+    private let reads, writes: Bool
+    init(_ kept: Secret? = nil, reads: Bool = true, writes: Bool = true) { (self.kept, self.reads, self.writes) = (kept, reads, writes) }
+
+    func secret(for ref: SecretRef) throws -> Secret? {
+        guard reads else { throw VersaillesError.unsupported("locked") }
+        return kept
+    }
+    func setSecret(_ secret: Secret, for ref: SecretRef) throws {
+        guard writes else { throw VersaillesError.unsupported("locked") }
+        kept = secret
+    }
+    func removeSecret(for ref: SecretRef) throws {
+        guard writes else { throw VersaillesError.unsupported("locked") }
+        kept = nil
     }
 }
 
@@ -44,7 +69,7 @@ struct QuebraGalhoSignInTests {
     }
     private var success: HTTPResponse {
         response(200, """
-        {"access_token":"\(issued.reveal())","api_key":{"name":"Versailles · Mac"},"api_base_url":"https://other.example"}
+        {"access_token":"\(issued.reveal())","api_key":{"name":"Versailles · Mac 2"},"api_base_url":"https://other.example"}
         """)
     }
 
@@ -65,7 +90,7 @@ struct QuebraGalhoSignInTests {
         ])
         var shown: [QuebraGalhoSignIn.Approval] = []
         let name = try await client(server).signIn(clock: clock) { shown.append($0) }
-        #expect(name == "Versailles · Mac")
+        #expect(name == "Versailles · Mac 2")
         #expect(shown.map(\.code) == ["TEST-ABCD"])
         #expect(shown.first?.link.absoluteString == host + "/confirm?user_code=TEST-ABCD")
         #expect(try await vault.secret(for: ref) == issued)
@@ -180,19 +205,28 @@ struct QuebraGalhoSignInTests {
         """)
         let server = DeviceServer([discovery, code, success, list, response(401)])
         var links: [URL] = []
-        let account = QuebraGalhoAccount(client: client(server), defaults: defaults, open: { links.append($0) })
+        let account = QuebraGalhoAccount(client: client(server), defaults: defaults, open: { links.append($0); return true })
         account.signIn(clock: clock)
         await account.settle()
-        #expect(account.phase == .connected("Versailles · Mac"))
+        #expect(account.phase == .connected("Versailles · Mac 2"))
         #expect(links.count == 1)
         #expect(account.models(for: .quebraGalho()) == ["z-first", "a-second"])
         #expect(account.models(for: .quebraGalhoDecision()) == ["decide"])
         #expect(account.selection(for: .quebraGalho(model: "a-second")) == "a-second")
         #expect(account.selection(for: .quebraGalho(model: "missing")) == "z-first")
+        let saved = ProvidersConfiguration(providers: [
+            .quebraGalho(model: "not-allowed"), .quebraGalhoDecision(model: "old"), .openCode(),
+        ])
+        let replacements = account.replacements(in: saved)
+        #expect(replacements.map(\.model) == ["z-first", "decide"])
+        #expect(replacements.last?.capabilities.contains(.decisionBox) == false)
+        #expect(account.replacements(in: .init(providers: replacements)).isEmpty)
+        #expect(replacements.allSatisfy(account.allows))
+        #expect(!account.allows(.quebraGalho(model: "not-allowed")))
         let request = try #require(await server.requests.last)
         #expect(request.url.absoluteString == "https://api.quebragalho.dev/v1/models")
         #expect(request.headers["Authorization"] == "Bearer " + issued.reveal())
-        let reopened = QuebraGalhoAccount(client: client(server), defaults: defaults, open: { _ in Issue.record("Unexpected login") })
+        let reopened = QuebraGalhoAccount(client: client(server), defaults: defaults, open: { _ in Issue.record("Unexpected login"); return true })
         await reopened.load()
         #expect(reopened.phase == .reconnect)
         #expect(reopened.models(for: .quebraGalho()).isEmpty)
@@ -230,5 +264,120 @@ struct QuebraGalhoSignInTests {
             try await client(server).signIn(clock: clock) { _ in }
         }
         #expect(clock.sleeps == [.seconds(3), .seconds(8), .seconds(1)])
+    }
+
+    // MARK: - What the page shows when something fails
+
+    private func account(_ server: DeviceServer, store: (any SecretStore)? = nil, defaults: UserDefaults? = nil,
+                         open: @escaping (URL) -> Bool = { _ in true }) throws -> QuebraGalhoAccount {
+        let blank = try #require(UserDefaults(suiteName: "QuebraGalhoSignInTests." + UUID().uuidString))
+        return QuebraGalhoAccount(client: client(server, store: store), defaults: defaults ?? blank, open: open)
+    }
+
+    @Test func aBrowserThatDoesNotOpenLeavesTheCodeAndSaysSo() async throws {
+        let server = DeviceServer([discovery, code])
+        var opens = false
+        let account = try account(server, open: { _ in opens })
+        account.signIn(clock: ContinuousClock())
+        while account.phase == .starting { await Task.yield() }
+        guard case let .waiting(approval) = account.phase else { Issue.record("Expected the code"); return }
+        #expect(approval.code == "TEST-ABCD")
+        #expect(account.notice?.isEmpty == false)
+        opens = true
+        account.reopen()
+        #expect(account.notice == nil)
+        account.cancel()
+        #expect(account.phase == .signedOut)
+        await account.settle()
+        #expect(account.phase == .signedOut && account.notice == nil)
+        #expect(await server.requests.count == 2)
+    }
+
+    @Test func aNewTryRightAfterCancellingWorks() async throws {
+        let server = DeviceServer([discovery, code, discovery, code, success, response(200, #"{"data":[{"id":"writer","type":"text"}]}"#)])
+        let account = try account(server)
+        account.signIn(clock: ContinuousClock())
+        while account.phase == .starting { await Task.yield() }
+        account.cancel()
+        account.signIn(clock: clock)
+        #expect(account.phase == .starting)
+        await account.settle()
+        #expect(account.connected)
+        #expect(account.models(for: .quebraGalho()) == ["writer"])
+        #expect(try await vault.secret(for: ref) == issued)
+    }
+
+    /// The approval arrives at the same time as the cancel: the key is nobody's, so it is revoked.
+    @Test(arguments: [true, false]) func aKeyThatArrivesAfterCancellingIsRevoked(online: Bool) async throws {
+        let holder = LockedAccount()
+        let server = DeviceServer([discovery, code, success, online ? response(204) : nil]) { request in
+            if request.url.path == "/poll" { await holder.cancel() }
+        }
+        let account = try account(server)
+        holder.account = account
+        account.signIn(clock: clock)
+        await account.settle()
+        #expect(await server.requests.last?.url.path == "/revoke")
+        #expect(try await vault.secret(for: ref) == nil)
+        // Offline the key is still valid out there, and only the person can end it.
+        #expect(account.phase == (online ? .signedOut : .failed(.revokeManually)))
+    }
+
+    @MainActor private final class LockedAccount {
+        weak var account: QuebraGalhoAccount?
+        func cancel() { account?.cancel() }
+    }
+
+    @Test(arguments: [true, false]) func aVaultThatRefusesTheKeyNeverEndsConnected(online: Bool) async throws {
+        let server = DeviceServer([discovery, code, success, online ? response(204) : nil])
+        let account = try account(server, store: StubbornVault(writes: false))
+        account.signIn(clock: clock)
+        await account.settle()
+        #expect(account.phase == .failed(online ? .storage : .revokeManually))
+        // Opening the page again forgets the failure, except for a key still to be revoked.
+        await account.load()
+        #expect(account.phase == (online ? .signedOut : .failed(.revokeManually)))
+    }
+
+    @Test func aVaultThatCannotBeReadIsNoLostLogin() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "QuebraGalhoSignInTests." + UUID().uuidString))
+        defaults.set("Versailles · Mac", forKey: "quebraGalho.signIn.name")
+        let locked = try account(DeviceServer([]), store: StubbornVault(issued, reads: false), defaults: defaults)
+        await locked.load()
+        #expect(locked.connected)
+        #expect(locked.notice?.isEmpty == false)
+        #expect(locked.allows(.quebraGalho(model: "anything")))
+        let empty = try account(DeviceServer([]), store: StubbornVault(), defaults: defaults)
+        await empty.load()
+        #expect(empty.phase == .reconnect)
+    }
+
+    @Test func aKeyThatCannotBeErasedKeepsTheAccount() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "QuebraGalhoSignInTests." + UUID().uuidString))
+        defaults.set("Versailles · Mac", forKey: "quebraGalho.signIn.name")
+        let list = response(200, #"{"data":[{"id":"writer","type":"text"}]}"#)
+        let account = try account(DeviceServer([list, discovery, response(204)]), store: StubbornVault(issued, writes: false), defaults: defaults)
+        await account.load()
+        account.signOut()
+        await account.settle()
+        #expect(account.phase == .connected("Versailles · Mac"))
+        #expect(account.notice?.isEmpty == false)
+    }
+
+    @Test func aServerThatStumblesDoesNotEndTheLogin() async throws {
+        let server = DeviceServer([discovery, code, response(502, "<html>"), response(503), success])
+        _ = try await client(server).signIn(clock: clock) { _ in }
+        #expect(try await vault.secret(for: ref) == issued)
+        #expect(clock.sleeps == [3, 3, 3].map { Duration.seconds($0) })
+    }
+
+    @Test func reconnectingAndCancellingStillAsksToReconnect() async throws {
+        let account = try account(DeviceServer([discovery, code]))
+        account.requireReconnect()
+        account.signIn(clock: ContinuousClock())
+        while account.phase == .starting { await Task.yield() }
+        account.cancel()
+        #expect(account.phase == .reconnect)
+        await account.settle()
     }
 }

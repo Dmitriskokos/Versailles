@@ -45,8 +45,15 @@ public struct QuebraGalhoSignIn: Sendable {
     }
 
     private struct Reply: Decodable {
+        struct Key: Decodable { let name: String? }
         let error, access_token: String?
         let interval: Int?
+        let api_key: Key?
+    }
+
+    private struct Grant {
+        let key: Secret
+        let name: String
     }
 
     let secrets: any SecretStore
@@ -114,21 +121,21 @@ public struct QuebraGalhoSignIn: Sendable {
                   let approval = challenge.approval,
                   challenge.interval > 0, challenge.expires_in > 0 else { throw Failure.unavailable }
             present(approval)
-            guard let key = try await poll(challenge, at: flow.token_url, clock: clock) else { continue }
+            guard let grant = try await poll(challenge, at: flow.token_url, clock: clock) else { continue }
             do {
                 try Task.checkCancellation()
-                try await secrets.setSecret(key, for: Self.reference)
-                guard try await secrets.secret(for: Self.reference) == key else { throw Failure.storage }
+                try await secrets.setSecret(grant.key, for: Self.reference)
             } catch {
-                let cleaned = await Task { await revoke(key, at: endpoints.revoke_url) }.value
+                // In a task of its own: this one may be cancelled, and the key would stay valid with nobody holding it.
+                let cleaned = await Task { await revoke(grant.key, at: endpoints.revoke_url) }.value
                 throw cleaned ? Failure.storage : Failure.revokeManually
             }
-            return "Versailles · " + device
+            return grant.name
         }
         throw Failure.expired
     }
 
-    private func poll<C: Clock>(_ code: Challenge, at url: URL, clock: C) async throws -> Secret? where C.Duration == Duration {
+    private func poll<C: Clock>(_ code: Challenge, at url: URL, clock: C) async throws -> Grant? where C.Duration == Duration {
         let deadline = clock.now.advanced(by: .seconds(min(600, code.expires_in)))
         var interval = min(code.interval, 600)
         var delay = interval
@@ -150,12 +157,16 @@ public struct QuebraGalhoSignIn: Sendable {
                 delay = max(interval, min(Int(retry ?? "") ?? interval, 600))
                 continue
             }
+            // A server that stumbles is like a network that drops: the approval may still come.
+            if response.statusCode >= 500 { continue }
             guard let reply = try? JSONDecoder().decode(Reply.self, from: response.body) else { throw Failure.unavailable }
             switch (response.statusCode, reply.error) {
             case (200, nil):
                 guard let value = reply.access_token, value.hasPrefix("qg-sk-"), value.count > 6,
                       value.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.unavailable }
-                return Secret(value)
+                let name = reply.api_key?.name ?? ""
+                let shown = !name.isEmpty && name.count <= 100 && !name.contains("qg-sk-")
+                return Grant(key: Secret(value), name: shown ? name : "Versailles · " + device)
             case (400, "authorization_pending"): continue
             case (400, "slow_down"):
                 interval = max(interval, min(60, reply.interval ?? interval + 5))

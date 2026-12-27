@@ -31,12 +31,11 @@ final class SharedKeyDraft {
     }
 
     func lookForSavedKey(model: ShellModel) async {
-        if await form.hasSavedKey(in: model.editing) { form.savedKeyWasFound() }
+        let found = await form.hasSavedKey(in: model.editing)
+        if found { form.savedKeyWasFound() } else { form.savedKeyWasRemoved() }
     }
 
     func useAnotherKey(_ another: Bool) { form.useAnotherKey(another) }
-
-    func signedOut() { form.savedKeyWasRemoved() }
 
     func choose(_ plan: OpenCodePlan) { form.choose(plan) }
 
@@ -93,14 +92,13 @@ struct SharedKeyEditor: View {
 
     private var signedIn: Bool { service == .quebraGalho && model.quebraGalho.connected }
     private var canConfigure: Bool {
-        service != .quebraGalho || signedIn || manual || (!draft.needsKey && model.quebraGalho.phase == .signedOut)
+        service != .quebraGalho || signedIn || manual || (!draft.needsKey && model.quebraGalho.isIdle)
     }
 
     private var readyToSave: Bool {
         guard signedIn else { return draft.canSave }
         return !draft.chosen.isEmpty && draft.chosen.allSatisfy { use in
-            let entry = draft.entry(for: use, model: model)
-            return model.quebraGalho.models(for: entry).contains(entry.model)
+            model.quebraGalho.allows(draft.entry(for: use, model: model))
         }
     }
 
@@ -128,7 +126,7 @@ struct SharedKeyEditor: View {
                 QuebraGalhoSignInControl(account: model.quebraGalho, manual: $manual)
                     .onChange(of: model.quebraGalho.phase) { _, phase in
                         if phase == .starting { draft.useAnotherKey(false) }
-                        if phase == .signedOut { draft.signedOut() }
+                        if phase == .signedOut { Task { await draft.lookForSavedKey(model: model) } }
                     }
             }
             if !signedIn && canConfigure && draft.needsKey {

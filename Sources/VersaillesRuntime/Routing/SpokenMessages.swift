@@ -235,7 +235,7 @@ public enum SpokenMessages: Sendable {
                 ? "O modelo de decisão atingiu o limite de uso. Espere um minuto e tente de novo; se continuar, o limite do dia pode ter acabado."
                 : "The decision model hit its usage limit. Wait a minute and try again; if it keeps happening, today's limit may be used up."
         case .reconnectQuebraGalho:
-            return reconnectQuebraGalho(preferredLanguages: preferredLanguages)
+            return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system)
         case .refusedKey:
             return portuguese
                 ? "O modelo de decisão recusou a chave. Confira a chave em \(providersPage(system))."
@@ -351,9 +351,11 @@ public enum SpokenMessages: Sendable {
         }
     }
 
-    public static func reconnectQuebraGalho(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
-        appText("O acesso ao QuebraGalho venceu. Selecione “Conectar novamente” em Provedores.",
-                "QuebraGalho access expired. Choose “Reconnect” in Providers.", preferredLanguages: preferredLanguages)
+    public static func reconnectQuebraGalho(
+        preferredLanguages: [String] = Locale.preferredLanguages, on system: HostSystem = .current
+    ) -> String {
+        appText("O QuebraGalho recusou o acesso. Para conectar novamente, abra \(providersPage(system)).",
+                "QuebraGalho refused access. To reconnect, open Settings › Providers.", preferredLanguages: preferredLanguages)
     }
 
     /// Why the text model gave no plan, for the pill. Nil for an error that is not the model's
@@ -364,7 +366,7 @@ public enum SpokenMessages: Sendable {
         on system: HostSystem = .current
     ) -> String? {
         let pt = isPortuguese(preferredLanguages)
-        if QuebraGalhoAPI.rejected(error) { return reconnectQuebraGalho(preferredLanguages: preferredLanguages) }
+        if QuebraGalhoAPI.rejected(error) { return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system) }
         if let timedOut = error as? TextModelTimedOut {
             let seconds = max(1, Int(timedOut.limit.components.seconds))
             switch timedOut.phase {

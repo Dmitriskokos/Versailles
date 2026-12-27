@@ -860,8 +860,8 @@ private struct ProviderEditor: View {
         let shared = entry.sharedKeyService == .quebraGalho && entry.secretRef == SharedKeyService.quebraGalho.secretRef
         let signedIn = shared && model.quebraGalho.connected
         let canConnect = (entry.type != .chatGPTSubscription || model.chatGPT.isConnected)
-            && (!signedIn || model.quebraGalho.models(for: entry).contains(entry.model))
-            && (!shared || model.quebraGalho.phase == .signedOut || signedIn || manual)
+            && (!signedIn || model.quebraGalho.allows(entry))
+            && (!shared || model.quebraGalho.isIdle || signedIn || manual)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button(action: done) { Label(appText("Lista", "List"), systemImage: "arrow.left").labelStyle(DobraLabel()) }

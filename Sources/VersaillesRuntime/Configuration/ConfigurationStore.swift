@@ -1387,19 +1387,22 @@ public struct ConfigurationStore: Sendable {
         return copy
     }
 
-    /// Commit the new reference only once its key is safe. The old item stays available for rollback.
+    /// Commits the new reference only once its key is safe: while the vault refuses, the old entry goes on working and the
+    /// next opening tries again. The old item stays available for rollback.
     public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
         let original = try Self.validated(Data(contentsOf: fileURL))
         let upgraded = original.upgradingQuebraGalho()
         guard original != upgraded else { return original }
         let destination = SharedKeyService.quebraGalho.secretRef
-        if try await secrets.secret(for: destination)?.reveal().isEmpty != false,
-           let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
-            try await secrets.setSecret(key, for: destination)
-        }
-        try save(upgraded)
-        return upgraded
+        do {
+            if try await secrets.secret(for: destination)?.reveal().isEmpty != false,
+               let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
+                try await secrets.setSecret(key, for: destination)
+            }
+            try save(upgraded)
+            return upgraded
+        } catch { return original }
     }
 
     /// Returns the loaded configuration if the file exists, or `nil` when missing.

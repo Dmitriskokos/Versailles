@@ -18,65 +18,107 @@ public final class QuebraGalhoAccount {
         return false
     }
 
+    /// No login going on and none to renew: a pasted key works as it always did.
+    public var isIdle: Bool {
+        switch phase {
+        case .signedOut, .failed: true
+        default: false
+        }
+    }
+
     private let client: QuebraGalhoSignIn
     private let defaults: UserDefaults
-    private let open: (URL) -> Void
+    private let open: (URL) -> Bool
     private let changed: () async -> Void
+    private let modelsLoaded: () async -> Void
     private var work: Task<Void, Never>?
+    private var attempt = 0
+    private var beforeSignIn: Phase = .signedOut
     private static let nameKey = "quebraGalho.signIn.name"
 
-    public init(client: QuebraGalhoSignIn, defaults: UserDefaults, open: @escaping (URL) -> Void,
-                changed: @escaping () async -> Void = {}) {
+    /// `open` tells whether the browser took the link. `changed` runs when the key comes or goes, and `modelsLoaded` when
+    /// the list of what the key allows arrives: the moment to save `replacements(in:)`.
+    public init(client: QuebraGalhoSignIn, defaults: UserDefaults, open: @escaping (URL) -> Bool,
+                changed: @escaping () async -> Void = {}, modelsLoaded: @escaping () async -> Void = {}) {
         self.client = client
         self.defaults = defaults
         self.open = open
         self.changed = changed
+        self.modelsLoaded = modelsLoaded
     }
 
     public func load() async {
-        guard work == nil, let name = defaults.string(forKey: Self.nameKey) else { return }
-        guard let key = try? await client.secrets.secret(for: QuebraGalhoSignIn.reference), !key.reveal().isEmpty else {
-            if work == nil { phase = .reconnect }
-            return
+        guard work == nil else { return }
+        // An old failure says nothing to who opens the page again, except for a key still to be revoked.
+        if case let .failed(reason) = phase, reason != .revokeManually { phase = .signedOut }
+        guard let name = defaults.string(forKey: Self.nameKey) else { return }
+        do {
+            let key = try await client.secrets.secret(for: QuebraGalhoSignIn.reference)
+            guard work == nil, !Task.isCancelled else { return }
+            if key?.reveal().isEmpty != false {
+                phase = .reconnect
+                return
+            }
+        } catch {
+            // A vault that cannot be read now is no lost login. Listing the models says what is wrong.
+            guard work == nil, !Task.isCancelled else { return }
         }
-        guard work == nil, !Task.isCancelled else { return }
         phase = .connected(name)
         await refreshModels()
     }
 
     public func signIn<C: Clock>(clock: C) where C.Duration == Duration {
-        guard work == nil else { return }
+        let previous = work
+        guard previous?.isCancelled != false else { return }
+        attempt += 1
+        let mine = attempt
+        beforeSignIn = phase == .reconnect ? .reconnect : .signedOut
         notice = nil
         phase = .starting
         work = Task {
-            defer { work = nil }
+            // A cancelled attempt may still be revoking the key that had just arrived.
+            await previous?.value
             do {
                 let name = try await client.signIn(clock: clock) { approval in
                     phase = .waiting(approval)
-                    open(approval.link)
+                    show(approval)
                 }
                 defaults.set(name, forKey: Self.nameKey)
+                notice = nil
+                catalog = nil
                 phase = .connected(name)
                 await changed()
-                if !Task.isCancelled { await refreshModels() }
             } catch {
-                if !Task.isCancelled { phase = .failed(error as? QuebraGalhoSignIn.Failure ?? .unavailable) }
+                let failure = error as? QuebraGalhoSignIn.Failure ?? .unavailable
+                // Cancelling needs no answer, unless it left a key behind.
+                if mine == attempt, !Task.isCancelled || failure == .revokeManually {
+                    notice = nil
+                    phase = .failed(failure)
+                }
             }
+            if mine == attempt { work = nil }
+            // Closing the page does not stop this: the other use may need another model too.
+            await refreshModels()
         }
+    }
+
+    private func show(_ approval: QuebraGalhoSignIn.Approval) {
+        notice = open(approval.link) ? nil
+            : appText("O navegador não abriu. Copie o link e abra-o no navegador.", "The browser didn’t open. Copy the link and open it in your browser.")
     }
 
     public func cancel() {
         switch phase {
         case .starting, .waiting:
             work?.cancel()
-            phase = .signedOut
-        case .connected: work?.cancel()
+            notice = nil
+            phase = beforeSignIn
         default: break
         }
     }
 
     public func reopen() {
-        if case let .waiting(approval) = phase { open(approval.link) }
+        if case let .waiting(approval) = phase { show(approval) }
     }
 
     public func requireReconnect() {
@@ -119,7 +161,9 @@ public final class QuebraGalhoAccount {
         let result = await client.catalog()
         guard connected, !Task.isCancelled else { return }
         switch result {
-        case .loaded(let models): catalog = models
+        case .loaded(let models):
+            catalog = models
+            await modelsLoaded()
         case .unavailable(let report):
             catalog = nil
             if report.httpStatus == 401 { phase = .reconnect }
@@ -134,6 +178,20 @@ public final class QuebraGalhoAccount {
     public func selection(for entry: ConfiguredProvider) -> String? {
         let names = models(for: entry)
         return names.contains(entry.model) ? entry.model : names.first
+    }
+
+    /// Whether the key allows the model of `entry`. Without a list there is nothing to refuse it for.
+    public func allows(_ entry: ConfiguredProvider) -> Bool {
+        catalog == nil || models(for: entry).contains(entry.model)
+    }
+
+    /// The entries of either use whose model the key does not allow, each with the first model it does.
+    public func replacements(in configuration: ProvidersConfiguration) -> [ConfiguredProvider] {
+        configuration.providers.compactMap { entry in
+            guard entry.sharedKeyService == .quebraGalho, entry.secretRef == QuebraGalhoSignIn.reference,
+                  let name = selection(for: entry), name != entry.model else { return nil }
+            return entry.withModel(name).fitted()
+        }
     }
 
     func settle() async { await work?.value }

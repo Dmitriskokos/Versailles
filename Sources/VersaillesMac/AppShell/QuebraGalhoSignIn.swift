@@ -42,6 +42,7 @@ struct QuebraGalhoSignInControl: View {
             }
         }
         .task { await account.load() }
+        .onChange(of: account.phase) { _, phase in AccessibilityNotification.Announcement(QuebraGalhoPanel.spoken(phase)).post() }
         .onDisappear { account.cancel() }
     }
 }
@@ -57,7 +58,7 @@ struct QuebraGalhoPanel: View {
         VStack(alignment: .leading, spacing: 9) {
             switch phase {
             case .signedOut, .reconnect, .failed:
-                if case let .failed(reason) = phase { SetupWarning(message: failure(reason)) }
+                if case let .failed(reason) = phase { SetupWarning(message: Self.failure(reason)) }
                 HStack(spacing: 8) {
                     Button(title) { manual = false; act(.start) }.buttonStyle(SetupButtonStyle(prominent: true))
                     if !manual { Button(appText("Usar uma chave", "Use a Key")) { manual = true } }
@@ -93,6 +94,19 @@ struct QuebraGalhoPanel: View {
         .buttonStyle(SetupButtonStyle())
     }
 
+    static func spoken(_ phase: QuebraGalhoAccount.Phase) -> String {
+        switch phase {
+        case .signedOut: appText("QuebraGalho desconectado.", "QuebraGalho disconnected.")
+        case .starting: appText("Abrindo o navegador…", "Opening browser…")
+        case let .waiting(approval):
+            appText("Confira este código na página que abriu: \(approval.spokenCode)", "Check this code on the page that opened: \(approval.spokenCode)")
+        case let .connected(name): appText("QuebraGalho conectado: \(name).", "QuebraGalho connected: \(name).")
+        case .signingOut: appText("Saindo…", "Signing out…")
+        case .reconnect: SpokenMessages.reconnectQuebraGalho()
+        case let .failed(reason): failure(reason)
+        }
+    }
+
     private var title: String {
         switch phase {
         case .reconnect: appText("Conectar novamente", "Reconnect")
@@ -112,7 +126,7 @@ struct QuebraGalhoPanel: View {
         cancel
     }
 
-    private func failure(_ reason: QuebraGalhoSignIn.Failure) -> String {
+    private static func failure(_ reason: QuebraGalhoSignIn.Failure) -> String {
         switch reason {
         case .denied: appText("O QuebraGalho não autorizou o acesso.", "QuebraGalho denied access.")
         case .expired: appText("O código venceu.", "The code expired.")
@@ -147,6 +161,8 @@ struct QuebraGalhoModelPicker: View {
                 SetupWarning(message: appText("Esta chave não libera modelos para este uso.", "This key allows no models for this use."))
             } else if account.notice == nil {
                 Text(appText("Carregando modelos…", "Loading models…")).font(.callout)
+            } else {
+                LabeledContent(appText("Modelo", "Model")) { Text(verbatim: name) }
             }
         }
         .onChange(of: models, initial: true) { _, _ in

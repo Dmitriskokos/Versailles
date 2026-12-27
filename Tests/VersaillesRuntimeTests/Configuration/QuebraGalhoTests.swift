@@ -54,6 +54,30 @@ struct QuebraGalhoTests {
         }
     }
 
+    /// The vault refuses while the Mac is locked, for example: the old option goes on as it was until the key can move.
+    @Test func aRefusingVaultLeavesTheOldOptionForTheNextOpening() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ConfigurationStore(fileURL: folder.appendingPathComponent("providers.json"))
+        let old = SecretRef(name: "provider.quebragalho-anthropic.apiKey")
+        var legacy = ConfiguredProvider.anthropic()
+        legacy.id = ProviderID(rawValue: "quebragalho-anthropic")
+        legacy.baseURL = URL(string: "https://api.quebragalho.dev")
+        legacy.secretRef = old
+        try store.save(.init(providers: [legacy]))
+        // Reads the environment and refuses every write.
+        struct ReadOnly: SecretStore {
+            func secret(for ref: SecretRef) async throws -> Secret? { ref.name.contains("anthropic") ? Secret("legacy") : nil }
+            func setSecret(_ secret: Secret, for ref: SecretRef) async throws { throw VersaillesError.unsupported("locked") }
+            func removeSecret(for ref: SecretRef) async throws {}
+        }
+        #expect(try await store.loadIfPresent(migratingKeysIn: ReadOnly())?.providers == [legacy])
+        let vault = InMemorySecretStore(secrets: [old: Secret("legacy")])
+        let destination = SharedKeyService.quebraGalho.secretRef
+        #expect(try await store.loadIfPresent(migratingKeysIn: vault)?.providers.first?.secretRef == destination)
+        #expect(try await vault.secret(for: destination) == Secret("legacy"))
+    }
+
     @Test func aSharedKeyCannotBeSentToAnotherOrigin() async throws {
         var entry = ConfiguredProvider.quebraGalho()
         entry.baseURL = URL(string: "https://other.example/v1")
@@ -78,14 +102,14 @@ struct QuebraGalhoTests {
             Issue.record("Expected a refusal")
         } catch {
             let problem = SpokenMessages.DecisionProblem(failure: error)
-            #expect(SpokenMessages.decisionUnavailable(problem, preferredLanguages: ["pt"]).contains("Conectar novamente"))
+            #expect(SpokenMessages.decisionUnavailable(problem, preferredLanguages: ["pt"]).contains("conectar novamente"))
         }
         let text = OpenAICompatibleGenerator(configuration: .init(baseURL: base, model: "writer", apiKey: key), transport: transport)
         do {
             for try await _ in text.generate(.init(messages: [ChatMessage(role: .user, content: [.text("a")])])) {}
             Issue.record("Expected a refusal")
         } catch {
-            #expect(SpokenMessages.textModelFailure(error, preferredLanguages: ["en"])?.contains("Reconnect") == true)
+            #expect(SpokenMessages.textModelFailure(error, preferredLanguages: ["en"])?.contains("reconnect") == true)
             #expect(!String(describing: error).contains("private-response"))
         }
         #expect(transport.recordedRequests().allSatisfy { $0.headers["User-Agent"]?.hasPrefix("versailles/") == true })
