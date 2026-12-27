@@ -24,14 +24,19 @@ extension SystemControls {
             guard !screen.isSilent else { return .unanswered }
             return screen.told(await SystemControls.brightness(
                 change, levels: levels, read: { screen.ask { try Backlight.read(session) }?.level },
-                write: { Backlight.set($0, on: session) }, pause: { await screen.pause() }))
+                write: { level in
+                    // With no screen read there is nothing to write on, and nothing was written.
+                    guard let light = screen.ask({ try Backlight.read(session) }) else { return false }
+                    return screen.write { try light.set(level, on: session) }
+                }, pause: { await screen.pause() }))
         }
         controls.isWiFiOn = { try WiFi.isOn(system) }
-        controls.keepsInternetWithoutWiFi = { try WiFi.hasInternetByCable(system) }
+        // In doubt the cable does not count, and the warning is said.
+        controls.keepsInternetWithoutWiFi = { (try? WiFi.hasInternetByCable(system)) ?? false }
         controls.setWiFi = { on in
             let network = Patience()
             return network.told(await SystemControls.settle(
-                { $0 == on }, read: { network.ask { try WiFi.isOn(system) } }, write: { WiFi.set(on, on: system) },
+                { $0 == on }, read: { network.ask { try WiFi.isOn(system) } }, write: { network.write { try WiFi.set(on, on: system) } },
                 pause: { await network.pause() }))
         }
         controls.showWiFiSettings = {
@@ -43,10 +48,11 @@ extension SystemControls {
 }
 
 /// The service behind one change: once it stops answering it has what is left of 3 s, and its silence is not told as
-/// "there is none".
+/// "there is none" nor as done.
 private final class Patience {
     private let end = ContinuousClock.now.advanced(by: .seconds(3))
     private(set) var isSilent = false
+    private var isWriteUnheard = false
     private var isOver: Bool { isSilent && ContinuousClock.now >= end }
 
     func ask<Value>(_ question: () throws -> Value?) -> Value? {
@@ -61,11 +67,27 @@ private final class Patience {
         }
     }
 
+    /// With no answer it may still have been done: only what is read back tells.
+    func write(_ order: () throws -> Bool) -> Bool {
+        do {
+            return try order()
+        } catch SessionBus.NoAnswer.silent {
+            isWriteUnheard = true
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func pause() async {
         if !isOver { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
-    func told(_ result: SettingResult) -> SettingResult { isSilent && result != .changed && result != .already ? .unanswered : result }
+    func told(_ result: SettingResult) -> SettingResult {
+        // A write nobody answered that did not show is no "already so", however close the screen was.
+        if result == .changed { return result }
+        return isWriteUnheard || isSilent && result != .already ? .unanswered : result
+    }
 }
 
 /// The light behind the screen, which GNOME 50 keeps in Mutter (`org.gnome.Mutter.DisplayConfig`). A desktop monitor has none there.
@@ -92,15 +114,9 @@ private struct Backlight {
         return nil
     }
 
-    /// With no answer it may still have been done: reading it back tells.
-    static func set(_ level: Float, on bus: SessionBus) -> Bool {
-        do {
-            guard let screen = try read(bus) else { return false }
-            let value = screen.lowest + Int((max(0, min(1, level)) * Float(screen.highest - screen.lowest)).rounded())
-            return try bus.ask(name, path, name, "SetBacklight", [.unsigned(screen.serial), .text(screen.connector), .int(Int32(value))]) != nil
-        } catch {
-            return true
-        }
+    func set(_ level: Float, on bus: SessionBus) throws -> Bool {
+        let value = lowest + Int((max(0, min(1, level)) * Float(highest - lowest)).rounded())
+        return try bus.ask(Self.name, Self.path, Self.name, "SetBacklight", [.unsigned(serial), .text(connector), .int(Int32(value))]) != nil
     }
 }
 
@@ -128,22 +144,18 @@ private enum WiFi {
         return try on && value("WirelessHardwareEnabled", of: path, name, on: bus)?.flag != false
     }
 
-    /// A cable that is connected and, by the check NetworkManager makes, reaches the internet by itself.
+    /// A cable that is connected and, by a check NetworkManager did make, reaches the internet by itself.
     static func hasInternetByCable(_ bus: SessionBus) throws -> Bool {
+        // With its check off NetworkManager says "the whole internet" of any cable with a route, and tries nothing.
+        guard try value("ConnectivityCheckEnabled", of: path, name, on: bus)?.flag == true else { return false }
         // 1: a cable. 100: connected. 4: the whole internet.
-        try hasDevice(on: bus) { property in
+        return try hasDevice(on: bus) { property in
             try property("DeviceType") == 1 && property("State") == 100
                 && (property("Ip4Connectivity") == 4 || property("Ip6Connectivity") == 4)
         }
     }
 
-    /// With no answer it may still have been done: reading it back tells.
-    static func set(_ on: Bool, on bus: SessionBus) -> Bool {
-        do {
-            return try bus.ask(name, path, "org.freedesktop.DBus.Properties", "Set",
-                               [.text(name), .text("WirelessEnabled"), .boxed(.flag(on))]) != nil
-        } catch {
-            return true
-        }
+    static func set(_ on: Bool, on bus: SessionBus) throws -> Bool {
+        try bus.ask(name, path, "org.freedesktop.DBus.Properties", "Set", [.text(name), .text("WirelessEnabled"), .boxed(.flag(on))]) != nil
     }
 }

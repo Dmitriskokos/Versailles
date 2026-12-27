@@ -15,7 +15,7 @@ public struct SystemControls: Sendable {
     /// Nil on a computer with no Wi-Fi. Throws when that could not be found out: then nothing is turned off.
     public var isWiFiOn: @Sendable () async throws -> Bool?
     /// Whether this computer stays on the internet by another way, a cable: then turning Wi-Fi off is said nothing about.
-    public var keepsInternetWithoutWiFi: @Sendable () async throws -> Bool
+    public var keepsInternetWithoutWiFi: @Sendable () async -> Bool
     public var setWiFi: @Sendable (Bool) async -> SettingResult
     /// The system's own page, for what it does not let an app change. False when it could not be opened.
     public var showWiFiSettings: @Sendable () async -> Bool
@@ -26,7 +26,7 @@ public struct SystemControls: Sendable {
                 setBrightness: @escaping @Sendable (BrightnessChange) async -> SettingResult = { _ in .unavailable },
                 setDarkMode: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable },
                 isWiFiOn: @escaping @Sendable () async throws -> Bool? = { nil },
-                keepsInternetWithoutWiFi: @escaping @Sendable () async throws -> Bool = { false },
+                keepsInternetWithoutWiFi: @escaping @Sendable () async -> Bool = { false },
                 setWiFi: @escaping @Sendable (Bool) async -> SettingResult = { _ in .unavailable },
                 showWiFiSettings: @escaping @Sendable () async -> Bool = { false },
                 hearsWithoutNetwork: @escaping @Sendable () async -> Bool = { true }) {
