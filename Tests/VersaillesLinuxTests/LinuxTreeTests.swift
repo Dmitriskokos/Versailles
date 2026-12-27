@@ -24,6 +24,30 @@ struct LinuxTreeTests {
         #expect(!String(describing: secret).contains("invented"))
     }
 
+    @Test("A tab the strip has no room for is still found by its name and by its number")
+    func tabsOutOfSight() {
+        let strip = node(AccessibleKind.tabs, AccessibleStates(.visible, .showing))
+        #expect(node(AccessibleKind.tab, AccessibleStates(.visible)).isOpenTab(of: strip))
+        #expect(!node(AccessibleKind.tab).isOpenTab(of: strip), "hidden by the program")
+        #expect(!node(43, AccessibleStates(.visible)).isOpenTab(of: strip), "a button of the strip")
+        #expect(!node(AccessibleKind.tab, AccessibleStates(.visible)).isOpenTab(of: node(AccessibleKind.panel)))
+
+        let app = AppRef(bundleID: "firefox", name: "Firefox", pid: 7)
+        var elements = [ScreenElement(id: ElementID(rawValue: "strip"), role: .group, rawRole: "AXTabGroup", depth: 1, app: app)]
+        for (number, name) in ["Recipes", "Weather", "Bank", "Maps"].enumerated() {
+            var tab = node(AccessibleKind.tab, number < 2 ? AccessibleStates(.visible, .showing) : AccessibleStates(.visible), name: name)
+            (tab.object, tab.depth) = (Accessible(program: ":1.5", path: "/a/\(name)"), 2)
+            elements.append(tab.element(kind: .of(role: tab.role, states: tab.states), frame: Rect(x: Double(number) * 76, y: 0, width: 76, height: 44),
+                                        parent: elements[0].id, app: app))
+        }
+        #expect(elements.dropFirst().map { $0.frame != nil } == [true, true, false, false], "nowhere to click, in the reading and in the check before the press")
+        let screen = AccessibilitySnapshot(app: app, windowTitle: "Recipes", elements: elements, capturedAt: Date())
+        for (target, name) in [(TabTarget.named("bank", site: nil), "Bank"), (.last, "Maps"), (.position(3), "Bank"), (.position(1), "Recipes")] {
+            let asked = elements.first { $0.title == name }!.id
+            #expect(ScreenIntentResolver(on: .linux).selectTab(target, on: screen) == .actions([.performElementAction(asked, name: "AXPress")]))
+        }
+    }
+
     @Test("A password inside boxes with padding, which GTK leaves out of its place, is covered where it is")
     func padding() {
         func tree(_ rects: [Rect]) -> [AccessibleNode] {

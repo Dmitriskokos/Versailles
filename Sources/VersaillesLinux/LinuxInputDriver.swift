@@ -115,13 +115,23 @@ public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
             try await shell.call("Scroll", mouse)
         case let .press(combo):
             if combo.key.hasPrefix("volume-") { await beforeVolumeKey() }
-            try await shell.call("Keys", Keys(symbols: Self.symbols(for: combo)))
+            let front = Self.isNumberOfTab(combo) ? try await shell.state().front?.appRef.bundleID : nil
+            try await shell.call("Keys", Keys(symbols: Self.symbols(for: Self.combo(combo, in: front))))
         case let .typeText(text):
             let front = text.hasSuffix("=") ? try await shell.state().front?.appRef.bundleID : nil
             let (words, solves) = Self.sum(text, in: front)
             if !words.isEmpty { try await type(words) }
             if solves { try await shell.call("Keys", Keys(symbols: [0x3D])) }
         }
+    }
+
+    private static func isNumberOfTab(_ combo: KeyCombo) -> Bool { combo.modifiers == [.command] && ("1"..."9").contains(combo.key) }
+
+    /// Firefox goes to a tab by its number with Alt, and does nothing with Ctrl.
+    static func combo(_ combo: KeyCombo, in application: String?) throws -> KeyCombo {
+        guard isNumberOfTab(combo), let name = application?.lowercased(), KnownApplications.isBrowser(name),
+              ["firefox", "librewolf", "waterfox", "floorp", "zen"].contains(where: name.contains) else { return combo }
+        return try KeyCombo(key: combo.key, modifiers: [.option])
     }
 
     /// The end of a sum is a key in a calculator: as a letter, it only shows there.

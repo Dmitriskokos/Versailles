@@ -268,7 +268,9 @@ final class AccessibilityBus: Sendable {
             for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
                 guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
                 let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
-                let read = await together(part) { await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen) }
+                let read = await together(part) { [nodes] in
+                    await self.outline($0.1, parent: $0.0, depth: depth, hiddenToo: includeOffscreen || !onlyPlaces && nodes[$0.0].role == AccessibleKind.tabs)
+                }
                 tree.unread = tree.unread || read.contains { $0 == nil }
                 for case var node? in read {
                     let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
@@ -278,6 +280,13 @@ final class AccessibilityBus: Sendable {
                     if nodes[node.parent!].role == AccessibleKind.document { node.states.set(.focused, false) }
                     if let scale { node.extents = node.extents?.divided(by: scale) }
                     if !includeOffscreen, isOffscreen(node, in: area) {
+                        // A tab the strip has no room for is still asked for, by its name or its number. It is apart from the limit: with
+                        // some left out, another would be taken for the last one.
+                        if !onlyPlaces, !page, node.isOpenTab(of: nodes[node.parent!]) {
+                            nodes.append(node)
+                            pages.append(nil)
+                            continue
+                        }
                         tree.leftOutOffscreen = tree.leftOutOffscreen || (page && node.states.contains(.visible))
                         continue
                     }
