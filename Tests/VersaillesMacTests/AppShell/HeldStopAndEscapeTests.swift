@@ -184,6 +184,35 @@ struct HeldStopAndEscapeTests {
         await f.controller.shutdown()
     }
 
+    // MARK: - Words written, request still running
+
+    /// The step waited on a question of the system, and the pill blamed the transcription.
+    @Test func aLongTurnAfterTheFinalWordsIsNoSilentTranscription() async {
+        let model = InvocationPanelModel()
+        let voice = Voice(), coordinator = Coordinator(holdFirst: true, ignored: []), screen = Screen()
+        let controller = InvocationPanelController(
+            model: model, voice: voice, coordinator: coordinator,
+            idleTimeout: UnexercisedClocks.idleTimeout, failureHold: UnexercisedClocks.failureHold, voiceLimit: .milliseconds(30),
+            audioLimit: .seconds(600), watchdogSleep: UnexercisedClocks.watchdogSleep,
+            present: {}, dismiss: { screen.dismissed() }, announce: { screen.announced($0) },
+            frontmostApplication: { "com.apple.Safari" }, frontmostLimit: .zero)
+        controller.configureLiveSpeech(fastPath: RoutingServices(registry: ProviderRegistry(), applications: InstalledAppsCatalog(initialApps: [])).fastPath,
+                                       applicationNames: { [] })
+        controller.open(hold: true)
+        voice.emit(.transcript(transcript("abre o arquivo lista", final: false)))
+        controller.endHold(.talk)
+        voice.emit(.transcript(transcript("abre o arquivo lista de compras", final: true)))
+        voice.emit(.endpointReached)
+        await coordinator.wait { $0.contains("start:abre o arquivo lista de compras") }
+
+        // Several limits go by with the turn still running: what has to happen is nothing.
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(model.phase != .failed)
+
+        await coordinator.release()
+        await controller.shutdown()
+    }
+
     // MARK: - 3b. A stop said in the middle
 
     @Test func aStopSaidWhileATurnRunsInterruptsItAtOnceAndDropsTheClausesBeforeIt() async {
