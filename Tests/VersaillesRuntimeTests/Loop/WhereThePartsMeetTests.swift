@@ -203,7 +203,7 @@ final class PassedWaits: @unchecked Sendable {
             now: { [self] in lock.withLock { now } },
             sleep: { [self] deadline in
                 let short = lock.withLock { () -> Bool in
-                    guard now.duration(to: deadline) <= .seconds(1) else { return false }
+                    guard now.duration(to: deadline) <= SessionCoordinator.longestWait else { return false }
                     now = max(now, deadline)
                     return true
                 }
