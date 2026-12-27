@@ -87,10 +87,13 @@ public struct OfflineSpeechToText: SpeechToTextProvider, SpeechPrewarming {
     }
 
     /// What ends the listening when the cloud is out of reach and nothing here can hear.
-    public static var nobodyHears: VersaillesError {
+    public static var nobodyHears: VersaillesError { nobodyHears(preferredLanguages: Locale.preferredLanguages) }
+
+    public static func nobodyHears(preferredLanguages: [String]) -> VersaillesError {
         .unsupported(appText(
             "Não consegui falar com a voz na nuvem, e não há voz neste computador. Confira a internet ou escolha outra voz.",
-            "I couldn't reach the cloud voice, and there's no voice on this computer. Check your connection or pick another voice."))
+            "I couldn't reach the cloud voice, and there's no voice on this computer. Check your connection or pick another voice.",
+            preferredLanguages: preferredLanguages))
     }
 
     /// The sentence to show for `error`, if it is ``nobodyHears``.

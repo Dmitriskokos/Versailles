@@ -573,6 +573,10 @@ import VersaillesTestSupport
         await #expect(throws: OfflineSpeechToText.nobodyHears) { _ = try await listening.say() }
         #expect(OfflineSpeechToText.warning(for: OfflineSpeechToText.nobodyHears)?.isEmpty == false)
         #expect(voice.cloud.requests == 1)
+        #expect(OfflineSpeechToText.nobodyHears(preferredLanguages: ["pt-BR"]) == .unsupported(
+            "Não consegui falar com a voz na nuvem, e não há voz neste computador. Confira a internet ou escolha outra voz."))
+        #expect(OfflineSpeechToText.nobodyHears(preferredLanguages: ["en-US"]) == .unsupported(
+            "I couldn't reach the cloud voice, and there's no voice on this computer. Check your connection or pick another voice."))
     }
 
     /// Nothing here but the cloud says it is there: it is still waited for, as long as before.
@@ -610,5 +614,81 @@ import VersaillesTestSupport
         // The cloud request was let go: its late sound would come on top of nothing.
         for _ in 0..<1_000 where voice.cloud.repliesGivenUp == 0 { await Task.yield() }
         #expect(voice.cloud.repliesGivenUp == 1)
+    }
+
+    /// A cloud that says it is there and nothing else until told to, behind a client that gives up after the request's own limit of quiet.
+    /// Time goes by only when the test says so.
+    private final class SlowCloud: HTTPTransport, @unchecked Sendable {
+        let (arrivals, arrived) = AsyncStream<Void>.makeStream()
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<HTTPResponse, any Error>?
+        private var left: Duration = .zero
+
+        func answers(_ url: URL) async -> Bool { true }
+
+        func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    lock.withLock { waiting = continuation; left = request.timeout ?? .zero }
+                    if Task.isCancelled { end(.failure(URLError(.cancelled))) }
+                    arrived.yield()
+                }
+            } onCancel: { end(.failure(URLError(.cancelled))) }
+        }
+
+        func stream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> { AsyncThrowingStream { $0.finish() } }
+
+        func pass(_ time: Duration) {
+            if lock.withLock({ left -= time; return left <= .zero }) { end(.failure(URLError(.timedOut))) }
+        }
+
+        func answer() {
+            end(.success(HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"text":"from the cloud"}"#.utf8))))
+        }
+
+        private func end(_ result: Result<HTTPResponse, any Error>) {
+            lock.withLock { let held = waiting; waiting = nil; return held }?.resume(with: result)
+        }
+    }
+
+    /// `seconds` of sound, said to a cloud that has it and is silent, with no voice here to take over.
+    private static func dictating(_ seconds: Int) async throws -> (cloud: SlowCloud, listening: Listening, reading: Task<Void, Error>) {
+        let cloud = SlowCloud()
+        let provider = OfflineSpeechToText(
+            OpenAISpeechToTextProvider(configuration: OpenAISpeechConfiguration(), transport: cloud),
+            here: { nil }, network: NetworkLoss(clock: ManualWakeClock()),
+            wait: { try await Task.sleep(for: .seconds(3_600)) })
+        let listening = try await Listening(provider)
+        for _ in 0..<seconds {
+            try await listening.session.append(AudioChunk(format: format, data: Data(count: 32_000), hostTimeNanos: 0))
+        }
+        let session = listening.session
+        let reading = Task { try await session.finishInput() }
+        for await _ in cloud.arrivals { break }
+        return (cloud, listening, reading)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [(3, 63), (60, 120), (300, 360)])
+    func anAnswerJustInsideTheTimeOfTheSoundCounts(seconds: Int, waited: Int) async throws {
+        var (cloud, listening, reading) = try await Self.dictating(seconds)
+        cloud.pass(.seconds(waited - 1))
+        cloud.answer()
+        try await reading.value
+        #expect(try await listening.words.next()?.text == "from the cloud")
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [(3, 63), (60, 120), (300, 360)])
+    func aCloudStillSilentAfterTheTimeOfTheSoundIsGivenUp(seconds: Int, waited: Int) async throws {
+        let (cloud, _, reading) = try await Self.dictating(seconds)
+        cloud.pass(.seconds(waited))
+        await #expect(throws: OfflineSpeechToText.nobodyHears) { try await reading.value }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingDoesNotWaitForALongDictation() async throws {
+        let (_, listening, reading) = try await Self.dictating(300)
+        reading.cancel()
+        await listening.session.cancel()
+        await #expect(throws: CancellationError.self) { try await reading.value }
     }
 }

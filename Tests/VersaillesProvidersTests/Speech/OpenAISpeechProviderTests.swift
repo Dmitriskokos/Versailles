@@ -190,33 +190,35 @@ struct OpenAISpeechProviderTests {
         #expect(json.contains("\"pcm\""))
     }
 
-    @Test("STT and TTS requests carry the 30 s ceiling by default")
-    func voiceRequestsCarryTheCeiling() async throws {
-        let transport = MockHTTPTransport(routes: [
-            MockHTTPRoute(url: sttURL, response: HTTPResponse(statusCode: 200, body: Data(#"{"text":"oi"}"#.utf8))),
-            MockHTTPRoute(url: ttsURL, streamChunks: [Data([1, 0])]),
-        ])
-        let provider = OpenAISpeechToTextProvider(configuration: configuration(), transport: transport)
-        let session = try await provider.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
-        try await session.append(pcmChunk([1]))
-        try await session.finishInput()
-        await session.cancel()
-        let tts = OpenAISpeechTextToSpeechProvider(configuration: configuration(), transport: transport)
-        for try await _ in tts.synthesize("oi", voice: nil, locale: "pt-BR") {}
-        let requests = transport.recordedRequests()
-        #expect(requests.count == 2)
-        #expect(requests.allSatisfy { $0.timeout == .seconds(30) })
+    /// One second of 16 kHz mono PCM16, as N chunks of that size would be buffered.
+    private func secondsOfAudio(_ seconds: Int) -> [AudioChunk] {
+        (0..<seconds).map { _ in pcmChunk([Int16](repeating: 100, count: 16_000)) }
     }
 
-    @Test("a cloud that keeps answering is not cut by the ceiling")
-    func aSlowCloudThatAnswersIsNotCut() async throws {
+    @Test("a transcription's waiting time grows with the audio it sends")
+    func transcriptionWaitingTimeGrowsWithTheAudio() async throws {
         let transport = MockHTTPTransport(routes: [
-            MockHTTPRoute(url: ttsURL, streamChunks: [Data([1, 0]), Data([2, 0])]),
+            MockHTTPRoute(url: sttURL, response: HTTPResponse(statusCode: 200, body: Data(#"{"text":"oi"}"#.utf8))),
         ])
-        let provider = OpenAISpeechTextToSpeechProvider(configuration: configuration(), transport: transport)
-        var heard = 0
-        for try await _ in provider.synthesize("oi", voice: nil, locale: "pt-BR") { heard += 1 }
-        #expect(heard == 2)
+        let provider = OpenAISpeechToTextProvider(configuration: configuration(), transport: transport)
+        for seconds in [3, 60, 300] {
+            let session = try await provider.makeSession(locale: "pt-BR", format: AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16))
+            for chunk in secondsOfAudio(seconds) { try await session.append(chunk) }
+            try await session.finishInput()
+            await session.cancel()
+        }
+        // Never less than the 60 s every request had, then the sound itself on top.
+        #expect(transport.recordedRequests().map(\.timeout) == [.seconds(63), .seconds(120), .seconds(360)])
+    }
+
+    @Test("synthesis carries the 30 s idle value")
+    func synthesisCarriesTheIdleValue() async throws {
+        let transport = MockHTTPTransport(routes: [
+            MockHTTPRoute(url: ttsURL, streamChunks: [Data([1, 0])]),
+        ])
+        let tts = OpenAISpeechTextToSpeechProvider(configuration: configuration(), transport: transport)
+        for try await _ in tts.synthesize("oi", voice: nil, locale: "pt-BR") {}
+        #expect(transport.recordedRequests().first?.timeout == .seconds(30))
     }
 
     @Test("TTS empty text finishes without a request")
