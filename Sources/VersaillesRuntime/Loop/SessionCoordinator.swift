@@ -5465,7 +5465,8 @@ public actor SessionCoordinator {
         let mayBeAnswered = transcript.text.contains("?") || StandaloneQuestion.searchWords(transcript.text).isQuestion || LongerSentence.hasAQuestion(transcript.text)
             || LongerSentence.asksForWords(transcript.text) || turnEarlier.last.map { $0.isAboutAnAnswer || $0.asks } == true
         // What the model ends with is held against what was seen: one new round for the whole request.
-        var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system)
+        var ends = EndCheck.Watch(request: transcript.text, copiesBefore: dependencies.clipboardChanges?(), after: turnEarlier.last, system: system,
+                                  locale: transcript.locale)
 
         while let stream = currentStream, !Task.isCancelled, activeTurnGeneration == generation {
             if timeSource.now() >= turnDeadline { return reachTimeLimit(generation: generation) }
@@ -5585,7 +5586,7 @@ public actor SessionCoordinator {
                     if case let .answering(answer) = plannedStep {
                         // A step refused on the way is what the person will be told: no answer is begun over it. Nor is one that
                         // will be asked for again. A refusal waits to be whole: what comes after it may be what takes it back.
-                        guard untoldRefusal == nil, unreadableLines.isEmpty,
+                        guard untoldRefusal == nil, unreadableLines.isEmpty, ends.wrongSum(on: currentObservation?.snapshot) == nil,
                               !mayDoubt || ends.isSpent
                                 || !EndCheck.mayRefuse(answer.text) && doubt(.answer(answer.text), ends, worked: worked) == nil else { continue }
                         await showAnswer(answer, isComplete: false, generation: generation)
@@ -5759,7 +5760,10 @@ public actor SessionCoordinator {
                                 return .goesOn
                             }
                             if carried.provenance?.snapshotGeneration != step.provenance?.snapshotGeneration {
-                                diagnose("planner round=\(iteration) step kept after the screen change: its target did not change")
+                                // The number the model wrote and the one it has now, and no text of the screen.
+                                let numbers = zip(Self.elementReferences(in: step.action), Self.elementReferences(in: carried.action))
+                                    .map { " @\($0.rawValue) -> @\($1.rawValue)" }.joined()
+                                diagnose("planner round=\(iteration) step kept after the screen change: its target did not change\(numbers)")
                             }
                             step = carried
                         }
@@ -6379,6 +6383,12 @@ public actor SessionCoordinator {
                 await emitTiming(stage: .turnFinished, detail: answered ? "answered" : "failed")
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return
+            }
+            // The one new round is spent, and the number told would not be the one of the sum asked for.
+            if sawTerminal, finalAnswer != nil, ends.isSpent, ends.wrongSum(on: currentObservation?.snapshot) != nil {
+                _ = await readScreenAnew(generation: generation)
+                guard canContinueGeneration(generation) else { return }
+                if let wrong = ends.wrongSum(on: currentObservation?.snapshot) { return await tellNotDone(wrong, round: iteration, generation: generation) }
             }
             if sawTerminal, let finalAnswer { return await tellTheAnswer(finalAnswer) }
 
