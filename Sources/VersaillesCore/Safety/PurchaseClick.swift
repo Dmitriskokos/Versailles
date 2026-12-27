@@ -255,6 +255,12 @@ enum PurchaseClick {
         return goesOn(verb) && !following(order) ? .goesOn : .leads
     }
 
+    static func choosesDelivery(_ text: String) -> Bool {
+        let label = words(text)
+        guard let first = label.first, ["escolha", "escolher", "selecione", "selecionar", "choose", "select"].contains(first) else { return false }
+        return !delivering.isDisjoint(with: label) && label.dropFirst().allSatisfy { choices.contains($0) || between.contains($0) }
+    }
+
     /// "Ir para o pagamento", "Continue to shipping", "Continuar sem seguro", "Continuar lendo", "Salvar endereço": where it goes, or what it keeps.
     private static func namesTheStep(_ order: ArraySlice<String>) -> Bool {
         let rest = order.dropFirst()

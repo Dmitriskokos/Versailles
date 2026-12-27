@@ -381,10 +381,14 @@ public struct SafetyStepGate: StepGate {
             // The fields of a card are often in a page of their own, that nobody reads.
             guard snapshot.truncated && reading.mayHideAPayment(at: target, byReturn: byReturn) || first == .half && (snapshot.offscreenLeftOut == true || UnreadParts.areWith(target.element, in: snapshot)) else { return false }
         }
+        let checkout = !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking]) && PaymentReading.matters(at: target, byReturn: byReturn)
         if let piece = await look(around: target.element), !piece.truncated {
-            return first == .half || PaymentReading(seen ?? [], again: piece.elements).answer(at: target, byReturn: byReturn) == .charges
+            let nearby = PaymentReading(seen ?? [], again: piece.elements)
+            if first == .half || nearby.answer(at: target, byReturn: byReturn) == .charges { return true }
+            // A complete reading of the neighborhood is still only part of the checkout.
+            return checkout && input.snapshot?.truncated == true && nearby.mayFinishCheckout(at: target, byReturn: byReturn)
         }
-        return first == .half || PaymentReading.isATrial(target) || PaymentReading.matters(at: target, byReturn: byReturn) && !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking])
+        return first == .half || PaymentReading.isATrial(target) || checkout
     }
 
     private func around(_ element: ScreenElement?) async -> AccessibilitySnapshot? {

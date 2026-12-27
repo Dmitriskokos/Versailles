@@ -71,4 +71,14 @@ struct PaymentControlTests {
             #expect(await answer(screen, said: "clica aqui", on: false, flows: [.checkout]) == .runs)
         }
     }
+
+    @Test func aSecondLookAtJustTheButton() async {
+        for name in ["Continuar", "OK", "Avançar", "", "→"] {
+            await check(name, pays: true, at: .checkout, cut: true)
+            await check(name, pays: false, cut: true)
+        }
+        for name in ["Voltar", "Ver detalhes", "Cancelar", "Adicionar gorjeta"] {
+            await check(name, pays: false, at: .checkout, cut: true)
+        }
+    }
 }
