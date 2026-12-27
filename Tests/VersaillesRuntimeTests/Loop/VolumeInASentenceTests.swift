@@ -82,4 +82,22 @@ struct VolumeInASentenceTests {
             #expect(await voice.spokenTexts == [], "\(ran)")
         }
     }
+
+    @Test(arguments: [
+        ("ativa o modo escuro e abre o Safari", false), ("turn on dark mode and open Safari", false),
+        ("abre o Safari e ativa o modo escuro", true), ("open Safari and turn on dark mode", true),
+    ])
+    func anAppearanceAlreadySetStillOpensTheApp(_ sentence: String, _ isLast: Bool) async {
+        let apps = ReadInPiecesTests.Installed(), executor = FakeStepExecutor(), voice = FakeVoiceIO()
+        let engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: apps, system: .mac), settings: [.darkMode])
+        let session = SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(setDarkMode: { _ in .already }), gate: SafetyStepGate(), executor: executor,
+            observer: FakeObserver(), voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: apps)
+        await session.runTurn(transcript: LoopTestFixtures.asked(sentence))
+        await session.stop()
+        #expect(await executor.executedSteps.map(\.action) == [.openApplication(name: "Safari")])
+        #expect(await voice.spokenTexts == (isLast ? [SpokenMessages.alreadySo()] : []))
+    }
 }
