@@ -8,7 +8,7 @@ import Graphene from 'gi://Graphene';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
-import {advanceKey} from './key-press-motion.js';
+import {advanceKey, landingAt} from './key-press-motion.js';
 import {capsule, microphone, palette, ribbon, surface} from './look.js';
 
 const TURN = 2 * Math.PI;
@@ -421,9 +421,15 @@ export function keysIn(room, names, compact = names.length >= 4) {
 export function keycaps(names, compact = names.length >= 4, now = () => GLib.get_monotonic_time() / 1_000_000) {
     const HEIGHT = 92, CORNER = 20, TILT = -5;
     const keys = names.map(() => ({progress: 0, target: 0, from: 0, started: 0, velocity: 0}));
-    let landed = 1, frame = 0, pointer = -1, tell = () => {};
+    let frame = 0, pointer = -1, tell = () => {}, enteredAt = null;
     const monotonic = now;
     const reduced = () => !Gtk.Settings.get_default().gtk_enable_animations;
+    // Each key lands as the Mac's does: from 64 points up, with its own delay of 0.1 s for the space (`ShortcutKeycap`).
+    const landed = (i, at) => {
+        if (reduced() || enteredAt === null) return 1;
+        const wait = /^(espaço|space)$/i.test(names[i]) && !keys[i].target ? .1 : 0;
+        return Math.min(1, Math.max(0, landingAt(at - enteredAt - wait)));
+    };
     const blend = (from, to, amount) => {
         const out = [0, 0, 0];
         for (let i = 0; i < 3; i++) out[i] = Math.round((from >> (8 * (2 - i)) & 255) * (1 - amount) + (to >> (8 * (2 - i)) & 255) * amount);
@@ -434,7 +440,8 @@ export function keycaps(names, compact = names.length >= 4, now = () => GLib.get
         frame = 0;
     };
     const drawNow = now => {
-        let moving = false;
+        // The landing ends after 1.5 s: from then on nothing asks for a frame.
+        let moving = enteredAt !== null && !reduced() && now - enteredAt < 1.5;
         for (const key of keys) {
             if (key.progress === key.target && !key.velocity) continue;
             const {progress, velocity} = advanceKey(key, now);
@@ -482,16 +489,21 @@ export function keycaps(names, compact = names.length >= 4, now = () => GLib.get
             const across = widths[i], height = compact ? 68 : HEIGHT, corner = compact ? 14 : CORNER;
             const colour = Math.max(0, Math.min(1, keys[i].progress));
             const progress = reduced() ? 0 : keys[i].progress, depth = Math.max(0, progress);
-            const drop = reduced() ? 0 : -64 * (1 - landed) + 10 * progress;
+            const arrived = landed(i, monotonic());
+            const drop = reduced() ? 0 : -64 * (1 - arrived) + 10 * progress;
+            // The whole key fades in as it lands (`.opacity(landed)`): it is drawn in a group and painted with that opacity.
+            if (arrived < 1) cr.pushGroup();
             const top = blend(dark ? 0x373f50 : 0xfafcff, 0x2559b1, colour);
             const base = blend(dark ? 0x1a1f2a : 0xa9b5c8, GRAPHITE, colour);
             cr.save();
             cr.translate(x + across / 2, drop);
             cr.rotate((compact ? -3 : TILT) * TURN / 360);
             cr.translate(-across / 2, -height / 2);
-            shadow(cr, 0, 3 - 2 * depth, across, height, corner,
-                [0, 0, 0, .12 - .06 * depth], Math.max(0, 8 - 5 * depth));
-            capsule(cr, 0, 7 * (1 - depth), across, height, corner);
+            // The base sits `travel` (10) below the face when it is up, and its shadow is 4 below it, as on the Mac.
+            const side = 10 * (1 - depth);
+            shadow(cr, 0, side + 4 - 3 * depth, across, height, corner,
+                [0, 0, 0, .22 - .10 * depth], Math.max(0, 5 - 3 * depth));
+            capsule(cr, 0, side, across, height, corner);
             paint(cr, base);
             cr.fill();
             capsule(cr, 0, 0, across, height, corner);
@@ -511,6 +523,10 @@ export function keycaps(names, compact = names.length >= 4, now = () => GLib.get
             paint(cr, colour > .55 || dark ? 0xffffff : 0x142037);
             write(cr, area, name, [...name].length === 1 ? (compact ? 27 : 34) : (compact ? 16 : 20), 500, across / 2, height / 2);
             cr.restore();
+            if (arrived < 1) {
+                cr.popGroupToSource();
+                cr.paintWithAlpha(arrived);
+            }
             x += across + gap;
         });
     });
@@ -567,7 +583,10 @@ export function keycaps(names, compact = names.length >= 4, now = () => GLib.get
         controllers = [];
     });
     watchPointer();
-    springIn(art, .74, 170, value => { landed = value; });
+    art.connect('map', () => {
+        enteredAt = monotonic();
+        animate();
+    });
     // It has a name: the keys, which are only drawn.
     art.accessible_role = Gtk.AccessibleRole.IMG;
     return art;
