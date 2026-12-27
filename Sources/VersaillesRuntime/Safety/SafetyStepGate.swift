@@ -566,7 +566,9 @@ public struct SafetyStepGate: StepGate {
         // What the person is writing says nothing of the page.
         let mayPay = isPressed && PaymentReading.matters(at: target, byReturn: typesReturn)
         let payment = mayPay ? input.snapshot.map { input.reading.payment(in: $0, focus: focusedSnapshotElement) } : nil
-        let reading = payment?.reading, seen = payment?.elements
+        let hasBill = !typesReturn && target.isInsidePage && !target.editsDocuments && target.sensitiveFlows.isDisjoint(with: [.messaging])
+            && payment?.group != nil && payment?.group == element?.parent
+        let reading = hasBill ? nil : payment?.reading, seen = payment?.elements
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
@@ -577,7 +579,8 @@ public struct SafetyStepGate: StepGate {
             target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: seen ?? snapshot.elements, reading: reading)
         }
         // Return in a field presses its button. When none is known, or it says nothing of paying, the form may still be the one that pays.
-        if mayPay, !target.onlyLeavesTheCart {
+        if hasBill { target.tellsItCharges = true }
+        else if mayPay, !target.onlyLeavesTheCart {
             if let button = target.returnButton {
                 var there = target
                 there.element = button

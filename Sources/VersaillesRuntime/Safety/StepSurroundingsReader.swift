@@ -260,7 +260,7 @@ struct StepSurroundingsReader {
     /// question shows, to be asked again after the yes.
     static func fieldsSent(by step: ActionStep, from target: ScreenElement, in snapshot: AccessibilitySnapshot) -> [ScreenElement] {
         let reader = StepSurroundingsReader(
-            step: step, target: target, focus: nil, flows: [], again: nil, snapshot: snapshot, tree: ScreenTree(snapshot))
+            step: step, target: target, focus: nil, flows: [], again: nil, snapshot: snapshot, reading: GateReading())
         let place = reader.place(of: target)
         let fields = ([target] + place.filter { $0.id != target.id }).filter(reader.isATextBox).filter { !SurfaceClassifier.isSecureTextField($0) }.prefix(4)
         let box = isTextInput(target) ? target : reader.theOnlyText(among: place)?.box
@@ -508,7 +508,7 @@ struct StepSurroundingsReader {
     // MARK: - What goes besides a text
 
     static func isSomethingChosen(for button: ScreenElement, by step: ActionStep, in snapshot: AccessibilitySnapshot) -> Bool {
-        StepSurroundingsReader(step: step, target: button, focus: nil, flows: [], again: nil, snapshot: snapshot, tree: ScreenTree(snapshot))
+        StepSurroundingsReader(step: step, target: button, focus: nil, flows: [], again: nil, snapshot: snapshot, reading: GateReading())
             .isSomethingChosen(for: button)
     }
 

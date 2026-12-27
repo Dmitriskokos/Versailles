@@ -9,10 +9,27 @@ final class GateReading: @unchecked Sendable {
     private var payment: Payment?
     var hasReadPayment: Bool { lock.withLock { payment != nil } }
 
-    struct Payment {
+    final class Payment: @unchecked Sendable {
         let focus: ElementID?
         let elements: [ScreenElement]
-        let reading: PaymentReading
+        let group: ElementID?
+        private let lock = NSLock()
+        private var complete: PaymentReading?
+
+        init(focus: ElementID?, elements: [ScreenElement]) {
+            self.focus = focus
+            self.elements = elements
+            group = PaymentReading.paymentGroup(in: elements)
+        }
+
+        var reading: PaymentReading {
+            lock.withLock {
+                if let complete { return complete }
+                let result = PaymentReading(elements)
+                complete = result
+                return result
+            }
+        }
     }
 
     func tree(in snapshot: AccessibilitySnapshot) -> ScreenTree {
@@ -37,7 +54,7 @@ final class GateReading: @unchecked Sendable {
         lock.withLock {
             if let payment, payment.focus == focus?.id { return payment }
             let elements = DialogText.withoutTheDraft(in: focus, of: snapshot).elements
-            let result = Payment(focus: focus?.id, elements: elements, reading: PaymentReading(elements))
+            let result = Payment(focus: focus?.id, elements: elements)
             payment = result
             return result
         }

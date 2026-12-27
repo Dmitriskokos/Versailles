@@ -125,6 +125,20 @@ public struct PaymentReading: Sendable {
     /// Whether what `target` says leaves it to the page. Only then is the page worth reading.
     public static func matters(at target: TargetContext, byReturn: Bool) -> Bool { target.element.map { byReturn || PurchaseClick.says($0, on: target) != .leads } == true }
 
+    /// An amount immediately followed by a masked card under the same parent is enough to ask.
+    /// The complete reading is still needed to bind approval to all amounts and installments.
+    public static func paymentGroup(in elements: [ScreenElement]) -> ElementID? {
+        for index in elements.indices.reversed() where index > 0 {
+            let card = elements[index]
+            guard card.role == .staticText, let text = card.value, text.contains("•") || text.contains("*"),
+                  let parent = card.parent, elements[index - 1].parent == parent,
+                  elements[index - 1].role == .staticText, let total = elements[index - 1].value else { continue }
+            let amount = Said(total), number = Said(text)
+            if isATotal(amount), isToPay(amount), showsACard(number), !isPaid(number), !isPaid(amount) { return parent }
+        }
+        return nil
+    }
+
     /// Whether `target` is a trial, which charges later.
     public static func isATrial(_ target: TargetContext) -> Bool { target.element.map { PurchaseClick.says($0, on: target) == .isATrial } == true }
 
