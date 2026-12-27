@@ -179,6 +179,16 @@ struct SystemWordsTests {
             == "Para usar a sua assinatura do Claude, aceite antes o aviso em Ajustes › Provedores.")
     }
 
+    @Test func a404DoesNotClaimTheModelDoesNotExist() {
+        let notFound = VersaillesError.http(status: 404, bodyPreview: "")
+        let pt = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .mac)
+        let en = SpokenMessages.textModelFailure(notFound, preferredLanguages: ["en-US"], on: .mac)
+        #expect(pt == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Ajustes › Provedores.")
+        #expect(en == "The provider couldn't find that model or address. Check both in Settings › Providers.")
+        #expect(SpokenMessages.textModelFailure(notFound, preferredLanguages: ["pt-BR"], on: .windows)
+            == "O provedor não achou esse modelo nem esse endereço. Confira os dois em Configurações › Provedores.")
+    }
+
     @Test func windowsLocalModeOnlyDoesNotSendToTheDecisionGroup() {
         let pt = SpokenMessages.localModeOnly(preferredLanguages: ["pt-BR"], on: .windows)
         let en = SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .windows)

@@ -407,8 +407,8 @@ public enum SpokenMessages: Sendable {
                 : "The text model refused the request for lack of credits or plan. Check your provider account."
         case .http(404, _):
             return pt
-                ? "O modelo de texto escolhido não existe para essa chave. Confira o nome do modelo em \(providersPage(system))."
-                : "The chosen text model does not exist for this key. Check the model name in Settings › Providers."
+                ? "O provedor não achou esse modelo nem esse endereço. Confira os dois em \(providersPage(system))."
+                : "The provider couldn't find that model or address. Check both in Settings › Providers."
         case .http(429, _):
             return pt
                 ? "O modelo de texto atingiu o limite. Espere um minuto; se continuar, tente amanhã ou use outro modelo."
