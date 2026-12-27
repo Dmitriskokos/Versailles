@@ -271,12 +271,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     /// One session, put together and not yet the one of the app.
-    struct Parts {
+    private struct Parts {
         let coordinator: SessionCoordinator, voice: Voice
-        /// Nil with the router of a test.
-        let fastPath: FastPathEngine?
-        /// There is a model to ask what the grammar does not tell.
-        let hasTextModel: Bool
+        let fastPath: FastPathEngine
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -335,7 +332,6 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     let answerVoices: WindowsVoiceModels? = WindowsVoiceModels(models: [.answers], key: WindowsVoiceModels.answerChoiceKey)
     var answerVoice: LinuxAnswerVoice?
     var fastPath: FastPathEngine?
-    var hasTextModel = false
     var readingApplications: Task<Void, Never>?
     var lastReading: ContinuousClock.Instant?
     private var rebuilding: Task<Void, Never>?
@@ -472,38 +468,19 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     private func buildSession() async {
-        let parts = await makeSession(events: eventBus)
-        use(parts)
-        listeningVolume.recover()
-        await follow(parts)
-        await parts.coordinator.start(monitorVoice: false)
-        sessionLock.withLock { (session, building) = (parts.coordinator, nil) }
-        await applyWake()
-    }
-
-    private func use(_ parts: Parts) {
+        let parts = await makeSession()
         stateLock.withLock {
             (voiceState.called, canListen, stopListener) = (parts.voice.io, parts.voice.hears, parts.voice.stopListener)
             voiceState.speechToText = parts.voice.speechToText
-            (fastPath, hasTextModel) = (parts.fastPath ?? fastPath, parts.hasTextModel)
+            fastPath = parts.fastPath
         }
-    }
-
-    private func follow(_ parts: Parts, told: AsyncStream<AgentEvent>? = nil) async {
+        listeningVolume.recover()
         let events = await eventBus.subscribe()
         listeningTask?.cancel()
-        listeningTask = await follow(parts.coordinator, events, told: told)
-    }
-
-    /// The words another session judged are a request after all: it is the app's from here on. `told`: what it did so far.
-    func goOn(with parts: Parts, told: AsyncStream<AgentEvent>) {
-        let before = sessionLock.withLock { () -> SessionCoordinator? in
-            defer { session = parts.coordinator }
-            return session
-        }
-        use(parts)
-        Task { await follow(parts, told: told) }
-        Task { await before?.stop(quietly: true) }
+        listeningTask = await follow(parts.coordinator, events)
+        await parts.coordinator.start(monitorVoice: false)
+        sessionLock.withLock { (session, building) = (parts.coordinator, nil) }
+        await applyWake()
     }
 
     /// Never the words: what is written of an event is in `WindowsTrace`.
@@ -513,8 +490,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         sessionLock.withLock { session }
     }
 
-    /// `mayTakeWordsInDoubt`: as `SessionCoordinator.Dependencies.mayTakeWordsInDoubt`.
-    func makeSession(events: EventBus, mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil) async -> Parts {
+    private func makeSession() async -> Parts {
         // The first request may be for an app of the Store.
         await stateLock.withLock { readingApplications }?.value
         let (registry, keyProblem) = await buildRegistry()
@@ -536,18 +512,17 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             voice: voice.io,
             overlay: HumanOverlay(base: overlayWhileSpeaking()),
             journal: journal,
-            eventBus: events,
+            eventBus: eventBus,
             userActivity: filteredActivity(),
             diagnostics: { WindowsTrace.log($0) },
             stopListener: voice.stopListener,
             recentRequest: recentRequest
         )
-        dependencies.mayTakeWordsInDoubt = mayTakeWordsInDoubt
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
         connectPresence(to: &dependencies)
         return Parts(coordinator: SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver),
-                     voice: voice, fastPath: fastPath, hasTextModel: hooks.router != nil || engine.generator != nil)
+                     voice: voice, fastPath: fastPath)
     }
 
     func makeFastPath(over applications: any FastPathApplicationResolving) -> FastPathEngine {
