@@ -834,6 +834,13 @@ public enum SpokenMessages: Sendable {
         }
     }
 
+    /// The participle agrees with the item's article, as `ItemRequest.item(named:…)` writes it.
+    static func itemParticiple(_ action: ItemRequest.Action, item: String) -> (word: String, isFeminine: Bool) {
+        let isFeminine = item.hasPrefix("a ")
+        let stem = action == .save ? "salv" : "curtid"
+        return (stem + (isFeminine ? "a" : "o"), isFeminine)
+    }
+
     /// The same, when part of the page was not read: only what other people see is in doubt then (`ItemButtonFinder.mayBeAnother`).
     /// It keeps the item in view, so the person can judge whether there may be another one.
     static func itemSeenAlreadySo(_ request: ItemRequest, _ item: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
@@ -842,10 +849,11 @@ public enum SpokenMessages: Sendable {
             guard let first = sentence.first, first.isLetter else { return sentence }
             return first.uppercased() + sentence.dropFirst()
         }
+        let participle = itemParticiple(request.action, item: item)
         let said: String = switch (request.action, request.undoes) {
-        case (.like, false): pt ? "\(headed(item)) já está curtido." : "\(headed(item)) is already liked."
-        case (.like, true): pt ? "\(headed(item)) não está curtido." : "\(headed(item)) isn't liked."
-        case (.save, false): pt ? "\(headed(item)) já está salvo." : "\(headed(item)) is already saved."
+        case (.like, false): pt ? "\(headed(item)) já está \(participle.word)." : "\(headed(item)) is already liked."
+        case (.like, true): pt ? "\(headed(item)) não está \(participle.word)." : "\(headed(item)) isn't liked."
+        case (.save, false): pt ? "\(headed(item)) já está \(participle.word)." : "\(headed(item)) is already saved."
         case (.save, true): pt ? "\(headed(item)) não está nos itens salvos." : "\(headed(item)) isn't in your saved items."
         case (.repost, false): pt ? "Você já repostou \(item)." : "You already reposted \(item)."
         case (.repost, true): pt ? "Você não repostou \(item)." : "You haven't reposted \(item)."
@@ -853,8 +861,14 @@ public enum SpokenMessages: Sendable {
         case (.follow, false): pt ? "Você já segue \(item)." : "You already follow \(item)."
         case (.follow, true): pt ? "Você não segue \(item)." : "You don't follow \(item)."
         }
-        let doubt = pt ? "Pode haver outro." : "There may be another one."
+        let doubt = pt ? (participle.isFeminine ? "Pode haver outra." : "Pode haver outro.") : "There may be another one."
         return said + " " + doubt
+    }
+
+    /// The page's name as the half-read doubt shows it: one line, at most 40 characters.
+    static func shownItem(named name: String, isPerson: Bool, for request: ItemRequest, portuguese: Bool) -> String {
+        let oneLine = name.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return request.item(named: shortened(oneLine, maxCharacters: 40), isPerson: isPerson, portuguese: portuguese)
     }
 
     /// Several items fit as well: nothing is pressed until the person says which.
