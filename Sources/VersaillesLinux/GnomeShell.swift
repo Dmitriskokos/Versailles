@@ -185,17 +185,41 @@ struct GnomeShell: Sendable {
     /// None while the system asks the person something: that is only for them, and what is behind it waits.
     func state() async throws -> ShellState { try await call("Windows", as: ShellState.self).whenFree() }
 
+    /// What the windows drew around the last picture. Nil from an older extension.
+    func drawn() async -> ShellDrawn? { try? await call("Drawn", as: ShellDrawn.self) }
+
     /// Whether the extension answers this program.
     func answers() async -> Bool { (try? await call("Windows", as: ShellState.self)) != nil }
 
     /// The whole desktop as a PNG, by a socket of its own, which nothing else can open: it never becomes a file.
     func picture(cursor: Bool) async throws -> Data {
+        let data = await (try picture("Picture", [.handle(0), .flag(cursor)])).value
+        guard !data.isEmpty else { throw VersaillesError.system(operation: "capture.read", code: 0) }
+        return data
+    }
+
+    /// Only `area` of the desktop, painted at `scale`. It is painted when this returns, and still being written down: what comes is empty when
+    /// part of it did not arrive. Nil from an older extension, which only knows how to give it whole.
+    func picture(of area: Rect, scale: Double, cursor: Bool) async throws -> Task<Data, Never>? {
+        let sides = [area.minX, area.minY, area.size.width, area.size.height].map { BusArgument.int(Int32($0.rounded())) }
+        do {
+            return try await picture("PictureOf", [.handle(0), .flag(cursor), .tuple(sides), .number(scale)])
+        } catch VersaillesError.system(_, Self.unknownMethod) { return nil }
+    }
+
+    /// `G_DBUS_ERROR_UNKNOWN_METHOD`.
+    private static let unknownMethod: Int32 = 19
+
+    private func picture(_ method: String, _ arguments: [BusArgument]) async throws -> Task<Data, Never> {
         var ends: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends) == 0 else {
             throw VersaillesError.system(operation: "capture.memory", code: errno)
         }
         let (ours, theirs) = (ends[0], ends[1])
-        async let picture = withCheckedContinuation { done in
+        // Whoever writes it down may stop in the middle and keep its end open.
+        var most = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(ours, SOL_SOCKET, SO_RCVTIMEO, &most, socklen_t(MemoryLayout<timeval>.size))
+        let picture = Task { await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 var data = Data(), part = [UInt8](repeating: 0, count: 1 << 18), count = 0
                 repeat {
@@ -207,15 +231,13 @@ struct GnomeShell: Sendable {
                 // Part of a picture is none.
                 done.resume(returning: isWhole ? data : Data())
             }
-        }
-        let written = await Result { try await bus.call(Self.name, Self.path, Self.name, "Picture", [.handle(0), .flag(cursor)], files: [theirs], timeout: .seconds(5)) }
-        // Whoever still has a copy of that end, nothing more comes from it.
-        shutdown(theirs, Int32(SHUT_WR))
+        } }
+        let written = await Result { try await bus.call(Self.name, Self.path, Self.name, method, arguments, files: [theirs], timeout: .seconds(5)) }
+        // Whoever still has a copy of that end, nothing more comes from it. A picture of a screen is still coming.
+        if method == "Picture" || (try? written.get()) == nil { shutdown(theirs, Int32(SHUT_WR)) }
         close(theirs)
-        let data = await picture
         _ = try written.get()
-        guard !data.isEmpty else { throw VersaillesError.system(operation: "capture.read", code: 0) }
-        return data
+        return picture
     }
 
     /// What the extension tells this program and no other, while it may still be acted on.

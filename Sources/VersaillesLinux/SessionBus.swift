@@ -53,6 +53,8 @@ enum BusValue: Sendable, Equatable {
 
 enum BusArgument: Sendable {
     case text(String), int(Int32), unsigned(UInt32), number(Double), flag(Bool), handle(Int32), texts([String])
+    /// Several together as one, `(iiii)`.
+    indirect case tuple([BusArgument])
     /// Anything else, written as GLib writes it: `("(ai)", "([1, 2],)")`. Only for texts of this program, never of a person.
     case written(type: String, String)
     /// A value inside a box, as setting a property wants it.
@@ -70,6 +72,8 @@ enum BusArgument: Sendable {
             texts.map { g_variant_new_string($0) as OpaquePointer? }.withUnsafeBufferPointer {
                 g_variant_new_array(Self.textType, $0.baseAddress, gsize($0.count))
             }
+        case let .tuple(parts):
+            parts.map { $0.variant as OpaquePointer? }.withUnsafeBufferPointer { g_variant_new_tuple($0.baseAddress, gsize($0.count)) }
         case let .written(type, text):
             g_variant_parse(g_variant_type_new(type), text, nil, nil, nil)
         case let .boxed(value): g_variant_new_variant(value.variant)

@@ -135,6 +135,25 @@ struct ShellChannelTests {
         await #expect(throws: VersaillesError.self) { try await GnomeShell(bus: broken.way).picture(cursor: false) }
     }
 
+    @Test("Only one screen is asked for, already small; an older extension does not know how, and one that refuses is not an older one")
+    func pictureOfAScreen() async throws {
+        let area = Rect(x: 1600, y: 0, width: 1920, height: 1080), drawn = Data([1, 2, 3])
+        let extensionOfGnome = FakeShell(picture: drawn)
+        #expect(try await GnomeShell(bus: extensionOfGnome.way).picture(of: area, scale: 0.5, cursor: false)?.value == drawn)
+        #expect(extensionOfGnome.everythingAsked == [.init(method: "PictureOf", arguments: "1600 0 1920 1080 0.5")])
+        #expect(try await GnomeShell(bus: FakeShell(picture: drawn, isOld: true).way).picture(of: area, scale: 0.5, cursor: false) == nil)
+        await #expect(throws: VersaillesError.self) { try await GnomeShell(bus: FakeShell().way).picture(of: area, scale: 0.5, cursor: false) }
+    }
+
+    @Test("The picture of a screen is there to check against before it is written down")
+    func paintedBeforeWritten() async throws {
+        let drawn = Data([1, 2, 3]), whenToWrite = DispatchSemaphore(value: 0)
+        let extensionOfGnome = FakeShell(picture: drawn, whenToWrite: whenToWrite)
+        let picture = try #require(try await GnomeShell(bus: extensionOfGnome.way).picture(of: Rect(x: 0, y: 0, width: 800, height: 600), scale: 0.5, cursor: false))
+        whenToWrite.signal()
+        #expect(await picture.value == drawn)
+    }
+
     @Test("A socket of another program is not taken for the extension")
     func impostor() {
         var ends: [Int32] = [-1, -1]
