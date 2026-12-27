@@ -567,7 +567,12 @@ public struct ProviderConnectionTester: Sendable {
         _ models: [ProviderModelInfo], keepingOrder: Bool = false
     ) -> [ProviderModelInfo] {
         var seen = Set<String>()
-        let unique = models.filter { seen.insert($0.id).inserted }
+        // A name that could not be saved, for it looks like a key, is not offered either.
+        let unique = models.filter { !SecretHeuristics.containsSuspectedSecret($0.id) && seen.insert($0.id).inserted }.map { model in
+            var model = model
+            if model.displayName.map(SecretHeuristics.containsSuspectedSecret) == true { model.displayName = nil }
+            return model
+        }
         if keepingOrder { return unique }
         return unique.sorted {
             let left = $0.id.lowercased(), right = $1.id.lowercased()

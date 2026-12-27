@@ -403,6 +403,7 @@ enum SecretHeuristics {
     /// Known plaintext credential patterns (never echoed in errors).
     private static let knownSecretPatterns: [String] = [
         #"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
+        #"(?i)qg-sk-\S"#,
         #"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]{4,}"#,
         #"(?i)(?:[?&]|^)(?:api[_\-]?key|key|token|access[_\-]?token|secret)=[^&\s]+"#,
         #"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"#,
@@ -1402,18 +1403,22 @@ public struct ConfigurationStore: Sendable {
             return original
         }
         let destination = SharedKeyService.quebraGalho.secretRef
+        /// The key in `ref`, unless it was typed for another address: nobody of the service reads it there.
+        func ownKey(in ref: SecretRef) async throws -> Secret? {
+            guard let key = try await secrets.secret(for: ref), !key.reveal().isEmpty else { return nil }
+            let went = moved.contains { $0.from.name.lowercased() == ref.name.lowercased() }
+                && !original.providers.contains { $0.secretRef == ref && $0.borrowedKey == nil }
+            return went && !key.reveal().hasPrefix("qg-sk-") ? nil : key
+        }
         do {
-            var kept = try await secrets.secret(for: destination)
             // A key of QuebraGalho says so and stays; another one saved there was typed for these addresses, and goes with them.
             // Nothing tells whose key the one of OpenCode is: it stays, and the person pastes theirs again.
-            let borrowers = moved.filter { $0.service == .quebraGalho }
-            if !borrowers.isEmpty, let foreign = kept, !foreign.reveal().hasPrefix("qg-sk-") {
-                for borrower in borrowers { try await secrets.setSecret(foreign, for: borrower.own) }
-                // With nobody of the service reading it, the old option brings its own.
-                if !original.providers.contains(where: { $0.secretRef == destination && $0.borrowedKey == nil }) { kept = nil }
+            for borrower in moved where borrower.service == .quebraGalho {
+                if let key = try await secrets.secret(for: borrower.from), !key.reveal().isEmpty, !key.reveal().hasPrefix("qg-sk-") {
+                    try await secrets.setSecret(key, for: borrower.own)
+                }
             }
-            if kept?.reveal().isEmpty != false,
-               let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
+            if try await ownKey(in: destination) == nil, let key = try await ownKey(in: ProvidersConfiguration.oldQuebraGalhoKey) {
                 try await secrets.setSecret(key, for: destination)
             }
             try save(upgraded)

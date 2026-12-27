@@ -221,6 +221,8 @@ struct WindowsQuebraGalhoSettingsTests {
         func say(_ pt: String, _ en: String) -> String { language == "pt-BR" ? pt : en }
         let bench = try await opened(language, saved: [.jev(), .quebraGalho(), .quebraGalhoDecision()])
         defer { bench.end() }
+        // A key of its own: signing out ends it for the other tests too.
+        try bench.serve(token: (200, #"{"access_token":"qg-sk-fake_to_sign_out_\#(language)"}"#))
         await bench.take("provider.edit:quebragalho\t")
         #expect(await bench.settings.providersPage.button("provider.quebragalho.signIn")?.look == .plain, "Enter in the model field saves, as before")
         await bench.signIn()
@@ -278,7 +280,10 @@ struct WindowsQuebraGalhoSettingsTests {
         let bench = try await opened(saved: [.jev(), .quebraGalho().withModel("writer")])
         defer { bench.end() }
         bench.defaults.set("Versailles · PC com Windows", forKey: "quebraGalho.signIn.name")
-        try await bench.secrets.setSecret(Secret(issued), for: SharedKeyService.quebraGalho.secretRef)
+        // Not the key of the other tests: one of them signs out of it.
+        let key = Secret("qg-sk-fake_of_another_day")
+        bench.defaults.set(QuebraGalhoAccount.mark(of: key), forKey: "quebraGalho.signIn.mark")
+        try await bench.secrets.setSecret(key, for: SharedKeyService.quebraGalho.secretRef)
         await bench.take("provider.edit:quebragalho\t")
         await pollWhile { await bench.settings.quebraGalho.catalog == nil }
         let lines = await bench.settings.providersPage

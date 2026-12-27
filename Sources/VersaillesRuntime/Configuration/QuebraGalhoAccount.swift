@@ -83,6 +83,14 @@ public final class QuebraGalhoAccount {
     private var attempt = 0
     private var beforeSignIn: Phase = .signedOut
     private static let nameKey = "quebraGalho.signIn.name"
+    private static let markKey = "quebraGalho.signIn.mark"
+    /// Of the key that `connected` speaks of.
+    private var mark: String?
+
+    /// Tells one key from another without keeping it (FNV-1a): the name of an account is only shown with the key it came with.
+    nonisolated static func mark(of key: Secret) -> String {
+        String(key.reveal().utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)
+    }
 
     /// `open` tells whether the browser took the link. `changed` runs when the key comes or goes, and `modelsLoaded` when
     /// the list of what the key allows arrives: the moment to save `state.replacements(in:)`. `stateChanged` runs at every step, for a
@@ -104,6 +112,7 @@ public final class QuebraGalhoAccount {
         // An old failure says nothing to who opens the page again, except for a key still to be revoked.
         if case let .failed(reason) = phase, reason != .revokeManually { phase = .signedOut }
         guard let name = defaults.string(forKey: Self.nameKey) else { return }
+        mark = defaults.string(forKey: Self.markKey)
         do {
             let key = try await client.secrets.secret(for: QuebraGalhoSignIn.reference)
             guard work == nil, !Task.isCancelled else { return }
@@ -111,6 +120,8 @@ public final class QuebraGalhoAccount {
                 phase = .reconnect
                 return
             }
+            // Another key took its place: it works as a pasted one does.
+            guard key.map(Self.mark) == mark else { return forgetLogin() }
             // A command already found out that this key is over.
             if QuebraGalhoAPI.isRefused(key) { return requireReconnect() }
         } catch {
@@ -133,14 +144,17 @@ public final class QuebraGalhoAccount {
             // A cancelled attempt may still be revoking the key that had just arrived.
             await previous?.value
             do {
-                let name = try await client.signIn(clock: clock) { approval in
+                let grant = try await client.signIn(clock: clock) { approval in
                     phase = .waiting(approval)
                     show(approval)
                 }
-                defaults.set(name, forKey: Self.nameKey)
+                // The mark goes last: until then the name does not match the key, and is not shown.
+                mark = Self.mark(of: grant.key)
+                defaults.set(grant.name, forKey: Self.nameKey)
+                defaults.set(mark, forKey: Self.markKey)
                 notice = nil
                 catalog = nil
-                phase = .connected(name)
+                phase = .connected(grant.name)
                 await changed()
             } catch {
                 let failure = error as? QuebraGalhoSignIn.Failure ?? .unavailable
@@ -188,7 +202,8 @@ public final class QuebraGalhoAccount {
         work = Task {
             defer { work = nil }
             do {
-                let confirmed = try await client.signOut()
+                let mark = mark
+                let confirmed = try await client.signOut { Self.mark(of: $0) == mark }
                 forgetLogin()
                 if !confirmed {
                     notice = say("A chave foi apagada deste aparelho. Revogue-a também no painel do QuebraGalho.",
@@ -204,6 +219,8 @@ public final class QuebraGalhoAccount {
 
     public func forgetLogin() {
         defaults.removeObject(forKey: Self.nameKey)
+        defaults.removeObject(forKey: Self.markKey)
+        mark = nil
         phase = .signedOut
         catalog = nil
         notice = nil

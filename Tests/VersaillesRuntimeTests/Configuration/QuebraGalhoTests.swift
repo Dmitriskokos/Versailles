@@ -71,12 +71,40 @@ struct QuebraGalhoTests {
             let loaded = try await store.loadIfPresent(migratingKeysIn: InMemorySecretStore())
             #expect(loaded?.providers == [decision, .quebraGalho(model: "old-model", priority: 91, enabled: false)])
         }
-        // Edited to another server: it is no QuebraGalho, and its key stays where it is.
+    }
+
+    /// The old option edited to another server is no QuebraGalho: its key goes with it, and never to the service.
+    @Test(arguments: [false, true]) func anEditedOldOptionTakesItsKeyAlong(withAnother: Bool) async throws {
+        let old = ProvidersConfiguration.oldQuebraGalhoKey, key = Secret("key-of-the-proxy")
         var proxy = legacy()
         proxy.baseURL = URL(string: "https://proxy.example")
-        try await withFile([proxy]) { store in
-            let loaded = try await store.loadIfPresent(migratingKeysIn: InMemorySecretStore())
-            #expect(loaded?.providers == [proxy])
+        let vault = InMemorySecretStore(secrets: [old: key])
+        if withAnother { try await vault.setSecret(Secret("key-of-the-other"), for: shared) }
+        try await withFile([proxy] + (withAnother ? [custom("https://other.example/v1")] : [])) { store in
+            let loaded = try #require(try await store.loadIfPresent(migratingKeysIn: vault))
+            let own = try #require(loaded.providers[0].secretRef)
+            #expect(!SharedKeyService.quebraGalho.references.contains(own))
+            proxy.secretRef = own
+            #expect(loaded.providers[0] == proxy)
+            #expect(try await vault.secret(for: own) == key)
+            #expect(try await vault.secret(for: shared) == nil)
+            #expect(try await vault.secret(for: old) == nil)
+            if withAnother { #expect(try await vault.secret(for: #require(loaded.providers[1].secretRef)) == Secret("key-of-the-other")) }
+        }
+    }
+
+    /// The key of the old option stays in the vault after it was converted, and is not for whoever takes its name.
+    @Test func aNewProviderNeverStartsOnTheKeyOfTheOldOption() async throws {
+        let old = ProvidersConfiguration.oldQuebraGalhoKey
+        let vault = InMemorySecretStore(secrets: [old: Secret("qg-sk-old")])
+        try await withFile([legacy()]) { store in
+            var list = try #require(try await store.loadIfPresent(migratingKeysIn: vault))
+            #expect(try await vault.secret(for: old) == Secret("qg-sk-old"))
+            let added = try list.addOpenAICompatible(displayName: "QuebraGalho Anthropic", baseURL: #require(URL(string: "https://proxy.example/v1")), model: "m")
+            #expect(try await vault.secret(for: #require(added.secretRef)) == nil)
+            let transport = MockHTTPTransport()
+            #expect(await ProviderConnectionTester(secretStore: vault, transport: transport).test(added).failure == .missingSecret)
+            #expect(transport.recordedRequests().isEmpty)
         }
     }
 
@@ -241,7 +269,8 @@ struct QuebraGalhoTests {
         }
     }
 
-    @Test(arguments: ["https://api.quebragalho.dev", "https://proxy.example/v1", "https://api.quebragalho.dev:443/v1"], ["QuebraGalho", "OpenCode"])
+    @Test(arguments: ["https://api.quebragalho.dev", "https://proxy.example/v1", "https://api.quebragalho.dev:443/v1"],
+          ["QuebraGalho", "OpenCode", "QuebraGalho Anthropic"])
     func aProviderNamedAsAServiceCanBeAdded(address: String, name: String) async throws {
         guard let url = URL(string: address) else { return }
         for anthropic in [true, false] {
@@ -310,7 +339,7 @@ struct QuebraGalhoTests {
     /// Neither the test of the connection nor a command: only that entry stops, and the others go on.
     @Test(arguments: SharedKeyService.allCases, SharedKeyService.Use.allCases)
     func aSharedKeyCannotBeSentToAnotherOrigin(service: SharedKeyService, use: SharedKeyService.Use) async throws {
-        for name in [service.secretRef.name, service.secretRef.name.lowercased()] {
+        for name in service.references.flatMap({ [$0.name, $0.name.lowercased()] }) {
             var entry = service.preset(use)
             entry.baseURL = URL(string: "https://other.example/v1")
             entry.secretRef = SecretRef(name: name)
