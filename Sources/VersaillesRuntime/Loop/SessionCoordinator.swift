@@ -1688,6 +1688,11 @@ public actor SessionCoordinator {
 
         // 2. Check pending confirmation rule ("sim"/"não") BEFORE treating a final utterance as barge-in.
         let answer: (PendingConfirmation) async -> StretchEnd = { [self] pending in
+            // Not even a no, nor another request in its place: said again, louder, it counts.
+            if transcript.wasRaised {
+                await sayHowToAnswer(pending.id, reason: "tooLow", hint: SpokenMessages.voiceTooLow())
+                return .turnOver
+            }
             var transcript = transcript
             // Said with the name, in a microphone that heard the name too: the rest is the answer.
             if transcript.origin == .openMicrophone,
@@ -2014,13 +2019,13 @@ public actor SessionCoordinator {
     private var calledName: String { WakeSettings.load().phrases.first ?? "Versailles" }
 
     /// A yes that does not count leaves the question where it is; the pill says, once, what answers it.
-    private func sayHowToAnswer(_ id: UUID, reason: String) async {
+    private func sayHowToAnswer(_ id: UUID, reason: String, hint: String? = nil) async {
         diagnose("confirmation answer ignored reason=\(reason)")
         guard pendingConfirmation?.id == id, pendingConfirmation?.gaveHint == false else { return }
         pendingConfirmation?.gaveHint = true
         await dependencies.overlay.showConfirmationHint(
-            reason == MissingProof.theName.rawValue ? SpokenMessages.howToConfirm(calling: calledName)
-                : SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsWithTheShortcut()))
+            hint ?? (reason == MissingProof.theName.rawValue ? SpokenMessages.howToConfirm(calling: calledName)
+                : SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsWithTheShortcut())))
     }
 
     private func wordsWithTheShortcut() -> String? {

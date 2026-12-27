@@ -421,6 +421,26 @@ struct SpokenApprovalTests {
         #expect(SpokenMessages.howToConfirm(shortcut: nil, saying: "pode", preferredLanguages: ["en-US"]) == "To confirm, click the button")
     }
 
+    // MARK: A voice read louder
+
+    /// A cough read louder may be any word, however sure the model is: the question asks for it again, and stays.
+    @Test("a voice too low, read louder, answers no question", arguments: ["pode mandar", "sim", "não", "cancelar", "abre a Calculadora"])
+    func aVoiceReadLouder(words: String) async {
+        for origin in [RequestOrigin.wakePhrase, .shortcut, .openMicrophone] {
+            let bench = await Bench("Enviar", playing: false)
+            let turn = await bench.ask("Enviar", sound: false)
+            var heard = bench.said(words, origin, sound: false)
+            (heard.wasRaised, heard.confidence) = (true, 1)
+            await bench.coordinator.handleTranscript(heard)
+            #expect(await !bench.runs(), "\(origin)")
+            #expect(await bench.overlay.hints == [SpokenMessages.voiceTooLow()], "\(origin)")
+            await bench.coordinator.handleTranscript(bench.said("pode mandar", .shortcut, sound: false))
+            #expect(await waitUntil { await !bench.executor.executedSteps.isEmpty }, "said louder, it counts")
+            await turn.value
+            await bench.coordinator.stop()
+        }
+    }
+
     // MARK: The name in the middle
 
     private static let names = WakePhraseDetector(phrases: ["Versailles"])

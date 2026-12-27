@@ -120,8 +120,9 @@ public actor VoicePipeline {
         public var releasedAt: (@Sendable () -> UInt64?)?
         /// How loud the voice of a request said with the shortcut held was, once it became words (``HeldVoiceLevel``).
         public var voiceHeard: (@Sendable (Float) -> Void)?
-        /// Told before ``VoiceEvent/endpointReached`` when a request said with the shortcut held became no words, and came in too low for them.
-        public var voiceWasTooLow: (@Sendable () -> Void)?
+        /// Whether a request said with the shortcut held became no words because it came in too low for them. Told before its
+        /// ``VoiceEvent/endpointReached``, and taken back when the microphone opens again.
+        public var voiceWasTooLow: (@Sendable (Bool) -> Void)?
 
         public init(
             audioInput: any AudioInput,
@@ -132,7 +133,7 @@ public actor VoicePipeline {
             hostTime: (@Sendable () -> UInt64)? = nil,
             releasedAt: (@Sendable () -> UInt64?)? = nil,
             voiceHeard: (@Sendable (Float) -> Void)? = nil,
-            voiceWasTooLow: (@Sendable () -> Void)? = nil
+            voiceWasTooLow: (@Sendable (Bool) -> Void)? = nil
         ) {
             self.voiceWasTooLow = voiceWasTooLow
             self.voiceHeard = voiceHeard
@@ -311,6 +312,7 @@ public actor VoicePipeline {
 
         self.session = session
         isListening = true
+        dependencies.voiceWasTooLow?(false)
         detector.reset()
         heldVoice = HeldVoiceLevel()
         voiceAtTheRelease = VoiceAtTheRelease()
@@ -861,7 +863,7 @@ public actor VoicePipeline {
         }
         // A stop() that crossed the wait already tore listening down and emits nothing more.
         guard listenGeneration == generation, isListening else { return }
-        if !becameWords, let level = heldVoice.level, level < HeldVoiceLevel.low { dependencies.voiceWasTooLow?() }
+        if !becameWords, let level = heldVoice.level, level < HeldVoiceLevel.low { dependencies.voiceWasTooLow?(true) }
         endRelease()
         listenGeneration &+= 1
         startingListenToken = nil

@@ -92,6 +92,13 @@ private final class Told: @unchecked Sendable {
     func add() { lock.withLock { times += 1 } }
 }
 
+private final class Said: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var was: Bool { lock.withLock { value } }
+    func write(_ now: Bool) { lock.withLock { value = now } }
+}
+
 /// Makes its session only when the test lets it, and does not stop early when its caller is cancelled. (It used to
 /// take 80 ms of real time, and the test cancelled after 10 ms: on a stalled machine both timers ended together
 /// and the order was luck.)
@@ -201,7 +208,7 @@ struct VoicePipelineHoldTests {
     func aVoiceTooLowForWordsIsTold(amplitude: Int16, words: String, isTold: Bool) async throws {
         let microphone = HeldMicrophone(), told = Told()
         let stt = CountingSTT(words: words)
-        let pipeline = VoicePipeline(dependencies: .init(audioInput: microphone, speechToText: stt, voiceWasTooLow: { told.add() }))
+        let pipeline = VoicePipeline(dependencies: .init(audioInput: microphone, speechToText: stt, voiceWasTooLow: { if $0 { told.add() } }))
         await pipeline.setManualEndpointing(true)
         let events = await pipeline.events
         let ends = Task { for await event in events where event == .endpointReached { return told.count } ; return -1 }
@@ -211,6 +218,23 @@ struct VoicePipelineHoldTests {
         #expect(await waitUntil { await session.appended == 80 })
         await pipeline.finishUtterance()
         #expect(await ends.value == (isTold ? 1 : 0), "before the end of the speech is told")
+        await pipeline.stop()
+    }
+
+    /// Told of one time, and the bar closed some other way: the next time the microphone opens it is no news.
+    @Test(.timeLimit(.minutes(5))) func theNextTimeIsNotToldOfTheLast() async throws {
+        let microphone = HeldMicrophone(), last = Said()
+        let pipeline = VoicePipeline(dependencies: .init(audioInput: microphone, speechToText: CountingSTT(words: ""), voiceWasTooLow: { last.write($0) }))
+        await pipeline.setManualEndpointing(true)
+        let events = await pipeline.events
+        let ends = Task { for await event in events where event == .endpointReached { return } }
+        try await pipeline.start(locale: "pt-BR", format: holdFormat)
+        microphone.emit(stride(from: 10_000_000, to: 810_000_000, by: 10_000_000).map { holdChunk(amplitude: 150, at: $0) })
+        await pipeline.finishUtterance()
+        await ends.value
+        #expect(last.was)
+        try await pipeline.start(locale: "pt-BR", format: holdFormat)
+        #expect(!last.was)
         await pipeline.stop()
     }
 

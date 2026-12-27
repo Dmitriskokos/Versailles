@@ -170,7 +170,10 @@ public final class HeldAnswer {
             guard heard.isFinal else { return show(text) }
             var whole = heard
             // One final brings the whole speech. If two ever come, none is lost: a "não" before a yes still counts.
-            if let before = words { whole.text = before.text + ". " + text }
+            if let before = words {
+                whole.text = before.text + ". " + text
+                whole.wasRaised = before.wasRaised || heard.wasRaised
+            }
             whole.origin = .shortcut
             words = whole
             show(whole.text)

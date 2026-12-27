@@ -234,7 +234,7 @@ extension WindowsSessionAssembly {
                 guard self?.voice.microphone is AgentTestAudioInput == false else { return }
                 memory.learn(level)
             },
-            voiceWasTooLow: { [weak self] in self?.stateLock.withLock { self?.voiceState.wasTooLow = true } }
+            voiceWasTooLow: { [weak self] was in self?.stateLock.withLock { self?.voiceState.wasTooLow = was } }
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
