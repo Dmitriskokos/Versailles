@@ -160,7 +160,10 @@ enum WindowRequest {
                     keeps = keeping.contains(plain[rest.start - 1])
                 }
                 guard let said = WindowPlace.said(in: plain, from: rest.start), let keys = said.place.keys(on: system) else { return nil }
-                let end = said.words.lowerBound
+                var end = said.words.lowerBound
+                if opens, said.isLed, let second = rest.secondOrder(endingAt: end) {
+                    (end, keeps) = (second.afterTheName, keeping.contains(second.verb))
+                }
                 // "Snap Safari left", but not "Safari left", which may be news. "Keep the window on the top" is over all others.
                 guard said.isLed || hasVerb, end > rest.start, !(keeps && said.mayBeOverTheRest),
                       opens || [.left, .right].contains(said.place) || !namesThings(rest.start..<end),
@@ -176,6 +179,19 @@ enum WindowRequest {
                 guard rest.skip(courtesy) || rest.start == plain.count || isMarked[rest.start - 1] else { return nil }
             }
             return orders.isEmpty ? nil : orders
+        }
+
+        /// "Abre o Notas e põe na direita", "open Notes and then put it on the right": the second order before the place, which names
+        /// nothing that was not opened. Nil when what is before `end` is anything else.
+        private func secondOrder(endingAt end: Int) -> (afterTheName: Int, verb: String)? {
+            var at = end - 1
+            while at > start, itAgain.contains(plain[at]) || windows.contains(plain[at]) || articles.contains(plain[at]) { at -= 1 }
+            guard at > start, placing.contains(plain[at]) else { return nil }
+            let verb = plain[at]
+            at -= 1
+            if at > start, ["depois", "then"].contains(plain[at]) { at -= 1 }
+            guard at > start, ["e", "and"].contains(plain[at]) else { return nil }
+            return (at, verb)
         }
 
         /// False when the rest of it was not heard: "em cima do…".
@@ -226,6 +242,7 @@ enum WindowRequest {
         "arraste", "arrastar", "abre", "abra", "abrir", "put", "place", "snap", "send", "tile", "drag", "open", "keep", "set",
     ]
     private static let opening: Set<String> = ["abre", "abra", "abrir", "open"]
+    private static let itAgain: Set<String> = ["ele", "ela", "it"]
     private static let keeping: Set<String> = ["deixa", "deixe", "deixar", "keep"]
     private static let articles: Set<String> = ["o", "a", "os", "as", "do", "da", "essa", "esta", "esse", "este", "minha", "meu", "the", "this", "my", "of"]
     private static let windows: Set<String> = ["janela", "window", "app", "aplicativo"]
