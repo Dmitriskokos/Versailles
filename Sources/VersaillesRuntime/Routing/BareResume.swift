@@ -4,8 +4,9 @@ import VersaillesPlatform
 import VersaillesProviders
 
 extension TurnRouterEngine {
-    /// "Continua" said alone: the stopped video in front plays, or the sound this Mac paused. With neither, the person is told: the play key
-    /// goes to any player of the system, and with none it opens the music application. Nil when the words may be of something else.
+    /// "Continua" said alone: the stopped video in front plays, or the sound this Mac paused, or a known player that is open. With none
+    /// of them the person is told: the play key goes to any player of the system, and with none it opens the music application. Nil when
+    /// the words may be of something else.
     func resumeDecision(
         _ transcript: Transcript, on snapshot: AccessibilitySnapshot?, context: RouterSessionContext, metrics initial: RoutingMetrics
     ) -> RouteDecision? {
@@ -20,11 +21,12 @@ extension TurnRouterEngine {
         func answer(_ text: String) -> RouteDecision {
             .planned(Self.stream(of: [.control(.answer(PlannerAnswer(text: text, readsScreen: false)))]), metrics: initial)
         }
-        func local(_ actions: [Action]) -> RouteDecision {
+        func local(_ actions: [Action], resumesAPlayer: Bool = false) -> RouteDecision {
             .steps(actions.map { action in
                 var step = ActionStep(id: UUID(), action: action, origin: .fastPath,
                                       provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration))
                 step.movesThePlayer = ScreenIntentResolver.movesThePlayer(action, for: .media(.play), on: snapshot)
+                step.resumesAPlayer = resumesAPlayer
                 return step
             }, metrics: initial, route: .local)
         }
@@ -38,7 +40,15 @@ extension TurnRouterEngine {
             return local([ScreenIntentResolver.mediaKey])
         default:
             // A video that shows no button to play it, or two that are stopped, is for the model.
-            return hasAVideo ? nil : answer(SpokenMessages.nothingToResume())
+            if hasAVideo { return nil }
+            switch context.openPlayer {
+            case .playing: return answer(SpokenMessages.alreadyPlaying())
+            // Told to play, not toggled: safe even where the sound cannot be heard of.
+            case .stopped: return local([ScreenIntentResolver.mediaKey], resumesAPlayer: true)
+            // The key toggles: only into known silence.
+            case .open where context.audioPlaying == false: return local([ScreenIntentResolver.mediaKey])
+            case .open, nil: return answer(SpokenMessages.nothingToResume())
+            }
         }
     }
 }

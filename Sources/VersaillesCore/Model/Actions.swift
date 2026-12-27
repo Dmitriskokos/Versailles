@@ -579,6 +579,9 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The local grammar read a request about the media in the person's words ("tela cheia", "avança 10 segundos") and found
     /// the player's own control for it. Set by the router, never decoded, as above: a model cannot grant it.
     public var movesThePlayer: Bool = false
+    /// For the play key: a player that is open and says it is stopped is told to play, and the key goes only if it is not. Set by
+    /// the router, never decoded, as above.
+    public var resumesAPlayer: Bool = false
     /// The press only opens where a comment is written: the person asked to comment, and the local grammar found the button. Set by
     /// the router, never decoded, as above; the gate takes it back when the screen shows something the press could send.
     public var opensAReply: Bool = false

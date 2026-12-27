@@ -182,6 +182,8 @@ public struct RoutingContext: Sendable {
     public var plannerHint: String? = nil
     /// The app has pressed the play key before: what is silent now may be what it paused. Read for a bare "continua" only.
     var playKeyWasPressed = false
+    /// A player of the person that is open. Read only for "continua" said alone.
+    var openPlayer: OpenPlayer?
     /// The line of the last request of an earlier turn, only while `RecentRequest.window` has not passed since it ran:
     /// "mais", "de novo" then do it again. Nil otherwise, and on every round after the first.
     public var recentRequestLine: String? = nil

@@ -1,5 +1,6 @@
 import Foundation
 import VersaillesCore
+import VersaillesPlatform
 import VersaillesProviders
 
 /// The four destinations of one addressed turn (ciclo.md §2 step 3).
@@ -70,6 +71,7 @@ public struct RouterSessionContext: Hashable, Sendable {
     var plannerHint: String?
     /// `RoutingContext.playKeyWasPressed`.
     var playKeyWasPressed = false
+    var openPlayer: OpenPlayer?
 
     public init(
         sessionOpen: Bool,
@@ -119,6 +121,7 @@ public struct RouterSessionContext: Hashable, Sendable {
         writesInAnItem = context.writesInAnItem
         plannerHint = context.plannerHint
         playKeyWasPressed = context.playKeyWasPressed
+        openPlayer = context.openPlayer
     }
 }
 

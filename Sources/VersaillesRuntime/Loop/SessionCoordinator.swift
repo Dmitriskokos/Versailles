@@ -148,6 +148,8 @@ public actor SessionCoordinator {
         public var stopListener: (any StopOnlyListening)?
         /// Whether something is playing, for the system's play/pause key. Nil: that is never known.
         public var mediaPlayback: (any MediaPlaybackProbing)?
+        /// Where the players say what they do. Elsewhere only the programs that are open tell of them.
+        public var players: (any PlayerTelling)?
         /// Silences the computer under a question that only somebody in the room may answer; nil: nothing does.
         public var soundSilencer: (any SoundSilencing)?
         /// The sound as it is, to put it back. Nil: a request that changed it at a pause cannot be taken back.
@@ -4209,6 +4211,7 @@ public actor SessionCoordinator {
         if FastPathEngine().saysResumeAlone(transcript) {
             let key = try? ScreenIntentResolver.mediaKey.line
             routingContext.playKeyWasPressed = await dependencies.journal.entries().contains { $0.redactedLine == key && $0.outcome == .success }
+            routingContext.openPlayer = await openPlayer()
         }
         turnPointer = await pointerForItem()
         routingContext.pointer = turnPointer
@@ -8819,6 +8822,13 @@ public actor SessionCoordinator {
         case nil: request.map { PlaybackRequest.asks($0.text, opened: []) } ?? false
         }
         turnFollowUpLine = decision.flatMap { FollowUpRequest.line(of: $0, saying: request?.text ?? "") }
+    }
+
+    /// What the players that tell say, and else whether a known player is among the programs that are open.
+    private func openPlayer() async -> OpenPlayer? {
+        if let told = await dependencies.players?.openPlayer() { return told }
+        let running = (try? await dependencies.applications?.runningApplications()) ?? []
+        return running.contains { KnownApplications.isPlayer($0.bundleID, on: system) } ? .open : nil
     }
 
     /// Where the media is, for a time forward or back asked for right after another: the bar may not have moved yet.
