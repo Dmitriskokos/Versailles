@@ -265,6 +265,9 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
         /// In the place of the models and the services that write what is said.
         var recognizer: (any OnDeviceSpeechRecognizing)?
+        /// The way of the extension, and what the system is asked to say.
+        var shell: SessionBus?
+        var tellSystem: (@Sendable ((title: String, body: String)) -> Void)?
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -292,6 +295,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let journal = ActionJournal()
     let pointerTrail = PointerTrail()
     public let recentRequest = RecentRequest()
+    let extensionTurnedOff = ExtensionTurnedOff()
     /// Of every microphone of the app, and of what is typed.
     let onTheirWay = WordsOnTheirWay()
     public let eventBus = EventBus()
@@ -423,6 +427,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// No-op while a session is alive.
     public func start() async {
         await ensureSession()
+        await watchTheExtension()
     }
 
     /// Stops the active session (terminal for that coordinator).
@@ -626,6 +631,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         session.isComing(transcript)
         await screenObserver.forgetReading()
         await session.runTurn(transcript: transcript)
+        await tellWhatWasLeftUndone(of: transcript)
     }
 
     /// Provider, voice, language or words changed: the session is built again, once the request under way ends. Changes that
