@@ -3533,15 +3533,18 @@ public actor SessionCoordinator {
             observationLacksPicture = screen.lacksPicture
             await emitTiming(stage: .snapshotUpdated, detail: "initial")
         }
-        return (try await pageRead(initialObservation, if: UnreadPage.decides(transcript)), mayBeAPlayers)
+        return (try await pageRead(initialObservation, for: transcript), mayBeAPlayers)
     }
 
-    /// `screen`, or the first reading after it that shows something of its page, when that is what `decides` (`UnreadPage`).
-    private func pageRead(_ screen: ObservationUpdate, if decides: @autoclosure () -> Bool) async throws -> ObservationUpdate {
-        guard !observationIsPartial, screen.snapshot.isPageUnread, decides() else { return screen }
+    /// `screen`, or the first reading after it that shows something of its page, when that decides `transcript` (`UnreadPage`).
+    private func pageRead(_ screen: ObservationUpdate, for transcript: Transcript) async throws -> ObservationUpdate {
+        guard !observationIsPartial, UnreadPage.isMissing(on: screen.snapshot, for: transcript) else { return screen }
+        // What is heard is paused by the key, with any window in front.
+        if !screen.snapshot.isPageUnread, PlayerControls.playOrPauseOfTheVideo(transcript) == .pause,
+           await dependencies.mediaPlayback?.isAudioPlaying() == true { return screen }
         guard !turnPageNeverCame else { throw UnreadPage.NotRead() }
         let started = timeSource.now()
-        let read = try await UnreadPage.read(on: timeSource, by: dependencies.observer)
+        let read = try await UnreadPage.read(for: transcript, on: timeSource, by: dependencies.observer)
         try Task.checkCancellation()
         diagnose("page not read yet; found=\(read == nil ? "no" : "yes") ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))")
         guard let read else {
@@ -3567,7 +3570,7 @@ public actor SessionCoordinator {
 
     private func isPageRead(for transcript: Transcript) async -> Bool {
         guard let screen = currentObservation else { return true }
-        return (try? await pageRead(screen, if: UnreadPage.decides(transcript))) != nil
+        return (try? await pageRead(screen, for: transcript)) != nil
     }
 
     /// "E menos 200?", "e em Londres?": goes on with what this Mac has just answered, with no screen and no model. False:

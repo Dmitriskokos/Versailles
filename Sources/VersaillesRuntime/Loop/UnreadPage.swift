@@ -12,6 +12,18 @@ enum UnreadPage {
     static let ceiling: Duration = .milliseconds(1_500)
     static let rest: Duration = .milliseconds(40)
 
+    /// Whether `screen` cannot decide `transcript` yet. A video asked for is waited for wherever nothing of a page shows, known to be unread or
+    /// not: a browser just opened has more than its bars, and a page slow to come leaves the blank one in its place meanwhile. "There is none",
+    /// "it is stopped already" and the key that opens the music application are never said or pressed by that.
+    static func isMissing(on screen: AccessibilitySnapshot, for transcript: Transcript) -> Bool {
+        if screen.isPageUnread { return decides(transcript) }
+        return screen.showsNoPage && isOfAVideo(transcript)
+    }
+
+    static func isOfAVideo(_ transcript: Transcript) -> Bool {
+        VideosOnScreen.request(in: transcript) != nil || FastPathEngine().namesWhatIsSeen(transcript) && decides(transcript)
+    }
+
     /// Whether what the page shows decides `transcript`: a video, the media, something pressed by its name or its place. What the words settle by
     /// themselves, and what only a model reads, goes on as it was.
     static func decides(_ transcript: Transcript) -> Bool {
@@ -23,11 +35,11 @@ enum UnreadPage {
     }
 
     /// The first reading that shows something of the page. Nil when none does before the ceiling.
-    static func read(on clock: TextModelWaitClock, by observer: any Observer) async throws -> ObservationUpdate? {
+    static func read(for transcript: Transcript, on clock: TextModelWaitClock, by observer: any Observer) async throws -> ObservationUpdate? {
         let end = clock.now().advanced(by: ceiling)
         while true {
             let update = try await observer.readNow()
-            if !update.snapshot.isPageUnread { return update }
+            if !isMissing(on: update.snapshot, for: transcript) { return update }
             guard clock.now() < end else { return nil }
             try await clock.sleep(min(end, clock.now().advanced(by: rest)))
         }
