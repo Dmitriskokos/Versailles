@@ -127,13 +127,23 @@ public struct PaymentReading: Sendable {
     public static func isATrial(_ target: TargetContext) -> Bool { target.element.map { PurchaseClick.says($0, on: target) == .isATrial } == true }
 
     /// The amounts and what pays them, around `button`: a yes is for these. A clock beside them goes on.
-    public func toPay(around button: ScreenElement) -> Set<String> {
-        let mine = inReach(of: button), found = signs.filter { mine.contains($0) }
-        let totals = found.filter { $0.kind == .total }
-        let owed = totals.isEmpty ? found.filter { $0.kind == .bare || $0.kind == .price && Self.isNear($0.frame, button.frame) } : totals
-        return Set((owed + found.filter { [.card, .chosen, .way].contains($0.kind) }).map {
-            SafetyTextAnalysis.normalized($0.text).replacingOccurrences(of: #"\d+(?::\d\d)+|\d+ ?(?:s|seg\w*|sec\w*|min\w*|h|horas?|hours?)\b"#, with: "", options: .regularExpression)
-        })
+    public func toPay(around button: ScreenElement) -> [String] {
+        let mine = inReach(of: button)
+        // Keep order and repetitions. A subtotal can remain beside a new total, and installments can change independently.
+        var details = signs.compactMap { sign -> String? in
+            guard mine.contains(sign) else { return nil }
+            switch sign.kind {
+            case .total, .bare, .card, .chosen, .way, .named: return sign.text
+            case .price: return Self.isNear(sign.frame, button.frame) || sign.text.range(of: #"\d+\s*[xX]\b|\bparcela"#, options: .regularExpression) != nil ? sign.text : nil
+            case .message, .cookies: return nil
+            }
+        }
+        for (place, sentence) in sentences.enumerated() where mine.contains(sentence.index, of: sentence.page) && Self.isNear(sentence.frame, button.frame) {
+            if warnings.word(of: sentence, at: place) == .warning { details += sentence.texts }
+        }
+        return details.map {
+            SafetyTextAnalysis.normalized($0).replacingOccurrences(of: #"\d+(?::\d\d)+|\d+ ?(?:s|seg\w*|sec\w*|min\w*|h|horas?|hours?)\b"#, with: "", options: .regularExpression)
+        }
     }
 
     /// Whether something around `button` is what pays, whatever there is to pay.

@@ -9198,14 +9198,15 @@ public actor SessionCoordinator {
     /// What a press answers, as it was when it was asked about: the words of its dialog, and what the page around it charges, with what.
     private struct DialogAsked {
         var words: String?
-        var charge: Set<String>
+        var charge: [String]?
         var pressed: ScreenElement
 
         func isTheSame(around there: ScreenElement?, in snapshot: AccessibilitySnapshot, after elapsed: Duration) -> Bool {
             guard let there else { return false }
             if let words, DialogText.around(there, in: snapshot).map({ DialogText.asksTheSame(words, $0, after: elapsed) }) != true { return false }
-            // A whole reading may see more than the one it was asked on.
-            return charge.isEmpty || charge.isSubset(of: PaymentReading(snapshot.elements).toPay(around: there))
+            guard let charge else { return true }
+            let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
+            return charge == PaymentReading(DialogText.withoutTheDraft(in: focus, of: snapshot).elements).toPay(around: there)
         }
 
         /// The button that was asked about, on another reading: where it was, or the only one of that name, in a dialog if it was in one.
@@ -9228,13 +9229,13 @@ public actor SessionCoordinator {
         guard itemStep?.id != step.id, let snapshot = context.snapshot,
               let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }) else { return nil }
         let words = isSending && DialogText.holdsAField(around: pressed, in: snapshot) ? nil : DialogText.around(pressed, in: snapshot)
-        let charge: Set<String>
-        if Set(reasons).isDisjoint(with: [.payment, .purchase]) { charge = [] }
+        let charge: [String]?
+        if Set(reasons).isDisjoint(with: [.payment, .purchase]) { charge = nil }
         else {
             let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
             charge = context.reading.payment(in: snapshot, focus: focus).reading.toPay(around: pressed)
         }
-        return words == nil && charge.isEmpty ? nil : DialogAsked(words: words, charge: charge, pressed: pressed)
+        return words == nil && charge == nil ? nil : DialogAsked(words: words, charge: charge, pressed: pressed)
     }
 
     /// The same press on `button`, of a newer reading.

@@ -165,6 +165,23 @@ struct DialogChangedUnderTheQuestionTests {
         }
     }
 
+    @Test func theSubtotalIsNotTheWholeBill() async {
+        func order(_ details: String) -> StepScreen {
+            StepScreen.page([
+                StepScreen.text("sum", "Subtotal: R$ 20,00", at: 100, 180), StepScreen.text("card", "Visa •••• 4242", at: 100, 210),
+                StepScreen.text("price", details, at: 100, 240), StepScreen.button("ok", "Concluir", at: 100, 300).with { $0.isFocused = true },
+            ])
+        }
+        for action in Self.agreeing {
+            for (was, now) in [("Frete a calcular", "Total: R$ 200,00"), ("1x de R$ 20,00", "12x de R$ 20,00"), ("Frete grátis", "Você será cobrado agora")] {
+                let first = await answering(action, on: [order(was), order(now)])
+                #expect(first.steps == 0 && first.questions.count == 2)
+                let both = await answering(action, on: [order(was), order(now), order(now)])
+                #expect(both.steps == 1 && both.questions.count == 2)
+            }
+        }
+    }
+
     @Test("the same payment goes with one yes, whatever else changes on the page")
     func theSamePayment() async {
         let screens = ["Sua sessão expira em 4:59", "Sua sessão expira em 4:47"].map { Self.payment("R$ 20,00", with: "Visa •••• 4242", and: $0) }
