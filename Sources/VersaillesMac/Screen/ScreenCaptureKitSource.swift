@@ -13,15 +13,6 @@ import VersaillesPlatform
 /// is interpreted as an output pixel budget, and `ScreenFrame.scale` is the effective pixels-per-point
 /// scale of the encoded image after that budget is applied.
 public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
-    /// How long the system may take for one whole picture before it is
-    /// given up, listing included, counted from when the picture is asked
-    /// for. The worst normal picture is a listing (70 to 190 ms) plus the
-    /// image (196 to 330 ms) — and, when a window came in between, again
-    /// listing and image: about half a second in all, with a cold first
-    /// listing on a slow Mac in the hundreds of milliseconds. Five seconds
-    /// leaves that slow picture ten times its time, and never lets a silent
-    /// system hold the request longer than that.
-    static let captureTimeout: Duration = .seconds(5)
     private struct State {
         var activity: CaptureActivity = .active
         var sessions: [UUID: ScreenStreamSession] = [:]
@@ -52,7 +43,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
                 display: display, content: content, excludeOwnWindows: request.excludeOwnWindows)
             let windows = content.windows.filter { $0.owningApplication.map { leftOut.contains($0.processID) } ?? false }
             return .init(filter: OneShot(display: display, filter: filter), windows: Set(windows.map(\.windowID)), processes: leftOut)
-        }, timeout: Self.captureTimeout, clock: clock)
+        }, timeout: pictureTimeout, clock: clock)
     }
 
     public var isCaptureAllowed: Bool { CGPreflightScreenCaptureAccess() }
@@ -67,7 +58,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
     }
 
     public func displays() async throws -> [DisplayInfo] {
-        let content = try await shareableContent(timeout: Self.captureTimeout)
+        let content = try await shareableContent(timeout: pictureTimeout)
         let mainDisplayID = CGMainDisplayID()
         return content.displays.compactMap { display in
             guard let frame = displayFrameInPoints(for: display) else { return nil }
@@ -89,8 +80,8 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
         guard CGPreflightScreenCaptureAccess() else { throw VersaillesError.permissionDenied(.screenRecording) }
         // One deadline for the whole picture, counted from here: the
         // listing inside `oneShots` and the image below share it, so the
-        // picture as a whole never waits longer than `captureTimeout`.
-        let deadline = Deadline(clock: clock, budget: Self.captureTimeout)
+        // picture as a whole never waits longer than `pictureTimeout`.
+        let deadline = Deadline(clock: clock, budget: pictureTimeout)
         return try await oneShots.capture(Self.request(config), deadline: deadline) { try await capture(config, with: $0, deadline: deadline) }
     }
 
@@ -197,7 +188,7 @@ public final class ScreenCaptureKitSource: ScreenSource, @unchecked Sendable {
         try validate(config)
         // The stream's listing waits under the same deadline as a picture:
         // a system that never answers must not hold the stream silent.
-        let content = try await shareableContent(timeout: Self.captureTimeout)
+        let content = try await shareableContent(timeout: pictureTimeout)
         let display = try Self.selectDisplay(from: content, requested: config.display)
         guard let frameInPoints = displayFrameInPoints(for: display) else {
             throw VersaillesError.unsupported("The selected display has invalid geometry")
@@ -590,7 +581,7 @@ final class ScreenStreamSession: NSObject, SCStreamDelegate, @unchecked Sendable
         emitter: ScreenStreamEmitter,
         showsPasswordManager: @escaping @Sendable () -> Bool = { false },
         clock: any Clock<Duration> = SuspendingClock(),
-        captureTimeout: Duration = ScreenCaptureKitSource.captureTimeout
+        captureTimeout: Duration = pictureTimeout
     ) {
         self.filter = filter
         self.outputSize = outputSize

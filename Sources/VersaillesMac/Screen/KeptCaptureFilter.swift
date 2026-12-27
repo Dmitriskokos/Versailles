@@ -18,6 +18,10 @@ struct CaptureSurroundings: Equatable, Sendable {
     var leftOut: [CGWindowID: pid_t]
 }
 
+/// One whole picture, listing included. The worst normal one takes about half a second: a slow Mac
+/// has ten times that, and a silent system never holds the request longer.
+let pictureTimeout: Duration = .seconds(5)
+
 /// The filter of the last picture, kept for the next one. Listing the windows for a new filter takes 70 to 190 ms, as long
 /// as the picture itself.
 ///
@@ -25,16 +29,6 @@ struct CaptureSurroundings: Equatable, Sendable {
 /// front is in it, and there is no other window a kept filter could show by mistake. What can go wrong is one that must
 /// be left out and that the filter does not know. Each time, before the picture and after it, every such window on screen
 /// has to be one the filter was made with, on the same displays; otherwise the windows are listed again.
-
-/// How long one whole picture may take, listing included, from the moment
-/// it is asked for. The worst normal picture is a listing (70 to 190 ms)
-/// plus the image (196 to 330 ms) — and, when a window came in between,
-/// again listing and image: about half a second in all, and a cold first
-/// listing on a slow Mac in the hundreds of milliseconds. Five seconds
-/// leaves that slow picture ten times its time, and never lets a silent
-/// system hold the request longer than that.
-let captureTimeout: Duration = .seconds(5)
-
 final class KeptCaptureFilter<Filter>: @unchecked Sendable {
     /// Made once and only read after.
     struct Made: @unchecked Sendable {
@@ -68,7 +62,7 @@ final class KeptCaptureFilter<Filter>: @unchecked Sendable {
     init(
         surroundings: @escaping @Sendable (CaptureFilterRequest) -> CaptureSurroundings?,
         make: @escaping @Sendable (CaptureFilterRequest) async throws -> Made,
-        timeout: Duration = captureTimeout,
+        timeout: Duration = pictureTimeout,
         clock: any Clock<Duration> = SuspendingClock()
     ) {
         self.surroundings = surroundings
