@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
+import {keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -58,6 +59,10 @@ const story = bounds('Last'), key = [...all(window.content, Gtk.Switch)][0], swi
 check(place(key).get_x() === story.get_x() && switchName.get_x() + switchName.get_width() <= 48 + 316, 'The rows of the last test stay under the story');
 const back = place([...all(window.content, Gtk.Button)].find(b => b.name === 'welcome.back'));
 check(back.get_width() === 46 && back.get_height() === 46, 'The way back is round');
+for (const id of ['welcome.back', 'welcome.next']) {
+    const drawn = [...all(window.content, Gtk.Button)].find(b => b.name === id);
+    check(Gtk.test_accessible_has_property(drawn, Gtk.AccessibleProperty.LABEL) && !Gtk.test_accessible_has_relation(drawn, Gtk.AccessibleRelation.LABELLED_BY), `The drawn button ${id} has a name of its own`);
+}
 check(Math.abs(middle(place(key)) - middle(switchName)) <= 1, 'A switch is level with its name');
 
 // The capsule that divides a page is at the left, and the button after it at the right. A note stays under what it explains.
@@ -103,6 +108,17 @@ check(place(named('again')).get_x() === 48 && bounds('Microphone').get_x() > 48 
 draw(`window\tExample\npage\tshortcut\tShortcut\ngroup\tShortcut\nkeys\tCtrl\tAlt\tSpace\n${close}`, 'shortcut');
 const drawnKeys = settings.keycaps;
 check(Gtk.test_accessible_has_role(drawnKeys, Gtk.AccessibleRole.IMG) && Gtk.test_accessible_has_property(drawnKeys, Gtk.AccessibleProperty.LABEL), 'The keys have a name');
+// Three keys are as large as the two of the Mac, and in the column of a step as large as it lets them be.
+const three = ['Ctrl', 'Alt', 'Espaço'], inStep = keysIn(424, three);
+check(keysIn(drawnKeys.get_width(), three).scale === 1, `The keys have the whole page: ${drawnKeys.get_width()}`);
+check(inStep.widths.join() === '88,88,210' && inStep.whole * inStep.scale === 400, 'The keys fill the column of a step');
+
+// The word of what is asked before is of a middle weight, and the words of a theme start where the Mac's do.
+draw(`window\tExample\npage\task\tAsk\nrow\tSend\tA message\nswitch\task\t1\t\tFirst ask me\noption\ttheme\tdark\t1\tNight\tAlways\t\tdark\tHearing\n${close}`, 'ask');
+const askBefore = words.find(one => one.label === 'First ask me');
+check(askBefore.get_pango_context().get_font_description().get_weight() === 500, 'What is asked before has the weight of the Mac');
+const pick = place(named('themedark')), card = place(named('themedark').get_ancestor(Gtk.ListBox));
+check(pick.get_x() - card.get_x() === 14 && bounds('Night').get_x() - pick.get_x() - pick.get_width() === 16, 'The circle of a theme and its words stand where the Mac has them');
 
 // What the program says while a row is in the hand waits for it to be let go.
 const rowsOf = detail => `window\tExample\npage\torder\tOrder\nrow\tAlpha\t${detail}\t\tline\nhandle\torder:a\tUp\tDown\nrow\tBeta\tTwo\t\tline\nhandle\torder:b\tUp\tDown\n${close}`;
@@ -128,22 +144,75 @@ const secretPage = (typed, detail) => `window\tExample\npage\tkeys\tKeys\t${deta
 draw(secretPage(0, 'a'), 'keys');
 named('key').text = 'invented-key';
 named('key').emit('activate');
+draw(secretPage(0, 'made before the program heard it'), 'keys');
+check(named('key').text === 'invented-key', 'A page made before the key was heard does not take it');
 draw(secretPage(1, 'b'), 'keys');
 check(named('key').text === 'invented-key', 'A key that was typed stays in its field');
 draw(secretPage(0, 'c'), 'keys');
 draw(secretPage(1, 'd'), 'keys');
 check(named('key').text === '', 'A key does not come back after the program let it go');
+named('key').text = 'invented-key';
+named('key').emit('activate');
+draw(`window\tExample\npage\tkeys\tKeys\nrow\tNo field\n${close}`, 'keys');
+draw(secretPage(1, 'e'), 'keys');
+check(named('key').text === '', 'A key does not stay after its field is gone');
+
+// What is said on the page has its links after it, and its note near.
+draw(`window\tExample\npage\tkeys\tKeys\nrow\tIt needs a key.\t\t\tbare\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\nnote\tOne is free.\nrow\tAlpha\tOne\t\tline\nbutton\tprovider.edit:a\tEdit\n${close}`, 'keys');
+const before = bounds('Get a key:'), link = place(named('get')), needs = bounds('It needs a key.');
+check(Math.abs(link.get_x() - before.get_x() - before.get_width() - 14) <= 1 && Math.abs(middle(link) - middle(before)) <= 2, 'A link follows its words');
+check(before.get_y() - needs.get_y() - needs.get_height() <= 8 && bounds('One is free.').get_y() - before.get_y() - before.get_height() <= 8, 'What is said of the key stays together');
+
+// Every row of the step of the voice keeps its name, and only the wave has none.
+draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare\nlevel\nbutton\ttest\tTest\nrow\tModel\tFast\tvoice\nbutton\tget\tDownload\nrow\t\tSilent\t\tbare\nswitch\tsilent\t1\t\t\tleft', null);
+check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
+
+// What no choice changes is written on the page, with no card, under its lock.
+draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nnote\tPasswords\nnote\tNobody turns it off\n${close}`, 'asking');
+const heading = words.find(w => w.label === 'Always blocked'), blocked = words.find(w => w.label === 'Passwords');
+check(heading.get_prev_sibling() instanceof Gtk.DrawingArea && !heading.get_prev_sibling().has_css_class('mark'), 'The lock is before the title, with no circle');
+check(!blocked.get_ancestor(Gtk.ListBox) && blocked.has_css_class('strong') && words.find(w => w.label === 'Nobody turns it off').has_css_class('caption'), 'What is blocked is in no card, and the smaller words come after it');
+
+// The words of the person and the name are each one card, and what comes after has its own.
+draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames it mishears\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\nrow\tLinear\nbutton\twords.remove:Linear\tRemove\ticon\t\t\uE74D\n`
+    + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\nbutton\twake.phrase.add\tMore\nbutton\twake.phrase.restore\tSuggested\nrow\tPhrase 1\ntext\twake.phrase:1\tVersailles\t260\tName\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE74D\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
+const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(named('words'));
+check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
+check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
+const minus = place(named('wake.phrase.remove:1').child);
+const softness = named('wake.phrase.remove:1').child.get_color().alpha;
+check(Math.abs(softness - .51) < .01 || Math.abs(softness - .55) < .01, `The minus is as soft as on the Mac, not ${softness}`);
+check(minus.get_width() === 16 && minus.get_height() === 16, 'What takes a phrase away is in a circle, as large as on the Mac');
+check(place(named('wake.phrase:1')).get_height() === 34 && typed.get_height() === 34, `A field is as high as on the Mac, not ${typed.get_height()}`);
+check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:Linear')).get_y(), 'The words are side by side');
+check(!words.some(w => w.label === 'Phrase 1'), 'A phrase is not numbered');
+check(!named('words.add').sensitive, 'There is nothing to add yet');
+named('words').text = 'Notion';
+check(named('words.add').sensitive, 'What was written can be added');
+named('words').emit('activate');
+
+// The shortcut in use is said once: by the keys, and in the setup beside the title too.
+const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
+draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
+check(!words.some(w => w.label === 'Ctrl+Space'), 'The page of the shortcut does not repeat it');
+draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
+check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 
 // Nothing of a page stays after it is drawn again.
-const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\nstatus\tkey\tSaved\nring\t1\t2\tOne of two\n`
+const everything = i => `window\tExample\npage\tall\tAll\t${i}\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nrow\tAlpha\tOne\t\tline\nhandle\tkeep:a\tUp\tDown\nstatus\tkey\tSaved\nring\t1\t2\tOne of two\n`
     + 'group\tTyped\nrow\tKey\nsecret\tkey\t0\tPaste it\nrow\tName\ntext\tname\tAna\t200\tName\nrow\tLong\nparagraph\tlong\tWords\t3\tWrite\n'
     + 'row\tModel\nsearch\tmodel\ta\tSearch\tof\tNone\t3\nitem\ta\tOne\nitem\tb\tTwo\nrow\tList\nlist\tlist\ta\t100\nitem\ta\tOne\n'
     + 'group\tChosen\noption\ttheme\tdark\t1\tDark\tAlways\t\tdark\tHearing\noption\tvoice\tcloud\t1\tCloud\tFar\t\t\t\tcloud\tbare\nrow\tAsk\tBefore\nswitch\task\t1\t\tAsk before\n'
+    + 'group\tWords\t\twords\nrow\t\tNames\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\nrow\tFigma\nbutton\twords.remove:Figma\tRemove\ticon\t\t\uE74D\ngroup\tBy voice\t\tvoice\nrow\tListen\tTo the name\nswitch\twake.enabled\t0\t\t\tleft\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\n'
     + `group\tShortcut\nkeys\tCtrl\tAlt\tSpace\nrow\tNew\tHold it\nrecorder\tshortcut\tClick\tPress\twide\tAny\nscene\tcalendar\tCalendar\tFRI\x1fMove it\nscene\tcalculator\tCalculator\t1\nscene\tcompletion\n${close}`;
 const passed = [], TIMES = 5;
 for (let i = 0; i <= TIMES; i++) {
     if (i) for (const piece of all(settings.drawn.get('all').widget, Gtk.Widget)) passed.push(new WeakRef(piece));
     draw(everything(i), 'all');
+    // A row that was in the hand goes too.
+    const hold = named('keep:a').get_ancestor(Rows), at = named('keep:a').compute_bounds(hold)[1];
+    check(hold.take(at.get_x() + 5, middle(at)), 'The row is taken');
+    hold.drop();
 }
 words.length = 0;
 for (let i = 0; i < 5; i++) {

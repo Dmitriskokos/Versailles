@@ -63,6 +63,13 @@ const SIGNS = {
         cr.setSource(light(1));
         stroke(cr, [[-.29, .03], [-.08, .28], [.29, -.25]]);
     },
+    /** What is in use now: a full circle in the flat colour, and its sign cut out of it. */
+    done(cr) {
+        cr.arc(0, 0, .53, 0, TURN);
+        cr.fill();
+        paint(cr, NIGHT);
+        stroke(cr, [[-.23, .03], [-.06, .2], [.23, -.2]]);
+    },
     ring(cr) {
         cr.arc(0, 0, .6, 0, TURN);
         cr.stroke();
@@ -207,6 +214,37 @@ export function tick(side) {
     });
 }
 
+/** What takes a phrase away: a minus in a thin circle, in the colour the style gives it. */
+export function minus() {
+    return picture(16, 16, (cr, width, height, art) => {
+        const {red, green, blue, alpha} = art.get_color();
+        cr.setSourceRGBA(red, green, blue, alpha);
+        cr.translate(width / 2, height / 2);
+        cr.setLineWidth(1.4);
+        cr.arc(0, 0, 7.3, 0, TURN);
+        cr.stroke();
+        cr.setLineCap(Cairo.LineCap.ROUND);
+        stroke(cr, [[-3.2, 0], [3.2, 0]]);
+    });
+}
+
+/** Closed for good: before what no choice changes. It stands on the page, with no circle behind it. */
+export function padlock() {
+    return picture(13, 16, (cr, width, height, art) => {
+        const {red, green, blue, alpha} = art.get_color();
+        cr.setSourceRGBA(red, green, blue, alpha);
+        capsule(cr, 1, 7.2, 9.6, 7.3, 1.8);
+        cr.fill();
+        cr.setLineWidth(1.5);
+        cr.newPath();
+        cr.moveTo(3.2, 7.2);
+        cr.lineTo(3.2, 4.6);
+        cr.arc(5.8, 4.6, 2.6, TURN / 2, TURN);
+        cr.lineTo(8.4, 7.2);
+        cr.stroke();
+    });
+}
+
 /** Six dots: what a row is dragged by. */
 export function grip() {
     return picture(30, 44, (cr, width, height, art) => {
@@ -337,42 +375,53 @@ export function themePreview(theme, word) {
     return art;
 }
 
+/**
+ * How large `names` are drawn in `room`: as on the Mac, or as much smaller as it takes to fit.
+ * The Mac makes three of them small, and here three are the usual, with words where it has a sign.
+ */
+export function keysIn(room, names) {
+    const GAP = 14, SPACE = 210, KEY = 88, SHADOW = 24;
+    const widths = names.map(name => /^(espaço|space)$/i.test(name) ? SPACE : KEY);
+    const whole = widths.reduce((sum, width) => sum + width, GAP * (names.length - 1));
+    return {gap: GAP, widths, whole, scale: Math.min(1, (room - SHADOW) / whole)};
+}
+
 /** The keys of the shortcut, in relief: `ShortcutKeyRow` on the Mac. `press`: while the new ones are being asked for. */
 export function keycaps(names) {
-    const isSmall = names.length >= 3, space = /^(espaço|space)$/i;
-    const size = isSmall ? {key: 51, space: 100, height: 68, corner: 14, gap: 8, one: 27, many: 16, turn: -3}
-        : {key: 88, space: 210, height: 92, corner: 20, gap: 14, one: 34, many: 20, turn: -5};
-    const widths = names.map(name => space.test(name) ? size.space : size.key);
-    const whole = widths.reduce((sum, width) => sum + width, size.gap * (names.length - 1));
+    const HEIGHT = 92, CORNER = 20, TILT = -5;
     let isDown = false, landed = 1;
-    const art = picture(whole + 24, 156, (cr, width, height, area) => {
-        const {dark} = Adw.StyleManager.get_default();
+    const art = picture(200, 156, (cr, width, height, area) => {
+        const {dark} = Adw.StyleManager.get_default(), {gap, widths, whole, scale} = keysIn(width, names);
         const [top, foot, base] = isDown ? [0x3b6cbf, 0x2559b1, GRAPHITE] : dark ? [0x585f70, 0x373f50, 0x1a1f2a] : [0xfafbff, 0xe1e2e6, 0xa9b5c8];
-        let x = (width - whole) / 2;
+        cr.translate(width / 2, height / 2);
+        cr.scale(scale, scale);
+        let x = -whole / 2;
         names.forEach((name, i) => {
             const across = widths[i], drop = isDown ? 8 : -64 * (1 - landed);
             cr.save();
-            cr.translate(x + across / 2, height / 2 + drop);
-            cr.rotate(size.turn * TURN / 360);
-            cr.translate(-across / 2, -size.height / 2);
+            cr.translate(x + across / 2, drop);
+            cr.rotate(TILT * TURN / 360);
+            cr.translate(-across / 2, -HEIGHT / 2);
             const deep = isDown ? 2 : 10;
-            shadow(cr, 0, 1, across, size.height + deep, size.corner, [0, 0, 0, .12], 5);
-            capsule(cr, 0, deep, across, size.height, size.corner);
+            shadow(cr, 0, 1, across, HEIGHT + deep, CORNER, [0, 0, 0, .12], 5);
+            capsule(cr, 0, deep, across, HEIGHT, CORNER);
             paint(cr, base);
             cr.fill();
-            capsule(cr, 0, 0, across, size.height, size.corner);
-            cr.setSource(fade(new Cairo.LinearGradient(0, size.height * .2, 0, size.height), [top, foot]));
+            capsule(cr, 0, 0, across, HEIGHT, CORNER);
+            cr.setSource(fade(new Cairo.LinearGradient(0, HEIGHT * .2, 0, HEIGHT), [top, foot]));
             cr.fill();
-            capsule(cr, .5, .5, across - 1, size.height - 1, size.corner - .5);
+            capsule(cr, .5, .5, across - 1, HEIGHT - 1, CORNER - .5);
             paint(cr, 0xffffff, .38);
             cr.setLineWidth(1);
             cr.stroke();
             paint(cr, isDown || dark ? 0xffffff : 0x142037);
-            write(cr, area, name, [...name].length === 1 ? size.one : size.many, 500, across / 2, size.height / 2);
+            write(cr, area, name, [...name].length === 1 ? 34 : 20, 500, across / 2, HEIGHT / 2);
             cr.restore();
-            x += across + size.gap;
+            x += across + gap;
         });
     });
+
+    art.halign = Gtk.Align.FILL;
     art.press = down => {
         isDown = down;
         art.queue_draw();
