@@ -9,6 +9,7 @@ import VersaillesCore
 enum WindowRequest {
     /// Each application comes to the front, and there the system does the rest (`CommonCommand`). Nil for any other request.
     static func actions(for request: String, front: AppRef?, applications: CitedApplicationFinder, on system: HostSystem = .current) -> [Action]? {
+        guard !FastPathEngine.isQuoted(request) else { return nil }
         let words = Reader(request, system, front)
         guard words.mayBeAboutWindows,
               let orders = words.hides(applications) ?? words.standsSideBySide(applications) ?? words.places(applications) else { return nil }
@@ -54,7 +55,6 @@ enum WindowRequest {
         /// Whether a comma or another mark comes after each word.
         private let isMarked: [Bool]
         private let isAskedBack: Bool
-        private let isQuoted: Bool
         private var isForThePerson = false
         private var start = 0
         private let system: HostSystem
@@ -71,10 +71,10 @@ enum WindowRequest {
                 }
             let compared = words.map { TextNormalizer.normalize($0.trimmingCharacters(in: .punctuationCharacters)) }
             isAskedBack = FastPathEngine.isAskedBackOrQuoted(request)
-            isQuoted = isAskedBack && !request.contains("?")
             if !isAskedBack, let aside = forThePerson.first(where: { compared.count > $0.count && compared.suffix($0.count).elementsEqual($0) }) { words.removeLast(aside.count); isForThePerson = true }
             written = words.map { $0.trimmingCharacters(in: .punctuationCharacters) }
-            plain = written.map(TextNormalizer.normalize)
+            // "É o Safari na direita?" asks, and "e o Safari na direita" goes on.
+            plain = written.map { $0.lowercased() == "é" ? "é" : TextNormalizer.normalize($0) }
             isMarked = words.map { $0.last?.isPunctuation == true }
         }
 
@@ -165,7 +165,7 @@ enum WindowRequest {
             while rest.start < plain.count {
                 let hasVerb = rest.skip(placing)
                 if hasVerb {
-                    isOrder = isOrder || !isQuoted
+                    isOrder = true
                     opens = opening.contains(plain[rest.start - 1])
                     keeps = keeping.contains(plain[rest.start - 1])
                 }
@@ -265,20 +265,24 @@ extension WindowPlace {
     /// keyboard's own arrows, and macOS may take them for Control and an arrow, which leave for another desktop. So the window itself is moved, or
     /// the item of the Window menu is pressed: whichever comes first (`movesWindowsFirst`), the other one is for when it fails. The menu slides the
     /// window, and moving it does not. False when both failed.
+    /// With a question of the system in front no menu is pressed (`mayPlaceWindow`), and whether the window may still be moved is for `moveWindow` to say.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
     func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
-        guard await menu.mayPlaceWindow(of: app) else { return false }
-        let movesFirst = await menu.movesWindowsFirst(of: app)
-        if movesFirst, await menu.moveWindow(of: app, to: self) {
-            _ = await menu.keepWindow(of: app, at: self, isThere: true)
-            return true
+        let mayPress = await menu.mayPlaceWindow(of: app), movesFirst = await menu.movesWindowsFirst(of: app)
+        if movesFirst {
+            // Nil: the person has it, and it is left to them.
+            guard let isThere = await menu.moveWindow(of: app, to: self) else { return true }
+            if isThere {
+                if !Task.isCancelled { _ = await menu.keepWindow(of: app, at: self, isThere: true) }
+                return true
+            }
         }
-        guard !Task.isCancelled else { return false }
-        if await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
+        guard !Task.isCancelled, mayPress || movesFirst else { return false }
+        if mayPress, await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
-        let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self)
+        guard let isThere = movesFirst || Task.isCancelled ? false : await menu.moveWindow(of: app, to: self) else { return true }
         guard !Task.isCancelled else { return isThere }
         let isKept = await menu.keepWindow(of: app, at: self, isThere: isThere)
         return isThere || isKept
@@ -287,6 +291,6 @@ extension WindowPlace {
     /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too.
     public func check(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
         guard await menu.windowRests(at: self, of: app) == false, !Task.isCancelled else { return true }
-        return await menu.moveWindow(of: app, to: self)
+        return await menu.moveWindow(of: app, to: self) != false
     }
 }

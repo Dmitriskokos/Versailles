@@ -11,32 +11,43 @@ import VersaillesRuntime
 /// Electron application whose tree is on (`AXEnhancedUserInterface`) slides there instead of jumping, and may stop halfway; turning that off would
 /// take its page away from the reader (`WebEngineAccessibility`). So the window itself is read until it rests, and told again where it went wrong.
 enum AXWindowMover {
-    /// `limit`: how long the window has to get there. Nothing waits for it to pass once the window is there.
+    /// Nothing waits for the deadline once the window is there. One that does not get there is put back as it was, and not left with the size of a place
+    /// it is not in. Nil when `isTaken`: the person has it, or said to stop, and nothing more is told to it.
     static func move<Window: MovableWindow>(
-        _ window: Window, to place: WindowPlace, in area: Rect, isPastDeadline: () -> Bool, pause: () -> Void
-    ) -> Bool {
-        let wanted = place.frame(in: area)
-        window.resize(to: wanted.size)
-        window.move(to: wanted.origin)
-        window.resize(to: wanted.size)
+        _ window: Window, to place: WindowPlace, in area: Rect, isTaken: () -> Bool = { false }, isPastDeadline: () -> Bool, pause: () -> Void
+    ) -> Bool? {
+        guard !isTaken() else { return nil }
+        let wanted = place.frame(in: area), before = window.frame
+        func putBack() -> Bool {
+            if let before, let now = window.frame, now != before { tell(window, before) }
+            return false
+        }
+        tell(window, wanted)
         var last: Rect?, rested = 0, corrections = 0
         while let now = window.frame {
             // One of a fixed size leans on the same edges as it is.
             let home = place.frame(in: area, keeping: now.size)
             let isHome = leans(now, on: place, in: area), hasTheSize = hasTheSize(now, of: wanted)
             if isHome, hasTheSize { return true }
+            guard !isTaken() else { return nil }
             rested = now == last ? rested + 1 : 0
             if rested >= 2 {
                 if isHome { return true }
-                guard corrections < 3 else { return false }
+                guard corrections < 3 else { return putBack() }
                 (corrections, rested) = (corrections + 1, 0)
                 window.move(to: home.origin)
             }
-            guard !isPastDeadline() else { return isHome }
+            guard !isPastDeadline() else { return isHome || putBack() }
             last = now
             pause()
         }
         return false
+    }
+
+    private static func tell<Window: MovableWindow>(_ window: Window, _ frame: Rect) {
+        window.resize(to: frame.size)
+        window.move(to: frame.origin)
+        window.resize(to: frame.size)
     }
 
     /// Whether `window` stopped at `place`, moved by somebody else: nothing is told to it. The menu slides it there, so it is read until it rests; one that
@@ -187,6 +198,27 @@ struct AXMovableWindow: MovableWindow {
     }
 }
 
+/// The keys and the buttons of the mouse, by hand, from when it is made on. The keys held to talk repeat by themselves, so the ones that are down
+/// by then count only once they are let go.
+private struct Hands {
+    private let since = ContinuousClock.now
+    private var keysSince = ContinuousClock.now
+    private var held = (0..<128).map(CGKeyCode.init).filter { CGEventSource.keyState(.hidSystemState, key: $0) }
+
+    mutating func haveTouched() -> Bool {
+        if !held.isEmpty {
+            held = held.filter { CGEventSource.keyState(.hidSystemState, key: $0) }
+            keysSince = ContinuousClock.now
+        }
+        return CGEventSource.buttonState(.hidSystemState, button: .left)
+            || [CGEventType.leftMouseDown, .leftMouseDragged, .rightMouseDown].contains { Self.came($0, after: since) } || Self.came(.keyDown, after: keysSince)
+    }
+
+    private static func came(_ event: CGEventType, after moment: ContinuousClock.Instant) -> Bool {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: event) < moment.duration(to: ContinuousClock.now) / .seconds(1)
+    }
+}
+
 extension AXMenuCommand {
     @MainActor private static func screens() -> [(frame: CGRect, visible: CGRect)] { NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) } }
 
@@ -203,7 +235,7 @@ extension AXMenuCommand {
     }
 
     public func keepWindow(of app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool {
-        guard Self.hasJustOpened(app), AXIsProcessTrusted() else { return false }
+        guard Self.hasJustOpened(app), AXIsProcessTrusted(), !SystemQuestion.forbidsMoving(app) else { return false }
         WindowsOnTheirWay.shared.look(at: app.pid, place) { await keep(app, at: place, isThere: isThere) }
         return true
     }
@@ -213,18 +245,13 @@ extension AXMenuCommand {
         return Date().timeIntervalSince(opened) < 15
     }
 
-    /// A key or a button of the mouse, by hand, in the last `seconds`. The keys held to talk are no key of these.
-    private static func wasTouched(inTheLast seconds: Double) -> Bool {
-        [CGEventType.leftMouseDown, .leftMouseDragged, .rightMouseDown, .keyDown].contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < seconds }
-    }
-
     private func keep(_ app: AppRef, at place: WindowPlace, isThere: Bool) async -> Bool {
         let screens = await Self.screens(), pid = app.pid, isCancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     // From the request, and then from the last time it was placed.
-                    var since = ContinuousClock.now
+                    var since = ContinuousClock.now, hands = Hands()
                     func passed() -> Double { since.duration(to: ContinuousClock.now) / .seconds(1) }
                     func inFront() -> (window: AXMovableWindow, frame: Rect, area: Rect)? {
                         guard let window = AXMovableWindow(inFrontOf: pid), window.isOrdinary, let frame = window.frame,
@@ -232,15 +259,19 @@ extension AXMenuCommand {
                         return (window, frame, area)
                     }
                     continuation.resume(returning: AXWindowMover.keep(
-                        isThere: isThere, at: place, window: { inFront().map { ($0.frame, $0.area) } }, isTouched: { Self.wasTouched(inTheLast: passed()) },
+                        isThere: isThere, at: place, window: { inFront().map { ($0.frame, $0.area) } }, isTouched: { hands.haveTouched() },
                         isOver: { isThere in isCancelled.withLock { $0 } || passed() > (isThere ? 6 : 12) },
                         put: {
-                            guard !SystemQuestion.isInFront(of: pid), let (window, _, area) = inFront() else { return false }
+                            guard !SystemQuestion.forbidsMoving(app), let (window, _, area) = inFront() else { return false }
                             let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-                            let isThere = AXWindowMover.move(window, to: place, in: area, isPastDeadline: { ContinuousClock.now >= deadline }, pause: { usleep(10_000) })
-                            ShortcutTrace.log("window put again place=\(place.rawValue) there=\(isThere) after=\(Int(passed() * 1000))ms")
+                            let isThere = AXWindowMover.move(
+                                window, to: place, in: area,
+                                isTaken: { isCancelled.withLock { $0 } || hands.haveTouched() },
+                                isPastDeadline: { ContinuousClock.now >= deadline }, pause: { usleep(10_000) })
+                            ShortcutTrace.log("window put again place=\(place.rawValue) there=\(isThere.map { "\($0)" } ?? "taken") after=\(Int(passed() * 1000))ms")
                             since = ContinuousClock.now
-                            return isThere
+                            // One the person took is theirs, and `isTouched` says so from now on.
+                            return isThere ?? true
                         },
                         pause: { usleep(100_000) }))
                 }
@@ -285,23 +316,27 @@ extension AXMenuCommand {
     }
 
     /// A second at most, and as soon as the window is there.
-    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
-        guard app.pid > 0, AXIsProcessTrusted(), !SystemQuestion.isInFront(of: app.pid) else { return false }
+    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
+        guard app.pid > 0, AXIsProcessTrusted(), !SystemQuestion.forbidsMoving(app) else { return false }
         let screens = await Self.screens()
-        let pid = app.pid, started = ContinuousClock.now
-        let isThere: Bool = await withCheckedContinuation { continuation in
-            Self.queue.async {
-                guard let window = AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
-                    continuation.resume(returning: false)
-                    return
+        let pid = app.pid, started = ContinuousClock.now, isCancelled = OSAllocatedUnfairLock(initialState: false)
+        let isThere: Bool? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Self.queue.async {
+                    guard let window = AXMovableWindow(inFrontOf: pid), let area = window.frame.flatMap({ AXWindowMover.area(for: $0, screens: screens) }) else {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+                    var hands = Hands()
+                    continuation.resume(returning: AXWindowMover.move(
+                        window, to: place, in: area, isTaken: { isCancelled.withLock { $0 } || hands.haveTouched() },
+                        isPastDeadline: { ContinuousClock.now >= deadline }, pause: { usleep(10_000) }))
                 }
-                let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-                continuation.resume(returning: AXWindowMover.move(window, to: place, in: area, isPastDeadline: { ContinuousClock.now >= deadline },
-                                                                  pause: { usleep(10_000) }))
             }
-        }
+        } onCancel: { isCancelled.withLock { $0 = true } }
         let took = started.duration(to: ContinuousClock.now).components
-        ShortcutTrace.log("window moved place=\(place.rawValue) there=\(isThere) took=\(took.seconds * 1000 + took.attoseconds / 1_000_000_000_000_000)ms")
+        ShortcutTrace.log("window moved place=\(place.rawValue) there=\(isThere.map { "\($0)" } ?? "taken") took=\(took.seconds * 1000 + took.attoseconds / 1_000_000_000_000_000)ms")
         return isThere
     }
 }

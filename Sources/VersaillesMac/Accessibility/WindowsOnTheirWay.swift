@@ -35,7 +35,7 @@ public final class WindowsOnTheirWay: Sendable {
             state.looks[pid]?.cancel()
             state.looks[pid] = Task.detached(priority: .userInitiated) {
                 let isThere = await isThere()
-                if !isThere, !Task.isCancelled { tell?(place, SystemQuestion.isInFront(of: pid)) }
+                if !isThere, !Task.isCancelled { tell?(place, SystemQuestion.forbidsMoving(AppRef(bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, name: "", pid: pid))) }
             }
         }
     }
@@ -62,25 +62,45 @@ enum SystemQuestion {
         var size: CGSize
     }
 
-    /// Whether one stands before the first window of `pid`.
-    static func isInFront(of pid: pid_t) -> Bool {
+    /// Whether one stands before the first window of `pid`. No menu is pressed behind it.
+    static func isInFront(of pid: pid_t) -> Bool { isInFront(of: pid, windows: windows()) }
+
+    /// Whether the window of `app` may not even be moved by itself, which presses nothing and answers no question: when it is the window of one, when
+    /// one in front asks for a password or has the keyboard, and with the screen locked. One about a permission, left open somewhere, is no reason:
+    /// a window that moves does not come over it.
+    static func forbidsMoving(_ app: AppRef) -> Bool {
+        SessionPresence.Facts.current().locked
+            || forbidsMoving(app, windows: windows(), keyboard: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+    }
+
+    /// `keyboard`: the application that has it.
+    static func forbidsMoving(_ app: AppRef, windows: some Sequence<Window>, keyboard: pid_t?) -> Bool {
+        asks(app) || isInFront(of: app.pid, windows: windows) { !onlyAsksForPermission($0) || $0.pid == keyboard }
+    }
+
+    private static func windows() -> some Sequence<Window> {
         let listed = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return isInFront(of: pid, windows: listed.lazy.compactMap { window in
+        return listed.lazy.compactMap { window in
             guard let owner = window[kCGWindowOwnerPID as String] as? pid_t, (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
             return Window(pid: owner, owner: AppRef(bundleID: NSRunningApplication(processIdentifier: owner)?.bundleIdentifier,
                                                     name: window[kCGWindowOwnerName as String] as? String ?? "", pid: owner), size: frame.size)
-        })
+        }
     }
 
     /// `windows`: from the front to the back.
-    static func isInFront(of pid: pid_t, windows: some Sequence<Window>) -> Bool {
+    static func isInFront(of pid: pid_t, windows: some Sequence<Window>, where counts: (AppRef) -> Bool = { _ in true }) -> Bool {
         for window in windows {
             // None is smaller than this.
-            if window.size.width >= 100, window.size.height >= 60, asks(window.owner) { return true }
+            if window.size.width >= 100, window.size.height >= 60, asks(window.owner), counts(window.owner) { return true }
             if window.pid == pid { return false }
         }
         return false
+    }
+
+    /// Any other one is taken to ask for a password.
+    private static func onlyAsksForPermission(_ owner: AppRef) -> Bool {
+        ["com.apple.usernotificationcenter", "com.apple.accessibility.universalaccessauthwarn", "com.apple.coreservices.uiagent"].contains(owner.bundleID?.lowercased())
     }
 
     /// The application of the passwords only keeps them.

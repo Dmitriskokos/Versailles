@@ -101,7 +101,9 @@ struct WindowRequestTests {
         "põe o título em cima", "põe a foto embaixo do texto", "coloca a música lá em cima", "coloca o Lumora lá em cima", "abre o link de cima", "clica no botão de baixo",
         "volume lá embaixo", "põe o Lumora no topo da lista", "põe o Lumora embaixo da pasta Cartas", "põe o Lumora em cima do", "abre o Lumora em cima da",
         "põe as cartas embaixo", "põe os lumora em cima", "põe o Lumora pra cima", "joga o Lumora pra baixo", "o Lumora de cima", "põe a janela de cima", "abre a janela de baixo",
-        "Lumora em cima, Cartas embaixo?", "Lumora embaixo?", "Lumora on the top half?", "a janela tá embaixo?", "“põe o Lumora embaixo”", "\"put Lumora at the bottom\"",
+        "Lumora em cima, Cartas embaixo?", "Lumora embaixo?", "Lumora on the top half?", "a janela tá embaixo?", "“põe o Lumora embaixo”", "\"put Lumora on the left\"", "\"put Lumora at the bottom\"",
+        "\"esconde o Lumora\"", "“põe o Lumora na direita”", "«Lumora na direita»", "\"Lumora e Cartas lado a lado\"", "\"esconde o Lumora?\"", "\"divide a tela entre o Lumora e o Cartas\"",
+        "é o Lumora na direita?", "É o Lumora na direita?", "é o Lumora na esquerda", "é o Lumora embaixo?",
         "põe o Lumora na direita, não, o Cartas", "põe o Lumora na direita, não", "põe o Lumora na direita, não, em cima do Cartas", "põe o Lumora na direita, não, na esquerda do Cartas", "põe o Lumora no canto", "põe o Lumora no canto direito", "põe o Lumora em cima e o texto embaixo", "fixa o Lumora no topo", "rola até em cima", "vai pro topo",
         "abre o de cima", "em cima", "embaixo", "põe em cima", "o texto embaixo", "sobe o Lumora pro topo da página",
         "put Lumora on top of Letters", "keep the window on top", "keep this window on the top", "put Lumora on top", "put the title at the top", "put the photo at the bottom of the text",
@@ -338,8 +340,8 @@ struct WindowRequestTests {
 
     private actor Menu: MenuCommandPressing {
         let outcome: MenuCommandOutcome
-        /// Whether the window goes there when it is moved by itself.
-        let moves: Bool
+        /// Whether the window goes there when it is moved by itself; nil when the person took it on its way.
+        let moves: Bool?
         /// Whether it stopped there by the item: nil when nobody can tell.
         let rests: Bool?
         let isAsked: Bool
@@ -350,7 +352,7 @@ struct WindowRequestTests {
         private(set) var kept: [Bool] = []
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = [], forgotten = 0
-        init(_ outcome: MenuCommandOutcome, moves: Bool = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false, keeps: Bool = false) {
+        init(_ outcome: MenuCommandOutcome, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false, keeps: Bool = false) {
             (self.outcome, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, moves, rests, isAsked, isFirst, keeps)
         }
 
@@ -364,7 +366,7 @@ struct WindowRequestTests {
         }
         func movesWindowsFirst(of app: AppRef) async -> Bool { isFirst }
 
-        func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
+        func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
             moved.append(place)
             return moves
         }
@@ -454,9 +456,10 @@ struct WindowRequestTests {
         #expect(await menu.forgotten == times)
     }
 
-    @Test("With a question of the system about a password or a permission in front, no window moves, and the person is told that it is theirs", arguments: [false, true])
-    func nothingBehindAQuestion(isFirst: Bool) async throws {
-        let menu = Menu(.pressed, moves: true, isAsked: true, isFirst: isFirst)
+    /// Whether the window may still be moved by itself is for `moveWindow` to say: false here, as with a password asked for.
+    @Test("With a question of the system in front no menu is pressed, and when the window does not move the person is told that it is theirs", arguments: [false, true])
+    func noMenuBehindAQuestion(isFirst: Bool) async throws {
+        let menu = Menu(.pressed, isAsked: true, isFirst: isFirst)
         let refused = try await press(Self.right, menu: menu)
         #expect(refused.outOfReach == .systemWindow && refused.outcome != .success)
         guard case let .planned(stream, _) = try await route("põe essa janela na direita", menu: menu).decision else { Issue.record("not told"); return }
@@ -466,8 +469,28 @@ struct WindowRequestTests {
         // With none in front, what is told is that it did not go there.
         #expect(try await press(Self.right, menu: Menu(.notPressed, isFirst: isFirst)).outOfReach == nil)
         #expect(await menu.asked.isEmpty)
-        #expect(await menu.moved.isEmpty)
+        #expect(await menu.moved == (isFirst ? [.right, .right] : []))
         #expect(await menu.watched.isEmpty)
+    }
+
+    @Test("A question of the system left open somewhere does not keep a window from being moved by itself")
+    func movesWithAQuestionOpen() async throws {
+        let menu = Menu(.pressed, moves: true, isAsked: true, isFirst: true)
+        #expect(try await press(Self.right, menu: menu).outcome == .success)
+        guard case let .steps(steps, _, _) = try await route("põe essa janela na direita", menu: menu).decision else { Issue.record("not done"); return }
+        #expect(steps.isEmpty)
+        #expect(await menu.moved == [.right, .right])
+        #expect(await menu.asked.isEmpty)
+    }
+
+    @Test("A window that the person took on its way is theirs: no menu, no other try, and nothing told", arguments: [false, true])
+    func takenByThePerson(isFirst: Bool) async throws {
+        let menu = Menu(.notPressed, moves: nil, isFirst: isFirst, keeps: true)
+        #expect(try await press(Self.left, menu: menu).outcome == .success)
+        #expect(await menu.moved == [.left])
+        #expect(await menu.asked.count == (isFirst ? 0 : 1))
+        #expect(await menu.kept.isEmpty)
+        #expect(await WindowPlace.left.check(Self.front, by: Menu(.pressed, moves: nil, rests: false)))
     }
 
     @Test("Without the item the step fails with its reason, and no key is sent")

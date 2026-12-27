@@ -48,11 +48,13 @@ public protocol MenuCommandPressing: Sendable {
     /// Presses nothing.
     func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool
 
-    /// Moves the window in front of `app` to `place` by itself, with no menu. Whether it is there at the end.
-    func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool
+    /// Moves the window in front of `app` to `place` by itself, with no menu. Whether it is there at the end; when it is not, it is as it was before.
+    /// Nil when it was left alone on its way, because the person took it or said to stop. No key and no button is pressed, so a question of the system
+    /// elsewhere on the screen is no reason not to; its own window never moves, and none does while a password is asked for.
+    func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool?
 
-    /// Asked before the window in front of `app` is placed, in whatever way. False with a question of the system about a password or a permission in
-    /// front: it is for the person alone, and nothing moves behind it. What an earlier placement of that window still had to look at ends here.
+    /// Asked before the window in front of `app` is placed. False with a question of the system about a password or a permission in front: it is for
+    /// the person alone, and no menu is pressed behind it. What an earlier placement of that window still had to look at ends here.
     func mayPlaceWindow(of app: AppRef) async -> Bool
 
     /// The item for `place` was pressed in `app`. Comes back at once: where the window stops is looked at behind (`WindowPlace.check`), and
@@ -81,7 +83,7 @@ extension MenuCommandPressing {
 
     public func offersMenuItem(beginningWithAnyOf beginnings: [String], in app: AppRef, timeout: Duration) async -> Bool { false }
 
-    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool { false }
+    public func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? { false }
 
     public func mayPlaceWindow(of app: AppRef) async -> Bool { true }
 

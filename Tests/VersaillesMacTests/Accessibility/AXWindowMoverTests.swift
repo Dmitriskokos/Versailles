@@ -6,6 +6,10 @@ import VersaillesPlatform
 import VersaillesCore
 import VersaillesRuntime
 
+// Where a window that has just opened may be.
+private let placed = WindowPlace.left.frame(in: Rect(x: 0, y: 25, width: 1920, height: 1055)), saved = Rect(x: 300, y: 200, width: 900, height: 600)
+private let larger = Rect(x: 0, y: 25, width: 1500, height: 1055)
+
 /// A window moved by itself, where no menu does it. No window of this Mac is touched.
 @Suite("A window put in its place")
 struct AXWindowMoverTests {
@@ -14,7 +18,7 @@ struct AXWindowMoverTests {
     private final class Window: MovableWindow {
         var now: Rect
         /// What it does of what it is told.
-        var isFixed = false, minimum = 0.0, isDeaf = false, isShown = true
+        var isFixed = false, minimum = 0.0, isDeaf = false, isStuck = false, isShown = true
         /// How many readings a move takes, and how many moves stop halfway.
         var slides = 0, stopsHalfway = 0
         private(set) var moves = 0
@@ -28,7 +32,7 @@ struct AXWindowMoverTests {
         }
 
         func move(to origin: Point) {
-            guard !isDeaf else { return }
+            guard !isDeaf, !isStuck else { return }
             moves += 1
             let from = now.origin, end = stopsHalfway > 0 ? Point(x: (from.x + origin.x) / 2, y: (from.y + origin.y) / 2) : origin
             stopsHalfway -= 1
@@ -46,7 +50,29 @@ struct AXWindowMoverTests {
 
     private func move(_ window: Window, to place: WindowPlace, readings: Int = 100) -> Bool {
         var left = readings
-        return AXWindowMover.move(window, to: place, in: Self.area, isPastDeadline: { left <= 0 }, pause: { left -= 1 })
+        return AXWindowMover.move(window, to: place, in: Self.area, isPastDeadline: { left <= 0 }, pause: { left -= 1 }) == true
+    }
+
+    @Test("One that takes the size and not the place is put back as it was") func half() {
+        let was = Rect(x: 300, y: 200, width: 700, height: 450), window = Window(was)
+        window.isStuck = true
+        #expect(!move(window, to: .left) && window.now == was)
+        // On its way when the time is over.
+        (window.isStuck, window.slides) = (false, 1000)
+        _ = move(window, to: .left, readings: 5)
+        #expect(window.now.size == was.size)
+    }
+
+    @Test("One that the person takes on its way is told nothing more", arguments: [0, 3]) func taken(after readings: Int) {
+        let was = Rect(x: 300, y: 200, width: 700, height: 450), window = Window(was), byHand = Rect(x: 800, y: 500, width: 700, height: 450)
+        window.slides = 12
+        var read = 0
+        let isThere = AXWindowMover.move(window, to: .left, in: Self.area, isTaken: { read >= readings }, isPastDeadline: { false }, pause: {
+            read += 1
+            if read == readings { (window.now, window.slides) = (byHand, 0) }
+        })
+        #expect(isThere == nil && window.moves == (readings == 0 ? 0 : 1))
+        if readings == 0 { #expect(window.now == was) }
     }
 
     @Test("Every place, once", arguments: WindowPlace.allCases) func places(_ place: WindowPlace) {
@@ -145,11 +171,32 @@ struct AXWindowMoverTests {
         #expect(!SystemQuestion.isInFront(of: 7, windows: [window("com.apple.loginwindow", "loginwindow", 9, 1, 1), own]))
     }
 
+    @Test("What the system asks in front of a window keeps it from being moved only with a password in it, or with the keyboard") func movesBehindAQuestion() {
+        func app(_ id: String, _ pid: pid_t) -> AppRef { AppRef(bundleID: id, name: "", pid: pid) }
+        func window(_ owner: AppRef) -> SystemQuestion.Window { SystemQuestion.Window(pid: owner.pid, owner: owner, size: CGSize(width: 440, height: 340)) }
+        let own = app("com.example.lumora", 7), other = app("com.example.blue", 8)
+        // The list has no places: over the window or beside it, one in front is in front.
+        for id in ["com.apple.UserNotificationCenter", "com.apple.accessibility.universalAccessAuthWarn", "com.apple.coreservices.uiagent"] {
+            let question = app(id, 9), windows = [question, question, other, own].map(window)
+            #expect(SystemQuestion.isInFront(of: 7, windows: windows), "no menu: \(id)")
+            #expect(!SystemQuestion.forbidsMoving(own, windows: windows, keyboard: 7), "\(id)")
+            #expect(!SystemQuestion.forbidsMoving(own, windows: windows, keyboard: nil), "\(id)")
+            #expect(SystemQuestion.forbidsMoving(own, windows: windows, keyboard: 9), "it has the keyboard: \(id)")
+            #expect(SystemQuestion.forbidsMoving(question, windows: [window(question)], keyboard: 7), "its own window: \(id)")
+        }
+        for id in ["com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent"] {
+            let question = app(id, 9)
+            #expect(SystemQuestion.forbidsMoving(own, windows: [question, own].map(window), keyboard: 7), "\(id)")
+            #expect(!SystemQuestion.forbidsMoving(own, windows: [own, question].map(window), keyboard: 7), "behind it: \(id)")
+            #expect(SystemQuestion.forbidsMoving(question, windows: [own, question].map(window), keyboard: 7), "its own window: \(id)")
+        }
+    }
+
     private actor Menu: MenuCommandPressing {
         private(set) var moved: [WindowPlace] = []
         func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome { .pressed }
         func windowRests(at place: WindowPlace, of app: AppRef) async -> Bool? { false }
-        func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
+        func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
             moved.append(place)
             return place == .left
         }
@@ -175,7 +222,7 @@ struct AXWindowMoverTests {
                 while !Task.isCancelled { await Task.yield() }
                 return false
             }
-            func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool {
+            func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
                 moved.withLock { $0 += 1 }
                 return false
             }
@@ -195,7 +242,7 @@ struct AXWindowMoverTests {
         ("goes back to where it was", true, [placed, placed, saved, saved, saved, saved], nil, 1, true),
         ("goes back twice", true, [placed, saved, saved, saved, saved, saved, saved, saved], nil, 1, true),
         ("takes the place of a splash screen", true, [nil, nil, saved, saved, saved, saved], nil, 1, true),
-        ("back to a larger one on the same edges", true, [placed, placed, wide, wide, wide, wide], nil, 1, true),
+        ("back to a larger one on the same edges", true, [placed, placed, larger, larger, larger, larger], nil, 1, true),
         ("moved by hand", true, [placed, placed, saved, saved, saved, saved], 1, 0, true),
         ("shows late", false, [nil, nil, nil, saved, saved, saved, saved], nil, 1, true),
         ("shows late, with a key typed meanwhile", false, [nil, nil, nil, saved, saved, saved, saved], 1, 1, true),
@@ -204,7 +251,7 @@ struct AXWindowMoverTests {
     func kept(_ how: String, isThere: Bool, readings: [Rect?], touchedAt: Int?, puts: Int, ends: Bool) {
         var index = 0, put = 0, from = 0
         // Placed, it stays there for a while, but the one that goes back twice.
-        var window: Rect? { put > 0 && (how != "goes back twice" || index == from) ? Self.placed : index < readings.count ? readings[index] : readings.last ?? nil }
+        var window: Rect? { put > 0 && (how != "goes back twice" || index == from) ? placed : index < readings.count ? readings[index] : readings.last ?? nil }
         let isKept = AXWindowMover.keep(
             isThere: isThere, at: .left, window: { window.map { ($0, Self.area) } }, isTouched: { touchedAt.map { index >= $0 } ?? false }, isOver: { _ in index > 20 },
             put: {
@@ -217,15 +264,13 @@ struct AXWindowMoverTests {
     func keptByHand(isTaken: Bool, puts: Int) {
         var index = 0, put = 0
         let isKept = AXWindowMover.keep(
-            isThere: false, at: .left, window: { (Self.saved, Self.area) }, isTouched: { isTaken && put > 0 }, isOver: { _ in index > 20 },
+            isThere: false, at: .left, window: { (saved, Self.area) }, isTouched: { isTaken && put > 0 }, isOver: { _ in index > 20 },
             put: {
                 put += 1
                 return false
             }, pause: { index += 1 })
         #expect(put == puts && isKept == isTaken)
     }
-    private static let placed = WindowPlace.left.frame(in: area), saved = Rect(x: 300, y: 200, width: 900, height: 600)
-    private static let wide = Rect(x: 0, y: 25, width: 1500, height: 1055)
 
     /// (what the system keeps written about its margins, the version of macOS) and whether windows get one from the menu.
     @Test("Where the system leaves a margin around windows, its menu is what knows how wide", arguments: [
@@ -250,7 +295,7 @@ struct AXWindowMoverTests {
         func after(_ place: WindowPlace) -> Rect {
             let window = Window(Rect(x: 300, y: 200, width: 700, height: 450))
             var left = 100
-            #expect(AXWindowMover.move(window, to: place, in: area, isPastDeadline: { left <= 0 }, pause: { left -= 1 }))
+            #expect(AXWindowMover.move(window, to: place, in: area, isPastDeadline: { left <= 0 }, pause: { left -= 1 }) == true)
             return window.now
         }
         #expect(after(.left).maxX == after(.right).minX && after(.topLeft).maxX == after(.topRight).minX)
