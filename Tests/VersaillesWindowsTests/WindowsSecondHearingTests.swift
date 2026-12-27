@@ -4,11 +4,7 @@ import VersaillesCore
 import VersaillesProviders
 import VersaillesRuntime
 import VersaillesTestSupport
-#if canImport(VersaillesLinux)
-@testable import VersaillesLinux
-#else
 @testable import VersaillesWindows
-#endif
 
 /// V27: a pair exists only with two different local models.
 @Suite struct WindowsSecondHearingTests {
@@ -38,8 +34,6 @@ import VersaillesTestSupport
         #expect(chosen is BackedSpeechToText)
     }
 
-    // The session of Linux has its own test of this (`LinuxVoicePageTests`).
-    #if !canImport(VersaillesLinux)
     /// A session made before a model was removed goes on asking for it: opened again, it would be told as damaged.
     @Test func aModelThatIsNotHereHasNoEngine() throws {
         let root = folderWithNoVoices(), model = WindowsVoiceModel.parakeet
@@ -51,7 +45,6 @@ import VersaillesTestSupport
         for name in model.files.map(\.name) + WindowsVoiceModel.engineParts.keys { try Data().write(to: folder.appendingPathComponent(name)) }
         #expect(assembly.localEngine(for: model) != nil)
     }
-    #endif
 }
 
 private struct StubProvider: SpeechToTextProvider {

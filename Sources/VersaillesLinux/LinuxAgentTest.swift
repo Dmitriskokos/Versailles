@@ -14,8 +14,6 @@ struct VoiceState {
     /// What hears the requests, for the setup's test to hear the same way. Nil with nobody to hear.
     var speechToText: (any SpeechToTextProvider)?
     var parakeet: WindowsParakeet?
-    /// The model that is not in use, for what the first one did not understand.
-    var secondParakeet: WindowsParakeet?
 }
 
 /// The microphone of the test in Settings, written down while its level is measured.

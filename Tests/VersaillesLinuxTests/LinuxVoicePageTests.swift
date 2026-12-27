@@ -121,9 +121,24 @@ import VersaillesTestSupport
         let bench = try Bench()
         defer { bench.end() }
         let assembly = assembly(bench)
-        #expect(assembly.otherParakeet(.parakeet) == nil && assembly.parakeetInUse() == nil)
+        #expect(assembly.parakeetInUse() == nil)
         try bench.voice.pretendToHave(.parakeet)
-        #expect(assembly.otherParakeet(.parakeet) != nil && assembly.parakeetInUse() != nil)
+        #expect(assembly.parakeetInUse() != nil)
+    }
+
+    /// Two of them in the memory only made each request wait: the second reading never came in time.
+    @Test(arguments: [WindowsVoiceModel.parakeet, .fluidPro]) func ofTwoVoicesOnlyTheChosenOneIsOpened(_ chosen: WindowsVoiceModel) async throws {
+        let bench = try Bench()
+        defer { bench.end() }
+        let assembly = assembly(bench), other: WindowsVoiceModel = chosen.id == WindowsVoiceModel.parakeet.id ? .fluidPro : .parakeet
+        for model in [chosen, other] { try bench.voice.pretendToHave(model) }
+        await bench.voice.perform(.use(other.id))
+        weak let before = assembly.parakeetInUse()
+        #expect(before?.folder == bench.voice.folder(of: other))
+        await bench.voice.perform(.use(chosen.id))
+        let engine = try #require(assembly.parakeetInUse())
+        #expect(engine.folder == bench.voice.folder(of: chosen) && before == nil)
+        #expect(assembly.parakeetInUse() === engine)
     }
 }
 
