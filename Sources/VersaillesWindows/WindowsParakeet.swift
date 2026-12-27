@@ -30,7 +30,7 @@ final class WindowsParakeet: @unchecked Sendable {
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
         static let live = Hooks(
-            load: { versailles_win_parakeet_load($0, $1, $2) },
+            load: { folder, threads, penalty in VoiceModelIndex.open(folder) { versailles_win_parakeet_load(folder, threads, penalty, $0) } },
             lastFault: { versailles_win_parakeet_last_fault() },
             unload: { versailles_win_parakeet_unload($0) },
             read: { current, samples, sampleRate in
@@ -94,6 +94,17 @@ final class WindowsParakeet: @unchecked Sendable {
         private var activeLoads: [String: Int] = [:]
         private var removalBlocks: [String: Int] = [:]
         private var removalWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+        private var engines: [Weak] = []
+
+        private struct Weak { weak var engine: WindowsParakeet? }
+
+        func add(_ engine: WindowsParakeet) {
+            lock.withLock { engines = engines.filter { $0.engine != nil } + [Weak(engine: engine)] }
+        }
+
+        func engines(key: String) -> [WindowsParakeet] {
+            lock.withLock { engines.compactMap(\.engine) }.filter { folderKey($0.folder) == key }
+        }
 
         func enterLoad(key: String) -> Bool {
             lock.withLock {
@@ -152,9 +163,12 @@ final class WindowsParakeet: @unchecked Sendable {
 
     static func leaveLoad(key: String) { loadGate.leaveLoad(key: key) }
 
-    /// Blocks new loads of `folder` and waits for any load already running to finish, so removal never races it.
+    /// Blocks new loads of `folder` and waits for any load or dictation already running to finish, so removal never races it. Then closes
+    /// the engines still open: one kept for a model out of use has its files mapped, and Windows does not delete those.
     static func beginRemoval(of folder: URL) async {
-        await loadGate.beginRemoval(key: folderKey(folder))
+        let key = folderKey(folder)
+        await loadGate.beginRemoval(key: key)
+        for engine in loadGate.engines(key: key) { await engine.close() }
         // After the loads under way ended, so that none of them remembers a file again.
         WindowsVoiceModels.forgetPassedFiles(in: folder)
     }
@@ -202,6 +216,7 @@ final class WindowsParakeet: @unchecked Sendable {
         self.verify = verify
         self.onLoadFailed = onLoadFailed
         self.hooks = hooks
+        Self.loadGate.add(self)
         queue.async { [weak self] in
             guard let self else { return }
             if self.loadIfNeededOnQueue() != nil {
@@ -239,6 +254,20 @@ final class WindowsParakeet: @unchecked Sendable {
             idleTask = Task { [weak self, sleep = hooks.sleep] in
                 do { try await sleep(timeout) } catch { return }
                 self?.unloadIfIdle()
+            }
+        }
+    }
+
+    /// After the reading under way.
+    private func close() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let released = lock.withLock { () -> UnsafeMutableRawPointer? in
+                    defer { handle = nil }
+                    return handle
+                }
+                hooks.unload(released)
+                continuation.resume()
             }
         }
     }
@@ -300,21 +329,39 @@ final class WindowsParakeet: @unchecked Sendable {
         fileprivate let handle: UnsafeMutableRawPointer?
         private let queue: DispatchQueue
         private let unload: @Sendable (UnsafeMutableRawPointer?) -> Void
+        private let dictation: Dictation
 
-        fileprivate init(_ handle: UnsafeMutableRawPointer?, on queue: DispatchQueue, unload: @escaping @Sendable (UnsafeMutableRawPointer?) -> Void) {
+        fileprivate init(
+            _ handle: UnsafeMutableRawPointer?, for dictation: Dictation, on queue: DispatchQueue,
+            unload: @escaping @Sendable (UnsafeMutableRawPointer?) -> Void
+        ) {
             self.handle = handle
+            self.dictation = dictation
             self.queue = queue
             self.unload = unload
         }
 
         deinit {
-            // The text of the dictation does not wait for it.
+            // The text of the dictation does not wait for it, but a removal does: it has the files mapped too.
             nonisolated(unsafe) let handle = handle
-            queue.async { [unload] in unload(handle) }
+            queue.async { [unload, dictation] in withExtendedLifetime(dictation) { unload(handle) } }
         }
     }
 
-    private func openSecond() async -> SecondEngine {
+    /// While it lives, a removal that begins waits: what is left of a dictation is read by the engine that read the rest.
+    fileprivate final class Dictation: Sendable {
+        private let key: String
+        private let isWaitedFor: Bool
+
+        fileprivate init(in folder: URL) {
+            key = WindowsParakeet.folderKey(folder)
+            isWaitedFor = WindowsParakeet.enterLoad(key: key)
+        }
+
+        deinit { if isWaitedFor { WindowsParakeet.leaveLoad(key: key) } }
+    }
+
+    private func openSecond(for dictation: Dictation) async -> SecondEngine {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
                 let key = Self.folderKey(folder), started = Date()
@@ -329,7 +376,7 @@ final class WindowsParakeet: @unchecked Sendable {
                     }
                 }
                 WindowsTrace.log("parakeet: second engine \(opened == nil ? "not opened" : "opened") in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                continuation.resume(returning: SecondEngine(opened, on: queue, unload: hooks.unload))
+                continuation.resume(returning: SecondEngine(opened, for: dictation, on: queue, unload: hooks.unload))
             }
         }
     }
@@ -359,11 +406,14 @@ final class WindowsParakeet: @unchecked Sendable {
         _ samples: [Float], sampleRate: Int32, progress: ParakeetProgress = ParakeetProgress()
     ) async throws -> ParakeetReading {
         guard !samples.isEmpty else { return ParakeetReading(text: "") }
+        let dictation = progress.pieces.dictation ?? Dictation(in: folder)
+        defer { withExtendedLifetime(dictation) {} }
         let words = personalWords()
         let whole: NativeResult
         if samples.count <= wholeSeconds * Int(sampleRate) {
             whole = try await readOnce(samples, sampleRate: sampleRate)
         } else {
+            progress.pieces.dictation = dictation
             let window = Self.windowSeconds * Int(sampleRate)
             while samples.count - progress.pieces.end > window {
                 try await readPiece(from: progress.pieces.end, of: samples, sampleRate: sampleRate, progress: progress)
@@ -385,6 +435,7 @@ final class WindowsParakeet: @unchecked Sendable {
     /// Reads the piece of `samples` that begins at `start`, whose sound goes on after it, and keeps it in `progress`.
     private func readPiece(from start: Int, of samples: [Float], sampleRate: Int32, progress: ParakeetProgress) async throws {
         try Task.checkCancellation()
+        if progress.pieces.dictation == nil { progress.pieces.dictation = Dictation(in: folder) }
         let length = Self.nextPieceEnd(in: Array(samples[start..<start + Self.windowSeconds * Int(sampleRate)]), sampleRate: Int(sampleRate))
         let piece = try await readAll(start..<start + length, of: samples, sampleRate: sampleRate, progress: progress)
         progress.pieces.append(piece, samples: length)
@@ -401,7 +452,7 @@ final class WindowsParakeet: @unchecked Sendable {
         if piece.lowerBound > 0 { sounds.append(max(0, piece.upperBound - window)..<piece.upperBound) }
         if piece.upperBound < samples.count { sounds.append(piece.lowerBound..<min(samples.count, piece.lowerBound + window)) }
         for sound in sounds where speech.isMissing && !Task.isCancelled {
-            let second = if let open = progress.pieces.second { open } else { await openSecond() }
+            let second = if let open = progress.pieces.second { open } else { await openSecond(for: progress.pieces.dictation ?? Dictation(in: folder)) }
             progress.pieces.second = second
             guard second.handle != nil, let again = try? await readOnce(Array(samples[sound]), sampleRate: sampleRate, with: second) else { break }
             speech.add(again, from: sound.lowerBound - piece.lowerBound)
@@ -501,6 +552,8 @@ extension WindowsParakeet: ParakeetWindowReading {
 /// What `ParakeetProgress` keeps for this engine: plain values, good after the model leaves the memory, and the second engine,
 /// which goes with it.
 private struct ParakeetPieces: Sendable {
+    /// From the first piece: up to there, the end of what is said is one reading that needs nothing from before.
+    var dictation: WindowsParakeet.Dictation?
     var second: WindowsParakeet.SecondEngine?
     private var read: [(start: Int, result: WindowsParakeet.NativeResult)] = []
     /// The first sample not read yet.
