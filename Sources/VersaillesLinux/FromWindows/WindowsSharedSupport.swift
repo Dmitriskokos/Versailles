@@ -149,6 +149,7 @@ public struct SystemSoundOutput: SoundOutput {
 
     public func outputToLower() -> String? { nativeString(versailles_win_default_output(1)) }
     public func currentOutput() -> String? { nativeString(versailles_win_default_output(0)) }
+    public var isAnswering: Bool { versailles_win_audio_answers() != 0 }
 
     public func volume(of output: String) -> Float? {
         let level = versailles_win_output_volume(output)

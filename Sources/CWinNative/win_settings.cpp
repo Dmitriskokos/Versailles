@@ -4041,7 +4041,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             show(at);
             if (!g || g->shown >= g->pages.size() || g->pages[g->shown].id != id) return 0;
             for (HWND each : g->tabs) InvalidateRect(each, nullptr, FALSE);
-            if (hadLevel) tell(L"window.section", id);
+            if (hadLevel || id == L"general") tell(L"window.section", id);
         }
         return 0;
     }

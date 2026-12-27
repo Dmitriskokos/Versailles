@@ -216,6 +216,15 @@ static void on_sink(pa_context *context, const pa_sink_info *info, int end, void
     output->found = 1;
 }
 
+int versailles_win_audio_answers(void) {
+    Server server = {0};
+    if (!enter(&server)) return 0;
+    Defaults defaults = {0};
+    const int answers = finish(&server, pa_context_get_server_info(server.context, on_server, &defaults));
+    leave(&server);
+    return answers;
+}
+
 char *versailles_win_default_output(int for_listening) {
     Server server = {0};
     if (!enter(&server)) return NULL;

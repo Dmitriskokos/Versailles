@@ -32,17 +32,28 @@ public enum MenuCommandOutcome: String, Hashable, Sendable {
     case notPressed
 }
 
+/// Why a window did not go to the place it was asked for, when the system can tell.
+public enum WindowPlacementFailure: String, Hashable, Sendable {
+    /// The window or the system refused: it will not move, be resized, or take the size asked.
+    case refused
+    /// The time ran out before the window got there, and it never refused.
+    case timedOut
+    /// The person took the window in the hand meanwhile: nothing more was done to it, and nothing is said of it.
+    case taken
+}
+
 /// Presses an item of an app's menu bar by its title, in the system's language (`AXMenuCommand` on the Mac).
 public protocol MenuCommandPressing: Sendable {
     /// Presses the first enabled direct item of the app's top menus (never the Apple menu) whose title is one of
     /// `titles`, compared without case, accents or a trailing ellipsis. Returns within `timeout`.
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome
+    /// Throws `ScreenOutOfReach`, with nothing pressed, when the screen cannot be reached now.
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome
 
     /// The same, for an item of a submenu: the first of the top menus' items, from the last menu to the first, whose title is
     /// one of `submenus`.
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
-    ) async -> MenuCommandOutcome
+    ) async throws -> MenuCommandOutcome
 
     /// Whether an enabled direct item of the app's top menus has a title that begins with one of `beginnings` ("Desfazer Apagar Lembrete").
     /// Presses nothing.
@@ -74,6 +85,10 @@ public protocol MenuCommandPressing: Sendable {
 
     /// Whether that ends as the item of the menu does for `app`, so that it comes first: it is the faster of the two.
     func movesWindowsFirst(of app: AppRef) async -> Bool
+
+    /// Why the last window placement failed, when the system can tell. Nil when it went, when nobody knows, and `.taken` when the person
+    /// took the window in the hand: that is not a failure to tell of (`WindowPlace.place`).
+    func lastPlacementFailure() async -> WindowPlacementFailure?
 }
 
 extension MenuCommandPressing {
@@ -96,6 +111,8 @@ extension MenuCommandPressing {
     public func forgetWindows() async {}
 
     public func movesWindowsFirst(of app: AppRef) async -> Bool { false }
+
+    public func lastPlacementFailure() async -> WindowPlacementFailure? { nil }
 }
 
 /// Resolves a screen command ("tela cheia", "pausa o vídeo", "pula pra metade") on an accessibility snapshot.

@@ -44,13 +44,18 @@ extension WindowsSettings {
             openCalculator: { await assembly.openCalculator() },
             computer: { await WindowsHardwareProfileProvider().current() },
             version: Self.installedVersion(),
+            loginItem: LinuxLoginItem(),
             sessionPartsChanged: { assembly.sessionPartsChanged() },
             acceptsClaudeRisk: { await Self.askAboutClaudeRisk(host) },
             showClaudeNotice: { _ = await host.ask(ClaudeCodeRiskNotice.title(), ClaudeCodeRiskNotice.body(), yes: nil) },
             setSilent: { await assembly.setSilentMode($0) },
             voiceResidencyChanged: { Task { await assembly.voiceSettingsChanged() } },
             wakeChanged: { _ in Task { await assembly.voiceSettingsChanged() } },
-            wakeTest: { assembly.wakeTestSnapshot() },
+            refreshWake: { Task { @MainActor in assembly.voiceSession.wake?.controller?.refresh() } },
+            wakeTest: { await assembly.wakeTestSnapshot() },
+            setWakeTesting: { await assembly.setWakeTesting($0) },
+            retryWake: { await assembly.retryWake() },
+            acceptWakeTestForm: { await assembly.acceptWakeTestForm($0) },
             setShortcut: { host.setShortcut($0, name: $1) },
             showLevel: { host.showSettingsLevel($0) },
             openURL: { page in
@@ -89,8 +94,8 @@ extension WindowsSettings {
         return true
     }
 
-    // PORT: the test of the name needs what `WakeController` tells of it, and GNOME has no voice processing to be asked for.
-    static let missing: Set<Outside.Missing> = [.nameTest, .noiseReduction]
+    // PORT: GNOME has no voice processing to be asked for.
+    static let missing: Set<Outside.Missing> = [.noiseReduction]
     static func copyText(_ text: String) -> Bool { false }
     static func saveJSON(_ data: Data) -> Bool? { false }
     /// What GNOME tells every program (`org.a11y.Status`), on from the moment the person turns the reader on.

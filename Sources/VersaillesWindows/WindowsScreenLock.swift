@@ -6,10 +6,9 @@ enum ScreenLockAnswer: Equatable, Sendable {
     case locked, unlocked, unknown
 }
 
-/// The one place that decides whether Windows is showing a locked or secure screen.
-///
-/// The session query and the active input desktop are asked separately. One that says "locked" wins; when one
-/// cannot answer, the other's answer stands. Only when neither can does the app stop acting, and say so.
+/// Either source can report a lock. The combined answer alone cannot authorize an action:
+/// ScreenOutOfReach.now also checks the input desktop by name and, when the session does not answer, that it is the one on
+/// the computer's own screen.
 /// Every failure of either source is counted and written to the trace.
 enum WindowsScreenLock {
     /// A three-way reading of one source: `-1` could not answer, `0` unlocked, `1` locked.

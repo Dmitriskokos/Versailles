@@ -42,6 +42,14 @@ private func pcmBuffer() throws -> AVAudioPCMBuffer {
     return buffer
 }
 
+/// A voice for the resolver to pick that does not come from the system: the voice service of a Mac has been seen not
+/// to answer for more than 90 s. The resolver only reads these three properties.
+private final class PortugueseVoice: AVSpeechSynthesisVoice, @unchecked Sendable {
+    override var language: String { "pt-BR" }
+    override var name: String { "Test" }
+    override var identifier: String { "test.voice.pt-BR" }
+}
+
 @Suite("Apple speech voice lookup deadline", .serialized)
 struct AppleSpeechVoiceResolverTests {
     @Test("A voice list that never answers falls back to the default voice in about one second")
@@ -50,7 +58,7 @@ struct AppleSpeechVoiceResolverTests {
             while true {
                 Thread.sleep(forTimeInterval: 60)
             }
-        })
+        }, notificationCenter: NotificationCenter())
         let synthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: { synthesizer })
         let started = ContinuousClock.now
@@ -80,7 +88,7 @@ struct AppleSpeechVoiceResolverTests {
             while true {
                 Thread.sleep(forTimeInterval: 60)
             }
-        })
+        }, notificationCenter: NotificationCenter())
         let synthesizer = FakeSpeechSynthesizer()
         let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: { synthesizer })
         let stream = provider.synthesize("Olá", voice: nil, locale: "pt-BR")
@@ -109,7 +117,7 @@ struct AppleSpeechVoiceResolverTests {
             while true {
                 Thread.sleep(forTimeInterval: 60)
             }
-        })
+        }, notificationCenter: NotificationCenter())
         let firstSynthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let secondSynthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let synthesizers = LockedSynthesizers([firstSynthesizer, secondSynthesizer])
@@ -133,13 +141,12 @@ struct AppleSpeechVoiceResolverTests {
     func immediateFallbackUntilStuckCallReturns() async throws {
         let gate = VoiceListGate()
         let calls = LockedVoiceCalls()
-        let chosen = try #require(AVSpeechSynthesisVoice(language: "pt-BR"))
+        let chosen = PortugueseVoice()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             gate.wait()
-            gate.markReturned()
             return [chosen]
-        })
+        }, notificationCenter: NotificationCenter())
 
         let firstStart = ContinuousClock.now
         let first = Task { await resolver.voice(named: nil, locale: "pt-BR") }
@@ -163,21 +170,26 @@ struct AppleSpeechVoiceResolverTests {
         #expect(thirdElapsed < .milliseconds(100))
         #expect(calls.value == 1)
 
+        // The system says this on the default center at any moment, on a busy machine in the middle of a test.
+        NotificationCenter.default.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+
         gate.open()
-        try await waitUntil(timeout: .seconds(2)) { gate.isReturned }
-        let fourth = await resolver.voice(named: nil, locale: "pt-BR")
-        #expect(fourth?.identifier == chosen.identifier)
+        // The list comes back before the resolver has kept it: ask until it answers.
+        try await waitUntil(timeout: .seconds(2)) {
+            await resolver.voice(named: nil, locale: "pt-BR")?.identifier == chosen.identifier
+        }
         #expect(calls.value == 1)
     }
 
     @Test("The voice list is cached and invalidated when Apple reports a change")
     func cacheAndNotification() async throws {
         let calls = LockedVoiceCalls()
-        let voice = try #require(AVSpeechSynthesisVoice(language: "pt-BR"))
+        let voice = PortugueseVoice()
+        let center = NotificationCenter()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             return [voice]
-        })
+        }, notificationCenter: center)
 
         let first = await resolver.voice(named: nil, locale: "pt-BR")
         let second = await resolver.voice(named: nil, locale: "pt-BR")
@@ -185,7 +197,7 @@ struct AppleSpeechVoiceResolverTests {
         #expect(second?.identifier == voice.identifier)
         #expect(calls.value == 1)
 
-        NotificationCenter.default.post(
+        center.post(
             name: AVSpeechSynthesizer.availableVoicesDidChangeNotification,
             object: nil
         )
@@ -218,8 +230,6 @@ private func race<Value: Sendable, Failure: Error>(_ task: Task<Value, Failure>,
 
 private final class VoiceListGate: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var returned = false
 
     func wait() {
         semaphore.wait()
@@ -228,22 +238,11 @@ private final class VoiceListGate: @unchecked Sendable {
     func open() {
         semaphore.signal()
     }
-
-    func markReturned() {
-        lock.lock()
-        returned = true
-        lock.unlock()
-    }
-
-    var isReturned: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return returned
-    }
 }
 
-private func waitUntil(timeout: Duration, condition: @escaping @Sendable () -> Bool) async throws {
+private func waitUntil(timeout: Duration, condition: @escaping @Sendable () async -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: timeout)
-    while !condition() {
+    while await !condition() {
         if ContinuousClock.now >= deadline {
             throw VoiceTestError.timeout
         }

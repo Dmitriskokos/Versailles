@@ -210,7 +210,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         let listed = lastList.take(for: transcript.text, opened: fast.actions)
 
         if fast.route != .ignore, !fast.stop,
-           let decision = await windowDecision(transcript, on: snapshot, generation: context.snapshotGeneration, metrics: metrics, started: started) {
+           let decision = try await windowDecision(transcript, on: snapshot, generation: context.snapshotGeneration, metrics: metrics, started: started) {
             return decision
         }
 
@@ -636,25 +636,25 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// nobody can tell what has the focus, which no window needs. An application that has to come to the front is a step.
     /// On Windows no menu does it: the step is done to the window itself.
     private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
-                                started: ContinuousClock.Instant) async -> RouteDecision? {
+                                started: ContinuousClock.Instant) async throws -> RouteDecision? {
         var metrics = metrics, missing: String?
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
-           await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
+           try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
             metrics.pressedMenuItem = true
             metrics.totalDuration = started.duration(to: ContinuousClock.now)
             return .steps([], metrics: metrics, route: .local)
         }
         guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
         if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
-           fastPath.system == .mac || fastPath.system == .linux && keys.windowsCommand == nil, let place = WindowPlace(keys) {
-            let isThere = await place.place(app, by: menuCommand)
+           fastPath.system != .windows, let place = WindowPlace(keys) {
+            let isThere = try await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true
             if isThere != false {
                 steps.removeFirst()
                 if isThere == nil, steps.isEmpty { missing = SpokenMessages.windowLeft() }
             } else {
-                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place) : ScreenOutOfReach.systemWindow.message()
+                missing = await menuCommand.mayPlaceWindow(of: app) ? SpokenMessages.windowNotPlaced(place, failure: menuCommand.lastPlacementFailure(), on: fastPath.system) : ScreenOutOfReach.systemWindow.message()
             }
         }
         metrics.totalDuration = started.duration(to: ContinuousClock.now)
@@ -792,6 +792,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         var outcome = DecisionCallReport.Outcome.ok, response: DecisionResponse?
         do {
             response = try await withDecisionTimeout(provider: provider, request: request)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             metrics.decisionTimedOut = error is RoutingTimeout
             outcome = Task.isCancelled ? .cancelled : error is RoutingTimeout ? .timedOut : .failed(TextModelCallReport.kind(of: error))
@@ -1013,6 +1015,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         } catch is CancellationError {
             report(.cancelled, duration: decisionClock.now() - decisionStarted)
             throw CancellationError()
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             let elapsed = decisionClock.now() - decisionStarted
             metrics.decisionDuration = elapsed
@@ -1163,7 +1167,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         }
         if generator == nil, let jevOnly {
             // No text model: the Jev steps the request over options built from this screen.
-            let steps = await jevOnly.nextSteps(
+            let steps = try await jevOnly.stepsUnlessHeld(
                 transcript: transcript, snapshot: snapshot, metadata: context.observationMetadata,
                 generation: context.snapshotGeneration, replanReason: nil, startsTurn: true,
                 done: context.actionHistory.compactMap(\.redactedLine)
@@ -1629,7 +1633,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
     ) async throws -> AsyncThrowingStream<PlannedStep, Error>? {
         if generator == nil, let jevOnly {
             guard let snapshot = context.snapshot else { return nil }
-            let steps = await jevOnly.nextSteps(
+            let steps = try await jevOnly.stepsUnlessHeld(
                 transcript: transcript, snapshot: snapshot, metadata: context.observationMetadata,
                 generation: context.snapshotGeneration, replanReason: context.replanReason, startsTurn: false,
                 done: context.history.compactMap(\.redactedLine)
@@ -2014,7 +2018,7 @@ extension TurnRouterEngine {
             return .planned(Self.stream(of: [.control(.answer(said))]), metrics: metrics)
         case let .menu(titles, fallback):
             if let menuCommand, let app = snapshot?.app {
-                switch await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: menuCommandTimeout) {
+                switch try await menuCommand.pressMenuItem(titledAnyOf: titles, in: app, timeout: menuCommandTimeout) {
                 case .pressed:
                     report(.menu)
                     return steps([])

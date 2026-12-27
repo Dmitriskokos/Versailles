@@ -267,6 +267,9 @@ Configuração e registro:
   - `HTTPRequest` é `Codable` para fixtures e diagnóstico estruturado, mas a codificação é intencionalmente com perda de sigilo: cabeçalhos sensíveis (`Authorization`, `x-api-key`, `x-goog-api-key`, `Cookie`, `Proxy-Authorization` e nomes que contenham os mesmos fragmentos de credencial já usados pela redação) são escritos como `<redacted>`; valores de outros cabeçalhos ainda passam pelo `Redactor`. O corpo é preservado para permitir fixtures, então a forma codificada não é automaticamente segura para log quando o corpo contém dados da pessoa. O transporte real usa o valor em memória, não uma cópia decodificada; portanto uma requisição decodificada com `<redacted>` não deve ser reenviada.
   - `URLSessionTransport` reaproveita a sessão e oferece HTTP/2. Usa [WinHTTP no Windows](notas/cancelamento-http-windows.md) e `URLSession` nos demais sistemas.
   - Um método de streaming, `func stream(_:) -> AsyncThrowingStream<Data, Error>`, para SSE.
+  - `RefusalToSend`: erro de um transporte que se recusa a enviar. Não é falha de rede nem de modelo: os provedores o repassam como veio. No Windows, a fábrica recebe `screenOutOfReach` e o transporte confere a tela antes de cada pedido a um modelo, nas novas tentativas também; a recusa é `ScreenOutOfReach` e encerra o pedido pelo mesmo motivo. Voz e login não passam por essa conferência. O Claude Code, que não usa HTTP, confere antes de enviar a mensagem ao processo.
+  - No Mac e no Linux a fábrica fica **sem** `screenOutOfReach`, de propósito: `ScreenGuardedTransport` só protege o Windows. No Linux, o aviso de bloqueio da extensão interrompe o pedido inteiro (`LinuxVoiceSession`). No Mac, o `SessionCoordinator` pergunta por `confirmPresent` (`SessionAssembly`, `isLocked`) ao começar o pedido e antes de cada passo.
+  - O teste de chave dos Ajustes (`ProviderEditing`) e a voz (transcrever e ler em voz alta) usam o transporte sem essa conferência, também de propósito: o teste é um clique da pessoa e não leva nada da tela, e no Windows e no Linux o microfone fecha no bloqueio. Nenhuma frase começa a ser lida depois do bloqueio: o `SessionCoordinator` pergunta a `confirmPresent` antes de cada uma, porque o aviso pode chegar atrasado.
 
 ## 6. VersaillesPlatform, protocolos
 
@@ -429,21 +432,31 @@ O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modi
 Na mesma frase, abrir um app e o volume ("abre o Safari e põe o volume em 50") saem os dois, na ordem dita.
 A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
 devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
-(já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
+(já estava assim), `unavailable` (sem controle), `failed` (não foi possível confirmar) e `unanswered` (o serviço
+do ajuste não respondeu: a frase diz isso, nunca que o controle não existe).
 Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
 acima de zero tira o mudo (`setMuted`), e tirar o mudo conta como `changed`.
-O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
-hoje), o pedido segue para o modelo como qualquer outro.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso, o pedido segue para o modelo como qualquer outro.
 
 O brilho usa `press brightness-up`, `brightness-down` (um passo de 1/16) e `brightness-N`. O Mac usa o
 DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tela do notebook. Há telas com dez
 degraus: mais e menos valem quando a tela andou para o lado pedido (se não andou, tenta um passo de 1/8), e um
-número vale o degrau mais perto, o da lista da própria tela quando ela a diz.
+número vale o degrau mais perto, o da lista da própria tela quando ela a diz. O Linux usa o Mutter
+(`org.gnome.Mutter.DisplayConfig`: `Backlight` e `SetBacklight`), porque o GNOME 50 não tem mais o brilho no
+serviço de energia; num monitor de mesa o Mutter não diz brilho nenhum.
 
 O Wi-Fi usa `press wifi-on` e `wifi-off`. Desligar avisa antes, e o aviso termina antes de a rede cair. Na leitura ao vivo,
 desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha ou apaga.
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
-(`showWiFiSettings`). Nada nesse caminho usa a rede.
+(`showWiFiSettings`). Nada nesse caminho usa a rede. O Linux escreve `WirelessEnabled` no NetworkManager, como a
+chave do GNOME, e não pede senha: o que o sistema recusar é `failed`. Uma chave física que segura o rádio
+(`WirelessHardwareEnabled`) também.
+
+Antes de desligar, a sessão pergunta duas coisas: se o Wi-Fi está ligado (`isWiFiOn`) e se o computador segue na
+internet sem ele (`keepsInternetWithoutWiFi`; no Linux, um cabo conectado em que o NetworkManager vê a internet
+inteira, e só com a checagem de conectividade dele ligada). Com o cabo não há aviso. Se a leitura do Wi-Fi não
+responde ou é recusada, nada é desligado; na dúvida sobre o cabo, o aviso é dito. No Linux, um serviço que para de
+responder tem uns 3 s antes de o pedido virar `unanswered`, e uma escrita sem resposta só vale se a leitura a mostrar.
 
 Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
 `OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
@@ -467,7 +480,8 @@ estiver pronto. No Windows, o Parakeet instalado já ouve primeiro; sem ele, a e
 lida pela voz do Windows.
 
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
-(privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
+(privado, procurado pelo nome), o Windows, o registro, e o Linux, o GSettings
+(`org.gnome.desktop.interface color-scheme`). Escolher um encerra o "Automático" do Mac.
 
 ## 7. VersaillesTestSupport
 
@@ -649,6 +663,9 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `StepScene.targetFrame` (Core): onde estava o elemento do passo, para reconhecer o mesmo controle quando o nome dele muda com o estado (uma caixa marcada).
 - `SessionCoordinator.Dependencies.clipboardChanges` (Runtime): quantas vezes algo foi copiado, nunca o quê. Serve para saber se um `cmd+c` copiou mesmo. Sem ele, ninguém duvida da cópia.
 - `MenuCommandPressing.pressMenuItem(titledAnyOf:inSubmenuTitledAnyOf:in:timeout:)` (Runtime): o mesmo para um item de um submenu ("Mover e Redimensionar" → "Esquerda"). Quem não implementa responde `notPressed`.
+- `ScreenOutOfReach.noForegroundWindow` encerra a digitação quando não aparece uma janela em até 500 ms. No Windows, a sessão desbloqueada na área `Default` permite ler a tela, consultar o modelo e abrir programas sem janela na frente. Se houver janela, o programa precisa ser identificado. Quando a sessão não responde (o serviço de Área de Trabalho Remota desligado, por exemplo), o app segue só com a área `Default`, um programa comum identificado na frente e a sessão ligada à tela do próprio computador (`versailles_win_on_console`): numa sessão desligada, o Windows também abre a área `Default`.
+- `MenuCommandPressing.pressMenuItem` (Runtime) lança `ScreenOutOfReach`, sem apertar nada, quando a tela não está ao alcance; quem chama deixa a recusa subir. No Windows, `WindowsMenuCommand` confere logo antes de apertar o item; no Linux, `LinuxWindowCommand` pergunta à extensão antes de mexer na janela. No Mac nada lança.
+- Voltar atrás num app aberto cedo demais (`OpeningTakenBack`, `WaysBack`) também para com a tela fora de alcance: nada é trazido para a frente nem fechado. O `SessionCoordinator` encerra o pedido com o motivo da tela, e `TurnDone.takeBack()` responde `false`.
 - `WindowPlace` (Core, 26/12/2026): os oito lugares da tela para uma janela, com um nome só para cada um: `left`, `right`, `top`, `bottom` e os quatro cantos. `frame(in:)` recebe a área livre da tela, com a origem em cima à esquerda, e diz onde a janela fica; `frame(in:keeping:)` faz o mesmo com uma janela que tem o tamanho dela. `said(in:from:)` é a única lista das palavras, usada pelo pedido inteiro (`WindowRequest`) e pela frase ainda sendo dita (`SpokenWindow`). O passo é o `CommonCommand` do lugar: no Mac, a esquerda e a direita são as teclas do macOS, e os outros vão pelo nome (`window-top-left`), que o Windows usa para todos.
 - `ActionExecutor(menuCommand:)` (Runtime): no Mac, põe a janela no lugar pedido (`WindowPlace.place`) de dois jeitos: `MenuCommandPressing.moveWindow(of:to:)` escreve a posição e o tamanho na própria janela e confere onde ela parou, e o item do menu Janela faz o macOS movê-la, com animação. `movesWindowsFirst(of:)` diz qual vem primeiro, e o outro fica para quando esse falha. O direto vem primeiro em qualquer app, também nos feitos com Chromium ou Electron. O menu só vem primeiro quando o macOS deixa margem em volta das janelas (`EnableTiledWindowMargins`) ou está com o Organizador Visual ligado (`GloballyEnabled`), porque só ele sabe a largura da margem e da faixa. No direto, uma janela que em 0,3 s não chegou e já parou volta a ser como era e vai pelo menu; a que ainda está a caminho é esperada até 1 s. Num app que já estava aberto, a janela posta é olhada por mais 0,3 s, atrás do pedido, e a que anda de volta sozinha vai pelo menu, uma vez (`AXWindowMover.leaves`). Com o item apertado, `watchWindow(of:goingTo:)` volta na hora e a conferência fica atrás do pedido (`WindowPlace.check`): `windowRests(at:of:)` diz se a janela parou no lugar, com ou sem a margem do macOS em volta. Só a que não se mexeu é movida direto, e se nem assim for a pessoa é avisada (`WindowsOnTheirWay`); a que se mexeu e parou em outro ponto fica onde está. "Para", o Esc e qualquer atalho, clique ou item de menu depois disso (minimizar, esconder, fechar, tela cheia) encerram a conferência (`forgetWindows()`). Um programa recém-aberto (menos de 15 s) pode mostrar a janela tarde ou devolvê-la sozinho para onde estava da última vez: `keepWindow(of:at:isThere:)` olha por 6 s contados do pedido (12 s se ela ainda não apareceu), atrás dele, e a põe de novo uma vez. Só a janela vista no lugar é guardada: "não sei" não vale como "chegou". A mão da pessoa (`Hands`) e o prazo contam desde o pedido (`WindowsOnTheirWay.begin`), pelos dois jeitos: o mouse na janela ou na barra de menus, ou um atalho com modificadora, e a janela é dela; uma tecla comum ou um clique em outro lugar não muda nada. Com a margem ou o Organizador Visual ligados, a janela que o menu pôs não é guardada nem movida direto, e a que aparece tarde vai pelo menu. A que o menu não mexeu é movida direto com a margem ligada; com o Organizador Visual ligado ninguém mexe nela, porque ao lado da faixa ela já pode estar no lugar. Com uma pergunta do sistema na frente, a pessoa ouve isso (`ScreenOutOfReach.systemWindow`), e não que a janela não foi. `mayPlaceWindow(of:)` recusa o menu com uma pergunta do sistema na frente, de senha ou de permissão. O jeito direto não aperta nada, então uma pergunta de permissão esquecida na tela não o impede; ele recusa só a janela da própria pergunta, a pergunta que pede senha ou está com o teclado, e a tela bloqueada (`SystemQuestion.forbidsMoving`). Se a janela não chega ao lugar, volta a ser como era; se a pessoa a pega no caminho ou diz "para", `moveWindow` responde nil, ninguém mais mexe nela e o pedido não é dado como feito (`SpokenMessages.windowLeft`). Sem `menuCommand`, a tecla da esquerda ou da direita é enviada, menos num terminal.
 - `ActionStep.isForItsWindow` (Core): no passo que abre um app, diz que o passo seguinte só põe a janela dele num lugar. A espera pelo app recém-aberto (`ActionExecutor.awaitWindow`) termina assim que a janela existe, sem esperar que o app diga onde está o teclado, o que uma página do Electron nunca diz. Quem vai clicar ou digitar espera como antes. Só no Mac, onde `keepWindow` põe de novo a janela que o app devolve ao abrir.

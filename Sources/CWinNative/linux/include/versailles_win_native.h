@@ -87,10 +87,14 @@ void* versailles_linux_library(const char* folder, const char* name, const char*
 
 // --- Parakeet: speech to text on this computer ------------------------------
 // `engine`: sherpa-onnx, from versailles_linux_library. folder_utf8 holds the model. NULL when it cannot be loaded. Takes 2-3 s.
-void* versailles_win_parakeet_load(void* engine, const char* folder_utf8, int threads);
-// The words in mono samples from -1 to 1 and, in a second line, the second where each word starts; NULL when it failed.
-// One call at a time. Release with versailles_win_free.
-char* versailles_win_parakeet_transcribe(void* handle, const float* samples, int count, int sample_rate);
+// `blank_penalty`: how much less likely it is to write nothing for a sound; 0 is the engine's default.
+void* versailles_linux_parakeet_load(void* engine, const char* folder_utf8, int threads, float blank_penalty);
+uint32_t versailles_win_parakeet_last_fault(void);
+// The words in mono samples from -1 to 1. 0: it failed. One call at a time. `out_confidence`: 0 to 1, or -1 when the engine does not
+// say. `out_word_marks`: the second where each word starts and then where the last one ends. `out_word_min_log_probs`: of the piece of
+// each word it was least sure of, or NULL. Release the text and both lists with versailles_win_free.
+int versailles_win_parakeet_read(void* handle, const float* samples, int count, int sample_rate, char** out_text, double* out_confidence,
+                                 float** out_word_marks, int* out_mark_count, float** out_word_min_log_probs);
 void versailles_win_parakeet_unload(void* handle);
 
 // --- The sound of the name ----------------------------------------------------
@@ -162,6 +166,8 @@ int versailles_win_sha256_bytes(const uint8_t* bytes, size_t count, char hex[65]
 // is muted or has the volume at zero. -1 = unknown.
 int versailles_win_audio_processes(int capturing, int audible_only, uint32_t* pids, int capacity);
 // Device id of the default output. for_listening: NULL for headphones and muted too, not only for none.
+// Whether the sound server answers at all.
+int versailles_win_audio_answers(void);
 char* versailles_win_default_output(int for_listening);
 // 0...1, or -1 when the device is not connected.
 float versailles_win_output_volume(const char* device_id_utf8);

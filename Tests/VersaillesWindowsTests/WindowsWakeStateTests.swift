@@ -4,7 +4,11 @@ import VersaillesCore
 import VersaillesProviders
 import VersaillesTestSupport
 @testable import VersaillesRuntime
+#if canImport(VersaillesLinux)
+@testable import VersaillesLinux
+#else
 @testable import VersaillesWindows
+#endif
 
 /// The real `WakeController`, with a microphone the test speaks into.
 @Suite("The window after a request has one owner", .timeLimit(.minutes(1)))

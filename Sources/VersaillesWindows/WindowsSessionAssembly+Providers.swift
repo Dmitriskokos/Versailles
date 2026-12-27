@@ -51,7 +51,8 @@ extension WindowsSessionAssembly {
     }
 
     func buildRegistry() async -> ProviderRegistry {
-        let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions)
+        let factory = ProviderFactory(secretStore: secrets, transport: transport, platformFactories: .decisions,
+                                      screenOutOfReach: { [screen] in screen.outOfReach })
         var configuration: ProvidersConfiguration
         if let injected = stateLock.withLock({ test.configuration }) {
             configuration = injected

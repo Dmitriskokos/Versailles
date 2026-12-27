@@ -69,6 +69,48 @@ static inline int versailles_extension_turn_on(const char *extension) {
     return done;
 }
 
+// Why a call over D-Bus gave nothing. 0: the program, the object or the property is not there. 1: nothing came back, the call ran out
+// of time or the other side is gone. 2: it is there and would not say.
+static inline int versailles_bus_failure(const GError *error) {
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CLOSED)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT)) return 1;
+    // A property nobody declared is "invalid arguments" to GLib.
+    return g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_OBJECT)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_PROPERTY)
+        || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS) ? 0 : 2;
+}
+
+// Light or dark, where the desktop keeps it. NULL when it has no such choice.
+static inline GSettings *versailles_appearance(void) {
+    // Asking for settings nobody installed ends the program.
+    GSettingsSchema *schema = g_settings_schema_source_lookup(g_settings_schema_source_get_default(), "org.gnome.desktop.interface", TRUE);
+    if (!schema) return NULL;
+    const gboolean has = g_settings_schema_has_key(schema, "color-scheme");
+    g_settings_schema_unref(schema);
+    return has ? g_settings_new("org.gnome.desktop.interface") : NULL;
+}
+/// 1 dark, 0 light, -1 when there is no such choice.
+static inline int versailles_dark_mode(void) {
+    GSettings *interface = versailles_appearance();
+    if (!interface) return -1;
+    gchar *scheme = g_settings_get_string(interface, "color-scheme");
+    const int dark = g_strcmp0(scheme, "prefer-dark") == 0;
+    g_free(scheme);
+    g_object_unref(interface);
+    return dark;
+}
+/// Light is written as the switch of GNOME writes it. 0 when it cannot be written.
+static inline int versailles_set_dark_mode(int dark) {
+    GSettings *interface = versailles_appearance();
+    if (!interface) return 0;
+    const int done = g_settings_set_string(interface, "color-scheme", dark ? "prefer-dark" : "default");
+    g_settings_sync();
+    g_object_unref(interface);
+    return done;
+}
+
 // The digests and the signatures of the sign-in, by the library the keyring already brings. Whoever comes first gets it ready.
 static inline void versailles_crypto_ready(void) {
     static gsize is_ready = 0;

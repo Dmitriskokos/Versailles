@@ -24,7 +24,7 @@ VersaillesWinApp.exe --agent-test-audio C:\testes\fala.wav --agent-test-report C
 
 - **Sem modelo de voz no computador**, o roteiro diz as palavras de cada frase, em ordem: `{"version": 1, "hears": ["que horas são"]}`. O microfone, a pausa que fecha a frase, a conversa aberta e o resto são os do app. Sem `hears`, quem ouve é a voz das configurações, ou a do computador com `--agent-test-voice parakeet`.
 - **`hold` e `open`** fazem hoje o mesmo: o app do Windows ainda não usa a soltura do atalho, e a frase termina na pausa. O relatório não traz `release`.
-- **`wake`** ainda não existe no Windows, e o relatório diz isso.
+- **`wake`** toca a gravação para a escuta do nome, como no Mac. Precisa de um modelo de voz baixado no computador, e pede `--agent-test-voice parakeet`, ou das palavras em `hears`.
 - As palavras ouvidas ficam só no `result.json`; o `log.txt` traz a hora e o tamanho.
 
 ## Por que é assim
