@@ -126,8 +126,13 @@ public final class HeldAnswer {
         do { voice = try await makeVoice() } catch { return fail(error) }
         guard !isOver else { return }
         self.voice = voice
-        readers.append(Task { [weak self, voice] in
-            for await event in voice.events {
+        readers.append(Task { [weak self, voice, session] in
+            // Told as they come, whatever the answer before is still being weighed for.
+            for await event in voice.events.telling(session.onTheirWay, { heard in
+                var heard = heard
+                heard.origin = .shortcut
+                await session.heard(heard)
+            }) {
                 guard !Task.isCancelled, let self else { break }
                 await hear(event)
             }
@@ -171,7 +176,6 @@ public final class HeldAnswer {
             let whole = Self.whole(heard, after: words)
             words = whole
             show(whole.text)
-            await session.heard(whole)
         case .endpointReached:
             await deliver()
         case .userSpeechStarted, .speechStarted, .speechFinished, .bargeInDetected:

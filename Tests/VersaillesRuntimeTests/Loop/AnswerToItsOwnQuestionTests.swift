@@ -44,6 +44,8 @@ struct AnswerToItsOwnQuestionTests {
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), coordinator: SessionCoordinator
         /// Held, the check of who is at the computer waits for it. The same for the measure of a voice.
         let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil), silencing = Box<LoopLatch?>(nil), voice = FakeVoiceIO()
+        /// What every microphone heard, and what was typed.
+        let onTheirWay = WordsOnTheirWay()
         /// What the microphone makes of any words.
         let measure = Box<MeasuredVoice?>(.room)
         private let observer: FakeObserver, screen: ObservationUpdate
@@ -51,7 +53,7 @@ struct AnswerToItsOwnQuestionTests {
         /// `labels`: the buttons the plan clicks, one after the other. Each asks.
         init(_ labels: [String], silences: Bool = false) {
             let time = ManualTimeSource()
-            (self.time, listener) = (time, FakeStopListener(now: time.source.now))
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now, onTheirWay: onTheirWay))
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let buttons = labels.enumerated().map { index, label in
                 ScreenElement(id: ElementID(rawValue: "b\(index)"), role: .button, rawRole: "AXButton", title: label,
@@ -76,7 +78,8 @@ struct AnswerToItsOwnQuestionTests {
                     confirmPresent: { [presence] in
                         await presence.value?.enterAndWait()
                         return true
-                    }),
+                    },
+                    onTheirWay: onTheirWay),
                 timeSource: time.source)
         }
 

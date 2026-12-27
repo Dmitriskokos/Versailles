@@ -402,6 +402,11 @@ public actor StopOnlyListener: StopOnlyListening {
     private var voiceHeardFrom: UInt64?
     /// When the current text may have begun, for a recognizer that does not say when its words were said.
     private var wordsStart = WordsStart()
+    /// Told of all that is heard over a question, until it is dropped here or read by who asked. What a microphone that closes had not
+    /// weighed stays there: it may have been a refusal.
+    private let onTheirWay: WordsOnTheirWay?
+    /// Of what waits for its last word.
+    private var unfinishedTicket: WordsOnTheirWay.Ticket?
     /// An answer was written and no other word came.
     private var answerSettled = false
     /// The text being closed is cut with no silence.
@@ -449,10 +454,11 @@ public actor StopOnlyListener: StopOnlyListening {
         names: @escaping @Sendable () -> WakePhraseDetector? = { nil },
         diagnostics: (@Sendable (String) -> Void)? = nil,
         hostTime: (@Sendable () -> UInt64)? = nil,
-        onCommand: (@Sendable () -> Void)? = nil
+        onCommand: (@Sendable () -> Void)? = nil,
+        onTheirWay: WordsOnTheirWay? = nil
     ) {
         self.init(audioInput: audioInput, recognizer: recognizer, format: format, mayOpenMicrophone: mayOpenMicrophone,
-                  names: names, diagnostics: diagnostics, clock: .continuous, hostTime: hostTime, onCommand: onCommand)
+                  names: names, diagnostics: diagnostics, clock: .continuous, hostTime: hostTime, onCommand: onCommand, onTheirWay: onTheirWay)
     }
 
     init(
@@ -464,8 +470,10 @@ public actor StopOnlyListener: StopOnlyListening {
         diagnostics: (@Sendable (String) -> Void)? = nil,
         clock: TextModelWaitClock,
         hostTime: (@Sendable () -> UInt64)? = nil,
-        onCommand: (@Sendable () -> Void)? = nil
+        onCommand: (@Sendable () -> Void)? = nil,
+        onTheirWay: WordsOnTheirWay? = nil
     ) {
+        self.onTheirWay = onTheirWay
         self.onCommand = onCommand
         self.names = names
         self.hostTime = hostTime
@@ -631,9 +639,10 @@ public actor StopOnlyListener: StopOnlyListening {
         let transcripts = session.transcripts
         let activity = activity
         let names = activity == .scroll ? nil : names()
-        readTask = Task { [weak self] in
+        readTask = Task { [weak self, onTheirWay] in
             do {
                 for try await transcript in transcripts {
+                    let ticket = activity == .scroll ? nil : onTheirWay?.came()
                     try Task.checkCancellation()
                     // Read here and dropped here: only the command leaves.
                     let reading: ContinuousCommandSpotter.Reading
@@ -645,6 +654,7 @@ public actor StopOnlyListener: StopOnlyListening {
                     }
                     await self?.heard(reading, in: opening)
                     if transcript.isFinal, activity != .scroll { await self?.textEnded() }
+                    onTheirWay?.isRead(ticket)
                 }
             } catch {}
             // Ended by itself, with or without an error: nobody hears any more.
@@ -660,6 +670,7 @@ public actor StopOnlyListener: StopOnlyListening {
         feedTask = nil
         readTask?.cancel()
         readTask = nil
+        unfinishedTicket = nil
         stopWaiting()
         silenceTask?.cancel()
         silenceTask = nil
@@ -860,6 +871,7 @@ public actor StopOnlyListener: StopOnlyListening {
         cutAt = isCutting ? clock.now() : nil
         isCutting = false
         wordsStart.end()
+        dropUnfinished()
     }
 
     private func spoken(_ answer: ContinuousCommandSpotter.HeardAnswer) -> (SpokenAnswer, AnswerID)? {
@@ -910,6 +922,16 @@ public actor StopOnlyListener: StopOnlyListening {
         case let .direction(up): diagnostics?("stop listening heard direction=\(up ? "up" : "down")")
         case let .answer(answer): diagnostics?("stop listening heard answer named=\(answer.isByName) timed=\(answer.wordTimes != nil)")
         }
+        var command = command
+        if activity != .scroll {
+            switch command {
+            case .stop: onTheirWay?.aStopCame()
+            case var .answer(answer):
+                answer.ticket = onTheirWay?.came()
+                command = .answer(answer)
+            case .direction: break
+            }
+        }
         continuation?.yield(command)
     }
 
@@ -918,6 +940,7 @@ public actor StopOnlyListener: StopOnlyListening {
         if unfinishedAnswer != id { stopWaiting() }
         unfinishedCommand = command
         unfinishedAnswer = id
+        if activity != .scroll { unfinishedTicket = unfinishedTicket ?? onTheirWay?.came() }
         guard unfinishedTask == nil else { return }
         let deadline = clock.now().advanced(by: Self.unfinishedStopDelay)
         unfinishedTask = Task { [weak self, clock] in
@@ -929,8 +952,12 @@ public actor StopOnlyListener: StopOnlyListening {
     private func nothingFollowed(in opening: UInt64) {
         // Cancelled on its way here: the next word came.
         guard generation == opening, !Task.isCancelled else { return }
+        // It is let go once what was heard is handed over, or said by the final.
+        let ticket = unfinishedTicket
+        unfinishedTicket = nil
         if unfinishedAnswer != nil, question != nil {
             stopWaiting()
+            unfinishedTicket = ticket
             answerSettled = true
             return
         }
@@ -938,12 +965,19 @@ public actor StopOnlyListener: StopOnlyListening {
         let command = unfinishedCommand
         stopWaiting()
         give(command)
+        onTheirWay?.isRead(ticket)
+    }
+
+    private func dropUnfinished() {
+        onTheirWay?.isRead(unfinishedTicket)
+        unfinishedTicket = nil
     }
 
     private func stopWaiting() {
         unfinishedTask?.cancel()
         unfinishedTask = nil
         unfinishedAnswer = nil
+        dropUnfinished()
     }
 
     private func finish() {

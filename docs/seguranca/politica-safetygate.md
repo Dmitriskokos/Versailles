@@ -267,6 +267,8 @@ O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita ap
 
 **A recusa não espera** (`SessionCoordinator.heard`). “Não”, “cancela”, “pare”, “espera” e “não apaga não” valem no instante em que chegam, sem medir de onde veio a voz, também com um “sim” ainda sendo conferido, de qualquer origem: a pergunta acaba ali, recusada. A última conferência antes de aprovar é se alguém recusou depois que o “sim” começou. Uma frase que só começa com a recusa (“não, deixa eu ver”) não responde à pergunta, mas o “sim” dito com ela não vale, e a pílula pede de novo.
 
+**O “sim” espera o que já foi ouvido** (`WordsOnTheirWay`). Cada microfone tem o seu reconhecedor, e o que se digita não tem nenhum: um “não” já escrito por um deles pode estar a caminho quando o “sim” de outro vai valer. Quem escreve as palavras avisa antes de entregá-las, e a sessão diz quando as leu. Um “sim” que ia aprovar espera até não faltar nenhuma, no máximo 2 segundos. Se for uma recusa, ela ganha. Se passar o limite, ou se o microfone fechou com palavras que ninguém leu, o “sim” não vale, e a pílula pede de novo: “Ouvi outra fala junto”. O que um reconhecedor ainda não escreveu ninguém tem como saber: se for uma recusa, ela só vale quando chega.
+
 **“Há uma chamada?” é perguntado sempre**, também sem som nenhum e antes de olhar o som. Uma chamada que passou durante a resposta conta como chamada.
 
 **O prazo é o do relógio.** Passado o prazo, a pergunta não aprova mais nada, nem pelo clique, e não ganha mais tempo, mesmo que o aviso de fim ainda não tenha rodado.
@@ -275,7 +277,7 @@ O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita ap
 
 **O som volta sempre** (`QuietWatch`, `SoundSilencing`, `ListeningVolume`). Volta quando a pergunta acaba, por resposta, tempo, cancelamento ou sessão encerrada, e quando o app fecha. O volume de antes fica anotado: se o app cair com o som em zero, ele volta na próxima abertura. O volume que a pessoa mexer nesse meio tempo é o dela, e o app não o desfaz. Se a saída muda com o som abaixado (outra caixa ligada), a de antes volta ao volume que tinha, a nova vai a zero também, e só o que for dito depois disso é resposta; no fim, as duas estão como estavam. Numa chamada o som não é tocado. Com fone, ou com a chamada silenciada, a saída está muda ou o microfone prova a sala, e a voz vale direto. A regra é a mesma no Mac, no Windows e no Linux. Onde não dá para saber se há som, conta como som.
 
-**Uma resposta que não valeu diz por quê** (`AnswerSetAside`), cada vez, com o que dizer no lugar: veio do computador, foi dita antes da pergunta, não se ouviu o começo dela, veio com um “não” junto, não era a palavra, havia som. O tempo da pergunta recomeça uma vez só.
+**Uma resposta que não valeu diz por quê** (`AnswerSetAside`), cada vez, com o que dizer no lugar: veio do computador, foi dita antes da pergunta, não se ouviu o começo dela, veio com um “não” junto, veio com outra fala que ninguém leu a tempo, não era a palavra, havia som. O tempo da pergunta recomeça uma vez só.
 
 A saída de voz do próprio agente **nunca** é entrada elegível. O pipeline de áudio precisa suprimir/cancelar eco de TTS e marcar fala sobreposta à reprodução do agente; tokens de aprovação capturados durante o TTS, ou dentro de uma pequena janela de guarda após ele, não valem como consentimento. Se essa separação não estiver disponível ou for incerta, a confirmação por voz falha fechada e resta apenas a confirmação física. Recusas e comandos de parada continuam aceitos porque são seguros.
 

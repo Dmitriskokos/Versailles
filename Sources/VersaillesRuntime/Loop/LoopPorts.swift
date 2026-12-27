@@ -817,6 +817,8 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var wordTimes: [UInt64]?
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
     public var question: UUID?
+    /// Whoever takes it says when a refusal in it is noted.
+    public var ticket: WordsOnTheirWay.Ticket?
 
     public init(words: String, isByName: Bool, began: ContinuousClock.Instant, ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
                 wordTimes: [UInt64]? = nil, question: UUID? = nil) {

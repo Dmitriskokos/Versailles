@@ -168,6 +168,8 @@ public actor SessionCoordinator {
         public var applications: (any ApplicationController)?
         /// How many times something was put in the clipboard, never what is in it. Nil: nobody can tell whether a copy worked.
         public var clipboardChanges: (@Sendable () -> Int)?
+        /// What was said and nobody read yet, by every microphone and by hand. Nil: nothing is waited for.
+        public var onTheirWay: WordsOnTheirWay?
         /// Optional platform-specific plain-language failure description for microphone/voice errors. Nil keeps the default detail.
         public var voiceFailureMessage: (@Sendable (any Error) -> String?)?
         /// Optional live check that the person is present at an unlocked session before listening or executing screen actions.
@@ -203,8 +205,10 @@ public actor SessionCoordinator {
             clipboardChanges: (@Sendable () -> Int)? = nil,
             voiceFailureMessage: (@Sendable (any Error) -> String?)? = nil,
             confirmPresent: (@Sendable () async -> Bool)? = nil,
-            keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil
+            keepsMicrophoneOnVoiceStop: (@Sendable () -> Bool)? = nil,
+            onTheirWay: WordsOnTheirWay? = nil
         ) {
+            self.onTheirWay = onTheirWay
             self.router = router
             self.controls = controls
             self.openApplications = openApplications
@@ -267,6 +271,8 @@ public actor SessionCoordinator {
         var act: ItemAct?
         /// When somebody seemed to refuse, in which words: no yes that began before any of them counts.
         var refusals: [(at: ContinuousClock.Instant, words: UUID)] = []
+        /// What was on its way when it was asked (`WordsOnTheirWay.now`) says nothing of it.
+        var heardBefore: UInt64 = 0
 
         /// What a yes to it is held to.
         var asked: AnswerGate.Question {
@@ -919,7 +925,7 @@ public actor SessionCoordinator {
         // Not monitoring: whoever reads the voice already is its only reader. Taking `events` here would
         // start a second reading on a voice that begins one on access, and the two would split what is said.
         if monitorVoice {
-            let voiceEvents = dependencies.voice.events.telling { [weak self] in await self?.heard($0) }
+            let voiceEvents = dependencies.voice.events.telling(dependencies.onTheirWay) { [weak self] in await self?.heard($0) }
             voiceMonitorTask = Task { [weak self] in
                 for await event in voiceEvents {
                     if Task.isCancelled { break }
@@ -1205,7 +1211,13 @@ public actor SessionCoordinator {
     /// - Partials trigger router speculation only (never execute actions).
     /// - Finals during a pending confirmation are checked for yes/no before barge-in.
     /// - Finals during an active turn (without yes/no confirmation) barge in by cancelling the previous turn.
-    public func handleTranscript(_ transcript: Transcript) async { await handleTranscript(transcript, saidTo: pendingConfirmation?.id) }
+    public nonisolated func handleTranscript(_ transcript: Transcript) async {
+        // Before its turn in the actor comes: a yes may be about to count there.
+        dependencies.onTheirWay?.came(transcript)
+        await takeUp(transcript)
+    }
+
+    private func takeUp(_ transcript: Transcript) async { await handleTranscript(transcript, saidTo: pendingConfirmation?.id) }
 
     private func handleTranscript(_ transcript: Transcript, saidTo question: UUID?) async {
         if !transcript.isFinal, transcript.text.contains(where: \.isLetter) { speechStart.heardWords(at: timeSource.now()) }
@@ -1227,7 +1239,19 @@ public actor SessionCoordinator {
     /// Convenient for text triggers and deterministic tests. `createdItemApplication`: the app in which a new
     /// note, window or tab of this same request was already created while the person spoke (live speech). The
     /// rest of the request may then be written straight into it, as when the turn's own Cmd+N ran.
-    public func runTurn(transcript: Transcript, createdItemApplication: AppRef? = nil) async {
+    public nonisolated func runTurn(transcript: Transcript, createdItemApplication: AppRef? = nil) async {
+        dependencies.onTheirWay?.came(transcript)
+        await takeUp(transcript, createdItemApplication: createdItemApplication)
+    }
+
+    /// Words that are about to come here (`runTurn`), and that something is waited for before: a "não" that is typed is one from the moment
+    /// it is sent.
+    public nonisolated func isComing(_ transcript: Transcript) { dependencies.onTheirWay?.came(transcript) }
+
+    /// The words of the answer said with the shortcut held, and of any other microphone the session does not read by itself.
+    public nonisolated var onTheirWay: WordsOnTheirWay? { dependencies.onTheirWay }
+
+    private func takeUp(_ transcript: Transcript, createdItemApplication: AppRef?) async {
         await processIncomingTranscript(transcript, awaitCompletion: true, saidTo: pendingConfirmation?.id, createdItemApplication: createdItemApplication,
                                         during: span(of: transcript))
     }
@@ -1683,10 +1707,11 @@ public actor SessionCoordinator {
         _ transcript: Transcript, awaitCompletion: Bool, saidTo question: UUID?, createdItemApplication: AppRef? = nil,
         during span: SpeechSpan
     ) async {
+        // Before anything is waited for: a refusal waits for nothing.
+        if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
+        dependencies.onTheirWay?.isRead(transcript)
         // Words in doubt that were left before their turn began, too.
         guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
-        // Before anything is waited for: a refusal waits for nothing.
-        if let question, question == pendingConfirmation?.id { heard(transcript) }
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
         if let confirm = dependencies.confirmPresent, !(await confirm()) {
             diagnose("turn dropped: session is not present")
@@ -2077,7 +2102,8 @@ public actor SessionCoordinator {
     @discardableResult
     private func weigh(_ answer: AnswerGate.Answer, _ times: [UInt64]?, for id: UUID) async -> AnswerGate.Verdict? {
         guard let pending = pendingConfirmation, pending.id == id else { return nil }
-        let known = await looked(into: answer, times, for: pending.asked, watchedBy: pending.quiet)
+        var known = await looked(into: answer, times, for: pending.asked, watchedBy: pending.quiet)
+        if AnswerGate.decide(known, to: pending.asked) == .approves { known.hasMoreOnItsWay = await !allIsRead(since: pending.heardBefore) }
         guard let pending = pendingConfirmation, pending.id == id, pending.continuation != nil else { return nil }
         let verdict = AnswerGate.decide(known, to: pending.asked)
         switch verdict {
@@ -2086,6 +2112,26 @@ public actor SessionCoordinator {
         case let .asksAgain(reason): await setAside(reason, id)
         }
         return verdict
+    }
+
+    /// How long a yes waits for what else was heard. The microphone of the answer may take `StopOnlyListener.unfinishedStopDelay` to know
+    /// that a word was the last.
+    static let longestWait: Duration = .seconds(2)
+
+    /// Waits for all that was heard since `moment`, by any microphone or by hand, to be read here. False when it was not in time: it is
+    /// not waited for again, and the next yes is weighed by itself.
+    private func allIsRead(since moment: UInt64) async -> Bool {
+        guard let words = dependencies.onTheirWay, words.hasWords(since: moment) else { return true }
+        let isLate = WordsOnTheirWay.Late(), limit = timeSource.now().advanced(by: Self.longestWait)
+        let timer = Task { [timeSource] in
+            guard (try? await timeSource.sleep(limit)) != nil, !Task.isCancelled else { return }
+            words.giveUp(since: moment, isLate)
+        }
+        defer { timer.cancel() }
+        // More may come while it waits.
+        while words.hasWords(since: moment) { await words.areRead(since: moment) }
+        if isLate.isSet { diagnose("a yes waited in vain for what else was heard") }
+        return !isLate.isSet
     }
 
     /// `answer` with what the question heard meanwhile. Its words are compared with what this computer played only when something may have
@@ -8304,7 +8350,7 @@ public actor SessionCoordinator {
     private func listen(during activity: StopListeningActivity, of transcript: Transcript, generation: UInt64) {
         guard let listener = dependencies.stopListener else { return }
         let opening = timeSource.now().advanced(by: Self.requestStopDelay)
-        let task = Task { [weak self, timeSource, voice = dependencies.voice, closing = answerMicrophoneClosing] in
+        let task = Task { [weak self, timeSource, voice = dependencies.voice, closing = answerMicrophoneClosing, onTheirWay = dependencies.onTheirWay] in
             if activity == .request {
                 guard (try? await timeSource.sleep(opening)) != nil, !Task.isCancelled else { return }
                 await voice.stopListening()
@@ -8322,13 +8368,17 @@ public actor SessionCoordinator {
                 if case let .answer(answer) = command {
                     let id = UUID(), span = SpeechSpan(answer, now: timeSource.now())
                     await self?.heard(answer, id, of: generation)
+                    onTheirWay?.isRead(answer.ticket)
                     // Behind the answers before it, and never in the way of what comes next.
                     weighed = Task { [weak self, before = weighed] in
                         await before?.value
                         await self?.answerPendingConfirmation(answer, id, during: span, of: generation)
                     }
                 }
-                guard command == .stop, let self, await self.obeysStop(of: generation) else { continue }
+                guard command == .stop, let self else { continue }
+                let obeys = await self.obeysStop(of: generation)
+                onTheirWay?.theStopIsRead()
+                guard obeys else { continue }
                 // A task of its own: interrupting ends this one.
                 Task { await self.interrupt(source: .voice) }
                 return
@@ -8392,8 +8442,10 @@ public actor SessionCoordinator {
     private func obeysStop(of generation: UInt64) -> Bool {
         guard activeTurnGeneration == generation, activeTurnTask != nil else { return false }
         // The assistant's own voice, heard back.
-        guard let speakingNow else { return true }
-        return RequestStopSpotter.reading(of: speakingNow, isFinal: true) == .nothing
+        if let speakingNow, RequestStopSpotter.reading(of: speakingNow, isFinal: true) != .nothing { return false }
+        // No yes that began before it counts, however long the stop takes to come.
+        pendingConfirmation?.refusals.append((timeSource.now(), UUID()))
+        return true
     }
 
     /// Closes what `listenForStop` opened, and returns when nothing of it is left open. Nil: of any turn.
@@ -9257,6 +9309,7 @@ public actor SessionCoordinator {
             since: timeSource.now(),
             deadline: deadline
         )
+        pendingConfirmation?.heardBefore = dependencies.onTheirWay?.now ?? 0
         if let quiet = pendingConfirmation?.quiet { Task { await quiet.start() } }
     }
 

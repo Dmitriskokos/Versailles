@@ -23,6 +23,8 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
     case unknownStart
     /// Somebody refused while it was said or weighed.
     case refusedToo
+    /// Something else was heard, and nobody read it in time: it may have been a refusal.
+    case heardMore
     /// "Ok", or "confirma?" to somebody else.
     case notTheWords
     /// Sound was playing, and now is not.
@@ -51,6 +53,7 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
         case .saidBeforeTheQuestion: portuguese ? "Ouvi antes da pergunta. Diga de novo: “\(words)”" : "I heard that too early. Say again: “\(words)”"
         case .unknownStart: portuguese ? "Não ouvi o começo. Diga de novo: “\(words)”" : "I missed the beginning. Say again: “\(words)”"
         case .refusedToo: portuguese ? "Ouvi um “não” junto. Diga de novo: “\(words)”" : "I heard a “no” too. Say again: “\(words)”"
+        case .heardMore: portuguese ? "Ouvi outra fala junto. Diga de novo: “\(words)”" : "I heard more than that. Say again: “\(words)”"
         case .notTheWords: portuguese ? "Ouvi. Para confirmar, diga “\(words)”" : "I heard you. To confirm, say “\(words)”"
         case .saidOverSound: portuguese ? "Havia som tocando. Diga de novo: “\(words)”" : "Sound was playing. Say again: “\(words)”"
         case .mayBeTheComputer: portuguese ? "Silencie o som e diga “\(words)”, ou clique" : "Mute the sound and say “\(words)”, or click"

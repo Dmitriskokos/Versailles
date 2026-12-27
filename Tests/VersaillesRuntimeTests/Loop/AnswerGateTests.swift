@@ -68,13 +68,13 @@ struct AnswerGateTests {
 
     private static func decide(
         _ words: String, _ origin: RequestOrigin, _ time: Time, _ kind: Kind, conversation: ConversationSound? = nil, soundWhileSaid: Bool? = nil,
-        voice: MeasuredVoice? = nil, sound: Sign = .no, call: Sign = .no
+        voice: MeasuredVoice? = nil, sound: Sign = .no, call: Sign = .no, hasMore: Bool = false
     ) -> AnswerGate.Verdict {
         let said = time.said(words, origin, conversation: conversation, sound: soundWhileSaid, voice: voice)
         let span = SpeechSpan(said, now: moment(20), host: time == .withNoClock ? nil : 20_000_000_000, pressed: time == .byTheShortcut ? moment(17) : nil,
                               hadBegun: time == .thePartialCameBefore ? moment(9) : nil)
         var answer = AnswerGate.Answer(said, during: span)
-        (answer.sound, answer.call) = (sound, call)
+        (answer.sound, answer.call, answer.hasMoreOnItsWay) = (sound, call, hasMore)
         return AnswerGate.decide(answer, to: AnswerGate.Question(
             terms: kind.terms, shownAt: time == .theQuestionIsNotThere ? nil : moment(10),
             refusedAt: time == .refusedSince ? moment(19) : time == .refusedBefore ? moment(12) : nil, takesTyping: kind.takesTyping))
@@ -114,6 +114,24 @@ struct AnswerGateTests {
         #expect(approved > 0)
         #expect(wronglyApproved.isEmpty, "\(wronglyApproved.count): \(wronglyApproved.prefix(5))")
         #expect(wronglyAsked.isEmpty, "\(wronglyAsked.count): \(wronglyAsked.prefix(5))")
+    }
+
+    @Test("with something heard and still to be read, no yes counts, and the rest is as it was", arguments: origins)
+    func moreOnItsWay(origin: RequestOrigin) {
+        for time in Time.allCases {
+            for kind in Kind.allCases {
+                for words in [kind.yes, "não", "ok"] {
+                    for voice in [nil, MeasuredVoice.room, .loudspeaker] {
+                        let verdict = Self.decide(words, origin, time, kind, voice: voice)
+                        let withMore = Self.decide(words, origin, time, kind, voice: voice, hasMore: true)
+                        #expect(withMore != .approves, "\(time), \(kind)")
+                        // What was typed for the screen, or cannot be told from sound, is asked again for one reason or the other.
+                        if verdict == .refuses || verdict == .asksAgain(.notTheWords) { #expect(withMore == verdict) }
+                        if verdict == .approves { #expect(withMore == .asksAgain(.heardMore)) }
+                    }
+                }
+            }
+        }
     }
 
     @Test("in silence any whole yes is enough, by whoever says it, for anything", arguments: origins)

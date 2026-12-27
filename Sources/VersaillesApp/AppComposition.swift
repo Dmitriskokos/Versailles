@@ -699,7 +699,7 @@ final class AppComposition {
                                              soundPlaying: activation == nil ? nil : { @Sendable in CoreAudioPlaybackProbe.anotherProcessIsAudible() },
                                              soundBefore: activation?.soundWhileSaid, measure: { await VoiceInTheRoom.measure($0) },
                                              call: call, isJudged: isByTheSound, isItsTargetHere: isItsTargetHere,
-                                             heard: { [current] in await current.heard($0) })
+                                             onTheirWay: assembly.onTheirWay, heard: { [current] in await current.heard($0) })
                     secondHearing.follow(called)
                     voice = called
                 }

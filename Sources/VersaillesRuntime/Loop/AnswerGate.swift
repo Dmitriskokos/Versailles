@@ -9,7 +9,7 @@ import VersaillesCore
 ///
 /// A yes is worth the same whoever says it and whatever it approves, a payment or a deletion for good included. What is asked of it:
 /// - all of it approves (`ConfirmationMatcher`): "sim, mas não" refuses;
-/// - it began with its question on the screen, and nobody refused since;
+/// - it began with its question on the screen, and nobody refused since, nor may have in words still on their way (`WordsOnTheirWay`);
 /// - nothing of this computer and nobody on a call was to be heard meanwhile, or the voice was measured to be in the room. The name and
 ///   the shortcut are no such proof: a video says the name, and the microphone of the shortcut hears the video too.
 ///
@@ -56,6 +56,8 @@ enum AnswerGate {
         var call = Sign.unknown
         /// What the words were measured to be, against what this computer played.
         var voice: MeasuredVoice?
+        /// Something else was heard since the question came, and nobody read it in time.
+        var hasMoreOnItsWay = false
     }
 
     static func decide(_ answer: Answer, to question: Question) -> Verdict {
@@ -73,6 +75,7 @@ enum AnswerGate {
         guard let start = answer.span.earliest else { return .asksAgain(.unknownStart) }
         if start < shownAt { return .asksAgain(.saidBeforeTheQuestion) }
         if let refusedAt = question.refusedAt, start <= refusedAt { return .asksAgain(.refusedToo) }
+        if answer.hasMoreOnItsWay { return .asksAgain(.heardMore) }
 
         if answer.origin == .typed { return question.takesTyping ? .approves : .asksAgain(.onlyByHand) }
         if answer.voice == .room { return .approves }

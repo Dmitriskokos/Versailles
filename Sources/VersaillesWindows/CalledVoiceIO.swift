@@ -39,6 +39,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     /// V41: what to say when sound alone made the conversation set words aside. Once for each conversation.
     private let soundHint: (@Sendable (_ words: String) -> String?)?
     private let showSoundHint: (@Sendable (_ hint: String) -> Void)?
+    private let onTheirWay: WordsOnTheirWay?
     private let lock = NSLock()
     private var opening = Next.answer
     private var origin = RequestOrigin.shortcut
@@ -86,7 +87,8 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
          isItsTargetHere: @escaping @Sendable (String, MeasuredVoice?) async -> Bool = { _, _ in false },
          wordsCount: @escaping @Sendable () -> Bool = { true }, heard: (@Sendable (VoiceEvent) async -> Void)? = nil,
          soundHint: (@Sendable (_ words: String) -> String?)? = nil,
-         showSoundHint: (@Sendable (_ hint: String) -> Void)? = nil) {
+         showSoundHint: (@Sendable (_ hint: String) -> Void)? = nil, onTheirWay: WordsOnTheirWay? = nil) {
+        self.onTheirWay = onTheirWay
         self.base = base
         self.soundPlaying = soundPlaying
         self.isRequest = isRequest
@@ -191,7 +193,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
 
     var events: AsyncStream<VoiceEvent> {
         let (events, passed) = AsyncStream<VoiceEvent>.makeStream()
-        let told = base.events.telling { [weak self] in await self?.tell($0) }
+        let told = base.events.telling(onTheirWay) { [weak self] in await self?.tell($0) }
         let forwarding = Task { [weak self] in
             for await event in told {
                 guard let self else { break }

@@ -686,7 +686,7 @@ public final class InvocationPanelController {
         let session = (coordinator as? InvocationCoordinatorAdapter)?.session
         voiceTask = Task { [weak self, voice] in
             // A "não" does not wait behind the words this reader is still busy with.
-            for await event in voice.events.telling({ await session?.heard($0) }) {
+            for await event in voice.events.telling(session?.onTheirWay, { await session?.heard($0) }) {
                 guard !Task.isCancelled else { break }
                 if let delivery = self?.liveSpeechDelivery {
                     if case let .transcript(said) = event, said.isFinal, self?.isOnlyAStop(said) == true { self?.live.stop() }
@@ -1272,6 +1272,7 @@ public final class InvocationPanelController {
             model.showQuestion(nil)
         }
         let entered = ContinuousClock.now
+        coordinator.isComing(transcript)
         submissionTask = Task { [weak self, coordinator, releaseFocus] in
             let started = ContinuousClock.now
             await releaseFocus()

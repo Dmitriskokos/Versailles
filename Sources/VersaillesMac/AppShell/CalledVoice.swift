@@ -18,6 +18,7 @@ public struct CalledVoice: InvocationVoiceControlling {
     private let isJudged: Bool
     private let isItsTargetHere: @Sendable (String, MeasuredVoice) async -> Bool
     private let heard: @Sendable (Transcript) async -> Void
+    private let onTheirWay: WordsOnTheirWay?
 
     /// `isJudged`: without the name (`origin` is `openMicrophone`), the words are still for the assistant, unless this Mac may
     /// have said them (`Transcript.isJudgedRequest`). `soundPlaying`: read the whole time the microphone is open, for words nobody held a key for; every transcript says
@@ -31,8 +32,9 @@ public struct CalledVoice: InvocationVoiceControlling {
         soundPlaying: (@Sendable () async -> Bool?)? = nil, soundBefore: Bool? = nil,
         measure: @escaping @Sendable (Transcript) async -> MeasuredVoice? = { _ in nil }, call: UnwrittenCall? = nil,
         isJudged: Bool = false, isItsTargetHere: @escaping @Sendable (String, MeasuredVoice) async -> Bool = { _, _ in false },
-        heard: @escaping @Sendable (Transcript) async -> Void = { _ in }
+        onTheirWay: WordsOnTheirWay? = nil, heard: @escaping @Sendable (Transcript) async -> Void = { _ in }
     ) {
+        self.onTheirWay = onTheirWay
         self.heard = heard
         self.isItsTargetHere = isItsTargetHere
         self.call = call
@@ -47,7 +49,7 @@ public struct CalledVoice: InvocationVoiceControlling {
     public var events: AsyncStream<VoiceEvent> {
         let (events, marked) = AsyncStream<VoiceEvent>.makeStream()
         // Told here, for a "não" may come while the words before it are measured.
-        let told = base.events.telling { [heard, origin] in await heard(Self.mark($0, origin: origin)) }
+        let told = base.events.telling(onTheirWay) { [heard, origin] in await heard(Self.mark($0, origin: origin)) }
         let forwarding = Task { [origin, sound, measure, call, isJudged, isItsTargetHere] in
             var call = call
             for await event in told {

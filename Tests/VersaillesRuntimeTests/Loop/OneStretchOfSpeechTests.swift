@@ -142,7 +142,7 @@ struct OneStretchOfSpeechTests {
         case .anotherReader:
             let (events, line) = AsyncStream<VoiceEvent>.makeStream(), coordinator = bench.coordinator
             other = Task {
-                for await event in events.telling({ await coordinator.heard($0) }) { await coordinator.handleVoiceEvent(event) }
+                for await event in events.telling(bench.onTheirWay, { await coordinator.heard($0) }) { await coordinator.handleVoiceEvent(event) }
             }
             line.yield(.transcript(yes))
             #expect(await weighing.waitUntilEntered())
@@ -203,6 +203,126 @@ struct OneStretchOfSpeechTests {
         #expect(await waitUntil { await bench.overlay.hints == [Self.line(.refusedToo)] })
         #expect(await bench.coordinator.isUnanswered(question))
         #expect(await bench.executor.executedSteps.isEmpty)
+        await bench.end(turn)
+    }
+
+    // MARK: A refusal still on its way
+
+    /// Who says "não" while the yes is about to count. Each microphone has a recognizer of its own, and what is typed has none.
+    enum NoFrom: String, CaseIterable { case listener, openMicrophone, byName, shortcut, typed }
+
+    /// "Não", written by who heard it, which gets to the session only once `latch` opens.
+    private static func holdANo(_ words: String = "não", from who: NoFrom, in bench: Bench, until latch: LoopLatch) async {
+        let coordinator = bench.coordinator
+        func said(_ origin: RequestOrigin) -> Transcript { bench.said(words, origin, conversation: nil) }
+        switch who {
+        case .listener:
+            await bench.listener.holdWhatIsHeard(until: latch)
+            await bench.listener.hearAnswer(words, isByName: true)
+        case .typed:
+            let no = said(.typed)
+            coordinator.isComing(no)
+            Task {
+                await latch.enterAndWait()
+                await coordinator.runTurn(transcript: no)
+            }
+        case .openMicrophone, .byName, .shortcut:
+            // As the microphone of a request hands it over, and whoever reads that one.
+            let no = said(who == .openMicrophone ? .openMicrophone : who == .byName ? .wakePhrase : .shortcut)
+            let (events, line) = AsyncStream<VoiceEvent>.makeStream()
+            bench.onTheirWay.came(no)
+            line.yield(.transcript(no))
+            line.finish()
+            let told = events.telling(bench.onTheirWay) {
+                await latch.enterAndWait()
+                await coordinator.heard($0)
+            }
+            Task { for await event in told { await coordinator.handleVoiceEvent(event) } }
+        }
+    }
+
+    /// The yes began first, and all that is asked of it is right: only the "não" that was heard, and that nobody read yet, is against it.
+    private static func yesAgainstAHeldNo(_ words: String, _ way: Way?, _ who: NoFrom, until latch: LoopLatch) async throws
+        -> (bench: Bench, turn: Task<Void, Never>, question: UUID, yes: Task<Void, Never>) {
+        let bench = Bench(["Excluir permanentemente"])
+        let turn = await bench.ask(way == .listener || who == .listener ? .wakePhrase : .shortcut)
+        let question = try #require(await bench.coordinator.pendingQuestion)
+        if way == .listener || who == .listener { await opens(bench) }
+        bench.time.advance(by: .seconds(1))
+        let coordinator = bench.coordinator, yes: Said
+        // The shortcut that goes down over the question closes the other microphone: what that one had heard came before.
+        if way == .heldAnswer, who == .listener { await holdANo(words, from: who, in: bench, until: latch) }
+        if let way {
+            yes = try await begin("pode apagar", way, .words, in: bench)
+        } else {
+            yes = Said { await coordinator.runTurn(transcript: bench.said("pode apagar", .typed, conversation: nil)) }
+        }
+        bench.time.advance(by: .milliseconds(500))
+        if way != .heldAnswer || who != .listener {
+            await holdANo(words, from: who, in: bench, until: latch)
+        }
+        return (bench, turn, question, Task { await yes.deliver() })
+    }
+
+    /// By every way to say yes, typed too (nil), over every way to say no. The microphone of the answer gives both of its own in their
+    /// order: `theNoBehindTheYes`.
+    static let everyPair = (Way.allCases.map(Optional.some) + [nil]).flatMap { way in NoFrom.allCases.map { (way, $0) } }
+        .filter { $0.0 != .listener || $0.1 != .listener }
+
+    @Test("a no that was heard and is still on its way wins over a yes that began before it, whoever heard each", arguments: everyPair.filter { $0.0 != .heldAnswer || $0.1 != .listener })
+    func aNoOnItsWay(way: Way?, who: NoFrom) async throws {
+        let latch = LoopLatch()
+        let (bench, turn, question, yes) = try await Self.yesAgainstAHeldNo("não", way, who, until: latch)
+        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.isWaitedFor })
+        #expect(await bench.coordinator.isUnanswered(question), "nothing is decided with words still to be read")
+        await latch.open()
+        await yes.value
+        await turn.value
+        #expect(await bench.executor.executedSteps.isEmpty)
+        #expect(await !bench.coordinator.isUnanswered(question))
+        await bench.end(turn)
+    }
+
+    @Test("words nobody reads in time approve nothing: it asks again, and the next yes counts by itself", arguments: everyPair)
+    func wordsThatGetLost(way: Way?, who: NoFrom) async throws {
+        let latch = LoopLatch()
+        let (bench, turn, question, yes) = try await Self.yesAgainstAHeldNo("não", way, who, until: latch)
+        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.isWaitedFor })
+        #expect(await waitUntil {
+            bench.time.advance(by: .milliseconds(100))
+            let isOver = await !bench.coordinator.isUnanswered(question), isTold = await !bench.overlay.hints.isEmpty
+            return isOver || isTold
+        })
+        await yes.value
+        #expect(await bench.overlay.hints == [Self.line(.heardMore)])
+        try #require(await bench.coordinator.isUnanswered(question))
+        #expect(await bench.executor.executedSteps.isEmpty)
+        if way == .heldAnswer { await bench.coordinator.endHeldAnswer() }
+        bench.time.advance(by: .seconds(1))
+        await bench.coordinator.handleTranscript(bench.said("pode apagar"))
+        #expect(await bench.runs())
+        await latch.open()
+        await bench.end(turn)
+    }
+
+    @Test("a stop on its way wins too, and other words only make the yes wait for them", arguments: ["pare", "que horas são"])
+    func aStopOnItsWay(words: String) async throws {
+        let latch = LoopLatch(), bench = Bench(["Excluir permanentemente"])
+        let turn = await bench.ask(.wakePhrase)
+        let question = try #require(await bench.coordinator.pendingQuestion)
+        await Self.opens(bench)
+        bench.time.advance(by: .seconds(1))
+        let yes = try await Self.begin("pode apagar", .openMicrophone, .words, in: bench)
+        bench.time.advance(by: .milliseconds(500))
+        await bench.listener.holdWhatIsHeard(until: latch)
+        if words == "pare" { await bench.listener.hearStop() } else { await bench.listener.hearAnswer(words, isByName: false) }
+        let answering = Task { await yes.deliver() }
+        #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.isWaitedFor })
+        #expect(await bench.coordinator.isUnanswered(question))
+        await latch.open()
+        await answering.value
+        await turn.value
+        #expect(await bench.executor.executedSteps.count == (words == "pare" ? 0 : 1))
         await bench.end(turn)
     }
 

@@ -149,7 +149,7 @@ extension WindowsSessionAssembly {
                 audioInput: listening.commands, recognizer: recognizer,
                 mayOpenMicrophone: { !realMicrophone || !WindowsPermissionsProvider.isMicrophoneConsentDenied() },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
-                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() })
+                hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         }
         // PORT: `mayTakeWordsInDoubt` is passed per judged session in `WindowsSessionAssembly+Wake.swift`.
     }
@@ -235,7 +235,8 @@ extension WindowsSessionAssembly {
                 // A recording says nothing of the microphone of this computer.
                 guard self?.voice.microphone is AgentTestAudioInput == false else { return }
                 memory.learn(level)
-            }
+            },
+            onTheirWay: onTheirWay
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
                 if self?.isForTheConversation(words, soundPlaying: soundPlaying) == true { return true }
@@ -260,7 +261,7 @@ extension WindowsSessionAssembly {
                                              shortcut: WindowsSoundHint.shortcutName(), lastActionLine: self.recentRequest.line())
             }, showSoundHint: { [weak self] hint in
                 _ = self?.uiOverlay?.showNotice("", hint)
-            })
+            }, onTheirWay: onTheirWay)
         if install {
             stateLock.withLock {
                 voiceState.called = called
@@ -628,7 +629,7 @@ extension WindowsSessionAssembly {
         guard let recognizer = answersRecognizer() else { throw VersaillesError.unsupported("no recognizer on this computer") }
         return await InvocationVoiceAdapter(pipeline: VoicePipeline(dependencies: .init(
             audioInput: listening.requests, speechToText: recognizer, hostTime: { WindowsAudioInput.hostTimeNanos() },
-            releasedAt: { [tail] in tail.releasedAt })))
+            releasedAt: { [tail] in tail.releasedAt }, onTheirWay: onTheirWay)))
     }
 
     func settlesTheAnswer(_ settle: @escaping @Sendable () async -> Void) { stateLock.withLock { voiceState.settlesTheAnswer = settle } }
