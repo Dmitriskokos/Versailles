@@ -236,6 +236,34 @@ private final class UnansweredOverlay: Overlay {
         await app.end()
     }
 
+    /// The part before it runs until the final came, and ends before what is left of it is there to run.
+    @Test func aPartThatEndsAsTheFinalComesEndsNothing() async throws {
+        let app = try await App()
+        app.hands.gate.shut()
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        let voice = try #require(app.assembly.voiceOfTheSession), live = try #require(voice.live)
+        let goesOn = OSAllocatedUnfairLock(initialState: false)
+        await MainActor.run { [gate = app.hands.gate] in
+            live.endsUtterance = { @MainActor [ends = live.endsUtterance] in
+                // It is told once more when all of the final was taken.
+                live.endsUtterance = ends
+                await ends()
+                gate.open()
+                await pollWhile { live.live.queueTask != nil }
+                goesOn.withLock { $0 = live.live.queueTask == nil && voice.isMidRequest }
+            }
+        }
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        app.release()
+        try await app.opens(2)
+        try await app.rests()
+        #expect(goesOn.withLock { $0 }, "the request is not over: the rest is still to come")
+        #expect(await app.opened == ["Calculadora", "Relógio"])
+        await app.end()
+    }
+
     @Test("with a correction before anything ran, the first thing is not done",
           arguments: ["Abre a calculadora, não, abre o relógio.", "Abre a calculadora, não, o relógio."])
     func whatIsTakenBackIsNotDone(said: String) async throws {
