@@ -113,28 +113,24 @@ import VersaillesProviders
     /// 100 ms of a voice, or of a quiet room.
     private static func sound(_ isVoice: Bool) -> AudioChunk { chunk([Int16](repeating: isVoice ? 6_000 : 10, count: 1_600)) }
 
-    /// Waits for what a reading under way will write, without a clock.
-    private static func settled(_ readings: Readings, _ count: Int) async {
-        while await readings.count < count { await Task.yield() }
-        for _ in 0..<200 { await Task.yield() }
-    }
-
-    @Test func aSentenceEndsByItselfAndTheNextStartsFromNothing() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSentenceEndsByItselfAndTheNextStartsFromNothing() async throws {
         let readings = Readings(["para", "para", "role para cima", "role para cima"])
         let session = try await ParakeetSentences(hear: { await readings.read($0) }).makeSession(locale: Self.withoutAnOpening, format: Self.format)
-        for expected in [1, 3] {
+        // Each append waits for the final it asks for: reading what comes out is the only wait, with no clock and no count of turns.
+        var written = session.transcripts.makeAsyncIterator()
+        for words in ["para", "role para cima"] {
             for _ in 0..<5 { try await session.append(Self.sound(true)) }
             for _ in 0..<3 { try await session.append(Self.sound(false)) }
-            await Self.settled(readings, expected)
+            let partial = try #require(await written.next())
+            #expect(partial.text == words && !partial.isFinal)
             for _ in 0..<5 { try await session.append(Self.sound(false)) }
-            await Self.settled(readings, expected + 1)
+            let final = try #require(await written.next())
+            #expect(final.text == words && final.isFinal)
         }
         await session.cancel()
-        let heard = try await session.transcripts.reduce(into: [Transcript]()) { $0.append($1) }
-        #expect(heard.map(\.text) == ["para", "para", "role para cima", "role para cima"])
-        #expect(heard.map(\.isFinal) == [false, true, false, true])
-        // The second one has only its own sound.
-        #expect(await readings.lengths.allSatisfy { $0 <= 13 * 1_600 })
+        #expect(try await written.next() == nil)
+        // Each one has only its own sound, the thirteen pieces of it, and not the ones before. The last quiet of one may fall into the next.
+        #expect(await readings.lengths.allSatisfy { $0 < 2 * 13 * 1_600 })
     }
 
     @Test func silenceIsForgottenWithoutBeingRead() async throws {

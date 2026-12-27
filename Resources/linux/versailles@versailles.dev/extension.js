@@ -15,7 +15,8 @@ import {WindowNews, box, describe} from './windows.js';
 
 // All that is on the bus for everyone: to ask for the Versailles program, or for its Settings when it is open. Whoever asks gets
 // nothing back, and what the two say to each other never passes there (`channel.js`).
-const DOOR = `<node><interface name="${NAME}"><method name="Open"/></interface></node>`;
+// Read once, as in `channel.js`.
+const DOOR = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NAME}"><method name="Open"/></interface></node>`);
 
 // Where the package installs the program, which only the administrator can write to.
 export const PROGRAMS = '/usr/lib/versailles/';
@@ -23,6 +24,8 @@ export const PROGRAMS = '/usr/lib/versailles/';
 const BACK_SOON_MS = 2000;
 // Events of the virtual devices this soon after one of ours are ours.
 const OWN_INPUT_MS = 250;
+// How long a window may take to go where it is put.
+const PLACED_MS = 1000;
 // Shift, Ctrl, Caps Lock, Meta, Alt, Super and Hyper of both sides, and AltGr.
 const MODIFIERS = new Set([Clutter.KEY_ISO_Level3_Shift, ...Array.from({length: 14}, (_, i) => Clutter.KEY_Shift_L + i)]);
 
@@ -197,6 +200,8 @@ export default class Versailles extends Extension {
         this._ui?.joinShortcut(event);
         // Ctrl alone says nothing yet.
         if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
+        // What the person says with it held may be running already.
+        if (kind === 'key' && this._ui?.isOfTheShortcut(event)) return;
         if (kind === 'key' && event.get_key_symbol() === Clutter.KEY_Escape) kind = 'escape';
         if (kind === 'escape') this._ui?.escaped();
         const [x, y] = kind === 'click' ? event.get_coords() : global.get_pointer();
@@ -353,6 +358,44 @@ const METHODS = {
         else if (byKey) await METHODS.Keys.call(this, {symbols: [Clutter.KEY_F11]}, program);
         else window.unmake_fullscreen();
         return true;
+    },
+
+    /** Puts a window on a part of its own screen: [x, y, width, height], from 0 to 1, of what the bar of the shell leaves free there, so
+     *  that no number falls outside it, whatever the screen and its scale. Without a key: the person may be holding the shortcut to talk,
+     *  and Super+Right with Ctrl and Alt down is an arrow for the program; they may also have turned those keys off. False when the
+     *  window is in full screen, does not go, or needs more room: it is then as it was. */
+    async Place({id, part}, program) {
+        const [x, y, width, height] = Array.isArray(part) && part.length === 4 && part.every(Number.isFinite) ? part : [];
+        if (!(x >= 0 && y >= 0 && width >= 0.1 && height >= 0.1 && x + width <= 1 && y + height <= 1)) throw new Error('No such place');
+        await this._leaveOverview(program, false);
+        const window = this._window(id);
+        if (window.is_fullscreen()) return false;
+        const flags = window.get_maximize_flags(), before = window.get_frame_rect();
+        const stays = () => {
+            if (flags) window.set_maximize_flags(flags);
+            else window.move_resize_frame(true, before.x, before.y, before.width, before.height);
+            return false;
+        };
+        // Maximized, no window takes another size.
+        if (flags) window.unmaximize();
+        if (!window.allows_move() || !window.allows_resize()) return stays();
+        const area = window.get_work_area_current_monitor();
+        const left = area.x + Math.round(area.width * x), right = area.x + Math.round(area.width * (x + width));
+        const top = area.y + Math.round(area.height * y), bottom = area.y + Math.round(area.height * (y + height));
+        const go = () => window.move_resize_frame(true, left, top, right - left, bottom - top);
+        go();
+        // A terminal keeps to whole letters, and so stays a little smaller.
+        const letter = 40 * global.display.get_monitor_scale(window.get_monitor());
+        const began = GLib.get_monotonic_time() / 1000;
+        for (let asked = began, now = began; now < began + PLACED_MS; now = GLib.get_monotonic_time() / 1000) {
+            await later(16);
+            const frame = this._window(id).get_frame_rect();
+            if (Math.abs(frame.x - left) <= 2 && Math.abs(frame.y - top) <= 2
+                && Math.abs(frame.width - right + left) <= letter && Math.abs(frame.height - bottom + top) <= letter) return true;
+            // One that was maximized takes its old size first, and that comes after what was asked.
+            if (now - asked >= 100) { asked = now; go(); }
+        }
+        return stays();
     },
 
     /** Brings a program to the front, opening it first when it is not open. The shell gives it the right to come to the front;

@@ -42,7 +42,7 @@ private struct HandsThatSayWhatOpened: StepExecutor {
         assembly.test = .init(observer: EmptyDesktop(), executor: HandsThatSayWhatOpened(program: program))
         await assembly.setSilentMode(true)
         await assembly.start()
-        assembly.catalog.replaceApps([InstalledApp(displayName: "Calculator", bundleID: program, path: "/usr/bin/true", alternateNames: ["Calculadora"])])
+        await assembly.hasOnly([InstalledApp(displayName: "Calculator", bundleID: program, path: "/usr/bin/true", alternateNames: ["Calculadora"])])
         let result = await assembly.openCalculator()
         await assembly.stop()
         #expect(result == expected)

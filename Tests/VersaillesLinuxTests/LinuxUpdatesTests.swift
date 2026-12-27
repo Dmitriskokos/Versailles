@@ -180,7 +180,7 @@ import VersaillesCore
         await bench.settings.show(welcome: false)
         let lines = await bench.settings.lines, words = UpdateText(preferredLanguages: [language])
         #expect(lines.contains(.button("general.updates.look", words.lookNow, .plain)))
-        #expect(lines.contains(.toggle("general.updates.automatic", true)))
+        #expect(lines.contains(.toggle("general.updates.automatic", true, side: .left)))
         #expect(!SettingsLine.encode(lines).contains(words.automaticDetail), "nothing goes in by itself here")
     }
 }

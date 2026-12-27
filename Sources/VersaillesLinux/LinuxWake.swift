@@ -47,7 +47,7 @@ extension WindowsSessionAssembly {
     func called(_ call: WakeActivation, locks: Int) async -> Bool {
         let presses = voiceSession.presses
         await ensureSession()
-        guard call.phrase != nil || call.isByTheSound, let session = currentSession(), let voice = stateLock.withLock({ calledVoice }) else { return false }
+        guard call.phrase != nil || call.isByTheSound, let session = currentSession(), let voice = stateLock.withLock({ voiceState.called }) else { return false }
         guard await isResting(), voiceSession.isPresent(since: locks) else { return false }
         // Heard just before the setup's test began: the call has the microphone.
         await cancelSpokenTestListening(forRequest: true)

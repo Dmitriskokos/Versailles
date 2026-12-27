@@ -7,6 +7,9 @@ import VersaillesRuntime
 import VersaillesTestSupport
 @testable import VersaillesLinux
 
+/// In the place of the model on this computer.
+extension FakeSpeechToText: OnDeviceSpeechRecognizing {}
+
 /// Opens nothing, counts what it was asked, and says that the Calculator opened.
 private actor CalculatorHands: StepExecutor {
     private(set) var count = 0
@@ -61,7 +64,7 @@ private struct SetupTest {
         }
         await assembly.setSilentMode(true)
         await assembly.start()
-        assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.gnome.Calculator", path: "/usr/bin/true")])
+        await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.gnome.Calculator", path: "/usr/bin/true")])
         for model in WindowsVoiceModel.all { try bench.voice.pretendToHave(model) }
         await bench.settings.start()
         await bench.settings.show(welcome: true)
@@ -217,7 +220,7 @@ private struct SetupTest {
 
 /// "Testar microfone", in Settings: the words this computer hears.
 @Suite("The words of the microphone test", .timeLimit(.minutes(1))) struct LinuxMicrophoneWordsTests {
-    private func page(_ recognizer: (any SpeechToTextProvider)?, saved: [ConfiguredProvider]? = nil)
+    private func page(_ recognizer: (any OnDeviceSpeechRecognizing)?, saved: [ConfiguredProvider]? = nil)
         async throws -> (Bench, WindowsSessionAssembly, SpokenMicrophone) {
         let microphone = SpokenMicrophone()
         let box = OSAllocatedUnfairLock<WindowsSessionAssembly?>(initialState: nil)

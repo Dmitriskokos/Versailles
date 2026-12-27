@@ -59,6 +59,22 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     private let heard: (@Sendable (VoiceEvent) -> Void)?
     /// Told of the words of the open conversation, and of the ones left alone.
     private let hears: (@Sendable (WakeHearing) -> Void)?
+    /// How many conversations ended: words said in one of them are no request in the next.
+    private var ended = 0
+    private var question: Question?
+    /// The question on the screen as each final came, by the final: judging the words takes a moment, and it may be gone after it.
+    private var saidTo: [UUID: UUID] = [:]
+    private var speaking: WindowsLiveSpeech?
+    private var midRequest = false
+    /// Finals `live` took: they ran in part, or run there.
+    private var taken: Set<UUID> = []
+
+    /// The question on the screen, for who hears words said to it.
+    struct Question: Sendable {
+        var pending: @Sendable () async -> UUID?
+        /// Whether these words can only be an answer to it.
+        var isAnswer: @Sendable (String) async -> Bool
+    }
 
     init(_ base: any WindowsRequestVoice, soundPlaying: @escaping @Sendable () async -> Bool = { false },
          isRequest: @escaping @Sendable (_ words: String, _ soundPlaying: Bool) async -> Bool = { _, _ in true },
@@ -115,11 +131,47 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     func converse() { lock.withLock { conversing = true } }
     /// The next microphone to open goes on with the conversation.
     func goOn() { lock.withLock { opening = .anybody } }
-    func endConversation() { lock.withLock { (conversing, untilTold) = (false, false) } }
+    func endConversation() {
+        lock.withLock {
+            (conversing, untilTold, ended) = (false, false, ended + 1)
+            if opening == .anybody { opening = .answer }
+        }
+    }
     /// The shortcut came up: what was said until then is the request.
-    func finishUtterance() async { await base.finishUtterance() }
+    func finishUtterance() async {
+        await live?.released()
+        await base.finishUtterance()
+    }
     /// A confirmation waits for its yes or no.
     func setAsking(_ value: Bool) { lock.withLock { asking = value } }
+
+    /// The session that asks. Without one, only the words that answer any question do.
+    func answers(_ question: Question) { lock.withLock { self.question = question } }
+    /// The question that was on the screen when `heard` came. Asked once.
+    func question(of heard: Transcript) -> UUID? { lock.withLock { saidTo.removeValue(forKey: heard.id) } }
+
+    /// Runs what is said before its end. Without it, only finished sentences go on.
+    var live: WindowsLiveSpeech? {
+        get { lock.withLock { speaking } }
+        set { lock.withLock { speaking = newValue } }
+    }
+    /// A part of a sentence ran, and its end is still to be said or done: the session at rest is not the end of the request.
+    func setMidRequest(_ value: Bool) { lock.withLock { midRequest = value } }
+    var isMidRequest: Bool { lock.withLock { midRequest } }
+    /// Nothing of `heard` is the session's to run. Asked once.
+    func wasTaken(_ heard: Transcript) -> Bool { lock.withLock { taken.remove(heard.id) } != nil }
+    var conversationsEnded: Int { lock.withLock { ended } }
+    /// The microphone they came from is open, and the screen did not lock since.
+    func stillHears(_ words: Transcript) -> Bool { isOpen && recognizer?.has(words) != false }
+    /// What to do with the words of a sentence, unless the screen locked since it was heard: what they start is refused after the next
+    /// lock too.
+    func whileItCounts(_ heard: Transcript, _ act: () async -> Void) async {
+        guard let recognizer else { return await act() }
+        guard let presence = recognizer.presence(of: heard) else { return }
+        await LinuxVoiceSession.$asked.withValue(presence) { await act() }
+    }
+    /// Something else could be heard as the person began to speak.
+    var isOverSound: Bool { lock.withLock { heardSound } }
 
     var isConversing: Bool { lock.withLock { conversing } }
     var isUntilTold: Bool { lock.withLock { conversing && untilTold } }
@@ -160,11 +212,27 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             return event
         case .endpointReached:
             lock.withLock { talking = false }
+            await live?.sentenceEnded()
             return event
         case let .transcript(transcript):
             // Before they are judged, too: the request the person asks for now is still to come.
-            guard recognizer?.has(transcript) != false, let heard = await judged(transcript), recognizer?.has(transcript) != false else { return nil }
+            guard recognizer?.has(transcript) != false else { return nil }
+            let asked = transcript.isFinal ? await lock.withLock({ question })?.pending() : nil
+            guard let heard = await judged(transcript), recognizer?.has(transcript) != false else { return nil }
             guard TextNormalizer.normalize(heard.text).isEmpty || wordsCount() else { return nil }
+            if let live {
+                let playing = lock.withLock { heardSound }
+                let playsNow = playing || heard.isFinal ? playing : await soundPlaying()
+                // The session may be on its way back to a sentence of which a part ran, and is to find it still being said.
+                if heard.isFinal { await live.resuming?.value }
+                var isTaken = false
+                await whileItCounts(heard) { isTaken = await live.takes(heard, soundPlaying: playsNow, saidTo: asked) }
+                if isTaken {
+                    if heard.isFinal { _ = lock.withLock { taken.insert(heard.id) } }
+                    return .transcript(heard)
+                }
+            }
+            if let asked { lock.withLock { saidTo[heard.id] = asked } }
             return .transcript(heard)
         default:
             return event
@@ -187,9 +255,9 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         var heard = said
         if heard.isFinal, let request = Self.withoutTheName(heard.text, names: names()) { heard.text = request }
         var transcript = heard
-        let (saidFor, answers, called, overSound) = lock.withLock {
+        let (saidFor, answers, called, overSound, conversation) = lock.withLock {
             defer { if heard.isFinal { next = .anybody } }
-            return (next, asking, self.called, heardSound)
+            return (next, asking, self.called, heardSound, ended)
         }
         if saidFor == .request {
             transcript.origin = called
@@ -211,14 +279,17 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
         if StopPhrases.isStop(normalized: TextNormalizer.normalize(heard.text), config: .default) { return transcript }
         // An answer keeps its own proof of who said it.
-        if answers, ConfirmationMatcher.isAnswer(heard.text) { return transcript }
+        if answers, await isAnswer(heard.text) { return transcript }
         let playsNow = await soundPlaying()
         let playing = lock.withLock { heardSound } || playsNow
         if playing { transcript.measured = await measure(said) }
         // Said by somebody in the room, words are judged as in silence.
-        var isAsked = false
-        if transcript.measured != .loudspeaker { isAsked = await isRequest(heard.text, playing && transcript.measured?.isSomebodyNear != true) }
+        // What ran of a sentence is not judged again: only the rest is, by `live`.
+        var isAsked = await live?.hasActed == true
+        if !isAsked, transcript.measured != .loudspeaker { isAsked = await isRequest(heard.text, playing && transcript.measured?.isSomebodyNear != true) }
         if !isAsked, await hasItsTarget(transcript) { (isAsked, transcript.isJudgedRequest) = (true, true) }
+        // The conversation ended meanwhile: what was said in it is let go.
+        guard lock.withLock({ ended == conversation }) else { return nil }
         guard isAsked else {
             // Not words from before the screen was locked.
             if recognizer?.has(said) != false {
@@ -230,6 +301,11 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         transcript.conversation = playing && transcript.measured != .silence ? .playing : .silence
         if transcript.measured == .room { transcript.isJudgedRequest = true }
         return transcript
+    }
+
+    private func isAnswer(_ words: String) async -> Bool {
+        guard let question = lock.withLock({ question }) else { return ConfirmationMatcher.isAnswer(words) }
+        return await question.isAnswer(words)
     }
 
     private func hasItsTarget(_ said: Transcript) async -> Bool {
@@ -244,7 +320,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
                 // Only who hears after a request says this of a microphone the person asked for: the request was heard and goes on, and
                 // that microphone just closes.
                 let isAfterTheRequest = error == OnlyTheRequestLeaves.nobodyHears && self?.lock.withLock { self?.isAsked } == true
-                self?.failed()
+                await self?.failed()
                 if !isAfterTheRequest { passed.yield(error) }
             }
             passed.finish()
@@ -254,11 +330,22 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
     }
 
     /// The microphone or the recognizer died: it does not open again by itself.
-    private func failed() { lock.withLock { (open, talking, conversing, untilTold) = (false, false, false, false) } }
+    private func failed() async {
+        lock.withLock { (open, talking, conversing, untilTold) = (false, false, false, false) }
+        await live?.closed()
+    }
 
     func startListening(locale: String, format: AudioFormat) async throws {
         let press = Self.press, origin = press?.take(), held = origin != nil && press?.held == true
-        let isAsked = lock.withLock {
+        if origin == nil {
+            // The sentence goes on, and with it whose it is and what ends it. Nobody pressed anything.
+            if lock.withLock({ open && opening == .answer }), await live?.isMidRequest == true { return }
+            // The open conversation goes on with its microphone, which hears somebody in the middle of a sentence.
+            if lock.withLock({ open && opening == .anybody && next == .anybody }), await live?.isMidSentence == true {
+                return lock.withLock { opening = .answer }
+            }
+        }
+        let (isAsked, runsEarly) = lock.withLock {
             next = origin == nil ? opening : .request
             reason = origin != nil ? .request(held: held) : opening == .anybody ? .conversation : .answer
             // Opened by nobody else: the session itself, for the answer to what it just asked.
@@ -267,11 +354,11 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             open = true
             // After the name, whose words they are is only known at the end.
             isAsked = origin == .shortcut
-            return isAsked
+            return (isAsked, isAsked || next == .anybody)
         }
         let presence = recognizer?.presence ?? { 0 }
         guard let present = presence() else {
-            failed()
+            await failed()
             throw CancellationError()
         }
         let (mine, closing) = lock.withLock {
@@ -279,6 +366,7 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
             return (openings, closing)
         }
         await closing?.value
+        await live?.opened(runsEarly: runsEarly, held: held)
         do {
             await base.setManualEndpointing(held)
             try await OnlyTheRequestLeaves.$isAsked.withValue(isAsked) { try await base.startListening(locale: locale, format: format) }
@@ -288,13 +376,15 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
                 throw CancellationError()
             }
         } catch {
-            if lock.withLock({ openings == mine }) { failed() }
+            if lock.withLock({ openings == mine }) { await failed() }
             throw error
         }
     }
 
     func stopListening() async {
+        if await live?.takesTheMicrophoneBack() == true { return }
         lock.withLock { (open, talking, next) = (false, false, .anybody) }
+        await live?.closed()
         await base.stopListening()
     }
 
@@ -306,7 +396,10 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         let closing = lock.withLock { () -> Task<Void, Never>? in
             guard open, openings == listening else { return nil }
             (open, talking, next) = (false, false, .anybody)
-            closing = Task { [base] in await base.stopListening() }
+            closing = Task { [base, speaking] in
+                await speaking?.closed()
+                await base.stopListening()
+            }
             return closing
         }
         await closing?.value
