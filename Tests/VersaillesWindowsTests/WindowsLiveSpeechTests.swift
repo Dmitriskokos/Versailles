@@ -299,7 +299,7 @@ struct WindowsLiveSpeechTests {
     @Test func aPartThatEndsAsTheFinalComesEndsNothing() async throws {
         let bench = try await Bench([(1.5, "abre o bloco de notas e")], finals: [Self.twoOrders], gate: .holds)
         await bench.press()
-        await pollWhile { await bench.gate.seen < 1 }
+        try await bench.reachesTheGate()
         let live = try #require(bench.voice.live), goesOn = OSAllocatedUnfairLock(initialState: false)
         await MainActor.run { [gate = bench.gate, voice = bench.voice] in
             live.endsUtterance = { @MainActor [ends = live.endsUtterance] in
@@ -312,13 +312,13 @@ struct WindowsLiveSpeechTests {
             }
         }
         bench.clock.goOn(until: .seconds(4.5))
-        await bench.opens(2)
-        await bench.settles()
+        try await bench.opens(2)
+        try await bench.settles()
         #expect(goesOn.withLock { $0 }, "the request is not over: the rest is still to come")
         #expect(bench.opened == [Self.notepad, Self.painting])
         await pollWhile { await bench.assembly.requests.isRunning }
         #expect(await !bench.assembly.requests.isRunning, "and now it is")
-        await bench.end()
+        try await bench.end()
     }
 
     @Test func aFinalWithNothingNewEndsTheRequest() async throws {
