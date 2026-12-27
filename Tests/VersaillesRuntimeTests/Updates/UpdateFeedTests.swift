@@ -135,14 +135,18 @@ struct UpdateFeedTests {
     }
 
     /// The person can still get it from the page.
-    @Test func aWindowsInstallerThatCannotBeCheckedIsOnlyMentioned() throws {
-        let name = "Versailles-Setup-0.2.2.exe", list = "\(Self.files)/v0.2.2/\(name).sha256"
+    @Test(arguments: [("Versailles-Setup-0.2.2.exe", .windows), ("versailles_0.2.2_amd64.deb", .linux)] as [(String, HostSystem)])
+    func whatInstallsAndCannotBeCheckedIsOnlyMentioned(name: String, system: HostSystem) throws {
+        let list = "\(Self.files)/v0.2.2/\(name).sha256"
         let listed = #", {"name": "\#(name).sha256", "size": 90, "browser_download_url": "\#(list)"}"#
         for data in [feed(name: name), feed(name: name, assets: listed), feed(name: name, size: 0),
                      feed(name: name, url: "https://example.com/\(name)")] {
-            let offer = try #require(try UpdateFeed.offer(from: data, source: .gitHub, on: .windows))
+            let offer = try #require(try UpdateFeed.offer(from: data, source: .gitHub, on: system))
             #expect(offer.version.description == "0.2.2" && offer.image == nil)
         }
+        let signed = #", {"name": "\#(name).sha256.sig", "size": 71, "browser_download_url": "\#(list).sig"}"#
+        let offer = try UpdateFeed.offer(from: feed(name: name, assets: listed + signed), source: .gitHub, on: system)
+        #expect(try offer?.image?.digest == .signed(at: #require(URL(string: list)), signature: #require(URL(string: list + ".sig"))))
     }
 
     @Test func aTestFeedIsOnlyOfThisMac() throws {

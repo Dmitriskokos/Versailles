@@ -10,7 +10,7 @@
 #   --for-release   stops before building when there is no report address, or the version is not X.Y.Z. It
 #                   builds everything again.
 #
-# Needs, besides Swift: libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev
+# Needs, besides Swift: libglib2.0-dev libsecret-1-dev libpng-dev libturbojpeg0-dev libpulse-dev libsqlite3-dev dpkg-dev openssl
 set -euo pipefail
 # What is installed is written by the administrator alone, whatever the one who packages it has set.
 umask 022
@@ -63,11 +63,15 @@ LIB="$STAGE/usr/lib/versailles" SHARE="$STAGE/usr/share"
 SHELL_FOLDER="$SHARE/gnome-shell/extensions/$EXTENSION"
 install -d "$LIB" "$SHELL_FOLDER" "$STAGE/DEBIAN"
 install -m 755 -s "${PROGRAMS[@]/#/$BIN/}" "$LIB/"
-install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/NameSound/versailles.f16 "$LIB/"
+install -m 644 Resources/linux/settings.js Resources/linux/settings-view.js Resources/linux/settings.css Resources/linux/settings-scenes.js Resources/linux/settings-art.js Resources/linux/settings-rows.js Resources/linux/way-back.js Resources/NameSound/versailles.f16 "$LIB/"
 printf '%s\n' "$VERSION" > "$LIB/version.txt"
+# What puts the next version in, as the administrator, and the key it checks it with: the one of the app.
+install -m 755 Resources/linux/versailles-install "$LIB/"
+scripts/update-public-key.sh > "$LIB/update-key.pem"
+install -D -m 644 Resources/linux/dev.versailles.install.policy "$SHARE/polkit-1/actions/dev.versailles.install.policy"
 if [[ -n "$REPORT_URL" ]]; then printf '%s\n' "$REPORT_URL" > "$LIB/report_url.txt"; fi
 install -m 644 "Resources/linux/$EXTENSION"/* "$SHELL_FOLDER/"
-install -m 644 "Resources/linux/$EXTENSION/look.js" "Resources/linux/$EXTENSION/motion.js" "$LIB/"
+install -m 644 "Resources/linux/$EXTENSION/look.js" "Resources/linux/$EXTENSION/motion.js" "Resources/linux/$EXTENSION/back.js" "$LIB/"
 # GNOME reads the extension only at login: by this the app knows that the one it talks to came in another package.
 sed -i "s/^{\$/{\n  \"version-name\": \"$VERSION\",/" "$SHELL_FOLDER/metadata.json"
 grep -qF "\"version-name\": \"$VERSION\"" "$SHELL_FOLDER/metadata.json" || { echo "package-linux: metadata.json did not take the version" >&2; exit 1; }
@@ -94,7 +98,7 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: The Versailles Authors <noreply@github.com>
 Installed-Size: $(du -sk "$STAGE/usr" | cut -f1)
-Depends: $LIBRARIES, gnome-shell (>= 50~), gnome-shell (<< 51~), gjs, gir1.2-gtk-4.0, gir1.2-adw-1, at-spi2-core, espeak-ng, curl, tar, bzip2, unzip, ca-certificates
+Depends: $LIBRARIES, gnome-shell (>= 50~), gnome-shell (<< 51~), gjs, gir1.2-gtk-4.0, gir1.2-adw-1, at-spi2-core, espeak-ng, curl, tar, bzip2, unzip, ca-certificates, openssl, pkexec
 Recommends: gnome-keyring
 Section: utils
 Priority: optional
@@ -105,6 +109,14 @@ Description: voice assistant that reads the screen and acts on it
  .
  After installing, log out and in again: GNOME turns the extension on then.
 END
+
+# The version before, which `versailles-install` keeps, goes away with the program.
+cat > "$STAGE/DEBIAN/postrm" <<'END'
+#!/bin/sh
+set -e
+case "$1" in remove | purge) rm -rf /var/lib/versailles ;; esac
+END
+chmod 755 "$STAGE/DEBIAN/postrm"
 
 DEB="$OUT/versailles_${VERSION}_$ARCH.deb"
 dpkg-deb --root-owner-group --build "$STAGE" "$DEB" >/dev/null
