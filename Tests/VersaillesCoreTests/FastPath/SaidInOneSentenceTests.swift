@@ -104,4 +104,31 @@ struct SaidInOneSentenceTests {
         let all = Self.given(name, sentence, paused: true)
         #expect(all.early == [name] && all.all.map(\.text).count == 2 && all.all.last?.text.hasSuffix(name) == true, "\(all)")
     }
+
+    // MARK: - A key after a dictation
+
+    @Test("a key said after a dictated sentence is pressed, not written", arguments: [
+        ("digita bom dia. Aperta enter", "digita bom dia"), ("escreve até amanhã. Aperta o enter.", "escreve até amanhã"),
+        ("type Hello. Press enter", "type Hello"), ("type see you. Press the enter key", "type see you"),
+    ])
+    func keyAfter(_ text: String, _ dictation: String) throws {
+        let actions = Self.read(text).actions
+        let enter = Action.press(try KeyCombo(key: "return", modifiers: []))
+        #expect(actions == Self.read(dictation).actions + [enter], "\(text): \(actions)")
+        #expect(Self.read(dictation).actions.count == 1, "\(dictation)")
+    }
+
+    @Test("a text with no clear end is all written", arguments: [
+        "digita Oi mãe, manda um beijo", "digita bom dia, aperta enter", "digita \"bom dia. Aperta enter\"", "digita “bom dia. Aperta enter”",
+        "digita o aviso: aperta enter", "digita bom dia. Aperta o botão salvar", "digita bom dia. Aperta enter para sair",
+        "type \"Hello. Press enter\"", "type Hello, press enter", "type Hello. Press enter to leave",
+    ])
+    func allWritten(_ text: String) {
+        let actions = Self.read(text).actions
+        #expect(actions.count <= 1, "\(text): \(actions)")
+        if case let .typeText(written, _)? = actions.first {
+            let kept = TextNormalizer.normalize(written)
+            #expect(["enter", "beijo", "salvar"].contains(where: kept.contains), "\(written)")
+        }
+    }
 }

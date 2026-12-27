@@ -1410,6 +1410,12 @@ public struct CommandGrammar: Sendable {
     private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
         let typeVerbs: Set<String> = ["digita", "digite", "escreve", "escreva", "type", "write"]
         guard let first = words.first, typeVerbs.contains(first) else { return nil }
+        if let originalRemainder, let split = keyAfterDictation(originalRemainder) {
+            let head = TextNormalizer.normalize(split.head)
+            if case let .local(typed)? = typeAction(normalized: head, words: TextNormalizer.words(head), originalRemainder: split.head, front: front) {
+                return .local(typed + [split.key])
+            }
+        }
         // "Escreva nas notas", "escreve aqui um poema", "escreve outra versão", "escreve mais": where it goes and what to write are not
         // the text. "Escreve: mais" says that it is.
         if originalRemainder.map(WritingRequest.isMarkedAsText) != true, WritingRequest.isNoDictation(words, isPlace: isPlace) {
@@ -1470,6 +1476,22 @@ public struct CommandGrammar: Sendable {
             }
         }
         return .noMatch(.openEndedTask)
+    }
+
+    /// "Digita bom dia. Aperta enter": a sentence ends what is dictated, and all that follows it is a key to press. Not between quotes, and
+    /// not after a comma, which the text itself may have.
+    private func keyAfterDictation(_ said: String) -> (head: String, key: Action)? {
+        let tokens = LiveSpeechTokens(said), words = tokens.words
+        guard let verb = words.lastIndex(where: ["aperta", "aperte", "pressiona", "pressione", "press"].contains), verb > 1, !tokens.isQuoted(verb) else { return nil }
+        let gap = said[tokens.tokens[verb - 1].range.upperBound..<tokens.tokens[verb].range.lowerBound]
+        guard gap.contains(where: ".!?…".contains), gap.last?.isWhitespace == true else { return nil }
+        var name = words[(verb + 1)...].drop { ["o", "a", "the", "tecla"].contains($0) }
+        if name.count > 1, name.last == "key" { name = name.dropLast() }
+        guard name.count == 1, let key = name.first, ["enter", "return", "tab", "esc", "escape"].contains(key),
+              let action = spokenKeyAction(key: key, modifiers: []) else { return nil }
+        let head = said[..<tokens.tokens[verb].range.lowerBound].trimmingCharacters(in: .whitespaces)
+        // The stop is the recognizer's mark of the end, not a letter of the text.
+        return (head.hasSuffix(".") ? String(head.dropLast()) : head, action)
     }
 
     private func isPlace(_ name: String) -> Bool {
