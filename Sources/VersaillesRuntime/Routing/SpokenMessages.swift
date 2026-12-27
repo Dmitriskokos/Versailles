@@ -849,7 +849,7 @@ public enum SpokenMessages: Sendable {
         case (.save, true): pt ? "\(headed(item)) não está nos itens salvos." : "\(headed(item)) isn't in your saved items."
         case (.repost, false): pt ? "Você já repostou \(item)." : "You already reposted \(item)."
         case (.repost, true): pt ? "Você não repostou \(item)." : "You haven't reposted \(item)."
-        case (.comment, _): pt ? "O seu comentário já está em \(item)." : "Your comment is already on \(item)."
+        case (.comment, _): pt ? "Você já comentou \(item)." : "You already commented on \(item)."
         case (.follow, false): pt ? "Você já segue \(item)." : "You already follow \(item)."
         case (.follow, true): pt ? "Você não segue \(item)." : "You don't follow \(item)."
         }

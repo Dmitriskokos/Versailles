@@ -584,7 +584,7 @@ struct TheRightPostTests {
             (ItemRequest(action: .save, undoes: true), "o post de Débora Lima", "O post de Débora Lima não está nos itens salvos. Pode haver outro."),
             (ItemRequest(action: .repost), "o post de Débora Lima", "Você já repostou o post de Débora Lima. Pode haver outro."),
             (ItemRequest(action: .repost, undoes: true), "o post de Débora Lima", "Você não repostou o post de Débora Lima. Pode haver outro."),
-            (ItemRequest(action: .comment), "o post de Débora Lima", "O seu comentário já está em o post de Débora Lima. Pode haver outro."),
+            (ItemRequest(action: .comment), "o post de Débora Lima", "Você já comentou o post de Débora Lima. Pode haver outro."),
             (ItemRequest(action: .follow), "a Débora Lima", "Você já segue a Débora Lima. Pode haver outro."),
             (ItemRequest(action: .follow, undoes: true), "a Débora Lima", "Você não segue a Débora Lima. Pode haver outro."),
         ]
@@ -598,7 +598,7 @@ struct TheRightPostTests {
             (ItemRequest(action: .save, undoes: true), "the post by Débora Lima", "The post by Débora Lima isn't in your saved items. There may be another one."),
             (ItemRequest(action: .repost), "the post by Débora Lima", "You already reposted the post by Débora Lima. There may be another one."),
             (ItemRequest(action: .repost, undoes: true), "the post by Débora Lima", "You haven't reposted the post by Débora Lima. There may be another one."),
-            (ItemRequest(action: .comment), "the post by Débora Lima", "Your comment is already on the post by Débora Lima. There may be another one."),
+            (ItemRequest(action: .comment), "the post by Débora Lima", "You already commented on the post by Débora Lima. There may be another one."),
             (ItemRequest(action: .follow), "Débora Lima", "You already follow Débora Lima. There may be another one."),
             (ItemRequest(action: .follow, undoes: true), "Débora Lima", "You don't follow Débora Lima. There may be another one."),
         ]
