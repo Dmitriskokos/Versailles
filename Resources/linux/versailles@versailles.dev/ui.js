@@ -487,10 +487,19 @@ export class Interface {
     /** Under the question: how to answer by voice, or what was wrong with the answer, which comes first. */
     setHint(hint, isHeard = false) {
         this._hint = hint ?? '';
-        if (this._question) this._pill.setHint(this._hint, isHeard);
+        if (this._question && this._pill.setHint(this._hint, isHeard)) this._holdAnswers();
     }
 
-    setInvitation(invitation) { if (this._question) this._pill.setInvitation(invitation); }
+    setInvitation(invitation) { if (this._question && this._pill.setInvitation(invitation)) this._holdAnswers(); }
+
+    /** Its buttons moved with the edges of the pill: a click on its way there, or to where they were, answers nothing. */
+    _holdAnswers() {
+        // Not on it yet: their whole time starts over.
+        if (!this._pill.hasButtons) return this._offerSoon();
+        this._hand = null;
+        this._pill.hold(true);
+        this._after('answers', TO_BE_READ_MS, () => this._pill.hold(false));
+    }
 
     _answerQuestion(answer) {
         const id = this._question, left = this._deadline * 1000 - GLib.get_monotonic_time() / 1000;

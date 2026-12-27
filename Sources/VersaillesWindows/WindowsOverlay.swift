@@ -418,6 +418,13 @@ public final class WindowsUIHost: @unchecked Sendable {
         announce(text, on: .pill)
     }
 
+    /// For the tests: what a press at that point of the pill's window reaches. Only a hand can make a real one.
+    func pillButton(atX x: Int32, y: Int32) -> Int32 {
+        var button: Int32 = 0
+        withHandle { button = versailles_win_ui_pill_button_at($0, x, y) }
+        return button
+    }
+
     public func overlayConfirmMoreTime(seconds: Int) {
         withHandle { versailles_win_ui_overlay_confirm_more_time($0, Int32(seconds)) }
     }
