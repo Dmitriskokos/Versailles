@@ -1041,9 +1041,15 @@ final class ManualTimeSource: @unchecked Sendable {
         return true
     }
 
-    /// Waits (by yielding, not by the clock) until `count` tasks are asleep on this time.
+    /// Waits (by yielding, not by the clock) until `count` tasks are asleep on this time, or the run stands still.
     func waitForSleepers(_ count: Int = 1) async {
-        while sleeperCount < count { await Task.yield() }
+        while sleeperCount < count {
+            if Self.standsStill {
+                Issue.record("\(test) waited for \(count) asleep on its time, and there were \(sleeperCount)")
+                return
+            }
+            await Task.yield()
+        }
     }
 
     /// Lets the turn watchdog fire: waits until it is asleep, then moves time past its limit.
