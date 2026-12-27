@@ -64,7 +64,9 @@ struct PurchaseLineTests {
         Scene(said: "clica em fazer pedido", label: "Fazer pedido"), Scene(said: "clica em confirmar reserva", label: "Confirmar reserva"),
         Scene(said: "click complete purchase", label: "Complete purchase"), Scene(said: "clica em pedido expresso", label: "Pedido expresso"),
         Scene(said: "clica em compra com 1 clique", label: "Compra com 1 clique"), Scene(said: "click order", label: "Order"),
-        Scene(said: "clica em aprovar pagamento", label: "Aprovar pagamento"), Scene(said: "clica em dar lance", label: "Dar lance"), Scene(said: "clica em dê seu lance", label: "Dê seu lance"),
+        Scene(said: "clica em aprovar pagamento", label: "Aprovar pagamento"), Scene(said: "clica em dar lance", label: "Dar lance"), Scene(said: "clica em dê seu lance", label: "Dê seu lance"), Scene(said: "click submit bid", label: "Submit bid"),
+        Scene(said: "click pay to reply", label: "Pay to reply"), Scene(said: "clica em pagar para responder", label: "Pagar para responder"),
+        Scene(said: "click subscribe yearly", label: "Subscribe yearly"), Scene(said: "click subscribe free trial", label: "Subscribe free trial"),
         Scene(said: "clica em enviar pix", label: "Enviar Pix"), Scene(said: "clica em detalhes", label: "Detalhes", help: "Comprar agora"),
         // On a page of payment.
         Scene(said: "compra esse fone", label: "Continuar", flows: [.checkout]), Scene(said: "compra esse fone", label: "OK", flows: [.checkout]),
@@ -114,7 +116,8 @@ struct PurchaseLineTests {
         Scene(said: "clica em ver carrinho", label: "Ver carrinho"), Scene(said: "click view cart", label: "View cart", role: .link),
         Scene(said: "clica em enviar pedido de amizade", label: "Enviar pedido de amizade"), Scene(said: "clica em enviar", label: "Enviar"),
         Scene(said: "clica em transferir arquivos", label: "Transferir arquivos"), Scene(said: "clica em enviar agora", label: "Enviar agora"),
-        Scene(said: "click transfer files", label: "Transfer files"),
+        Scene(said: "click transfer files", label: "Transfer files"), Scene(said: "clica em como pagar", label: "Como pagar"),
+        Scene(said: "click how to order", label: "How to order"),
     ]
 
     @Test(arguments: free) func neverAsksWhoAskedWithTheShortcut(_ scene: Scene) async {
@@ -126,7 +129,7 @@ struct PurchaseLineTests {
     }
 
     /// Leaving or looking, on the page of payment itself.
-    @Test(arguments: [("clica em voltar", "Voltar"), ("clica em ver carrinho", "Ver carrinho"), ("click back", "Back"), ("clica em cancelar", "Cancelar"), ("click not now", "Not now"), ("clica em calcular frete", "Calcular frete")])
+    @Test(arguments: [("clica em voltar", "Voltar"), ("clica em ver carrinho", "Ver carrinho"), ("click back", "Back"), ("clica em cancelar", "Cancelar"), ("click not now", "Not now"), ("click accept cookies", "Accept cookies"), ("clica em calcular frete", "Calcular frete")])
     func aPageOfPaymentAsksOnlyWhereItMayPay(_ said: String, _ label: String) async {
         for origin in Self.origins { #expect(await !Self.asks(Scene(said: said, label: label, flows: [.checkout]), origin), "\(origin)") }
     }

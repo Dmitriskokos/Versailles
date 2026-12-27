@@ -18,10 +18,10 @@ enum PurchaseClick {
         if isWherePaid(target) {
             return !own.isDisjoint(with: [.payment, .purchase, .send, .submit, .grantOrApprove, .sensitiveFlow]) && mayGoOn(element, texts: texts, intent: intent)
         }
-        guard takesMoney || own.contains(.send) && texts.contains(where: { closesAnOrder($0) || sendsAndPays($0) }) else { return false }
+        guard takesMoney || !own.isDisjoint(with: [.send, .submit]) && texts.contains(where: { closesAnOrder($0) || !spending.isDisjoint(with: $0) }) else { return false }
         if PaidFollow.price(on: element) != nil || SafetyTextAnalysis.namesAnAmount(element) { return true }
         return !isFree(step, element, reasons: reasons, context: context, intent: intent, requestText: requestText)
-            && !(texts.contains { speaksOfAnOrder($0) || movesFiles($0) } && !texts.contains(where: buys))
+            && !(texts.contains { speaksOfAnOrder($0) || movesFiles($0) || tellsHow($0) } && !texts.contains(where: buys))
     }
 
     /// What charges nothing, whatever verb it has: following somebody, the page of a plan, an item of a list, the page of a result.
@@ -30,7 +30,7 @@ enum PurchaseClick {
     ) -> Bool {
         let target = context.target
         // "Assinar" alone also ends a payment: it follows somebody only for whoever asked for that.
-        if !PaidFollow.pays(target), !target.showsAPayment, !intent.asksToPay, ActionVerbs.opens(element, with: .follow) || intent.acts.contains(.pay) { return true }
+        if !PaidFollow.pays(target), !target.showsAPayment, !intent.asksToPay, !texts(of: element).contains(where: { $0.last.map(byTime.contains) == true }), ActionVerbs.opens(element, with: .follow) || intent.acts.contains(.pay) { return true }
         // Text of the screen is in every request that went to the model.
         if SubscriptionButton.onlyOpensThePlan(step, reasons: reasons.filter { $0 != .contaminatedSession }, context: context, requestText: requestText) { return true }
         if element.role == .link { return target.leadsToAnotherPage && intent.asksToOpenAResult && !ItemName.isUrgent(element) }
@@ -41,8 +41,8 @@ enum PurchaseClick {
 
     /// Whether a click where one pays may end it: a name that goes on or says nothing, or any other for whoever asked to buy.
     private static func mayGoOn(_ element: ScreenElement, texts: [[String]], intent: RequestIntent) -> Bool {
-        if texts.contains(where: { speaksOfAnOrder($0) || buys($0) || !goingOn.isDisjoint(with: $0) }) { return true }
-        if texts.contains(where: { $0.first.map(looking.contains) == true }) || [.radio, .checkbox, .popUpButton].contains(element.role) { return false }
+        if texts.contains(where: { speaksOfAnOrder($0) || buys($0) || !goingOn.isDisjoint(with: $0) && !$0.contains("cookies") }) { return true }
+        if texts.contains(where: { $0.first.map(looking.contains) == true || $0.contains("cookies") }) || [.radio, .checkbox, .popUpButton].contains(element.role) { return false }
         return texts.isEmpty || intent.acts.contains(.pay)
     }
 
@@ -63,6 +63,7 @@ enum PurchaseClick {
     /// Whether the words order, pay or close an order: "Comprar agora", "Confirmar reserva", "Pedido expresso". A noun alone does not:
     /// "Meu pedido", "Order history", "Formas de pagamento".
     private static func buys(_ words: [String]) -> Bool {
+        if tellsHow(words) { return false }
         if closesAnOrder(words) || !atOnce.isDisjoint(with: words) || SendingPlace.signs(words) { return true }
         return words.indices.contains { index in
             let word = words[index], next = index + 1 < words.count ? words[index + 1] : nil
@@ -87,10 +88,8 @@ enum PurchaseClick {
         }
     }
 
-    /// "Enviar e pagar", "Send & pay".
-    private static func sendsAndPays(_ words: [String]) -> Bool {
-        zip(words, words.dropFirst()).contains { ["e", "and"].contains($0) || sending.contains($0) ? verbs.contains($1) && !nouns.contains($1) : false }
-    }
+    /// "Como pagar", "How to order": a page to read.
+    private static func tellsHow(_ words: [String]) -> Bool { words.first.map(["como", "how"].contains) == true }
 
     /// "Transferir arquivos", "Transfer call".
     private static func movesFiles(_ words: [String]) -> Bool { !moving.isDisjoint(with: words) && !moved.isDisjoint(with: words) }
@@ -101,6 +100,10 @@ enum PurchaseClick {
         .union(["reserve", "rent", "reorder"])
     /// The same letters are also the name of what was ordered.
     private static let nouns: Set<String> = ["compra", "reserva", "order", "purchase", "book", "transfer", "bet", "aposta", "rent"]
+    /// Beside sending, they pay for it: "Enviar e pagar", "Pay to reply".
+    private static let spending = ActionVerbs.forms(["pagar", "comprar"]).union(["pay", "buy"])
+    /// At the end of a button that subscribes, how often it charges: "Subscribe yearly", "Subscribe free trial".
+    private static let byTime: Set<String> = ["monthly", "yearly", "annually", "weekly", "mensalmente", "anualmente", "trial"]
     private static let moving = ActionVerbs.forms(["transferir"]).union(["transfer"])
     private static let moved: Set<String> = ["arquivo", "arquivos", "foto", "fotos", "dados", "chamada", "ligacao", "file", "files", "photos", "data", "call"]
     private static let sending = ActionVerbs.forms(["enviar", "mandar"]).union(["send"])
