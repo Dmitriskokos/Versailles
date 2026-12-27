@@ -130,7 +130,9 @@ extension WindowsPillTests {
             settings.open(lines, section)
             let read = try settings.read().filter { line in ["RadioButton", "ComboBox", "Edit", "CheckBox", "Button", "List"].contains { line.hasPrefix("\($0) | ") } }
             // The arrow of a list is a button of Windows, with the same name in every list.
-            let alike = read.count - Set(read).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
+            // Two tabs of Provedores have the name of another section, as on the Mac: those of the window are left out.
+            let ofThePage = read.dropFirst(settings.tabs.count - 1)
+            let alike = ofThePage.count - Set(ofThePage).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
             #expect(!read.contains { $0.contains(" | ?") } && alike == arrows, "\(section.rawValue): \(read)")
 
             var reached: Set<HWND> = [], stop = GetNextDlgTabItem(settings.window, nil, false)
@@ -194,7 +196,9 @@ extension WindowsPillTests {
                 #expect(settings.misplaced(scale: scale) == [], "\(name) at \(scale)")
             }
             let read = try settings.read().filter { line in ["RadioButton", "ComboBox", "Edit", "CheckBox", "Button", "List"].contains { line.hasPrefix("\($0) | ") } }
-            let alike = read.count - Set(read).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
+            // Two tabs of Provedores have the name of another section, as on the Mac: those of the window are left out.
+            let ofThePage = read.dropFirst(settings.tabs.count - 1)
+            let alike = ofThePage.count - Set(ofThePage).count, arrows = max(0, settings.controls("COMBOBOX").count - 1)
             #expect(!read.contains { $0.contains(" | ?") } && alike == arrows, "\(name): \(read)")
         }
     }

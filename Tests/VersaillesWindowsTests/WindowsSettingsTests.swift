@@ -246,10 +246,10 @@ extension SettingsLine {
             $0.version = "9.8.7"
         }
         defer { bench.end() }
-        #expect(await bench.settings.lines.contains(.status(.plain, "Nenhum microfone encontrado")))
+        #expect(await bench.settings.lines.contains(.status(.plain, "Sem microfone")))
         await bench.settings.show(welcome: false)
         let lines = await bench.settings.lines
-        #expect(lines.filter { $0 == .status(.plain, "Liberado") }.count == 2)
+        #expect(lines.filter { $0 == .status(.plain, "Concedida") }.count == 2)
         #expect(lines.contains(.row("", "Chip de exemplo · 32 GB · Windows 11", on: .bare)))
         #expect(lines.contains(.row("Versailles 9.8.7")))
         microphone.note("the person blocked it")

@@ -83,6 +83,7 @@ struct Item {
     bool story = false, footer = false, leftSide = false;
     std::wstring mark, surface; // of a row: the drawing in its circle; a card, only a line below, or bare
     bool lead = false;  // a switch before the words of its row
+    bool inRow = false; // the state of a provider, as heavy as its name
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
 
@@ -404,6 +405,7 @@ struct Drag {
     int start = 0;        // where the mouse was, on the page
     size_t from = 0, to = 0;
     double at = 0;        // how far the row is from its place
+    double larger = 1;    // in the hand
     std::vector<RECT> rows;
     std::vector<HBITMAP> looks;
     std::vector<double> shifts; // of the others, on the way to theirs
@@ -484,10 +486,11 @@ bool isBack(const Item& item) { return g->setupMode && item.footer && item.id ==
 bool onPage(const wchar_t* id) { return g->shown < g->pages.size() && g->pages[g->shown].id == id; }
 // The two pages of small cards, close to each other.
 bool isDense() { return onPage(L"actions") || onPage(L"confirmations"); }
+bool isProviders() { return onPage(L"providers") || (g->setupMode && g->setup().step == 4); }
 bool isPermissions() { return onPage(L"permissions") || (g->setupMode && g->setup().step == 2); }
 // A state with a mark before it. In Permissions the mark is at the start of the row.
 bool hasMark(const Item& item) { return item.look != L"plain" && item.look != L"accent" && !isPermissions(); }
-Face faceOf(const Item& status) { return status.look == L"key" ? Strong : status.look == L"accent" ? Badge : Body; }
+Face faceOf(const Item& status) { return status.look == L"key" || status.inRow ? Strong : status.look == L"accent" ? Badge : Body; }
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -724,6 +727,9 @@ void drawPage(HDC dc, int left, int top) {
     }
     const HWND focus = GetFocus();
     for (const Item& item : g->items()) {
+        RECT around = item.at, both;
+        InflateRect(&around, 0, s(6));
+        if (!IntersectRect(&both, &around, &seen)) continue;
         if (isField(item) || item.kind == Kind::Found) {
             const bool typing = focus && item.window == focus;
             box(canvas, item.at, 12, item.kind == Kind::Preview ? t.key : t.field,
@@ -1030,8 +1036,9 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         return;
     }
     case Kind::Title: write(dc, item.text, r, item.wide ? Notice : Strong, t.text, kWrapped); return;
-    case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small, item.wide || isOpen(item) ? t.soft : t.text2, kWrapped); return;
-    case Kind::Note: write(dc, item.text, r, Small, t.text2, kWrapped); return;
+    case Kind::Detail: write(dc, item.text, r, item.wide && isOpen(item) ? Body : Small,
+                             item.wide && isOpen(item) ? t.text : item.wide || isOpen(item) || !(&item)[-1].mark.empty() ? t.soft : t.text2, kWrapped); return;
+    case Kind::Note: write(dc, item.text, r, Small, isProviders() || g->setupMode ? t.soft : t.text2, kWrapped); return;
     case Kind::Tab: drawChoice(item.window, dc, r, item.on); return;
     case Kind::Handle: { // each half draws its part of the six dots
         const HWND other = item.look == L"up" ? (&item)[1].window : (&item)[-1].window;
@@ -1060,10 +1067,10 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             }
         }
         const std::wstring done = std::to_wstring(item.width), of = L"/ " + item.value;
-        const SIZE big = measure(done, Count), small = measure(of, Strong);
-        const int x = (r.right - big.cx - s(4) - small.cx) / 2, y = (r.bottom - big.cy) / 2, line = y + MulDiv(big.cy - small.cy, 81, 100); // the same baseline
+        const SIZE big = measure(done, Count), total = measure(of, Strong);
+        const int x = (r.right - big.cx - s(4) - total.cx) / 2, y = (r.bottom - big.cy) / 2, line = y + MulDiv(big.cy - total.cy, 81, 100); // the same baseline
         write(dc, done, {x, y, x + big.cx + 1, y + big.cy}, Count, t.text);
-        write(dc, of, {x + big.cx + s(4), line, r.right, line + small.cy}, Strong, t.soft);
+        write(dc, of, {x + big.cx + s(4), line, r.right, line + total.cy}, Strong, t.soft);
         return;
     }
     case Kind::Status: {
@@ -1080,12 +1087,12 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
         const bool marked = hasMark(item);
-        const Color& color = item.look == L"bad" ? t.bad : !marked ? (isOpen(item) ? t.soft : t.text2) : t.ok;
+        const Color& color = item.look == L"bad" ? t.bad : !marked ? (item.inRow ? t.text : isOpen(item) ? t.soft : t.text2) : t.ok;
         if (marked) {
             write(dc, item.look == L"ok" ? L"\uE930" : L"\uE7BA", {r.left, r.top, r.left + s(14), r.top + s(19)}, Icon, color);
             words.left += s(22);
         }
-        write(dc, item.text, words, Body, color, kWrapped);
+        write(dc, item.text, words, faceOf(item), color, kWrapped);
         return;
     }
     case Kind::Switch: {
@@ -1235,8 +1242,10 @@ template <class Draw> void paint(HWND window, HDC given, Draw draw) {
         HDC copy = CreateCompatibleDC(dc);
         HBITMAP bitmap = CreateCompatibleBitmap(dc, r.right, r.bottom);
         HGDIOBJ old = SelectObject(copy, bitmap);
+        const RECT& part = given ? r : ps.rcPaint; // the level changes many times a second, and is a small part of the page
+        IntersectClipRect(copy, part.left, part.top, part.right, part.bottom);
         draw(copy, r);
-        BitBlt(dc, 0, 0, r.right, r.bottom, copy, 0, 0, SRCCOPY);
+        BitBlt(dc, part.left, part.top, part.right - part.left, part.bottom - part.top, copy, part.left, part.top, SRCCOPY);
         SelectObject(copy, old);
         DeleteObject(bitmap);
         DeleteDC(copy);
@@ -1277,6 +1286,66 @@ int mouseOnPage(HWND handle, LPARAM l) {
     return at.y + g->scroll;
 }
 
+bool isAnimated() {
+    BOOL animated = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
+    return animated;
+}
+
+void makeFonts() {
+    for (int i = 0; i < Faces; ++i) {
+        const Gdiplus::FontFamily there(kFaces[i].name);
+        g->fonts[i] = CreateFontW(-s(kFaces[i].size), 0, 0, 0, kFaces[i].weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, there.IsAvailable() ? kFaces[i].name : kFaces[i].older);
+    }
+}
+
+// A picture of one row, `by` times as large. It is drawn at that size, not stretched: the letters stay sharp.
+HBITMAP lookOf(RECT row, double by) {
+    std::vector<Item>& items = g->items();
+    const std::vector<Panel> panels = g->panels;
+    std::vector<RECT> places;
+    for (const Item& item : items) places.push_back(item.at);
+    const UINT dpi = g->dpi;
+    HFONT fonts[Faces];
+    std::copy(std::begin(g->fonts), std::end(g->fonts), fonts);
+    if (by != 1) {
+        const auto grow = [by](RECT& r) { for (LONG* edge : {&r.left, &r.top, &r.right, &r.bottom}) *edge = std::lround(*edge * by); };
+        g->dpi = static_cast<UINT>(std::lround(dpi * by));
+        makeFonts();
+        for (Item& item : items) grow(item.at);
+        for (Panel& panel : g->panels) grow(panel);
+        grow(row);
+    }
+    HDC screen = GetDC(g->page), dc = CreateCompatibleDC(screen), part = CreateCompatibleDC(screen);
+    HBITMAP look = CreateCompatibleBitmap(screen, row.right - row.left, row.bottom - row.top);
+    HGDIOBJ old = SelectObject(dc, look);
+    drawPage(dc, row.left, row.top);
+    for (const Item& item : items) {
+        if (!item.window || item.at.top < row.top || item.at.bottom > row.bottom || !(GetWindowLongPtrW(item.window, GWL_STYLE) & WS_VISIBLE)) continue;
+        const RECT whole{0, 0, item.at.right - item.at.left, item.at.bottom - item.at.top};
+        if (whole.right <= 0 || whole.bottom <= 0) continue;
+        HBITMAP one = CreateCompatibleBitmap(screen, whole.right, whole.bottom);
+        HGDIOBJ none = SelectObject(part, one);
+        drawItem(item, part, whole);
+        BitBlt(dc, item.at.left - row.left, item.at.top - row.top, whole.right, whole.bottom, part, 0, 0, SRCCOPY);
+        SelectObject(part, none);
+        DeleteObject(one);
+    }
+    SelectObject(dc, old);
+    DeleteDC(part);
+    DeleteDC(dc);
+    ReleaseDC(g->page, screen);
+    if (by != 1) {
+        for (HFONT font : g->fonts) if (font) DeleteObject(font);
+        std::copy(std::begin(fonts), std::end(fonts), g->fonts);
+        g->dpi = dpi;
+        g->panels = panels;
+        for (size_t i = 0; i < items.size(); ++i) items[i].at = places[i];
+    }
+    return look;
+}
+
 // Takes the rows as they are drawn now, and puts their controls out of sight. Not hidden: the one that has the keyboard and the mouse keeps them.
 void liftRows() {
     Drag& drag = g->drag;
@@ -1290,23 +1359,8 @@ void liftRows() {
         }
     }
     if (drag.rows.size() < 2) { drag = {}; return; }
-    HDC screen = GetDC(g->page);
-    for (const RECT& row : drag.rows) {
-        HDC dc = CreateCompatibleDC(screen);
-        HBITMAP look = CreateCompatibleBitmap(screen, row.right - row.left, row.bottom - row.top);
-        HGDIOBJ old = SelectObject(dc, look);
-        SetViewportOrgEx(dc, -row.left, g->scroll - row.top, nullptr);
-        SendMessageW(g->page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-        for (const Item& item : g->items()) {
-            if (!item.window || item.at.top < row.top || item.at.bottom > row.bottom || !(GetWindowLongPtrW(item.window, GWL_STYLE) & WS_VISIBLE)) continue;
-            SetViewportOrgEx(dc, item.at.left - row.left, item.at.top - row.top, nullptr);
-            SendMessageW(item.window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-        }
-        SelectObject(dc, old);
-        DeleteDC(dc);
-        drag.looks.push_back(look);
-    }
-    ReleaseDC(g->page, screen);
+    if (isAnimated()) drag.larger = 1.015;
+    for (size_t i = 0; i < drag.rows.size(); ++i) drag.looks.push_back(lookOf(drag.rows[i], i == from ? drag.larger : 1));
     drag.from = drag.to = from;
     drag.shifts.assign(drag.rows.size(), 0);
     drag.active = true;
@@ -1357,9 +1411,7 @@ void moveRows() {
     Drag& drag = g->drag;
     if (!drag.active) { KillTimer(g->page, kDragTimer); return; }
     if (drag.told) { dropRows(); place(); return; } // nobody answered
-    BOOL animated = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
-    const double part = animated ? 0.3 : 1;
+    const double part = isAnimated() ? 0.3 : 1;
     bool moved = false;
     const auto near0 = [&](double& now, double wanted) {
         const double next = std::abs(wanted - now) < 0.5 ? wanted : now + (wanted - now) * part;
@@ -1387,11 +1439,14 @@ void letGo(bool there) {
 
 void drawDrag(HDC dc, int left, int top) {
     const Drag& drag = g->drag;
-    const auto picture = [&](size_t i, double shift, int less) {
+    const auto picture = [&](size_t i, double shift, int edge) { // without the first and the last `edge` lines: there the card has its border
         const RECT& row = drag.rows[i];
         HDC from = CreateCompatibleDC(dc);
         HGDIOBJ old = SelectObject(from, drag.looks[i]);
-        BitBlt(dc, row.left - left, row.top - top + static_cast<int>(std::lround(shift)), row.right - row.left, row.bottom - row.top - less, from, 0, 0, SRCCOPY);
+        BITMAP look;
+        GetObjectW(drag.looks[i], sizeof(look), &look);
+        BitBlt(dc, (row.left + row.right - look.bmWidth) / 2 - left, (row.top + row.bottom - look.bmHeight) / 2 - top + static_cast<int>(std::lround(shift)) + edge,
+               look.bmWidth, look.bmHeight - 2 * edge, from, 0, edge, SRCCOPY);
         SelectObject(from, old);
         DeleteDC(from);
     };
@@ -1402,7 +1457,12 @@ void drawDrag(HDC dc, int left, int top) {
         RECT card = drag.rows[drag.from];
         OffsetRect(&card, -left, static_cast<int>(std::lround(drag.at)) - top);
         InflateRect(&card, s(8), 0);
-        if (!g->theme.highContrast) dobra::shadow(canvas, exact(card), f(14), f(10), f(6), 0x000000, g->theme.light ? 0.16 : 0.42);
+        const double more = (drag.larger - 1) / 2;
+        InflateRect(&card, static_cast<int>(std::lround((card.right - card.left) * more)), static_cast<int>(std::lround((card.bottom - card.top) * more)));
+        if (!g->theme.highContrast) {
+            dobra::shadow(canvas, exact(card), f(14), f(16), f(8), 0x000000, g->theme.light ? 0.16 : 0.42);
+            dobra::shadow(canvas, exact(card), f(14), f(3), f(1), 0x000000, g->theme.light ? 0.08 : 0.22);
+        }
         box(canvas, card, 14, g->theme.window, g->theme.border);
     }
     picture(drag.from, drag.at, s(2));
@@ -1420,6 +1480,9 @@ bool gripped(HWND window, const Item& item, UINT message, WPARAM w, LPARAM l, LR
         if (!drag.active) tell(item.id, w == VK_UP ? L"-1" : L"1");
         return true;
     case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_SIZENS))); answer = TRUE; return true;
+    case BM_CLICK: // a screen reader presses it
+        if (!drag.active) tell(item.id, item.look == L"up" ? L"-1" : L"1");
+        return true;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
         if (drag.active) return true;
         SetFocus(window);
@@ -1527,7 +1590,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             const bool underGroupButton = i > 1 && items[i - 1].kind == Kind::Button && items[i - 2].kind == Kind::Group;
             y += underGroupOnly ? -s(4) : underGroupButton ? -s(4) : s(hasAny ? 8 : 12);
             words(item, Small, left, wide);
-            if (isHere(i + 1) && (items[i + 1].kind == Kind::Title || items[i + 1].kind == Kind::Option || items[i + 1].kind == Kind::Keys)) y += s(10);
+            if (isHere(i + 1) && (items[i + 1].kind == Kind::Title || items[i + 1].kind == Kind::Option || items[i + 1].kind == Kind::Keys)) y += s(aside ? 15 : 10);
             break;
         }
         case Kind::Tab: { // the page has a part for each, and at the other end what is of all of them
@@ -1555,15 +1618,21 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             endPanel();
             y += s(hasAny ? 10 : 0);
             item.at = {left, y, left + s(122), y + s(122)};
-            y += s(122);
+            y += s(122 + 7);
+            follows = true;
             break;
         case Kind::Scene: {
             endPanel();
-            const int h = item.look == L"completion"
+            int h = item.look == L"completion"
                 ? (twoColumn ? s(220) : s(180))
                 : item.look == L"calculator"
                     ? (twoColumn ? s(348) : s(188))
                     : (twoColumn ? s(348) : s(224));
+            if (item.look == L"calendar") { // the first step has nothing to scroll to
+                RECT page;
+                GetClientRect(g->page, &page);
+                h = (std::max)(s(160), (std::min)(h, static_cast<int>(page.bottom) - y - s(20)));
+            }
             item.at = {left, y, right, y + h};
             y += h;
             break;
@@ -1623,6 +1692,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 if (items[end].kind == Kind::Handle && !grip) grip = &items[end];
             }
             beginRow(item.surface, item.mark);
+            for (size_t k = first; k < end; ++k) items[k].inRow = items[k].kind == Kind::Status && item.surface == L"line" && isProviders();
             detail.wide = bare && before && item.text.empty(); // the words of the switch
             if (bare && item.text.empty() && !progress && !before && !grip) { // everything from the left, one after the other
                 int x = left, high = 0;
@@ -1642,7 +1712,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 for (size_t k = first; k < end; ++k) {
                     Item& control = items[k];
                     const bool link = control.kind == Kind::Button && control.look == L"link";
-                    const int asks = link ? static_cast<int>(measure(control.text, Strong).cx) + s(16) : widthOf(control, wide);
+                    const int asks = link ? static_cast<int>(measure(control.text, Strong).cx) + s(16 - 2 * kRing) : widthOf(control, wide);
                     if (x + (std::min)(asks, s(160)) > right) nextLine();
                     const int width = (std::min)(asks, right - x);
                     const int tall = control.kind == Kind::Status
@@ -1650,7 +1720,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                     high = (std::max)(high, tall);
                     control.at = {x, y + (high - tall) / 2, x + width, y + (high - tall) / 2 + tall};
                     if (isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
-                    x += width + s(link ? 0 : kPad);
+                    x += width + s(link ? 2 * kRing : kPad);
                 }
                 y += high;
                 i = end - 1;
@@ -1690,6 +1760,14 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 edge -= width + s(k > first && isIcon(control) && isIcon(items[k - 1]) ? 2 * kRing : 12); // of the same family
                 tallest = (std::max)(tallest, height);
             }
+            // A state and the buttons that leave the words no room go below them.
+            const int asked = (std::max)(measure(item.text, Strong).cx, measure(detail.text, Small).cx);
+            const auto isBeside = [&](const Item& control) { return control.kind != Kind::Tab && control.kind != Kind::Handle && &control != before; };
+            const bool lower = !item.text.empty() && edge - x < (std::min)(s(170), asked) && std::count_if(items.begin() + first, items.begin() + end, isBeside) > 1;
+            if (lower) {
+                edge = right - inner;
+                tallest = before ? s(kSwitchHigh) : grip ? s(44) : 0;
+            }
             const int room = (std::max)(1, edge - x); // the words keep the same margin on the right as on the left
             const SIZE title = measure(item.text, notice ? Notice : Strong, room), below = measure(detail.text, detail.wide ? Body : Small, room);
             Item* field = isHere(end) && items[end].wide && items[end].kind == Kind::Recorder ? &items[end] : nullptr;
@@ -1705,6 +1783,7 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             if (progress) progress->at = {x, detail.at.bottom + s(wave ? 4 : 7), x + room, detail.at.bottom + s(wave ? 66 : 11)};
             for (size_t k = first; k < end; ++k) {
                 Item& control = items[k];
+                if (lower && isBeside(control)) continue;
                 if (control.kind == Kind::Tab) { if (!under) OffsetRect(&control.at, 0, y + (height - s(kTabsHeight)) / 2); continue; }
                 if (control.kind == Kind::Handle) {
                     const int middle = y + height / 2, half = s(22);
@@ -1718,6 +1797,26 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
             }
             for (Panel& each : capsules) OffsetRect(&each, 0, y + (height - s(kTabsHeight)) / 2);
             y += height;
+            if (lower) {
+                const bool hasButton = std::any_of(items.begin() + first, items.begin() + end, [](const Item& control) { return isButton(control); });
+                int at = x, high = 0, all = -s(12);
+                for (size_t k = first; k < end; ++k) if (isBeside(items[k])) all += widthOf(items[k], wide - s(2 * kPad)) + s(12);
+                y -= s(bare ? 0 : 4);
+                for (size_t k = first; k < end; ++k) {
+                    Item& control = items[k];
+                    if (!isBeside(control)) continue;
+                    const int width = (std::min)(widthOf(control, wide - s(2 * kPad)), right - inner - x);
+                    if (at > x && at + width > right - inner) { y += high + s(6); at = x; high = 0; }
+                    const int tall = control.kind == Kind::Switch ? s(kSwitchHigh) : control.kind != Kind::Status ? s(32)
+                        : (std::max)(s(19), static_cast<int>(measure(control.text, faceOf(control), width - (control.look == L"key" ? s(24) : hasMark(control) ? s(22) : 0)).cy));
+                    const bool alone = control.look == L"accent" && all > right - inner - x; // the recommendation: the state stays by its buttons
+                    high = (std::max)({high, tall, s(hasButton && !alone ? 32 : 0)});
+                    control.at = {at, y + (high - tall) / 2, at + width, y + (high - tall) / 2 + tall};
+                    if (control.kind == Kind::Switch || isButton(control)) InflateRect(&control.at, s(kRing), s(kRing));
+                    at += alone ? right : width + s(12);
+                }
+                y += high + s(bare ? 0 : kPad);
+            }
             if (under) {
                 size_t begins = static_cast<size_t>(under - items.data()), last = begins;
                 while (last + 1 < end && sameTabs(items[last + 1], *under)) ++last;
@@ -1858,13 +1957,13 @@ void place() {
         if (wide) {
             const int storyW = s(g->setup().storyWidth);
             int storyEnd = layoutStory(side, storyW, s(8));
-            if (hasAside) storyEnd = placeFlow(items, side, side + storyW, storyEnd + s(7), true, true);
+            if (hasAside) storyEnd = placeFlow(items, side, side + storyW, storyEnd + s(17), true, true);
             const size_t asidePanels = g->panels.size();
             const int ctrlLeft = side + storyW + s(settings_setup::kSetupColumnGap);
             const int ctrlRight = pageW - side;
             const int ctrlEnd = placeFlow(items, ctrlLeft, ctrlRight, s(8), true);
             const int storyH = storyEnd - s(8), ctrlH = ctrlEnd - s(8);
-            const int visibleH = (std::max)(s(settings_setup::kSetupMinStageHeight), pageH - s(24));
+            const int visibleH = pageH - s(24);
             // Center the story inside the visible viewport so long scrollable stages (like Providers) never push the story off screen.
             const int storyShift = (std::max)(0, (visibleH - storyH) / 2);
             const int ctrlShift = ctrlH < visibleH ? (visibleH - ctrlH) / 2 : 0;
@@ -1879,7 +1978,7 @@ void place() {
             g->height = (std::max)(storyEnd + storyShift, ctrlEnd + ctrlShift) + s(16);
         } else {
             int storyEnd = layoutStory(side, pageW - 2 * side, s(8));
-            if (hasAside) storyEnd = placeFlow(items, side, pageW - side, storyEnd + s(7), false, true);
+            if (hasAside) storyEnd = placeFlow(items, side, pageW - side, storyEnd + s(17), false, true);
             const int ctrlEnd = placeFlow(items, side, pageW - side, storyEnd + s(18), false);
             g->height = ctrlEnd + s(20);
         }
@@ -1928,8 +2027,8 @@ void place() {
     EndDeferWindowPos(pageMoves);
     EndDeferWindowPos(mainMoves);
     scrollTo(g->scroll);
-    InvalidateRect(g->page, nullptr, FALSE);
-    if (g->setupMode) InvalidateRect(g->main, nullptr, FALSE);
+    if (g->setupMode) RedrawWindow(g->main, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN); // each control has a part of the light of the window
+    else InvalidateRect(g->page, nullptr, FALSE);
 }
 
 void placeTabs() {
@@ -1959,6 +2058,7 @@ void placeTabs() {
 void bringIntoView(HWND window) {
     const Item* item = itemOf(window);
     if (!item || item->footer) return;
+    if (g->setupMode && !g->userKeyFocus && !g->ours) return; // a step that opens gives the keyboard to its first control, and shows its title
     RECT c;
     GetClientRect(g->page, &c);
     const int margin = s(kPad);
@@ -2331,7 +2431,7 @@ LRESULT CALLBACK foundProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_P
 
 // The font of now, and what each kind of control works out again when the font changes.
 void dress(HWND window, Kind kind = Kind::Note) {
-    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[Body]), FALSE);
+    SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(g->fonts[kind == Kind::Detail ? Small : Body]), FALSE);
     if (kind == Kind::Text || kind == Kind::Secret || kind == Kind::Search || isTall(kind)) SendMessageW(window, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     if (kind == Kind::Found) SendMessageW(window, LB_SETITEMHEIGHT, 0, s(32));
     if (kind == Kind::Found || isTall(kind)) SetWindowTheme(window, g->theme.light ? L"Explorer" : L"DarkMode_Explorer", nullptr); // its scroll bar
@@ -2758,6 +2858,7 @@ void receive(const std::string& description, const std::wstring& section) {
             updateSetupProgress(true);
             if (!sameStep) {
                 if (HWND first = fallbackFocus()) SetFocus(first);
+                scrollTo(0);
             }
         }
     } else if (pages.size() != g->pages.size()) {
@@ -3013,11 +3114,7 @@ void freeLook() {
 void look() {
     HFONT before[Faces];
     std::copy(std::begin(g->fonts), std::end(g->fonts), before);
-    for (int i = 0; i < Faces; ++i) {
-        const Gdiplus::FontFamily there(kFaces[i].name);
-        g->fonts[i] = CreateFontW(-s(kFaces[i].size), 0, 0, 0, kFaces[i].weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, there.IsAvailable() ? kFaces[i].name : kFaces[i].older);
-    }
+    makeFonts();
     g->theme = themeNow(liquid::windowsIsLight());
     for (HBRUSH brush : {g->fieldBrush, g->keyBrush}) if (brush) DeleteObject(brush);
     g->fieldBrush = CreateSolidBrush(g->theme.field.ToCOLORREF());
@@ -3100,6 +3197,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             item.width = static_cast<int>(w);
             RECT bar = item.at;
             OffsetRect(&bar, 0, -g->scroll);
+            InflateRect(&bar, 0, s(6)); // a loud voice goes a little out of it
             InvalidateRect(g->page, &bar, FALSE);
         }
         return 0;
