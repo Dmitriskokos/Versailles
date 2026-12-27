@@ -472,7 +472,7 @@ public enum SpokenImperatives {
 
     /// Whether `word` (normalized) is "abre" with its ending heard as another: "abriu", "abreu", "abri", "abro". Some are
     /// ordinary words, so the caller also needs a name that can be opened after it. "Abril" is the month: a title.
-    static func soundsLikeOpen(_ word: String) -> Bool {
+    public static func soundsLikeOpen(_ word: String) -> Bool {
         word.hasPrefix("abr") && (4...5).contains(word.count) && !["abre", "abra", "abrir", "abril"].contains(word)
     }
 
