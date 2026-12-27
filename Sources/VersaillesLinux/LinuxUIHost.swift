@@ -375,6 +375,8 @@ final class LinuxSettingsWindow: @unchecked Sendable {
         let command = command ?? ["/usr/bin/gjs", "-m", Self.script]
         program.executableURL = URL(fileURLWithPath: command[0])
         program.arguments = Array(command.dropFirst())
+        // The window is a desktop program: it gets the session's variables, not this app's.
+        program.environment = ChildEnvironment.environment()
         let end = FileHandle(fileDescriptor: ends[1], closeOnDealloc: true)
         (program.standardInput, program.standardOutput) = (end, end)
         way.readabilityHandler = { [weak self] in self?.read(Self.data(from: $0.fileDescriptor)) }

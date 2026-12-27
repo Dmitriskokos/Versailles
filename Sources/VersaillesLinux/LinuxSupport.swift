@@ -17,6 +17,17 @@ func defaultHandler(of type: String) -> String? {
     return g_app_info_get_id(program).map { String(cString: $0) }
 }
 
+extension ChildEnvironment {
+    /// Opens through GLib's default handler, with the session's variables only: what this app set for itself
+    /// does not go to the program that receives the address.
+    static func launchDefault(for uri: String) {
+        let saved = ProcessInfo.processInfo.environment.filter { !passes($0.key) }
+        for name in saved.keys { unsetenv(name) }
+        defer { for (name, value) in saved { setenv(name, value, 1) } }
+        g_app_info_launch_default_for_uri(uri, nil, nil)
+    }
+}
+
 /// Where whoever builds it keeps the files the package puts beside the program. A released one only looks beside itself.
 var developmentResources: String? {
     #if DEBUG
