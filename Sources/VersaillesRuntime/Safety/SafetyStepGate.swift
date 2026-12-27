@@ -625,7 +625,6 @@ public struct SafetyStepGate: StepGate {
                 }
             }
         }
-        }
         // A page that nobody read whole may hold the card.
         if asksToPay, input.isWebPage, let element, let reading, CartPage.matters(for: element), let snapshot = input.snapshot, !snapshot.truncated, snapshot.offscreenLeftOut != true, UnreadParts.silentFrames(snapshot.elements).isEmpty {
             target.onlyLeavesTheCart = CartPage.isLeft(by: element, url: input.url, title: snapshot.windowTitle, elements: seen ?? snapshot.elements, reading: reading)
