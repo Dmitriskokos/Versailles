@@ -34,9 +34,10 @@ struct ShortcutEditor: View {
         let current = model.state.globalShortcut
         let keys = current.components(separatedBy: "+")
         let preview = scene.keycaps
-        ShortcutKeyRow(keys: live ? recorder.liveKeys : keys, live: live, reduced: reduced, preview: preview)
+        ShortcutKeyRow(keys: live ? recorder.liveKeys : keys, live: live, minHeight: 128, reduced: reduced,
+                       preview: preview)
             .onChange(of: live ? [] : keys, initial: true) { _, keys in preview.show(keys) }
-            .onDisappear { preview.show([]) }
+            .onDisappear { preview.reset() }
             .onReceive(DistributedNotificationCenter.default().publisher(for: SessionPresence.screenLocked)) { _ in
                 preview.reset()
             }
@@ -151,7 +152,7 @@ struct ShortcutKeyRow: View {
     let keys: [String]
     /// Being recorded: every key shown is down.
     var live = false
-    var minHeight: CGFloat = 128
+    var minHeight: CGFloat = 156
     var pressed = false
     var optionDown = false
     let reduced: Bool

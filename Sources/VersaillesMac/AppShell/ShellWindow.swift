@@ -78,14 +78,12 @@ public final class ShellWindow: NSObject, NSWindowDelegate {
         }
         if onboarding { scene.demoShown = { [weak model] in model?.demoPageChanged(shown: $0) } }
         (window as? SetupWindow)?.shortcutEvent = { [weak scene, weak model] event in
-            guard let scene, scene.key, scene.visible, scene.contentVisible, !scene.animating else { return }
-            guard onboarding ? model?.state.currentStep == .shortcutAndDemo : scene.tab == .shortcut else { return }
-            if onboarding, scene.showingDemo {
-                guard event.type == .flagsChanged else { return }
-                scene.optionDown = event.modifierFlags.contains(.option)
-            } else {
-                scene.keycaps.receive(event)
-            }
+            guard let scene else { return }
+            if event.type == .flagsChanged { scene.optionDown = event.modifierFlags.contains(.option) }
+            guard scene.key, scene.visible, scene.contentVisible, !scene.animating,
+                  onboarding ? model?.state.currentStep == .shortcutAndDemo && !scene.showingDemo : scene.tab == .shortcut
+            else { return }
+            scene.keycaps.receive(event)
         }
     }
 

@@ -8,10 +8,12 @@ final class ShortcutKeyPreview {
     private(set) var down: Set<String> = []
     @ObservationIgnored private var row = ShortcutKeyPresses(keys: [])
     @ObservationIgnored private var release: Task<Void, Never>?
-
+    @ObservationIgnored private var keyUpMonitor: Any?
     private let now: () -> Double
 
     init(now: @escaping () -> Double = CACurrentMediaTime) { self.now = now }
+
+    isolated deinit { stopFollowingKeyUp() }
 
     func show(_ keys: [String]) {
         reset()
@@ -21,6 +23,7 @@ final class ShortcutKeyPreview {
     func reset() {
         release?.cancel()
         release = nil
+        stopFollowingKeyUp()
         row.reset()
         down = []
     }
@@ -34,9 +37,30 @@ final class ShortcutKeyPreview {
             set(symbol, down: event.modifierFlags.contains(flag))
         case .keyDown, .keyUp:
             guard !event.isARepeat, let key = ShortcutRules.keys[event.keyCode] else { return }
-            set(keyLegend(key), down: event.type == .keyDown)
+            let legend = keyLegend(key)
+            set(legend, down: event.type == .keyDown)
+            if event.type == .keyDown, down.contains(legend) { followKeyUp(of: event.keyCode) }
         default: break
         }
+    }
+
+    /// `NSApplication` does not hand a window the release of a key while Command is down. This monitor sees only the
+    /// app's own events, changes none, and lives only while the drawn key is down.
+    private func followKeyUp(of code: UInt16) {
+        stopFollowingKeyUp()
+        keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard event.keyCode == code else { return }
+                self?.stopFollowingKeyUp()
+                self?.receive(event)
+            }
+            return event
+        }
+    }
+
+    private func stopFollowingKeyUp() {
+        if let keyUpMonitor { NSEvent.removeMonitor(keyUpMonitor) }
+        keyUpMonitor = nil
     }
 
     func set(_ legend: String, source: ShortcutKeyPresses.Source = .keyboard, down: Bool) {
