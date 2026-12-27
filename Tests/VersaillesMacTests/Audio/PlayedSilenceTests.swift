@@ -437,6 +437,74 @@ struct OpenOutputTests {
         #expect(CoreAudioPlaybackProbe.isInACall(playing, isMicrophoneFree: { true }, isAudible: { isAudible }, showsAMeeting: { false }) == (isInACall ?? false), "a video")
     }
 
+    /// Asked of the list of the processes itself, with this one in it, as when it reads the question aloud and listens to the answer.
+    @available(macOS 14.2, *)
+    @Test("a video in a browser is told from a call by the processes that Core Audio lists", arguments: [
+        ([.page], [], false, false), ([.page], [.service], false, false), ([.page], [.call], false, nil), ([.page], [.page], false, true),
+        ([.page], [], true, nil), ([.call], [.call], false, true), ([], [.call], true, false), ([.music], [.call], true, false),
+    ] as [([Listed], [Listed], Bool, Bool?)])
+    func theProcessesOfTheSystem(playing: [Listed], capturing: [Listed], showsAMeeting: Bool, isInACall: Bool?) {
+        let source = Listed.source(playing: playing, capturing: capturing, showsAMeeting: showsAMeeting)
+        CoreAudioPlaybackProbe.$source.withValue(source) {
+            #expect(CoreAudioPlaybackProbe.isInACall() == isInACall)
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        var mute = source
+        mute.read = { _, _, _, _ in kAudioHardwareUnspecifiedError }
+        CoreAudioPlaybackProbe.$source.withValue(mute) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
+    }
+
+    /// A process, by its number in the list.
+    enum Listed: AudioObjectID, CaseIterable {
+        case own = 901, page, call, music, service
+
+        private var pid: pid_t { self == .own ? ProcessInfo.processInfo.processIdentifier : pid_t(rawValue) }
+        private var bundleID: String {
+            switch self {
+            case .own: "dev.versailles.app"
+            case .page: "com.apple.WebKit.GPU"
+            case .call: "us.zoom.xos"
+            case .music: "com.apple.Music"
+            case .service: "com.exemplo.servico"
+            }
+        }
+        private var path: String {
+            switch self {
+            case .page: OpenOutputTests.webProcess
+            case .service: OpenOutputTests.service
+            case .own, .call, .music: "/Applications/\(self).app/Contents/MacOS/\(self)"
+            }
+        }
+
+        @available(macOS 14.2, *)
+        static func source(playing: [Listed], capturing: [Listed], showsAMeeting: Bool) -> CoreAudioPlaybackProbe.Source {
+            CoreAudioPlaybackProbe.Source(read: { object, property, size, answer in
+                func give<Value>(_ values: [Value]) -> OSStatus {
+                    let length = values.count * MemoryLayout<Value>.stride
+                    if let answer {
+                        guard Int(size) >= length else { return kAudioHardwareBadPropertySizeError }
+                        values.withUnsafeBytes { answer.copyMemory(from: $0.baseAddress!, byteCount: length) }
+                    }
+                    size = UInt32(length)
+                    return noErr
+                }
+                if object == AudioObjectID(kAudioObjectSystemObject), property.mSelector == kAudioHardwarePropertyProcessObjectList {
+                    return give(allCases.map(\.rawValue))
+                }
+                guard let process = Listed(rawValue: object) else { return kAudioHardwareBadObjectError }
+                return switch property.mSelector {
+                case kAudioProcessPropertyPID: give([process.pid])
+                case kAudioProcessPropertyIsRunningOutput: give([UInt32(process == .own || playing.contains(process) ? 1 : 0)])
+                case kAudioProcessPropertyIsRunningInput: give([UInt32(process == .own || capturing.contains(process) ? 1 : 0)])
+                case kAudioProcessPropertyBundleID: give([Unmanaged.passRetained(process.bundleID as CFString)])
+                // An output that nobody knows: it may be heard.
+                case kAudioProcessPropertyDevices: give([AudioObjectID(999)])
+                default: kAudioHardwareUnknownPropertyError
+                }
+            }, path: { pid in allCases.first { $0.pid == pid }?.path }, showsAMeeting: { _ in showsAMeeting })
+        }
+    }
+
     /// The Mac waits for its own name with a service that hears the microphone the whole day.
     @Test("the microphone is free while no other app hears it", arguments: [
         ([], true), ([(1, nil)], true), ([(2, OpenOutputTests.service)], true), ([(1, OpenOutputTests.page), (2, OpenOutputTests.service)], true),

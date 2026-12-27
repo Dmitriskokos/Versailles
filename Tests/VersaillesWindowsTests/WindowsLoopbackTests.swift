@@ -1,3 +1,4 @@
+import CWinNative
 import Foundation
 import Testing
 import VersaillesCore
@@ -40,6 +41,39 @@ struct WindowsLoopbackTests {
         ([#"C:\Windows\System32\svchost.exe"#, #"C:\Chrome\chrome.exe"#], false), ([nil], false),
     ] as [([String?], Bool)])
     func whoHearsTheMicrophone(capturing: [String?], isFree: Bool) { #expect(Probe.isMicrophoneFree(capturing) == isFree) }
+
+    /// Asked of the list of the processes itself, with this one in it, as when it reads the question aloud and listens to the answer.
+    @Test("a video in a browser is told from a call by the processes that Windows lists", arguments: [
+        (["chrome"], [], "", false as Bool?), (["chrome"], ["svchost"], "", false), (["chrome"], ["Zoom"], "", nil), (["chrome"], ["chrome"], "", true),
+        (["chrome"], [], "Meet - abc-defg-hij - Google Chrome", nil), (["Zoom"], [], "", true), ([], ["Zoom"], "", false), (["Spotify"], ["Zoom"], "", false),
+    ] as [([String], [String], String, Bool?)])
+    func theProcessesOfTheSystem(playing: [String], capturing: [String], title: String, isInACall: Bool?) {
+        let names = ["chrome", "svchost", "Zoom", "Spotify"], own = UInt32(ProcessInfo.processInfo.processIdentifier)
+        // Numbers that Windows gives nobody: they are multiples of four.
+        @Sendable func number(_ name: String) -> UInt32 { UInt32(names.firstIndex(of: name)! * 4 + 1_000_001) }
+        let played = playing.map(number) + [own], heard = capturing.map(number) + [own]
+        var source = Probe.Source()
+        source.processes = { capturing, _, pids, capacity in
+            let listed = (capturing != 0 ? heard : played).prefix(Int(capacity))
+            for (index, pid) in listed.enumerated() { pids[index] = pid }
+            return Int32(listed.count)
+        }
+        source.streams = { streams, capacity in
+            for (index, pid) in played.prefix(Int(capacity)).enumerated() {
+                streams[index] = versailles_win_played_stream()
+                (streams[index].pid, streams[index].usual) = (pid, 1)
+            }
+            return Int32(min(played.count, Int(capacity)))
+        }
+        source.path = { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "C:\\Apps\\\($0).exe" } }
+        source.windows = { [(title, Int32(bitPattern: number("chrome")))] }
+        Probe.$source.withValue(source) {
+            #expect(Probe.isInACall() == isInACall)
+            #expect(Probe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        source.processes = { _, _, _, _ in -1 }
+        Probe.$source.withValue(source) { #expect(Probe.isInACall() == nil, "it says nothing") }
+    }
 
     /// One output that does not say what plays on it says nothing of the others.
     @Test func anOutputThatCannotBeRead() {

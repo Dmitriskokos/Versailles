@@ -20,6 +20,23 @@ import VersaillesPlatform
 public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     public init() {}
 
+    /// What the system says. A test says it in its place, and everything here is asked of it as of the system.
+    struct Source: Sendable {
+        /// Without a place for the answer, only how long it is.
+        var read: @Sendable (AudioObjectID, AudioObjectPropertyAddress, inout UInt32, UnsafeMutableRawPointer?) -> OSStatus = { object, property, size, answer in
+            var property = property
+            guard let answer else { return AudioObjectGetPropertyDataSize(object, &property, 0, nil, &size) }
+            return AudioObjectGetPropertyData(object, &property, 0, nil, &size, answer)
+        }
+        var path: @Sendable (pid_t) -> String? = { pid in
+            var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+            let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+            return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
+        }
+        var showsAMeeting: @Sendable (_ browsers: [String]) -> Bool = { AXMeetingPage.isOpen(inBrowsers: $0) }
+    }
+    @TaskLocal static var source = Source()
+
     public func isAudioPlaying() async -> Bool? {
         guard #available(macOS 14.2, *) else { return nil }
         return Self.processObjects()?.contains { Self.counts(Self.output(of: $0), as: .media) { Self.isMedia($0) } }
@@ -138,11 +155,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         value(of: process, kAudioProcessPropertyPID).flatMap { path(of: pid_t(bitPattern: $0)) }
     }
 
-    private static func path(of pid: pid_t) -> String? {
-        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
-    }
+    private static func path(of pid: pid_t) -> String? { source.path(pid) }
 
     private static func displayStaysOn() -> Bool {
         var levels: Unmanaged<CFDictionary>?
@@ -164,7 +177,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         guard #available(macOS 14.2, *) else { return nil }
         return playingProcesses().flatMap {
             isInACall($0.map(isOnACall), isMicrophoneFree: isMicrophoneFree, isAudible: { anotherProcessIsAudible() },
-                      showsAMeeting: { AXMeetingPage.isOpen(inBrowsers: browsersThatDoNotSay) })
+                      showsAMeeting: { source.showsAMeeting(browsersThatDoNotSay) })
         }
     }
 
@@ -303,10 +316,9 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     @available(macOS 14.2, *)
     private static func bundleID(of process: AudioObjectID) -> String? {
-        var property = address(kAudioProcessPropertyBundleID)
         var value: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(process, &property, 0, nil, &size, &value) == noErr else { return nil }
+        guard source.read(process, address(kAudioProcessPropertyBundleID), &size, &value) == noErr else { return nil }
         return value?.takeRetainedValue() as String?
     }
 
@@ -322,13 +334,12 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     /// A property that is a list of objects.
     private static func objects(of object: AudioObjectID, _ property: AudioObjectPropertyAddress) -> [AudioObjectID]? {
-        var property = property
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(object, &property, 0, nil, &size) == noErr else { return nil }
+        guard source.read(object, property, &size, nil) == noErr else { return nil }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.stride)
         guard !objects.isEmpty else { return [] }
         let status = objects.withUnsafeMutableBytes { bytes in
-            AudioObjectGetPropertyData(object, &property, 0, nil, &size, bytes.baseAddress!)
+            source.read(object, property, &size, bytes.baseAddress!)
         }
         guard status == noErr else { return nil }
         return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.stride))
@@ -336,10 +347,9 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     /// A 32-bit property of a process object (a flag, or its process id).
     private static func value(of object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
-        var property = address(selector)
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(object, &property, 0, nil, &size, &value) == noErr else { return nil }
+        guard source.read(object, address(selector), &size, &value) == noErr else { return nil }
         return value
     }
 }
