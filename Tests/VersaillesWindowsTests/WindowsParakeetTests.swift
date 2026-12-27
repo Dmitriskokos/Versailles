@@ -787,6 +787,43 @@ import VersaillesRuntime
         #expect(given.value.count == 2 && failures.value == 0 && !engine.didFailToLoad && state.secondUnloads == 1)
     }
 
+    /// A load that fails after the removal began is part of that removal, not a damaged model.
+    @Test(arguments: [true, false])
+    func aRemovedModelDoesNotReportDamaged(duringVerification: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("removed-\(UUID().uuidString)", isDirectory: true)
+        let key = WindowsParakeet.folderKey(folder), entered = DispatchSemaphore(value: 0), finish = DispatchSemaphore(value: 0)
+        let failures = Locked(0), state = FakeNativeState()
+        var hooks = state.hooks
+        if !duringVerification {
+            hooks.load = { _, _, _ in
+                entered.signal()
+                finish.wait()
+                return nil
+            }
+        }
+        // Named first: written inside the choice, the compiler cannot tell what it is.
+        let failingCheck: @Sendable () -> Bool = {
+            entered.signal()
+            finish.wait()
+            return false
+        }
+        let engine = WindowsParakeet(
+            folder: folder, keepLoaded: { true }, verify: duringVerification ? failingCheck : nil,
+            onLoadFailed: { failures.update { $0 += 1 } }, hooks: hooks
+        )
+        entered.wait()
+        let removal = Task { await WindowsParakeet.beginRemoval(of: folder) }
+        await pollWhile {
+            guard WindowsParakeet.enterLoad(key: key) else { return false }
+            WindowsParakeet.leaveLoad(key: key)
+            return true
+        }
+        finish.signal()
+        await removal.value
+        WindowsParakeet.endRemoval(of: folder)
+        #expect(!engine.didFailToLoad && failures.value == 0)
+    }
+
     /// Both engines have the files of the model mapped, and Windows does not delete those. Closed between two pieces, they would
     /// take what was read with them.
     @Test func aRemovalWaitsForTheLongDictationAndForItsSecondEngine() async throws {
