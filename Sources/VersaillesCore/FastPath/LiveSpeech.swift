@@ -1381,7 +1381,7 @@ public struct LiveSpeechCoordinator: Sendable {
                 // "Abre o Contas" read for "abre o Mapas": the final is right. The session closes what this opened, and goes on.
                 var tail = transcript
                 tail.text = tokens.text(from: cursor)
-                tail.replacesTheOpening = true
+                tail.replacedOpening = clause.application.map { AppRef(bundleID: $0.bundleID, name: $0.displayName, pid: 0) }
                 var turn = LiveSpeechRequest(kind: .finalTurn(tail), detail: localizedText("Concluindo o pedido", "Finishing the request"),
                                              skippedClauses: starts.count)
                 turn.undoesWhatRan = true

@@ -27,6 +27,9 @@ private actor Asked {
 struct OpeningTakenBackLoopTests {
     private static let opened = AppRef(bundleID: "com.example.Contas", name: "Contas", pid: 7)
 
+    /// As the live speech names it: by the catalog, with no process.
+    private static let replaced = AppRef(bundleID: "com.example.Contas", name: "Contas", pid: 0)
+
     private struct Outcome {
         var asked: [String], quit: [AppRef], activated: [AppRef], shown: [String], isIdle: Bool
     }
@@ -71,7 +74,7 @@ struct OpeningTakenBackLoopTests {
         if let touched { await second.handleUserInputEvent(touched) }
         var end = LoopTestFixtures.transcript(rest)
         end.providerID = "final-call"
-        end.replacesTheOpening = replaces
+        end.replacedOpening = replaces ? Self.replaced : nil
         // It began to be said with the first words.
         end.startedAt = beginning.startedAt.addingTimeInterval(-1)
         await second.runTurn(transcript: end)
@@ -99,6 +102,44 @@ struct OpeningTakenBackLoopTests {
         #expect(outcome.asked == ["abre o Contas", "abre o Mapas"])
         #expect(outcome.quit == (wasRunning == false ? [Self.opened] : []))
         #expect(outcome.activated.isEmpty)
+    }
+
+    /// Two sentences cut as they are said, and only then the final of the first, which names another app than the one it opened.
+    @Test("a late final never closes what another sentence opened")
+    func lateFinal() async {
+        let maps = AppRef(bundleID: "com.example.Mapas", name: "Mapas", pid: 8)
+        let applications = FakeApplicationController(runningApplications: [LoopTestFixtures.sampleApp, Self.opened, maps]), asked = Asked()
+        let session = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
+            router: FakeTurnRouter { transcript, _ in
+                await asked.add(transcript.text)
+                let name = ["abre o Contas": "Contas", "abre o Mapas": "Mapas"][transcript.text]
+                return .local(steps: name.map { [LoopTestFixtures.step(.openApplication(name: $0), origin: .fastPath)] } ?? [], spokenReply: nil)
+            },
+            gate: FakeStepGate { _, _ in .allow },
+            executor: FakeStepExecutor { step in
+                var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+                (result.openedApplication, result.openedApplicationWasRunning) = (step.action == .openApplication(name: "Mapas") ? maps : Self.opened, false)
+                return result
+            },
+            observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus(),
+            applications: applications), applicationResolver: Installed())
+        var first = LoopTestFixtures.transcript("abre o Contas")
+        first.providerID = LiveSpeechCoordinator.clauseProviderID
+        await session.runTurn(transcript: first)
+        var second = LoopTestFixtures.transcript("abre o Mapas")
+        second.providerID = first.providerID
+        // Long after the first: another sentence.
+        second.startedAt = first.updatedAt.addingTimeInterval(60)
+        second.updatedAt = second.startedAt
+        await session.runTurn(transcript: second)
+        var late = LoopTestFixtures.transcript("abre o Calendário")
+        late.providerID = "final-call"
+        late.startedAt = first.startedAt.addingTimeInterval(-1)
+        late.replacedOpening = Self.replaced
+        await session.runTurn(transcript: late)
+        await session.stop()
+        #expect(await asked.texts == ["abre o Contas", "abre o Mapas", "abre o Calendário"])
+        #expect(applications.recordedQuitApplications().isEmpty)
     }
 
     @Test("an app the person clicked or typed in stays", arguments: [UserInputEvent.mouseClicked, .keyPressed, .mouseMoved])

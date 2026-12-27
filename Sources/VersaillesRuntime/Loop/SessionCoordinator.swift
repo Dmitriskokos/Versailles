@@ -10444,7 +10444,7 @@ public actor SessionCoordinator {
         if taken.goesBack, let before = opening.frontBefore, !Self.sameApplication(before, opening.app) { try? await applications.activate(before) }
         var stillOpen: String?
         // Nobody asked for this one to go: with the person in it since, it stays, and the right one comes over it.
-        let theirs = transcript.replacesTheOpening && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
+        let theirs = transcript.replacedOpening != nil && lastTouch.map { $0 >= opening.launchedSince ?? $0 } == true
         if !theirs, let start = opening.launchedSince {
             do { try await applications.quit(opening.app, launchedSince: start) } catch { stillOpen = opening.app.name }
         }
@@ -10461,7 +10461,8 @@ public actor SessionCoordinator {
     }
 
     private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {
-        if transcript.replacesTheOpening { return .replaced(by: transcript.text) }
+        // A final that comes late may find what another sentence opened: only the app it says it replaces goes.
+        if let replaced = transcript.replacedOpening { return Self.sameApplication(opening.app, replaced) ? .replaced(by: transcript.text) : nil }
         return OpeningTakenBack(transcript.text, opened: opening.app, locale: transcript.locale, fastPath: FastPathEngine(appResolver: applicationResolver))
     }
 

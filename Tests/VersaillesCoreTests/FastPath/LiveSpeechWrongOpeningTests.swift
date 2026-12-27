@@ -44,7 +44,7 @@ struct LiveSpeechWrongOpeningTests {
         }
         #expect(result.count == 1)
         #expect(turn.text == rest)
-        #expect(turn.replacesTheOpening)
+        #expect(turn.replacedOpening?.name == "Contas")
         #expect(result.first?.skippedClauses == 0)
     }
 

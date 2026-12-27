@@ -87,7 +87,7 @@ struct LiveSpeechTests {
         #expect(result.count == 1)
         guard case let .finalTurn(whole) = result[0].kind else { Issue.record("the request stopped"); return }
         #expect(whole.text == "abre o Safari e cria uma nova nota")
-        #expect(whole.replacesTheOpening)
+        #expect(whole.replacedOpening?.name == "Notas")
     }
     @Test func aWholeUtteranceParakeetResultRunsOnlyAtTheEnd() {
         var coordinator = LiveSpeechCoordinator(fastPath: engine)
