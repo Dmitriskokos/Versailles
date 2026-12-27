@@ -162,6 +162,9 @@ public final class InvocationPanelController {
     private let microphoneCircumstances: @Sendable () -> MicrophoneCircumstances
 
     public var isActive: Bool { isOpen }
+    /// The time the recognizer has to write what was said is running (read by tests).
+    var isWaitingOnTheRecognizer: Bool { voiceWatchdog != nil }
+
     /// The shortcut came up and what was said with it is not text yet. Another press then is no order to cancel it.
     public var isWaitingForWords: Bool { isOpen && awaitsWords && failureTask == nil && session?.state == .voice }
     /// Open in hold mode with the keys still down.

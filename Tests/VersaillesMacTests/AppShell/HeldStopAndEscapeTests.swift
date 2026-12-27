@@ -201,13 +201,11 @@ struct HeldStopAndEscapeTests {
         controller.open(hold: true)
         voice.emit(.transcript(transcript("abre o arquivo lista", final: false)))
         controller.endHold(.talk)
+        #expect(controller.isWaitingOnTheRecognizer, "let go, and the words are still to come")
         voice.emit(.transcript(transcript("abre o arquivo lista de compras", final: true)))
         voice.emit(.endpointReached)
         await coordinator.wait { $0.contains("start:abre o arquivo lista de compras") }
-
-        // Several limits go by with the turn still running: what has to happen is nothing.
-        try? await Task.sleep(for: .milliseconds(300))
-        #expect(model.phase != .failed)
+        #expect(!controller.isWaitingOnTheRecognizer)
 
         await coordinator.release()
         await controller.shutdown()
