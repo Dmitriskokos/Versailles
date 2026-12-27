@@ -44,6 +44,15 @@ struct LinuxKeysTests {
         #expect(try LinuxInputDriver.symbols(for: KeyCombo(key: key, modifiers: modifiers)) == expected)
     }
 
+    @Test("Firefox goes to a tab by its number with Alt", arguments: [
+        ("9", [.command], "firefox_firefox", [.option]), ("1", [.command], "org.mozilla.firefox", [.option]), ("3", [.command], "zen", [.option]),
+        ("9", [.command], "google-chrome", [.command]), ("1", [.command], "org.gnome.Nautilus", [.command]), ("1", [.command], nil, [.command]),
+        ("0", [.command], "firefox", [.command]), ("t", [.command], "firefox", [.command]), ("1", [.command, .shift], "firefox", [.command, .shift]),
+    ] as [(String, Set<Modifier>, String?, Set<Modifier>)])
+    func tabByNumber(key: String, modifiers: Set<Modifier>, application: String?, expected: Set<Modifier>) throws {
+        #expect(try LinuxInputDriver.combo(KeyCombo(key: key, modifiers: modifiers), in: application) == KeyCombo(key: key, modifiers: expected))
+    }
+
     /// What is asked, written and judged is what goes down: the same table for the keyboard and for the words.
     @Test("What is written on the question is what is typed", arguments: CommonCommand.allCases)
     func writtenAsTyped(_ command: CommonCommand) throws {
