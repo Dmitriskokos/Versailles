@@ -8,6 +8,8 @@ struct PlayerGoal: Sendable {
         case playing, stopped
         /// So many seconds into the media, plus what it played since.
         case at(Int)
+        /// A time was asked for and where the media was is not known: short of so many seconds it is wrong, and nothing proves it right.
+        case unseen(atLeast: Int)
     }
 
     enum Reading: Equatable, Sendable {
@@ -21,6 +23,8 @@ struct PlayerGoal: Sendable {
     let end: End
     /// A time forward or back: from where, by how much, and whether the bar it was read on may have been old.
     private var skip: (from: Int, seconds: Int, mayBeOld: Bool)?
+    /// It stood stopped when the words were said: what went by since is no time that it played.
+    private var stoodStopped = false
     /// The button was called that way before anything was done: its name alone proves nothing.
     private var wasCalledSo = false
     /// The player's own button was pressed for it, or its bar: once is all there is, for one more press could undo what is only late.
@@ -60,10 +64,15 @@ struct PlayerGoal: Sendable {
                   grammar.namesWhatIsSeen(transcript) || command == .pause && heard == true else { return nil }
             end = command == .play ? .playing : .stopped
         case let .skip(seconds):
-            // After another part, where the media was then is not known.
-            guard order.isAll, let start = position ?? ScreenIntentResolver.mediaPosition(in: snapshot) else { return nil }
-            end = .at(max(start + seconds, 0))
-            skip = (start, seconds, position == nil && ScreenIntentResolver.progressBarMayBeOld(on: snapshot))
+            // After another part, where the media was then is not known, nor is it with a player that does not say.
+            if order.isAll, let start = position ?? ScreenIntentResolver.mediaPosition(in: snapshot) {
+                end = .at(max(start + seconds, 0))
+                skip = (start, seconds, position == nil && ScreenIntentResolver.progressBarMayBeOld(on: snapshot))
+            } else {
+                // With nothing that looks like a player, the words may be of something else.
+                guard !order.isAll || snapshot.flatMap(PlayerControls.player(in:)) != nil else { return nil }
+                end = .unseen(atLeast: max(seconds, 0))
+            }
         case let .seekTo(seconds): end = .at(max(seconds, 0))
         default: return nil
         }
@@ -71,7 +80,8 @@ struct PlayerGoal: Sendable {
         pressed = (pause(on: snapshot) + play(on: snapshot)).only.flatMap(Self.state)
         wasCalledSo = [.playing, .stopped].contains(end) && reading(on: snapshot, at: now) == .so
         // One that stands stopped stays where its bar says.
-        if heard != true, pause(on: snapshot).isEmpty, !play(on: snapshot).isEmpty { skip?.mayBeOld = false }
+        stoodStopped = heard != true && isShownStopped(on: snapshot)
+        if stoodStopped { skip?.mayBeOld = false }
     }
 
     /// The player's own control is pressed for it: `button`, or its bar when there is none, with this sound just before.
@@ -129,14 +139,19 @@ struct PlayerGoal: Sendable {
         case .playing: play(on: snapshot).isEmpty ? (pause(on: snapshot).isEmpty ? .untold : wasCalledSo ? .unsure : .so) : (pause(on: snapshot).isEmpty ? .notSo : .untold)
         case .stopped: pause(on: snapshot).isEmpty ? (play(on: snapshot).isEmpty ? .untold : wasCalledSo ? .unsure : .so) : (pause(on: snapshot).count == 1 ? .notSo : .untold)
         case let .at(second): place(second, on: snapshot, at: now)
+        case let .unseen(second):
+            ScreenIntentResolver.mediaTime(in: snapshot).map { $0.current < min(second, $0.total) - Self.slack } == true ? .notSo : .unsure
         }
     }
+
+    private func isShownStopped(on snapshot: AccessibilitySnapshot) -> Bool { pause(on: snapshot).isEmpty && !play(on: snapshot).isEmpty }
 
     private func place(_ second: Int, on snapshot: AccessibilitySnapshot, at now: ContinuousClock.Instant) -> Reading {
         guard let time = ScreenIntentResolver.mediaTime(in: snapshot) else { return .untold }
         if wentOnlyByItself(time, on: snapshot, at: now) { return .notSo }
-        // Whether it played meanwhile is not known for one with no sound: both are right.
-        let goal = min(second, time.total), latest = goal + played(until: now), slack = time.isToTheSecond ? Self.slack : max(Self.slack, time.total / 500)
+        // Stopped then and stopped now, the time asked for is the one. Otherwise whether it played meanwhile is not known
+        // for one with no sound: both are right.
+        let goal = min(second, time.total), latest = goal + (stoodStopped && isShownStopped(on: snapshot) ? 0 : played(until: now)), slack = time.isToTheSecond ? Self.slack : max(Self.slack, time.total / 500)
         func isWithin(_ slack: Int) -> Bool { time.current >= goal - slack && time.current <= latest + slack }
         if isWithin(slack) { return .so }
         if !time.isToTheSecond, isWithin(Self.roundedAway) { return .unsure }
@@ -158,6 +173,8 @@ struct PlayerGoal: Sendable {
         switch end {
         case .playing: play(on: snapshot).only.map { .performElementAction($0.id, name: "AXPress") }
         case .stopped: pause(on: snapshot).only.map { .performElementAction($0.id, name: "AXPress") }
+        // Where to is not known: nothing of the player is pressed for it.
+        case .unseen: nil
         case .at:
             if case let .actions(actions) = ScreenIntentResolver().resolve(intent(on: snapshot, at: now), on: snapshot) { actions.only } else { nil }
         }
@@ -168,7 +185,7 @@ struct PlayerGoal: Sendable {
         switch end {
         case .playing: play(on: snapshot).only
         case .stopped: pause(on: snapshot).only
-        case .at: nil
+        case .at, .unseen: nil
         }
     }
 
@@ -181,6 +198,7 @@ struct PlayerGoal: Sendable {
             if let skip, let time = ScreenIntentResolver.mediaTime(in: snapshot), wentOnlyByItself(time, on: snapshot, at: now) {
                 .skip(seconds: skip.seconds)
             } else { .seekTo(seconds: second) }
+        case let .unseen(second): .seekTo(seconds: second)
         }
     }
 
@@ -245,13 +263,13 @@ struct PlayerGoal: Sendable {
             return switch end {
             case .playing: pt ? "Não consegui confirmar se está tocando." : "I couldn't confirm that it is playing."
             case .stopped: pt ? "Não consegui confirmar se pausou." : "I couldn't confirm that it paused."
-            case .at: pt ? "Não consegui confirmar se o vídeo chegou a esse ponto." : "I couldn't confirm that the video got to that point."
+            case .at, .unseen: pt ? "Não consegui confirmar se o vídeo chegou a esse ponto." : "I couldn't confirm that the video got to that point."
             }
         }
         return switch end {
         case .playing: PlaybackRequest.notPlayingMessage(opened: false, preferredLanguages: preferredLanguages)
         case .stopped: pt ? "Não consegui pausar: continua tocando." : "I couldn't pause it: it is still playing."
-        case .at: pt ? "Não consegui levar o vídeo até esse ponto." : "I couldn't move the video to that point."
+        case .at, .unseen: pt ? "Não consegui levar o vídeo até esse ponto." : "I couldn't move the video to that point."
         }
     }
 }

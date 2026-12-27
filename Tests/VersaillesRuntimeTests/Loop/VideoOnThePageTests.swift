@@ -123,6 +123,23 @@ struct VideoOnThePageTests {
         }
     }
 
+    /// A jump of fifteen where ten were asked for, on a video that stands: the time that went by since is none that it played.
+    @Test("a stopped video that went too far is not called done", arguments: VideoBrowser.all)
+    func stoppedAndTooFar(browser: VideoBrowser) async {
+        let page = VideoStand.Page(browser: browser, second: 60, plays: false, arrow: 15)
+        let did = await VideoSession.say("avança 10 segundos no vídeo", page, model: [Self.right, .wait(milliseconds: 8_000)])
+        #expect(did.done == ["key right", "bar"] && abs(did.second - 70) <= 2 && !did.plays && did.errors.isEmpty, "\(did)")
+    }
+
+    /// No bar and no time to read: the model says it is done with nothing that shows it.
+    @Test("a time asked of a player that does not say its own is never called done", arguments: VideoBrowser.all)
+    func noTimeToRead(browser: VideoBrowser) async {
+        for text in ["avança 10 segundos no vídeo", "skip ahead 10 seconds in the video"] {
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, tellsTime: false))
+            #expect(did.asked == 1 && did.errors.count == 1, "\(text) \(did)")
+        }
+    }
+
     @Test("what it played by itself is no way forward", arguments: VideoBrowser.all)
     func playbackAloneIsNotASkip(browser: VideoBrowser) async {
         let did = await VideoSession.say("avança 10 segundos", .init(browser: browser, second: 60, arrow: 0), model: [Self.right, .wait(milliseconds: 8_000)])
