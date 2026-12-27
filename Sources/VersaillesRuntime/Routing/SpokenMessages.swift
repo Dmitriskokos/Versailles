@@ -134,10 +134,12 @@ public enum SpokenMessages: Sendable {
         case timedOut
         case rateLimited
         case refusedKey, reconnectQuebraGalho
+        /// The service answered with a server error (5xx): down right now, not a bad key.
+        case serverDown
         case openCode(OpenCodeRefusal)
         case failed
 
-        /// What a failed decision call means for the person: a limit and a refused key have their own sentence.
+        /// What a failed decision call means for the person: a limit, a refused key and a down service have their own sentence.
         init(failure error: Error) {
             if QuebraGalhoAPI.rejected(error) { self = .reconnectQuebraGalho; return }
             if let refusal = OpenCodeRefusal(error) {
@@ -145,8 +147,10 @@ public enum SpokenMessages: Sendable {
                 return
             }
             switch error as? VersaillesError {
+            case .timeout: self = .timedOut
             case .http(429, _): self = .rateLimited
             case .http(401, _), .http(403, _): self = .refusedKey
+            case let .http(status, _) where (500...599).contains(status): self = .serverDown
             default: self = .failed
             }
         }
@@ -249,6 +253,10 @@ public enum SpokenMessages: Sendable {
                 : "The decision model hit its usage limit. Wait a minute and try again; if it keeps happening, today's limit may be used up."
         case .reconnectQuebraGalho:
             return reconnectQuebraGalho(preferredLanguages: preferredLanguages, on: system)
+        case .serverDown:
+            return portuguese
+                ? "O modelo de decisão está fora do ar agora. Tente de novo em instantes."
+                : "The decision model is down right now. Try again in a moment."
         case .refusedKey:
             return portuguese
                 ? "O modelo de decisão recusou a chave. Confira a chave em \(providersPage(system))."
@@ -423,6 +431,25 @@ public enum SpokenMessages: Sendable {
             return pt
                 ? "O modelo de texto recusou a chave. Confira a chave em \(providersPage(system))."
                 : "The text model refused the key. Check the key in Settings › Providers."
+        case let .http(400, body):
+            switch Self.textRequestRefusal(in: body) {
+            case .tooLarge:
+                return pt
+                    ? "O pedido ficou grande demais para o modelo de texto. Tente um pedido menor."
+                    : "The request was too long for the text model. Try a shorter one."
+            case .content:
+                return pt
+                    ? "O modelo de texto não aceitou esse conteúdo."
+                    : "The text model did not accept this content."
+            case .spendLimit:
+                return pt
+                    ? "O modelo de texto atingiu o limite. Espere um minuto; se continuar, tente amanhã ou use outro modelo."
+                    : "The text model hit its limit. Wait a minute; if it keeps happening, try tomorrow or use another model."
+            case .model:
+                return pt
+                    ? "O modelo de texto recusou o pedido. Confira o modelo em \(providersPage(system))."
+                    : "The text model refused the request. Check the model in Settings › Providers."
+            }
         case .http(402, _):
             return pt
                 ? "O modelo de texto recusou o pedido por falta de créditos ou de plano. Confira a sua conta do provedor."
@@ -455,6 +482,37 @@ public enum SpokenMessages: Sendable {
         case .http, .cancelled, .unsupported, .missingCapability, .permissionDenied, .system, .elementNotFound:
             return nil
         }
+    }
+
+    private enum TextRequestRefusal {
+        case tooLarge, content, spendLimit, model
+    }
+
+    /// Only the documented 400 causes get their own sentence; anything else keeps the model setting.
+    private static func textRequestRefusal(in body: String) -> TextRequestRefusal {
+        let text = body.lowercased()
+        let spendMarkers = [
+            "spend limit", "enforced_spend_limit_reached",
+            "specified api usage limits", "specified workspace api usage limits",
+        ]
+        if spendMarkers.contains(where: text.contains) {
+            return .spendLimit
+        }
+        let largeMarkers = [
+            "context_length_exceeded", "prompt is too long", "maximum context length",
+            "maximum allowed number of bytes", "request_too_large", "image data too large",
+        ]
+        if largeMarkers.contains(where: text.contains) {
+            return .tooLarge
+        }
+        let contentMarkers = [
+            "content_policy_violation", "content_filter", "safety system", "safety filter",
+            "blocked by safety", "moderation",
+        ]
+        if contentMarkers.contains(where: text.contains) {
+            return .content
+        }
+        return .model
     }
 
     private static func modelDown(_ portuguese: Bool, _ system: HostSystem) -> String {
