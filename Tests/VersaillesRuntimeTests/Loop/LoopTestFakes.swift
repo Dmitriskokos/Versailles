@@ -939,7 +939,7 @@ final class ManualTimeSource: @unchecked Sendable {
     var source: TextModelWaitClock {
         TextModelWaitClock(
             now: { [self] in lock.withLock { origin.advanced(by: offset) } },
-            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }
+            sleep: { [self] deadline in try await sleep(until: origin.duration(to: deadline)) }, leaps: true
         )
     }
 

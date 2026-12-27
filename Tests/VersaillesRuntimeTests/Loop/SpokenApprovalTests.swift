@@ -39,14 +39,16 @@ struct SpokenApprovalTests {
     /// The real router and the real gate, with one button on the screen.
     private struct Bench {
         let coordinator: SessionCoordinator
-        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener = FakeStopListener()
+        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener: FakeStopListener
         let playback: Playback
         /// The question waits for its answer on this time, which no test moves that far: a slow machine cannot end it.
-        private let time = ManualTimeSource()
+        private let time: ManualTimeSource
         private let lines = Lines()
         var now: ContinuousClock.Instant { time.source.now() }
 
         init(_ label: String, playing: Bool?) async {
+            let time = ManualTimeSource()
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now))
             playback = Playback(playing)
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let button = ScreenElement(id: ElementID(rawValue: "e1"), role: .button, rawRole: "AXButton", title: label,
@@ -91,7 +93,7 @@ struct SpokenApprovalTests {
             guard sound == false else { return }
             let before = playback.timesAsked
             #expect(await waitUntil { playback.timesAsked > before + 1 })
-            time.advance(by: QuietWatch.answerLength + .seconds(1))
+            time.advance(by: .seconds(6))
         }
 
         /// What became of the one answer given: true once its step ran, false once the coordinator said it set the
@@ -129,11 +131,11 @@ struct SpokenApprovalTests {
         }
     }
 
-    @Test("the name approves whatever plays, when what was asked for was not over sound", arguments: [false as Bool?, true, nil])
+    @Test("the name approves with nothing playing, and says nothing over sound or when nobody can tell", arguments: [false as Bool?, true, nil])
     func theName(answerOver: Bool?) async {
         for (label, words) in [("Enviar", "pode mandar"), ("Pagar agora", "pode pagar"), ("Excluir permanentemente", "pode apagar")] {
             for way in Way.allCases {
-                #expect(await Self.answers(label, words, requestOver: false, answerOver: answerOver, way), "\(label), \(way)")
+                #expect(await Self.answers(label, words, requestOver: false, answerOver: answerOver, way) == (answerOver == false), "\(label), \(way)")
             }
         }
     }
@@ -143,17 +145,19 @@ struct SpokenApprovalTests {
         #expect(await Self.answers("Enviar", "pode mandar", requestOver: true, answerOver: false, .transcript))
     }
 
-    @Test("a deletion for good is named, by any voice")
-    func erasingForGood() async {
-        for way in Way.allCases {
-            #expect(await !Self.answers("Excluir permanentemente", "confirmar", requestOver: false, answerOver: false, way))
+    @Test("in silence, a yes alone approves anything, however it is said", arguments: ["Enviar", "Pagar agora", "Excluir permanentemente"])
+    func aYesAlone(label: String) async {
+        for words in ["sim", "Pode.", "confirmar"] {
+            for way in Way.allCases {
+                #expect(await Self.answers(label, words, requestOver: false, answerOver: false, way), "\(words), \(way)")
+            }
+            let bench = await Bench(label, playing: false)
+            let turn = await bench.ask(label, sound: false)
+            await bench.coordinator.handleTranscript(bench.said(words, .shortcut))
+            #expect(await bench.runs(), "\(words)")
+            await bench.coordinator.stop()
+            await turn.value
         }
-        let bench = await Bench("Excluir permanentemente", playing: false)
-        let turn = await bench.ask("Excluir permanentemente", sound: false)
-        await bench.coordinator.handleTranscript(bench.said("pode apagar", .shortcut))
-        #expect(await bench.runs())
-        await bench.coordinator.stop()
-        await turn.value
     }
 
     /// Five times the right words, to a question about deleting, with nothing playing: the question ran out of time.
@@ -176,9 +180,9 @@ struct SpokenApprovalTests {
         await turn.value
     }
 
-    /// The hand on the keys says who answers, and not who asked: what a sound may have asked for is answered in silence.
-    @Test("the shortcut approves whatever plays, when what was asked for was not over sound", arguments: [
-        (false, true, true), (true, true, false), (true, false, true),
+    /// The microphone of the shortcut hears what plays too.
+    @Test("the shortcut approves with nothing playing, whatever was asked for over", arguments: [
+        (false, true, false), (true, true, false), (true, false, true), (false, false, true),
     ])
     func theShortcut(requestOver: Bool, answerOver: Bool, approves: Bool) async {
         let bench = await Bench("Enviar", playing: requestOver)
@@ -190,10 +194,10 @@ struct SpokenApprovalTests {
         await turn.value
     }
 
-    @Test("without the name, the button's word or the act approves in silence; a yes alone does not, nor anything over sound", arguments: [
-        (nil as ConversationSound?, "pode mandar", true), (nil, "confirmar", true), (nil, "sim", false),
-        (.silence, "pode mandar", true), (.silence, "confirmar", true), (.silence, "confirm", true), (.silence, "sim", false), (.silence, "ok", false),
-        (.playing, "pode mandar", false), (.playing, "confirmar", false),
+    @Test("without the name, any yes approves in silence, and none over sound", arguments: [
+        (nil as ConversationSound?, "pode mandar", true), (nil, "confirmar", true), (nil, "sim", true),
+        (.silence, "pode mandar", true), (.silence, "confirmar", true), (.silence, "confirm", true), (.silence, "sim", true), (.silence, "ok", false),
+        (.playing, "pode mandar", false), (.playing, "confirmar", false), (.playing, "sim", false),
     ])
     func theOpenMicrophone(conversation: ConversationSound?, words: String, approves: Bool) async {
         let bench = await Bench("Enviar", playing: conversation == .playing)
@@ -259,7 +263,8 @@ struct SpokenApprovalTests {
         for origin in [RequestOrigin.shortcut, .typed] {
             let bench = await Bench("Enviar", playing: false)
             let turn = await bench.ask("Enviar", sound: false)
-            await bench.plays(true)
+            // Only what is typed cannot come out of the computer.
+            if origin == .typed { await bench.plays(true) }
             await bench.coordinator.handleTranscript(bench.said(words, origin))
             #expect(await bench.runs(), "\(words), \(origin)")
             await bench.coordinator.stop()
@@ -287,80 +292,22 @@ struct SpokenApprovalTests {
                          voiceConfirmationAllowed: !onlyForTheRoom, sessionRememberAllowed: false)
     }
 
-    private static let everyKind: [([SafetyReason], [String], String)] = [
-        ([.send], ["enviar"], "confirmar"), ([.payment], ["pagar"], "confirmar"), ([.sharing], [], "confirmar"), ([.possibleDataLoss], ["apagar"], "pode apagar"),
-        ([.permanentDelete], ["apagar"], "pode apagar"), ([.shellWrite], ["comando"], "confirmar"), ([.systemSettings], [], "confirmar"),
-        ([.install], [], "confirmar"), ([.passwordManager], [], "confirmar"),
-    ]
-
-    /// The whole rule. `speaker`: who made the request.
-    @Test("who said it decides, and never what is asked", arguments: everyKind)
-    func whoSaidIt(reasons: [SafetyReason], terms: [String], words: String) {
-        for onlyForTheRoom in [false, true] {
-            let evaluation = Self.evaluation(reasons, .high, onlyForTheRoom: onlyForTheRoom)
-            #expect(ConfirmationMatcher.classify(words, evaluation: evaluation, voiceAllowed: !onlyForTheRoom, expectedTerms: terms) == .approve)
-            for speaker in [RequestSpeaker.person, .caller, .anyone, .overheard, .loudspeaker] {
-                func counts(_ origin: RequestOrigin, _ measured: MeasuredVoice?, onACall: Bool = false) -> Bool {
-                    SpokenApproval.counts(origin, measured: measured, requestedBy: speaker, evaluation: evaluation, mayBeFromACall: onACall, words: words)
-                }
-                for near in [MeasuredVoice.room, .silence] {
-                    for onACall in [false, true] {
-                        #expect(counts(.openMicrophone, near, onACall: onACall) && counts(.wakePhrase, near, onACall: onACall)
-                            && counts(.shortcut, near, onACall: onACall), "\(speaker), \(near)")
-                    }
-                }
-                let isAskedHere = speaker != .loudspeaker && speaker != .overheard
-                for unproven in [nil, MeasuredVoice.partly] {
-                    #expect(!counts(.openMicrophone, unproven))
-                    #expect(counts(.wakePhrase, unproven) == (isAskedHere && !onlyForTheRoom), "\(speaker)")
-                    #expect(!counts(.wakePhrase, unproven, onACall: true), "\(speaker)")
-                    // The hand on the keys says who answers, and not who asked.
-                    for onACall in [false, true] {
-                        #expect(counts(.shortcut, unproven, onACall: onACall) == (isAskedHere && !onlyForTheRoom), "\(speaker), \(onACall)")
-                    }
-                }
-                for played in [MeasuredVoice.loudspeaker, .mixed] { #expect(!counts(.openMicrophone, played) && !counts(.wakePhrase, played)) }
-                #expect(counts(.typed, nil) == !onlyForTheRoom)
-            }
-        }
-    }
-
-    @Test("without the name, a yes alone approves nothing, and a deletion for good is named", arguments: [
-        ([SafetyReason.send], ["enviar"], "sim", false), ([.send], ["enviar"], "pode mandar", true), ([.payment], ["pagar"], "pode", false),
-        ([.payment], ["pagar"], "pode comprar", true), ([.possibleDataLoss], ["apagar"], "sim", false), ([.possibleDataLoss], ["apagar"], "pode excluir", true),
-        ([.possibleDataLoss], ["apagar"], "confirmar", true), ([.sensitiveFlow], [], "sim", false), ([.systemSettings], [], "sim", false),
-        ([.systemSettings], [], "confirmo", true), ([.permanentDelete], ["apagar"], "confirmar", false), ([.permanentDelete], ["apagar"], "pode apagar", true),
-        ([.catastrophicDestruction], ["apagar"], "confirmar", false), ([.catastrophicDestruction], ["apagar"], "pode apagar", true),
-    ])
-    func whatAYesAloneApproves(reasons: [SafetyReason], terms: [String], words: String, approves: Bool) {
-        let evaluation = Self.evaluation(reasons, .medium)
-        #expect((SpokenApproval.counts(.openMicrophone, measured: .silence, requestedBy: .person, evaluation: evaluation, mayBeFromACall: false, words: words)
-            && ConfirmationMatcher.classify(words, evaluation: evaluation, voiceAllowed: true, expectedTerms: terms) == .approve) == approves)
-        #expect(!SpokenApproval.counts(.openMicrophone, measured: .silence, requestedBy: .person, evaluation: nil, mayBeFromACall: false, words: words))
-    }
-
-    @Test("the button's word approves what the hand has not to, and says so on the pill")
-    func theButtonsWord() {
-        let send = Self.evaluation([.send], .high)
+    @Test("any whole yes approves any question, by its words")
+    func theWordsOfAYes() {
         #if os(Windows)
         let saidMoreWays = ["Sim, sim, confirmo.", "Confirmo! Confirmo!", "Sim, eu confirmo."]
         #else
         let saidMoreWays: [String] = []
         #endif
-        for words in ["confirmar", "Confirma.", "confirmo", "pode confirmar", "sim, confirmar", "confirm", "Yes, confirm."] + saidMoreWays {
+        for words in ["sim", "Pode.", "yes", "confirmar", "Confirma.", "confirmo", "pode confirmar", "sim, confirmar", "confirm", "Yes, confirm."] + saidMoreWays {
             #expect(ConfirmationMatcher.isAnswer(words), "\(words)")
-            #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: true, expectedTerms: ["enviar"]) == .approve, "\(words)")
+            for terms in [[], ["enviar"], ["apagar"], ["enviar", "pagar"]] {
+                #expect(ConfirmationMatcher.classify(words, expectedTerms: terms) == .approve, "\(words), \(terms)")
+            }
         }
-        let passwords = Self.evaluation([.passwordManager], .high), erasing = Self.evaluation([.permanentDelete], .high)
-        #expect(ConfirmationMatcher.classify("confirmar", evaluation: passwords, voiceAllowed: true, expectedTerms: []) == .approve)
-        #expect(ConfirmationMatcher.classify("confirmar", evaluation: erasing, voiceAllowed: true, expectedTerms: ["apagar"]) != .approve)
-        #expect(ConfirmationMatcher.classify("confirmar", evaluation: Self.evaluation([.send], .high, onlyForTheRoom: true), voiceAllowed: false,
-                                             expectedTerms: ["enviar"]) == .approve, "who said it is asked apart")
-        #expect(ConfirmationMatcher.classify("confirmar", evaluation: nil, voiceAllowed: false, expectedTerms: []) != .approve)
-        for (portuguese, button, act) in [(true, "confirmar", "pode apagar"), (false, "confirm", "yes, delete")] {
-            #expect(SpokenApproval.words(evaluation: passwords, terms: [], portuguese: portuguese) == button)
-            #expect(SpokenApproval.words(evaluation: erasing, terms: ["apagar"], portuguese: portuguese) == act)
-        }
+        // The act of another question is no yes to this one.
+        #expect(ConfirmationMatcher.classify("pode apagar", expectedTerms: ["enviar"]) == .bargeIn)
+        #expect(ConfirmationMatcher.classify("ok", expectedTerms: []) == .nonAuthorizingAffirmative)
     }
 
     @Test("the question's act comes from what it says", arguments: [
@@ -373,10 +320,10 @@ struct SpokenApprovalTests {
         ("Quit the app Notes?", "press cmd+q", ["fechar"]), ("Type a blank value in the “Name” field?", "press return", []),
     ])
     func theAct(summary: String, action: String, terms: [String]) {
-        #expect(SpokenApproval.terms(for: Self.question(summary, action), evaluation: Self.evaluation([.possibleDataLoss]), given: []) == terms)
-        #expect(SpokenApproval.terms(for: Self.question(summary, action), evaluation: Self.evaluation([.possibleDataLoss], .high), given: []) == [],
-                "at high risk nothing opens the voice")
-        #expect(SpokenApproval.terms(for: Self.question(summary, action), evaluation: Self.evaluation([.send]), given: ["enviar"]) == ["enviar"])
+        for risk in [RiskLevel.medium, .high] {
+            #expect(AnswerGate.terms(for: Self.question(summary, action), evaluation: Self.evaluation([.possibleDataLoss], risk), given: []) == terms)
+        }
+        #expect(AnswerGate.terms(for: Self.question(summary, action), evaluation: Self.evaluation([.send]), given: ["enviar"]) == ["enviar"])
     }
 
     @Test("a key that says what it does is approved by the act it says", arguments: [
@@ -400,29 +347,19 @@ struct SpokenApprovalTests {
             for language in ["pt-BR", "en-US"] {
                 let summary = ConfirmationQuestion.text(for: step.action, context: context, preferredLanguages: [language])
                 let request = ConfirmationRequest(id: UUID(), summary: summary, risk: .medium, step: step, expiresAt: .now)
-                #expect(SpokenApproval.terms(for: request, evaluation: evaluation, given: []) == terms, "\(summary)")
+                #expect(AnswerGate.terms(for: request, evaluation: evaluation, given: []) == terms, "\(summary)")
                 // Heard back, a question is known by three of its words: with only two, any two would do.
                 #expect(WakeText.tokens(in: summary).count >= 3, "\(summary)")
             }
         }
     }
 
-    @Test("the hint only says words that approve", arguments: [
-        ([SafetyReason.send], ["enviar"], RiskLevel.high, "pode mandar" as String?, "yes, send" as String?),
-        ([.payment], ["pagar"], .high, "pode pagar", "yes, pay"), ([.permanentDelete], ["apagar"], .high, "pode apagar", "yes, delete"),
-        ([.possibleDataLoss], ["fechar"], .medium, "pode fechar", "yes, close"), ([.systemSettings], [], .medium, "confirmar", "confirm"),
-        ([.send, .payment], ["enviar", "pagar"], .high, "confirmar", "confirm"), ([.passwordManager], [], .high, "confirmar", "confirm"),
-        ([.shellWrite], ["comando"], .high, "confirmar", "confirm"), ([.sharing], ["compartilhar"], .high, "confirmar", "confirm"),
-    ])
-    func theWordsOfTheHint(reasons: [SafetyReason], terms: [String], risk: RiskLevel, portuguese: String?, english: String?) {
-        for (inPortuguese, words) in [(true, portuguese), (false, english)] {
-            let evaluation = Self.evaluation(reasons, risk)
-            #expect(SpokenApproval.example(evaluation: evaluation, voiceAllowed: true, terms: terms, portuguese: inPortuguese) == words)
-        }
-        #expect(SpokenMessages.howToConfirm(shortcut: "Fn+Control", saying: "pode mandar", preferredLanguages: ["pt-BR"])
-            == "Clique no botão ou segure Fn+Control e diga “pode mandar”")
-        #expect(SpokenMessages.howToConfirm(shortcut: "Fn+Control", saying: "yes, send", preferredLanguages: ["en-US"])
-            == "Click the button, or hold Fn+Control and say “yes, send”")
+    @Test("the hint only says words that approve", arguments: [(true, "sim"), (false, "yes")])
+    func theWordsOfTheHint(portuguese: Bool, words: String) {
+        #expect(AnswerGate.words(portuguese: portuguese) == words)
+        #expect(ConfirmationMatcher.classify(words, expectedTerms: ["apagar"]) == .approve)
+        #expect(SpokenMessages.howToConfirm(shortcut: "Fn+Control", saying: words, preferredLanguages: [portuguese ? "pt-BR" : "en-US"])
+            == (portuguese ? "Clique no botão ou segure Fn+Control e diga “sim”" : "Click the button, or hold Fn+Control and say “yes”"))
     }
 
     @Test("a refusal counts from anywhere", arguments: ["não", "cancela", "para"])
@@ -476,8 +413,8 @@ struct SpokenApprovalTests {
             await bench.listener.hearAnswer("pode mandar")
             #expect(await waitUntil { await bench.overlay.hints.count == times })
         }
-        let words = SpokenMessages.isPortuguese() ? "confirmar" : "confirm"
-        #expect(await Set(bench.overlay.hints) == [AnswerSetAside.mayBeTheComputer.line(saying: words, name: "Versailles")])
+        let words = SpokenMessages.isPortuguese() ? "sim" : "yes"
+        #expect(await Set(bench.overlay.hints) == [AnswerSetAside.mayBeTheComputer.line(saying: words)])
         #expect(await bench.coordinator.state == .awaitingConfirmation)
         if let question = await bench.overlay.confirmationRequests.first { await bench.coordinator.resolveConfirmation(id: question.id, approved: true) }
         // Answers were set aside before this: only the step says the button's was taken.

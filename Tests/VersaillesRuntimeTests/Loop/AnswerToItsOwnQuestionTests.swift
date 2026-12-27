@@ -37,7 +37,7 @@ struct AnswerToItsOwnQuestionTests {
     }
 
     struct Bench {
-        let time = ManualTimeSource(), playback = Playback(), executor = FakeStepExecutor(), listener = FakeStopListener()
+        let time: ManualTimeSource, playback = Playback(), executor = FakeStepExecutor(), listener: FakeStopListener
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), coordinator: SessionCoordinator
         /// Held, the check of who is at the computer waits for it. The same for the measure of a voice.
         let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil), voice = FakeVoiceIO()
@@ -47,6 +47,8 @@ struct AnswerToItsOwnQuestionTests {
 
         /// `labels`: the buttons the plan clicks, one after the other. Each asks.
         init(_ labels: [String], silences: Bool = false) {
+            let time = ManualTimeSource()
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now))
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let buttons = labels.enumerated().map { index, label in
                 ScreenElement(id: ElementID(rawValue: "b\(index)"), role: .button, rawRole: "AXButton", title: label,
@@ -91,12 +93,14 @@ struct AnswerToItsOwnQuestionTests {
         func asked(_ count: Int) async {
             #expect(await waitUntil { await overlay.confirmationRequests.count >= count }, "question \(count)")
             #expect(await waitUntil { await coordinator.pendingQuestion == overlay.confirmationRequests.last?.id })
+            // Nobody answers sooner than this.
+            time.advance(by: .milliseconds(500))
         }
 
         func said(_ words: String, _ origin: RequestOrigin = .openMicrophone, conversation: ConversationSound? = .silence,
                   sound: Bool? = nil, measured: MeasuredVoice? = nil) -> Transcript {
             var said = LoopTestFixtures.transcript(words)
-            (said.origin, said.conversation, said.soundWhileSaid, said.measured) = (origin, conversation, sound, measured)
+            (said.origin, said.conversation, said.soundWhileSaid, said.measured, said.heardSince) = (origin, conversation, sound, measured, now)
             return said
         }
 
@@ -179,6 +183,8 @@ struct AnswerToItsOwnQuestionTests {
         // Said to this one, it counts, also when the pause before it is in the time of its word.
         bench.time.advance(by: .seconds(2))
         var next = bench.said("confirmar", origin)
+        next.voiceSince = bench.now
+        bench.time.advance(by: .milliseconds(400))
         next.wordTimes = [began, bench.now]
         await bench.coordinator.runTurn(transcript: next)
         #expect(await bench.runs(2))
@@ -217,14 +223,16 @@ struct AnswerToItsOwnQuestionTests {
             return await bench.listener.isOpen
         })
         bench.playback.play(true)
+        await bench.isHeard()
+        bench.time.advance(by: .milliseconds(100))
         bench.measuring.value = measure
         await bench.listener.hearAnswer("confirmar", wordTimes: [1, 2])
         #expect(await measure.waitUntilEntered())
-        await bench.listener.hearAnswer("não")
         await bench.coordinator.resolveConfirmation(id: first, approved: true)
         #expect(await bench.runs(1))
         await bench.asked(2)
         bench.measuring.value = nil
+        await bench.listener.hearAnswer("não", to: first)
         await measure.open()
         await bench.staysAsking(steps: 1)
         await bench.listener.hearAnswer("confirmar", wordTimes: [1, 2])
@@ -330,31 +338,30 @@ struct AnswerToItsOwnQuestionTests {
 
     // MARK: The shortcut held
 
-    @Test("on a call, the shortcut held answers as a click does only what nobody doubts who asked for")
-    func theShortcutOnACall() async throws {
-        for (inDoubt, measured, counts) in [(true, nil, false), (true, .partly, false), (true, .room, true), (false, nil, true)] as [(Bool, MeasuredVoice?, Bool)] {
+    @Test("on a call, the shortcut held answers only with a voice measured to be in the room, whoever asked", arguments: [true, false])
+    func theShortcutOnACall(inDoubt: Bool) async throws {
+        for (measured, counts) in [(nil, false), (.partly, false), (.mixed, false), (.silence, false), (.room, true)] as [(MeasuredVoice?, Bool)] {
             let bench = Bench(["Enviar"])
             bench.playback.play(true, call: true)
             let turn = await bench.ask(inDoubt ? .openMicrophone : .shortcut, inDoubt: inDoubt)
             let question = try #require(await bench.coordinator.pendingQuestion)
             #expect(await bench.coordinator.beginHeldAnswer(for: question) == question)
             _ = await bench.coordinator.answer(bench.said("pode mandar", .shortcut, conversation: nil, measured: measured), to: question)
-            let comment = "doubt=\(inDoubt) measured=\(String(describing: measured))"
+            let comment = "measured=\(String(describing: measured))"
             if counts { #expect(await bench.runs(), "\(comment)") } else {
                 await bench.staysAsking(comment)
-                #expect(await bench.overlay.hints == [AnswerSetAside.mayBeTheCall.line(
-                    saying: SpokenMessages.isPortuguese() ? "confirmar" : "confirm", name: "Versailles")])
+                #expect(await bench.overlay.hints == [AnswerSetAside.mayBeTheCall.line(saying: SpokenMessages.isPortuguese() ? "sim" : "yes")])
             }
             await bench.end(turn)
         }
     }
 
-    /// The app takes the sound away for such a question: what is said with the shortcut held after that is of the room.
-    @Test("over music, a request in doubt is answered with the shortcut held as soon as the sound is gone")
-    func theShortcutOverMusic() async throws {
+    /// The app takes the sound away for every question: what is said after that, by the shortcut too, is of the room.
+    @Test("over music, a question is answered with the shortcut held as soon as the sound is gone", arguments: [true, false])
+    func theShortcutOverMusic(inDoubt: Bool) async throws {
         let bench = Bench(["Enviar"], silences: true)
         bench.playback.play(true)
-        let turn = await bench.ask(.openMicrophone, inDoubt: true)
+        let turn = await bench.ask(inDoubt ? .openMicrophone : .shortcut, inDoubt: inDoubt)
         let question = try #require(await bench.coordinator.pendingQuestion)
         #expect(await waitUntil { await bench.playback.isAnySoundPlaying() == false })
         await bench.isQuiet()

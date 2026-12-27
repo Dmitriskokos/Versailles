@@ -259,12 +259,9 @@ public enum SpokenMessages: Sendable {
             : "Click the button, or hold \(shortcut) and say “\(words)”"
     }
 
-    /// Under a question that a voice can answer: what to say, after the name when it takes one.
-    public static func answerByVoice(
-        saying words: String, after name: String? = nil, preferredLanguages: [String] = Locale.preferredLanguages
-    ) -> String {
-        let call = name.map { "\($0), " } ?? ""
-        return isPortuguese(preferredLanguages) ? "Diga “\(call)\(words)” ou “cancelar”" : "Say “\(call)\(words)” or “cancel”"
+    /// Under a question that a voice can answer: what to say.
+    public static func answerByVoice(saying words: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Diga “\(words)” ou “cancelar”" : "Say “\(words)” or “cancel”"
     }
 
     /// Under a question with no microphone open for its answer.

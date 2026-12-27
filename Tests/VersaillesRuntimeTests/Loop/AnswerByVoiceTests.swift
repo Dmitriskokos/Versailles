@@ -11,12 +11,13 @@ import VersaillesTestSupport
 struct AnswerByVoiceTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
-        private var playing: Bool? = false
+        private var playing: Bool? = false, asked = 0
         private let call: Bool?
         init(call: Bool? = false) { self.call = call }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
-        func isAnySoundPlaying() async -> Bool? { lock.withLock { playing } }
+        func isAnySoundPlaying() async -> Bool? { lock.withLock { asked += 1; return playing } }
+        var timesAsked: Int { lock.withLock { asked } }
         func isInACall() async -> Bool? { call }
     }
 
@@ -65,8 +66,8 @@ struct AnswerByVoiceTests {
         /// What the microphone makes of words, written in the last digits of when they were said.
         enum Heard: UInt64 { case noProof = 1, room = 7, overNothing = 8 }
         private static let portuguese = SpokenMessages.isPortuguese()
-        static let confirm = portuguese ? "confirmar" : "confirm", delete = portuguese ? "pode apagar" : "yes, delete"
-        static func line(_ reason: AnswerSetAside, _ words: String = confirm) -> String { reason.line(saying: words, name: "Versailles") }
+        static let yes = AnswerGate.words(portuguese: portuguese)
+        static func line(_ reason: AnswerSetAside) -> String { reason.line(saying: yes) }
 
         /// `labels`: the buttons a plan clicks, one after the other. Each asks.
         /// The text of the screen went to the model, as in every request it plans. `injection`: how much it looks like orders.
@@ -151,11 +152,18 @@ struct AnswerByVoiceTests {
         }
 
         /// Words that another microphone brings, begun now, a second after whatever was there before.
-        func said(_ words: String, _ origin: RequestOrigin, measured: MeasuredVoice?) -> Transcript {
+        func said(_ words: String, _ origin: RequestOrigin, measured: MeasuredVoice?, overSound: Bool = true) -> Transcript {
             time.advance(by: .seconds(1))
             var said = LoopTestFixtures.transcript(words)
-            (said.origin, said.soundWhileSaid, said.measured, said.wordTimes) = (origin, true, measured, times(of: words, .noProof))
+            (said.origin, said.soundWhileSaid, said.measured, said.wordTimes) = (origin, overSound, measured, times(of: words, .noProof))
             return said
+        }
+
+        /// With a question on the screen: it plays, or stops, and the watch over the sound knows.
+        func plays(_ now: Bool?) async {
+            playback.play(now)
+            let before = playback.timesAsked
+            #expect(await waitUntil { playback.timesAsked > before + 1 })
         }
 
         /// Nothing more is said.
@@ -183,6 +191,8 @@ struct AnswerByVoiceTests {
     // MARK: Yes and no
 
     @Test("with the text of the screen in the request, the word alone approves in silence, whatever is asked", arguments: [
+        ("Enviar", "sim"), ("Send", "yes"), ("Pagar agora", "Sim."), ("Comprar", "sim"), ("Excluir", "pode"), ("Excluir permanentemente", "sim"),
+        ("Delete permanently", "yes"), ("Apagar todos os dados", "pode sim"), ("Excluir permanentemente", "confirmar"), ("Instalar", "sim"),
         ("Enviar", "confirmar"), ("Enviar", "Confirma."), ("Enviar", "confirmo"), ("Enviar", "pode confirmar"), ("Enviar", "confirm"),
         ("Enviar", "yes, confirm"), ("Enviar", "pode mandar"), ("Send", "confirm"), ("Publicar", "confirmar"), ("Fechar documento", "pode fechar"), ("Sair", "confirmar"),
         ("Copiar", "confirmar"), ("Close document", "confirm"), ("Submit", "confirm"), ("Pagar agora", "pode pagar"), ("Comprar", "confirmar"),
@@ -199,20 +209,13 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
     }
 
-    @Test("a deletion for good is named, and the pill says so from the start and to who leaves it out", arguments: [
-        "Excluir permanentemente", "Apagar todos os dados", "Erase All Data",
-    ])
-    func erasingForGood(label: String) async {
+    @Test("the pill says from the start what answers any question, a deletion for good too", arguments: ["Enviar", "Excluir permanentemente", "Erase All Data"])
+    func whatAnswers(label: String) async {
         let bench = Bench([label])
         let turn = await bench.ask()
         await bench.listening()
-        #expect(await waitUntil { await bench.overlay.invitations.last?.text == SpokenMessages.answerByVoice(saying: Bench.delete) })
-        await bench.say("confirmar")
-        await bench.settle()
-        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.notTheWords, Bench.delete)] })
-        await bench.staysAsking()
-        bench.time.advance(by: .seconds(2))
-        await bench.say("pode apagar")
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == SpokenMessages.answerByVoice(saying: Bench.yes) })
+        await bench.say(Bench.yes)
         await bench.settle()
         #expect(await bench.runs())
         await bench.end(turn)
@@ -220,38 +223,16 @@ struct AnswerByVoiceTests {
 
     // MARK: Over sound
 
-    @Test("over sound the name before the words answers anything asked here, and the pill asks for it", arguments: [
-        ("Enviar", "confirmar"), ("Pagar agora", "pode pagar"), ("Compartilhar", "confirmar"), ("Excluir", "confirmar"), ("Instalar", "confirmar"),
-        ("Excluir permanentemente", "pode apagar"),
-    ])
-    func theNameOverSound(label: String, words: String) async {
-        let bench = Bench([label], silencing: .silent)
+    @Test("the sound is taken away for any question, and what is said then is from the room, with the name or without it", arguments: [
+        ("Enviar", nil as MeasuredVoice?), ("Pagar agora", nil), ("Excluir permanentemente", nil), ("Fechar documento", nil), ("Enviar", .partly),
+    ], ["sim", "Versailles, sim", "Versailles, pode confirmar"])
+    func silencedForTheQuestion(_ question: (label: String, inDoubt: MeasuredVoice?), words: String) async {
+        let bench = Bench([question.label], silencing: .silent)
         bench.playback.play(true)
-        let turn = await bench.ask()
-        await bench.listening()
-        let asked = label == "Excluir permanentemente" ? Bench.delete : Bench.confirm
-        #expect(await waitUntil { await bench.overlay.invitations.last?.text == SpokenMessages.answerByVoice(saying: asked, after: "Versailles") })
-        await bench.say(words)
-        await bench.settle()
-        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.needsTheName, asked)] })
-        await bench.staysAsking()
-        bench.time.advance(by: .seconds(2))
-        await bench.say("Versailles, \(words)")
-        await bench.settle()
-        #expect(await bench.runs())
-        #expect(bench.silencer?.log == [], "the sound is left alone where the name is enough")
-        await bench.end(turn)
-    }
-
-    @Test("a screen that seems to give orders, or a request that may be the computer's, silences it: what is said then is from the room", arguments: [
-        ("Fechar documento", "confirmar", 0.35 as Double?), ("Excluir permanentemente", "pode apagar", 0.35), ("Enviar", "confirmar", nil),
-    ])
-    func silencedForTheQuestion(label: String, words: String, injection: Double?) async {
-        let bench = Bench([label], injection: injection, silencing: .silent)
-        bench.playback.play(true)
-        let turn = await bench.ask(inDoubt: injection == nil ? .partly : nil)
+        let turn = await bench.ask(inDoubt: question.inDoubt)
         await bench.listening()
         #expect(await waitUntil { bench.silencer?.log == ["silence"] })
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == SpokenMessages.answerByVoice(saying: Bench.yes) })
         await bench.say(words)
         await bench.settle()
         #expect(await bench.runs())
@@ -281,33 +262,33 @@ struct AnswerByVoiceTests {
     }
 
     @Test("on a call, or with no volume to lower, neither the word nor the name approves, and the pill says what to do", arguments: [
-        (SoundSilence.inACall, AnswerSetAside.mayBeTheCall), (.impossible, .mayBeTheComputer),
-    ])
-    func soundThatIsLeft(silence: SoundSilence, reason: AnswerSetAside) async {
-        let bench = Bench(["Excluir permanentemente"], injection: 0.35, silencing: silence)
+        (SoundSilence.inACall as SoundSilence?, AnswerSetAside.mayBeTheCall), (.impossible, .mayBeTheComputer), (nil, .mayBeTheComputer),
+    ], ["Enviar", "Pagar agora", "Excluir permanentemente"])
+    func soundThatIsLeft(_ sound: (silence: SoundSilence?, reason: AnswerSetAside), label: String) async {
+        let bench = Bench([label], silencing: sound.silence)
         bench.playback.play(true)
         let turn = await bench.ask()
         await bench.listening()
-        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(reason, Bench.delete) }, "from the start")
-        for (count, words) in ["pode apagar", "Versailles, pode apagar"].enumerated() {
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(sound.reason) }, "from the start")
+        for (count, words) in ["sim", "Versailles, sim"].enumerated() {
             await bench.say(words)
             await bench.settle()
             #expect(await waitUntil { await bench.overlay.hints.count == count + 1 })
             bench.time.advance(by: .seconds(2))
         }
-        #expect(await Set(bench.overlay.hints) == [Bench.line(reason, Bench.delete)])
+        #expect(await Set(bench.overlay.hints) == [Bench.line(sound.reason)])
         await bench.staysAsking()
         // The person does what it says, and says it again.
-        bench.playback.play(false)
+        await bench.plays(false)
         bench.time.advance(by: .seconds(3))
-        await bench.say("pode apagar")
+        await bench.say("sim")
         await bench.settle()
         #expect(await bench.runs(), "at the first time")
         await bench.end(turn)
     }
 
     /// What the computer plays reaches nobody else: `isAnySoundPlaying` says no for headphones and for a muted output.
-    @Test("with headphones, or on a call muted before the question, the first word counts", arguments: ["pode apagar", "Versailles, pode apagar"])
+    @Test("with headphones, or on a call muted before the question, the first word counts", arguments: ["sim", "Versailles, sim"])
     func nothingHeardInTheRoom(words: String) async {
         let bench = Bench(["Excluir permanentemente"], injection: 0.35, silencing: .inACall)
         let turn = await bench.ask()
@@ -320,12 +301,12 @@ struct AnswerByVoiceTests {
     }
 
     @Test("on a call, with a request nobody doubts, the name proves nothing: the other end may say it too", arguments: [
-        ("Enviar", "confirmar"), ("Pagar agora", "pode pagar"), ("Compartilhar", "confirmar"), ("Excluir", "confirmar"), ("Instalar", "confirmar"),
-        ("Excluir permanentemente", "pode apagar"),
+        ("Enviar", "sim"), ("Pagar agora", "pode pagar"), ("Compartilhar", "confirmar"), ("Excluir", "confirmar"), ("Instalar", "confirmar"),
+        ("Excluir permanentemente", "sim"),
     ], [(true as Bool?, AnswerSetAside.mayBeTheCall), (nil, .mayBeTheComputer)])
     func theNameOnACall(_ question: (label: String, words: String), _ call: (known: Bool?, reason: AnswerSetAside)) async {
         let bench = Bench([question.label], silencing: .silent, call: call.known)
-        let line = Bench.line(call.reason, question.label == "Excluir permanentemente" ? Bench.delete : Bench.confirm)
+        let line = Bench.line(call.reason)
         bench.playback.play(true)
         let turn = await bench.ask()
         await bench.listening()
@@ -346,18 +327,16 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
     }
 
-    @Test("where the system does not say what plays, the pill asks for the shortcut, if it answers", arguments: [
-        ("⌥Espaço" as String?, nil as Double?, AnswerSetAside.cannotTell), (nil, nil, .mayBeTheComputer), ("⌥Espaço", 0.35, .mayBeTheComputer),
-    ])
-    func nobodyCanTell(shortcut: String?, injection: Double?, reason: AnswerSetAside) async {
-        let bench = Bench(["Fechar documento"], injection: injection, shortcut: shortcut, silencing: .impossible, call: nil)
+    @Test("where the system does not say what plays, the pill says so, and the name is no proof", arguments: ["Enviar", "Fechar documento"])
+    func nobodyCanTell(label: String) async {
+        let bench = Bench([label], silencing: .impossible, call: nil)
         bench.playback.play(nil)
         let turn = await bench.ask()
         await bench.listening()
-        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(reason) }, "from the start")
-        await bench.say("Versailles, confirmar")
+        #expect(await waitUntil { await bench.overlay.invitations.last?.text == Bench.line(.cannotTell) }, "from the start")
+        await bench.say("Versailles, sim")
         await bench.settle()
-        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(reason)] })
+        #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.cannotTell)] })
         await bench.staysAsking()
         await bench.end(turn)
     }
@@ -367,9 +346,7 @@ struct AnswerByVoiceTests {
         let bench = Bench(call: true)
         bench.playback.play(true)
         let turn = await bench.ask(.wakePhrase)
-        var answer = LoopTestFixtures.transcript("confirmar")
-        (answer.origin, answer.soundWhileSaid, answer.measured) = (.wakePhrase, true, measured)
-        await bench.coordinator.handleTranscript(answer)
+        await bench.coordinator.handleTranscript(bench.said("confirmar", .wakePhrase, measured: measured))
         if approves { #expect(await bench.runs()) } else {
             #expect(await waitUntil { await bench.overlay.hints == [Bench.line(.mayBeTheCall)] })
             await bench.staysAsking()
@@ -389,12 +366,14 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
     }
 
-    @Test("the word alone refuses, in silence or not", arguments: ["cancelar", "cancela", "não", "cancel"], [true, false])
+    @Test("the word alone refuses, in silence or not", arguments: [
+        "cancelar", "cancela", "não", "cancel", "não apaga não", "cancela isso aí", "não, obrigado", "espera", "deixa pra lá", "sim, mas não", "wait",
+    ], [true, false])
     func refuses(words: String, playing: Bool) async {
         let bench = Bench()
         let turn = await bench.ask()
         await bench.listening()
-        bench.playback.play(playing)
+        await bench.plays(playing)
         await bench.say(words)
         await bench.settle()
         await turn.value
@@ -403,7 +382,7 @@ struct AnswerByVoiceTests {
     }
 
     @Test("what is no answer leaves the question", arguments: [
-        "Sim.", "sim", "pode", "ok", "yes", "confirmar presença no evento", "cancela a reunião de amanhã", "confirm the booking",
+        "ok", "confirmar presença no evento", "cancela a reunião de amanhã", "confirm the booking",
     ])
     func noAnswer(words: String) async {
         let bench = Bench()
@@ -433,27 +412,27 @@ struct AnswerByVoiceTests {
 
     // MARK: Whose voice
 
-    @Test("over sound, only a voice in the room approves with no name; the pill says why each time, and the question gets its time again once", arguments: [
-        (Bench.Heard.room as Bench.Heard?, true), (.overNothing, false), (.noProof, false), (nil, false),
-    ])
-    private func overSound(heard: Bench.Heard?, approves: Bool) async {
+    /// `overNothing`: the comparison heard no sound, and the system says there was. Who disagrees proves nothing.
+    @Test("over sound, only a voice in the room approves, with the name or without it; the pill says why each time, and the question gets its time again once",
+          arguments: [(Bench.Heard.room as Bench.Heard?, true), (.overNothing, false), (.noProof, false), (nil, false)], ["confirmar", "Versailles, sim"])
+    private func overSound(_ voice: (heard: Bench.Heard?, approves: Bool), words: String) async {
         let bench = Bench()
         let turn = await bench.ask()
         await bench.listening()
-        bench.playback.play(true)
-        await bench.say("confirmar", heard: heard)
+        await bench.plays(true)
+        await bench.say(words, heard: voice.heard)
         await bench.settle()
-        if approves {
+        if voice.approves {
             #expect(await bench.runs())
         } else {
             for count in 1...3 {
                 #expect(await waitUntil { await bench.overlay.hints.count == count })
                 bench.time.advance(by: .seconds(2))
-                if count < 3 { await bench.say("confirmar", heard: heard) }
+                if count < 3 { await bench.say(words, heard: voice.heard) }
                 await bench.settle()
             }
             await bench.staysAsking()
-            #expect(await Set(bench.overlay.hints) == [Bench.line(.needsTheName)])
+            #expect(await Set(bench.overlay.hints) == [Bench.line(voice.heard == nil ? .unknownStart : .mayBeTheComputer)])
             #expect(await bench.overlay.moreTime == bench.overlay.confirmationRequests.map(\.id))
         }
         await bench.end(turn)
@@ -625,10 +604,11 @@ struct AnswerByVoiceTests {
     // MARK: The conversation
 
     @Test("in a conversation the same words answer", arguments: [
-        ("confirmar", ConversationSound.silence, nil as Bench.Heard?, true), ("confirm", .silence, nil, true), ("pode mandar", .silence, nil, true),
-        ("sim", .silence, nil, false), ("confirmar presença no evento", .silence, nil, false),
+        ("confirmar", ConversationSound.silence, Bench.Heard.noProof as Bench.Heard?, true), ("confirm", .silence, .noProof, true),
+        ("pode mandar", .silence, .noProof, true), ("sim", .silence, .noProof, true), ("sim", .silence, .overNothing, true), ("sim", .silence, nil, false),
+        ("confirmar presença no evento", .silence, .noProof, false),
         ("confirmar", .playing, nil, false), ("confirmar", .playing, .noProof, false), ("confirmar", .playing, .room, true),
-        ("confirm", .playing, .overNothing, true), ("sim", .playing, .overNothing, false), ("sim", .playing, .room, false),
+        ("confirm", .playing, .overNothing, false), ("sim", .playing, .overNothing, false), ("sim", .playing, .room, true),
     ])
     private func conversation(words: String, sound: ConversationSound, heard: Bench.Heard?, approves: Bool) async {
         let bench = Bench()
@@ -650,29 +630,17 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
     }
 
-    @Test("over a paused video the name answers too")
-    func byNameOverAPausedVideo() async {
-        let bench = Bench()
-        bench.playback.play(true)
-        let turn = await bench.ask()
-        await bench.listening()
-        await bench.say("Versailles, confirmar", heard: .overNothing)
-        await bench.settle()
-        #expect(await bench.runs())
-        await bench.end(turn)
-    }
-
     /// The output it left open is no sound for whoever looks at what comes out of it (`isAnySoundPlaying`).
     @Test("a paused video is silence: it answers a deletion for good and what a video may have asked", arguments: [
-        ("Excluir permanentemente", "pode apagar", RequestOrigin.shortcut, nil as ConversationSound?),
-        ("Delete permanently", "yes, delete", .shortcut, nil), ("Enviar", "confirmar", .openMicrophone, .playing),
+        ("Excluir permanentemente", "sim", RequestOrigin.shortcut, nil as ConversationSound?),
+        ("Delete permanently", "yes, delete", .shortcut, nil), ("Enviar", "sim", .openMicrophone, .playing),
     ])
     func overAPausedVideo(label: String, words: String, origin: RequestOrigin, conversation: ConversationSound?) async {
         for name in ["", "Versailles, "] {
             let bench = Bench([label])
             bench.playback.play(true)
             let turn = await bench.ask(origin, conversation: conversation)
-            bench.playback.play(false)
+            await bench.plays(false)
             if conversation == nil {
                 await bench.listening()
                 await bench.say(name + words, heard: .overNothing)
@@ -681,7 +649,7 @@ struct AnswerByVoiceTests {
                 bench.time.advance(by: .seconds(1))
                 var said = LoopTestFixtures.transcript(words)
                 said.origin = name.isEmpty ? .openMicrophone : .wakePhrase
-                said.conversation = conversation
+                said.conversation = .silence
                 said.wordTimes = bench.times(of: words, .overNothing)
                 await bench.coordinator.handleTranscript(said)
             }
@@ -692,23 +660,21 @@ struct AnswerByVoiceTests {
 
     // MARK: Measured when it was heard
 
-    /// What the microphone said of an answer called by name over sound. A deletion for good takes the act in any case.
-    @Test("by name over sound, only what is known to be the computer's is set aside", arguments: [
-        (MeasuredVoice.silence as MeasuredVoice?, true), (.room, true), (nil, true), (.partly, true), (.mixed, false), (.loudspeaker, false),
-    ], [("Enviar", "confirmar", true), ("Send", "confirm", true), ("Excluir permanentemente", "confirmar", false),
-        ("Excluir permanentemente", "pode apagar", true), ("Delete permanently", "confirm", false), ("Delete permanently", "yes, delete", true)])
-    func measuredByName(_ voice: (measured: MeasuredVoice?, counts: Bool), _ question: (label: String, words: String, areTheWords: Bool)) async {
+    /// What the microphone said of an answer called by name over sound: a video says the name too.
+    @Test("by name over sound, only what is known to come from the room counts", arguments: [
+        (MeasuredVoice.room as MeasuredVoice?, true), (.silence, false), (nil, false), (.partly, false), (.mixed, false), (.loudspeaker, false),
+    ], [("Enviar", "sim"), ("Pagar agora", "pode pagar"), ("Excluir permanentemente", "sim"), ("Delete permanently", "yes, delete")])
+    func measuredByName(_ voice: (measured: MeasuredVoice?, counts: Bool), _ question: (label: String, words: String)) async {
         let bench = Bench([question.label])
         let turn = await bench.ask()
-        bench.playback.play(true)
+        await bench.plays(true)
         await bench.coordinator.handleTranscript(bench.said(question.words, .wakePhrase, measured: voice.measured))
-        if voice.counts, question.areTheWords {
+        if voice.counts {
             #expect(await bench.runs())
             #expect(await bench.overlay.hints.isEmpty)
         } else {
             await bench.staysAsking()
-            // What this Mac said, and is no answer, is not told to anybody.
-            #expect(await bench.overlay.hints.count == (voice.measured == .loudspeaker && !question.areTheWords ? 0 : 1))
+            #expect(await bench.overlay.hints.count == 1)
         }
         await bench.end(turn)
     }
@@ -721,21 +687,14 @@ struct AnswerByVoiceTests {
         await bench.coordinator.handleTranscript(bench.said("confirmar", .openMicrophone, measured: .room))
         #expect(await bench.runs())
         await bench.end(turn)
-        for words in ["sim", "ok", "yes"] {
-            let bench = Bench()
-            let turn = await bench.ask()
-            await bench.coordinator.handleTranscript(bench.said(words, .openMicrophone, measured: .silence))
-            await bench.staysAsking()
-            await bench.end(turn)
-        }
         // What a video may have asked for is answered by whoever is here: the proof is of the answer, not of the request.
         let video = Bench()
         video.playback.play(true)
         let asked = await video.ask(.openMicrophone, conversation: .playing)
         await video.coordinator.handleTranscript(video.said("confirmar", .openMicrophone, measured: .partly))
         await video.staysAsking()
-        video.playback.play(false)
-        await video.coordinator.handleTranscript(video.said("confirmar", .openMicrophone, measured: .silence))
+        await video.plays(false)
+        await video.coordinator.handleTranscript(video.said("confirmar", .openMicrophone, measured: .silence, overSound: false))
         #expect(await video.runs())
         await video.end(asked)
     }
@@ -755,8 +714,8 @@ struct AnswerByVoiceTests {
                 }
             }
             // Silence is of the whole Mac, and not of the words alone.
-            if proof == .silence { bench.playback.play(false) }
-            await bench.coordinator.handleTranscript(bench.said("pode mandar", .openMicrophone, measured: proof))
+            if proof == .silence { await bench.plays(false) }
+            await bench.coordinator.handleTranscript(bench.said("pode mandar", .openMicrophone, measured: proof, overSound: proof == .room))
             #expect(await bench.runs(), "\(proof)")
             await bench.end(turn)
         }
@@ -829,7 +788,7 @@ struct AnswerByVoiceTests {
         let turn = await bench.ask()
         await bench.listening()
         #expect(await waitUntil { await !bench.overlay.invitations.isEmpty })
-        #expect(await bench.overlay.invitations.first?.text == SpokenMessages.answerByVoice(saying: Bench.confirm))
+        #expect(await bench.overlay.invitations.first?.text == SpokenMessages.answerByVoice(saying: Bench.yes))
         #expect(await bench.overlay.invitations.first?.question == bench.overlay.confirmationRequests.first?.id)
         for count in 1...2 {
             #expect(await waitUntil { await bench.recognizer.sessions.count == count })
@@ -841,10 +800,6 @@ struct AnswerByVoiceTests {
         await bench.end(turn)
         #expect(SpokenMessages.answerByVoice(saying: "pode apagar", preferredLanguages: ["pt-BR"]) == "Diga “pode apagar” ou “cancelar”")
         #expect(SpokenMessages.answerByVoice(saying: "confirm", preferredLanguages: ["en-US"]) == "Say “confirm” or “cancel”")
-        #expect(SpokenMessages.answerByVoice(saying: "confirmar", after: "Versailles", preferredLanguages: ["pt-BR"])
-            == "Diga “Versailles, confirmar” ou “cancelar”")
-        #expect(SpokenMessages.answerByVoice(saying: "confirm", after: "Versailles", preferredLanguages: ["en-US"])
-            == "Say “Versailles, confirm” or “cancel”")
         #expect(SpokenMessages.answerWithTheShortcut("Fn+Control", saying: "pode apagar", preferredLanguages: ["pt-BR"])
             == "Segure Fn+Control e diga “pode apagar”")
         #expect(SpokenMessages.answerWithTheShortcut("Fn+Control", saying: "yes, delete", preferredLanguages: ["en-US"])
@@ -853,12 +808,13 @@ struct AnswerByVoiceTests {
 
     @Test("a line about an answer set aside says what to do", arguments: AnswerSetAside.allCases)
     func whatToDo(_ reason: AnswerSetAside) {
-        for (language, words) in [("pt-BR", "pode apagar"), ("en-US", "yes, delete")] {
-            #expect(reason.line(saying: words, name: "Versailles", preferredLanguages: [language]).contains("\(words)”"), "the words are always there")
+        for (language, words) in [("pt-BR", "sim"), ("en-US", "yes")] {
+            let line = reason.line(saying: words, preferredLanguages: [language])
+            #expect(line.contains("\(words)”") == (reason != .onlyByHand), "a voice answers with them, and what only a hand answers names none")
         }
-        #expect(AnswerSetAside.mayBeTheCall.line(saying: "confirmar", name: "Versailles", preferredLanguages: ["pt-BR"])
+        #expect(AnswerSetAside.mayBeTheCall.line(saying: "confirmar", preferredLanguages: ["pt-BR"])
             == "Silencie a chamada e diga “confirmar”, ou clique")
-        #expect(AnswerSetAside.mayBeTheCall.line(saying: "confirm", name: "Versailles", preferredLanguages: ["en-US"])
+        #expect(AnswerSetAside.mayBeTheCall.line(saying: "confirm", preferredLanguages: ["en-US"])
             == "Mute the call and say “confirm”, or click")
     }
 }

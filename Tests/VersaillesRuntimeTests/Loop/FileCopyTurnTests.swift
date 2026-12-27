@@ -14,6 +14,7 @@ struct FileCopyTurnTests {
     private struct Silent: MediaPlaybackProbing {
         func isAudioPlaying() async -> Bool? { false }
         func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
     }
 
     private struct Clipboard: StepGateContextEnrichmentProvider {

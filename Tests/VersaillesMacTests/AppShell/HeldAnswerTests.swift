@@ -382,7 +382,7 @@ struct HeldAnswerTests {
     }
 
     /// What the pill says to a "sim".
-    private static let notTheWords = AnswerSetAside.notTheWords.line(saying: SpokenMessages.isPortuguese() ? "confirmar" : "confirm", name: "Versailles")
+    private static let notTheWords = AnswerSetAside.notTheWords.line(saying: AnswerGate.words(portuguese: SpokenMessages.isPortuguese()))
 
     @Test("pressing again while the first microphone closes answers too, one microphone at a time")
     func pressingAgain() async {

@@ -188,10 +188,19 @@ enum RequestStopSpotter {
             let count = WakeText.tokens(in: text).count - WakeText.tokens(in: answer).count
             return .answer(.init(words: answer, isByName: true, first: max(0, count - 1)), isOver: isFinal)
         }
-        if let called, ConfirmationMatcher.isAnswer(called, to: question?.act) { return byName(called) }
-        guard let question else { return reading(of: text, isFinal: isFinal) }
-        if let answer = answerAlone(in: text, pauses: pauses, question: question) { return .answer(answer, isOver: isFinal) }
-        let reading = reading(of: text, isFinal: isFinal, isAsked: true)
+        let reading = reading(of: text, isFinal: isFinal, isAsked: question != nil)
+        // "Cancela isso" ends the whole request, and not only what is asked.
+        func answers(_ words: String) -> Bool {
+            ConfirmationMatcher.isAnswer(words, to: question?.act) || question != nil && reading != .command(.stop) && ConfirmationMatcher.isRefusal(words)
+        }
+        if let called, answers(called) {
+            if question != nil, let no = ConfirmationMatcher.refusal(before: called, in: text) {
+                return .answer(.init(words: no, isByName: true, first: 0), isOver: isFinal)
+            }
+            return byName(called)
+        }
+        guard let question else { return reading }
+        if let answer = answerAlone(in: text, pauses: pauses, question: question), answers(answer.words) { return .answer(answer, isOver: isFinal) }
         // "Versailles, não, o da Débora": with the question on the screen, nobody else hears who asked by name.
         if reading == .nothing, let called, question.act?.isCorrected(by: called) == true { return byName(called) }
         return reading
@@ -856,13 +865,18 @@ public actor StopOnlyListener: StopOnlyListening {
     private func spoken(_ answer: ContinuousCommandSpotter.HeardAnswer) -> (SpokenAnswer, AnswerID)? {
         guard arrivals.indices.contains(answer.first) else { return nil }
         let since = arrivals[answer.first]
-        var began = since - Self.recognitionDelay, isGuessed = true
-        if let start = times.map({ $0[answer.first] }) ?? wordsStart.voice, let now = hostTime?(), now >= start {
-            began = clock.now() - .nanoseconds(Int64(clamping: now - start)) - Self.wordStartError
+        var began = since - Self.recognitionDelay, ended: ContinuousClock.Instant?, isGuessed = true
+        let times = times.map { Array($0[answer.first...]) }
+        // The voice that the microphone heard begin is that of the first word.
+        let voice = answer.first == 0 ? wordsStart.voice : nil
+        if let start = times.map({ Transcript.earliestStart(of: $0, voice: voice) }) ?? voice, let now = hostTime?(), now >= start {
+            let time = clock.now()
+            began = time - .nanoseconds(Int64(clamping: now - start)) - Self.wordStartError
+            ended = times?.last.map { $0 < now ? time - .nanoseconds(Int64(clamping: now - $0)) : time }
             isGuessed = false
         }
-        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, isGuessed: isGuessed,
-                             wordTimes: times.map { Array($0[answer.first...]) }, question: question?.id),
+        return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
+                             wordTimes: times, question: question?.id),
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))
     }
 

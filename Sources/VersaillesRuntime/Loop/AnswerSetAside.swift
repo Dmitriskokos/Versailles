@@ -1,34 +1,48 @@
 import Foundation
 import VersaillesCore
 
+/// What became of words said with the shortcut held over a question.
+public enum HeldAnswerEnding: Hashable, Sendable {
+    /// They answered it, or the question said how to answer.
+    case taken
+    /// They are no answer: a new request.
+    case request
+    /// They answer a question whose time was over: nothing is done.
+    case expired
+    /// The question was answered or cancelled meanwhile: they are nobody's.
+    case closed
+}
+
 /// Why a yes to the question on the screen did not count. The pill says it each time, with what to say instead.
 enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
     /// It came out of this computer.
     case loudspeaker
     /// It was said before there was a question.
     case saidBeforeTheQuestion
-    /// Nobody knows when it began, and what is asked cannot be taken back.
+    /// Nobody knows when it began, or what was told of it cannot be.
     case unknownStart
     /// Somebody refused while it was said or weighed.
     case refusedToo
-    /// "Sim" to somebody else, or "confirmar" where the act has to be said.
+    /// "Ok", or "confirma?" to somebody else.
     case notTheWords
-    /// Sound is playing: after the name, it counts.
-    case needsTheName
     /// Sound was playing, and now is not.
     case saidOverSound
-    /// Sound is playing, only the room counts, and the output has no volume the app can lower.
+    /// Sound is playing, and the output has no volume the app can lower.
     case mayBeTheComputer
-    /// Somebody is on a call, whose sound is left alone, and only the room counts, whatever is asked.
+    /// Somebody is on a call, whose sound is left alone.
     case mayBeTheCall
-    /// The system does not say whether sound plays: there is nothing to mute, and a hand on the keys is a proof.
+    /// Nobody knows whether sound plays, or who listened does not agree.
     case cannotTell
+    /// It was typed, and what is asked may have been written by the screen.
+    case onlyByHand
 
     /// Whether somebody may be there, trying to answer: a video does not keep the question open.
     var isSomebodyTrying: Bool { self != .loudspeaker }
+    /// Whether words measured to come from the room would have been enough.
+    var isAboutSound: Bool { [.saidOverSound, .mayBeTheComputer, .mayBeTheCall, .cannotTell].contains(self) }
 
-    /// One line. `words`: what answers the question. `name`: what the app is called by.
-    func line(saying words: String, name: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+    /// One line. `words`: what answers the question.
+    func line(saying words: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         let portuguese = SpokenMessages.isPortuguese(preferredLanguages)
         return switch self {
         case .loudspeaker: portuguese ? "Isso saiu do computador. Diga você: “\(words)”" : "That came from the computer. Say “\(words)” yourself"
@@ -36,11 +50,11 @@ enum AnswerSetAside: String, Hashable, Sendable, CaseIterable {
         case .unknownStart: portuguese ? "Não ouvi o começo. Diga de novo: “\(words)”" : "I missed the beginning. Say again: “\(words)”"
         case .refusedToo: portuguese ? "Ouvi um “não” junto. Diga de novo: “\(words)”" : "I heard a “no” too. Say again: “\(words)”"
         case .notTheWords: portuguese ? "Ouvi. Para confirmar, diga “\(words)”" : "I heard you. To confirm, say “\(words)”"
-        case .needsTheName: portuguese ? "Há som tocando. Diga “\(name), \(words)”" : "Sound is playing. Say “\(name), \(words)”"
         case .saidOverSound: portuguese ? "Havia som tocando. Diga de novo: “\(words)”" : "Sound was playing. Say again: “\(words)”"
         case .mayBeTheComputer: portuguese ? "Silencie o som e diga “\(words)”, ou clique" : "Mute the sound and say “\(words)”, or click"
         case .mayBeTheCall: portuguese ? "Silencie a chamada e diga “\(words)”, ou clique" : "Mute the call and say “\(words)”, or click"
-        case .cannotTell: portuguese ? "Segure o atalho e diga “\(words)”, ou clique" : "Hold the shortcut and say “\(words)”, or click"
+        case .cannotTell: portuguese ? "Não sei se há som tocando. Diga “\(words)” ou clique" : "I can't tell if sound is playing. Say “\(words)” or click"
+        case .onlyByHand: portuguese ? "Para isto, clique no botão" : "For this one, click the button"
         }
     }
 }

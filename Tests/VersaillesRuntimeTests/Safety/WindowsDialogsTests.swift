@@ -214,7 +214,7 @@ struct WindowsDialogsTests {
             #expect(request.summary.contains("convite.png") && (request.summary.contains("Lixeira") || request.summary.contains("Recycle Bin")), "\(request.summary)")
             // The step is the one that came: only the reading of it changes.
             #expect(request.step.action == .press(combo))
-            #expect(SpokenApproval.terms(for: request, evaluation: evaluation, given: []) == ["apagar"], "\(combo)")
+            #expect(AnswerGate.terms(for: request, evaluation: evaluation, given: []) == ["apagar"], "\(combo)")
             #expect(DeletingKeyGuard.deletes(combo, on: snapshot, of: .windows))
             // After the yes, it goes only if it is still that file.
             #expect(ItemsToDelete(ActionStep(id: UUID(), action: .press(combo), origin: .planner), focus: row, told: nil, on: snapshot, of: .windows) != nil)

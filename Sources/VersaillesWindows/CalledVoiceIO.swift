@@ -290,14 +290,14 @@ final class CalledVoiceIO: VoiceIO, @unchecked Sendable {
         }
         guard saidFor == .anybody, heard.isFinal else { return transcript }
         if StopPhrases.isStop(normalized: TextNormalizer.normalize(heard.text), config: .default) { return transcript }
-        let playsNow = await soundPlaying()
-        let playing = lock.withLock { heardSound } || playsNow
         if isAnswer {
-            // An answer keeps its own proof of who said it: over sound, what the microphone says of these very words. In silence it is
-            // the question that knows, which listened the whole time it was there.
-            if playing { (transcript.soundWhileSaid, transcript.measured) = (true, await measure(heard)) }
+            // An answer keeps its own proof of who said it: over sound, what the microphone says of these very words. What plays by now is
+            // no sound of theirs, and what began while they were said is for the question to know, which listened the whole time it was there.
+            if lock.withLock({ heardSound }) { (transcript.soundWhileSaid, transcript.measured) = (true, await measure(heard)) }
             return transcript
         }
+        let playsNow = await soundPlaying()
+        let playing = lock.withLock { heardSound } || playsNow
         // What ran of a sentence is not judged again: only the rest is, by `live`.
         let isForIt = acted ? true : await isRequest(heard.text, playing)
         // The conversation ended meanwhile: what was said in it is let go.

@@ -69,9 +69,9 @@ public struct SafetyEvaluation: Sendable, Hashable, Codable {
     public var summary: String
     /// The question with text of the screen in it, for the pill alone (`ConfirmationQuestion.shown`). Never encoded.
     public var shown: String?
-    /// Only the button, or a voice proven to be in the room (`SpokenApproval`).
+    /// The screen tried to give orders, and may have written what is typed: only the button approves it, or a voice (`AnswerGate`).
     public var requiresPhysicalConfirmation: Bool
-    /// The name before the words may stand for that proof.
+    /// False when nobody knows what the step acts on, for which what is typed approves nothing either.
     public var voiceConfirmationAllowed: Bool
     public var sessionRememberAllowed: Bool
 

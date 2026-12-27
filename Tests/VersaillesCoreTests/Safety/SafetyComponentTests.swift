@@ -105,41 +105,10 @@ import VersaillesTestSupport
     #expect(request.risk == .medium)
 }
 
-@Test func confirmationResponseEvaluatorEnforcesParameterizedHighRiskVoiceApproval() {
-    let evaluation = SafetyEvaluation(
-        verdict: .confirm,
-        risk: .high,
-        reasons: [.payment],
-        summary: "Confirm payment",
-        requiresPhysicalConfirmation: false,
-        voiceConfirmationAllowed: true,
-        sessionRememberAllowed: false
-    )
-
-    #expect(!ConfirmationResponseEvaluator.isApprovalText("sim", evaluation: evaluation, expectedTerms: ["R$ 157", "operadora X"]))
-    #expect(ConfirmationResponseEvaluator.isApprovalText(
-        "confirmo pagar R$ 157 para a operadora X",
-        evaluation: evaluation,
-        expectedTerms: ["R$ 157", "operadora X"]
-    ))
-    #expect(ConfirmationResponseEvaluator.isRejectionText("não, cancela"))
-}
-
-/// Whose words they are is asked apart (`SpokenApproval`).
-@Test func confirmationResponseEvaluatorReadsOnlyTheWords() {
-    let evaluation = SafetyEvaluation(
-        verdict: .confirm,
-        risk: .low,
-        reasons: [.contaminatedSession],
-        summary: "Confirm low-risk action",
-        requiresPhysicalConfirmation: true,
-        voiceConfirmationAllowed: false,
-        sessionRememberAllowed: false
-    )
-
-    #expect(ConfirmationResponseEvaluator.isApprovalText("confirmo", evaluation: evaluation, expectedTerms: []))
-    #expect(!ConfirmationResponseEvaluator.isApprovalText("cancela", evaluation: evaluation, expectedTerms: []))
-    #expect(ConfirmationResponseEvaluator.isRejectionText("para"))
+@Test func theVerbOfAnAnswerIsReadAsTheAct() {
+    for (words, terms, read) in [("Pode mandar", ["enviar"], "pode enviar"), ("yes, delete", ["apagar"], "yes, apagar"), ("pode mandar", ["apagar"], "pode mandar")] {
+        #expect(ConfirmationResponseEvaluator.sayingTheTerms(words, terms) == read)
+    }
 }
 
 @Test func killSwitchDoubleEscapeStopsAndUserInputPauses() {

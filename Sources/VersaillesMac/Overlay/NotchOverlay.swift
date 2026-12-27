@@ -234,7 +234,9 @@ public final class NotchOverlay: Overlay {
         return !panel.contains(CGPoint(x: mouseDown.x, y: primaryTop - mouseDown.y))
     }
 
-    public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
+    public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool { await requestConfirmation(request) {} }
+
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
         cancelActionHold()
         cancelErrorExpiry()
         var presentation: UUID?
@@ -250,6 +252,7 @@ public final class NotchOverlay: Overlay {
             presentedQuestion = request.id
             signals.invitation = invitation?.question == request.id ? invitation?.text : nil
             render()
+            onScreen()
         }
         if let presentation, presentation == presentedToken {
             presentedToken = nil

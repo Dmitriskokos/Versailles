@@ -18,6 +18,8 @@ public protocol Overlay: Sendable {
     func showPointerIntent(at point: Point) async
     /// Requests user confirmation and returns false when it expires or is denied.
     func requestConfirmation(_ request: ConfirmationRequest) async -> Bool
+    /// The same. `onScreen` is called once it can be read: no voice answers it before that. By default, at once.
+    func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool
     /// Adds one line to the question on the screen, if there is one: how to answer it. The question stays as it is.
     func showConfirmationHint(_ text: String) async
     /// Says under the question `question`, from its start, that it can be answered by voice; nil takes that back. Kept for
@@ -35,6 +37,11 @@ public protocol Overlay: Sendable {
 }
 
 extension Overlay {
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        onScreen()
+        return await requestConfirmation(request)
+    }
+
     public func showConfirmationHint(_ text: String) async {}
     public func inviteSpokenAnswer(_ text: String?, to question: UUID) async {}
     public func giveMoreTime(to question: UUID, until deadline: Date) async {}

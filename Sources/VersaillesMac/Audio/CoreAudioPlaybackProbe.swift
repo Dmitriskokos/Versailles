@@ -108,7 +108,7 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
     /// either, and in some versions of macOS a capture may hear nothing at all.
     static func mayBeUnheard(_ reading: PlayedSilence.Reading) -> String? {
         guard #available(macOS 14.2, *), let playing = playingProcesses() else { return "unknown" }
-        return mayBeUnheard(playing.map { (isOnACall($0), path(of: $0)) }, reading, displayStaysOn: displayStaysOn)
+        return mayBeUnheard(playing.map { (isOnACall($0) == true, path(of: $0)) }, reading, displayStaysOn: displayStaysOn)
     }
 
     /// Browsers keep an output open for 5 s after the last sound, and alerts are short: more than this is somebody listening.
@@ -158,18 +158,25 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         return processObjects()?.contains { counts(output(of: $0), as: .anySound) { isMedia($0) } }
     }
 
-    /// Whether what plays is somebody on a call. Nil when the system cannot say.
+    /// Whether what plays is somebody on a call. Nil when the system cannot say, as of a browser that may be in one.
     public static func isInACall() -> Bool? {
         guard #available(macOS 14.2, *) else { return nil }
-        return playingProcesses()?.contains(where: isOnACall)
+        return isInACall(playingProcesses()?.map(isOnACall), isAudible: { anotherProcessIsAudible() })
+    }
+
+    /// `playing`: whether each process that plays is on a call. Of one that may be, only what the microphone hears could answer here.
+    static func isInACall(_ playing: [Bool?]?, isAudible: () -> Bool?) -> Bool? {
+        guard let playing else { return nil }
+        if playing.contains(true) { return true }
+        return playing.contains(nil) && isAudible() != false ? nil : false
     }
 
     @available(macOS 14.2, *)
-    private static func isOnACall(_ process: AudioObjectID) -> Bool {
+    private static func isOnACall(_ process: AudioObjectID) -> Bool? {
         isOnACall(bundleID: bundleID(of: process), capturing: isCapturing(process),
                   // Not known who captures: it may be this one.
                   isHeardByItsApp: { app in processObjects()?.contains { bundleID(of: $0)?.hasPrefix(app) == true && isCapturing($0) } ?? true },
-                  keepsTheMacAwake: { keepsTheMacAwake(path(of: process)) })
+                  keepsTheMacAwake: { keepsTheMacAwake(path(of: process)) }, isConnected: { isConnected(path(of: process)) })
     }
 
     @available(macOS 14.2, *)
@@ -177,20 +184,49 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
 
     /// Whether a process that plays is on a call. An app for calls may keep its output open the whole day: it is on one while any part of
     /// it hears the microphone, or while it keeps the Mac awake, as when the person only listens. `isHeardByItsApp`: given the beginning
-    /// of the identifiers of the app.
-    static func isOnACall(bundleID: String?, capturing: Bool, isHeardByItsApp: (String) -> Bool, keepsTheMacAwake: () -> Bool) -> Bool {
+    /// of the identifiers of the app. `isConnected`: to somebody else, whoever has the microphone; nil when the system does not say.
+    /// Nil for a browser when nobody knows what its page is: a call with the microphone closed, or a film.
+    static func isOnACall(bundleID: String?, capturing: Bool, isHeardByItsApp: (String) -> Bool, keepsTheMacAwake: () -> Bool,
+                          isConnected: () -> Bool? = { false }) -> Bool? {
         if capturing { return true }
-        guard let bundleID, let app = callApps.first(where: { bundleID.hasPrefix($0) }) else { return false }
-        // Those of the system only play in a call, and the microphone may be another service's.
-        return app.hasPrefix("com.apple.") || isHeardByItsApp(app) || keepsTheMacAwake()
+        let isConnected = isConnected()
+        if isConnected == true { return true }
+        guard let bundleID else { return false }
+        if let app = callApps.first(where: { bundleID.hasPrefix($0) }) {
+            // Those of the system only play in a call, and the microphone may be another service's.
+            return app.hasPrefix("com.apple.") || isHeardByItsApp(app) || keepsTheMacAwake()
+        }
+        let id = bundleID.lowercased()
+        if browsersThatDoNotSay.contains(where: id.hasPrefix) { return nil }
+        return KnownApplications.browserBundlePrefixes.contains(where: id.hasPrefix) ? isConnected : false
     }
 
+    /// Those not made with Chromium, and the part of the system that plays what Safari and others show.
+    private static let browsersThatDoNotSay = [
+        "com.apple.safari", "com.apple.webkit.", "org.mozilla.", "app.zen-browser.", "com.kagi.kagimacos", "com.duckduckgo.macos.browser",
+    ]
+    /// What Chromium, and every app made with it, tells the system while one of its pages is connected to somebody (WebRTC).
+    static let connection = "WebRTC has active PeerConnections"
+
     /// Whether the app that `path` is a part of asked the Mac, or its screen, not to go to sleep. Not known: it may have.
-    private static func keepsTheMacAwake(_ path: String?) -> Bool {
+    private static func keepsTheMacAwake(_ path: String?) -> Bool { whyItKeepsTheMacAwake(path).map { !$0.isEmpty } ?? true }
+
+    /// Whether the app that `path` is a part of has a page connected to somebody. Nil when the system does not say. What is in no app
+    /// has no page.
+    private static func isConnected(_ path: String?) -> Bool? {
+        guard let path else { return nil }
+        guard app(of: path) != nil else { return false }
+        return whyItKeepsTheMacAwake(path)?.contains(connection)
+    }
+
+    /// The reasons that the app that `path` is a part of gave for the Mac, or its screen, not to go to sleep.
+    private static func whyItKeepsTheMacAwake(_ path: String?) -> [String]? {
         var held: Unmanaged<CFDictionary>?
         guard let app = app(of: path), IOPMCopyAssertionsByProcess(&held) == kIOReturnSuccess,
-              let held = held?.takeRetainedValue() as? [NSNumber: Any] else { return true }
-        return held.keys.contains { self.app(of: self.path(of: $0.int32Value)) == app }
+              let held = held?.takeRetainedValue() as? [NSNumber: Any] else { return nil }
+        return held.filter { self.app(of: self.path(of: $0.key.int32Value)) == app }.flatMap { _, assertions in
+            (assertions as? [[String: Any]])?.map { $0[kIOPMAssertionNameKey] as? String ?? "" } ?? [""]
+        }
     }
 
     /// "/Applications/App.app/Contents/Frameworks/Ajudante.app/…" is a part of "/Applications/App.app/".

@@ -902,8 +902,9 @@ public final class InvocationPanelController {
     }
 
     /// No key was held for these words: the microphone was open, and the gate is told what else could be heard.
-    private func markedAsConversation(_ heard: Transcript) -> Transcript {
-        noticeSound()
+    /// `isOver`: they were all said, and what plays by now is no sound of theirs.
+    private func markedAsConversation(_ heard: Transcript, isOver: Bool = false) -> Transcript {
+        if !isOver { noticeSound() }
         if !heard.text.isEmpty { utteranceHasWords = true }
         var transcript = heard
         transcript.origin = .openMicrophone
@@ -914,7 +915,8 @@ public final class InvocationPanelController {
     /// The answer to the question on the screen, or what sounds like a stop, says what it was heard over and what the microphone measured, as a request
     /// does, and whether it had the name.
     func markedAsAnswer(_ heard: Transcript) async -> Transcript {
-        var answer = markedAsConversation(heard)
+        // The question listened the whole time it was there, and knows of what began meanwhile (`QuietWatch`).
+        var answer = markedAsConversation(heard, isOver: true)
         utteranceHeardSound = false
         utteranceHasWords = false
         if let words = conversation?.saidByName(heard.text) {

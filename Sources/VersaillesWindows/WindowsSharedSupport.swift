@@ -213,12 +213,21 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         }.filter { $0.pid != ProcessInfo.processInfo.processIdentifier }
     }
 
-    /// Whether what plays is somebody on a call. Nil when the system cannot say.
+    /// Whether what plays is somebody on a call. Nil when the system cannot say, as of a browser that may be in one.
     public static func isInACall() -> Bool? {
         guard let open = processes(capturing: false), let playing = processes(capturing: false, audibleOnly: true),
               let capturing = processes(capturing: true) else { return nil }
         // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
-        return !open.isDisjoint(with: capturing) || playing.contains { isACallApp(path: processExecutablePath(pid: $0)) }
+        if !open.isDisjoint(with: capturing) { return true }
+        return isInACall(playing: playing.map { processExecutablePath(pid: $0) }, isAudible: { anotherProcessIsAudible() })
+    }
+
+    /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed, and Windows says only
+    /// to an administrator which program is connected to somebody. Of one that may be, only what the microphone hears could answer here.
+    static func isInACall(playing: [String?], isAudible: () -> Bool?) -> Bool? {
+        if playing.contains(where: isACallApp) { return true }
+        let mayBe = playing.contains { $0.map { KnownApplications.browserExecutableNames.contains(executableStem(ofPath: $0.lowercased())) } ?? false }
+        return mayBe && isAudible() != false ? nil : false
     }
 
     private static func isACallApp(path: String?) -> Bool { path.map { callApps.contains(executableStem(ofPath: $0.lowercased())) } ?? false }

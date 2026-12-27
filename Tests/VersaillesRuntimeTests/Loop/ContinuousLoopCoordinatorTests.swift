@@ -15,8 +15,19 @@ actor FakeStopListener: StopOnlyListening {
 
     private(set) var activities: [StopListeningActivity] = []
     private(set) var expected: ExpectedAnswer?
+    /// The clock of what is heard.
+    private let now: @Sendable () -> ContinuousClock.Instant
+    /// Held, whoever is about to ask waits for it, with the question not on the screen yet.
+    private var preparing: LoopLatch?
 
-    func expectAnswer(_ question: ExpectedAnswer?) async { expected = question }
+    init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) { self.now = now }
+
+    func holdTheNextQuestion(until latch: LoopLatch?) { preparing = latch }
+
+    func expectAnswer(_ question: ExpectedAnswer?) async {
+        expected = question
+        if question != nil { await preparing?.enterAndWait() }
+    }
 
     func open(locale: String) async -> AsyncStream<ContinuousVoiceCommand> { await open(locale: locale, during: .scroll) }
 
@@ -51,11 +62,12 @@ actor FakeStopListener: StopOnlyListening {
         continuation?.yield(.stop)
     }
 
-    /// The person answers, by name unless told otherwise. `since`: when they began; by default, after any question.
-    func hearAnswer(_ words: String, since: ContinuousClock.Instant? = nil, isGuessed: Bool = false, isByName: Bool = true, wordTimes: [UInt64]? = nil) {
+    /// The person answers, by name unless told otherwise. `since`: when they began; by default, now. `question`: the one on the screen then.
+    func hearAnswer(_ words: String, since: ContinuousClock.Instant? = nil, until ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
+                    isByName: Bool = true, wordTimes: [UInt64]? = nil, to question: UUID? = nil) {
         continuation?.yield(.answer(SpokenAnswer(
-            words: words, isByName: isByName, began: since ?? .now + .seconds(1_000_000), isGuessed: isGuessed, wordTimes: wordTimes,
-            question: expected?.id)))
+            words: words, isByName: isByName, began: since ?? now(), ended: ended, isGuessed: isGuessed, wordTimes: wordTimes,
+            question: question ?? expected?.id)))
     }
 
     /// The microphone dies and does not come back: the stream finishes, as `StopOnlyListener`'s does.

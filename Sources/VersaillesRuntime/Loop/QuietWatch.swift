@@ -1,58 +1,62 @@
 import Foundation
 import VersaillesPlatform
 
-/// Listens for sound of this computer while a question waits, so an answer is known to have been said in silence from its first
-/// word. Whatever cannot be read counts as sound.
+/// Listens for sound of this computer, and for somebody on a call, while a question waits: what there was during an answer is known
+/// from before its first word to its last (`during`).
 ///
-/// With a `silencer`, it also makes that silence: the question is one that only somebody in the room may answer, and over sound
-/// nobody could prove to be there. The first sound found is taken away, and given back at `end()`. So is one that comes out of
-/// another output after that; a volume the person raises again meanwhile is theirs (`SoundSilencing`).
+/// With a `silencer`, it also makes silence: over sound nobody could prove to be in the room. The first sound found is taken away, and
+/// given back at `end()`. So is one that comes out of another output after that, and the music that is left when a call is over; a volume
+/// the person raises again meanwhile is theirs (`SoundSilencing`).
 actor QuietWatch {
     static let interval: Duration = .milliseconds(150)
-    /// Longer than "Versailles, pode mandar" takes to say and to be recognized.
-    static let answerLength: Duration = .seconds(5)
+    /// Not looking for longer than this, a whole "sim" may have been played and be over.
+    static let longestPause: Duration = .milliseconds(500)
     /// The loudspeaker's last word is still in the room this long after it.
     static let echoTail: Duration = .milliseconds(500)
 
     private let playback: any MediaPlaybackProbing
     private let silencer: (any SoundSilencing)?
     private let question: UUID
+    private let interval: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
-    private var lastSound: ContinuousClock.Instant?
+    private var sounds: SignHistory
+    private var calls: SignHistory
     private var watching: Task<Void, Never>?
+    /// The last look, behind which the next one waits: what they see is told in the order it was seen.
+    private var looking: Task<Void, Never>?
     /// The question is being read out loud, which the silence would take away too.
     private var isReading: Bool
-    private var silencing: Task<SoundSilence, Never>?
-    /// Somebody is on a call, whether anything of it is heard here or not.
-    private var isInACall = false
-    /// The system did not say whether sound plays.
-    private var cannotTell = false
-    /// The last time somebody was on a call, or nobody could tell that it was not one.
-    private var lastCall: ContinuousClock.Instant?
-    /// Since when nothing comes out of this computer, by the hand of `silencer`.
-    private var silencedAt: ContinuousClock.Instant?
+    private var hasSilenced = false
+    /// What came of the last try to silence; nil when there is something new to try it on.
+    private var silence: SoundSilence?
     private var isOver = false
 
     init(_ playback: any MediaPlaybackProbing, silencer: (any SoundSilencing)? = nil, for question: UUID = UUID(), isReading: Bool = false,
+         every interval: Duration = QuietWatch.interval, longestPause: Duration = QuietWatch.longestPause,
          now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
         self.playback = playback
         self.silencer = silencer
         self.question = question
         self.isReading = isReading
+        self.interval = interval
         self.now = now
+        sounds = SignHistory(longestPause: longestPause)
+        calls = SignHistory(longestPause: longestPause)
     }
 
     /// Whoever asked is gone without saying so: the sound comes back all the same.
     deinit {
         watching?.cancel()
-        guard let silencer, silencing != nil, !isOver else { return }
+        guard let silencer, hasSilenced, !isOver else { return }
         Task { [question] in await silencer.giveBack(after: question) }
     }
 
-    func start() {
+    /// `lifetime`: nobody looks after that. Without it, until `end()`.
+    func start(for lifetime: Duration? = nil) {
         guard watching == nil, !isOver else { return }
-        watching = Task { [weak self] in
-            while !Task.isCancelled, await self?.isPlaying() != nil { try? await Task.sleep(for: Self.interval) }
+        let last = lifetime.map { now() + $0 }
+        watching = Task { [weak self, interval, now] in
+            while !Task.isCancelled, last.map({ now() < $0 }) ?? true, await self?.look() != nil { try? await Task.sleep(for: interval) }
         }
     }
 
@@ -63,68 +67,117 @@ actor QuietWatch {
     func end() async {
         isOver = true
         watching?.cancel()
-        guard silencing != nil else { return }
+        guard hasSilenced else { return }
         await silencer?.giveBack(after: question)
     }
 
     /// Whether sound is about to be taken away, and what is said before that has to be said again.
-    var isAboutToSilence: Bool { silencer != nil && isReading && silencing == nil }
+    var isAboutToSilence: Bool { silencer != nil && isReading && !hasSilenced }
 
-    /// What to tell somebody whose answer the sound that is left does not let count.
-    var soundLeft: AnswerSetAside { isInACall ? .mayBeTheCall : cannotTell ? .cannotTell : .mayBeTheComputer }
+    /// What there was during words said just now, or some time ago, as far as somebody looked.
+    func during(_ span: SpeechSpan) async -> (sound: AnswerGate.Sign, call: AnswerGate.Sign) {
+        await look()
+        return (sounds.during(span), calls.during(span))
+    }
 
-    /// What there was during an answer that ends now. `began`: the earliest its first word may have been said, a little before it was;
-    /// without it, the answer is taken to be as long as one can be. `nothing`: no output played, at any moment from then to now.
-    /// `mayBeFromACall`: somebody was on one at any of those moments, which silence alone does not deny.
-    func heard(since began: ContinuousClock.Instant? = nil) async -> (nothing: Bool, mayBeFromACall: Bool) {
-        // Still playing as it ends: no beginning makes that silence, not even one read wrong.
-        let isPlaying = await isPlaying()
-        // Whoever mutes a call and says it again is heard at once.
-        func reaches(_ last: ContinuousClock.Instant?) -> Bool {
-            guard let last else { return false }
-            return began.map { $0 <= last } ?? (now() - last <= Self.answerLength)
+    /// What keeps an answer said now from counting; nil when nothing does.
+    func obstacle() async -> AnswerSetAside? {
+        await look()
+        if calls.last == .yes { return .mayBeTheCall }
+        if sounds.last == .yes { return .mayBeTheComputer }
+        return sounds.last == .no && calls.last == .no ? nil : .cannotTell
+    }
+
+    /// Looks once more, after any look still under way, and takes the sound away if it is to be.
+    func look() async {
+        let before = looking
+        let look = Task {
+            await before?.value
+            await lookNow()
         }
-        return (!isPlaying && !reaches(lastSound), reaches(lastCall))
+        looking = look
+        await look.value
     }
 
-    /// Whether nothing played during an answer that ends now. `began`: as in `heard`.
-    func wasQuiet(since began: ContinuousClock.Instant? = nil) async -> Bool { await heard(since: began).nothing }
-
-    /// Whether an answer that ends now may have come from the other end of a call. `began`: as in `heard`.
-    func mayBeFromACall(since began: ContinuousClock.Instant?) async -> Bool { await heard(since: began).mayBeFromACall }
-
-    /// Whether words that began at `began` were said with the computer silenced for this question.
-    func wasSilenced(before began: ContinuousClock.Instant?) async -> Bool {
-        await isPlaying()
-        guard let began, let silencedAt else { return false }
-        return began >= silencedAt + Self.echoTail
-    }
-
-    /// Whether sound may be coming out now, once it was taken away if it is to be.
-    @discardableResult func isPlaying() async -> Bool {
-        let asked = now()
+    private func lookNow() async {
         // First, and with no sound too: a call may be silent just now, or come out where nobody hears it here.
-        let call = await playback.isInACall()
-        isInACall = call == true
-        if call != false { lastCall = now() }
-        let sound = await playback.isAnySoundPlaying()
-        guard sound != false else { return false }
-        lastSound = now()
-        cannotTell = sound == nil
+        var asked = now()
+        var call = AnswerGate.Sign(await playback.isInACall())
+        // The call kept the sound as it was. With nobody on it any more, what is left may be taken away.
+        if call == .no, silence == .inACall || silence == .impossible && calls.last != .no { silence = nil }
+        let calledAt = (asked, now())
+        defer { calls.note(call, asked: calledAt.0, answered: calledAt.1) }
+        asked = now()
+        let sound = AnswerGate.Sign(await playback.isAnySoundPlaying())
+        sounds.note(sound, asked: asked, answered: now())
+        guard sound != .no else { return }
         // Something is heard again: this is no silence. It may come out of an output that was not in use then.
-        if let silencedAt, asked > silencedAt { (self.silencedAt, silencing) = (nil, nil) }
-        guard let silencer, !isReading, !isOver else { return true }
-        let isFirst = silencing == nil
-        let task = silencing ?? Task { [question] in await silencer.silence(for: question) }
-        silencing = task
-        let silence = await task.value
-        if silence == .inACall { isInACall = true }
-        guard silence == .silent else { return true }
+        if silence == .silent { silence = nil }
+        guard let silencer, !isReading, !isOver, silence == nil else { return }
+        // The sound of a call, or of what may be one, is left as it is.
+        let came: SoundSilence
+        switch call {
+        case .yes: came = .inACall
+        case .unknown: came = .impossible
+        case .no:
+            hasSilenced = true
+            came = await silencer.silence(for: question)
+        }
+        silence = came
+        // It went on until now, however long that took.
+        sounds.note(sound, asked: asked, answered: now())
+        if came == .inACall { call = .yes }
         // It ended meanwhile, and gave back what was not taken yet.
-        if isFirst, isOver { await silencer.giveBack(after: question) }
+        if isOver { return await silencer.giveBack(after: question) }
+        guard came == .silent else { return }
         // One output is silent now. Another may play on.
-        let isLeft = await playback.isAnySoundPlaying() != false
-        if isLeft { lastSound = now() } else if isFirst { silencedAt = now() }
-        return isLeft
+        asked = now()
+        sounds.note(AnswerGate.Sign(await playback.isAnySoundPlaying()), asked: asked, answered: now())
+    }
+}
+
+/// What was seen of one thing, look after look.
+struct SignHistory {
+    typealias Instant = ContinuousClock.Instant
+    /// Looks one after another that saw the same.
+    private struct Stretch {
+        let sign: AnswerGate.Sign
+        let from: Instant
+        var to: Instant
+    }
+
+    /// With more than this between two looks, nobody knows what came and went.
+    let longestPause: Duration
+    private var stretches: [Stretch] = []
+
+    init(longestPause: Duration) { self.longestPause = longestPause }
+
+    var last: AnswerGate.Sign { stretches.last?.sign ?? .unknown }
+
+    /// A look takes a moment: silence is sure of when it was asked for, and anything else may be of the whole of it.
+    mutating func note(_ sign: AnswerGate.Sign, asked: Instant, answered: Instant) {
+        let seen = sign == .no ? asked : answered
+        if let last = stretches.last, last.sign == sign, asked - last.to <= longestPause {
+            stretches[stretches.count - 1].to = max(last.to, seen)
+        } else {
+            stretches.append(Stretch(sign: sign, from: asked, to: seen))
+        }
+    }
+
+    /// What there was during `span`. What began after its end, or was over before it by more than `SpeechSpan.slack`, had nothing to do
+    /// with it; when nobody looked at the right moment, nobody knows.
+    func during(_ span: SpeechSpan) -> AnswerGate.Sign {
+        guard let began = span.began, let from = span.soundFrom, let first = stretches.first, first.from <= began else { return .unknown }
+        var found: Set<AnswerGate.Sign> = []
+        for (index, stretch) in stretches.enumerated() {
+            let before = index > 0 ? stretches[index - 1] : nil, after = index + 1 < stretches.count ? stretches[index + 1] : nil
+            // It may have begun as soon as nothing was last seen, and have gone on until nothing was seen again.
+            if let before, before.to >= span.end { break }
+            if let before, stretch.from - before.to > longestPause, stretch.from > from { found.insert(.unknown) }
+            if stretch.to >= from || after.map({ $0.from > began }) ?? true { found.insert(stretch.sign) }
+        }
+        // Nobody has looked since.
+        if let last = stretches.last, last.to < span.end, span.end - last.to > longestPause { found.insert(.unknown) }
+        return found.contains(.yes) ? .yes : found.contains(.unknown) ? .unknown : .no
     }
 }

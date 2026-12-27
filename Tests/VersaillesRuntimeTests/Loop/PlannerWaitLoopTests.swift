@@ -150,7 +150,7 @@ struct PlannerWaitLoopTests {
         #expect(await errorMessages(harness).isEmpty)
         #expect(try Self.waitsOnTheRealClock() == [
             // Listens for sound while a question waits for its answer: beside the loop, never between two actions.
-            "QuietWatch.swift: while !Task.isCancelled, await self?.isPlaying() != nil { try? await Task.sleep(for: Self.interval) }",
+            "QuietWatch.swift: while !Task.isCancelled, last.map({ now() < $0 }) ?? true, await self?.look() != nil { try? await Task.sleep(for: interval) }",
             // Bounds how long the whole page is read; a reading that is done does not wait for it.
             "SessionCoordinator.swift: try? await Task.sleep(for: limit)",
             // The real clock behind the model's waits, plain and on time, which the test above replaces.

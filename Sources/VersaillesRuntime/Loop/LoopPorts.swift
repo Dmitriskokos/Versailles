@@ -798,18 +798,22 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var isByName: Bool
     /// The earliest it may have begun, the name included.
     public var began: ContinuousClock.Instant
-    /// Neither the recognizer nor the microphone says when: `began` is only told by when the words were written.
+    /// Neither the recognizer nor the microphone says when, or what they say cannot be: `began` is only told by when the words were
+    /// written.
     public var isGuessed: Bool
+    /// When its last word ended; nil when nobody says.
+    public var ended: ContinuousClock.Instant?
     /// When each of its words was said, the name included, and when the last one ended (`Transcript.wordTimes`); nil when the recognizer does not say.
     public var wordTimes: [UInt64]?
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
     public var question: UUID?
 
-    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, isGuessed: Bool = false, wordTimes: [UInt64]? = nil,
-                question: UUID? = nil) {
+    public init(words: String, isByName: Bool, began: ContinuousClock.Instant, ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
+                wordTimes: [UInt64]? = nil, question: UUID? = nil) {
         self.words = words
         self.isByName = isByName
         self.began = began
+        self.ended = ended
         self.isGuessed = isGuessed
         self.wordTimes = wordTimes
         self.question = question

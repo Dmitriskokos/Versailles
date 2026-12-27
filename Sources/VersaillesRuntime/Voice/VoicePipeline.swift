@@ -833,6 +833,7 @@ public actor VoicePipeline {
     private func hand(_ transcript: Transcript) {
         var transcript = transcript
         transcript.heardSince = transcript.heardSince ?? wordsStart.earliest
+        transcript.voiceSince = transcript.voiceSince ?? wordsStart.voice
         eventsContinuation.yield(.transcript(transcript))
         if transcript.isFinal { wordsStart.end() }
     }

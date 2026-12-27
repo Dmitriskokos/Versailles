@@ -485,6 +485,7 @@ private actor SwitchedSound: MediaPlaybackProbing {
     func start() { isPlaying = true }
     func isAudioPlaying() async -> Bool? { isPlaying }
     func isAnySoundPlaying() async -> Bool? { isPlaying }
+    func isInACall() async -> Bool? { false }
 }
 
 /// What a window has before the application puts anything in it.

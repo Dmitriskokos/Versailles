@@ -50,9 +50,10 @@ final class ConfirmationGate {
 
     private func expiry(of token: UUID) -> Date? { pending?.token == token ? pending?.expiresAt : nil }
 
+    /// A question that already had longer than that keeps it.
     func giveMoreTime(until deadline: Date, token: UUID) {
-        guard pending?.token == token else { return }
-        pending?.expiresAt = deadline
+        guard let pending, pending.token == token else { return }
+        self.pending?.expiresAt = max(pending.expiresAt, deadline)
     }
 
     func cancel() {

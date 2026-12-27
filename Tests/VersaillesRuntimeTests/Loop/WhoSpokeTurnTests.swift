@@ -20,15 +20,17 @@ private final class CountingPlayback: MediaPlaybackProbing, @unchecked Sendable 
 struct WhoSpokeTurnTests {
     private struct Bench {
         let coordinator: SessionCoordinator
-        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener = FakeStopListener()
+        let executor = FakeStepExecutor(), overlay = LoopFakeOverlay(confirmationBehavior: .hang), listener: FakeStopListener
         let playback: CountingPlayback
         let hold = LoopLatch()
         /// It passes only when the test moves it: on a slow machine a question does not end before its answer.
-        let time = ManualTimeSource()
+        let time: ManualTimeSource
 
         /// The model answers with a click on "Enviar"; `slow` keeps it thinking until the latch opens. The real gate
         /// takes no spoken yes for a send; `voiceMayAnswer` puts one in its place whose question does.
         init(playing: Bool?, slow: Bool = false, voiceMayAnswer: Bool = false, scrolls: Bool = false) {
+            let time = ManualTimeSource()
+            (self.time, listener) = (time, FakeStopListener(now: time.source.now))
             playback = CountingPlayback(playing)
             let send = LoopTestFixtures.step(scrolls ? Action(line: "press page-down")!
                 : .click(target: .element(LoopTestFixtures.buttonE1.id), button: .left, count: 1), origin: .planner)
@@ -45,7 +47,7 @@ struct WhoSpokeTurnTests {
             coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: gate,
                 executor: executor, observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay,
-                journal: ActionJournal(), eventBus: EventBus(), stopListener: listener, mediaPlayback: playback),
+                journal: ActionJournal(), eventBus: EventBus(), stopListener: listener, mediaPlayback: playback, hostTime: { time.host }),
                 configuration: SessionCoordinatorConfiguration(), timeSource: time.source)
         }
 
@@ -65,6 +67,7 @@ struct WhoSpokeTurnTests {
             var transcript = LoopTestFixtures.transcript(text)
             transcript.origin = origin
             transcript.conversation = conversation
+            transcript.heardSince = time.host
             return transcript
         }
 
@@ -179,17 +182,13 @@ struct WhoSpokeTurnTests {
         await turn.value
     }
 
-    @Test("an answer to a send says what it approves, in any form of the verb", arguments: [
-        ("pode mandar", true), ("pode enviar", true), ("sim, pode mandar", true), ("sim", false), ("pode apagar", false), ("manda", false),
+    @Test("an answer to a send that says what it approves says that, in any form of the verb", arguments: [
+        ("pode mandar", true), ("pode enviar", true), ("sim, pode mandar", true), ("sim", true), ("pode apagar", false), ("manda", false),
         ("pode mandar e apagar tudo", false),
     ])
     func namingWhatIsApproved(words: String, approves: Bool) {
-        let send = SafetyEvaluation(verdict: .confirm, risk: .high, reasons: [.send], summary: "Enviar?", requiresPhysicalConfirmation: false,
-                                    voiceConfirmationAllowed: true, sessionRememberAllowed: false)
-        let answer = ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: true, expectedTerms: ["enviar"])
+        let answer = ConfirmationMatcher.classify(words, expectedTerms: ["enviar"])
         #expect((answer == .approve) == approves)
-        // What was made of text on the screen is approved by the same words: from whom is `SpokenApproval`'s to say.
-        #expect(ConfirmationMatcher.classify(words, evaluation: send, voiceAllowed: false, expectedTerms: ["enviar"]) == answer)
     }
 
     @Test("a conversation hears its own 'pare': its microphone is never closed for another")

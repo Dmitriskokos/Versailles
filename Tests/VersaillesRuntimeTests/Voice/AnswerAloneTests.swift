@@ -19,6 +19,7 @@ struct AnswerAloneTests {
     }
 
     @Test("the whole utterance is the answer", arguments: [
+        "sim", "Sim.", "pode", "yes", "aprovo", "go ahead", "não apaga não", "não, obrigado", "espera", "deixa pra lá", "sim, mas não",
         "confirmar", "Confirma.", "confirmo", "pode confirmar", "confirm", "Confirm!", "pode mandar", "pode fechar", "pode pagar", "yes, send",
         "cancelar", "Cancela.", "não", "Não.", "cancel", "no",
     ])
@@ -35,10 +36,9 @@ struct AnswerAloneTests {
         #expect(answer(text) == words)
     }
 
-    @Test("a sentence with more in it, or a yes alone, answers nothing", arguments: [
+    @Test("a sentence with more in it answers nothing", arguments: [
         "confirmar presença no evento", "confirma se ele vem", "cancela a reunião de amanhã", "cancel my subscription", "confirm the booking",
-        "sim", "Sim.", "pode", "ok", "yes", "aprovo", "claro", "go ahead", "vou confirmar", "ela disse confirmar", "não confirmar",
-        "pode mandar um abraço", "preciso cancelar", "eu acho que não", "tem que confirmar", "please confirm your email",
+        "ok", "claro", "vou confirmar", "ela disse confirmar", "não confirmar", "pode mandar um abraço", "eu acho que não", "tem que confirmar", "please confirm your email",
     ])
     func noAnswer(_ text: String) {
         #expect(answer(text) == nil)
@@ -61,7 +61,8 @@ struct AnswerAloneTests {
         #expect(answer("ela vem amanhã confirmar") == nil)
         #expect(answer("ela vem amanhã confirmar", pauses: [3]) == "confirmar")
         #expect(answer("confirmar presença", pauses: [1]) == nil)
-        #expect(answer("que filme bom pode", pauses: [3]) == nil)
+        #expect(answer("que filme bom pode") == nil)
+        #expect(answer("que filme bom pode", pauses: [3]) == "pode")
     }
 
     @Test("the question read aloud and heard back is not what the person says after it", arguments: [
@@ -216,10 +217,10 @@ struct AnswerListeningTests {
     }
 
     @Test("the end of a sentence said after a hesitation is no approval; after a silence, a yes or the name it is", arguments: [
-        ("a gente precisa", 800, "confirmar", false), ("você tem que", 950, "confirmar", false), ("a gente precisa", 1_200, "confirmar", true),
-        ("sim", 800, "confirmar", true), ("Versailles", 800, "confirmar", true), ("a gente precisa", 800, "cancelar", true),
+        ("a gente precisa", 800, "confirmar", 0), ("você tem que", 950, "confirmar", 0), ("a gente precisa", 1_200, "confirmar", 1),
+        ("sim", 800, "confirmar", 2), ("Versailles", 800, "confirmar", 1), ("a gente precisa", 800, "cancelar", 1),
     ])
-    func afterAHesitation(before: String, gap: Int, words: String, answers: Bool) async throws {
+    func afterAHesitation(before: String, gap: Int, words: String, answers: Int) async throws {
         let bench = try await Bench()
         await bench.listener.expectAnswer(ExpectedAnswer())
         func at(_ milliseconds: Int) -> UInt64 { Bench.boot + UInt64(milliseconds) * 1_000_000 }
@@ -231,7 +232,7 @@ struct AnswerListeningTests {
         await bench.expect { await $0.listener.weighedForTesting == 2 }
         bench.time.advance(by: .seconds(2))
         await bench.say(words, wordTimes: [at(1_000 + gap), at(1_600 + gap)])
-        await bench.settle(expecting: answers ? 1 : 0)
+        await bench.settle(expecting: answers)
         await bench.close()
     }
 

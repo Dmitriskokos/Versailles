@@ -32,8 +32,8 @@ struct OneStretchOfSpeechTests {
         case none, no(When), hesitation(When)
         static let all = [none] + When.allCases.flatMap { [no($0), hesitation($0)] }
         var when: When? { switch self { case .none: nil; case let .no(when), let .hesitation(when): when } }
-        /// "Não, deixa eu ver" is no answer, but no yes said with it is sure.
-        var words: String { if case .hesitation = self { "não, deixa eu ver" } else { "não" } }
+        /// "Não, acho que era outro" is no answer, but no yes said with it is sure.
+        var words: String { if case .hesitation = self { "não, acho que era outro" } else { "não" } }
         var description: String { when.map { "\(words) \($0)" } ?? "nobody refuses" }
     }
     enum Outcome: Equatable { case approved, asksAgain(AnswerSetAside), refused }
@@ -50,9 +50,9 @@ struct OneStretchOfSpeechTests {
     static func expected(_ row: Row, _ refusal: Refusal) -> Outcome {
         if case .no = refusal { return .refused }
         if row.start == .nobodyKnows { return .asksAgain(.unknownStart) }
-        // A hand on the keys, or the name in a request nobody doubts, says who it is over sound too.
-        if row.sound == .during, row.way == .openMicrophone || row.way == .listener { return .asksAgain(.needsTheName) }
-        return refusal == .hesitation(.during) || refusal == .hesitation(.after) ? .asksAgain(.refusedToo) : .approved
+        if refusal == .hesitation(.during) || refusal == .hesitation(.after) { return .asksAgain(.refusedToo) }
+        // Neither the name nor a hand on the keys says that the voice is not this computer's.
+        return row.sound == .during ? .asksAgain(.saidOverSound) : .approved
     }
 
     @Test("a yes to what cannot be taken back, by where it comes from, how its beginning is known, and the sound", arguments: Row.all)
@@ -64,12 +64,11 @@ struct OneStretchOfSpeechTests {
         }
     }
 
-    /// Sending is done by a yes whose beginning nobody knows, as long as nothing played for longer than any answer takes. The listener has
-    /// a guess of its own, from when the words were written.
-    @Test("a yes to what can, with nobody knowing when it began, counts the sound of the last seconds", arguments: [Way.openMicrophone, .byName, .listener], Sound.allCases)
+    /// What can be undone is no less somebody's to approve.
+    @Test("a yes to any question needs its beginning known", arguments: [Way.openMicrophone, .byName, .shortcut, .listener], Sound.allCases)
     func nobodyKnowsWhen(way: Way, sound: Sound) async throws {
         let outcome = try await Self.outcome(of: "confirmar", to: "Enviar", Row(way: way, start: .nobodyKnows, sound: sound), .none)
-        #expect(outcome == (sound == .none || way == .byName || sound == .before && way == .listener ? .approved : .asksAgain(.needsTheName)))
+        #expect(outcome == .asksAgain(.unknownStart))
     }
 
     /// The question before was clicked while the yes to it was said.
@@ -92,7 +91,7 @@ struct OneStretchOfSpeechTests {
             bench.time.advance(by: .milliseconds(200))
             if way == .listener { #expect(await waitUntil { await bench.listener.expected?.id == bench.coordinator.pendingQuestion }) }
             await yes.deliver()
-            #expect(await waitUntil { await bench.overlay.hints == [Self.line(.saidBeforeTheQuestion, "Excluir permanentemente")] }, "\(start)")
+            #expect(await waitUntil { await bench.overlay.hints == [Self.line(.saidBeforeTheQuestion)] }, "\(start)")
             #expect(await bench.executor.executedSteps.count == 1, "\(start)")
             await bench.end(turn)
         }
@@ -189,10 +188,10 @@ struct OneStretchOfSpeechTests {
         let yes = try await Self.begin("pode apagar", isByTheListener ? .listener : .openMicrophone, .words, in: bench)
         bench.time.advance(by: .milliseconds(500))
         if isByTheListener {
-            await bench.listener.hearAnswer("não, deixa eu ver", isByName: true)
+            await bench.listener.hearAnswer("não, acho que era outro", isByName: true)
             await bench.listener.hearAnswer("o de ontem", isByName: true)
         } else {
-            await bench.coordinator.heard(bench.said("não, deixa eu ver", conversation: nil))
+            await bench.coordinator.heard(bench.said("não, acho que era outro", conversation: nil))
             var next = bench.said("para", conversation: nil)
             next.isFinal = false
             await bench.coordinator.heard(next)
@@ -201,7 +200,7 @@ struct OneStretchOfSpeechTests {
             await bench.coordinator.heard(next)
         }
         await yes.deliver()
-        #expect(await waitUntil { await bench.overlay.hints == [Self.line(.refusedToo, "Excluir permanentemente")] })
+        #expect(await waitUntil { await bench.overlay.hints == [Self.line(.refusedToo)] })
         #expect(await bench.coordinator.isUnanswered(question))
         #expect(await bench.executor.executedSteps.isEmpty)
         await bench.end(turn)
@@ -212,9 +211,9 @@ struct OneStretchOfSpeechTests {
     /// Words that began, to be handed over once they were said.
     private struct Said { var deliver: () async -> Void }
 
-    private static func line(_ reason: AnswerSetAside, _ label: String) -> String {
+    private static func line(_ reason: AnswerSetAside) -> String {
         let isPortuguese = SpokenMessages.isPortuguese()
-        return reason.line(saying: label == "Enviar" ? isPortuguese ? "confirmar" : "confirm" : isPortuguese ? "pode apagar" : "yes, delete", name: "Versailles")
+        return reason.line(saying: isPortuguese ? "sim" : "yes")
     }
 
     /// The stop-only microphone opens a moment into the request.
@@ -230,6 +229,7 @@ struct OneStretchOfSpeechTests {
         let origin: RequestOrigin = switch way { case .openMicrophone, .listener: .openMicrophone; case .byName: .wakePhrase; default: .shortcut }
         // The panel says silence of its own utterance: the question listens too.
         var said = bench.said(words, origin, conversation: way == .openMicrophone ? .silence : nil)
+        said.heardSince = nil
         switch start {
         case .words: said.wordTimes = [bench.now, bench.now + 300_000_000]
         case .microphone: said.heardSince = bench.now
@@ -311,7 +311,7 @@ struct OneStretchOfSpeechTests {
         if await bench.coordinator.pendingQuestion != nil {
             let hints = await bench.overlay.hints
             #expect(await bench.executor.executedSteps.isEmpty)
-            outcome = .asksAgain(try #require(AnswerSetAside.allCases.first { hints == [line($0, label)] }, "\(hints)"))
+            outcome = .asksAgain(try #require(AnswerSetAside.allCases.first { hints == [line($0)] }, "\(hints)"))
         } else {
             await turn.value
             outcome = await bench.executor.executedSteps.isEmpty ? .refused : .approved

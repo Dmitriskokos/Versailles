@@ -414,6 +414,28 @@ struct OpenOutputTests {
         #expect(asked.allSatisfy { bundleID?.hasPrefix($0) == true })
     }
 
+    /// The page of a call may have the microphone closed: the person only listens.
+    @Test("a browser is on a call while a page of it is connected to somebody, and may be on one when it does not say", arguments: [
+        ("com.google.Chrome.helper", true as Bool?, true as Bool?), ("com.google.Chrome.helper", false, false), ("com.google.Chrome.helper", nil, nil),
+        ("com.brave.Browser.helper", true, true), ("com.microsoft.edgemac.helper", false, false), ("company.thebrowser.Browser.helper", nil, nil),
+        ("com.apple.WebKit.GPU", false, nil), ("com.apple.Safari", false, nil), ("org.mozilla.firefox", false, nil), ("app.zen-browser.zen", false, nil),
+        ("com.exemplo.Conversa.helper", true, true), ("com.apple.Music", false, false), ("com.spotify.client", nil, false), (nil, true, true), (nil, nil, false),
+    ] as [(String?, Bool?, Bool?)])
+    func aCallInABrowser(bundleID: String?, isConnected: Bool?, isOnACall: Bool?) {
+        #expect(CoreAudioPlaybackProbe.isOnACall(bundleID: bundleID, capturing: false, isHeardByItsApp: { _ in false }, keepsTheMacAwake: { false },
+                                                 isConnected: { isConnected }) == isOnACall)
+        #expect(CoreAudioPlaybackProbe.isOnACall(bundleID: bundleID, capturing: true, isHeardByItsApp: { _ in false }, keepsTheMacAwake: { false },
+                                                 isConnected: { isConnected }) == true)
+    }
+
+    @Test("what may be a call counts only while it can be heard in the room, and what is one counts always", arguments: [
+        (nil as [Bool?]?, true as Bool?, nil as Bool?), ([], true, false), ([false], true, false), ([true], false, true), ([nil, true], true, true),
+        ([nil], true, nil), ([nil], nil, nil), ([nil, false], false, false),
+    ] as [([Bool?]?, Bool?, Bool?)])
+    func whatMayBeACall(playing: [Bool?]?, isAudible: Bool?, isInACall: Bool?) {
+        #expect(CoreAudioPlaybackProbe.isInACall(playing, isAudible: { isAudible }) == isInACall)
+    }
+
     @Test func aHelperIsAPartOfItsApp() {
         #expect(CoreAudioPlaybackProbe.app(of: Self.page) == "/Applications/Navegador.app/")
         #expect(CoreAudioPlaybackProbe.app(of: "/Applications/Navegador.app/Contents/MacOS/Navegador") == "/Applications/Navegador.app/")

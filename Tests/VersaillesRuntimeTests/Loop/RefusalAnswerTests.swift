@@ -24,10 +24,12 @@ struct RefusalAnswerTests {
             dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                 observer: FakeObserver(), voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                userActivity: activity),
+                userActivity: activity, mediaPlayback: FakeMediaPlayback()),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20), reopenListeningOnAsk: false))
         await coordinator.runTurn(transcript: LoopTestFixtures.asked("manda oi pra Ana"))
         _ = await waitUntil { await coordinator.state == .idle }
+        // The shortcut goes down again, for the answer.
+        await coordinator.beginPanelSpeech(handsOverPartials: true)
         let finished = Counter()
         let second = Task {
             await coordinator.runTurn(transcript: LoopTestFixtures.asked(answer))

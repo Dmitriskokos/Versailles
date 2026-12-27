@@ -624,15 +624,20 @@ public final class WindowsOverlay: Overlay, @unchecked Sendable {
     }
 
     public func requestConfirmation(_ request: ConfirmationRequest) async -> Bool {
-        await ask(request)
+        await ask(request) {}
+    }
+
+    public func requestConfirmation(_ request: ConfirmationRequest, onScreen: @escaping @Sendable () -> Void) async -> Bool {
+        await ask(request, onScreen: onScreen)
     }
 
     @MainActor
-    private func ask(_ request: ConfirmationRequest) async -> Bool {
+    private func ask(_ request: ConfirmationRequest, onScreen: @Sendable () -> Void) async -> Bool {
         var presentation: Foundation.UUID?
         let approved = await gate.ask(request) { token in
             presentation = token
             present(request, token)
+            onScreen()
         }
         // A newer question may have taken this one's place: its card stays.
         let wasOnScreen = lock.withLock { () -> Bool in

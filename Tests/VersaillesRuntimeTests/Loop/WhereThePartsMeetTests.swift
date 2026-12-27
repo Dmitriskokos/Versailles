@@ -189,10 +189,14 @@ private struct Checkout: StepGateContextEnrichmentProvider {
 /// Passes the loop's short waits at once.
 final class PassedWaits: @unchecked Sendable {
     private let lock = NSLock()
-    private var now = ContinuousClock.now
+    private var now: ContinuousClock.Instant
 
     var time: ContinuousClock.Instant { lock.withLock { now } }
     func pass(_ time: Duration) { lock.withLock { now += time } }
+    private let began: ContinuousClock.Instant
+    init() { (began, now) = (.now, .now) }
+    /// The same moment on the clock of `Transcript.wordTimes`, which began long before.
+    var host: UInt64 { 1_000_000_000_000 + UInt64(began.duration(to: time) / .nanoseconds(1)) }
 
     var source: TextModelWaitClock {
         TextModelWaitClock(
@@ -206,7 +210,7 @@ final class PassedWaits: @unchecked Sendable {
                 guard short else { return try await Task.sleep(for: .seconds(3_600)) }
                 await Task.yield()
                 try Task.checkCancellation()
-            })
+            }, leaps: true)
     }
 }
 
@@ -277,7 +281,7 @@ struct WhereThePartsMeetTests {
                     eventBus: EventBus(), gateContextEnrichmentProvider: isCheckout ? Checkout() : nil,
                     diagnostics: { [microphone] line in microphone.lines.update { $0.append(line) } }, stopListener: hears ? microphone : nil,
                     mediaPlayback: FakeMediaPlayback(), recentRequest: recent,
-                    measureVoice: { _, _ in voice }),
+                    measureVoice: { _, _ in voice }, hostTime: { [waits] in waits.host }),
                 configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)), timeSource: clock ?? waits.source)
         }
 
@@ -332,7 +336,9 @@ struct WhereThePartsMeetTests {
             var heard = LoopTestFixtures.transcript(answer)
             (heard.origin, heard.conversation) = (origin, sound)
             let turn = Task { await coordinator.runTurn(transcript: LoopTestFixtures.transcript(text)) }
-            #expect(await waitUntil { await coordinator.hasPendingConfirmation })
+            #expect(await waitUntil { await coordinator.hasPendingConfirmation && !overlay.confirmationRequests.isEmpty })
+            waits.pass(.seconds(1))
+            heard.heardSince = waits.host
             await coordinator.handleTranscript(heard)
             let stays = await !overlay.hints.isEmpty
             if stays { await coordinator.interrupt(source: .escapeKey) }

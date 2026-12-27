@@ -185,7 +185,7 @@ public final class HeldAnswer {
         whole.origin = .shortcut
         guard let before else { return whole }
         whole.text = before.text + ". " + heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        whole.heardSince = before.earliestStart
+        (whole.heardSince, whole.voiceSince) = (before.earliestStart, before.voiceSince)
         whole.wordTimes = before.wordTimes.flatMap { first in heard.wordTimes.map { first + $0 } }
         return whole
     }

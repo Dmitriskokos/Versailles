@@ -54,8 +54,8 @@ struct ConfirmationHintTests {
     }
 
     nonisolated private static let invitations = [["pt-BR"], ["en-US"]].flatMap {
-        [SpokenMessages.answerByVoice(saying: "pode apagar", preferredLanguages: $0),
-         SpokenMessages.answerByVoice(saying: "pode apagar", after: "Versailles", preferredLanguages: $0),
+        [SpokenMessages.answerByVoice(saying: "sim", preferredLanguages: $0),
+         SpokenMessages.answerByVoice(saying: "pode apagar", preferredLanguages: $0),
          SpokenMessages.answerWithTheShortcut("Option+Espaço", saying: "pode apagar", preferredLanguages: $0)]
     }
 
@@ -89,7 +89,7 @@ struct ConfirmationHintTests {
         func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width }
         let longest = width("Clique no botão ou segure Option+Espaço e diga “pode mandar”")
         for reason in AnswerSetAside.allCases {
-            let line = reason.line(saying: language == "pt-BR" ? "pode apagar" : "yes, delete", name: "Versailles", preferredLanguages: [language])
+            let line = reason.line(saying: language == "pt-BR" ? "pode apagar" : "yes, delete", preferredLanguages: [language])
             #expect(width(line) <= longest, "\(line)")
         }
     }
