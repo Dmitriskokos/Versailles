@@ -46,6 +46,8 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
     let twins = Box<Set<Int>>([])
     /// Whether its windows say which one they are, and its tabs are shown.
     let tellsWindows = Box(true), showsTabs = Box(true)
+    /// Why its screen cannot be read now.
+    let refusal = Box<ScreenOutOfReach?>(nil)
     /// What the volume was at each time a number was asked for.
     let levels = Box<[Int]>([])
 
@@ -171,7 +173,10 @@ private final class World: Observer, SoundLevelKeeping, MediaPlaybackProbing, Ap
 
     func currentObservation() async throws -> ObservationUpdate { screen(whole: true) }
     func reobserve(after action: Action) async throws -> ObservationUpdate { screen(whole: true) }
-    func readNow() async throws -> ObservationUpdate { screen(whole: true) }
+    func readNow() async throws -> ObservationUpdate {
+        if let reason = refusal.value { throw reason }
+        return screen(whole: true)
+    }
     func glance() async -> ObservationUpdate? { screen(whole: false) }
 }
 
@@ -518,6 +523,12 @@ struct SentenceInTwoTests {
     /// They closed what this opened, and opened it themselves.
     @Test("one opened again by the person stays", arguments: ["abre os ajustes de som", "abre os ajustes do sistema"]) func openedAgain(request: String) async {
         await expectNothingIsUndone(request, "") { $0.openedAgain.update { $0 = ["com.apple.systempreferences"] } }
+    }
+
+    /// "Mail" was open already, so there is only the way back to where the person was, and it was not taken.
+    @Test("nothing is said to be undone with the screen out of reach", arguments: ["abre o Mail", "abre os ajustes do sistema", "próxima aba"], ScreenOutOfReach.allCases)
+    func outOfReach(request: String, reason: ScreenOutOfReach) async {
+        await expectNothingIsUndone(request, reason.rawValue, prepare: { $0.state.update { _ = $0.open.insert("com.apple.mail") } }) { $0.refusal.value = reason }
     }
 
     /// They went to another application meanwhile, where the same keys would do something else.

@@ -341,9 +341,9 @@ struct WindowRequestTests {
         (MenuCommandOutcome.pressed, true, true, 1, 0, true), (.pressed, false, true, 1, 1, true), (.notPressed, false, true, 1, 1, false),
         (.pressed, true, false, 0, 1, true), (.notPressed, true, false, 1, 1, true), (.notPressed, false, false, 1, 1, false),
     ])
-    func whichWayFirst(_ outcome: MenuCommandOutcome, moves: Bool, isFirst: Bool, moved: Int, asked: Int, isThere: Bool) async {
+    func whichWayFirst(_ outcome: MenuCommandOutcome, moves: Bool, isFirst: Bool, moved: Int, asked: Int, isThere: Bool) async throws {
         let menu = Menu(outcome, moves: moves, isFirst: isFirst)
-        #expect(await WindowPlace.topRight.place(Self.front, by: menu) == isThere)
+        #expect(try await WindowPlace.topRight.place(Self.front, by: menu) == isThere)
         #expect(await menu.moved == Array(repeating: .topRight, count: moved))
         #expect(await menu.asked.count == asked)
     }
@@ -456,9 +456,12 @@ struct WindowRequestTests {
         let keeps: Bool
         private(set) var kept: [Bool] = []
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
+        let refusal: ScreenOutOfReach?
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = [], forgotten = 0
-        init(_ outcome: MenuCommandOutcome, failure: WindowPlacementFailure? = nil, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false, keeps: Bool = false) {
+        init(_ outcome: MenuCommandOutcome, failure: WindowPlacementFailure? = nil, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false,
+             isFirst: Bool = false, keeps: Bool = false, refusal: ScreenOutOfReach? = nil) {
             (self.outcome, self.failure, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, failure, moves, rests, isAsked, isFirst, keeps)
+            self.refusal = refusal
         }
 
         func mayPlaceWindow(of app: AppRef) async -> Bool { !isAsked }
@@ -477,12 +480,14 @@ struct WindowRequestTests {
             return moves
         }
 
-        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+        func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
             asked.append((titles, [], app))
+            if let refusal { throw refusal }
             return outcome
         }
-        func pressMenuItem(titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+        func pressMenuItem(titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
             asked.append((titles, submenus, app))
+            if let refusal { throw refusal }
             return outcome
         }
     }
@@ -512,6 +517,18 @@ struct WindowRequestTests {
         #expect(asked[0].submenus == WindowPlace.menuTitles)
         #expect(try await press(Self.hide, menu: menu).keys == [.press(KeyCombo(key: "h", modifiers: [.command]))], "any other shortcut goes as it was")
         #expect(try await press(Self.right, menu: Menu(.unconfirmed)).outcome == .success, "it may have happened")
+    }
+
+    @Test("A menu that refuses for the screen ends the routing with that reason, not with a key or a missing item",
+          arguments: ["põe essa janela na esquerda", "põe a janela em tela cheia"], ScreenOutOfReach.allCases)
+    func theRoutingKeepsTheRefusal(_ request: String, _ reason: ScreenOutOfReach) async {
+        await #expect(throws: reason) { _ = try await route(request, menu: Menu(.pressed, refusal: reason)) }
+    }
+
+    @Test("A step refused for the screen keeps the reason", arguments: ScreenOutOfReach.allCases)
+    func theStepKeepsTheRefusal(_ reason: ScreenOutOfReach) async throws {
+        let pressed = try await press(Self.left, menu: Menu(.pressed, refusal: reason))
+        #expect(pressed.outOfReach == reason && pressed.keys.isEmpty)
     }
 
     @Test("Without the item the window itself is moved, once, and after an item was pressed only when it did not get there", arguments: WindowPlace.allCases)

@@ -5,11 +5,14 @@ import VersaillesRuntime
 
 /// Moves the mouse and types through the shell: on Wayland no other program may.
 public final class LinuxInputDriver: InputDriver, @unchecked Sendable {
-    private let shell = GnomeShell()
+    private let shell: GnomeShell
     /// Runs before a volume key: the volume may be lowered while the person speaks.
     private let beforeVolumeKey: @Sendable () async -> Void
 
-    public init(beforeVolumeKey: @escaping @Sendable () async -> Void = {}) { self.beforeVolumeKey = beforeVolumeKey }
+    init(beforeVolumeKey: @escaping @Sendable () async -> Void = {}, shell: GnomeShell) { (self.beforeVolumeKey, self.shell) = (beforeVolumeKey, shell) }
+    public convenience init(beforeVolumeKey: @escaping @Sendable () async -> Void = {}) { self.init(beforeVolumeKey: beforeVolumeKey, shell: GnomeShell()) }
+
+    public var outOfReach: ScreenOutOfReach? { shell.outOfReach() }
 
     // MARK: What the person does
 

@@ -43,9 +43,9 @@ final class LinuxWindowCommand: MenuCommandPressing {
         }
     }
 
-    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async -> MenuCommandOutcome {
+    func pressMenuItem(titledAnyOf titles: [String], in app: AppRef, timeout: Duration) async throws -> MenuCommandOutcome {
         placed.forget()
-        guard let on = Self.entersFullScreen(titles), let window = try? await shell.state().front, window.pid == app.pid,
+        guard let on = Self.entersFullScreen(titles), let window = try await shell.state().front, window.pid == app.pid,
               (try? await shell.call(
                 "FullScreen", FullScreen(id: window.id, on: on, byKey: KnownApplications.isBrowser(app.bundleID)), as: Bool.self)) == true
         else { return .notPressed }
@@ -59,7 +59,7 @@ final class LinuxWindowCommand: MenuCommandPressing {
 
     func pressMenuItem(
         titledAnyOf titles: [String], inSubmenuTitledAnyOf submenus: [String], in app: AppRef, timeout: Duration
-    ) async -> MenuCommandOutcome {
+    ) async throws -> MenuCommandOutcome {
         failure.withLock { $0 = nil }
         guard let place = WindowPlace.allCases.first(where: { $0.itemTitles.first.map(titles.contains) == true }) else { return .notPressed }
         // The common account of the places, on a screen of 1000, gives the fractions the shell takes.
@@ -78,6 +78,8 @@ final class LinuxWindowCommand: MenuCommandPressing {
                 return .notPressed
             }
             placed.wasPlaced(front.id, on: part)
+        } catch let reason as ScreenOutOfReach {
+            throw reason
         } catch {
             WindowsTrace.log("window: not put in place \(place.rawValue): \(error)")
             return .notPressed

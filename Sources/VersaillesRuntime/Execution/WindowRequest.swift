@@ -284,7 +284,7 @@ extension WindowPlace {
     /// window, and moving it does not. False when both failed, and nil when the person took the window on its way: it is left to them, and nothing was done.
     /// With a question of the system in front no menu is pressed (`mayPlaceWindow`), and whether the window may still be moved is for `moveWindow` to say.
     /// A menu bar is read item by item and no key follows it, so it may take longer than a command that has one.
-    func place(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool? {
+    func place(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool? {
         let mayPress = await menu.mayPlaceWindow(of: app), movesFirst = await menu.movesWindowsFirst(of: app)
         if movesFirst {
             guard let isThere = await menu.moveWindow(of: app, to: self) else { return nil }
@@ -294,7 +294,7 @@ extension WindowPlace {
             }
         }
         guard !Task.isCancelled, mayPress || movesFirst else { return false }
-        if mayPress, await press(app, by: menu) {
+        if mayPress, try await press(app, by: menu) {
             await menu.watchWindow(of: app, goingTo: self)
             return true
         }
@@ -313,8 +313,8 @@ extension WindowPlace {
     }
 
     /// The item of the Window menu for this place. False when nothing was pressed.
-    public func press(_ app: AppRef, by menu: any MenuCommandPressing) async -> Bool {
-        await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed
+    public func press(_ app: AppRef, by menu: any MenuCommandPressing) async throws -> Bool {
+        try await menu.pressMenuItem(titledAnyOf: itemTitles, inSubmenuTitledAnyOf: Self.menuTitles, in: app, timeout: .milliseconds(800)) != .notPressed
     }
 
     /// An item that was pressed may do nothing, and a window may stop on its way: one that is not there is moved by itself. False when that failed too, and nil

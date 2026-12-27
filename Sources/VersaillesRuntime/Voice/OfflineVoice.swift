@@ -87,10 +87,13 @@ public struct OfflineSpeechToText: SpeechToTextProvider, SpeechPrewarming {
     }
 
     /// What ends the listening when the cloud is out of reach and nothing here can hear.
-    public static var nobodyHears: VersaillesError {
+    public static var nobodyHears: VersaillesError { nobodyHears(preferredLanguages: Locale.preferredLanguages) }
+
+    public static func nobodyHears(preferredLanguages: [String]) -> VersaillesError {
         .unsupported(appText(
             "Não consegui falar com a voz na nuvem, e não há voz neste computador. Confira a internet ou escolha outra voz.",
-            "I couldn't reach the cloud voice, and there's no voice on this computer. Check your connection or pick another voice."))
+            "I couldn't reach the cloud voice, and there's no voice on this computer. Check your connection or pick another voice.",
+            preferredLanguages: preferredLanguages))
     }
 
     /// The sentence to show for `error`, if it is ``nobodyHears``.
@@ -157,7 +160,7 @@ private actor OfflineSpeechSession: SpeechToTextSession {
         }
         // With nothing here the cloud is still asked: a server on this network needs no internet.
         do {
-            if let words = try await readInCloud(said, mayGiveWay: !gone && local != nil) {
+            if let words = try await readInCloud(said, mayGiveWay: !gone) {
                 return publish(words, since: began)
             }
         } catch VersaillesError.network where !Task.isCancelled && !isClosed {}
@@ -266,9 +269,11 @@ public struct OfflineTextToSpeech: TextToSpeechProvider {
                             // Nothing was heard yet: the whole reply can still be read in another voice.
                             if case VersaillesError.network = error, !spoke { break fromCloud }
                             throw error
-                        // A reply that began is never finished in another voice.
+                        // A reply that began is never finished in another voice: silence ends it here,
+                        // so the pill is not left on "speaking" for as long as the cloud chooses to be quiet.
                         case .silence:
-                            if !spoke { break fromCloud }
+                            if spoke { return continuation.finish() }
+                            break fromCloud
                         }
                     }
                     try Task.checkCancellation()

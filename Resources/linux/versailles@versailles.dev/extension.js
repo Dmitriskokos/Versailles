@@ -20,7 +20,7 @@ import {Drawings, WindowNews, box, describe} from './windows.js';
 // All that is on the bus for everyone: to ask for the Versailles program, or for its Settings when it is open. Whoever asks gets
 // nothing back, and what the two say to each other never passes there (`channel.js`).
 // Read once, as in `channel.js`.
-const DOOR = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NAME}"><method name="Open"/></interface></node>`);
+const DOOR = Gio.DBusInterfaceInfo.new_for_xml(`<node><interface name="${NAME}"><method name="Open"/><method name="StartQuietly"/></interface></node>`);
 
 // Where the package installs the program, which only the administrator can write to.
 export const PROGRAMS = '/usr/lib/versailles/';
@@ -100,10 +100,16 @@ export default class Versailles extends Extension {
     /** Anyone may ask for it, as anyone may open a program: it does what the icon of Versailles does. */
     Open() {
         if (this._app) this._app.tell('settings');
-        else {
-            this._app = this.start([this._development?.app ?? `${PROGRAMS}VersaillesLinuxApp`]);
-            this._wayBack.began();
-        }
+        else this._openApp([]);
+    }
+
+    StartQuietly() {
+        if (!this._app) this._openApp(['--quiet']);
+    }
+
+    _openApp(args) {
+        this._app = this.start([this._development?.app ?? `${PROGRAMS}VersaillesLinuxApp`, ...args]);
+        this._wayBack.began();
     }
 
     start(argv, terminal) {

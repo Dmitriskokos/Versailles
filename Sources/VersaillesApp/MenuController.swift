@@ -46,9 +46,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let atLogin = MacLoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         if !testing, AppLocation.mustMove() {
             mustMove = true
-            AppLocation.askToMove()
+            if !atLogin { AppLocation.askToMove() }
             NSApp.terminate(nil)
             return
         }
@@ -152,6 +153,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             app.recoverVolume()
             let updates = UpdateModel.live()
+            if atLogin { updates.openedAtSignIn() }
             self.updates = updates
             app.model.updates = updates
             updates.isFree = { [weak self] in self?.demo == nil && self?.app.isFree == true }
@@ -166,6 +168,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     + "modifiers=\(app.shortcut.isObservingModifiers)")
                 app.startWake()
                 updates.start()
+                guard !atLogin else { return }
                 let replay = ProcessInfo.processInfo.environment["VERSAILLES_REPLAY_ONBOARDING"] == "1"
                 if !configured || replay {
                     app.setup.show(animate: replay || (app.model.ready && app.model.state.currentStep == .welcome))
@@ -199,6 +202,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The app lives in the menu bar: opening it again from Applications shows its window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !mustMove, !automatic, demo == nil else { return false }
+        updates?.personUsedTheApp()
         show(ReopenedApp.window(ready: app.model.ready, loading: app.model.busy, step: app.model.state.currentStep))
         return false
     }
@@ -286,6 +290,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        updates?.personUsedTheApp()
         showUpdate()
         let wake = app.model.wake
         let missing = wake.unavailability ?? (wake.downloadProgress == nil ? nil : .speechModelNotInstalled)
@@ -329,6 +334,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.image = MenuIcon.image(for: state)
         item.button?.toolTip = "Versailles · \(state.dobraTitle)"
         if state == .idle { app.settled() }
+        if ![.idle, .interrupted, .error].contains(state) { updates?.personUsedTheApp() }
         if once { print("Dobra state=\(state.rawValue) template=\(item.button?.image?.isTemplate == true)") }
     }
 

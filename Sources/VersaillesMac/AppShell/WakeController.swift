@@ -214,6 +214,8 @@ public final class WakeController {
     public var measure: (WakeActivation) async -> MeasuredVoice? = { _ in nil }
     /// The same at once, by the sound alone, for what is only shown.
     public var measureBySound: (WakeActivation) -> MeasuredVoice? = { _ in nil }
+    /// Nothing more is asked of the sound of these words: whoever called was judged.
+    public var decided: (WakeActivation) -> Void = { _ in }
     /// What also passes when nobody can tell who spoke over the sound.
     public var passesWhenNobodyCanTell: (_ request: String) -> Bool = { _ in false }
 
@@ -905,6 +907,8 @@ public final class WakeController {
 
     /// Set aside as talk about the name, or with no name written: heard again beside the listening, which goes on.
     func mentioned(_ mention: WakeActivation) {
+        var isHeardAgain = false
+        defer { if !isHeardAgain { decided(mention) } }
         guard settings.isActive, !requestRunning, !isOfTheTest(mention), hearsSentencesAgain, let secondReader else { return }
         let started = requestsStarted, closed = environment.clock.now
         let names = WakePhraseDetector(settings: settings, isOrder: environment.isOrder)
@@ -912,8 +916,12 @@ public final class WakeController {
         if mention.mayHoldTheName, !mention.isByTheSound, !secondReader.mayHoldTheName(mention, names: names, at: closed) { return }
         let holds = holdsThePill(for: mention, names: names), shown = callsShown
         readingAgain += 1
-        Task {
-            defer { readingAgain -= 1 }
+        isHeardAgain = true
+        Task { [said = mention] in
+            defer {
+                readingAgain -= 1
+                decided(said)
+            }
             var mention = mention, opened = false
             // A call that came meanwhile has the pill now.
             defer { if holds, !opened, shown == callsShown { callEnded() } }
@@ -954,6 +962,8 @@ public final class WakeController {
     func called(_ activation: WakeActivation) async {
         if await !opens(activation) { notCalling() }
         showsCall = false
+        // Of the name alone, and of a call that goes on, the microphone of the request hears the rest, and judges all of it.
+        if activation.request != nil, !activation.isUnfinished { decided(activation) }
     }
 
     /// Whether it was said to the test of Ajustes, which may be over before the last words are written.

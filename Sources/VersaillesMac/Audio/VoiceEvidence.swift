@@ -38,8 +38,8 @@ enum VoiceOrigin: String, Sendable {
 ///   some milliseconds: their correlation has a peak. A voice in the room has none.
 /// - **Its own rhythm.** What is left of a loudspeaker rises and falls with the reference, even distorted.
 ///
-/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and `secondsAtRest`
-/// of the initializer while ``keepsAudio(_:)`` says no. Any thread.
+/// The audio stays in memory: the last ``seconds``, up to twice that before the oldest is dropped, and ``secondsAtRest``
+/// while ``keepsAudio(_:)`` says no. Any thread.
 final class VoiceEvidence: @unchecked Sendable {
     struct Reading: Equatable {
         var origin: VoiceOrigin
@@ -65,18 +65,30 @@ final class VoiceEvidence: @unchecked Sendable {
     static let rhythmOfWhatPlayed: Float = 0.4
     /// The same for sound that comes out late, which is heard whole: 0.8 or more by itself, less under somebody's voice.
     static let rhythmOfLateSound: Float = 0.7
+    /// The same where what is left is this many decibels under the limit of the first two tests: more of it may be the loudspeaker's.
+    static let rhythmOfWhatIsWeak: Float = 0.35
+    static let weak: Float = -4
+    /// So far under it there is hardly a voice left to have said anything.
+    static let hardlyThere: Float = -11
+    /// The same where nothing could be read of what played: there is nothing to compare the words with. A song leaves less than this.
+    static let rhythmOfWhatNobodyRead: Float = 0.6
+    /// More words than the first second of a sound has: before the canceller knows the room, fewer may all be misread.
+    static let wordsAsASoundBegins = 5
     /// Whether `words` that this Mac did not play are of somebody near, by how much they follow what it played. A rhythm nobody
     /// knows proves nobody, and one word has to follow it less than a sentence does.
-    static func isSomebody(rhythm: Float?, knowsTheDelay: Bool, words: Int) -> Bool {
-        guard let rhythm else { return false }
+    static func isSomebody(rhythm: Float?, margin: Float? = nil, knowsTheDelay: Bool, knowsTheRoom: Bool = true, words: Int,
+                           nothingRead: Bool = false) -> Bool {
+        guard let rhythm, knowsTheRoom || words >= wordsAsASoundBegins else { return false }
+        if knowsTheDelay, let margin, margin < hardlyThere { return false }
+        // A voice goes its own way, not the opposite one: the delay that was found is a wrong one.
+        if !knowsTheDelay, rhythm < -rhythmOfWhatPlayed { return false }
+        if nothingRead { return rhythm < rhythmOfWhatNobodyRead }
+        if knowsTheDelay, let margin, margin < weak { return rhythm < rhythmOfWhatIsWeak }
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
     static let seconds = 20.0
-    /// Half a second, for the call just heard.
-    static let secondsAtRest = 0.64
-    /// Where the name and a request in one breath are asked about at rest, as on Linux. With 4 s hardly any long one could be
-    /// judged, and more than this changes nothing.
-    static let secondsOfOneBreath = 5.0
+    /// For the name and a request in one breath. With 4 s hardly any long one could be judged, and more than this changes nothing.
+    static let secondsAtRest = 5.0
 
     private static let block = EchoCanceller.blockSize
     private static let capacity = Int(seconds * EchoCanceller.sampleRate) / block
@@ -99,6 +111,7 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let longestVoice = 12
     /// 3 s.
     private static let forgottenAfter = 188
+    private static let recent = Int(secondsAtRest * EchoCanceller.sampleRate) / block
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -136,8 +149,6 @@ final class VoiceEvidence: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    /// Blocks whose audio stays at rest.
-    private let recent: Int
     private var blocks: [Block] = []
     /// Blocks not sent out yet, at the end.
     private var waiting = 0
@@ -146,10 +157,7 @@ final class VoiceEvidence: @unchecked Sendable {
     private var unkept = forgottenAfter
     private var nextFollowsSilence = false
 
-    init(keepsAudio: Bool = true, secondsAtRest: Double = VoiceEvidence.secondsAtRest) {
-        keeps = keepsAudio
-        recent = Int(secondsAtRest * EchoCanceller.sampleRate) / Self.block
-    }
+    init(keepsAudio: Bool = true) { keeps = keepsAudio }
 
     // MARK: - From the microphone
 
@@ -161,7 +169,7 @@ final class VoiceEvidence: @unchecked Sendable {
             let isKnown = isKnown && reference != nil
             if !keeps {
                 unkept += 1
-                let old = blocks.count - recent
+                let old = blocks.count - Self.recent
                 if old > 0, unkept >= Self.forgottenAfter {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
@@ -181,10 +189,13 @@ final class VoiceEvidence: @unchecked Sendable {
     /// The Mac was silent until now: nothing is missing before the next block.
     func nothingPlayedBefore() { lock.withLock { nextFollowsSilence = true } }
 
-    /// Whether what the Mac plays was heard within 0.3 s when the words were. True too with nothing here.
-    func knowsTheDelay(ofWordsAt times: [UInt64]) -> Bool {
-        guard let latest = times.max() else { return true }
-        return sentOut.last { ($0.end ?? 0) - Self.nanosPerBlock <= Double(latest) }?.knowsTheDelay ?? true
+    /// Whether what the Mac plays was heard within 0.3 s when the words were, by this microphone or by the one open before it. With
+    /// nothing of that moment, nobody knows.
+    func knowsTheDelay(ofWordsAt times: [UInt64], after before: VoiceEvidence? = nil) -> Bool {
+        guard let latest = times.max() else { return false }
+        let own = sentOut
+        func last(_ blocks: [Block]) -> Block? { blocks.last { ($0.end ?? 0) - Self.nanosPerBlock <= Double(latest) } }
+        return (last(own) ?? before.flatMap { last($0.leading(to: own.first)) })?.knowsTheDelay ?? false
     }
 
     /// The next `count` blocks went out, the last one ending at `end`, on the clock of `AudioChunk.hostTimeNanos`.
@@ -221,6 +232,11 @@ final class VoiceEvidence: @unchecked Sendable {
             waiting = 0
             nextFollowsSilence = false
         }
+    }
+
+    /// Forgets what was heard before `moment`, in seconds of the clock of the words.
+    func forget(until moment: Double) {
+        lock.withLock { blocks.removeFirst(blocks.prefix(blocks.count - waiting).prefix { ($0.end ?? 0) <= moment * 1e9 }.count) }
     }
 
     private var sentOut: [Block] { lock.withLock { Array(blocks.prefix(blocks.count - waiting)) } }
@@ -290,6 +306,12 @@ final class VoiceEvidence: @unchecked Sendable {
         let own = sentOut, all = (before.map { $0.leading(to: own.first) } ?? []) + own
         guard let first = all.firstIndex(where: { ($0.end ?? 0) > Double(earliest) }) else { return nil }
         let words = all[first...].prefix { ($0.end ?? .infinity) - Self.nanosPerBlock < Double(latest) }.prefix(Self.longestDelay)
+        // With a part of the words missing, or of what played before them, a delay may be found in what is left: a wrong one.
+        let earlier = all[max(0, first - Self.longestDelay)...first], silent = earlier.lastIndex(where: \.followsSilence)
+        let missing = earlier[(silent ?? earlier.startIndex)...].count { $0.left.isEmpty && !$0.playsNothing }
+            + (silent == nil ? max(0, Self.longestDelay - earlier.count) : 0)
+        guard Double(words.count { $0.rest.isEmpty }) <= Self.missingAllowed * Double(words.count),
+              Double(missing) <= Self.missingAllowed * Double(Self.longestDelay) else { return nil }
         let size = Self.size * Self.longer, start = Self.longestDelay * Self.block
         guard !words.contains(where: \.isGone) else { return nil }
         var rest = [Float](repeating: 0, count: size), reference = rest
@@ -328,8 +350,20 @@ final class VoiceEvidence: @unchecked Sendable {
     /// word that may be the loudspeaker's is enough to say so: a person who says "abre" over a video that goes on with
     /// "a porta" asked for nothing.
     ///
-    /// `before`: what the microphone open before this one left, for words that began in it.
-    func reading(ofWordsAt times: [UInt64], after before: VoiceEvidence? = nil) -> Reading {
+    /// `before`: what the microphone open before this one left, for words that began in it. `began`: when the first word did, if later
+    /// than its time, which has the pause before it too: somebody's cough there would answer for it. Judged without the pause as well, it
+    /// can only prove less.
+    func reading(ofWordsAt times: [UInt64], since began: UInt64? = nil, after before: VoiceEvidence? = nil) -> Reading {
+        var whole = judged(times, after: before)
+        guard let first = times.first, let began, began > first, whole.origin != .silence else { return whole }
+        let words = judged([began] + times.dropFirst(), after: before)
+        if words.origin != whole.origin { whole.origin = whole.origin == .loudspeaker || words.origin == .loudspeaker ? .loudspeaker : .unknown }
+        whole.margin = whole.margin.map { min($0, words.margin ?? $0) }
+        whole.rhythm = whole.rhythm.map { max($0, words.rhythm ?? $0) }
+        return whole
+    }
+
+    private func judged(_ times: [UInt64], after before: VoiceEvidence?) -> Reading {
         guard times.count > 1, let earliest = times.min(), let latest = times.dropLast().max() else { return .unknown }
         let own = sentOut
         let all = (before.map { $0.leading(to: own.first) } ?? []) + own

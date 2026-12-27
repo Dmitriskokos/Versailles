@@ -21,23 +21,34 @@ struct LinuxQuestionTests {
         return question
     }
 
-    private func answer(_ kind: String, to question: ConfirmationRequest, at moment: UInt64? = nil) {
-        gnome.tell(kind, #"{"id":"\#(question.id.uuidString)"}"#, lasts: .seconds(60), at: moment)
+    private func answer(_ kind: String, to question: ConfirmationRequest, at: UInt64? = nil) {
+        gnome.tell(kind, #"{"id":"\#(question.id.uuidString)"}"#, lasts: .seconds(60), at: at)
     }
 
-    private var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
-    /// Now, and never late enough to have read a question asked since `moment`, however long the test itself took to get here.
-    private func tooSoon(since moment: UInt64) -> UInt64 { min(now, moment + 840_000_000) }
+    /// A moment too soon to have read a question asked after `start`, however late a busy computer lets the test get here.
+    private func unread(since start: UInt64) -> UInt64 { min(DispatchTime.now().uptimeNanoseconds, start + 849_000_000) }
+
+    /// What reaches the app from here on, in the order it was told.
+    private func actions() -> AsyncStream<WindowsUIAction> {
+        let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
+        host.onAction = { [overlay] in overlay.handleAction($0); heard.yield($0) }
+        return actions
+    }
 
     private var said: [String] { gnome.everythingAsked.filter { $0.method == "Say" }.map(\.arguments) }
 
     @Test("A yes that comes before the question could be read is none, and after that one is")
     func tooSoon() async throws {
-        let before = now, question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
-        answer("approved", to: question, at: tooSoon(since: before))
+        var next = actions().makeAsyncIterator()
+        answer("approved", to: question, at: unread(since: start))
+        // Told after it and never held back: when this one is here, the yes was left out.
+        gnome.tell("quiet")
+        #expect(await next.next() == .invocationListeningStopped)
+        // The app's own wait, from a question already asked: a slower computer only makes it longer.
         try await Task.sleep(for: .milliseconds(860))
-        #expect(overlay.pendingConfirmationCount == 1)
         answer("approved", to: question)
         #expect(await approved.value)
         host.stop()
@@ -190,15 +201,14 @@ struct LinuxQuestionTests {
 
     @Test("What was drawn in the place of a question stays when the question ends, and a word typed too soon answers nothing")
     func covered() async throws {
-        let before = now, question = question(), approved = Task { await overlay.requestConfirmation(question) }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let question = question(), approved = Task { await overlay.requestConfirmation(question) }
         await gnome.wasAsked("Ask")
-        let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
-        host.onAction = { [overlay] in overlay.handleAction($0); heard.yield($0) }
-        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60), at: tooSoon(since: before))
+        var next = actions().makeAsyncIterator()
+        gnome.tell("text", #"{"text":"sim"}"#, lasts: .seconds(60), at: unread(since: start))
         await overlay.show(state: .acting, detail: "Enviando")
         answer("denied", to: question)
         #expect(await !approved.value)
-        var next = actions.makeAsyncIterator()
         #expect(await next.next() == .confirmationResolved(requestID: question.id.uuidString, approved: false))
         #expect(!gnome.everythingAsked.contains { $0.method == "Hide" })
         host.stop()

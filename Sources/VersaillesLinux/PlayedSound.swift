@@ -4,13 +4,13 @@ import VersaillesCore
 /// What this computer plays, taken out of what a microphone hears, and who said the words left in it: the canceller and the
 /// proof of the Mac layer, joined here as its `MusicFilter` joins them there. The blocks come from one thread.
 ///
-/// At rest only the last `VoiceEvidence.secondsOfOneBreath` are kept, for a request said together with the name.
+/// At rest only the last `VoiceEvidence.secondsAtRest` are kept, for a request said together with the name.
 final class PlayedSound: @unchecked Sendable {
     static let block = EchoCanceller.blockSize
 
     /// Made when something plays for the first time.
     private lazy var room = EchoRoom(EchoCanceller())
-    private let evidence = VoiceEvidence(secondsAtRest: VoiceEvidence.secondsOfOneBreath)
+    private let evidence = VoiceEvidence()
     /// While something plays.
     private var speech: CleanSpeech?
     private var loudspeaker = 0
@@ -90,19 +90,20 @@ final class PlayedSound: @unchecked Sendable {
     }
 
     /// Who was heard as each word was, by the sound alone. Nil when it does not tell.
-    func voice(at times: [UInt64]?) -> MeasuredVoice? {
-        guard let times, !times.isEmpty, let measured = evidence.reading(ofWordsAt: times).origin.measured else { return nil }
+    func voice(at times: [UInt64]?, since began: UInt64? = nil) -> MeasuredVoice? {
+        guard let times, !times.isEmpty, let measured = evidence.reading(ofWordsAt: times, since: began).origin.measured else { return nil }
         // Of a sound that comes out later than the canceller follows, what is left is all of it.
         return measured == .silence || evidence.knowsTheDelay(ofWordsAt: times) ? measured : nil
     }
 
     /// Who said `words`, heard over what this computer plays, by when each was (`Transcript.wordTimes`): first what the sound shows,
     /// and when that is not enough, whether they are the words that were playing, which `read` writes down. The rules are the ones
-    /// of `MusicFilter.whoSaid` in the Mac layer. Nil when nobody can tell.
-    func whoSaid(_ words: String, at times: [UInt64]?, read: ParakeetHearing?) async -> MeasuredVoice? {
+    /// of `MusicFilter.whoSaid` in the Mac layer. `began`: when the first word did, for a cough in the pause before it is no proof. Nil when
+    /// nobody can tell.
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?) async -> MeasuredVoice? {
         guard let times, !times.isEmpty else { return nil }
-        if let measured = voice(at: times) { return measured }
-        let reading = evidence.reading(ofWordsAt: times), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
+        if let measured = voice(at: times, since: began) { return measured }
+        let reading = evidence.reading(ofWordsAt: times, since: began), knowsTheDelay = evidence.knowsTheDelay(ofWordsAt: times)
         let known = knowsTheDelay ? reading.rhythm : nil
         let found = known == nil ? evidence.delay(ofWordsAt: times) : nil
         let late = knowsTheDelay ? 0 : found?.seconds, rhythm = known ?? found?.rhythm

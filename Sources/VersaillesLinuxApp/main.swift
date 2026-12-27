@@ -11,10 +11,11 @@ leaveIfOnlyAsked()
 
 // Only the program the extension starts sees the screen and acts on it. Opened from the icon, this one asks for that one and leaves;
 // without an extension to ask, it stays, once, to say in Settings what is missing.
+let quiet = CommandLine.arguments.contains("--quiet")
 let waitsForLogin = ShellChannel.waitsForLogin
-if waitsForLogin { SystemNotice.askForLogin() }
+if !quiet, waitsForLogin { SystemNotice.askForLogin() }
 if ShellChannel.isRefused { exit(1) }
-if !ShellChannel.isOpen, ShellChannel.openTheOther() { exit(0) }
+if !ShellChannel.isOpen, ShellChannel.openTheOther(quiet: quiet) || quiet { exit(0) }
 let instance = ShellChannel.isOpen ? nil : SingleInstance()
 if !ShellChannel.isOpen, instance == nil { exit(0) }
 
@@ -87,7 +88,9 @@ Task {
     let isReady = turnOnExtension()
     // Nothing listens before there is where to show it.
     if isReady { host.tellPresence() }
-    if assembly.needsWelcome { settings.open(welcome: true) } else if !isReady { settings.open() }
+    if !quiet {
+        if assembly.needsWelcome { settings.open(welcome: true) } else if !isReady { settings.open() }
+    }
     updates.start()
 }
 

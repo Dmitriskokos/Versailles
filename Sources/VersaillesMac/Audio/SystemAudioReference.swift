@@ -44,9 +44,11 @@ final class ReferenceRing: @unchecked Sendable {
     /// How many samples were written so far.
     var written: Int { lock.withLock { count } }
 
-    /// Forgets everything; the count goes on, so positions of before are gone.
+    /// Forgets everything, the samples too; the count goes on, so positions of before are gone.
     func clear() {
         lock.withLock {
+            left = [Float](repeating: 0, count: Self.capacity)
+            right = left
             origin = nil
             firstValid = count
         }

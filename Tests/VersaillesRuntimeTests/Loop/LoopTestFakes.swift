@@ -193,6 +193,10 @@ actor FakeObserver: Observer {
         reobserveError = error
     }
 
+    /// From here on a reading asked for by itself (`readNow`) is refused; the wait after a step is not.
+    private var readNowError: (any Error)?
+    func refuseReadNow(_ error: any Error) { readNowError = error }
+
     /// The sign `firstChange` gives once the latch opens; nil: this observer cannot watch.
     private var changeAnswer: (sign: ScreenChangeSign?, hold: LoopLatch)?
     private(set) var watched: [ElementID?] = []
@@ -311,6 +315,7 @@ actor FakeObserver: Observer {
 
     func reobserve(after action: Action) async throws -> ObservationUpdate {
         reobserveActions.append(action)
+        if let readNowError, action == .wait(milliseconds: 0) { throw readNowError }
         if let reobserveHold {
             await reobserveHold.enterAndWait()
             try Task.checkCancellation()

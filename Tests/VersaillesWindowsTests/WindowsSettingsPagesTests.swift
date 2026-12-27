@@ -205,6 +205,34 @@ extension WindowsPillTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_PICTURES"] != nil))
+    func generalPictures() async throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_PICTURES"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let words = UpdateText(preferredLanguages: ["pt-BR"])
+        for after in [false, true] {
+            let bench = try Bench {
+                $0.version = "0.3.0"
+                if after { $0.loginItem = WindowsLoginItem(program: "Versailles.exe", root: "Software\\Versailles-Test-\(UUID().uuidString)") }
+            }
+            defer { bench.end() }
+            await bench.settings.applyUpdates(status: words.status(.idle, restartsWhenFree: false, lastCheck: nil),
+                                              action: words.lookNow, actionId: "general.updates.look", automatic: true, canReplace: true)
+            let lines = await bench.settings.lines
+            for light in [true, false] {
+                try withWindows(light: light) {
+                    let settings = HiddenSettings(lines, .general)
+                    defer { settings.host.stop() }
+                    settings.size(864, 554, scale: 96)
+                    settings.open(lines, .general)
+                    #expect(settings.misplaced(scale: 96) == [])
+                    let file = "general-\(after ? "after" : "before")-\(light ? "light" : "dark").png"
+                    try picture(of: #require(settings.window)).write(to: folder.appendingPathComponent(file))
+                }
+            }
+        }
+    }
+
     /// The pages as they look, for the eye and for a pull request. `VERSAILLES_SETTINGS_PICTURES=<folder>`, and only this test: the theme is
     /// of the whole program.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SETTINGS_PICTURES"] != nil), arguments: ["pt-BR", "en-US"])

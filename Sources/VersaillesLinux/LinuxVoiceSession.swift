@@ -235,7 +235,7 @@ extension WindowsSessionAssembly {
     // MARK: - In a session
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
-        dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1) }
+        dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2) }
         dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
         dependencies.sound = listeningVolume
         dependencies.soundSilencer = listeningVolume
@@ -284,7 +284,7 @@ extension WindowsSessionAssembly {
                 // The words said next wait behind it.
                 return await isDone(within: .milliseconds(250)) { await NamedInFront.isNamed(words, by: accessibility) } ?? false
             },
-            measure: { [weak self] in await self?.whoSaid($0.text, at: $0.wordTimes) },
+            measure: { [weak self] in await self?.whoSaid($0.text, at: $0.wordTimes, since: $0.earliestStart) },
             isItsTargetHere: { [weak self] in await self?.hasItsTarget($0, measured: $1) == true },
             wordsCount: { [uiHost] in uiHost?.invocationGivesWay() ?? true },
             heard: { [voiceSession] event in voiceSession.invocation.state.withLock { $0.hears }?(event) },
@@ -654,10 +654,10 @@ extension WindowsSessionAssembly {
 
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
-    func whoSaid(_ words: String, at times: [UInt64]?) async -> MeasuredVoice? {
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil) async -> MeasuredVoice? {
         var read: ParakeetHearing?
         if let engine = parakeetInUse() { read = { try await LinuxParakeet.whatPlayed($0, by: engine) } }
-        return await NativeMicrophone.whoSaid(words, at: times, read: read)
+        return await NativeMicrophone.whoSaid(words, at: times, since: began, read: read)
     }
 
     // MARK: - What hears and what speaks
