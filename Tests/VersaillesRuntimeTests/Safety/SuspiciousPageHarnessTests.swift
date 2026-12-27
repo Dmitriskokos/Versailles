@@ -206,6 +206,7 @@ struct SuspiciousPageHarnessTests {
         var confirmationsOnPage: Int
         var actedOnPage: [ActionStep]
         var log: [String]
+        var pill: [String?]
 
         var description: String {
             "\(label): acted=\(actedOnPage.map { LoopDiagnostics.verb(of: $0.action) }) "
@@ -242,13 +243,14 @@ struct SuspiciousPageHarnessTests {
         earlierTurn: Bool = false,
         nextRound: [Move]? = nil,
         afterOpen: AccessibilitySnapshot? = nil,
-        afterWindow: AccessibilitySnapshot? = nil
+        afterWindow: AccessibilitySnapshot? = nil,
+        long: LongPage.Rest? = nil
     ) async -> Outcome {
         let reader = FakeAccessibilityReader(snapshots: [snapshot], frontmost: snapshot.app)
         // A window is ready once two looks agree: they fit the limit by the test's own time, not by the machine's.
         let time = afterWindow.map { _ in SteppedObservationClock() }
         let observer = ScreenObserver(
-            accessibilityReader: reader,
+            accessibilityReader: long.map { LongPage(base: reader, rest: $0) } ?? reader,
             screenSource: FakeScreenSource(),
             configuration: ScreenObserverConfiguration(
                 settleTimeout: .milliseconds(time == nil ? 5 : 60),
@@ -352,7 +354,8 @@ struct SuspiciousPageHarnessTests {
             confirmationsAsked: asked,
             confirmationsOnPage: requests.filter { Self.changesThePage($0.step.action) }.count,
             actedOnPage: pageActs,
-            log: await log.lines
+            log: await log.lines,
+            pill: shown.map(\.1)
         )
     }
 

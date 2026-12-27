@@ -53,8 +53,8 @@ struct SuspiciousPageGuard {
     @discardableResult
     mutating func merge(fullReading: ScreenInstructionAssessment?, isWhole: Bool = true, for document: ScreenDocument,
                         policy: SafetyPolicy = .default) -> Bool {
-        if isWhole { fullyRead.insert(document) }
         guard let fullReading, document == front else { return false }
+        if isWhole { fullyRead.insert(document) }
         return mark(document, with: fullReading, policy: policy)
     }
 

@@ -551,9 +551,14 @@ public protocol StepGate: Sendable {
     /// Whether `step` may act on a screen the model has not seen (`StepByName`): only what nobody is ever asked about, whatever the person
     /// said and chose in Ajustes. Nothing is allowed or recorded by it. A gate that does not tell (the default) lets none.
     func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool
+
+    /// Whether the model chose a step that should not go before the whole page in front was read: one that sends, pays, deletes,
+    /// installs or the like. What the person dictated, and typing, pasting and setting a value, never do. It records nothing.
+    func needsTheWholePage(_ step: ActionStep, context: StepGateContext) async -> Bool
 }
 
 extension StepGate {
+    public func needsTheWholePage(_ step: ActionStep, context: StepGateContext) async -> Bool { false }
     public func lineBreaks(typedBy step: ActionStep, context: StepGateContext) async -> LineBreakRule { LineBreakRule() }
     public func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool { false }
 }

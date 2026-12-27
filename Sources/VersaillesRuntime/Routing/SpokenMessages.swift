@@ -40,6 +40,11 @@ public enum SpokenMessages: Sendable {
         isPortuguese(preferredLanguages) ? "Parei o arraste no meio." : "I stopped the drag halfway."
     }
 
+    /// A risky step waits for the rest of a long page.
+    public static func readingThePage(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Lendo a página antes de continuar…" : "Reading the page before going on…"
+    }
+
     /// The result pressed for something asked by name. The title comes from the page: it is only shown.
     public static func playing(title: String, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         let shown = shortened(title, maxCharacters: 60)
