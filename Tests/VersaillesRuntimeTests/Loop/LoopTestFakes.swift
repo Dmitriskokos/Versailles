@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 import VersaillesCore
 import VersaillesPlatform
 import VersaillesRuntime
@@ -939,6 +940,16 @@ final class ManualTimeSource: @unchecked Sendable {
     private var offset = Duration.zero
     private var sleepers: [Sleeper] = []
     private var nextID = 0
+    private var isWatched = false
+
+    private let test = Test.current?.name ?? "a test"
+
+    /// How long, by the real clock, no test moves its time or sleeps on it before the run is taken to stand still. A test whose wait gave up, on a
+    /// busy machine, moves its time no more, and what sleeps on it would keep the whole run for ever. Time then runs by itself: the test fails and
+    /// ends. While other tests go on nobody is told, because a test that is over may leave somebody asleep.
+    static let forgotten: Duration = .seconds(600)
+    private static let lastMove = Box(ContinuousClock.now)
+    private static let isStill = Box(false)
 
     var source: TextModelWaitClock {
         TextModelWaitClock(
@@ -953,6 +964,7 @@ final class ManualTimeSource: @unchecked Sendable {
     var nextWake: Duration? { lock.withLock { sleepers.map(\.wake).min() } }
 
     private func sleep(until wake: Duration) async throws {
+        Self.lastMove.value = .now
         let id = lock.withLock { () -> Int in nextID += 1; return nextID }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -964,7 +976,7 @@ final class ManualTimeSource: @unchecked Sendable {
                     sleepers.append(Sleeper(id: id, wake: wake, continuation: continuation))
                     return nil
                 }
-                if let answer { continuation.resume(with: answer) }
+                if let answer { continuation.resume(with: answer) } else { watch() }
             }
         } onCancel: {
             let cancelled = lock.withLock { () -> Sleeper? in
@@ -975,12 +987,45 @@ final class ManualTimeSource: @unchecked Sendable {
         }
     }
 
+    private static var standsStill: Bool {
+        if lastMove.value.duration(to: .now) >= forgotten { isStill.value = true }
+        return isStill.value
+    }
+
+    /// One watch at a time, on whoever has slept the longest.
+    private func watch() {
+        let oldest = lock.withLock { () -> Int? in
+            guard !isWatched, let oldest = sleepers.first?.id else { return nil }
+            isWatched = true
+            return oldest
+        }
+        guard let oldest else { return }
+        Task {
+            while isAsleep(oldest), !Self.standsStill { try? await Task.sleep(for: min(Self.forgotten, .seconds(15))) }
+            if isAsleep(oldest) {
+                Issue.record("\(test) moved its time no more, and somebody was left asleep at \(elapsed) of it")
+                while true {
+                    advanceToNextWake()
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
+            lock.withLock { isWatched = false }
+            watch()
+        }
+    }
+
+    private func isAsleep(_ id: Int) -> Bool { lock.withLock { sleepers.contains { $0.id == id } } }
+
     /// Moves time forward and wakes nobody: the time has passed and what waits for it has not run yet, as on a busy
     /// computer or one just woken. `advance(by: .zero)` then wakes it.
-    func jump(by duration: Duration) { lock.withLock { offset += duration } }
+    func jump(by duration: Duration) {
+        Self.lastMove.value = .now
+        lock.withLock { offset += duration }
+    }
 
     /// Moves time forward and wakes everything that is due.
     func advance(by duration: Duration) {
+        Self.lastMove.value = .now
         let due = lock.withLock { () -> [Sleeper] in
             offset += duration
             let due = sleepers.filter { $0.wake <= offset }
@@ -999,9 +1044,15 @@ final class ManualTimeSource: @unchecked Sendable {
         return true
     }
 
-    /// Waits (by yielding, not by the clock) until `count` tasks are asleep on this time.
+    /// Waits (by yielding, not by the clock) until `count` tasks are asleep on this time, or the run stands still.
     func waitForSleepers(_ count: Int = 1) async {
-        while sleeperCount < count { await Task.yield() }
+        while sleeperCount < count {
+            if Self.standsStill {
+                Issue.record("\(test) waited for \(count) asleep on its time, and there were \(sleeperCount)")
+                return
+            }
+            await Task.yield()
+        }
     }
 
     /// Lets the turn watchdog fire: waits until it is asleep, then moves time past its limit.
