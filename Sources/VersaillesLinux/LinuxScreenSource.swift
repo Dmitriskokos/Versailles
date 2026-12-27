@@ -102,7 +102,9 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         guard var picture = Self.decode(png) else { throw VersaillesError.system(operation: "capture.decode", code: 0) }
         times.end("decode")
         let margin = reduced != nil && drawnAt < state.screens[index].scale ? Self.blur : 0
-        Self.cover(secrets.map { Self.inPixels($0, of: picture, showing: place, margin: margin) }, in: &picture)
+        let untold = LinuxAccessibilityReader.Hidden.untold(before: before, after: after)
+        Self.cover(Self.drawn(in: untold.map { Self.inPixels($0, of: picture, showing: place, margin: margin) }, of: picture)
+            + secrets.map { Self.inPixels($0, of: picture, showing: place, margin: margin) }, in: &picture)
         let pixels = Self.scaled(Self.cropped(picture, to: Self.inPixels(area, of: picture, showing: place)), maxDimension: config.maxDimension)
         times.end("paint and scale")
         guard let (data, type) = Self.encode(pixels, config.format) else { throw VersaillesError.system(operation: "capture.encode", code: 0) }
@@ -187,6 +189,32 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
             let written = data.withUnsafeMutableBytes { png_image_write_to_memory(&image, $0.baseAddress, &size, 0, pixels.bytes, 0, nil) }
             return written != 0 ? (data.prefix(Int(size)), "image/png") : nil
         }
+    }
+
+    /// The squares of `rects` where something is seen: not all of one colour, or of colours that go slowly from one to the other.
+    static func drawn(in rects: [Rect], of pixels: Pixels) -> [Rect] {
+        let side = 16
+        var found: [Rect] = []
+        for rect in rects {
+            guard let part = rect.intersection(Rect(x: 0, y: 0, width: Double(pixels.width), height: Double(pixels.height))) else { continue }
+            let left = Int(part.minX.rounded(.down)), right = Int(part.maxX.rounded(.up)), top = Int(part.minY.rounded(.down)), bottom = Int(part.maxY.rounded(.up))
+            for y in stride(from: top, to: bottom, by: side) {
+                for x in stride(from: left, to: right, by: side) {
+                    let width = min(side, right - x), height = min(side, bottom - y)
+                    var least = [UInt8](repeating: .max, count: 3), most = [UInt8](repeating: 0, count: 3)
+                    for row in y..<(y + height) {
+                        for column in x..<(x + width) {
+                            for colour in 0..<3 {
+                                let value = pixels.bytes[(row * pixels.width + column) * 4 + colour]
+                                (least[colour], most[colour]) = (min(least[colour], value), max(most[colour], value))
+                            }
+                        }
+                    }
+                    if zip(least, most).contains(where: { $1 - $0 > 8 }) { found.append(Rect(x: Double(x), y: Double(y), width: Double(width), height: Double(height))) }
+                }
+            }
+        }
+        return found
     }
 
     /// Paints over each place, whole pixels outwards.

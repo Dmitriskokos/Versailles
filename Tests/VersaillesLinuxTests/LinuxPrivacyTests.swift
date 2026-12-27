@@ -71,18 +71,61 @@ struct LinuxPrivacyTests {
         #expect(!AccessibilityBus.passwords(in: [Part(role: page, shows: false, isEmpty: false, place: whole)]).sawAPage, "the page of another tab")
     }
 
-    @Test("Around a notice over a page everything is hidden, and what the notice says is not")
+    private typealias Seen = AccessibilityBus.Seen
+
+    @Test("Around a notice over a page what nobody told of is found, and what was told is not")
     func aroundANotice() {
-        let page = Rect(x: 0, y: 100, width: 1000, height: 800), words = Rect(x: 400, y: 400, width: 200, height: 100)
-        func shows(_ x: Double, _ y: Double, _ told: Rect...) -> Bool {
-            !AccessibilityBus.untold(in: [page], told: told).contains { $0.intersection(Rect(x: x, y: y, width: 1, height: 1)) != nil }
+        let page = Rect(x: 0, y: 100, width: 1000, height: 800), place = Rect(x: 400, y: 400, width: 200, height: 100)
+        func isTold(_ x: Double, _ y: Double, _ told: Seen...) -> Bool {
+            !AccessibilityBus.untold(in: page, told: told).contains { $0.intersection(Rect(x: x, y: y, width: 1, height: 1)) != nil }
         }
-        #expect(shows(500, 450, words) && !shows(500, 300, words) && !shows(200, 450, words) && !shows(800, 450, words) && !shows(500, 800, words))
-        #expect(!shows(500, 450), "a notice with nothing told")
-        #expect(!shows(200, 450, words, page), "what dims the page is as large as it")
-        let button = Rect(x: 400, y: 550, width: 80, height: 30)
-        #expect(shows(500, 450, words, button) && shows(420, 560, words, button) && !shows(440, 525, words, button), "two words with the page between them")
-        #expect(AccessibilityBus.untold(in: [], told: [words]).isEmpty)
+        let words = Seen(role: 73, place: place, hasWords: true)
+        #expect(isTold(500, 450, words) && !isTold(500, 300, words) && !isTold(200, 450, words) && !isTold(800, 450, words) && !isTold(500, 800, words))
+        #expect(isTold(398, 450, words) && !isTold(390, 450, words), "letters go a little out of their place")
+        #expect(!isTold(500, 450), "a notice with nothing told")
+        #expect(!isTold(200, 450, words, Seen(role: 85, place: page, hasWords: true)), "what dims the page is as large as it")
+        #expect(isTold(200, 450, Seen(role: 79, place: page, isEditable: true)), "a field may be as large")
+        let button = Seen(role: 43, place: Rect(x: 400, y: 550, width: 80, height: 30), isNamed: true)
+        #expect(isTold(500, 450, words, button) && isTold(420, 560, words, button) && !isTold(440, 525, words, button), "two with the page between them")
+    }
+
+    @Test("What tells of a place says something there or is there to be used; a box with others inside, or a password, does not")
+    func seen() {
+        let page = Rect(x: 0, y: 0, width: 1000, height: 800), place = Rect(x: 10, y: 10, width: 200, height: 40)
+        #expect(Seen(role: 73, place: place, hasWords: true, isWhole: false).tells(in: page))
+        #expect(Seen(role: 88, place: place, isNamed: true).tells(in: page))
+        #expect(!Seen(role: 85, place: place, isNamed: true, isWhole: false).tells(in: page), "a name for others inside")
+        #expect(!Seen(role: 85, place: place).tells(in: page), "nothing to say")
+        for control in [7, 11, 27, 43, 44, 79] { #expect(Seen(role: control, place: place).tells(in: page), "with no name yet") }
+        #expect(!Seen(role: AccessibleKind.passwordText, place: place, hasWords: true, isNamed: true, isEditable: true).tells(in: page))
+    }
+
+    @Test("Of the places nobody told of only the ones with something drawn are covered")
+    func drawnThere() {
+        let side = 64
+        var picture = LinuxScreenSource.Pixels(bytes: [UInt8](repeating: 200, count: side * side * 4), width: side, height: side)
+        let whole = Rect(x: 0, y: 0, width: 64, height: 64)
+        #expect(LinuxScreenSource.drawn(in: [whole], of: picture).isEmpty)
+        for y in 0..<side { for x in 0..<side { picture.bytes[(y * side + x) * 4] = UInt8(100 + y / 8) } }
+        #expect(LinuxScreenSource.drawn(in: [whole], of: picture).isEmpty, "a colour that goes slowly into another")
+        picture.bytes[(20 * side + 40) * 4 + 1] = 90
+        #expect(LinuxScreenSource.drawn(in: [whole], of: picture) == [Rect(x: 32, y: 16, width: 16, height: 16)])
+        #expect(LinuxScreenSource.drawn(in: [Rect(x: 0, y: 0, width: 30, height: 64)], of: picture).isEmpty)
+        #expect(LinuxScreenSource.drawn(in: [Rect(x: 41, y: 0, width: 500, height: 64)], of: picture).isEmpty, "out of the picture there is nothing")
+    }
+
+    @Test("What nobody told of in either reading reaches the picture, and moves no window to be covered whole")
+    func untoldReachesThePicture() {
+        typealias Hidden = LinuxAccessibilityReader.Hidden
+        let frame = Rect(x: 0, y: 0, width: 300, height: 200), first = Rect(x: 0, y: 0, width: 300, height: 90), second = Rect(x: 0, y: 0, width: 300, height: 80)
+        func hidden(_ place: Rect) throws -> Hidden {
+            Hidden(.init(parts: [.init(window: try window(1), shown: [frame])]), answers: [.init(fields: [], untold: [place])])
+        }
+        #expect(throws: Never.self) {
+            let (before, after) = (try hidden(first), try hidden(second))
+            #expect(Hidden.untold(before: before, after: after) == [first, second])
+            #expect(Hidden.paint(before: before, after: after).isEmpty)
+        }
     }
 
     @Test("Only a window with the size the shell gives is taken for it, and all the ones that may be it")
@@ -176,7 +219,7 @@ struct LinuxPrivacyTests {
     @Test("A menu that nobody could tell about is hidden, whatever the window beside it says")
     func menus() throws {
         let menu = Rect(x: 0, y: 0, width: 300, height: 200), look = try plan(window(1, kind: 9), window(2, width: 500))
-        let hidden = LinuxAccessibilityReader.Hidden(look, answers: [nil, []])
+        let hidden = LinuxAccessibilityReader.Hidden(look, answers: [nil, .init()])
         #expect(hidden.windows[1]?.fields == nil && hidden.windows[2]?.fields == [])
         #expect(LinuxAccessibilityReader.Hidden.paint(before: hidden, after: hidden).contains(menu))
         #expect(LinuxAccessibilityReader.Hidden.paint(before: hidden, after: .init(plan(), answers: [])).contains(menu))

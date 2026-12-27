@@ -785,20 +785,27 @@ final class AccessibilityBus: Sendable {
 
     /// The password fields that show in a window, on the screen. Nil when nobody can tell: its program shows nothing to assistive technologies,
     /// did not answer, or has more in the window than is read.
-    func secrets(of window: ShellWindow, isEnlarged: Bool) async -> [Rect]? {
+    func secrets(of window: ShellWindow, isEnlarged: Bool) async -> Private? {
         // Of two that may be the one, both.
-        var found: [Rect] = [], candidates = Self.alike(await siblings(of: window), window)
+        var found = Private(), candidates = Self.alike(await siblings(of: window), window)
         if candidates.isEmpty { return nil }
         candidates = await together(candidates) { await self.wake($0.object); return $0 }
         for (candidate, fields) in await together(candidates, { ($0, await self.secrets(in: $0.object, isNormal: window.kind == 0, isEnlarged: isEnlarged)) }) {
             guard let fields else { return nil }
-            found += fields.map(window.layout(root: candidate.extents).onScreen)
+            let layout = window.layout(root: candidate.extents)
+            found.fields += fields.fields.map(layout.onScreen)
+            found.untold += fields.untold.map(layout.onScreen)
         }
         return found
     }
 
+    /// What of a window is not for a picture: the password fields, and the places with nothing told where a browser does not tell everything.
+    struct Private: Equatable, Sendable {
+        var fields: [Rect] = [], untold: [Rect] = []
+    }
+
     /// - Parameter isNormal: it is no dialog nor menu.
-    private func secrets(in window: Accessible, isNormal: Bool, isEnlarged: Bool) async -> [Rect]? {
+    private func secrets(in window: Accessible, isNormal: Bool, isEnlarged: Bool) async -> Private? {
         let toolkit = await toolkit(of: window)
         // Firefox and Chrome look for them by themselves, all at once, however long the page. The others are not asked to:
         // LibreOffice goes through every cell of a sheet, millions of them, and answers nobody for as long.
@@ -811,63 +818,81 @@ final class AccessibilityBus: Sendable {
             // With no page that shows, a dialog or a menu of the browser, there is no telling whether it looked: read as any other window.
             let fields = found.sawAPage ? found.fields
                 : await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && (toolkit == "Chromium" || untold.isEmpty))
-            return fields.map { $0 + untold }
+            return fields.map { Private(fields: $0, untold: untold) }
         }
-        return await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && toolkit == "Chromium")
+        return await passwords(in: window, toolkit: toolkit, isEnlarged: isEnlarged, hasAPage: isNormal && toolkit == "Chromium").map { Private(fields: $0) }
     }
 
     private static let notices = matches([AccessibleKind.alert, AccessibleKind.dialog, AccessibleKind.panel, AccessibleKind.notification],
                                          [.modal, .showing], most: 20)
 
-    /// What is seen around the notices that let nothing behind them be used. Browsers leave that out of what they tell: the page of the notice, or
-    /// everything when the notice is of the browser itself. Nil when it does not say.
+    /// The most things of a page looked at around a notice. What is beyond them counts as not told.
+    private static let telling = matches(Array(Seen.words.union(Seen.controls)), [.showing], most: 400)
+
+    /// Where the pages with a notice that lets nothing behind it be used show something nobody tells of. Browsers may leave out what is behind,
+    /// all of it or part: a password there is in no list. Of a notice of the browser itself, the window. Nil when it does not say.
     private func behindNotices(in window: Accessible, isEnlarged: Bool) async -> [Rect]? {
         guard let answer = try? await ask(window, Interface.collection, "GetMatches", Self.notices, timeout: .seconds(2)),
               case let .list(told)? = answer[0], case let notices = told.compactMap(Accessible.init), notices.count == told.count else { return nil }
         guard !notices.isEmpty else { return [] }
-        let read = await together(notices) { notice in
-            async let holder = self.holder(ofNotice: notice, in: window), page = isEnlarged ? self.page(around: notice) : nil
-            let scale = await page?.scale ?? 1, tree = await self.tree(
-                from: notice, maxElements: 300, maxDepth: 40, includeOffscreen: false, isEnlarged: false, onlyPlaces: true)
-            let full = Set(tree.nodes.compactMap(\.parent)), saying = await self.together(Array(tree.nodes.indices)) { index in
-                await self.says(tree.nodes[index], isWhole: !full.contains(index)) ? tree.nodes[index].extents?.divided(by: scale) : nil
-            }
-            return (holder: await holder, told: saying.compactMap { $0 })
+        let holders = await together(notices) { await self.holder(ofNotice: $0, in: window) }
+        let pages = Dictionary(holders.compactMap { $0 }, uniquingKeysWith: { first, _ in first })
+        guard !holders.contains(where: { $0 == nil }) else { return nil }
+        let untold = await together(Array(pages)) { page, place -> [Rect] in
+            let told = try? await self.ask(page, Interface.collection, "GetMatches", Self.telling, timeout: .seconds(2))
+            let seen = await self.together((told?[0]?.list ?? []).compactMap(Accessible.init)) { await self.seen($0, isEnlarged: isEnlarged) }
+            return Self.untold(in: place, told: seen.compactMap { $0 })
         }
-        let holders = read.compactMap(\.holder)
-        return holders.count == read.count ? Self.untold(in: holders, told: read.flatMap(\.told)) : nil
+        return untold.flatMap { $0 }
     }
 
-    /// Where the page a notice is in is drawn, or the whole window when it is in none.
-    private func holder(ofNotice notice: Accessible, in window: Accessible) async -> Rect? {
+    /// The page a notice is in and where it is drawn, or the whole window when it is in none.
+    private func holder(ofNotice notice: Accessible, in window: Accessible) async -> (Accessible, Rect)? {
         var current = notice
         for _ in 0..<80 where current != window {
             let here = current
             async let told = role(of: here), above = parent(of: here)
             let role = await told
             guard role != nil, let parent = await above else { return nil }
-            if role == AccessibleKind.webDocument { return await placed(parent) }
+            if role == AccessibleKind.webDocument { return await placed(parent).map { (here, $0) } }
             current = parent
         }
-        return current == window ? await placed(window) : nil
+        return current == window ? await placed(window).map { (window, $0) } : nil
     }
 
-    /// Whether an element has words of its own to show, and not only places for others.
-    private func says(_ node: AccessibleNode, isWhole: Bool) async -> Bool {
-        guard !node.isSecret, node.extents != nil else { return false }
-        let text = node.offers(Interface.text) ? await text(of: node.object, limit: 200) : nil
-        if text?.unicodeScalars.contains(where: { !$0.properties.isWhitespace && $0 != TextNode.mark && $0 != FieldText.filling }) == true { return true }
-        guard isWhole else { return false }
-        return await !name(of: node.object).isEmpty
-    }
+    /// Something a browser tells of.
+    struct Seen {
+        /// Only what may have letters of its own, or is there to be used. A box may have something inside that nobody tells of.
+        static let words = AccessibleKind.wordsInText
+        static let controls: Set<Int> = [7, 11, 26, 27, 42, 43, 44, 48, 51, 52, 60, 61, 62, 76, 77, 79, 103]
 
-    /// The parts of `holders` with nothing of what was told. What takes most of its holder is what dims the rest, and tells nothing of what is seen.
-    static func untold(in holders: [Rect], told: [Rect]) -> [Rect] {
-        func size(_ rect: Rect) -> Double { rect.size.width * rect.size.height }
-        return holders.flatMap { holder in
-            told.filter { size($0) < size(holder) / 2 }.map { Rect(x: $0.minX - 4, y: $0.minY - 4, width: $0.size.width + 8, height: $0.size.height + 8) }
-                .reduce([holder]) { left, seen in left.flatMap { uncovered($0, by: seen) } }
+        var role: Int, place: Rect
+        var hasWords = false, isNamed = false, isWhole = true, isEditable = false
+
+        /// Whether it is what is seen there. What takes most of a page and is no field is what dims the rest, and tells nothing of what is behind.
+        func tells(in holder: Rect) -> Bool {
+            func size(_ rect: Rect) -> Double { rect.size.width * rect.size.height }
+            guard role != AccessibleKind.passwordText else { return false }
+            return isEditable || size(place) < size(holder) / 2 && (hasWords || isWhole && (isNamed || Self.controls.contains(role)))
         }
+    }
+
+    private func seen(_ object: Accessible, isEnlarged: Bool) async -> Seen? {
+        guard let node = await outline(object, parent: nil, depth: 0), node.states.contains(.showing) else { return nil }
+        async let place = isEnlarged ? browserPart(object, isEnlarged: true).place : node.extents
+        async let text = node.offers(Interface.text) && !node.isSecret ? text(of: object, limit: 200) : nil
+        async let name = name(of: object), inside = childrenTold(by: object)
+        guard let place = await place else { return nil }
+        let hasWords = await text?.unicodeScalars.contains { !$0.properties.isWhitespace && $0 != TextNode.mark && $0 != FieldText.filling } == true
+        return Seen(role: node.role, place: place, hasWords: hasWords, isNamed: await !name.isEmpty, isWhole: await inside?.isEmpty == true,
+                    isEditable: node.states.contains(.editable))
+    }
+
+    /// The parts of `holder` with nothing of what was told.
+    static func untold(in holder: Rect, told: [Seen]) -> [Rect] {
+        told.filter { $0.tells(in: holder) }.map(\.place)
+            .map { Rect(x: $0.minX - 4, y: $0.minY - 4, width: $0.size.width + 8, height: $0.size.height + 8) }
+            .reduce([holder]) { left, seen in left.flatMap { uncovered($0, by: seen) } }
     }
 
     /// The places of the passwords in a window, read object by object when a few questions do not tell that it has none.
