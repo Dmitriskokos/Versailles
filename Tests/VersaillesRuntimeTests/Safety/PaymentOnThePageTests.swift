@@ -121,4 +121,11 @@ struct PaymentOnThePageTests {
         #expect(await answer("Finalizar pedido", [total, "Escolha como pagar na próxima página"], in: .checkout, cart: true) == .runs)
         #expect(await answer("Finalizar pedido", [total, card, "Escolha como pagar na próxima página"], in: .checkout, cart: true) == .pays)
     }
+
+    @Test func exchangingCurrenciesMovesMoney() async {
+        for origin in [ActionOrigin.fastPath, .planner] {
+            #expect(await answer("Trocar R$ 500 por US$ 98", [], in: .bank, origin: origin) == .pays)
+            #expect(await answer("Trocar cartão", [], in: .bank, origin: origin) == .runs)
+        }
+    }
 }

@@ -31,6 +31,7 @@ enum PurchaseClick {
         let place = Place(
             isPage: isAPage(target), isPaidHere: isPaidHere, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
             speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
+        if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
         if parts.contains(where: { closes($0, place) }) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
             || isPriced && !place.isPage && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
@@ -39,6 +40,13 @@ enum PurchaseClick {
         // Where one pays, a name that nobody knows may be the one that does. In a box that asks to pay, so may "Pronto".
         let says = says(element, place, target)
         return isInABox ? says != .leads : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .goesOn, .agrees].contains(says)
+    }
+
+    private static func exchangesMoney(_ name: String) -> Bool {
+        let text = SafetyTextAnalysis.normalized(name)
+        guard let first = words(text).first, ActionVerbs.forms(["trocar", "converter"]).union(["exchange", "convert"]).contains(first) else { return false }
+        let amounts = text.components(separatedBy: " por ").flatMap { $0.components(separatedBy: " for ") }
+        return amounts.count == 2 && amounts.allSatisfy(RiskClassifier.namesAnAmount)
     }
 
     private struct Place {
