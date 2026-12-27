@@ -39,6 +39,35 @@ struct LinuxCallTests {
         #expect(CoreAudioPlaybackProbe.showsAMeeting(state) == isOpen)
         #expect(CoreAudioPlaybackProbe.showsAMeeting(nil), "with no answer of the shell nobody can tell")
     }
+
+    /// Asked of the list of the processes itself, with this one in it, as when it reads the question aloud and listens to the answer.
+    /// `title`: of the window of the browser, nil when the shell does not answer.
+    @Test("a video in a browser is told from a call by the processes that the system lists", arguments: [
+        (["firefox-bin"], [], "", false), (["firefox-bin"], ["gnome-sound-recorder"], "", false), (["firefox-bin"], ["zoom"], "", nil),
+        (["firefox-bin"], ["firefox-bin"], "", true), (["firefox-bin"], [], "Meet - abc-defg-hij", nil), (["firefox-bin"], [], nil, nil),
+        (["zoom"], [], "", true), ([], ["zoom"], "", false), (["spotify"], ["zoom"], "", false),
+    ] as [([String], [String], String?, Bool?)])
+    func theProcessesOfTheSystem(playing: [String], capturing: [String], title: String?, isInACall: Bool?) throws {
+        let names = ["firefox-bin", "gnome-sound-recorder", "zoom", "spotify"], own = UInt32(ProcessInfo.processInfo.processIdentifier)
+        // Above the most that Linux gives.
+        @Sendable func number(_ name: String) -> UInt32 { UInt32(names.firstIndex(of: name)! + 5_000_000) }
+        let played = playing.map(number) + [own], heard = capturing.map(number) + [own]
+        let shell = try title.map {
+            let window = #"{"id":1,"pid":0,"title":"\#($0)","kind":0,"wmClass":"firefox","frame":[0,0,800,600],"focused":true,"x11":false,"shown":true}"#
+            return try JSONDecoder().decode(ShellState.self, from: Data(#"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false}"#.utf8))
+        }
+        var source = CoreAudioPlaybackProbe.Source(processes: { capturing, _, pids, capacity in
+            let listed = (capturing != 0 ? heard : played).prefix(Int(capacity))
+            for (index, pid) in listed.enumerated() { pids[index] = pid }
+            return Int32(listed.count)
+        }, path: { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "/usr/lib/\($0)" } }, shell: { shell })
+        CoreAudioPlaybackProbe.$source.withValue(source) {
+            #expect(CoreAudioPlaybackProbe.isInACall() == isInACall)
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        source.processes = { _, _, _, _ in -1 }
+        CoreAudioPlaybackProbe.$source.withValue(source) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
+    }
 }
 
 @Suite("What Linux says of itself, and the keys")
