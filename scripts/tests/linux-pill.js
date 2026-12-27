@@ -5,7 +5,7 @@ import PangoCairo from 'gi://PangoCairo';
 import {dress} from '../../Resources/linux/versailles@versailles.dev/letters.js';
 import {smooth} from '../../Resources/linux/versailles@versailles.dev/look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from '../../Resources/linux/versailles@versailles.dev/marks.js';
-import {FIELD, MOST_WIDE, below, questionWidth} from '../../Resources/linux/versailles@versailles.dev/motion.js';
+import {CAPSULE, FIELD, MOST_WIDE, Motion, below, questionWidth} from '../../Resources/linux/versailles@versailles.dev/motion.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
 // A screen of 1280 under a panel of 32, with the notice of GNOME in the middle of it.
@@ -112,6 +112,48 @@ for (const title of ['Enviar?', 'Posso apagar?', 'Apagar o arquivo?', 'Apagar a 
         check(roomForLine >= measure(line, 12, Pango.Weight.NORMAL), `Cut under “${title}”: ${line}`);
     }
 }
+
+// A line that widens the pill takes its buttons with the edges, and neither may take a press on its way there. The code of the
+// pill and of who asks is read without a desktop: without the imports, and with the little these methods use of GNOME.
+const load = (name, given) => {
+    const file = Gio.File.new_for_uri(import.meta.url).resolve_relative_path(`../../../Resources/linux/versailles@versailles.dev/${name}`);
+    const source = new TextDecoder().decode(file.load_contents(null)[1]).replace(/^import .*$/gm, '').replace(/^export /gm, '');
+    const classes = [...source.matchAll(/^class (\w+)/gm)].map(([, named]) => named);
+    return new Function(...Object.keys(given), `${source}\nreturn {${classes}};`)(...Object.values(given));
+};
+const St = {Settings: {get: () => ({enable_animations: true})}};
+const Clutter = {EventType: {}};
+const {Pill} = load('pill.js', {St, Pango, CAPSULE, Motion, GLib: {get_monotonic_time: () => 0}});
+const {Interface} = load('ui.js', {Clutter});
+const button = () => ({reactive: true, isDown: true, fake_release() { this.isDown = false; }});
+const buttons = {deny: button(), approve: button()};
+let width = 360, offered = 0;
+const asked = Object.assign(Object.create(Pill.prototype), {
+    _buttons: buttons, _areButtonsIn: true, _face: {kind: 'question'}, _detail: {clutter_text: {}},
+    _motion: new Motion({start: 0, fromWidth: width, toWidth: width}), _measure: () => ({width, height: CAPSULE}),
+    _dress() {}, _go() {}, _lay() {},
+});
+const timers = new Map();
+const interface_ = Object.assign(Object.create(Interface.prototype), {
+    _question: 'q', _pill: asked, _hand: {}, _after: (name, ms, work) => timers.set(name, {ms, work}), _offerSoon: () => offered++,
+});
+const both = test => Object.values(buttons).every(test);
+width = 460;
+interface_.setHint('Ouvi. Para confirmar, diga “sim”');
+check(both(one => !one.reactive), 'Neither button takes a press while the pill widens');
+check(both(one => !one.isDown) && !interface_._hand, 'A press that began before it widened is let go of');
+check(timers.get('answers')?.ms === 850, 'They wait as long as they took to appear');
+timers.get('answers').work();
+check(both(one => one.reactive), 'Then both take a press again');
+interface_.setHint('Ouvi. Para confirmar, diga “sim”');
+check(both(one => one.reactive), 'A line that moves nothing holds nothing');
+width = 520;
+interface_.setInvitation('Segure Ctrl+Alt+Espaço e diga “sim”');
+check(both(one => !one.reactive), 'An invitation that widens the pill holds them too');
+width = 600;
+asked._areButtonsIn = false;
+interface_.setHint('Clique no botão ou segure Ctrl+Alt+Espaço e diga “sim”');
+check(offered === 1, 'Buttons not yet there wait their whole time from when the pill widened');
 
 // The letters of the pill: all that is in it has them, now or later, and nothing else of the desktop does.
 const desktop = PangoCairo.FontMap.new(), file = Gio.File.new_for_uri(import.meta.url).resolve_relative_path('../../../Resources/linux/AdwaitaSans-Regular.ttf');
