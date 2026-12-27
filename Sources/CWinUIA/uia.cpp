@@ -418,7 +418,8 @@ bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RE
         // Only notices are in sight: the rest of the window is covered, notice by notice.
         RECT page{};
         bool found = false;
-        ComPtr<IUIAutomationElement> foundPage, isDocument;
+        ComPtr<IUIAutomationElement> foundPage;
+        ComPtr<IUIAutomationCondition> isDocument;
         VARIANT document;
         document.vt = VT_I4;
         document.lVal = UIA_DocumentControlTypeId;
