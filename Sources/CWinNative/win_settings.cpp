@@ -607,19 +607,21 @@ void drawWave(Graphics& canvas, const RECT& r, double level) {
 
 // Our own drawings in the dark disc of the Mac, as wide and as thick as the ones it has there.
 enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice };
-// `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker.
+// `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker. Its key has none either.
 void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1, bool heads = false) {
     const Theme& t = g->theme;
     const RectF whole = exact(r);
     const REAL u = whole.Width / 28;
-    const bool ringed = !heads || t.highContrast;
+    const bool ringed = !heads || t.highContrast, adds = glyph == Glyph::Add;
+    const REAL thick = u * (adds ? 1.3f : 0.8f);
     RectF ring = whole;
-    if (ringed) ring.Inflate(-u * 0.4f, -u * 0.4f);
+    if (ringed) ring.Inflate(-thick / 2, -thick / 2);
     Gdiplus::SolidBrush fill(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength));
     canvas.FillEllipse(&fill, ring);
-    Gdiplus::LinearGradientBrush prism(whole, dobra::rgb(0x65c8f0, strength), dobra::rgb(0x3b3fd0, strength), Gdiplus::LinearGradientModeHorizontal);
+    Gdiplus::LinearGradientBrush prism(whole, dobra::rgb(0x65c8f0, strength), dobra::rgb(0x3b3fd0, strength), adds ? Gdiplus::LinearGradientModeForwardDiagonal : Gdiplus::LinearGradientModeHorizontal);
+    if (adds) dobra::setStops(prism, dobra::evenly({dobra::rgb(0x65f3ff, strength), dobra::rgb(0x1d49d8, strength), dobra::rgb(0x8f6fe0, strength)}));
     Gdiplus::SolidBrush plain(t.text);
-    Gdiplus::Pen edge(t.highContrast ? static_cast<Gdiplus::Brush*>(&plain) : &prism, u * 0.8f);
+    Gdiplus::Pen edge(t.highContrast ? static_cast<Gdiplus::Brush*>(&plain) : &prism, thick);
     if (ringed) canvas.DrawEllipse(&edge, ring);
 
     const Color ink = t.highContrast ? t.text : dobra::rgb(heads ? 0x65f3ff : 0xc9ecf8, strength), wash = t.highContrast ? t.window : dobra::rgb(0xc9ecf8, 0.28 * strength);
@@ -649,11 +651,20 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1,
         if (glyph == Glyph::Check) { line(10.4, 14.4, 12.8, 17); line(12.8, 17, 17.6, 10.8); }
         else { line(14, 9.4, 14, 15); canvas.FillEllipse(&full, x(13), y(17), u * 2, u * 2); }
         return;
-    case Glyph::Add: line(14, 7, 14, 21); line(7, 14, 21, 14); return;
-    case Glyph::Key:
-        canvas.DrawEllipse(&pen, x(10), y(5.5), u * 8, u * 8);
-        line(14, 13.5, 14, 22.5); line(14, 18, 17, 18); line(14, 22, 17, 22);
+    case Glyph::Add:
+        pen.SetWidth(u * 2.5f);
+        line(14, 6.8, 14, 21.2); line(6.8, 14, 21.2, 14);
         return;
+    case Glyph::Key: { // solid: at this size an outline is a thread
+        const Gdiplus::SolidBrush hole(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength));
+        canvas.FillEllipse(&full, x(8), y(2.6), u * 12, u * 12);
+        canvas.FillEllipse(&hole, x(12.4), y(5.2), u * 3.2f, u * 3.2f);
+        pen.SetWidth(u * 4);
+        line(14, 13, 14, 23.2);
+        pen.SetWidth(u * 2.6f);
+        line(14, 18.2, 17.6, 18.2); line(14, 22.6, 16.8, 22.6);
+        return;
+    }
     case Glyph::Keyboard:
         sheet(6.5, 9, 15, 10, 2, soft);
         for (const double at : {9.6, 12.5, 15.4, 18.3}) canvas.FillEllipse(&full, x(at - 0.7), y(11.3), u * 1.4f, u * 1.4f);
@@ -1136,7 +1147,7 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             {
                 Graphics canvas(dc);
                 smooth(canvas);
-                drawDisc(canvas, {r.left, (r.top + r.bottom - s(18)) / 2, r.left + s(18), (r.top + r.bottom - s(18)) / 2 + s(18)}, Glyph::Key);
+                drawDisc(canvas, {r.left, (r.top + r.bottom - s(18)) / 2, r.left + s(18), (r.top + r.bottom - s(18)) / 2 + s(18)}, Glyph::Key, 1, true);
             }
             words.left += s(24);
             write(dc, item.text, words, Strong, t.accent, kWrapped);
