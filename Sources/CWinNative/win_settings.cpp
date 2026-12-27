@@ -93,6 +93,7 @@ struct Item {
     bool inRow = false; // the state of a provider, as heavy as its name
     bool least = false; // the smallest words: a note in a card of many rows
     bool inked = false; // the words of what the person has to do now, in the color of a title
+    bool strip = false; // a warning in a card of many rows: the whole line, with a color of its own
     bool wide = false;  // the recorder that is a field, below its words, and the words under it; of a bare row, its words in the other size
     bool aside = false; // of the setup: under the story
 
@@ -558,6 +559,7 @@ Face faceOf(const Item& status) {
 // Drawing
 // ---------------------------------------------------------------------------
 
+constexpr int kStripWords = 35; // where the words of a warning start in its line
 SIZE measure(const std::wstring& text, Face face, int width = 0);
 
 // The words of a state, and the room of the mark before them.
@@ -698,7 +700,7 @@ void drawWave(Graphics& canvas, const RECT& r, double level) {
 }
 
 // Our own drawings in the dark disc of the Mac, as wide and as thick as the ones it has there.
-enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice, Tick };
+enum class Glyph { Left, Right, Check, Alert, Add, Key, Keyboard, Paste, Front, Back, Cloud, Words, Voice, Tick, Warning };
 // `heads`: beside the title of a section, where the Mac has no ring and draws in its bright color, thicker. Its key has none either.
 // `larger`: the keyboard of the field that takes a new shortcut goes past its disc, which cuts it.
 void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1, bool heads = false, double larger = 1) {
@@ -746,6 +748,21 @@ void drawDisc(Graphics& canvas, const RECT& r, Glyph glyph, double strength = 1,
         if (glyph == Glyph::Check) { line(10.4, 14.4, 12.8, 17); line(12.8, 17, 17.6, 10.8); }
         else { line(14, 9.4, 14, 15); canvas.FillEllipse(&full, x(13), y(17), u * 2, u * 2); }
         return;
+    case Glyph::Warning: { // the mark in a triangle, with round corners
+        const Gdiplus::PointF corners[] = {{x(14), y(5.6)}, {x(23.2), y(21.8)}, {x(4.8), y(21.8)}};
+        Gdiplus::GraphicsPath shape;
+        for (int i = 0; i < 3; ++i) {
+            const Gdiplus::PointF& at = corners[i];
+            const auto toward = [&](const Gdiplus::PointF& other, REAL part) { return Gdiplus::PointF(at.X + (other.X - at.X) * part, at.Y + (other.Y - at.Y) * part); };
+            const Gdiplus::PointF &from = corners[(i + 2) % 3], &to = corners[(i + 1) % 3];
+            shape.AddBezier(toward(from, 0.16f), toward(from, 0.05f), toward(to, 0.05f), toward(to, 0.16f));
+        }
+        shape.CloseFigure();
+        canvas.FillPath(&soft, &shape);
+        line(14, 11, 14, 15.6);
+        canvas.FillEllipse(&full, x(13), y(17.6), u * 2, u * 2);
+        return;
+    }
     case Glyph::Tick: { // full, with the disc through it
         canvas.FillEllipse(&full, x(5), y(5), u * 18, u * 18);
         Gdiplus::Pen hole(t.highContrast ? t.window : dobra::rgb(0x060b1c, strength), u * 2.3f);
@@ -1411,6 +1428,18 @@ void drawItem(const Item& item, HDC dc, const RECT& r) {
             words.left += markRoom(item);
             if (!key) words.top += (r.bottom - r.top - measure(item.text, Strong, words.right - words.left).cy) / 2;
             write(dc, item.text, words, Strong, key ? t.accent : t.text, kWrapped);
+            return;
+        }
+        if (item.strip) {
+            {
+                Graphics canvas(dc);
+                smooth(canvas);
+                box(canvas, r, 9, t.highContrast ? t.window : dobra::rgb(t.light ? 0x963d00 : 0xffbd7a, 0.09), t.highContrast ? t.border : Color(0, 0, 0, 0));
+                const int middle = (r.top + r.bottom) / 2;
+                drawDisc(canvas, {r.left + s(8), middle - s(10), r.left + s(28), middle + s(10)}, Glyph::Warning);
+            }
+            const int high = measure(item.text, Small, r.right - r.left - s(kStripWords + 8)).cy;
+            write(dc, item.text, {r.left + s(kStripWords), (r.top + r.bottom - high) / 2, r.right - s(8), (r.top + r.bottom + high) / 2}, Small, t.text, kWrapped);
             return;
         }
         if (item.look == L"accent") { write(dc, item.text, r, Badge, t.accent, kWrapped); return; }
@@ -2151,6 +2180,16 @@ int placeFlow(std::vector<Item>& items, int left, int right, int startY, bool tw
                 }
                 for (size_t k = first; k < end; ++k) {
                     Item& control = items[k];
+                    control.strip = control.kind == Kind::Status && control.look == L"bad";
+                    if (control.strip) {
+                        if (x > from) { x = from; y += high + s(6); }
+                        const int tall = (std::max)(s(20), static_cast<int>(measure(control.text, Small, to - from - s(kStripWords + 8)).cy)) + s(2 * 8);
+                        control.at = {from, y, to, y + tall};
+                        y += tall;
+                        if (k + 1 < end) y += s(10);
+                        else high = 0;
+                        continue;
+                    }
                     const int asks = control.look == L"link" ? static_cast<int>(measure(control.text, Strong).cx) + 1 : widthOf(control, wide);
                     if (x > from && x + (std::min)(asks, s(160)) > to) { x = from; y += high + s(6); }
                     const int width = (std::min)(asks, to - x);
