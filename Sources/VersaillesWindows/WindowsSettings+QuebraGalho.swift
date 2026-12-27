@@ -234,7 +234,7 @@ extension WindowsSettings {
                 .button("provider.quebragalho.copy", text("Copiar link", "Copy Link")), cancel,
             ]
         case let .connected(name):
-            [.row(name), .status(.ok, text("Conectado", "Connected")), .button("provider.quebragalho.signOut", text("Sair", "Sign Out"))]
+            [.row(text("Conectado", "Connected"), name, mark: .check, on: .joined), .button("provider.quebragalho.signOut", text("Sair", "Sign Out"))]
         }
         if let notice = quebraGalho.notice {
             lines += [line, .status(.bad, notice)]
@@ -250,10 +250,9 @@ extension WindowsSettings {
         let names = quebraGalho.models(for: entry)
         if !names.isEmpty {
             return [
-                .row(title, replaced ? text("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
-                                            "The previous model is unavailable. We selected the first one allowed.") : ""),
-                .list(id, value: entry.model, width: 260, names.map { .init(value: $0, title: $0) }),
-            ]
+                .row(title, on: .inline), .list(id, value: entry.model, width: 260, names.map { .init(value: $0, title: $0) }),
+            ] + (replaced ? [.row("", text("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
+                                           "The previous model is unavailable. We selected the first one allowed."))] : [])
         }
         if quebraGalho.catalog != nil {
             return [.row(title), .status(.bad, text("Esta chave não libera modelos para este uso.", "This key allows no models for this use."))]
