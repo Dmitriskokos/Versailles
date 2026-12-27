@@ -882,9 +882,11 @@ public struct LiveSpeechCoordinator: Sendable {
     }
 
     /// Closing a tab, a window or an app, leaving it, deleting, or cancelling something: by the shortcut the grammar
-    /// reads in the clause, or by its verb, whoever would run it. Leaving full screen is none of these.
+    /// reads in the clause, or by its verb, whoever would run it. Leaving full screen is none of these. Turning Wi-Fi off
+    /// is one of them: it may carry the rest of the sentence, and its warning is not said over the person.
     private static func closesOrDeletes(_ segment: LiveSpeechSegment, clause: Reading, on system: HostSystem) -> Bool {
         if case let .press(combo)? = clause.action {
+            if case .wifi(false)? = SystemSetting(key: combo.key) { return true }
             if combo.modifiers.contains(.command), ["w", "q"].contains(combo.key) { return true }
             if ["delete", "backspace", "forward-delete"].contains(combo.key) { return true }
         }

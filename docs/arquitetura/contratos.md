@@ -416,7 +416,8 @@ DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tel
 degraus: mais e menos valem quando a tela andou para o lado pedido (se não andou, tenta um passo de 1/8), e um
 número vale o degrau mais perto, o da lista da própria tela quando ela a diz.
 
-O Wi-Fi usa `press wifi-on` e `wifi-off`. Desligar avisa antes, e o aviso termina antes de a rede cair.
+O Wi-Fi usa `press wifi-on` e `wifi-off`. Desligar avisa antes, e o aviso termina antes de a rede cair. Na leitura ao vivo,
+desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha ou apaga.
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
 (`showWiFiSettings`). Nada nesse caminho usa a rede.
 

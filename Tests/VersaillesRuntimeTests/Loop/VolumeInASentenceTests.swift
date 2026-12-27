@@ -18,31 +18,34 @@ struct VolumeInASentenceTests {
         func open(_ name: String) { opened.append(name) }
     }
 
-    private static func speech(_ text: String, isFinal: Bool, locale: String) -> Transcript {
+    static func speech(_ text: String, isFinal: Bool, locale: String) -> Transcript {
         let now = Date()
         return Transcript(id: UUID(), text: text, isFinal: isFinal, locale: locale, startedAt: now, updatedAt: now,
                           providerID: "test", origin: .shortcut)
     }
 
-    /// Each way the sentence reaches the session, as the app hands it over.
-    private static func readings(of sentence: String, locale: String) -> [(how: String, turns: [(isClause: Bool, said: Transcript)])] {
-        var all: [(String, [(Bool, Transcript)])] = [("whole", [(false, speech(sentence, isFinal: true, locale: locale))])]
-        let pieces = ReadInPiecesTests.pieces(of: sentence)
-        for cuts in [pieces] + pieces.map({ [$0] }) {
-            var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: ReadInPiecesTests.Installed()),
-                                             applicationNames: { ReadInPiecesTests.Installed.names })
-            var requests = cuts.flatMap { live.atThePause(speech($0, isFinal: false, locale: locale)) }
-            requests += live.ingest(speech(sentence, isFinal: true, locale: locale))
-            all.append(("held at \(cuts)", requests.compactMap {
+    /// Each way the sentence reaches the session, as the app hands it over. `early` of the first turns ran with the person
+    /// still speaking.
+    static func readings(of sentence: String, locale: String) -> [(how: String, early: Int, turns: [(isClause: Bool, said: Transcript)])] {
+        func turns(_ requests: [LiveSpeechRequest]) -> [(Bool, Transcript)] {
+            requests.compactMap {
                 switch $0.kind {
                 case let .clauseTurn(order): (true, order)
                 case let .immediate(order), let .finalTurn(order): (false, order)
                 default: nil
                 }
-            }))
+            }
         }
-        all.append(("called, while said", ReadInPiecesTests.whileSaid(sentence, pieces: pieces, locale: locale)
-            .map { (false, speech($0, isFinal: true, locale: locale)) }))
+        var all: [(String, Int, [(Bool, Transcript)])] = [("whole", 0, [(false, speech(sentence, isFinal: true, locale: locale))])]
+        let pieces = ReadInPiecesTests.pieces(of: sentence)
+        for cuts in [pieces] + pieces.map({ [$0] }) {
+            var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: ReadInPiecesTests.Installed()),
+                                             applicationNames: { ReadInPiecesTests.Installed.names })
+            let early = turns(cuts.flatMap { live.atThePause(speech($0, isFinal: false, locale: locale)) })
+            all.append(("held at \(cuts)", early.count, early + turns(live.ingest(speech(sentence, isFinal: true, locale: locale)))))
+        }
+        let called = ReadInPiecesTests.whileSaid(sentence, pieces: pieces, locale: locale)
+        all.append(("called, while said", called.count - 1, called.map { (false, speech($0, isFinal: true, locale: locale)) }))
         return all
     }
 
