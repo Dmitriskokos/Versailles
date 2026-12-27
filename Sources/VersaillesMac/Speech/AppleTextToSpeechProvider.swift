@@ -28,6 +28,16 @@ enum SpeechBufferEncoder {
     }
 }
 
+/// The synthesis operations used by the provider. The Apple implementation is
+/// production; tests can supply a deterministic synthesizer without audio.
+protocol AppleSpeechSynthesizing: AnyObject {
+    var delegate: AVSpeechSynthesizerDelegate? { get set }
+    func write(_ utterance: AVSpeechUtterance, toBufferCallback: @escaping AVSpeechSynthesizer.BufferCallback)
+    func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool
+}
+
+extension AVSpeechSynthesizer: AppleSpeechSynthesizing {}
+
 /// On-device text-to-speech provider backed by `AVSpeechSynthesizer`.
 ///
 /// `synthesize` streams buffers instead of touching the speakers, so the
@@ -52,15 +62,16 @@ public final class AppleTextToSpeechProvider: TextToSpeechProvider, @unchecked S
     /// One in-flight synthesis: its own synthesizer plus the continuation
     /// that must be finished on EVERY exit path.
     private final class ActiveSynthesis: @unchecked Sendable {
-        let synthesizer: AVSpeechSynthesizer
+        let synthesizer: any AppleSpeechSynthesizing
         let continuation: AsyncThrowingStream<AudioChunk, Error>.Continuation
         let lock = NSLock()
         private var finished = false
+        private var startTask: Task<Void, Never>?
         /// Strong reference to the delegate: `AVSpeechSynthesizer.delegate`
         /// is weak, so the synthesis box must own it for its whole lifetime.
         var delegate: SynthesizerDelegate?
 
-        init(synthesizer: AVSpeechSynthesizer, continuation: AsyncThrowingStream<AudioChunk, Error>.Continuation) {
+        init(synthesizer: any AppleSpeechSynthesizing, continuation: AsyncThrowingStream<AudioChunk, Error>.Continuation) {
             self.synthesizer = synthesizer
             self.continuation = continuation
         }
@@ -70,9 +81,23 @@ public final class AppleTextToSpeechProvider: TextToSpeechProvider, @unchecked S
             lock.lock()
             guard !finished else { lock.unlock(); return }
             finished = true
+            let task = startTask
+            startTask = nil
             lock.unlock()
+            task?.cancel()
             continuation.finish()
-            synthesizer.stopSpeaking(at: .immediate)
+            _ = synthesizer.stopSpeaking(at: .immediate)
+        }
+
+        func setStartTask(_ task: Task<Void, Never>) {
+            lock.lock()
+            if finished {
+                lock.unlock()
+                task.cancel()
+            } else {
+                startTask = task
+                lock.unlock()
+            }
         }
 
         var isFinished: Bool {
@@ -104,10 +129,26 @@ public final class AppleTextToSpeechProvider: TextToSpeechProvider, @unchecked S
 
     private let lock = NSLock()
     private var activeSyntheses: [ObjectIdentifier: ActiveSynthesis] = [:]
+    private let voiceResolver: AppleSpeechVoiceResolver
+    private let makeSynthesizer: @Sendable () -> any AppleSpeechSynthesizing
 
     public init(id: ProviderID = ProviderID(rawValue: "apple-tts"), displayName: String = "Apple Text to Speech (on-device)") {
         self.id = id
         self.displayName = displayName
+        self.voiceResolver = AppleSpeechVoiceResolver()
+        self.makeSynthesizer = { AVSpeechSynthesizer() }
+    }
+
+    init(
+        id: ProviderID = ProviderID(rawValue: "apple-tts"),
+        displayName: String = "Apple Text to Speech (on-device)",
+        voiceResolver: AppleSpeechVoiceResolver,
+        makeSynthesizer: @escaping @Sendable () -> any AppleSpeechSynthesizing
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.voiceResolver = voiceResolver
+        self.makeSynthesizer = makeSynthesizer
     }
 
     public convenience init(rawID: String, displayName: String = "Apple Text to Speech (on-device)") {
@@ -147,7 +188,7 @@ public final class AppleTextToSpeechProvider: TextToSpeechProvider, @unchecked S
                 return
             }
 
-            let synthesizer = AVSpeechSynthesizer()
+            let synthesizer = makeSynthesizer()
             let synthesis = ActiveSynthesis(synthesizer: synthesizer, continuation: continuation)
             let delegate = SynthesizerDelegate(synthesis)
             synthesis.delegate = delegate
@@ -160,44 +201,34 @@ public final class AppleTextToSpeechProvider: TextToSpeechProvider, @unchecked S
                 self?.unregister(synthesis)
             }
 
-            let utterance = AVSpeechUtterance(string: trimmed)
-            utterance.voice = Self.voice(named: voice, locale: locale)
-            utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-
-            let rawID = self.rawID
-            synthesizer.write(utterance) { [weak self, synthesis] buffer in
-                if let chunk = SpeechBufferEncoder.chunk(from: buffer, providerID: rawID) {
-                    continuation.yield(chunk)
-                } else {
-                    // Sentinel buffer (or a non-PCM buffer): on this OS the
-                    // sentinel may never arrive, so `didFinish`/`stopAll`/
-                    // cancellation also finish — all paths converge here.
+            let startTask = Task { [weak self, synthesis] in
+                let selectedVoice = await self?.voiceResolver.voice(named: voice, locale: locale)
+                guard !synthesis.isFinished, !Task.isCancelled else {
                     synthesis.finish()
                     self?.unregister(synthesis)
+                    return
+                }
+
+                let utterance = AVSpeechUtterance(string: trimmed)
+                // nil is intentional on timeout: AVSpeechSynthesizer then uses
+                // the system default without asking for the voice list again.
+                utterance.voice = selectedVoice
+                utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+
+                let rawID = self?.rawID ?? "apple-tts"
+                synthesizer.write(utterance) { [weak self, synthesis] buffer in
+                    if let chunk = SpeechBufferEncoder.chunk(from: buffer, providerID: rawID) {
+                        continuation.yield(chunk)
+                    } else {
+                        // Sentinel buffer (or a non-PCM buffer): on this OS the
+                        // sentinel may never arrive, so `didFinish`/`stopAll`/
+                        // cancellation also finish — all paths converge here.
+                        synthesis.finish()
+                        self?.unregister(synthesis)
+                    }
                 }
             }
+            synthesis.setStartTask(startTask)
         }
-    }
-
-    /// Resolves a voice by name, falling back to the locale default.
-    static func voice(named name: String?, locale: String) -> AVSpeechSynthesisVoice? {
-        let voices = AVSpeechSynthesisVoice.speechVoices()
-        if let name, !name.isEmpty,
-           let match = voices.first(where: { $0.name == name || $0.identifier == name }) {
-            return match
-        }
-        if let match = voices.first(where: { $0.language == locale }) {
-            return match
-        }
-        let language = String(locale.prefix(2))
-        return voices.first(where: { $0.language.hasPrefix(language) })
-    }
-
-    /// Lists voice names available for a locale (used by tests and onboarding).
-    public static func availableVoiceNames(locale: String) -> [String] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language == locale }
-            .map { $0.name }
-            .sorted()
     }
 }

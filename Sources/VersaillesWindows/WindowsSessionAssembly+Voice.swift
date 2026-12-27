@@ -99,6 +99,8 @@ extension WindowsSessionAssembly {
         var shortcut: String?
         /// Whoever counts how long the microphone waits.
         var hearsForTheBar: (@Sendable (VoiceEvent) -> Void)?
+        /// What was said last became no words, and came in too low for them.
+        var wasTooLow = false
         /// Whoever closes what waits for a request when the person clicks in another app.
         var clickedElsewhere: (@Sendable () -> Void)?
         /// Ends the answer being said, before the session that asked goes.
@@ -242,6 +244,7 @@ extension WindowsSessionAssembly {
                 guard self?.voice.microphone is AgentTestAudioInput == false else { return }
                 memory.learn(level)
             },
+            voiceWasTooLow: { [weak self] was in self?.stateLock.withLock { self?.voiceState.wasTooLow = was } },
             onTheirWay: onTheirWay
         )), soundPlaying: { CoreAudioPlaybackProbe.anotherProcessIsAudible() != false },
             isRequest: { [weak self, accessibility] words, soundPlaying in
@@ -617,6 +620,13 @@ extension WindowsSessionAssembly {
     /// What the microphone of the request was last opened for.
     var listensFor: CalledVoiceIO.Reason { stateLock.withLock { voiceState.called }?.listensFor ?? .conversation }
     func whenClickedElsewhere(_ clicked: @escaping @Sendable () -> Void) { stateLock.withLock { voiceState.clickedElsewhere = clicked } }
+    /// Whether what was said last came in too low to be read. Asked once: the next one may be another matter.
+    func takeWasTooLow() -> Bool {
+        stateLock.withLock {
+            defer { voiceState.wasTooLow = false }
+            return voiceState.wasTooLow
+        }
+    }
     func hearsForTheBar(_ heard: @escaping @Sendable (VoiceEvent) -> Void) { stateLock.withLock { voiceState.hearsForTheBar = heard } }
 
     // MARK: - An answer with the shortcut held
@@ -690,7 +700,9 @@ extension WindowsSessionAssembly {
     }
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
+    /// The mark of a voice too low dies with the request that set it: no ending carries it to the next one.
     func closeTheRequest() async {
+        stateLock.withLock { voiceState.wasTooLow = false }
         await endListening()
         await stateLock.withLock { voiceState.called }?.live?.leave()
     }

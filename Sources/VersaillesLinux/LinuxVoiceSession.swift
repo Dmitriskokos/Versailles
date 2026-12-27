@@ -186,6 +186,9 @@ struct MicrophoneWhileHere: AudioInput {
 
 // The voice of the session: what hears and says the answers, and what the person does with them.
 extension WindowsSessionAssembly {
+    /// Nobody measures here how low a voice came in.
+    func takeWasTooLow() -> Bool { false }
+
     // MARK: - In a session
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
