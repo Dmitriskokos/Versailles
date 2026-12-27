@@ -27,12 +27,16 @@ enum PurchaseClick {
         if target.tellsItCharges { return true }
         // An option to choose and a field to write in, whatever they are called.
         if [.radio, .checkbox, .popUpButton, .textField, .textArea, .comboBox].contains(element.role) { return false }
-        let parts = parts(of: element), isPriced = PaidFollow.price(on: element) != nil || SafetyTextAnalysis.namesAnAmount(element)
+        let parts = parts(of: element), hasPrice = PaidFollow.price(on: element) != nil
+        let isPriced = hasPrice || SafetyTextAnalysis.namesAnAmount(element)
         let place = Place(
             isPage: isAPage(target), isPaidHere: isPaidHere, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
             speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
         if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
-        if isPriced, orders(in: parts).contains(where: topsUp), PaidFollow.price(on: element) != nil { return true }
+        if hasPrice {
+            if orders(in: parts).contains(where: topsUp) { return true }
+            if isStore(target), primary.contains(where: installs) { return true }
+        }
         if parts.contains(where: { closes($0, place) }) || !own.isDisjoint(with: [.send, .submit, .payment, .purchase]) && sendsAndPays(element, by: reaching) || names(of: element).contains(where: ChargeNotice.isWarned) || PaidFollow.mayFollow(element) && PaidFollow.charges(element)
             // In a store of applications, the price is the button that buys.
             || isPriced && isStore(target) && !parts.contains(where: { $0.contains { $0.count > 2 && !$0.contains(where: \.isNumber) } }) {
@@ -41,6 +45,14 @@ enum PurchaseClick {
         // Where one pays, a name that nobody knows may be the one that does. In a box that asks to pay, so may "Pronto".
         let says = says(element, place, target)
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
+    }
+
+    /// Installing again or opening another step does not buy the application.
+    private static func installs(_ name: String) -> Bool {
+        let label = words(name)
+        guard let first = label.first, ["install", "instalar"].contains(first) else { return false }
+        return ["again", "novamente", "next", "proximo", "depois", "later"].allSatisfy { !label.contains($0) }
+            && !label.joined(separator: " ").contains("de novo")
     }
 
     /// A command to buy credit, as opposed to a pack of credits in a list.

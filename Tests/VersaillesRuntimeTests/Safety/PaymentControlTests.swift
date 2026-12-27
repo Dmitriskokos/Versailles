@@ -81,4 +81,14 @@ struct PaymentControlTests {
             await check(name, pays: false, at: .checkout, cut: true)
         }
     }
+
+    @Test func installingInAStore() async {
+        for name in ["Install · R$ 9,90", "Instalar por R$ 9,90", "Install $3.99"] {
+            await check(name, pays: true, at: .program)
+            await check(name, pays: false)
+        }
+        for name in ["Install $0.00", "Reinstalar · R$ 9,90", "Install again · $3.99"] {
+            await check(name, pays: false, at: .program)
+        }
+    }
 }
