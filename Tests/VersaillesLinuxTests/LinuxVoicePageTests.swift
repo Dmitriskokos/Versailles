@@ -33,21 +33,23 @@ import VersaillesTestSupport
         for words in elsewhere { #expect(!said.contains(words), "\(words)") }
     }
 
-    /// To turn it on asks for the voice that is missing. This one does not come.
+    /// To turn it on asks for the voice that is missing, with somebody here to have asked. No disk has room for this one.
     @Test func theNameWithNoVoiceToHearItSaysWhyItDidNotCome() async throws {
-        let bench = try Bench(), host = LinuxUIHost(), own = assembly(bench, host: host)
+        let bench = try Bench(voices: [.huge]), host = LinuxUIHost(), own = assembly(bench, host: host)
         defer { bench.end() }
         let page = try Bench {
             $0.wakeTest = { await own.wakeTestSnapshot() }
             $0.wakeChanged = { settings in Task { await own.applyWake(settings) } }
         }
         defer { page.end() }
+        await own.personReturned()
         await page.settings.show(welcome: false)
         #expect(await !page.settings.lines.contains { $0.id == "wake.retry" }, "the name is off")
         await page.take("wake.enabled\t1")
         try await eventually("it did not come") { await own.wakeTestSnapshot().downloadProblem != nil }
         await page.take("window.activated\t")
         let snapshot = await own.wakeTestSnapshot(), problem = try #require(snapshot.downloadProblem)
+        #expect(problem == .noSpace)
         #expect(snapshot.unavailability == .speechModelNotInstalled && !snapshot.canTest)
         try await eventually("the page says it") {
             await page.settings.lines.contains(.status(.bad, WakeSettingsText.downloadProblem(problem, preferredLanguages: ["pt-BR"])))
