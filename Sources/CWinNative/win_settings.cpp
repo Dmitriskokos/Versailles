@@ -430,6 +430,15 @@ struct Drag {
     std::vector<double> shifts; // of the others, on the way to theirs
 };
 
+// The keys of the shortcut on the page, as they move. When a key turned, how far down it was then, and which way it goes.
+struct DrawnKeys {
+    struct Key { bool down = false; double from = 0, since = 0; };
+    std::wstring names; // empty: the page has none
+    std::vector<Key> keys;
+    double next = 0;    // when the rule wants to be told of the time
+    int pointed = -1;   // the one the mouse holds
+};
+
 struct Window {
     HWND main = nullptr, page = nullptr, setupProgress = nullptr;
     bool setupMode = false;
@@ -440,6 +449,7 @@ struct Window {
     std::vector<Panel> panels;
     RECT bar{}; // behind the tabs
     Drag drag;
+    DrawnKeys drawn;
     int scroll = 0, height = 0;
     UINT dpi = 96;
     Theme theme;
@@ -961,13 +971,49 @@ bool isCompact(const Item& item, int room) {
     return total > room - s(8);
 }
 
-void drawKeys(HDC dc, const Item& item, const RECT& r) {
-    const Theme& t = g->theme;
+bool isAnimated() {
+    BOOL animated = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
+    return animated;
+}
+
+// The face of each key at rest, before it is turned.
+std::vector<RectF> keyFaces(const Item& item, const RECT& r) {
     const bool compact = isCompact(item, r.right - r.left);
     const int gap = s(compact ? 8 : 12);
     int total = gap * (static_cast<int>(item.choices.size()) - 1);
     for (size_t i = 0; i < item.choices.size(); ++i) total += keyWidth(item, i, compact);
-    const REAL high = f(compact ? 68 : 92), radius = f(compact ? 14 : 20);
+    const REAL high = f(compact ? 68 : 92);
+    std::vector<RectF> faces;
+    REAL x = r.left + (r.right - r.left - total) / 2.0f;
+    for (size_t i = 0; i < item.choices.size(); ++i) {
+        const REAL wide = static_cast<REAL>(keyWidth(item, i, compact));
+        faces.emplace_back(x, (r.top + r.bottom - high) / 2.0f - f(4), wide, high);
+        x += wide + gap;
+    }
+    return faces;
+}
+
+constexpr double kKeyPress = 0.09, kKeyRelease = 0.5; // in seconds: down, and until the spring back is still
+
+// How far down a key is: with the curve of the Mac on the way down, (0.23, 1) and (0.32, 1), and with its spring on the way up.
+double depthOf(const DrawnKeys::Key& key, double now) {
+    const double passed = now - key.since;
+    if (!key.down) return passed >= kKeyRelease ? 0 : key.from * (1 - dobra::spring(passed, 0.25, 0.72));
+    if (passed >= kKeyPress) return 1;
+    double low = 0, high = 1;
+    for (int i = 0; i < 20; ++i) {
+        const double t = (low + high) / 2, rest = 1 - t;
+        (3 * rest * rest * t * 0.23 + 3 * rest * t * t * 0.32 + t * t * t < passed / kKeyPress ? low : high) = t;
+    }
+    return key.from + (1 - key.from) * (1 - std::pow(1 - low, 3));
+}
+
+void drawKeys(HDC dc, const Item& item, const RECT& r) {
+    const Theme& t = g->theme;
+    const bool compact = isCompact(item, r.right - r.left), moves = isAnimated();
+    const REAL radius = f(compact ? 14 : 20);
+    const double now = dobra::seconds();
     Graphics canvas(dc);
     smooth(canvas);
     canvas.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
@@ -976,35 +1022,51 @@ void drawKeys(HDC dc, const Item& item, const RECT& r) {
     middle.SetAlignment(Gdiplus::StringAlignmentCenter);
     middle.SetLineAlignment(Gdiplus::StringAlignmentCenter);
     middle.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    REAL x = (r.right - r.left - total) / 2.0f;
-    for (size_t i = 0; i < item.choices.size(); ++i) {
+    const std::vector<RectF> faces = keyFaces(item, r);
+    for (size_t i = 0; i < faces.size(); ++i) {
         const std::wstring& legend = item.choices[i].second;
-        const REAL wide = static_cast<REAL>(keyWidth(item, i, compact));
-        const RectF top(-wide / 2, -high / 2, wide, high);
-        RectF side = top;
-        side.Offset(0, f(compact ? 7 : 10));
+        const bool known = g->drawn.names == item.text && i < g->drawn.keys.size();
+        const double at = !known ? 0 : moves ? depthOf(g->drawn.keys[i], now) : g->drawn.keys[i].down ? 1 : 0;
+        const double tint = (std::min)(1.0, (std::max)(0.0, at)), depth = moves ? at : 0; // without animations, only the color
+        const bool lit = tint > 0.55;
+        const auto between = [](int from, int to, double part) {
+            int color = 0;
+            for (const int shift : {16, 8, 0}) {
+                const int a = from >> shift & 255, b = to >> shift & 255;
+                color |= static_cast<int>(std::lround(a + (b - a) * part)) << shift;
+            }
+            return color;
+        };
+        const REAL wide = faces[i].Width, high = faces[i].Height;
+        const RectF rest(-wide / 2, -high / 2, wide, high);
+        RectF top = rest, side = rest;
+        top.Offset(0, static_cast<REAL>(f(10) * depth));
+        side.Offset(0, f(10));
         canvas.ResetTransform();
-        canvas.TranslateTransform(x + wide / 2, (r.bottom - r.top) / 2.0f - f(4));
+        canvas.TranslateTransform(faces[i].X + wide / 2, faces[i].Y + high / 2);
         canvas.RotateTransform(compact ? -3.0f : -5.0f);
         Gdiplus::GraphicsPath shape;
-        if (!t.highContrast) dobra::shadow(canvas, side, radius, f(6), f(4), 0, 0.16);
+        if (!t.highContrast) dobra::shadow(canvas, side, radius, static_cast<REAL>(f(6) * (1 - 0.6 * depth)), static_cast<REAL>(f(4) * (1 - 0.75 * depth)), 0, 0.16 * (1 - 0.45 * tint));
         dobra::roundRect(shape, side, radius);
-        Gdiplus::SolidBrush base(t.highContrast ? t.border : dobra::rgb(t.light ? 0xa9b5c8 : 0x1a1f2a));
+        Gdiplus::SolidBrush base(t.highContrast ? t.border : dobra::rgb(between(t.light ? 0xa9b5c8 : 0x1a1f2a, 0x142449, tint)));
         canvas.FillPath(&base, &shape);
+        if (!t.highContrast && moves && tint > 0) dobra::shadow(canvas, top, radius, f(8), 0, t.light ? 0x2559b1 : 0x65f3ff, 0.26 * tint);
         dobra::roundRect(shape, top, radius);
         RectF whole = top;
         whole.Inflate(1, 1);
-        Gdiplus::LinearGradientBrush face(whole, t.highContrast ? t.key : dobra::rgb(t.light ? 0xfcfdff : 0x5f6675),
-                                          t.highContrast ? t.key : dobra::rgb(t.light ? 0xe1e3e6 : 0x373d50), Gdiplus::LinearGradientModeVertical);
-        canvas.FillPath(&face, &shape);
+        // The gradient the Mac makes of one color: lighter above, and in the light theme darker below.
+        const int face = between(t.light ? 0xfafcff : 0x373f50, 0x2559b1, tint);
+        const Color flat = lit ? t.solid : t.key;
+        Gdiplus::LinearGradientBrush fill(whole, t.highContrast ? flat : dobra::rgb(between(face, 0xffffff, 0.2)),
+                                          t.highContrast ? flat : dobra::rgb(between(face, 0, t.light ? 0.1 : 0)), Gdiplus::LinearGradientModeVertical);
+        canvas.FillPath(&fill, &shape);
         RectF rim = top;
         rim.Inflate(-f(0.5), -f(0.5));
         dobra::roundRect(shape, rim, radius);
-        Gdiplus::Pen edge(t.highContrast ? t.border : dobra::rgb(0xffffff, t.light ? 0.7 : 0.38), f(1));
+        Gdiplus::Pen edge(t.highContrast ? t.border : dobra::rgb(0xffffff, t.light ? 0.7 - 0.32 * tint : 0.38), f(1));
         canvas.DrawPath(&edge, &shape);
-        Gdiplus::SolidBrush ink(t.highContrast ? t.text : dobra::rgb(t.light ? 0x142037 : 0xffffff));
+        Gdiplus::SolidBrush ink(t.highContrast ? lit ? t.onSolid : t.text : dobra::rgb(t.light && !lit ? 0x142037 : 0xffffff));
         canvas.DrawString(legend.c_str(), static_cast<INT>(legend.size()), &font, top, &middle, &ink);
-        x += wide + gap;
     }
 }
 
@@ -1412,12 +1474,6 @@ int mouseOnPage(HWND handle, LPARAM l) {
     POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
     MapWindowPoints(handle, g->page, &at, 1);
     return at.y + g->scroll;
-}
-
-bool isAnimated() {
-    BOOL animated = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
-    return animated;
 }
 
 void makeFonts() {
@@ -2420,15 +2476,18 @@ UINT physicalModifierVk(UINT vk) {
     }
 }
 
-UINT physicalModifierOf(WPARAM key, LPARAM how) {
+// The key of a message, with left and right apart.
+UINT sidedKey(WPARAM key, LPARAM how) {
     UINT scan = ((how >> 16) & 0xFF) | ((how & (1 << 24)) ? 0xE000 : 0);
     UINT vk = static_cast<UINT>(key);
     if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) {
         const UINT distinct = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
         if (distinct) vk = distinct;
     }
-    return physicalModifierVk(vk);
+    return vk;
 }
+
+UINT physicalModifierOf(WPARAM key, LPARAM how) { return physicalModifierVk(sidedKey(key, how)); }
 
 UINT modifierOf(WPARAM key) {
     switch (key) {
@@ -2446,6 +2505,120 @@ bool ordinaryKeyCurrentlyDown() {
         if (GetAsyncKeyState(vk) < 0) return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------------------
+// The keys drawn on the shortcut page
+// ---------------------------------------------------------------------------
+
+constexpr UINT_PTR kKeysTimer = 2;
+std::atomic<versailles_win_drawn_keys_callback> keysRule{nullptr};
+
+const Item* keysOnPage() {
+    for (const Item& item : g->items()) if (item.kind == Kind::Keys && item.window) return &item;
+    return nullptr;
+}
+
+// Tells the rule, and starts what its answer moves. The clock goes only while something does.
+void tellKeys(int what, int key = 0, bool down = false, const std::string& names = "") {
+    const auto rule = keysRule.load();
+    DrawnKeys& drawn = g->drawn;
+    if (!rule) return;
+    const double now = dobra::seconds();
+    const UINT mask = rule(what, names.c_str(), key, down, now, &drawn.next);
+    bool turned = false;
+    for (size_t i = 0; i < drawn.keys.size(); ++i) {
+        DrawnKeys::Key& one = drawn.keys[i];
+        const bool isDown = mask >> i & 1;
+        if (one.down == isDown) continue;
+        one = {isDown, depthOf(one, now), now};
+        turned = true;
+    }
+    if (!turned && drawn.next == 0) return;
+    if (const Item* item = keysOnPage(); item && turned) InvalidateRect(item->window, nullptr, FALSE);
+    SetTimer(g->page, kKeysTimer, 15, nullptr);
+}
+
+// All of them up: the keyboard went elsewhere, or a new shortcut is being recorded. With `gone`, they left the page too.
+void letKeysGo(bool gone = false) {
+    DrawnKeys& drawn = g->drawn;
+    if (std::exchange(drawn.pointed, -1) >= 0 && GetCapture() == g->page) ReleaseCapture();
+    if (drawn.names.empty()) return;
+    if (gone) { drawn = {}; KillTimer(g->page, kKeysTimer); tellKeys(VERSAILLES_WIN_DRAWN_KEYS_SHOW); return; }
+    std::string names;
+    if (const Item* item = keysOnPage()) for (const auto& key : item->choices) names += (names.empty() ? "" : "\t") + utf8FromWide(key.second);
+    tellKeys(VERSAILLES_WIN_DRAWN_KEYS_SHOW, 0, false, names);
+}
+
+// Whether there are keys to move. Others than before start at rest.
+bool keysAreHere() {
+    const Item* item = g->recorder ? nullptr : keysOnPage();
+    if (item && item->text != g->drawn.names) {
+        letKeysGo(true);
+        g->drawn.names = item->text;
+        g->drawn.keys.assign(item->choices.size(), {});
+        letKeysGo();
+    }
+    return item;
+}
+
+void moveKeys() {
+    DrawnKeys& drawn = g->drawn;
+    const double now = dobra::seconds();
+    if (drawn.next > 0 && now >= drawn.next) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_LATER);
+    if (const Item* item = keysOnPage()) InvalidateRect(item->window, nullptr, FALSE);
+    const bool moving = std::any_of(drawn.keys.begin(), drawn.keys.end(), [&](const DrawnKeys::Key& key) {
+        return key.since > 0 && now - key.since < (key.down ? kKeyPress : kKeyRelease);
+    });
+    if (drawn.next == 0 && !(moving && isAnimated())) KillTimer(g->page, kKeysTimer);
+}
+
+// AltGr is one key, and Windows says it is two: a left Ctrl that nobody pressed, and at the same moment the right Alt.
+bool isCtrlOfAltGr(const MSG& message) {
+    MSG next;
+    return message.wParam == VK_CONTROL && !(message.lParam & (1 << 24))
+        && PeekMessageW(&next, nullptr, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE | PM_QS_INPUT)
+        && (next.message == WM_KEYDOWN || next.message == WM_SYSKEYDOWN) && next.wParam == VK_MENU && next.lParam & (1 << 24) && next.time == message.time;
+}
+
+// Every key that comes to the window, which goes on to where it was going.
+void keyMoved(const MSG& message) {
+    const bool down = message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
+    if ((!down && message.message != WM_KEYUP && message.message != WM_SYSKEYUP) || (message.hwnd != g->main && !IsChild(g->main, message.hwnd))) return;
+    if ((down && message.lParam & (1 << 30)) || !keysAreHere() || (down && isCtrlOfAltGr(message))) return;
+    if (!down && message.wParam == VK_SHIFT) { // with both down, Windows tells only of the last one to come up
+        for (const int side : {VK_LSHIFT, VK_RSHIFT}) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, side);
+        return;
+    }
+    const UINT key = sidedKey(message.wParam, message.lParam);
+    tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, static_cast<int>(key == VK_CONTROL ? VK_LCONTROL : key == VK_MENU ? VK_LMENU : key == VK_SHIFT ? VK_LSHIFT : key), down);
+}
+
+// The drawn key under the mouse, where it is at rest; -1 for none.
+int keyUnder(LPARAM at) {
+    const Item* item = keysOnPage();
+    if (!item) return -1;
+    const std::vector<RectF> faces = keyFaces(*item, item->at);
+    for (size_t i = 0; i < faces.size(); ++i)
+        if (faces[i].Contains(static_cast<REAL>(GET_X_LPARAM(at)), static_cast<REAL>(GET_Y_LPARAM(at) + g->scroll))) return static_cast<int>(i);
+    return -1;
+}
+
+// A click moves the key and nothing else: the keyboard stays where it was.
+bool keyPointed(UINT message, LPARAM at) {
+    DrawnKeys& drawn = g->drawn;
+    if (message == WM_LBUTTONDOWN) {
+        const int key = keysAreHere() ? keyUnder(at) : -1;
+        if (key < 0) return false;
+        drawn.pointed = key;
+        SetCapture(g->page);
+        tellKeys(VERSAILLES_WIN_DRAWN_KEYS_POINTER, key, true);
+        return true;
+    }
+    if (drawn.pointed < 0 || (message == WM_MOUSEMOVE && keyUnder(at) == drawn.pointed)) return false;
+    tellKeys(VERSAILLES_WIN_DRAWN_KEYS_POINTER, std::exchange(drawn.pointed, -1));
+    if (GetCapture() == g->page) ReleaseCapture();
+    return true;
 }
 
 // The keys pressed while a shortcut is recorded. They reach nothing else.
@@ -2780,6 +2953,7 @@ void removeControls() {
     static const GUID said[] = {Name_Property_GUID, HelpText_Property_GUID, LiveSetting_Property_GUID};
     stopRecording();
     dropRows();
+    letKeysGo(true);
     if (g->tips) DestroyWindow(std::exchange(g->tips, nullptr));
     for (Item& item : g->items()) {
         if (!item.window) continue;
@@ -3245,6 +3419,7 @@ void heard(HWND control, UINT code) {
         if (code != BN_CLICKED) return;
         if (g->recorder) return stopRecording();
         SetFocus(control);
+        letKeysGo();
         g->recorder = control;
         g->held = (GetKeyState(VK_MENU) < 0 ? MOD_ALT : 0) | (GetKeyState(VK_CONTROL) < 0 ? MOD_CONTROL : 0) | (GetKeyState(VK_SHIFT) < 0 ? MOD_SHIFT : 0);
         g->physicalHeld = g->physicalPressed = 0;
@@ -3360,7 +3535,9 @@ LRESULT CALLBACK pageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         paint(window, message == WM_PAINT ? nullptr : reinterpret_cast<HDC>(w), [](HDC dc, const RECT&) { drawPage(dc, 0, g->scroll); });
         return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_TIMER: if (w == kDragTimer) moveRows(); return 0;
+    case WM_TIMER: if (w == kDragTimer) moveRows(); else if (w == kKeysTimer) moveKeys(); return 0;
+    case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_LBUTTONUP: case WM_CAPTURECHANGED:
+        return keyPointed(message, l) ? 0 : DefWindowProcW(window, message, w, l);
     case WM_SIZE: if (!g->ours && !g->pages.empty()) { g->ours = true; place(); g->ours = false; } return 0;
     case WM_COMMAND: heard(reinterpret_cast<HWND>(l), HIWORD(w)); return 0;
     case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
@@ -3482,7 +3659,11 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSEWHEEL: wheel(w); return 0;
+    case WM_SYSCOMMAND: // Alt by itself goes to the window's menu, which would keep the next key from the ones that are drawn
+        if ((w & 0xFFF0) == SC_KEYMENU && !l && keysOnPage()) return 0;
+        break;
     case WM_ACTIVATE:
+        letKeysGo(); // what comes up while another window has the keyboard is not told here
         if (LOWORD(w) == WA_INACTIVE) { if (GetFocus()) g->focused = GetFocus(); }
         else tell(L"window.activated");
         break;
@@ -3620,11 +3801,20 @@ bool dialogMessage(MSG* message) {
         && (message->wParam == VK_TAB || message->wParam == VK_LEFT || message->wParam == VK_RIGHT || message->wParam == VK_UP || message->wParam == VK_DOWN)) {
         g->userKeyFocus = true;
     }
+    keyMoved(*message);
     return isLate(*message) || IsDialogMessageW(g->main, message);
 }
 
 bool tookHotkey(UINT modifiers, UINT key) {
-    if (!g || !g->recorder) return false;
+    if (!g) return false;
+    if (!g->recorder) {
+        // Windows keeps the last key of the shortcut in force from the window, and tells it only when it comes up. By now it may have.
+        if (const HWND here = GetFocus(); here && IsChild(g->main, here) && keysAreHere()) {
+            tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, static_cast<int>(key), true);
+            if (GetAsyncKeyState(static_cast<int>(key)) >= 0) tellKeys(VERSAILLES_WIN_DRAWN_KEYS_KEY, static_cast<int>(key));
+        }
+        return false;
+    }
     recorded(modifiers, key);
     return true;
 }
@@ -3634,6 +3824,8 @@ bool tookHotkey(UINT modifiers, UINT key) {
 extern "C" void versailles_win_settings_level(int32_t percent) {
     if (const HWND window = settings::levels) PostMessageW(window, settings::kLevel, static_cast<WPARAM>((std::min)(100, (std::max)(0, static_cast<int>(percent)))), 0);
 }
+
+extern "C" void versailles_win_settings_set_drawn_keys(versailles_win_drawn_keys_callback callback) { settings::keysRule = callback; }
 
 extern "C" int32_t versailles_win_screen_reader_active(void) {
     BOOL active = FALSE;
