@@ -185,7 +185,15 @@ draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\nrow\tTest\nbutton
 check(least() > 320 && window.width_request === least(), 'The window is as wide as its widest row at least');
 draw(noField('l'), 'keys');
 // The toolkit ends the program when it lays the buttons at the bottom in less than they take.
+const complaints = [];
+GLib.log_set_writer_func((_level, fields) => {
+    const message = new TextDecoder().decode(fields.MESSAGE);
+    if (message.includes('size_allocate')) complaints.push(message);
+    return GLib.LogWriterOutput.HANDLED;
+});
 window.content.allocate(1, 554, -1, null);
+GLib.log_set_writer_default();
+check(!complaints.length, `Nothing is laid in less than no room: ${complaints}`);
 window.content.allocate(864, 554, -1, null);
 
 // What is said on the page has its links after it, and its note near.
