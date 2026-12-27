@@ -49,11 +49,12 @@ struct AnswersInAnyOrderTests {
             var random = SeededRandom(state: seed)
             let pieces = (0..<Int.random(in: 1...4, using: &random)).map { _ in Piece.allCases.randomElement(using: &random)! }
             let before = Int.random(in: 0..<3, using: &random) == 0 ? Int.random(in: 0..<pieces.count, using: &random) : 0
-            var text = "", times: [Double] = [], isAlone: [Bool] = [], hasPause: [Bool] = [], time = 1.0, askedAt = 0.5
+            var text = "", times: [Double] = [], isAlone: [Bool] = [], hasPause: [Bool] = [], time = 1.0, askedAt = 0.5, opening = before
             for (index, piece) in pieces.enumerated() {
                 let isMarked = index > 0 && Bool.random(using: &random)
-                let gap = index == 0 ? 0 : index == before ? 1.4 : [0, 0.3, 0.9, 2].randomElement(using: &random)!
+                let gap = index == 0 ? 0 : index == before ? 1.4 : [0, 0.3, 0.9, 2, 6].randomElement(using: &random)!
                 if index == before, index > 0 { askedAt = time + 0.7 }
+                if gap == 6 { opening = max(before, index) }
                 time += gap
                 hasPause.append(index == 0 || gap > 1)
                 isAlone.append(index == 0 || gap > 1 || isMarked)
@@ -66,13 +67,17 @@ struct AnswersInAnyOrderTests {
             }
             let said = pieces.indices.dropFirst(before), last = pieces.count - 1
             let refuses = said.contains { pieces[$0] == .no && isAlone[$0] && ($0 == last || isAlone[$0 + 1]) }
-            let isAgainst = said.contains { [.no, .half].contains(pieces[$0]) && isAlone[$0] }
-            let approves = said.allSatisfy { pieces[$0] == .yes && hasPause[$0] }
-            let incomplete = said.contains { pieces[$0] == .other }
+            // The last sentence: what came before a long silence is another one.
+            let sentence = pieces.indices.dropFirst(opening)
+            let isAgainst = sentence.contains { [.no, .half].contains(pieces[$0]) && isAlone[$0] }
+            // "Confirmo não sei ainda" takes the yes back: it is a no, however long ago.
+            let approves = sentence.allSatisfy { pieces[$0] == .yes && hasPause[$0] }
+                && !said.contains { pieces[$0] == .no || pieces[$0] == .half && !isAlone[$0] }
+            let isIncomplete = sentence.contains { pieces[$0] == .other }
             let verdict = await Self.verdict(on: text, at: times + [time], askedAt: askedAt)
             let story = "seed \(seed): “\(text)”, \(times), asked at \(askedAt)"
             if refuses { #expect(verdict == .refuses, "\(story)") }
-            if approves { #expect(verdict == .approves, "\(story)") } else if isAgainst || incomplete { #expect(verdict != .approves, "\(story)") }
+            if approves { #expect(verdict == .approves, "\(story)") } else if isAgainst || isIncomplete { #expect(verdict != .approves, "\(story)") }
             tally.update { $0[refuses ? "refused" : approves ? "approved" : "neither", default: 0] += 1 }
         }
         print("Answers in any order: \(tally.value)")

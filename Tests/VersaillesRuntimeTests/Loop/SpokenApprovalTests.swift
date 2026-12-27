@@ -148,11 +148,6 @@ struct SpokenApprovalTests {
 
     @Test("in silence, a yes alone approves anything, however it is said", arguments: ["Enviar", "Pagar agora", "Excluir permanentemente"])
     func aYesAlone(label: String) async {
-        #if os(Windows)
-        let repeated = ["Sim, sim, confirmo.", "Confirmo! Confirmo!"]
-        #else
-        let repeated: [String] = []
-        #endif
         for words in ["sim", "Pode.", "confirmar"] {
             for way in Way.allCases {
                 #expect(await Self.answers(label, words, requestOver: false, answerOver: false, way), "\(words), \(way)")
@@ -306,6 +301,7 @@ struct SpokenApprovalTests {
         try #require(await waitUntil { await bench.listener.isOpen })
         await bench.listener.hearAnswer("eu não disse sim", isByName: false, to: id)
         #expect(await waitUntil { await !bench.overlay.hints.isEmpty })
+        #expect(await waitUntil { await bench.listener.hinted == [id] })
         #expect(await bench.coordinator.isUnanswered(id))
         #expect(await bench.executor.executedSteps.isEmpty)
         await bench.end(turn)
@@ -314,12 +310,12 @@ struct SpokenApprovalTests {
     @Test("any whole yes approves any question, by its words")
     func theWordsOfAYes() {
         #if os(Windows)
-        let repeated = ["Sim, sim, confirmo.", "Confirmo! Confirmo!"]
+        let saidMoreWays = ["Sim, sim, confirmo.", "Confirmo! Confirmo!"]
         #else
-        let repeated: [String] = []
+        let saidMoreWays: [String] = []
         #endif
         for words in ["sim", "Pode.", "yes", "confirmar", "Confirma.", "confirmo", "pode confirmar", "sim, confirmar", "confirm", "Yes, confirm.",
-                      "Sim, por favor", "yes please", "eu confirmo", "confirmo sim", "sim, eu confirmo", "please confirm", "obrigado, sim", "por favor, pode"] + repeated {
+                      "Sim, por favor", "yes please", "eu confirmo", "confirmo sim", "sim, eu confirmo", "please confirm", "obrigado, sim", "por favor, pode"] + saidMoreWays {
             #expect(ConfirmationMatcher.isAnswer(words), "\(words)")
             for terms in [[], ["enviar"], ["apagar"], ["enviar", "pagar"]] {
                 #expect(ConfirmationMatcher.classify(words, expectedTerms: terms) == .approve, "\(words), \(terms)")

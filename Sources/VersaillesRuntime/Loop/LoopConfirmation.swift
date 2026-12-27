@@ -60,6 +60,11 @@ public enum ConfirmationMatcher: Sendable {
 
     static func isAnswer(_ text: String, to act: ItemAct?) -> Bool { isAnswer(text) || act?.answer(in: text) != nil }
 
+    /// Whether `text` approves some question: "não reposta" answers one, and only refuses it.
+    static func mayApprove(_ text: String, to act: ItemAct?) -> Bool {
+        isAnswer(text, to: act) && classify(text, to: act, expectedTerms: []) != .reject
+    }
+
     static func isAnswerAlone(_ text: String, to act: ItemAct?) -> Bool {
         let worth = act?.answer(in: text)
         // "Pode responder" names an act of any question that sends something: to this one, it is worth what `act` makes of it.

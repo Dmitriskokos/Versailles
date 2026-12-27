@@ -2318,7 +2318,12 @@ public actor SessionCoordinator {
         let willBeGone = await pending.quiet?.isAboutToSilence == true
         let left = reason == .saidOverSound && !willBeGone ? await obstacle(under: pending) : nil
         guard pendingConfirmation?.id == id else { return }
-        await dependencies.overlay.showConfirmationHint(line(left ?? reason))
+        await showHint(line(left ?? reason), of: id)
+    }
+
+    private func showHint(_ text: String, of id: UUID) async {
+        await dependencies.overlay.showConfirmationHint(text)
+        await dependencies.stopListener?.hintWasShown(for: id)
     }
 
     // MARK: - Answer with the shortcut held
@@ -2349,8 +2354,7 @@ public actor SessionCoordinator {
         if let pending = pendingConfirmation, isAsked {
             guard said else {
                 diagnose("confirmation answer ignored reason=noWords")
-                await dependencies.overlay.showConfirmationHint(
-                    SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsOfAYes))
+                await showHint(SpokenMessages.howToConfirm(shortcut: configuration.answerShortcut, saying: wordsOfAYes), of: id)
                 return .taken
             }
             let reading = classify(transcript.text, to: pending)
