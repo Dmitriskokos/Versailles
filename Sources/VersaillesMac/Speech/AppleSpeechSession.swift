@@ -571,8 +571,15 @@ private final class TimeoutResumeOnce<Value: Sendable>: @unchecked Sendable {
 
 /// Runs `operation` in an unstructured race against `duration`, throwing
 /// `FinalizeTimeout` promptly when the budget expires even if `operation`
-/// does not cooperate with cancellation.
-func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendable () async throws -> T) async throws -> T {
+/// does not cooperate with cancellation. The one deadline helper of
+/// VersaillesMac: speech, picture and inventory all wait through it, never
+/// through a second copy. `clock` is the seam the tests drive; production
+/// reads the default `Task.sleep`.
+func withTimeout<T: Sendable>(
+    _ duration: Duration,
+    clock: any Clock<Duration> = SuspendingClock(),
+    operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
     let gate = TimeoutResumeOnce<T>()
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
@@ -586,7 +593,7 @@ func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendab
             }
             let timerTask = Task {
                 do {
-                    try await Task.sleep(for: duration)
+                    try await clock.sleep(for: duration)
                     _ = gate.finish(.failure(FinalizeTimeout()))
                 } catch {
                     // Timer cancelled because workTask finished first.
@@ -596,5 +603,90 @@ func withTimeout<T: Sendable>(_ duration: Duration, operation: @escaping @Sendab
         }
     } onCancel: {
         gate.cancelAll()
+    }
+}
+
+
+
+/// One deadline for a whole wait, counted from when it is opened: each
+/// step is given only the time that is left, so the steps together never
+/// take longer than the budget. The budget opens once, here, on the
+/// injected clock; the steps measure what is left of it.
+struct Deadline: Sendable {
+    let clock: any Clock<Duration>
+    private let remainingNow: @Sendable () -> Duration
+
+    init(clock: any Clock<Duration>, budget: Duration) {
+        self.clock = clock
+        // `duration(to:)` needs the clock's own instant type, which an
+        // existential hides; open the existential once here and sample
+        // the elapsed time inside.
+        func opened<C: Clock<Duration>>(_ clock: C, budget: Duration) -> @Sendable () -> Duration {
+            let start = clock.now
+            return { budget - start.duration(to: clock.now) }
+        }
+        remainingNow = opened(clock, budget: budget)
+    }
+
+    /// Time left, never negative. Zero or less means the budget is spent.
+    func remaining() -> Duration { max(remainingNow(), .zero) }
+    var spent: Bool { remainingNow() <= .zero }
+}
+
+/// Gives one system call a deadline and a seat belt. Past the deadline the
+/// caller is released with `FinalizeTimeout`; a cancellation releases it with
+/// `CancellationError`. Either way the call may still be out, holding its
+/// thread, so it is counted until it comes back.
+///
+/// A call that never comes back must not close the slot until the app is
+/// opened again: `retryAfter` past a deadline, one new call is let through
+/// beside it. With two out, none is until one comes back. A cancellation asks
+/// for no wait (the person moved on, the next call starts at once) but counts.
+/// Calls already running side by side when the system goes silent are each
+/// counted: the limit is on what starts from then on.
+final class TimeoutCallSlot: @unchecked Sendable {
+    static let retryAfter: Duration = .seconds(30)
+
+    private struct State {
+        /// Given up or cancelled, and not back yet.
+        var out: Set<UUID> = []
+        /// Opened when a deadline passes.
+        var pause: Deadline?
+        /// The one call let through while another is still out.
+        var trial: UUID?
+    }
+    private let state = MacLockedState(State())
+
+    func run<T: Sendable>(
+        timeout: Duration, clock: any Clock<Duration>,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let id = UUID()
+        let admitted = state.withValue { state -> Bool in
+            guard !state.out.isEmpty else { return true }
+            guard state.out.count < 2, state.trial == nil, state.pause?.spent != false else { return false }
+            state.trial = id
+            return true
+        }
+        guard admitted else { throw FinalizeTimeout() }
+        defer { state.withValue { if $0.trial == id { $0.trial = nil } } }
+        let task = Task { try await operation() }
+        do {
+            return try await withTimeout(timeout, clock: clock) { try await task.value }
+        } catch let error as FinalizeTimeout {
+            abandon(id, task, pause: Deadline(clock: clock, budget: Self.retryAfter))
+            throw error
+        } catch let error as CancellationError {
+            abandon(id, task, pause: nil)
+            throw error
+        }
+    }
+
+    private func abandon<T: Sendable>(_ id: UUID, _ task: Task<T, any Error>, pause: Deadline?) {
+        state.withValue { state in
+            state.out.insert(id)
+            if let pause { state.pause = pause }
+        }
+        Task { _ = await task.result; state.withValue { _ = $0.out.remove(id) } }
     }
 }
