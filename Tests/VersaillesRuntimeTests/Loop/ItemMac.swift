@@ -318,7 +318,7 @@ extension ItemMac: OpenApplicationsListing {
 struct ItemMacCatalog: FastPathApplicationResolving {
     var installed: [FastPathApplication]
     var mail: String?
-    private static let otherNames = ["notes": "com.apple.Notes", "word": "com.microsoft.Word", "textedit": "com.apple.TextEdit"]
+    private static let otherNames = ["notes": "com.apple.Notes", "word": "com.microsoft.Word", "textedit": "com.apple.TextEdit", "text edit": "com.apple.TextEdit"]
 
     init(_ apps: [ItemMac.App], mail: String? = nil) {
         installed = apps.map { FastPathApplication(displayName: $0.ref.name, bundleID: $0.ref.bundleID ?? "") }

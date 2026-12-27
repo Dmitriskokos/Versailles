@@ -17,19 +17,23 @@ final class ItemRoom: @unchecked Sendable {
     var lines: [String] { kept.all }
 
     init(_ mac: ItemMac, installed: [ItemMac.App], plans: [String] = [], texts: [String] = [poem], mail: String? = nil, probes: Bool = true, lists: Bool = true,
-         generator: (any GeneratorProvider)? = nil) {
+         generator: (any GeneratorProvider)? = nil, textModel: Bool = true, decision: (any DecisionProvider)? = nil, asInApp: Bool = false) {
         (self.mac, model) = (mac, WritingByVoiceTests.Model(plans: plans, texts: texts))
         let catalog = ItemMacCatalog(installed, mail: mail), kept = kept
         self.catalog = catalog
-        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), generator: generator ?? model)
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: catalog, system: .mac), decisionProvider: decision,
+                                      generator: textModel ? generator ?? model : nil)
         // The answer is made up: the limits on a real one must not end it on a busy machine.
         engine.textModelWait = TextModelWaitLimits(firstText: .seconds(60), betweenText: .seconds(60), firstTextBeforeNewTry: .seconds(60))
+        // `asInApp` routes as the app of the Mac does, where a request nothing could decide is answered on the pill.
+        let identity = AgentProcessIdentity(pids: [ItemMac.own.pid], bundleIDPrefixes: ["dev.versailles"], processNames: ["Versailles"])
+        engine.textModelWait = asInApp ? WritingRouter.patient : engine.textModelWait
+        let router: any TurnRouter = asInApp ? InvokedRouter(engine: engine, agent: identity, isOfOnePress: true, log: { kept.append($0) })
+            : WritingRouter(engine: engine)
         coordinator = SessionCoordinator(
             dependencies: .init(
-                router: WritingRouter(engine: engine),
-                gate: SafetyStepGate(ownProcessIdentity: AgentProcessIdentity(
-                    pids: [ItemMac.own.pid], bundleIDPrefixes: ["dev.versailles"], processNames: ["Versailles"]
-                ), preferencesStore: InMemoryConfirmationPreferencesStore()),
+                router: router,
+                gate: SafetyStepGate(ownProcessIdentity: identity, preferencesStore: InMemoryConfirmationPreferencesStore()),
                 executor: FakeStepExecutor(customHandler: { mac.perform($0) }), observer: mac, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(),
                 eventBus: EventBus(), diagnostics: { kept.append($0) }, frontWaiter: mac, newItemMenuProbe: probes ? mac : nil,
                 openApplications: lists ? mac : nil),
@@ -48,35 +52,50 @@ final class ItemRoom: @unchecked Sendable {
     /// The words of a held shortcut, piece by piece with a pause after each: what they already ask runs before the rest is said, as the
     /// panel runs it, and the last piece comes with the release of the key.
     func hold(_ pieces: [String], locale: String = "pt-BR") async {
+        await replay(pieces.indices.map { (2_000 * $0, pieces[...$0].joined(separator: " ")) }, locale: locale)
+    }
+
+    /// The same with what the recognizer had heard at each moment (milliseconds), each the whole of it so far. The last is the final one.
+    func replay(_ heard: [(at: Int, text: String)], locale: String = "pt-BR") async {
         let began = Date(), ear = ManualTimeSource(), names = catalog.installed.map(\.displayName)
         var live = LiveSpeechCoordinator(fastPath: FastPathEngine(appResolver: catalog, system: .mac), applicationNames: { names }, now: { ear.source.now() })
-        var created: AppRef?
-        for index in pieces.indices {
-            var transcript = Self.heard(pieces[...index].joined(separator: " "), locale: locale, at: began)
-            transcript.isFinal = index == pieces.count - 1
+        var created: AppRef?, now = heard.first?.at ?? 0, held: [LiveSpeechRequest] = []
+        for index in heard.indices {
+            // The panel asks again while nothing new is heard.
+            while heard[index].at > now {
+                let step = min(100, heard[index].at - now)
+                now += step
+                ear.advance(by: .milliseconds(step))
+                held += live.poll()
+                await run(held, created: &created)
+                held = []
+            }
+            var transcript = Self.heard(heard[index].text, locale: locale, at: began)
+            transcript.isFinal = index == heard.count - 1
             var requests = live.ingest(transcript)
-            if !transcript.isFinal {
-                ear.advance(by: .seconds(2))
-                requests += live.poll()
-            }
-            for request in requests {
-                switch request.kind {
-                case let .immediate(words):
-                    if let app = request.application, request.clause.createsItem {
-                        _ = await mac.waitUntilFront(AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0), timeout: .seconds(3))
-                    }
-                    await coordinator.runTurn(transcript: words)
-                    created = request.clause.createsItem ? request.application.map { AppRef(bundleID: $0.bundleID, name: $0.displayName, pid: 0) } : nil
-                case let .clauseTurn(words):
-                    await coordinator.runClauseTurn(transcript: words)
-                    created = nil
-                case let .finalTurn(words):
-                    await coordinator.runTurn(transcript: words, createdItemApplication: created)
-                default: break
-                }
-            }
+            if !transcript.isFinal { requests += live.poll() }
+            await run(requests, created: &created)
         }
         await coordinator.endUtterance()
+    }
+
+    private func run(_ requests: [LiveSpeechRequest], created: inout AppRef?) async {
+        for request in requests {
+            switch request.kind {
+            case let .immediate(words):
+                if let app = request.application, request.clause.createsItem {
+                    _ = await mac.waitUntilFront(AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0), timeout: .seconds(3))
+                }
+                await coordinator.runTurn(transcript: words)
+                created = request.clause.createsItem ? request.application.map { AppRef(bundleID: $0.bundleID, name: $0.displayName, pid: 0) } : nil
+            case let .clauseTurn(words):
+                await coordinator.runClauseTurn(transcript: words)
+                created = nil
+            case let .finalTurn(words):
+                await coordinator.runTurn(transcript: words, createdItemApplication: created)
+            default: break
+            }
+        }
     }
 
     var plansAsked: Int { model.requests.filter { !WritingByVoiceTests.Model.writes($0) }.count }
