@@ -103,6 +103,34 @@ struct ExtensionTurnedOffTests {
         await assembly.stop()
     }
 
+    /// `run` leaves as soon as its own call here returns: the other caller, the one that heard the session stop, may still be saying it.
+    @Test func nobodyTakesItAsSaidWhileTheNoticeIsStillBeingSent() async throws {
+        let bench = try Bench(saved: []), said = Said(), held = DispatchSemaphore(value: 0)
+        defer { bench.end() }
+        let assembly = await session(HandsAsTheExtensionGoes(shell: FakeShell(), why: "off"), said, bench: bench)
+        let (sending, isSending) = AsyncStream.makeStream(of: Void.self)
+        assembly.test.tellSystem = { notice in
+            isSending.yield()
+            held.wait()
+            said.tell(notice)
+        }
+        let now = Date()
+        let request = Transcript(id: UUID(), text: "escreve bom dia", isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now,
+                                 providerID: "windows-parakeet")
+        await assembly.currentSession()?.runTurn(transcript: request)
+        var first = sending.makeAsyncIterator()
+        await first.next()
+        #expect(!assembly.wasLeftUndone)
+        let second = Task {
+            await assembly.tellWhatWasLeftUndone(of: request)
+            return await said.all()
+        }
+        held.signal()
+        #expect(await second.value == [Self.notWritten])
+        #expect(assembly.wasLeftUndone)
+        await assembly.stop()
+    }
+
     /// Done before it went, a lock of the screen, and a step that fails with the extension there.
     @Test(arguments: [("off", true), ("locked", false), (nil, false)])
     func nothingIsSaidOtherwise(_ why: String?, _ isDoneFirst: Bool) async throws {

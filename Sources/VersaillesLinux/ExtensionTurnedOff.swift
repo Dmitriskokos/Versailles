@@ -13,6 +13,16 @@ final class ExtensionTurnedOff: Sendable {
         var told: Set<UUID> = []
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let telling = Telling()
+
+    /// One notice at a time: whoever comes while one is being sent waits here, suspended, until it is out.
+    private actor Telling {
+        func once(_ request: UUID, _ state: OSAllocatedUnfairLock<State>, _ say: @Sendable () -> Void) {
+            guard state.withLock({ $0.isOff && !$0.told.contains(request) }) else { return }
+            say()
+            state.withLock { _ = $0.told.insert(request) }
+        }
+    }
     private let subscriptions = OSAllocatedUnfairLock(initialState: (shell: SessionBus.Subscription?.none, requests: Task<Void, Never>?.none))
 
     var isOff: Bool { state.withLock { $0.isOff } }
@@ -42,11 +52,11 @@ final class ExtensionTurnedOff: Sendable {
         subscriptions.withLock { $0 = (subscription, requests) }
     }
 
-    /// Some request was not done for it, and the system was asked to say so.
+    /// Some request was not done for it, and the system has been asked to say so.
     var hasTold: Bool { state.withLock { !$0.told.isEmpty } }
 
-    /// Whether `request` is still to be told of: each one is, once.
-    func tells(_ request: UUID) -> Bool { state.withLock { $0.isOff && $0.told.insert(request).inserted } }
+    /// Says of `request` once. Returns only after it was said, by this caller or by the one that came first.
+    func tell(_ request: UUID, _ say: @Sendable () -> Void) async { await telling.once(request, state, say) }
 
     static func notice(wasToWrite: Bool, languages: [String] = Locale.preferredLanguages) -> (title: String, body: String) {
         (appText("A extensão do Versailles foi desligada", "The Versailles extension was turned off", preferredLanguages: languages),
@@ -71,11 +81,12 @@ extension WindowsSessionAssembly {
     func tellWhatWasLeftUndone(of request: Transcript) async {
         guard extensionTurnedOff.isOff else { return }
         let steps = await journal.entries().filter { $0.recordedAt >= request.updatedAt }
-        guard steps.isEmpty || steps.contains(where: { $0.outcome != .success }), extensionTurnedOff.tells(request.id) else { return }
+        guard steps.isEmpty || steps.contains(where: { $0.outcome != .success }) else { return }
         let typed = steps.filter { $0.redactedLine?.hasPrefix("type (") == true }
         let asked = stateLock.withLock { fastPath }?.evaluate(transcript: request, sessionOpen: true, snapshot: nil, lastActionLine: nil)
         let asksToType = asked?.actions.contains { if case .typeText = $0 { true } else { false } } == true
         let wasToWrite = (asksToType || !typed.isEmpty) && !typed.contains { $0.outcome == .success }
-        (test.tellSystem ?? { SystemNotice.show($0) })((ExtensionTurnedOff.notice(wasToWrite: wasToWrite)))
+        let notice = ExtensionTurnedOff.notice(wasToWrite: wasToWrite), say = test.tellSystem ?? { SystemNotice.show($0) }
+        await extensionTurnedOff.tell(request.id) { say(notice) }
     }
 }
