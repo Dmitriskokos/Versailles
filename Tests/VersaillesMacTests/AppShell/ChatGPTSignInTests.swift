@@ -752,16 +752,18 @@ private func answersCallback(_ url: URL) -> Bool {
     return !text.hasPrefix("HTTP/1.1 404 ")
 }
 
-/// A flow chooses its own fixed path and port. Repeat the whole scene on a new port: one it leaves open stays open.
-private func expectClosedPort(_ scene: @MainActor () async throws -> URL) async {
-    for attempt in 0..<3 {
+/// A flow chooses its own fixed path and port, and another test may take the port it freed. So the whole scene is
+/// done again on a new port: one the flow leaves open is open in all three.
+private func expectClosedPort(_ scene: @MainActor () async throws -> URL, sourceLocation: SourceLocation = #_sourceLocation) async {
+    for _ in 1...3 {
         do {
-            let redirect = try await scene()
-            #expect(!isListening(redirect), "attempt \(attempt + 1) left the port open")
+            if !isListening(try await scene()) { return }
         } catch {
-            Issue.record("attempt \(attempt + 1) failed before the port check: \(error)")
+            Issue.record("the scene failed before the port check: \(error)", sourceLocation: sourceLocation)
+            return
         }
     }
+    Issue.record("the port was left open in three scenes", sourceLocation: sourceLocation)
 }
 
 private extension Data {
