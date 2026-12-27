@@ -155,3 +155,19 @@ public struct DefaultBrowserApplicationResolver: FastPathApplicationResolving {
     public func application(wholeNamed name: String) -> FastPathApplication? { base.application(wholeNamed: name) }
     public func otherNames(of application: FastPathApplication) -> [String] { base.otherNames(of: application) }
 }
+
+extension FastPathApplicationResolving {
+    /// Whether a cut before word `index` would part the name of an installed application, "abre o Dr. | Play Studio", or part it
+    /// from the "o aplicativo" that announces it. Nothing is cut there, whatever the word or the dot would otherwise start.
+    /// `isStillSaid`: more words may come, so the beginning of a name counts too.
+    func cutsAName(_ words: [String], before index: Int, isStillSaid: Bool = false) -> Bool {
+        guard index > 0, index < words.count else { return false }
+        // Longer than any name said in a request.
+        let longest = 6
+        let isAnnounced = ["app", "aplicativo", "application"].contains(words[index - 1])
+        return (max(0, index - longest + 1)...(isAnnounced ? index : index - 1)).contains { start in
+            (index + 1...min(words.count, start + longest)).contains { application(wholeNamed: words[start..<$0].joined(separator: " ")) != nil }
+                || isStillSaid && words.count - start <= longest && isApplicationNameContinued(words[start...].joined(separator: " ")) == true
+        }
+    }
+}

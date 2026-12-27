@@ -190,12 +190,17 @@ public struct CommandGrammar: Sendable {
         func isNamed(_ range: Range<Int>) -> Bool {
             appResolver?.application(wholeNamed: words[range].joined(separator: " ")) != nil
         }
+        func isWordOfAName(_ index: Int) -> Bool {
+            appResolver.map { $0.cutsAName(words, before: index) || $0.cutsAName(words, before: index + 1) } == true
+        }
         // "Abre o Dr. Play Studio": the whole of it is an installed application's name, dot and all.
         if isNamed((["o", "a", "the"].contains(words[1]) ? 2 : 1)..<words.count) { return false }
         return (2..<words.count).contains { index in
             CompoundRequest.opensAnOrder(words, at: index)
                 // After "não" or "deixa pra lá" the next order takes the place of the first, and is read as such.
-                && !words[1..<index].contains { CompoundRequest.takingBack.contains($0) || DeniedOrder.isDenial($0) }
+                // The "Stop" of "Stop Motion Studio" takes nothing back.
+                && !(1..<index).contains { (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0])) && !isWordOfAName($0) }
+                && appResolver?.cutsAName(words, before: index) != true
                 && (alignment.startsClause(atWord: index) || ["depois", "then", "entao"].contains(words[index])
                     // "Abre o Finder escreve bom dia": a name, then an order, and the two together name nothing.
                     || (1..<index).contains { isNamed($0..<index) && !isNamed($0..<words.count) })

@@ -55,6 +55,7 @@ enum CompoundRequest {
     static func leadingLocalSteps(
         words: [String],
         original: String?,
+        apps: (any FastPathApplicationResolving)? = nil,
         parse: (_ normalizedPrefix: String, _ originalPrefix: String?) -> CommandMatch
     ) -> (actions: [Action], itemKinds: [NewItemKind?], remainder: String?, directWriteTitle: String?)? {
         // "volta pro X e …" splits like "abre X e …": the parse of the first part must still be one opening.
@@ -66,7 +67,8 @@ enum CompoundRequest {
         let lastPrefixEnd = min(words.count - 1, 6)
         guard lastPrefixEnd >= 2 else { return nil }
         for end in 2...lastPrefixEnd {
-            guard isBoundary(at: end, words: words, alignment: alignment) else { continue }
+            // "Dr." alone may pass for "Dr. Play Studio", and the rest of the name would be left to the model.
+            guard isBoundary(at: end, words: words, alignment: alignment), apps?.cutsAName(words, before: end) != true else { continue }
             let prefix = words[..<end].joined(separator: " ")
             guard case let .local(actions) = parse(prefix, alignment.originalText(wordRange: 0..<end)),
                   actions.count == 1 else { continue }

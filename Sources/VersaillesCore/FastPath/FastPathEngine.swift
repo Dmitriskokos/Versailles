@@ -839,7 +839,7 @@ public struct FastPathEngine: Sendable {
         _ words: [String], _ original: String?, grammar: CommandGrammar, snapshot: AccessibilitySnapshot?, lastActionLine: String?
     ) -> FastPathDecision? {
         guard let split = CompoundRequest.leadingLocalSteps(
-            words: words, original: original,
+            words: words, original: original, apps: appResolver,
             parse: { prefix, originalPrefix in
                 grammar.parse(normalized: prefix, originalRemainder: originalPrefix, snapshot: snapshot, lastActionLine: lastActionLine)
             }

@@ -24,6 +24,10 @@ extension FastPathEngine {
                 joints.removeAll { $0.end > start && $0.next < start + name.count }
             }
         }
+        // Nor does the dot of "Dr. Play Studio".
+        if let appResolver {
+            joints.removeAll { appResolver.cutsAName(said.words, before: $0.end) || appResolver.cutsAName(said.words, before: $0.next) }
+        }
         guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return false }
         let isCalled = transcript.isDeliberate || stripped.hasWakeWord
         var orders = 0, isOneLeft = false
