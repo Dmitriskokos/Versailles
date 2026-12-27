@@ -97,6 +97,35 @@ struct VolumeOnASoundServerTests {
         #expect(try await isHeard(true))
     }
 
+    /// Headphones are heard by the person alone. What may be a loudspeaker is heard by the microphone, whatever else it says of itself.
+    @Test(arguments: [("headphone", false), ("headset", false), ("hands-free", true), ("speaker", true), ("internal", true), (nil, true)] as [(String?, Bool)])
+    func whatPlaysInHeadphonesIsNotHeard(_ shape: String?, _ isHeard: Bool) async throws {
+        let device = try shape.map { try load("device", "sink_properties=device.form_factor=\($0)") } ?? load("device")
+        let modules = [device, try load("room", "sink_properties=device.form_factor=speaker")]
+        let players = ["device", "room"].map { output in
+            let player = Process()
+            player.executableURL = URL(fileURLWithPath: "/usr/bin/pacat")
+            player.arguments = ["--playback", "--device=\(output)", "/dev/zero"]
+            (player.standardOutput, player.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+            return player
+        }
+        defer {
+            for player in players where player.isRunning { kill(player.processIdentifier, SIGKILL) }
+            for id in modules { _ = try? run("unload-module", id) }
+        }
+        func plays(_ said: () -> Bool?, _ expected: Bool) async throws -> Bool {
+            for _ in 0..<50 where said() != expected { try await Task.sleep(for: .milliseconds(100)) }
+            return said() == expected
+        }
+        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsPlaying, false))
+        try players[0].run()
+        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsPlaying, true))
+        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsAudible, isHeard))
+        // The same with a loudspeaker playing besides: that one is heard.
+        try players[1].run()
+        #expect(try await plays(CoreAudioPlaybackProbe.anotherProcessIsAudible, true))
+    }
+
     private func load(_ name: String, _ more: String...) throws -> String {
         try run(["load-module", "module-null-sink", "sink_name=\(name)"] + more)
     }

@@ -144,11 +144,20 @@ static int is_audible(const pa_sink_input_info *info) {
     return !info->corked && !info->mute && !(info->has_volume && pa_cvolume_is_muted(&info->volume));
 }
 
-// Muted, or with the volume at zero: what plays there does not reach the room. One that does not fit counts as heard.
+// Whether what it plays is in the person's ears, for whoever takes that for silence: only when the device says so. The jack of the
+// computer says the same with loudspeakers in it, and a hands-free one plays in the room: neither counts, as on the Mac.
+static int is_in_the_ears(const pa_sink_info *info) {
+    const char *shape = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_FORM_FACTOR), *bus = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_BUS);
+    if (shape) return strcmp(shape, "headset") == 0 || strcmp(shape, "headphone") == 0;
+    return bus && strcmp(bus, "bluetooth") == 0 && info->active_port && info->active_port->name
+        && (strcasestr(info->active_port->name, "headphone") || strcasestr(info->active_port->name, "headset"));
+}
+
+// Muted, with the volume at zero or in the ears: what plays there does not reach the room. One that does not fit counts as heard.
 static void on_silent_sink(pa_context *context, const pa_sink_info *info, int end, void *data) {
     (void)context;
     Processes *found = data;
-    if (end || !info || (!info->mute && !pa_cvolume_is_muted(&info->volume))) return;
+    if (end || !info || (!info->mute && !pa_cvolume_is_muted(&info->volume) && !is_in_the_ears(info))) return;
     if (found->silent_count < (int)(sizeof found->silent / sizeof *found->silent)) found->silent[found->silent_count++] = info->index;
 }
 
