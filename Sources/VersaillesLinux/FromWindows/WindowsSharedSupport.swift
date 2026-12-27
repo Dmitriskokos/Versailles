@@ -81,24 +81,25 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
               let capturing = processes(capturing: true) else { return nil }
         // Who hears the microphone and has an output open is on a call, also while the other side says nothing.
         if !open.isDisjoint(with: capturing) { return true }
-        return isInACall(playing: playing.map { processExecutablePath(pid: $0) })
+        return isInACall(playing: playing.map { processExecutablePath(pid: $0) }, isAudible: { anotherProcessIsAudible() })
     }
 
     /// `playing`: the programs that play, none of which hears the microphone. A page may be in a call with it closed. Nor does anybody know
-    /// of a program without a path: from inside a Flatpak it tells a number of its own.
-    static func isInACall(playing: [String?]) -> Bool? {
+    /// of a program without a path: from inside a Flatpak it tells a number of its own. With its output muted, nobody hears it here.
+    static func isInACall(playing: [String?], isAudible: () -> Bool?) -> Bool? {
         if playing.contains(where: { $0.map(isACallApp) == true }) { return true }
         let mayBe = playing.contains { $0.map { KnownApplications.isBrowser($0, on: .linux) || executableStem(ofPath: $0) == "WebKitWebProcess" } ?? true }
-        return mayBe ? nil : false
+        return mayBe && isAudible() != false ? nil : false
     }
 
     private static func isACallApp(path: String) -> Bool { callApps.contains(executableStem(ofPath: path.lowercased())) }
 
-    /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound.
-    public static func anotherProcessIsAudible() -> Bool? { processes(capturing: false, audibleOnly: true).map { !$0.isEmpty } }
+    /// Discord and live wallpapers keep a stream open that sends nothing anyone can hear: that is no sound. Nor is what comes out of a
+    /// muted output, or of one with the volume at zero, as the app leaves it under a question: the microphone does not hear it.
+    public static func anotherProcessIsAudible() -> Bool? { processes(capturing: false, audibleOnly: true, inTheRoom: true).map { !$0.isEmpty } }
 
-    /// The same answer: whether the sound goes to headphones is not looked at here.
-    public static func anotherProcessIsPlaying() -> Bool? { anotherProcessIsAudible() }
+    /// The same wherever the sound comes out.
+    public static func anotherProcessIsPlaying() -> Bool? { processes(capturing: false, audibleOnly: true).map { !$0.isEmpty } }
 
     private static let callApps: Set<String> = [
         "zoom", "teams", "ms-teams", "discord", "slack", "whatsapp", "whatsapp.root", "skype", "ciscocollabhost", "webex", "signal",
@@ -111,9 +112,9 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         return !isACallApp(path: path) && !path.contains("\\steamapps\\") && !path.contains("/steamapps/")
     }
 
-    private static func processes(capturing: Bool, audibleOnly: Bool = false) -> Set<Int32>? {
+    private static func processes(capturing: Bool, audibleOnly: Bool = false, inTheRoom: Bool = false) -> Set<Int32>? {
         var pids = [UInt32](repeating: 0, count: 64)
-        let count = versailles_win_audio_processes(capturing ? 1 : 0, audibleOnly ? 1 : 0, &pids, Int32(pids.count))
+        let count = versailles_win_audio_processes(capturing ? 1 : 0, inTheRoom ? 2 : audibleOnly ? 1 : 0, &pids, Int32(pids.count))
         guard count >= 0 else { return nil }
         return Set(pids.prefix(Int(count)).map { Int32(bitPattern: $0) }).subtracting([ProcessInfo.processInfo.processIdentifier])
     }

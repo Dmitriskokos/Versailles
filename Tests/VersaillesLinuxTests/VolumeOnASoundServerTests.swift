@@ -55,6 +55,48 @@ struct VolumeOnASoundServerTests {
         await assembly.stop()
     }
 
+    /// A question takes the volume to zero so that a "sim" can count: what goes on playing there is no sound any more.
+    @Test func whatPlaysOnASilentOutputIsNotHeard() async throws {
+        let modules = [try load("quiet"), try load("other")], player = Process(), second = Process()
+        defer {
+            // Asked to end, `pacat` first plays what it has, which here has no end.
+            for process in [player, second] where process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            for id in modules { _ = try? run("unload-module", id) }
+        }
+        func isHeard(_ expected: Bool) async throws -> Bool {
+            for _ in 0..<50 where CoreAudioPlaybackProbe.anotherProcessIsAudible() != expected { try await Task.sleep(for: .milliseconds(100)) }
+            return CoreAudioPlaybackProbe.anotherProcessIsAudible() == expected
+        }
+        #expect(try await isHeard(false))
+        for (process, output) in [(player, "quiet"), (second, "other")] {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/pacat")
+            process.arguments = ["--playback", "--device=\(output)", "/dev/zero"]
+            (process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
+        }
+        try player.run()
+        #expect(try await isHeard(true))
+        for (volume, isHeardThen) in [(["set-sink-volume", "quiet", "0%"], false), (["set-sink-mute", "quiet", "1"], false), (["set-sink-volume", "quiet", "1%"], true)] {
+            _ = try run(volume)
+            #expect(try await isHeard(isHeardThen), "\(volume)")
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == true, "it plays all the same")
+            // As somebody who turns it up again under the question.
+            _ = try run("set-sink-volume", "quiet", "50%")
+            _ = try run("set-sink-mute", "quiet", "0")
+            #expect(try await isHeard(true))
+        }
+        // The volume of the program alone, with the output up.
+        let stream = try #require(try run("list", "short", "sink-inputs").split(whereSeparator: \.isWhitespace).first.map(String.init))
+        _ = try run("set-sink-input-volume", stream, "0%")
+        #expect(try await isHeard(false))
+        _ = try run("set-sink-input-volume", stream, "50%")
+        #expect(try await isHeard(true))
+        // Another output that is not muted is heard, whatever this one is.
+        _ = try run("set-sink-mute", "quiet", "1")
+        #expect(try await isHeard(false))
+        try second.run()
+        #expect(try await isHeard(true))
+    }
+
     private func load(_ name: String, _ more: String...) throws -> String {
         try run(["load-module", "module-null-sink", "sink_name=\(name)"] + more)
     }
