@@ -294,7 +294,8 @@ enum PurchaseClick {
     /// What is left of an order without what only leads to its verb: "Sim, quero comprar", "Clique aqui para pagar", "R$ 90,00 Pagar".
     private static func opening(of words: [String]) -> ArraySlice<String> {
         var rest = words[...]
-        while let word = rest.first, leading.contains(word) || word.allSatisfy(\.isNumber) || rest.startIndex > 0 && ["to", "para", "pra"].contains(word) { rest.removeFirst() }
+        // "Arrastar para pagar", "Bora pagar": alone, "Bora" is the name of the button.
+        while let word = rest.first, leading.contains(word) || rest.count > 1 && gestures.contains(word) || word.allSatisfy(\.isNumber) || rest.startIndex > 0 && ["to", "para", "pra"].contains(word) { rest.removeFirst() }
         return rest
     }
 
@@ -412,6 +413,7 @@ enum PurchaseClick {
     ]
     /// At the end of a button that subscribes, how often it charges, or that it is at once: "Subscribe yearly", "Subscribe free trial".
     private static let byTime: Set<String> = ["monthly", "yearly", "annually", "weekly", "mensalmente", "anualmente", "trial", "now"]
+    private static let gestures: Set<String> = ["drag", "hold", "deslizar", "arrastar", "segure", "segurar", "bora"]
     private static let adding = ActionVerbs.forms(["adicionar", "incluir"]).union(["add"])
     private static let extras: Set<String> = ["bagagem", "bagagens", "mala", "malas", "bag", "bags", "baggage", "luggage", "seguro", "protecao", "insurance", "protection", "gorjeta", "gorjetas", "tip"]
     private static let moving = ActionVerbs.forms(["transferir"]).union(["transfer"])

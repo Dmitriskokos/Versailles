@@ -313,4 +313,9 @@ struct LastStepOfAPurchaseTests {
     @Test func aPixAtOnceAsks() async {
         #expect(await Self.at("Pix agora", .bank, [("Valor: R$ 500,00", 100), ("Para: João da Silva", 60)]) == .pays)
     }
+
+    @Test(arguments: ["Arrastar para pagar", "Deslizar para pagar", "Segure para pagar", "Segurar para pagar", "Hold to pay", "Drag to pay", "Bora pagar!"])
+    func aGestureThatPaysAsksAnywhere(_ name: String) async {
+        #expect(await Self.at(name, .page, []) == .pays)
+    }
 }
