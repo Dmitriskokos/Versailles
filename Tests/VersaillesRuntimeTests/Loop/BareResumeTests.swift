@@ -33,7 +33,7 @@ struct BareResumeTests {
     private func route(_ text: String, pressed: Bool, sound: Bool?, player: OpenPlayer? = nil) async throws
         -> (keys: [Action], said: String?, asksThePlayer: Bool) {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
-        context.playKeyWasPressed = pressed
+        context.pausePending = pressed
         context.openPlayer = player
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil,
@@ -89,7 +89,7 @@ struct BareResumeTests {
         screen.elements.append(ScreenElement(id: ElementID(rawValue: "button"), role: .button, rawRole: "AXButton", label: button,
                                              frame: Rect(x: 10, y: 140, width: 80, height: 30), actions: ["AXPress"], depth: 2))
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
-        context.playKeyWasPressed = true
+        context.pausePending = true
         context.openPlayer = .open
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
@@ -102,8 +102,8 @@ struct BareResumeTests {
     }
 
     /// A stopped player that is told to play needs no key: the key might go to the video of a page.
-    @Test(arguments: [true, false])
-    func thePlayerIsAskedBeforeTheKey(answers: Bool) async {
+    @Test(arguments: [(PlayResult.started, 0), (.alreadyPlaying, 0), (.failed, 1)])
+    func thePlayerIsAskedBeforeTheKey(answers: PlayResult, keys: Int) async {
         let input = FakeInputDriver()
         let executor = ActionExecutor(input: input, applications: FakeApplicationController(runningApplications: [Self.blank.app]), accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
                                       players: Players(answers: answers))
@@ -112,13 +112,13 @@ struct BareResumeTests {
         var page = Self.blank.elements[1]
         page.app = Self.blank.app
         let did = await executor.execute(step, approvedTarget: page)
-        #expect(did == .success && input.recordedPrimitives().count == (answers ? 0 : 1), "\(input.recordedPrimitives())")
+        #expect(did == .success && input.recordedPrimitives().count == keys, "\(input.recordedPrimitives())")
     }
 
     private struct Players: PlayerTelling {
-        let answers: Bool
+        let answers: PlayResult
         func openPlayer() async -> OpenPlayer? { .stopped }
-        func play() async -> Bool { answers }
+        func play() async -> PlayResult { answers }
     }
 
     /// The whole loop: "pausa a música" presses the key, and "continua" after it presses it again, and only then.

@@ -409,6 +409,8 @@ public actor SessionCoordinator {
     private var lastClickPoint: Point?
     /// What this turn's request is, when the grammar closes it on the screen, and the line it leaves (`FollowUpRequest`).
     private var turnIntent: ScreenIntent?
+    /// The request is to go on with what is stopped: what it does spends a pending pause.
+    private var turnGoesOn = false
     /// The request is about the media, for `RecentRequest.wasMedia`.
     private var turnIsMedia = false
     private var turnFollowUpLine: String?
@@ -4237,9 +4239,12 @@ public actor SessionCoordinator {
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
         }
         if FastPathEngine().saysResumeAlone(transcript) {
-            let key = try? ScreenIntentResolver.mediaKey.line
-            routingContext.playKeyWasPressed = await dependencies.journal.entries().contains { $0.redactedLine == key && $0.outcome == .success }
             routingContext.openPlayer = await openPlayer()
+            routingContext.pausePending = dependencies.recentRequest.pause.isPending(routingContext.openPlayer)
+            routingContext.videoPlays = await VideoThatMayGoOn.isPlaying(
+                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource,
+                read: { await self.treeAsItIs()?.snapshot })
+            try Task.checkCancellation()
         }
         turnPointer = await pointerForItem()
         routingContext.pointer = turnPointer
@@ -8551,6 +8556,8 @@ public actor SessionCoordinator {
         let target = scroll != nil && observationIsUnanswered ? nil : approvedTarget
         clipboardBeforeStep = dependencies.clipboardChanges?()
         let wayBack = await wayBack(from: step, context: gateContext)
+        // What was heard before the key tells a pause from a resume.
+        let heardBeforeTheKey = marked.action == ScreenIntentResolver.mediaKey ? await dependencies.mediaPlayback?.isAudioPlaying() : nil
         let permission = waitForPermission(on: step.action)
         var executionResult = if reobserveAfter, afterwards.endsTheRequest, AfterStep.isClick(step.action) {
             await dependencies.executor.executeLastStep(
@@ -8582,6 +8589,7 @@ public actor SessionCoordinator {
 
         // 4. Record in journal regardless of outcome.
         await dependencies.journal.record(executionResult)
+        if executionResult.outcome == .success { await noteThePause(step.action, heard: heardBeforeTheKey) }
         if continuousRunGeneration == generation, executionResult.outcome == .success {
             continuousGlide?.wheel = executionResult.wheelPoint.flatMap { point in
                 gateContext.focusedApp.map { ContinuousGlide.Wheel(point: point, app: $0) }
@@ -8878,6 +8886,7 @@ public actor SessionCoordinator {
         turnMediaPosition = nil
         let decision = request.map { FastPathEngine().evaluate(transcript: $0, sessionOpen: true, snapshot: nil, lastActionLine: nil) }
         turnIntent = decision?.intent
+        turnGoesOn = turnIntent == .media(.play) || request.map(FastPathEngine().saysResumeAlone) == true
         turnIsMedia = switch decision?.intent {
         case .fullScreen, .captions, .media, .skip, .seek, .seekTo: true
         case .some: false
@@ -8891,6 +8900,16 @@ public actor SessionCoordinator {
         if let told = await dependencies.players?.openPlayer() { return told }
         let running = (try? await dependencies.applications?.runningApplications()) ?? []
         return running.contains { KnownApplications.isPlayer($0.bundleID, on: system) } ? .open : nil
+    }
+
+    /// What the play key left paused, for a "continua" to come; what resumes it spends it.
+    private func noteThePause(_ action: Action, heard: Bool?) async {
+        let isKey = action == ScreenIntentResolver.mediaKey
+        if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
+            dependencies.recentRequest.pause.keep(withAPlayer: await openPlayer() != nil)
+        } else if isKey || turnGoesOn && AfterStep.isClick(action) {
+            dependencies.recentRequest.pause.spend()
+        }
     }
 
     /// Where the media is, for a time forward or back asked for right after another: the bar may not have moved yet.

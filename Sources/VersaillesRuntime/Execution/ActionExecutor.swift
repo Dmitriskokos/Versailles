@@ -686,9 +686,13 @@ public struct ActionExecutor: Sendable {
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 // Its own player is asked directly: the key goes to whichever the system saw last, the video of a page included.
-                if step.resumesAPlayer, await self.players?.play() == true {
-                    await tracker.markEffectApplied()
-                    return
+                if step.resumesAPlayer, let told = await self.players?.play() {
+                    switch told {
+                    case .started: return await tracker.markEffectApplied()
+                    // It went on by itself meanwhile: the key would stop it.
+                    case .alreadyPlaying: return
+                    case .failed: break
+                    }
                 }
                 do {
                     try await self.performAction(

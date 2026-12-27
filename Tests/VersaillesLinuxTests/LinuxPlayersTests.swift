@@ -35,20 +35,20 @@ struct LinuxPlayersTests {
         let bus = Bus([Self.mpris + "rhythmbox": ("org.gnome.Rhythmbox3", "Stopped"), Self.mpris + "spotify": ("spotify", "Paused"),
                        Self.mpris + "firefox.instance_1": ("firefox", "Paused")])
         #expect(await bus.asked.openPlayer() == .stopped)
-        #expect(await bus.asked.play())
+        #expect(await bus.asked.play() == .started)
         #expect(bus.told.withLock { $0 } == [Self.mpris + "spotify"])
     }
 
     @Test func oneWithNoDesktopEntryIsKnownByItsName() async {
         let bus = Bus([Self.mpris + "vlc.instance42": (nil, "Stopped")])
-        #expect(await bus.asked.play())
+        #expect(await bus.asked.play() == .started)
         #expect(bus.told.withLock { $0 } == [Self.mpris + "vlc.instance42"])
     }
 
     @Test func nobodyIsToldWhileOnePlays() async {
         let bus = Bus([Self.mpris + "spotify": ("spotify", "Playing"), Self.mpris + "vlc": ("vlc", "Paused")])
         #expect(await bus.asked.openPlayer() == .playing)
-        #expect(await bus.asked.play() == false)
+        #expect(await bus.asked.play() == .alreadyPlaying)
         #expect(bus.told.withLock { $0 }.isEmpty)
     }
 
@@ -56,6 +56,6 @@ struct LinuxPlayersTests {
     @Test func aBrowserIsLeftAlone() async {
         let bus = Bus([Self.mpris + "chromium.instance7": ("google-chrome", "Paused"), Self.mpris + "firefox": (nil, "Paused")])
         #expect(await bus.asked.openPlayer() == nil)
-        #expect(await bus.asked.play() == false)
+        #expect(await bus.asked.play() == .failed)
     }
 }

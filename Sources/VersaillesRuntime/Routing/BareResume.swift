@@ -30,23 +30,27 @@ extension TurnRouterEngine {
                 return step
             }, metrics: initial, route: .local)
         }
+        if context.videoPlays { return answer(SpokenMessages.alreadyPlaying()) }
         switch ScreenIntentResolver(on: plannerPromptBuilder.configuration.system)
             .resolve(.media(.play), on: snapshot, audioPlaying: context.audioPlaying) {
         case .alreadyDone:
             return answer(SpokenMessages.alreadyPlaying())
         case let .actions(actions) where actions != [ScreenIntentResolver.mediaKey]:
             return local(actions)
-        case .actions where context.audioPlaying == false && context.playKeyWasPressed:
+        // A muted video has no button for it: what the key paused is what is in front.
+        case .actions where hasAVideo && context.audioPlaying == false && context.pausePending && context.openPlayer != .playing:
             return local([ScreenIntentResolver.mediaKey])
         default:
             // A video that shows no button to play it, or two that are stopped, is for the model.
             if hasAVideo { return nil }
+            // What a player says of itself comes before what was paused.
             switch context.openPlayer {
             case .playing: return answer(SpokenMessages.alreadyPlaying())
             // Told to play, not toggled: safe even where the sound cannot be heard of.
             case .stopped: return local([ScreenIntentResolver.mediaKey], resumesAPlayer: true)
-            // The key toggles: only into known silence.
+            // The key toggles: only into known silence, for a player that is open or what the key itself paused.
             case .open where context.audioPlaying == false: return local([ScreenIntentResolver.mediaKey])
+            case nil where context.audioPlaying == false && context.pausePending: return local([ScreenIntentResolver.mediaKey])
             case .open, nil: return answer(SpokenMessages.nothingToResume())
             }
         }
