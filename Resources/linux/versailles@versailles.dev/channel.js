@@ -194,17 +194,24 @@ export class Program {
 
     PictureAsync(asked, invocation) { this._picture(asked, invocation); }
 
+    /** Answers once it is painted: the program looks at the windows again while the picture is written down. */
     PictureOfAsync(asked, invocation) { this._picture(asked, invocation); }
 
     _picture([file, cursor, area, scale], invocation) {
         // Taken out of the message, which would keep it open for as long as it is remembered.
         const stream = new GioUnix.OutputStream({fd: invocation.get_message().get_unix_fd_list().steal_fds()[file], close_fd: true});
         this._serve(invocation, async () => {
+            let writing;
             try {
-                await this._hands.picture(this, stream, cursor, area, scale);
-            } finally {
+                ({writing} = await this._hands.picture(this, stream, cursor, area, scale));
+            } catch (e) {
                 stream.close(null);
+                throw e;
             }
+            // The program finds out by itself that part of a picture is none.
+            const written = writing.finally(() => stream.close(null));
+            if (area) written.catch(() => {});
+            else await written;
             return null;
         });
     }

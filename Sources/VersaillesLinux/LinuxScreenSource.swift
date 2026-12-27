@@ -67,10 +67,8 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         }
         let area = state.screens[index].rect, drawnAt = Self.scale(of: area, on: state.screens[index].scale, maxDimension: config.maxDimension)
         let reduced = try await shell.picture(of: area, scale: drawnAt, cursor: config.showsCursor)
-        let png = if let reduced { reduced } else { try await shell.picture(cursor: config.showsCursor) }
+        let whole = reduced == nil ? try await shell.picture(cursor: config.showsCursor) : Data()
         times.end("picture")
-        guard var picture = Self.decode(png) else { throw VersaillesError.system(operation: "capture.decode", code: 0) }
-        times.end("decode")
         // An older extension gives all the screens together, in the pixels of the finest one.
         let screens = state.screens.map(\.rect), left = screens.map(\.minX).min()!, top = screens.map(\.minY).min()!
         let place = reduced != nil ? area : Rect(x: left, y: top, width: screens.map(\.maxX).max()! - left, height: screens.map(\.maxY).max()! - top)
@@ -79,6 +77,11 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         times.end("state again")
         let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: now))
         times.end("read again")
+        // Painted before the second reading, and written down during it.
+        let png = await reduced?.value ?? whole
+        times.end("rest of the picture")
+        guard var picture = Self.decode(png) else { throw VersaillesError.system(operation: "capture.decode", code: 0) }
+        times.end("decode")
         let margin = reduced != nil && drawnAt < state.screens[index].scale ? Self.blur : 0
         Self.cover(secrets.map { Self.inPixels($0, of: picture, showing: place, margin: margin) }, in: &picture)
         let pixels = Self.scaled(Self.cropped(picture, to: Self.inPixels(area, of: picture, showing: place)), maxDimension: config.maxDimension)

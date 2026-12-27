@@ -21,6 +21,8 @@ final class FakeShell: @unchecked Sendable {
     /// What it draws when asked for a picture. Nil: it refuses. It also does, after drawing it, when it has no answer to `Picture`.
     private let picture: Data?
     private let isOld: Bool
+    /// The picture of a screen is only written down after this.
+    private let whenToWrite: DispatchSemaphore?
     private let last = Mutex<UInt64>(0)
     private let calls: AsyncStream<Call>, heard: AsyncStream<Call>.Continuation
 
@@ -28,8 +30,8 @@ final class FakeShell: @unchecked Sendable {
 
     /// - Parameter answer: the JSON the extension answers to a method. Nil: it refuses.
     /// - Parameter isOld: from before `PictureOf`.
-    init(picture: Data? = nil, isOld: Bool = false, answer: @escaping @Sendable (String) -> String? = { _ in "null" }) {
-        (self.picture, self.isOld, self.answer) = (picture, isOld, answer)
+    init(picture: Data? = nil, isOld: Bool = false, whenToWrite: DispatchSemaphore? = nil, answer: @escaping @Sendable (String) -> String? = { _ in "null" }) {
+        (self.picture, self.isOld, self.whenToWrite, self.answer) = (picture, isOld, whenToWrite, answer)
         (calls, heard) = AsyncStream.makeStream()
         var ends: [Int32] = [-1, -1]
         socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue | SOCK_CLOEXEC.rawValue), 0, &ends)
@@ -89,7 +91,11 @@ final class FakeShell: @unchecked Sendable {
         nonisolated(unsafe) let waiting = invocation
         // The way holds little at a time: the reader has to be reading already.
         Thread.detachNewThread {
+            // Painted. What is left is to write it down.
+            if method == "PictureOf" { g_dbus_method_invocation_return_value(waiting, nil) }
+            self.whenToWrite?.wait()
             try? FileHandle(fileDescriptor: file, closeOnDealloc: true).write(contentsOf: picture)
+            guard method != "PictureOf" else { return }
             guard self.answer(method) != nil else { return g_dbus_method_invocation_return_dbus_error(waiting, GnomeShell.name + ".Failed", "No") }
             g_dbus_method_invocation_return_value(waiting, nil)
         }

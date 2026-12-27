@@ -131,7 +131,7 @@ O GNOME só lê uma extensão quando a pessoa entra na conta. Depois de trocar o
 - `Call(método, argumentos em JSON)` devolve JSON. Os métodos estão em `METHODS`, no `extension.js`.
 - `Arrow` move a seta que mostra onde o app age: `travel` (devolve em quantos milissegundos ela chega), `click`, `type` e `leave`. Os tempos e as curvas são os do Mac e ficam no começo do `cursor.js`. O app espera só a viagem e mais um quadro. O anel do clique termina sozinho, e nada o espera.
 - `Picture(arquivo, cursor)` escreve um PNG no arquivo recebido.
-- `PictureOf(arquivo, cursor, área, escala)` faz o mesmo só com aquela parte da tela, já desenhada naquela escala: `1` é um pixel por ponto. Uma extensão antiga não o conhece, e o app volta a usar `Picture` até a pessoa sair da sessão e entrar de novo.
+- `PictureOf(arquivo, cursor, área, escala)` faz o mesmo só com aquela parte da tela, já desenhada naquela escala: `1` é um pixel por ponto. Responde assim que a tela foi pintada, e escreve o PNG depois: enquanto ele vem, o app já confere as janelas de novo. Uma extensão antiga não o conhece, e o app volta a usar `Picture` até a pessoa sair da sessão e entrar de novo.
 - O sinal `Event(mensagem)` conta ao app o que aconteceu.
 
 Cada mensagem é um objeto JSON:

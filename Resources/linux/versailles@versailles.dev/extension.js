@@ -137,7 +137,10 @@ export default class Versailles extends Extension {
         return METHODS[method].call(this, args, program);
     }
 
-    /** The whole desktop, or only `area` of it already at `scale`: most of the time of a picture goes in writing it down. */
+    /**
+     * The whole desktop, or only `area` of it already at `scale`: most of the time of a picture goes in writing it down.
+     * @returns {{writing: Promise}} once it is painted
+     */
     async picture(program, stream, cursor, area, scale) {
         if (!this._isOn) throw new Error('Nobody is at the computer');
         // In the overview the windows are drawn small and elsewhere: what is painted over the passwords would miss them.
@@ -148,16 +151,16 @@ export default class Versailles extends Extension {
             const [x, y, width, height] = area, {FORCE_CURSORS, NO_CURSORS} = Clutter.PaintFlag;
             const texture = unseen(() => global.stage.paint_to_content(new Mtk.Rectangle({x, y, width, height}), scale, null,
                 cursor ? FORCE_CURSORS : NO_CURSORS)).get_texture();
-            return new Promise((done, failed) => Shell.Screenshot.composite_to_stream(texture, 0, 0, -1, -1, 1, null, 0, 0, 1, stream, (_s, result) => {
+            return {writing: new Promise((done, failed) => Shell.Screenshot.composite_to_stream(texture, 0, 0, -1, -1, 1, null, 0, 0, 1, stream, (_s, result) => {
                 try { done(Shell.Screenshot.composite_to_stream_finish(result)); } catch (e) { failed(e); }
-            }));
+            }))};
         }
         const camera = new Shell.Screenshot();
-        return new Promise((done, failed) => {
+        return {writing: new Promise((done, failed) => {
             unseen(() => camera.screenshot(cursor, stream, (_c, result) => {
                 try { done(camera.screenshot_finish(result)); } catch (e) { failed(e); }
             }));
-        });
+        })};
     }
 
     // MARK: What the person does
