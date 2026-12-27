@@ -379,8 +379,12 @@ import VersaillesTestSupport
     }
 
     @Test func withNobodyHereTheCloudKeepsAllTheTimeItHad() async throws {
+        // Superseded by ``withNobodyHereACloudThatSaysItIsThereIsStillWaitedFor``: a cloud that
+        // says it is there keeps all the time it had; one that shows no sign of life for
+        // `patience` ends saying nobody hears (``withNobodyHereACloudWithNoSignOfLifeEndsSayingSo``).
         let voice = Voice(here: nil, patienceRunsOut: true)
         voice.cloud.way = .holds
+        voice.cloud.saysItIsThere = true
         var listening = try await Listening(voice.provider)
         let reading = try await Self.saying(listening.session, to: voice.cloud)
         for _ in 0..<1_000 { await Task.yield() }
@@ -507,6 +511,9 @@ import VersaillesTestSupport
     }
 
     @Test func aReplyThatBeganInTheCloudDoesNotChangeVoice() async throws {
+        // Superseded by ``aReplyThatBeginsAndThenGoesQuietEndsThereAndIsNotReadAgain``: once the
+        // reply began, silence for `patience` ends the speech there; it is never read again from
+        // the start in another voice, and the pill is not left on "speaking".
         let voice = Voice(patienceRunsOut: true)
         voice.cloud.way = .holds
         voice.cloud.opensReplies = true
@@ -517,9 +524,8 @@ import VersaillesTestSupport
             guard heard.count == 1 else { continue }
             voice.cloud.due.yield()
             for _ in 0..<1_000 { await Task.yield() }
-            voice.cloud.release()
         }
-        #expect(heard == [Data([1, 0]), Data([1, 0])])
+        #expect(heard == [Data([1, 0])])
         #expect(system.recordedRequests().isEmpty)
     }
 
@@ -554,5 +560,55 @@ import VersaillesTestSupport
         await session.cancel()
         _ = await reading.result
         #expect(await !network.isGone())
+    }
+
+
+    /// Nothing here and the cloud shows no sign of life for `patience`: the listening ends
+    /// saying there is nobody to hear, instead of waiting out the cloud.
+    @Test(.timeLimit(.minutes(5)))
+    func withNobodyHereACloudWithNoSignOfLifeEndsSayingSo() async throws {
+        let voice = Voice(here: nil, patienceRunsOut: true)
+        voice.cloud.way = .holds
+        var listening = try await Listening(voice.provider)
+        await #expect(throws: OfflineSpeechToText.nobodyHears) { _ = try await listening.say() }
+        #expect(OfflineSpeechToText.warning(for: OfflineSpeechToText.nobodyHears)?.isEmpty == false)
+        #expect(voice.cloud.requests == 1)
+    }
+
+    /// Nothing here but the cloud says it is there: it is still waited for, as long as before.
+    @Test func withNobodyHereACloudThatSaysItIsThereIsStillWaitedFor() async throws {
+        let voice = Voice(here: nil, patienceRunsOut: true)
+        voice.cloud.way = .holds
+        voice.cloud.saysItIsThere = true
+        var listening = try await Listening(voice.provider)
+        let reading = try await Self.saying(listening.session, to: voice.cloud)
+        for _ in 0..<1_000 { await Task.yield() }
+        voice.cloud.release()
+        try await reading.value
+        #expect(try await listening.words.next()?.text == "from the cloud")
+    }
+
+    /// A reply that began and then the cloud goes quiet for `patience`: the speech ends
+    /// there, at the moment the patience ran out, and the reply is never read again from
+    /// the start. The pill is not left on "speaking".
+    @Test(.timeLimit(.minutes(5)))
+    func aReplyThatBeginsAndThenGoesQuietEndsThereAndIsNotReadAgain() async throws {
+        let voice = Voice(patienceRunsOut: true)
+        voice.cloud.way = .holds
+        voice.cloud.opensReplies = true
+        let system = FakeTextToSpeech(chunks: [Self.chunk(9)])
+        var heard: [Data] = []
+        for try await chunk in voice.speaker(here: system).synthesize("Pronto.", voice: nil, locale: "pt-BR") {
+            heard.append(chunk.data)
+            guard heard.count == 1 else { continue }
+            // Patience runs out with the cloud saying nothing (it is not reached).
+            voice.cloud.due.yield()
+            for _ in 0..<1_000 { await Task.yield() }
+        }
+        #expect(heard == [Data([1, 0])])
+        #expect(system.recordedRequests().isEmpty)
+        // The cloud request was let go: its late sound would come on top of nothing.
+        for _ in 0..<1_000 where voice.cloud.repliesGivenUp == 0 { await Task.yield() }
+        #expect(voice.cloud.repliesGivenUp == 1)
     }
 }

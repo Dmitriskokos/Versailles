@@ -21,6 +21,11 @@ public struct OpenAISpeechConfiguration: Sendable {
     public var sttLocales: [String]
     /// Optional recognition hint (`prompt` field) passed to OpenAI-compatible transcriptions.
     public var sttPrompt: String?
+    /// Ceiling for one cloud speech request (upload or synthesis). A cloud that keeps
+    /// answering is waited for up to this long and no longer: 30 s covers the largest
+    /// utterance the app sends (a spoken sentence is at most `speechLimit` long) with
+    /// room to spare, without leaving the person waiting for a minute on a dead cloud.
+    public var requestTimeout: Duration
 
     public init(
         baseURL: URL = URL(string: "https://api.openai.com") ?? URL(fileURLWithPath: "/"),
@@ -31,7 +36,8 @@ public struct OpenAISpeechConfiguration: Sendable {
         ttsResponseFormat: String = "pcm",
         ttsSampleRate: Int = 24_000,
         sttLocales: [String] = ["pt-BR", "en-US"],
-        sttPrompt: String? = nil
+        sttPrompt: String? = nil,
+        requestTimeout: Duration = .seconds(30)
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -42,6 +48,7 @@ public struct OpenAISpeechConfiguration: Sendable {
         self.ttsSampleRate = ttsSampleRate
         self.sttLocales = sttLocales
         self.sttPrompt = sttPrompt
+        self.requestTimeout = requestTimeout > .zero ? requestTimeout : .seconds(30)
     }
 
     /// Builds a configuration from a frozen ``ProviderConfig`` plus its secret.
@@ -305,7 +312,7 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
         }
         var headers = configuration.authorizationHeader()
         headers["Content-Type"] = "application/json"
-        return HTTPRequest(url: url, method: "POST", headers: headers, body: try JSONSerialization.data(withJSONObject: payload))
+        return HTTPRequest(url: url, method: "POST", headers: headers, body: try JSONSerialization.data(withJSONObject: payload), timeout: configuration.requestTimeout)
     }
 
     private func uploadRequest(wav: Data) -> HTTPRequest {
@@ -325,7 +332,8 @@ public final class OpenAISpeechToTextSession: SpeechToTextSession, @unchecked Se
             url: configuration.appendingPath("v1/audio/transcriptions"),
             method: "POST",
             headers: headers,
-            body: MultipartFormData.body(parts: parts, boundary: boundary)
+            body: MultipartFormData.body(parts: parts, boundary: boundary),
+            timeout: configuration.requestTimeout
         )
     }
 
@@ -423,7 +431,8 @@ public final class OpenAISpeechTextToSpeechProvider: TextToSpeechProvider, Reach
                 url: configuration.appendingPath("v1/audio/speech"),
                 method: "POST",
                 headers: headers,
-                body: body
+                body: body,
+                timeout: configuration.requestTimeout
             )
             let task = Task {
                 do {
