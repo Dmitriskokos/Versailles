@@ -212,17 +212,18 @@ final class MusicFilter: @unchecked Sendable {
     /// Whether words heard by a microphone were said in the room or by this Mac, from their times
     /// (`Transcript.wordTimes`), the ones it got from the microphone before it included (`MicrophoneTail`). Any thread; some
     /// milliseconds of work. One line in the log, without the words.
-    func voiceOrigin(ofWordsAt times: [UInt64]?, from microphone: Microphone) -> VoiceOrigin {
-        let reading = soundReading(ofWordsAt: times, from: microphone, playsElsewhere: environment.playsElsewhere())
+    func voiceOrigin(ofWordsAt times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone) -> VoiceOrigin {
+        let reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: environment.playsElsewhere())
         log(reading, origin: reading.origin.rawValue, by: "sound", timed: times?.isEmpty == false)
         return reading.origin
     }
 
     /// Who said `words`, heard by a microphone. The sound tells first. When it does not prove somebody near, `player`
     /// writes down what the Mac played at that moment, and the words are compared (``PlayedWords``). Nil: nobody can tell.
-    func whoSaid(_ words: String, at times: [UInt64]?, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
+    /// `began`: when the first word did, for what may be heard in the pause before it says nothing of who said it.
+    func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, from microphone: Microphone, comparingWith player: PlayedSpeech?) async -> MeasuredVoice? {
         let elsewhere = environment.playsElsewhere(), timed = times?.isEmpty == false
-        var reading = soundReading(ofWordsAt: times, from: microphone, playsElsewhere: elsewhere)
+        var reading = soundReading(ofWordsAt: times, since: began, from: microphone, playsElsewhere: elsewhere)
         if let measured = reading.origin.measured {
             log(reading, origin: reading.origin.rawValue, by: "sound", timed: timed)
             return measured
@@ -279,9 +280,9 @@ final class MusicFilter: @unchecked Sendable {
     }
 
     /// The sound proves somebody near only where the canceller follows the loudspeaker: `playsElsewhere`, another one plays too.
-    private func soundReading(ofWordsAt times: [UInt64]?, from microphone: Microphone, playsElsewhere: Bool) -> VoiceEvidence.Reading {
+    private func soundReading(ofWordsAt times: [UInt64]?, since began: UInt64?, from microphone: Microphone, playsElsewhere: Bool) -> VoiceEvidence.Reading {
         var reading = evidence(of: microphone)
-            .reading(ofWordsAt: times ?? [], after: evidence(of: microphone == .request ? .wake : .request))
+            .reading(ofWordsAt: times ?? [], since: began, after: evidence(of: microphone == .request ? .wake : .request))
         if playsElsewhere, !environment.hearsEveryOutput {
             // Nor is what the capture did not hear silence.
             if reading.origin != .loudspeaker { reading.origin = .unknown }

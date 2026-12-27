@@ -81,9 +81,9 @@ actor FakeStopListener: StopOnlyListening {
 
     /// The person answers, by name unless told otherwise. `since`: when they began; by default, now. `question`: the one on the screen then.
     func hearAnswer(_ words: String, since: ContinuousClock.Instant? = nil, until ended: ContinuousClock.Instant? = nil, isGuessed: Bool = false,
-                    isByName: Bool = true, wordTimes: [UInt64]? = nil, to question: UUID? = nil) {
+                    isByName: Bool = true, wordTimes: [UInt64]? = nil, earliestStart: UInt64? = nil, to question: UUID? = nil) {
         var answer = SpokenAnswer(words: words, isByName: isByName, began: since ?? now(), ended: ended, isGuessed: isGuessed, wordTimes: wordTimes,
-                                  question: question ?? expected?.id)
+                                  earliestStart: earliestStart, question: question ?? expected?.id)
         answer.ticket = onTheirWay?.came()
         give(.answer(answer))
     }

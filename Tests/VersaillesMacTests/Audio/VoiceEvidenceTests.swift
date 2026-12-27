@@ -125,6 +125,21 @@ struct VoiceEvidenceTests {
         #expect(evidence.reading(ofWordsAt: [60, 74, 90, 108, 125].map(Self.word)).origin == .loudspeaker, "a word nobody near said")
     }
 
+    /// A cough before the question, and then the loudspeaker: the word is not of who coughed.
+    @Test func whatIsHeardInThePauseSaysNothingOfTheWord() {
+        let rest = reference.indices.map { sample in
+            (60..<100).contains(sample / Self.block) ? voice[sample] : sample >= 752 ? reference[sample - 752] * 0.5 : 0
+        }
+        let evidence = evidence(rest: rest, loudness: { (60..<100).contains($0) || (120..<150).contains($0) ? 18 : 1 })
+        let times = [55, 150].map(Self.word)
+        #expect(evidence.reading(ofWordsAt: times, since: Self.word(120)).origin == .loudspeaker)
+        // The rest is as it was: a beginning can only take the proof away, never bring it.
+        for began in [nil, 20, 60, 66].map({ $0.map(Self.word) }) {
+            #expect(self.evidence().reading(ofWordsAt: words, since: began).origin == .room)
+            #expect(self.evidence(follows: true).reading(ofWordsAt: words, since: began).origin == .loudspeaker)
+        }
+    }
+
     /// A loud vowel over it, a thousand times stronger, hides nothing.
     @Test func aFaintCopyUnderALoudVowelIsStillACopy() {
         let rest = reference.indices.map { sample in

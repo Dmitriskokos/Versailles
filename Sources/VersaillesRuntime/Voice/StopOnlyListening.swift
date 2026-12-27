@@ -906,14 +906,15 @@ public actor StopOnlyListener: StopOnlyListening {
         let times = times.map { Array($0[answer.first...]) }
         // The voice that the microphone heard begin is that of the first word.
         let voice = answer.first == 0 ? wordsStart.voice : nil
-        if let start = times.map({ Transcript.earliestStart(of: $0, voice: voice) }) ?? voice, let now = hostTime?(), now >= start {
+        let start = times.map { Transcript.earliestStart(of: $0, voice: voice) } ?? voice
+        if let start, let now = hostTime?(), now >= start {
             let time = clock.now()
             began = time - .nanoseconds(Int64(clamping: now - start)) - Self.wordStartError
             ended = times?.last.map { $0 < now ? time - .nanoseconds(Int64(clamping: now - $0)) : time }
             isGuessed = false
         }
         return (SpokenAnswer(words: answer.words, isByName: answer.isByName, began: began, ended: ended, isGuessed: isGuessed,
-                             wordTimes: times, question: question?.id),
+                             wordTimes: times, earliestStart: start, question: question?.id),
                 AnswerID(words: WakeText.tokens(in: answer.words).map(\.normalized).joined(separator: " "), since: since))
     }
 

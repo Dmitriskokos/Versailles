@@ -41,15 +41,16 @@ public enum VoiceInTheRoom {
     public static func hearsARecording(_ isOn: Bool) { MusicFilter.shared.hearsARecording(isOn) }
 
     /// Of a request's microphone: the shortcut's, the one the name opens, and the one open while a request runs.
-    public static func measure(_ words: Transcript) async -> MeasuredVoice? { await measure(words.text, at: words.wordTimes) }
+    public static func measure(_ words: Transcript) async -> MeasuredVoice? { await measure(words.text, at: words.wordTimes, from: words.earliestStart) }
 
-    public static func measure(_ words: String, at times: [UInt64]?) async -> MeasuredVoice? {
-        await MusicFilter.shared.whoSaid(words, at: times, from: .request, comparingWith: player(for: .request))
+    /// `began`: when the first of them began, when the microphone tells it from the pause in its time (`Transcript.earliestStart`).
+    public static func measure(_ words: String, at times: [UInt64]?, from began: UInt64?) async -> MeasuredVoice? {
+        await MusicFilter.shared.whoSaid(words, at: times, since: began, from: .request, comparingWith: player(for: .request))
     }
 
     /// The same by the sound alone, at once.
     public static func measureBySound(_ words: Transcript) -> MeasuredVoice? {
-        MusicFilter.shared.voiceOrigin(ofWordsAt: words.wordTimes, from: .request).measured
+        MusicFilter.shared.voiceOrigin(ofWordsAt: words.wordTimes, since: words.earliestStart, from: .request).measured
     }
 
     /// Of the microphone that waits for the name, in the open window after a request.

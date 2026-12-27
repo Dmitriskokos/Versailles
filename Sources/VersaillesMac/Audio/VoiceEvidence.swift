@@ -334,8 +334,20 @@ final class VoiceEvidence: @unchecked Sendable {
     /// word that may be the loudspeaker's is enough to say so: a person who says "abre" over a video that goes on with
     /// "a porta" asked for nothing.
     ///
-    /// `before`: what the microphone open before this one left, for words that began in it.
-    func reading(ofWordsAt times: [UInt64], after before: VoiceEvidence? = nil) -> Reading {
+    /// `before`: what the microphone open before this one left, for words that began in it. `began`: when the first word did, if later
+    /// than its time, which has the pause before it too: somebody's cough there would answer for it. Judged without the pause as well, it
+    /// can only prove less.
+    func reading(ofWordsAt times: [UInt64], since began: UInt64? = nil, after before: VoiceEvidence? = nil) -> Reading {
+        var whole = judged(times, after: before)
+        guard let first = times.first, let began, began > first, whole.origin != .silence else { return whole }
+        let words = judged([began] + times.dropFirst(), after: before)
+        if words.origin != whole.origin { whole.origin = whole.origin == .loudspeaker || words.origin == .loudspeaker ? .loudspeaker : .unknown }
+        whole.margin = whole.margin.map { min($0, words.margin ?? $0) }
+        whole.rhythm = whole.rhythm.map { max($0, words.rhythm ?? $0) }
+        return whole
+    }
+
+    private func judged(_ times: [UInt64], after before: VoiceEvidence?) -> Reading {
         guard times.count > 1, let earliest = times.min(), let latest = times.dropLast().max() else { return .unknown }
         let own = sentOut
         let all = (before.map { $0.leading(to: own.first) } ?? []) + own

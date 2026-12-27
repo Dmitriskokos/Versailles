@@ -400,6 +400,62 @@ struct OneStretchOfSpeechTests {
         #expect(await Self.asksFor(yes, in: bench) == ["abre o Safari"])
     }
 
+    @Test("over sound, an answer that gets there late still has to be somebody's", arguments: [Way.openMicrophone, .byName, .shortcut, .listener],
+          [MeasuredVoice.room, .partly, .mixed, .loudspeaker, nil])
+    func aLateYesOverSound(way: Way, measured: MeasuredVoice?) async throws {
+        let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask(way == .listener ? .wakePhrase : .shortcut)
+        if way == .listener { await Self.opens(bench) }
+        bench.measure.value = measured
+        bench.time.advance(by: .seconds(1))
+        let yes = try await Self.begin("pode apagar", way, .words, in: bench)
+        bench.playback.play(true)
+        await bench.isHeard()
+        // The words were over long ago, and so is the sound.
+        bench.time.advance(by: .milliseconds(400))
+        await bench.isQuiet()
+        bench.time.advance(by: .milliseconds(1_500))
+        await yes.deliver()
+        if measured == .room { #expect(await bench.runs()) } else { await bench.staysAsking("\(way) \(String(describing: measured))") }
+        await bench.end(turn)
+    }
+
+    @Test("who said it is asked from the same beginning that tells which question it answers", arguments: [Way.openMicrophone, .byName, .shortcut, .listener])
+    func oneBeginning(way: Way) async throws {
+        let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask(way == .listener ? .wakePhrase : .shortcut)
+        if way == .listener { await Self.opens(bench) }
+        // The recognizer puts the pause before the word in its time.
+        let marked = bench.now
+        bench.time.advance(by: .seconds(1))
+        let voice = bench.now, times = [marked, voice + 300_000_000, voice + 600_000_000], began = bench.time.source.now() - StopOnlyListener.wordStartError
+        var said = bench.said("pode apagar", way == .shortcut ? .shortcut : way == .byName ? .wakePhrase : .openMicrophone, conversation: way == .openMicrophone ? .silence : nil)
+        (said.wordTimes, said.voiceSince) = (times, voice)
+        bench.playback.play(true)
+        await bench.isHeard()
+        bench.time.advance(by: .milliseconds(700))
+        if way == .listener {
+            await bench.listener.hearAnswer("pode apagar", since: began, isByName: false, wordTimes: times, earliestStart: voice)
+        } else {
+            await bench.coordinator.runTurn(transcript: said)
+        }
+        #expect(await bench.runs())
+        #expect(bench.measuredFrom.value == voice)
+        await bench.end(turn)
+    }
+
+    @Test("what is asked for after a late answer is of whoever was measured to say it all", arguments: [
+        (MeasuredVoice.room, RequestSpeaker.anyone), (.partly, .loudspeaker), (.mixed, .loudspeaker), (.loudspeaker, .loudspeaker), (nil, .loudspeaker),
+    ] as [(MeasuredVoice?, RequestSpeaker)])
+    func theRestKeepsItsProof(measured: MeasuredVoice?, speaker: RequestSpeaker) async throws {
+        let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask()
+        bench.time.advance(by: .seconds(1))
+        let said = bench.said("pode apagar, e abre o Safari", conversation: .playing, sound: true, measured: measured), coordinator = bench.coordinator
+        bench.time.advance(by: .milliseconds(500))
+        try await Self.endTheQuestion(.refused, turn, in: bench)
+        #expect(await Self.asksFor(Said { await coordinator.handleTranscript(said) }, in: bench) == ["abre o Safari"])
+        let rest = try #require(await bench.router.routedTranscripts.last)
+        #expect(rest.measured == measured && rest.speaker(soundPlaying: false) == speaker)
+    }
+
     @Test("the same words said with no question on the screen are a request, soon after one too", arguments: waysIn, [true, false])
     func noQuestionThere(said: (way: Way?, start: Start), isAfterOne: Bool) async throws {
         let bench = Bench(["Excluir permanentemente"])

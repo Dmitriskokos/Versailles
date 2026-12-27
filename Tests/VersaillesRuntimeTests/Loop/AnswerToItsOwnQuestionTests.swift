@@ -48,6 +48,8 @@ struct AnswerToItsOwnQuestionTests {
         let onTheirWay = WordsOnTheirWay()
         /// What the microphone makes of any words.
         let measure = Box<MeasuredVoice?>(.room)
+        /// From when it was asked who said the last ones.
+        let measuredFrom = Box<UInt64?>(nil)
         /// What was asked for, in the words that got there.
         let router: FakeTurnRouter
         /// What the session says of itself.
@@ -83,7 +85,8 @@ struct AnswerToItsOwnQuestionTests {
                     executor: executor, observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     diagnostics: { [notes, time] line in notes.update { $0.append("\(time.elapsed) \(line)") } },
                     stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback, isSlow: silencing) : nil,
-                    measureVoice: { [measuring, measure] _, _ in
+                    measureVoice: { [measuring, measure, measuredFrom] _, _, began in
+                        measuredFrom.value = began
                         await measuring.value?.enterAndWait()
                         return measure.value
                     },
