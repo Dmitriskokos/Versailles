@@ -3,7 +3,7 @@ import VersaillesCore
 
 /// What a request about a player leaves it at, read on the player itself before the request is called done. A key sent is no proof: on some
 /// pages Space scrolls, and an arrow moves the media by five seconds or by none.
-struct PlayerGoal: Equatable, Sendable {
+struct PlayerGoal: Sendable {
     enum End: Equatable, Sendable {
         case playing, stopped
         /// So many seconds into the media, plus what it played since.
@@ -14,9 +14,17 @@ struct PlayerGoal: Equatable, Sendable {
         case so, notSo
         /// The player does not say, or there is none.
         case untold
+        /// What it says proves neither: nothing is pressed on it, and the person is told that it is not known.
+        case unsure
     }
 
     let end: End
+    /// A time forward or back: from where, by how much, and whether the bar it was read on may have been old.
+    private var skip: (from: Int, seconds: Int, mayBeOld: Bool)?
+    /// The button was called that way before anything was done: its name alone proves nothing.
+    private var wasCalledSo = false
+    /// The player's own button was pressed for it, or its bar: once is all there is, for one more press could undo what is only late.
+    private(set) var isPressed = false
     /// The button that was pressed for it: of two players, the one it is on.
     private(set) var place: Rect?
     /// Whether that button, or the one of the player in front, was down then. Some are called the same whether it plays or not.
@@ -31,46 +39,67 @@ struct PlayerGoal: Equatable, Sendable {
         // Which of the two it is, the button says: "coloca o vídeo de novo" plays, and so does "volta".
         let isPause = VideosOnScreen.does(button, .pause)
         guard isPause || VideosOnScreen.does(button, .play), PlayerControls.playsOrPauses(transcript) || VideosOnScreen.request(in: transcript) != nil else { return nil }
-        (end, place, pressed, since) = (isPause ? .stopped : .playing, frame, Self.state(of: button), now)
+        (end, place, pressed, isPressed, since) = (isPause ? .stopped : .playing, frame, Self.state(of: button), true, now)
     }
 
     /// What the words leave the player in front at, or the last of their parts does ("abre o vídeo … e pausa"). Nil when they name what is heard, which may
     /// be no player of the screen, and for a bare "pausa" with nothing `heard`: whoever took it chose what to stop.
-    init?(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, heard: Bool?, at now: ContinuousClock.Instant) {
+    /// `position`: where the media is, when the bar is known to be behind.
+    init?(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, heard: Bool?, position: Int? = nil, at now: ContinuousClock.Instant) {
         guard let order = Self.order(in: transcript) else { return nil }
         (since, self.heard) = (now, heard)
         switch order.intent {
         case let .media(command) where command == .play || command == .pause:
             let grammar = FastPathEngine()
-            guard !grammar.namesWhatIsHeard(transcript), grammar.namesWhatIsSeen(transcript) || command == .pause && heard == true else { return nil }
+            guard !grammar.namesWhatIsHeard(transcript), Self.onlyHeard.isDisjoint(with: Self.words(transcript.text)),
+                  grammar.namesWhatIsSeen(transcript) || command == .pause && heard == true else { return nil }
             end = command == .play ? .playing : .stopped
         case let .skip(seconds):
             // After another part, where the media was then is not known.
-            guard order.isAll, let start = ScreenIntentResolver.mediaPosition(in: snapshot) else { return nil }
+            guard order.isAll, let start = position ?? ScreenIntentResolver.mediaPosition(in: snapshot) else { return nil }
             end = .at(max(start + seconds, 0))
+            skip = (start, seconds, position == nil && ScreenIntentResolver.progressBarMayBeOld(on: snapshot))
         case let .seekTo(seconds): end = .at(max(seconds, 0))
         default: return nil
         }
-        if let snapshot { pressed = (pause(on: snapshot) + play(on: snapshot)).only.flatMap(Self.state) }
+        guard let snapshot else { return }
+        pressed = (pause(on: snapshot) + play(on: snapshot)).only.flatMap(Self.state)
+        wasCalledSo = [.playing, .stopped].contains(end) && reading(on: snapshot, at: now) == .so
+        // One that stands stopped stays where its bar says.
+        if heard != true, pause(on: snapshot).isEmpty, !play(on: snapshot).isEmpty { skip?.mayBeOld = false }
     }
 
-    /// The same, once the player's own control, `button`, is pressed for it, with this sound just before.
-    func pressing(_ button: ScreenElement, heard: Bool?) -> PlayerGoal {
-        var goal = self
-        (goal.place, goal.pressed, goal.heard) = (button.frame, Self.state(of: button), heard)
-        return goal
+    /// The player's own control is pressed for it: `button`, or its bar when there is none, with this sound just before.
+    mutating func press(_ button: ScreenElement?, heard: Bool?) {
+        isPressed = true
+        guard let button else { return }
+        (place, pressed, self.heard) = (button.frame, Self.state(of: button), heard)
+    }
+
+    /// A press of the model on that button is the one press there is.
+    mutating func count(_ steps: [RepeatedStepGuard.Worked], on snapshot: AccessibilitySnapshot?) {
+        guard !isPressed, end == .playing || end == .stopped else { return }
+        for step in steps where PlaybackRequest.isAClick(step.action) {
+            if let role = step.scene.targetRole, let name = step.scene.targetName, let frame = step.scene.targetFrame, let app = snapshot?.app {
+                let target = ScreenElement(id: ElementID(rawValue: "pressed"), role: role, rawRole: "", label: name, frame: frame, isEnabled: true, app: app)
+                if VideosOnScreen.does(target, .play) || VideosOnScreen.does(target, .pause) { (place, isPressed) = (frame, true) }
+            } else if case let .click(.point(point), _, _) = step.action, let snapshot,
+                      let button = (play(on: snapshot) + pause(on: snapshot)).first(where: { $0.frame?.contains(point) == true }) {
+                (place, isPressed) = (button.frame, true)
+            }
+        }
     }
 
     /// The order for a player in the words: all of them, or their last part.
     static func order(in transcript: Transcript) -> (intent: ScreenIntent, isAll: Bool)? {
         if let whole = intent(of: transcript.text, in: transcript) { return (whole, true) }
-        return NextOrder.after(transcript.text, firstPart: { _ in true }).flatMap { intent(of: $0, in: transcript) }.map { ($0, false) }
+        return NextOrder.after(transcript.text, firstPart: { writing.isDisjoint(with: words($0)) }).flatMap { intent(of: $0, in: transcript) }.map { ($0, false) }
     }
 
     /// What one part of a request asks of the screen, when it asks for nothing else.
     static func intent(of text: String, in transcript: Transcript) -> ScreenIntent? {
         // Alone, "pausa" stops the assistant; after something that was opened, or left to a model, it is of what plays.
-        let words = TextNormalizer.words(TextNormalizer.normalize(text))
+        let words = words(text)
         if let verb = words.first, ["pausa", "pausar", "pause"].contains(verb), words.dropFirst().allSatisfy(onlyPoints.contains) { return .media(.pause) }
         var part = transcript
         part.text = text
@@ -78,19 +107,45 @@ struct PlayerGoal: Equatable, Sendable {
         return read.stop || read.remainder != nil || read.clarification != nil || !read.actions.isEmpty ? nil : read.intent
     }
 
+    private static func words(_ text: String) -> [String] { TextNormalizer.words(TextNormalizer.normalize(text)) }
+
+    /// After any of these, what sounds like an order may be the end of what is to be written: "manda mensagem dizendo que já volto e vai pro minuto 5".
+    private static let writing: Set<String> = [
+        "dizendo", "falando", "avisando", "perguntando", "manda", "mande", "envia", "envie", "escreve", "escreva", "digita", "digite", "responde", "responda",
+        "comenta", "comente", "anota", "anote", "diz", "diga", "avisa", "avise", "saying", "telling", "asking", "send", "write", "type", "reply", "comment", "say",
+        "tell", "text", "note",
+    ]
+    /// Media with nothing to see, which the player of the page may not be.
+    private static let onlyHeard: Set<String> = ["podcast", "audio", "faixa", "track"]
     private static let onlyPoints: Set<String> = ["ele", "ela", "it", "isso", "ai", "agora", "now", "logo", "por", "favor", "please"]
 
     func reading(on snapshot: AccessibilitySnapshot, at now: ContinuousClock.Instant) -> Reading {
         switch end {
-        case .playing: play(on: snapshot).isEmpty ? (pause(on: snapshot).isEmpty ? .untold : .so) : (pause(on: snapshot).isEmpty ? .notSo : .untold)
-        case .stopped: pause(on: snapshot).isEmpty ? (play(on: snapshot).isEmpty ? .untold : .so) : (pause(on: snapshot).count == 1 ? .notSo : .untold)
-        case let .at(second):
-            ScreenIntentResolver.mediaTime(in: snapshot).map { time in
-                // Whether it played meanwhile is not known for one with no sound: both are right.
-                let goal = min(second, time.total), slack = time.isToTheSecond ? Self.slack : max(Self.slack, time.total / 500)
-                return time.current >= goal - slack && time.current <= goal + played(until: now) + slack ? .so : .notSo
-            } ?? .untold
+        case .playing: play(on: snapshot).isEmpty ? (pause(on: snapshot).isEmpty ? .untold : wasCalledSo ? .unsure : .so) : (pause(on: snapshot).isEmpty ? .notSo : .untold)
+        case .stopped: pause(on: snapshot).isEmpty ? (play(on: snapshot).isEmpty ? .untold : wasCalledSo ? .unsure : .so) : (pause(on: snapshot).count == 1 ? .notSo : .untold)
+        case let .at(second): place(second, on: snapshot, at: now)
         }
+    }
+
+    private func place(_ second: Int, on snapshot: AccessibilitySnapshot, at now: ContinuousClock.Instant) -> Reading {
+        guard let time = ScreenIntentResolver.mediaTime(in: snapshot) else { return .untold }
+        if wentOnlyByItself(time, on: snapshot, at: now) { return .notSo }
+        // Whether it played meanwhile is not known for one with no sound: both are right.
+        let goal = min(second, time.total), latest = goal + played(until: now), slack = time.isToTheSecond ? Self.slack : max(Self.slack, time.total / 500)
+        func isWithin(_ slack: Int) -> Bool { time.current >= goal - slack && time.current <= latest + slack }
+        if isWithin(slack) { return .so }
+        if !time.isToTheSecond, isWithin(Self.roundedAway) { return .unsure }
+        // It moved, and not from where its bar said: how far it went is not known.
+        guard let skip, skip.mayBeOld else { return .notSo }
+        // Its own bar was brought up to date for the click, and checked after it.
+        return isPressed ? .so : .unsure
+    }
+
+    /// Nothing moved it: it is where it was, or no further than what it played since.
+    private func wentOnlyByItself(_ time: (current: Int, total: Int, isToTheSecond: Bool), on snapshot: AccessibilitySnapshot, at now: ContinuousClock.Instant) -> Bool {
+        guard let skip, time.isToTheSecond, abs(skip.seconds) > Self.slack, time.current < time.total else { return false }
+        let went = time.current - skip.from
+        return went == 0 || !pause(on: snapshot).isEmpty && abs(went - played(until: now)) <= 1
     }
 
     /// The player's own control that does it.
@@ -98,8 +153,8 @@ struct PlayerGoal: Equatable, Sendable {
         switch end {
         case .playing: play(on: snapshot).only.map { .performElementAction($0.id, name: "AXPress") }
         case .stopped: pause(on: snapshot).only.map { .performElementAction($0.id, name: "AXPress") }
-        case let .at(second):
-            if case let .actions(actions) = ScreenIntentResolver().resolve(.seekTo(seconds: second), on: snapshot) { actions.only } else { nil }
+        case .at:
+            if case let .actions(actions) = ScreenIntentResolver().resolve(intent(on: snapshot, at: now), on: snapshot) { actions.only } else { nil }
         }
     }
 
@@ -112,11 +167,15 @@ struct PlayerGoal: Equatable, Sendable {
         }
     }
 
-    var intent: ScreenIntent {
+    func intent(on snapshot: AccessibilitySnapshot, at now: ContinuousClock.Instant) -> ScreenIntent {
         switch end {
         case .playing: .media(.play)
         case .stopped: .media(.pause)
-        case let .at(second): .seekTo(seconds: second)
+        case let .at(second):
+            // Counted from where it is by then, on a bar that is brought up to date first.
+            if let skip, let time = ScreenIntentResolver.mediaTime(in: snapshot), wentOnlyByItself(time, on: snapshot, at: now) {
+                .skip(seconds: skip.seconds)
+            } else { .seekTo(seconds: second) }
         }
     }
 
@@ -131,22 +190,19 @@ struct PlayerGoal: Equatable, Sendable {
 
     private static func state(of button: ScreenElement) -> String? { button.role == .checkbox ? button.value : nil }
 
-    /// What the media itself says when nothing else shows that it did as asked: whether it went on while it was looked at, nil when no time could be
-    /// read or it was not looked at for long enough. A button's name alone proves little against the press that was made on it.
-    func verdict(wentOn: Bool?) -> Reading {
-        switch (end, wentOn) {
-        case (.at, _), (.playing, false?), (.stopped, true?): .notSo
-        case (.playing, true?): .so
-        // Its name says that it plays, and it stands still.
-        case (.stopped, false?): .untold
-        // Browsers keep their sound open for some seconds after a pause, and another sound tells nothing of this player.
-        case (.playing, nil): place != nil && heard != false ? .untold : .notSo
-        case (.stopped, nil): place != nil ? .untold : .notSo
-        }
+    /// What the time of the media says when no button does: whether it goes on, nil when no time could be read for long enough. Without it nothing is
+    /// known: the name of a button may be the same for good, browsers keep their sound open for some seconds after a pause, and another sound tells
+    /// nothing of this player. `isKept`: the bar is known to go on with the media, and one that stands still stopped with it.
+    func verdict(goesOn: Bool?, isKept: Bool) -> Reading {
+        guard let goesOn, end == .playing || goesOn || isKept else { return .unsure }
+        return goesOn == (end == .playing) ? .so : .notSo
     }
 
     /// Whether the sound went with the request, or came. One that was there for something else proves nothing.
-    func isHeard(_ sound: Bool?) -> Bool { heard != nil && sound != nil && sound != heard && sound == (end == .playing) }
+    func isHeard(_ sound: Bool?) -> Bool {
+        guard let heard, let sound, end == .playing || end == .stopped else { return false }
+        return sound != heard && sound == (end == .playing)
+    }
 
     /// The media stands stopped after its start: it played, and somebody stopped it.
     static func wasStoppedOnTheWay(on snapshot: AccessibilitySnapshot) -> Bool {
@@ -167,17 +223,26 @@ struct PlayerGoal: Equatable, Sendable {
     private func played(until now: ContinuousClock.Instant) -> Int { max(Int(since.duration(to: now) / .seconds(1)), 0) }
 
     private static let slack = 3
-    /// A player writes the new state a moment after the press: only one that stays as it was, each time the screen settled, is held against it.
-    static let looks = 8
+    /// The times beside the bar, in words with no seconds, leave out up to a minute each.
+    private static let roundedAway = 120
     /// How long a time has to stand still to be stopped: it is written in whole seconds.
     static let longEnough: Duration = .milliseconds(1_200)
-    /// The longest it is looked at.
-    static let longestLook: Duration = .milliseconds(1_800)
+    /// A player may take seconds to do as asked, and a second press would undo the first: only one that is as it was after this long is held against it.
+    static let patience: Duration = .seconds(4)
+    /// The most it is looked at, however soon each reading comes.
+    static let looks = 40
     /// The longest a page that opened is given to start its video.
     static let startWait: Duration = .seconds(3)
 
-    func message(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+    func message(isKnown: Bool, preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         let pt = SpokenMessages.isPortuguese(preferredLanguages)
+        guard isKnown else {
+            return switch end {
+            case .playing: pt ? "Não consegui confirmar se está tocando." : "I couldn't confirm that it is playing."
+            case .stopped: pt ? "Não consegui confirmar se pausou." : "I couldn't confirm that it paused."
+            case .at: pt ? "Não consegui confirmar se o vídeo chegou a esse ponto." : "I couldn't confirm that the video got to that point."
+            }
+        }
         return switch end {
         case .playing: PlaybackRequest.notPlayingMessage(opened: false, preferredLanguages: preferredLanguages)
         case .stopped: pt ? "Não consegui pausar: continua tocando." : "I couldn't pause it: it is still playing."

@@ -140,6 +140,14 @@ actor VideoStand: Observer {
         var tellsTime = true
         /// How long its sound stays open after a pause.
         var soundStays: Duration = .zero
+        /// What it takes to do what its button or a key asks.
+        var toggleDelay: Duration = .zero
+        /// What its bar says until the video is moved, and whether it only ever says where the video was last taken: a browser's own does while it plays.
+        var staleSecond: Int?
+        var barStaysOld = false
+        /// Its bar says the whole too ("1:00 / 10:32"), as a page writes on its own.
+        var barSaysTheWhole = false
+        var muted = false
     }
 
     private(set) var page: Page
@@ -154,12 +162,12 @@ actor VideoStand: Observer {
     static let frame = Rect(x: 0, y: 140, width: 960, height: 540)
     static let title = "Gato astronauta aprende a miar em órbita"
 
-    init(_ page: Page, time: PassingTime) { (self.page, self.time, anotherPlays) = (page, time, page.another == true) }
+    init(_ page: Page, time: PassingTime) { (self.page, self.time, anotherPlays, shown) = (page, time, page.another == true, page.staleSecond ?? (page.barStaysOld ? page.second : nil)) }
 
     var isThere: Bool { !page.isList && time.elapsed >= arrives }
     var plays: Bool { page.plays }
     var isList: Bool { page.isList }
-    var sounds: Bool { isThere && (page.plays || stoppedAt.map { time.elapsed - $0 < page.soundStays } == true) }
+    var sounds: Bool { isThere && !page.muted && (page.plays || stoppedAt.map { time.elapsed - $0 < page.soundStays } == true) }
     private var stoppedAt: Duration?
     /// Readings since the last thing done to the page, and how long after it the last one was.
     private(set) var readings = 0
@@ -175,14 +183,30 @@ actor VideoStand: Observer {
         return min(page.second + Int((time.elapsed - max(since, arrives)) / .seconds(1)), page.total)
     }
 
-    private func move(to second: Int) { (page.second, since) = (min(max(second, 0), page.total), time.elapsed) }
+    private var shown: Int?
+    private func move(to second: Int) {
+        (page.second, since) = (min(max(second, 0), page.total), time.elapsed)
+        shown = page.barStaysOld ? page.second : nil
+    }
+    private var toggles: [Duration] = []
     private func toggle() {
+        toggles.append(time.elapsed + page.toggleDelay)
+        applyToggles()
+    }
+    private func applyToggles() {
+        while let first = toggles.first, time.elapsed >= first {
+            toggles.removeFirst()
+            switchPlayback()
+        }
+    }
+    private func switchPlayback() {
         move(to: second)
         page.plays.toggle()
         stoppedAt = page.plays ? nil : time.elapsed
     }
 
-    func act(_ action: Action) {
+    /// `fromHere`: the bar is brought up to date for the click, which goes so many seconds from there.
+    func act(_ action: Action, fromHere: Int? = nil) {
         (readings, doneAt, readAfter) = (0, time.elapsed, .zero)
         switch action {
         case .moveMouse: hovers = true
@@ -190,6 +214,7 @@ actor VideoStand: Observer {
         case let .performElementAction(id, _), let .click(.element(id), _, _): press(id.rawValue)
         case let .click(.point(point), _, _):
             done.append("bar")
+            if let fromHere, shown != nil, page.obeys { return move(to: second + fromHere) }
             let start = Self.frame.minX + 110, width = Self.frame.size.width - 260
             if page.obeys, isThere, point.x >= start, point.x <= start + width { move(to: Int(((point.x - start) / width * Double(page.total)).rounded())) }
         case ScreenIntentResolver.mediaKey:
@@ -199,7 +224,7 @@ actor VideoStand: Observer {
             done.append("key \(combo.key)")
             guard isThere else { return }
             if combo == Self.space, page.spacePauses { toggle() }
-            if combo == Self.right { move(to: second + page.arrow) }
+            if combo == Self.right, page.arrow != 0 { move(to: second + page.arrow) }
         default: done.append("other")
         }
     }
@@ -224,6 +249,7 @@ actor VideoStand: Observer {
     }
 
     var snapshot: AccessibilitySnapshot {
+        applyToggles()
         let browser = page.browser
         if page.isList {
             let titles = [Self.title, "Pão de ervas sem sovar em vinte minutos", "Como montar um telescópio caseiro", "O jardim que cresce na janela",
@@ -237,10 +263,13 @@ actor VideoStand: Observer {
         }
         guard isThere else { return browser.page(Self.title, []) }
         let shows = !page.hidesControls || hovers || !page.plays
-        var elements = browser.player("video", Self.frame, second: second, of: page.total, playing: page.plays, shows: shows, fullScreen: isFullScreen)
+        var elements = browser.player("video", Self.frame, second: shown ?? second, of: page.total, playing: page.plays, shows: shows, fullScreen: isFullScreen)
         if let name = page.alwaysSaysPlay, let at = elements.firstIndex(where: { $0.id.rawValue == "video-play" }) {
             elements[at].label = name ? browser.play : browser.pause
             if page.saysItIsDown { (elements[at].role, elements[at].value) = (.checkbox, page.plays ? "1" : "0") }
+        }
+        if page.barSaysTheWhole, let at = elements.firstIndex(where: { $0.role == .slider }) {
+            elements[at].valueDescription = VideoBrowser.clock(second) + " / " + VideoBrowser.clock(page.total)
         }
         if !page.tellsTime { elements.removeAll { ["video-bar", "video-elapsed", "video-remaining"].contains($0.id.rawValue) } }
         elements.append(browser.text("name", Self.title, Rect(x: 20, y: 700, width: 600, height: 24)))
@@ -347,7 +376,7 @@ struct VideoSession {
             dependencies: SessionCoordinator.Dependencies(
                 router: router, gate: FakeStepGate(),
                 executor: FakeStepExecutor(customHandler: { step in
-                    await stand.act(step.action)
+                    await stand.act(step.action, fromHere: ScreenIntentResolver.secondsFromHere(step.rationale))
                     return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
                 }),
                 observer: stand, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),

@@ -466,11 +466,19 @@ public struct ScreenIntentResolver: Sendable {
               let read = position(of: slider), abs(read - time.current) <= 2,
               let goal = goal(of: intent, from: mediaPosition ?? time.current, total: time.total) else { return nil }
         if case .seek = intent { return placeMark + String(goal) }
-        // A bar that says in words where it is is kept up to date by its page; the browser's own may be old while the media plays.
-        if case let .skip(seconds) = intent, mediaPosition == nil, timePair(slider.valueDescription ?? "") == nil, timePair(slider.value ?? "") == nil {
+        if case let .skip(seconds) = intent, mediaPosition == nil, mayBeOld(slider) {
             return seekMark + String(goal) + fromHereMark + String(seconds)
         }
         return seekMark + String(goal)
+    }
+
+    /// A bar that says in words where it is is kept up to date by its page; the browser's own may be old while the media plays.
+    private static func mayBeOld(_ slider: ScreenElement) -> Bool {
+        timePair(slider.valueDescription ?? "") == nil && timePair(slider.value ?? "") == nil
+    }
+
+    static func progressBarMayBeOld(on snapshot: AccessibilitySnapshot?) -> Bool {
+        if case let .chosen(slider) = progressSlider(in: snapshot?.elements ?? []) { mayBeOld(slider) } else { false }
     }
 
     private static let fromHereMark = " from here "
