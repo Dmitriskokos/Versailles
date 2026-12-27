@@ -69,11 +69,11 @@ struct AppleSpeechInventoryTests {
 struct StuckInventoryTests {
     @Test func aQuestionThatNeverAnswersReadsAsUnknownOnce() async throws {
         let clock = HandClock()
-        let gate = AppleSpeechInventoryGate(timeout: .seconds(2), clock: clock)
+        let slot = TimeoutCallSlot()
         let calls = MacLockedState(0)
         let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
         let inventory = AppleSpeechInventory(
-            gate: gate,
+            slot: slot, timeout: .seconds(2), clock: clock,
             isSupported: { _ in
                 // The system that never answers: held until the test lets go.
                 await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -109,5 +109,119 @@ struct StuckInventoryTests {
         release.withValue { $0 = [] }
         for done in fresh { done.resume() }
         #expect(await third.value == .installed, "the next question asks again")
+    }
+
+    /// "No" is not silence: a language the system does not offer reads as
+    /// `.unsupported`, exactly as before the deadline existed, so callers
+    /// never try it as if usable. Only the unanswered question is
+    /// `.unknown` (see `aQuestionThatNeverAnswersReadsAsUnknownOnce`).
+    @Test func anUnsupportedLanguageReadsAsUnsupportedNotUnknown() async {
+        let clock = HandClock()
+        let inventory = AppleSpeechInventory(
+            slot: TimeoutCallSlot(), timeout: .seconds(2), clock: clock,
+            isSupported: { _ in false },
+            status: { _ in .installed },
+            installed: { [] },
+            reserved: { [] },
+            reserve: { _ in },
+            release: { _ in })
+        #expect(await inventory.state(ofBCP47: "xx-YY") == .unsupported, "the system's no is still a no")
+    }
+
+    /// Cancellation is the person closing the panel mid-question, not a
+    /// silent system: it must not mark the slot, or the next listening
+    /// would find the Apple voice gone (`FinalizeTimeout`) while the
+    /// cancelled question is still out.
+    @Test func aCancelledQuestionDoesNotBlockTheNextOne() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+        let inventory = AppleSpeechInventory(
+            slot: slot, timeout: .seconds(30), clock: clock,
+            isSupported: { _ in
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    release.withValue { $0.append(done) }
+                }
+                return true
+            },
+            status: { _ in .installed },
+            installed: { ["pt_BR"] },
+            reserved: { [] },
+            reserve: { _ in },
+            release: { _ in })
+
+        let first = Task { await inventory.state(ofBCP47: "pt-BR") }
+        try await waitUntil("the question was asked") { !release.read { $0.isEmpty } }
+        first.cancel()
+        _ = await first.value
+
+        // The next question starts at once, even though the cancelled one
+        // has not answered yet.
+        let second = Task { await inventory.reported(ofBCP47: "pt-BR") }
+        try await waitUntil("the next question was asked") { release.read { $0.count } == 2 }
+
+        let held = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in held { done.resume() }
+        #expect(await second.value == .ready, "the question after a cancellation asks again")
+    }
+}
+
+/// The session opening's three system questions share one deadline counted
+/// from entry, through the slot: steps that each answer within the budget
+/// but together pass it are still given up at the budget, and while an
+/// abandoned question is out no new opening starts another on top of it.
+struct StuckSessionOpeningTests {
+    @Test @available(macOS 26, *) func twoStepsTogetherPastTheDeadlineAreGivenUpOnce() async throws {
+        let clock = HandClock()
+        let slot = TimeoutCallSlot()
+        let deadline = Deadline(clock: clock, budget: .seconds(2))
+        let release = MacLockedState<[CheckedContinuation<Void, Never>]>([])
+
+        // First question answers after 1.5 s of the 2 s budget.
+        let first = Task { try await AppleSpeechSession.opening(slot: slot, deadline: deadline) {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                release.withValue { $0.append(done) }
+            }
+            return 1
+        } }
+        try await waitUntil("the first question was asked") { !release.read { $0.isEmpty } }
+        clock.move(by: .milliseconds(1500))
+        let heldFirst = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in heldFirst { done.resume() }
+        #expect((try? await first.value) == 1)
+
+        // Second question never answers. The budget has 0.5 s left, not a
+        // fresh 2 s: 1 s more gives the opening up.
+        let second = Task { try await AppleSpeechSession.opening(slot: slot, deadline: deadline) {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                release.withValue { $0.append(done) }
+            }
+            return 2
+        } }
+        try await waitUntil("the second question was asked") { !release.read { $0.isEmpty } }
+        clock.move(by: .seconds(1))
+        do {
+            _ = try await second.value
+            Issue.record("past the opening deadline the question should have been given up")
+        } catch is FinalizeTimeout {
+            // Given up at the one deadline, as written.
+        }
+
+        // A new opening while that question is still out starts no second
+        // call on top of it.
+        let third = Task { try await AppleSpeechSession.opening(slot: slot, deadline: deadline) { 3 } }
+        do {
+            _ = try await third.value
+            Issue.record("a new opening should not start while the stuck question is out")
+        } catch is FinalizeTimeout {
+            // The slot is still holding the abandoned question.
+        }
+        #expect(release.read { $0.count } == 1, "no new call while the stuck one is out")
+
+        let held = release.read({ $0 })
+        release.withValue { $0 = [] }
+        for done in held { done.resume() }
     }
 }

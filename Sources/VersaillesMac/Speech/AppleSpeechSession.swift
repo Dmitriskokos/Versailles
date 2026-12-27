@@ -90,6 +90,25 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
     /// Transcript updates for this session (single session-owned stream).
     public var transcripts: AsyncThrowingStream<Transcript, Error> { stream }
 
+    /// The one slot the session-opening questions ask through. A question
+    /// the system never answers is given up at the opening deadline, and
+    /// until it comes back no new opening starts another on top of it, so
+    /// stuck openings never pile up thread after thread. Cancellation
+    /// does not mark it, only the deadline does.
+    static let sessionOpenSlot = TimeoutCallSlot()
+
+    /// One opening question under the opening deadline: the time left of
+    /// the one budget counted from the init's entry, through the slot
+    /// above. Past it the question throws `FinalizeTimeout`, which the
+    /// init's callers already read as Apple speech being unavailable.
+    static func opening<T: Sendable>(
+        slot: TimeoutCallSlot, deadline: Deadline,
+        _ question: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        if deadline.spent { throw FinalizeTimeout() }
+        return try await slot.run(timeout: deadline.remaining(), clock: deadline.clock, operation: question)
+    }
+
     /// Creates the session and prepares the analyzer (kept "hot" per the spike).
     /// `contextualStrings`: words to lean toward in every utterance (the wake phrases, the person's own words).
     /// The system questions that open a session (supported locales, best
@@ -109,17 +128,20 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         let transcriber = SpeechTranscriber(locale: speechLocale, preset: Self.preset)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
 
-        // One deadline from entry for the three system questions: whichever
-        // of them never answers, the init gives up and the caller falls
-        // back as it already does when Apple speech is unavailable.
-        let supported = try await withTimeout(sessionInitTimeout, clock: clock) {
+        // One deadline from entry for the three system questions, through
+        // the shared slot: whichever of them never answers, the init gives
+        // up at the budget and the caller falls back as it already does
+        // when Apple speech is unavailable. While an abandoned question is
+        // still out, no new opening starts another on top of it.
+        let deadline = Deadline(clock: clock, budget: sessionInitTimeout)
+        let supported = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
             await SpeechTranscriber.supportedLocales
         }
         guard supported.contains(where: { $0.identifier == speechLocale.identifier }) else {
             throw VersaillesError.unsupported("Locale \(locale) is not supported by SpeechTranscriber")
         }
 
-        let bestFormat = try await withTimeout(sessionInitTimeout, clock: clock) {
+        let bestFormat = try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
             await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         }
         guard let resolved = bestFormat ?? PCMDataEncoder.avFormat(for: format) else {
@@ -132,7 +154,7 @@ public final class AppleSpeechSession: SpeechToTextSession, @unchecked Sendable 
         state = State(heardAt: UtteranceClock(rate: target.sampleRate))
 
         do {
-            try await withTimeout(sessionInitTimeout, clock: clock) {
+            try await Self.opening(slot: Self.sessionOpenSlot, deadline: deadline) {
                 try await analyzer.prepareToAnalyze(in: target)
             }
         } catch is FinalizeTimeout {

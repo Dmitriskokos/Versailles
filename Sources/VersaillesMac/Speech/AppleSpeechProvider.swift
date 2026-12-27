@@ -77,7 +77,7 @@ public final class AppleSpeechProvider: SpeechToTextProvider, SpeechPrewarming, 
         let identifier = AppleSpeechLocales.speechIdentifier(forBCP47: bcp47)
         let supported: [Locale]
         do {
-            supported = try await AppleSpeechInventory.gate.ask { await SpeechTranscriber.supportedLocales }
+            supported = try await AppleSpeechInventory.slot.run(timeout: appleSpeechInventoryTimeout, clock: SuspendingClock()) { await SpeechTranscriber.supportedLocales }
         } catch {
             return false
         }

@@ -2,11 +2,6 @@ import Foundation
 import Speech
 import VersaillesRuntime
 
-/// What the system says of the Apple speech models, and the reservation an app makes of a language.
-///
-/// A model that is on this Mac reads as "supported" (that is, to be downloaded) to an app that did not reserve its
-/// language, and as "installed" once it did. Reserving is instant and downloads nothing. Measured on macOS 27.2.1; it is
-/// per app, so a Mac where another app uses the language still needs it.
 /// How long the system may take to answer the Apple speech inventory before
 /// the answer counts as "the system did not say". A supported model is
 /// reserved at once; the lookups behind it are local and answer in
@@ -15,48 +10,24 @@ import VersaillesRuntime
 /// (or the wake check) forever.
 let appleSpeechInventoryTimeout: Duration = .seconds(10)
 
-/// One inventory question at a time: a question the system never answers
-/// is given up at `appleSpeechInventoryTimeout`, and until it comes back no
-/// other question is started on top of it. One abandoned question holds one
-/// thread; questions must never pile up behind it.
-final class AppleSpeechInventoryGate: @unchecked Sendable {
-    private let stuckToken = MacLockedState<UUID?>(nil)
-    private let timeout: Duration
-    private let clock: any Clock<Duration>
-
-    init(timeout: Duration = appleSpeechInventoryTimeout, clock: any Clock<Duration> = SuspendingClock()) {
-        self.timeout = timeout
-        self.clock = clock
-    }
-
-    func ask<T: Sendable>(_ question: @escaping @Sendable () async throws -> T) async throws -> T {
-        if stuckToken.read({ $0 != nil }) { throw FinalizeTimeout() }
-        let task = Task { try await question() }
-        do {
-            return try await withTimeout(timeout, clock: clock) { try await task.value }
-        } catch is FinalizeTimeout {
-            abandon(task: task)
-            throw FinalizeTimeout()
-        } catch is CancellationError {
-            abandon(task: task)
-            throw CancellationError()
-        }
-    }
-
-    private func abandon<T: Sendable>(task: Task<T, any Error>) {
-        let token = UUID()
-        stuckToken.withValue { $0 = token }
-        Task { _ = await task.result; stuckToken.withValue { if $0 == token { $0 = nil } } }
-    }
-}
-
+/// What the system says of the Apple speech models, and the reservation an app makes of a language.
+///
+/// A model that is on this Mac reads as "supported" (that is, to be downloaded) to an app that did not reserve its
+/// language, and as "installed" once it did. Reserving is instant and downloads nothing. Measured on macOS 27.2.1; it is
+/// per app, so a Mac where another app uses the language still needs it.
 struct AppleSpeechInventory: Sendable {
-    /// The one gate the system inventory asks through. Tests build whole
-    /// inventories from closures and drive the same helpers directly.
-    static let gate = AppleSpeechInventoryGate()
-    /// The gate every question of this inventory asks through. The system
-    /// inventory uses the shared one; a test gives its own.
-    var gate = AppleSpeechInventory.gate
+    /// The one slot every inventory question asks through: a question the
+    /// system never answers is given up at `appleSpeechInventoryTimeout`,
+    /// and until it comes back no other question starts on top of it. It
+    /// is the shared `TimeoutCallSlot` the picture uses too, never a
+    /// second copy; cancellation does not mark it, only the deadline does.
+    static let slot = TimeoutCallSlot()
+    /// The slot every question of this inventory asks through, with the
+    /// deadline and clock it waits under. The system inventory uses the
+    /// shared slot at the production deadline; a test gives its own.
+    var slot = AppleSpeechInventory.slot
+    var timeout: Duration = appleSpeechInventoryTimeout
+    var clock: any Clock<Duration> = SuspendingClock()
     var isSupported: @Sendable (_ identifier: String) async -> Bool
     var status: @Sendable (_ identifier: String) async -> AppleSpeechAssetStatus
     var installed: @Sendable () async -> [String]
@@ -82,21 +53,27 @@ struct AppleSpeechInventory: Sendable {
     /// falling back to the other voice path, never as a hard failure.
     func state(ofBCP47 locale: String) async -> AppleSpeechAssetStatus {
         let identifier = AppleSpeechLocales.speechIdentifier(forBCP47: locale)
-        let supported = await Self.timed(gate, fallback: false) { await isSupported(identifier) }
-        guard supported else { return .unknown }
-        let status = await Self.timed(gate, fallback: AppleSpeechAssetStatus.unknown) { await status(identifier) }
+        // "No" is `.unsupported`, as it always was; only a question the
+        // system never answers (past its deadline, or still out from an
+        // abandoned one) is `.unknown`, which callers already treat as
+        // usable or as falling back. The two must not merge: an
+        // unsupported language must never be tried as if usable.
+        let supported = await Self.timed(slot, timeout: timeout, clock: clock) { await isSupported(identifier) }
+        guard let supported else { return .unknown }
+        guard supported else { return .unsupported }
+        let status = await Self.timed(slot, timeout: timeout, clock: clock, fallback: AppleSpeechAssetStatus.unknown) { await status(identifier) }
         guard status == .needsDownload else { return status }
-        let installedList = await Self.timed(gate, fallback: [String]()) { await installed() }
+        let installedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await installed() }
         guard installedList.contains(where: { Self.isSame($0, identifier) }) else { return status }
         do {
-            try await Self.timed(gate) { try await reserve(identifier) }
+            try await Self.timed(slot, timeout: timeout, clock: clock) { try await reserve(identifier) }
         } catch {
             // There is a limit of languages for each app, and this one uses one at a time.
-            for other in await Self.timed(gate, fallback: [String]()) { await reserved() } where !Self.isSame(other, identifier) {
-                _ = await Self.timed(gate, fallback: ()) { await release(other) }
+            for other in await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await reserved() } where !Self.isSame(other, identifier) {
+                _ = await Self.timed(slot, timeout: timeout, clock: clock, fallback: ()) { await release(other) }
             }
             do {
-                try await Self.timed(gate) { try await reserve(identifier) }
+                try await Self.timed(slot, timeout: timeout, clock: clock) { try await reserve(identifier) }
             } catch {
                 // It transcribes without the reservation too.
                 if !(error is FinalizeTimeout) {
@@ -112,11 +89,11 @@ struct AppleSpeechInventory: Sendable {
     /// when the system did not say.
     func reported(ofBCP47 locale: String) async -> FailureReportVoice.AppleModel {
         let identifier = AppleSpeechLocales.speechIdentifier(forBCP47: locale)
-        let supported = await Self.timed(gate, fallback: false) { await isSupported(identifier) }
-        guard supported else { return .unsupported }
-        let installedList = await Self.timed(gate, fallback: [String]()) { await installed() }
+        let supported = await Self.timed(slot, timeout: timeout, clock: clock) { await isSupported(identifier) }
+        guard supported == true else { return .unsupported }
+        let installedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await installed() }
         guard installedList.contains(where: { Self.isSame($0, identifier) }) else { return .missing }
-        let reservedList = await Self.timed(gate, fallback: [String]()) { await reserved() }
+        let reservedList = await Self.timed(slot, timeout: timeout, clock: clock, fallback: [String]()) { await reserved() }
         return reservedList.contains { Self.isSame($0, identifier) } ? .reserved : .ready
     }
 
@@ -124,20 +101,30 @@ struct AppleSpeechInventory: Sendable {
         AppleSpeechLocales.normalized(one) == AppleSpeechLocales.normalized(other)
     }
 
-    /// One question through the gate, answered with `fallback` when the
-    /// deadline passes or the gate is still holding an abandoned question.
+    /// One question through the slot, answered with `fallback` when the
+    /// deadline passes or the slot is still holding an abandoned question.
     private static func timed<T: Sendable>(
-        _ gate: AppleSpeechInventoryGate, fallback: T,
+        _ slot: TimeoutCallSlot, timeout: Duration, clock: any Clock<Duration>, fallback: T,
         _ question: @escaping @Sendable () async throws -> T
     ) async -> T {
-        do { return try await gate.ask(question) } catch { return fallback }
+        do { return try await slot.run(timeout: timeout, clock: clock, operation: question) } catch { return fallback }
     }
 
     /// Same, for a question whose failure the caller handles itself.
     private static func timed<T: Sendable>(
-        _ gate: AppleSpeechInventoryGate,
+        _ slot: TimeoutCallSlot, timeout: Duration, clock: any Clock<Duration>,
         _ question: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await gate.ask(question)
+        try await slot.run(timeout: timeout, clock: clock, operation: question)
+    }
+
+    /// A supported-or-not question where "no" and silence differ: `false`
+    /// is the system's no, `nil` is a question past its deadline (or one
+    /// still out from an abandoned question).
+    private static func timed(
+        _ slot: TimeoutCallSlot, timeout: Duration, clock: any Clock<Duration>,
+        _ question: @escaping @Sendable () async throws -> Bool
+    ) async -> Bool? {
+        do { return try await slot.run(timeout: timeout, clock: clock, operation: question) } catch { return nil }
     }
 }
