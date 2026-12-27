@@ -313,7 +313,6 @@ let sharedTests: [String] = [
     "VersaillesWindowsTests/WindowsChatGPTSettingsTests.swift",
     "VersaillesWindowsTests/WindowsConfirmationsPageTests.swift",
     "VersaillesWindowsTests/WindowsParakeetTests.swift",
-    "VersaillesWindowsTests/WindowsSecondHearingTests.swift",
     "VersaillesWindowsTests/WindowsQuebraGalhoSettingsTests.swift",
     "VersaillesWindowsTests/WindowsSettingsTests.swift",
     "VersaillesWindowsTests/WindowsVoicePageTests.swift",

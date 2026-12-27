@@ -92,7 +92,7 @@ extension WindowsSessionAssembly {
     /// "Manter a voz sempre pronta" or "Acionar pela voz" changed.
     func voiceSettingsChanged() async {
         if VoiceModelResidency.keepVoiceModelLoaded() || WakeSettings.load().isActive { parakeetInUse()?.prepare() }
-        for engine in stateLock.withLock({ [voiceState.parakeet, voiceState.secondParakeet] }) { engine?.residencyChanged() }
+        stateLock.withLock { voiceState.parakeet }?.residencyChanged()
         await applyWake()
     }
 
@@ -152,29 +152,6 @@ extension WindowsSessionAssembly {
     private func actsAtOnce(_ words: String) -> Bool {
         guard let fastPath = stateLock.withLock({ fastPath }) else { return false }
         return HeardVoice.actsAtOnce(words, calledByName: true, fastPath: fastPath, locale: WakeSettings.recognizerLocale())
-    }
-
-    /// The other model of this computer, for a call the first one did not write well.
-    @MainActor private func makeSecondReader() -> SecondReader? {
-        guard let other = WindowsSecondHearing.otherModel(installed: voiceModels.models.filter(voiceModels.isInstalled), inUse: voiceModels.inUse)
-        else { return nil }
-        return SecondReader(
-            prepare: { [weak self] in await self?.otherParakeet(other)?.prepareForListening() },
-            read: { [weak self] sound in
-                guard let engine = self?.otherParakeet(other) else { return nil }
-                return await WindowsOnDeviceParakeetProvider(inference: engine).read(sound)
-            },
-            measure: { [weak self] reading in
-                guard let engine = self?.otherParakeet(other) else { return nil }
-                return await NativeMicrophone.whoSaid(reading.text, at: reading.wordTimes) { try await LinuxParakeet.whatPlayed($0, by: engine) }
-            },
-            actsAtOnce: { [weak self] request, calledByName in
-                guard let self, let fastPath = stateLock.withLock({ self.fastPath }) else { return false }
-                return recentRequest.accepts { line in
-                    HeardVoice.actsAtOnce(request, calledByName: calledByName, fastPath: fastPath, locale: WakeSettings.recognizerLocale(),
-                                          lastActionLine: line)
-                }
-            })
     }
 
     /// "Versailles abriu notas", with an application called so: an order that was only written wrong.
@@ -250,7 +227,6 @@ extension WindowsSessionAssembly {
             }
         }
         controller.measure = { [weak self] in await self?.whoSaid([$0.phrase, $0.request].compactMap { $0 }.joined(separator: " "), at: $0.wordTimes) }
-        controller.secondReader = makeSecondReader()
         controller.measureBySound = { NativeMicrophone.voice(at: $0.wordTimes) }
         controller.personLeft = { [weak self] in
             self?.recentRequest.conversation.forget()

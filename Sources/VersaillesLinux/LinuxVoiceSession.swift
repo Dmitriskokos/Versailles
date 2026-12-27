@@ -251,8 +251,7 @@ extension WindowsSessionAssembly {
     func makeVoice(over registry: ProviderRegistry) async -> Voice {
         let reserve = await registry.speechToTextProvider(), parakeet = parakeetInUse()
         let local: (request: any SpeechToTextProvider, waiting: any OnDeviceSpeechRecognizing)? = parakeet.map { engine in
-            (withTheOtherModel(WindowsParakeetProvider(inference: engine, reserve: reserve)),
-             WindowsSecondHearing.OnlyHere(.onlyHere(engine), pair: withTheOtherModel))
+            (WindowsParakeetProvider(inference: engine, reserve: reserve), WindowsOnDeviceParakeetProvider.onlyHere(engine))
         }
         let speechToText = test.recognizer ?? local?.request ?? reserve ?? UnavailableSpeechToTextProvider()
         let textToSpeech = await registry.textToSpeechProvider() ?? systemVoice()
@@ -646,39 +645,23 @@ extension WindowsSessionAssembly {
 
     // MARK: - What hears and what speaks
 
-    /// The model chosen for this computer. With none in use, it leaves the memory.
+    /// The model chosen for this computer, and the only one opened: the other one never read again in time what this one did not
+    /// understand. With none in use, it leaves the memory. Nil for a model that was removed: a session made before that still asks
+    /// for it, and it would be told as damaged.
     func parakeetInUse() -> WindowsParakeet? {
         guard let model = voiceModels.inUse else {
             stateLock.withLock { voiceState.parakeet = nil }
             return nil
         }
-        return engine(of: model, at: \.parakeet)
-    }
-
-    /// The model that is here and not in use, which reads again what the first one did not understand (`WindowsSecondHearing`).
-    func otherParakeet(_ model: WindowsVoiceModel) -> WindowsParakeet? { engine(of: model, at: \.secondParakeet) }
-
-    /// Nil for a model that was removed: a session made before that still asks for it, and it would be told as damaged.
-    private func engine(of model: WindowsVoiceModel, at place: WritableKeyPath<VoiceState, WindowsParakeet?>) -> WindowsParakeet? {
         guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock {
-            if let engine = voiceState[keyPath: place], engine.folder == folder, !engine.didFailToLoad { return engine }
-            let engine = LinuxParakeet.engine(in: folder, threads: LinuxParakeet.threads(for: model), waits: place == \.parakeet,
+            if let engine = voiceState.parakeet, engine.folder == folder, !engine.didFailToLoad { return engine }
+            let engine = LinuxParakeet.engine(in: folder, threads: LinuxParakeet.threads(for: model), waits: true,
                                               verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
                                               onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
-            voiceState[keyPath: place] = engine
+            voiceState.parakeet = engine
             return engine
         }
-    }
-
-    /// `first`, and the other model of this computer behind it when there is one. What only one may hear, nobody outside it hears.
-    private func withTheOtherModel(_ first: any SpeechToTextProvider) -> any SpeechToTextProvider {
-        guard let model = voiceModels.inUse else { return first }
-        return WindowsSecondHearing.provider(
-            first: first, firstModel: model, installed: voiceModels.models.filter(voiceModels.isInstalled),
-            fastPath: { [weak self] in self?.stateLock.withLock { self?.fastPath } },
-            recentLine: { [recentRequest] in recentRequest.line() },
-            makeEngine: { [weak self] in self?.otherParakeet($0) })
     }
 
     /// Says the answers when no provider does.
