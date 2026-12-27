@@ -18,8 +18,8 @@ public extension InstalledAppResolving {
         resolveExact(name: name).map(Self.application)
     }
 
-    private static func application(_ app: InstalledApp) -> FastPathApplication {
-        FastPathApplication(displayName: app.displayName, bundleID: app.bundleID)
+    fileprivate static func application(_ app: InstalledApp) -> FastPathApplication {
+        FastPathApplication(displayName: app.displayName, bundleID: app.bundleID, writesText: app.writesText)
     }
 }
 
@@ -48,7 +48,7 @@ public struct InstalledAppResolver: InstalledAppResolving {
     }
 
     public func application(wholeNamed name: String) -> FastPathApplication? {
-        matcher.matchWhole(name).map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+        matcher.matchWhole(name).map(Self.application)
     }
 
     public func otherNames(of application: FastPathApplication) -> [String] { matcher.otherNames(of: application.bundleID) }
@@ -58,11 +58,11 @@ public struct InstalledAppResolver: InstalledAppResolving {
     }
 
     public func tiedApplications(for name: String) -> [FastPathApplication] {
-        matcher.tiedApps(for: name).map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+        matcher.tiedApps(for: name).map(Self.application)
     }
 
     public func similarApplications(to name: String) -> [FastPathApplication] {
-        matcher.similarApps(to: name).map { FastPathApplication(displayName: $0.displayName, bundleID: $0.bundleID) }
+        matcher.similarApps(to: name).map(Self.application)
     }
 
     public func resolve(command: String) -> InstalledApp? {
