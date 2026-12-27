@@ -273,22 +273,6 @@ public extension ProvidersConfiguration {
         return try add(entry)
     }
 
-    /// Adds the ready-made "QuebraGalho" option in Anthropic format
-    /// (`https://api.quebragalho.dev`, `/v1/messages`), also in the Texto group.
-    @discardableResult
-    mutating func addQuebraGalhoAnthropic(model: String = "muse-ember-1.1") throws -> ConfiguredProvider {
-        let preset = ConfiguredProvider.quebraGalhoAnthropic(
-            model: model,
-            priority: Self.nextReservePriority(in: .text, configuration: self)
-        )
-        var entry = preset
-        entry.id = Self.uniqueID(base: preset.id.rawValue, in: self)
-        if entry.id != preset.id, entry.secretRef != nil {
-            entry.secretRef = SecretRef(name: "provider.\(entry.id.rawValue).apiKey")
-        }
-        return try add(entry)
-    }
-
     /// Adds the person's own ChatGPT plan (Texto group) as the last reserve. There is one ChatGPT
     /// account per app, so a second entry is refused.
     @discardableResult

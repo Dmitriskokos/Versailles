@@ -91,7 +91,7 @@ public struct JevDecisionProvider: DecisionProvider, Sendable {
             throw DecisionSupport.networkError(error.localizedDescription, apiKey: configuration.apiKey)
         }
         guard (200..<300).contains(response.statusCode) else {
-            throw OpenCodeRefusal.explaining(
+            throw ProviderRefusal.explaining(
                 DecisionSupport.httpError(status: response.statusCode, body: response.body, apiKey: configuration.apiKey),
                 from: httpRequest.url
             )
@@ -126,6 +126,7 @@ public struct JevDecisionProvider: DecisionProvider, Sendable {
         configuration: Configuration
     ) throws -> HTTPRequest {
         var headers = configuration.extraHeaders
+        if configuration.baseURL.host?.lowercased() == QuebraGalhoAPI.host { headers["User-Agent"] = QuebraGalhoAPI.userAgent }
         headers["Content-Type"] = "application/json"
         if let apiKey = configuration.apiKey {
             let revealed = apiKey.reveal()

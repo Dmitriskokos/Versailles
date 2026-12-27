@@ -21,6 +21,11 @@ public final class ShellModel {
     private let factory: ProviderFactory
     let modelTransport: any HTTPTransport
     let secrets: any SecretStore
+    @ObservationIgnored private(set) lazy var quebraGalho = QuebraGalhoAccount(
+        client: QuebraGalhoSignIn(secrets: secrets, transport: modelTransport, version: AppVersion.current, device: SignInSystem.deviceLabel),
+        defaults: defaults, open: { _ = SignInSystem.openBrowser($0) },
+        changed: { [weak self] in await self?.quebraGalhoChanged() }
+    )
     @ObservationIgnored private(set) lazy var chatGPT = ChatGPTSignInModel(
         secretStore: secrets, transport: modelTransport, defaults: defaults,
         onChange: { [weak self] _ in Task { await self?.chatGPTAccountChanged() } }
@@ -131,7 +136,7 @@ public final class ShellModel {
         busy = true
         defer { busy = false }
         do {
-            configuration = try store.loadIfPresent() ?? .defaults
+            configuration = try await store.loadIfPresent(migratingKeysIn: secrets) ?? .defaults
             _ = try await flow.restoreIfPresent()
             // The system language, never the one a past launch saved.
             await flow.setLocale(.system())
@@ -504,6 +509,18 @@ public final class ShellModel {
         notice = appText("Teste pulado. Você pode refazê-lo em Ajustes, na aba Atalho.", "Test skipped. You can run it again in Settings, on the Shortcut tab.")
     }
 
+    private func quebraGalhoChanged() async {
+        for entry in configuration.providers where entry.secretRef == SharedKeyService.quebraGalho.secretRef {
+            await flow.invalidateConnectionStatus(for: entry.id)
+            connectionErrors[entry.id] = nil
+            modelListErrors[entry.id] = nil
+        }
+        await refreshConnectionStatuses()
+        await inspectProviders()
+        do { try await flow.persist() }
+        catch { notice = appText("Não foi possível atualizar a conexão do QuebraGalho.", "Couldn’t update the QuebraGalho connection.") }
+    }
+
     private func chatGPTAccountChanged() async {
         let id = ChatGPTSubscriptionGenerator.Configuration.defaultID
         await flow.invalidateConnectionStatus(for: id)
@@ -606,7 +623,12 @@ public final class ShellModel {
         configuration = proposed
         if let key {
             // Entries turned on again may each have a reference of their own.
-            do { for ref in Set(entries.compactMap(\.secretRef)) { try await flow.saveAPIKey(key.reveal(), for: ref) } }
+            do {
+                for ref in Set(entries.compactMap(\.secretRef)) {
+                    try await flow.saveAPIKey(key.reveal(), for: ref)
+                    if ref == SharedKeyService.quebraGalho.secretRef { quebraGalho.forgetLogin() }
+                }
+            }
             catch {
                 // The configuration may already have invalidated an earlier test.
                 for entry in entries { await refreshConnectionStatuses(afterSaving: entry.id) }

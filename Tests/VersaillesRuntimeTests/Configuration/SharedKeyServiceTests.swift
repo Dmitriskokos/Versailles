@@ -154,7 +154,6 @@ struct SharedKeyServiceTests {
         }
         #expect(ConfiguredProvider.jev().fitted() == .jev())
         #expect(ConfiguredProvider.quebraGalho().fitted() == .quebraGalho())
-        #expect(ConfiguredProvider.quebraGalhoAnthropic().sharedKeyService == nil)
     }
 
     // MARK: One key

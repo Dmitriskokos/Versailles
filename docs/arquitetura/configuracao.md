@@ -64,9 +64,12 @@ Fora dos padrões, a tela de adicionar provedor também oferece:
 | `ConfiguredProvider.quebraGalhoDecision()` | `quebragalho-decision` | `jev` | `jev-1.14` | `provider.quebragalho.apiKey` | última reserva |
 | `ConfiguredProvider.openCodeDecision()` | `opencode-decision` | `jev` | `jev-1.16` | `provider.opencode.apiKey` | última reserva |
 | `ConfiguredProvider.openCode()` | `opencode` | `anthropic` ou `openAICompatible`, conforme o modelo | `claude-haiku-5-5` | `provider.opencode.apiKey` | última reserva |
-| `ConfiguredProvider.quebraGalhoAnthropic()` | `quebragalho-anthropic` | `anthropic` | `muse-ember-1.1` | `provider.quebragalho-anthropic.apiKey` | 84 |
 
 OpenCode e QuebraGalho usam uma chave só para decidir e escrever (`SharedKeyService`): duas entradas, uma por grupo, com a mesma `secretRef`. Uma entrada só reaproveita uma chave guardada quando o host é o mesmo. A lista de modelos mostra só o que serve ao grupo, pelo que a API declara de cada modelo (`ProviderModelInfo.serves`), e num modelo de texto do OpenCode ela também escolhe o formato (`messages` ou `chat-completions`).
+
+No Mac, **Entrar com o QuebraGalho** abre o navegador. Confira o código antes de aprovar. Quem já usa uma chave pode continuar com ela. Para colar uma nova, escolha **Usar uma chave**. Depois do login, o seletor de cada grupo mostra os modelos que a conta permite. Se o anterior ficou de fora, o seletor avisa e sugere o primeiro disponível para aquele uso.
+
+Ao abrir uma configuração antiga, o Versailles converte a entrada de texto do QuebraGalho para o formato OpenAI. Se havia duas opções de formato, a primeira na ordem de uso define o modelo, a posição e o estado de ativação. A migração só copia a chave antiga se o espaço da chave compartilhada estiver vazio.
 
 A mesma chave do OpenCode pode ser paga pelo saldo da API ou pela assinatura Go (`OpenCodePlan`). Quem diz qual é usado é o endereço da entrada: o do Go tem `/inference/go/`. O app pergunta o uso do Go com a chave; um 200 é Go, qualquer outra resposta é saldo. A lista é pedida com a chave, porque no Go ela traz só os modelos ligados na conta. O teste da chave é uma decisão no modelo grátis `jev-1.13-free`. Pedidos de texto levam `x-opencode-session`, um UUID novo a cada abertura do app. "Usar outra chave" dá às entradas novas uma `secretRef` própria e não mexe na que já existe.
 

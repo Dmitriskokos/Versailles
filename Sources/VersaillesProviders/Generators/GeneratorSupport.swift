@@ -397,7 +397,7 @@ enum GeneratorSupport {
 
                     continuation.finish()
                 } catch let raw {
-                    let error = address.map { OpenCodeRefusal.explaining(raw, from: $0) } ?? raw
+                    let error = address.map { ProviderRefusal.explaining(raw, from: $0) } ?? raw
                     let mappedError: (any Error)? = Task.isCancelled ? nil : await httpErrorMapper?(error)
                     continuation.finish(
                         throwing: mappedError

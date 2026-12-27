@@ -995,6 +995,9 @@ public enum ConfigurationValidator: Sendable {
         }
 
         if let secretRef = entry.secretRef {
+            if secretRef == SharedKeyService.quebraGalho.secretRef, entry.sharedKeyService != .quebraGalho {
+                return "\(path).secretRef requires the QuebraGalho API address"
+            }
             if !isValidSecretRef(secretRef) {
                 return "\(path).secretRef must match ^[a-z0-9][a-z0-9._-]{0,63}$ (or a contract EnvironmentSecretStore ref) and contain no secret-like material"
             }
@@ -1335,6 +1338,10 @@ public struct ConfigurationStore: Sendable {
 
     /// Strictly decodes and validates raw JSON configuration data (usable without filesystem I/O).
     public static func decode(_ data: Data) throws -> ProvidersConfiguration {
+        try validated(data).upgradingQuebraGalho()
+    }
+
+    private static func validated(_ data: Data) throws -> ProvidersConfiguration {
         let root = try StrictJSONParser.parse(data)
         try ConfigurationValidator.validateStrictJSON(root)
 
@@ -1378,6 +1385,21 @@ public struct ConfigurationStore: Sendable {
             }
         }
         return copy
+    }
+
+    /// Commit the new reference only once its key is safe. The old item stays available for rollback.
+    public func loadIfPresent(migratingKeysIn secrets: any SecretStore) async throws -> ProvidersConfiguration? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let original = try Self.validated(Data(contentsOf: fileURL))
+        let upgraded = original.upgradingQuebraGalho()
+        guard original != upgraded else { return original }
+        let destination = SharedKeyService.quebraGalho.secretRef
+        if try await secrets.secret(for: destination)?.reveal().isEmpty != false,
+           let key = try await secrets.secret(for: ProvidersConfiguration.oldQuebraGalhoKey), !key.reveal().isEmpty {
+            try await secrets.setSecret(key, for: destination)
+        }
+        try save(upgraded)
+        return upgraded
     }
 
     /// Returns the loaded configuration if the file exists, or `nil` when missing.

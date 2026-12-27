@@ -42,7 +42,7 @@ public enum SharedKeyService: String, CaseIterable, Hashable, Sendable {
     public var displayName: String { self == .openCode ? "OpenCode" : "QuebraGalho" }
     public var secretRef: SecretRef { SecretRef(name: "provider.\(rawValue).apiKey") }
     /// The only host that receives the key.
-    public var host: String { self == .openCode ? "opencode.ai" : "api.quebragalho.dev" }
+    public var host: String { self == .openCode ? "opencode.ai" : QuebraGalhoAPI.host }
 
     // Invariant: static compile-time URL literal.
     static let quebraGalhoAPI = URL(string: "https://api.quebragalho.dev/v1")!
