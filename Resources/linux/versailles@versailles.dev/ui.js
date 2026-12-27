@@ -731,6 +731,7 @@ export class Interface {
 
     /** A key or a button was pressed: with the ones of the shortcut down, it makes them something else. */
     joinShortcut(event) { this._shortcut.joined(event); }
+    isOfTheShortcut(event) { return this._shortcut.isHeld(event); }
 
     _talkWords() { return this._say('Falar agora', 'Speak now') + (this._shortcutName ? `  (${this._shortcutName})` : ''); }
 

@@ -67,6 +67,9 @@ export class Shortcut {
         return false;
     }
 
+    /** The last key of the shortcut, still down: held to talk, it comes again and again, and it is not somebody typing. */
+    isHeld(event) { return event.get_key_code() === this._typed && (this._isDown || isRepeated(event)); }
+
     _letGo() {
         for (const action of this._actions.keys()) {
             Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);

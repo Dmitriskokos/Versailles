@@ -420,6 +420,30 @@ struct WindowRequestTests {
         #expect(ActionExecutor.windowNotPlaced(reason) == (line == Self.left ? .left : .right))
     }
 
+    /// On Linux the shell moves the window by itself, for a terminal as for any other.
+    @Test("In a terminal of any system the window goes where something can put it, with no key, and nobody is told that it went when it did not", arguments: [
+        (HostSystem.mac, "com.apple.Terminal", "Terminal"), (.windows, "windowsterminal.exe", "Terminal"), (.linux, "org.gnome.Ptyxis", "Ptyxis"),
+    ])
+    func aTerminalOnEverySystem(_ system: HostSystem, _ id: String, _ name: String) async throws {
+        let terminal = AppRef(bundleID: id, name: name, pid: 8)
+        try #require(SurfaceClassifier.isShellSurface(app: terminal, on: system))
+        for (line, half) in [(Self.left, WindowPlace.left), (Self.right, .right)] {
+            for goes in [true, false] {
+                let menu = Menu(goes ? .pressed : .notPressed), applications = FakeApplicationController(runningApplications: [terminal])
+                if !goes { applications.refuseCommands() }
+                let pressed = try await press(system == .windows ? Self.onWindows(line) : line, menu: menu, in: terminal, applications: applications, on: system)
+                #expect(pressed.keys.isEmpty)
+                #expect(await menu.asked.count == (system == .windows ? 0 : 1))
+                if goes {
+                    #expect(pressed.outcome == .success)
+                } else {
+                    guard case let .failed(reason) = pressed.outcome else { Issue.record("not a failure"); return }
+                    #expect(ActionExecutor.windowNotPlaced(reason) == half)
+                }
+            }
+        }
+    }
+
     @Test("What no key of Windows does is done to the window, and nothing is typed", arguments: WindowsCommand.allCases.filter(\.isDoneWithoutKeys))
     func withNoKey(_ command: WindowsCommand) async throws {
         let applications = FakeApplicationController(runningApplications: [Self.front]), line = "press \(command.rawValue)"

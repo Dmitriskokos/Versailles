@@ -259,7 +259,12 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         var reading: (any TextToSpeechProvider)?
         var observer: (any Observer)?
         var executor: (any StepExecutor)?
-        var recognizer: (any SpeechToTextProvider)?
+        var applications: (any ApplicationController)?
+        var gate: (any StepGate)?
+        /// In front of the app's own.
+        var router: (@Sendable (any TurnRouter) -> any TurnRouter)?
+        /// In the place of the models and the services that write what is said.
+        var recognizer: (any OnDeviceSpeechRecognizing)?
     }
 
     // MARK: - Platform ports (public so the app shell and CLI can reach them)
@@ -272,6 +277,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     public let microphone: WindowsAudioInput
     public let listening: SharedMicrophone
     public let tail: MicrophoneTail
+    let soundPlaying: @Sendable () -> Bool?
     public let speakers: WindowsAudioOutput
     let assistantSpeakers: AssistantSpeakers
     /// The overlay the coordinator drives (native pill or a custom one).
@@ -308,7 +314,6 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     /// The session being put together: whoever needs one meanwhile waits for it.
     private var building: Task<Void, Never>?
     var silentMode: Bool
-    var calledVoice: CalledVoiceIO?
     var canListen = false
     /// Behind `stateLock`.
     var voiceState = VoiceState()
@@ -338,6 +343,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     ///   - secrets: defaults to Credential Manager chained over env vars.
     ///   - transport: what asks the providers.
     ///   - microphone: one that hears what a test says.
+    ///   - soundPlaying: whether something plays on the computer; nil when nobody can tell.
     public init(
         uiHost: WindowsUIHost? = nil,
         includeConsoleHostsAsOwn: Bool = true,
@@ -348,8 +354,10 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         configurationStore: ConfigurationStore = ConfigurationStore(),
         failureLog: FailureLogStore? = nil,
         microphone: WindowsAudioInput = WindowsAudioInput(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        soundPlaying: @escaping @Sendable () -> Bool? = { CoreAudioPlaybackProbe.anotherProcessIsAudible() }
     ) {
+        self.soundPlaying = soundPlaying
         self.uiHost = uiHost
         self.includeConsoleHostsAsOwn = includeConsoleHostsAsOwn
         self.configurationStore = configurationStore
@@ -373,7 +381,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         let tail = MicrophoneTail(
             now: { WindowsAudioInput.hostTimeNanos() },
             latency: { [microphone] in microphone.latency },
-            soundPlaying: { await CoreAudioPlaybackProbe().isAnySoundPlaying() }
+            soundPlaying: { soundPlaying() }
         )
         self.tail = tail
         listening = SharedMicrophone(MicrophoneWhileHere(base: microphone, isAway: { [voiceSession] in !voiceSession.isPresent() }), tail: tail,
@@ -446,7 +454,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     func ensureSession() async {
         let building = sessionLock.withLock { () -> Task<Void, Never>? in
-            if building == nil, session == nil { building = Task { await buildSession() } }
+            // It outlives the request it is made in: with the mark of that one, nothing asked by voice would be done after the next lock.
+            if building == nil, session == nil { building = LinuxVoiceSession.$asked.withValue(nil) { Task { await buildSession() } } }
             return building
         }
         await building?.value
@@ -457,8 +466,8 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         listeningVolume.recover()
         let events = await eventBus.subscribe()
         listeningTask?.cancel()
-        listeningTask = follow(coordinator, events)
-        await coordinator.start(monitorVoice: true)
+        listeningTask = await follow(coordinator, events)
+        await coordinator.start(monitorVoice: false)
         sessionLock.withLock { (session, building) = (coordinator, nil) }
         await names?.apply()
     }
@@ -484,13 +493,13 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
             readAround: { [accessibility] in await accessibility.surroundings(of: $0) }
         )
         var dependencies = SessionCoordinator.Dependencies(
-            router: router,
+            router: hooks.router?(router) ?? router,
             controls: listeningVolume.controls,
-            gate: gate,
+            gate: hooks.gate ?? gate,
             executor: hooks.executor ?? makeExecutor(),
             observer: hooks.observer ?? screenObserver,
             voice: voice,
-            overlay: HumanOverlay(base: overlay),
+            overlay: HumanOverlay(base: overlayWhileSpeaking()),
             journal: journal,
             eventBus: eventBus,
             userActivity: filteredActivity(),

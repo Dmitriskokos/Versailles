@@ -56,7 +56,7 @@ private actor HandsThatOnlyCount: StepExecutor {
         #expect(await registry.textToSpeechProvider() == nil || !isLocal, "and what is answered")
         await assembly.start()
         #expect(assembly.hearsSpeech != isLocal, "with no voice on this computer there is nobody to hear")
-        assembly.catalog.replaceApps([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
+        await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
 
         await assembly.submitText("abra a calculadora")
         #expect(await hands.actions.count == 1, "what this computer can do alone is done")
@@ -67,5 +67,15 @@ private actor HandsThatOnlyCount: StepExecutor {
         #expect(transport.recordedRequests().isEmpty == isLocal)
         let says = overlay.recordedStates().compactMap(\.detail).contains { $0.contains(SpokenMessages.localModeOnly()) }
         #expect(says == isLocal, "it says why it does no more, and where to change it")
+    }
+}
+
+extension WindowsSessionAssembly {
+    /// The programs of the test, for as long as it lasts: a name that is not found reads those of this computer again, 5 s after the
+    /// last time, and they would take the place of these.
+    func hasOnly(_ apps: [InstalledApp]) async {
+        catalog.setMissHandler(nil)
+        await stateLock.withLock { readingApplications }?.value
+        catalog.replaceApps(apps)
     }
 }
