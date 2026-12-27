@@ -354,7 +354,7 @@ targets += [
 
 // CI only. A kept build must look at the content of the files, not at their dates: a checkout gives every file a new date.
 if Context.environment["VERSAILLES_KEPT_BUILD"] == "1" {
-    for target in targets {
+    for target in targets where target.type != .system {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-enable-incremental-file-hashing"])]
     }
 }
