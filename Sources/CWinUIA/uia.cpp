@@ -335,12 +335,11 @@ void cutOut(std::vector<RECT>& areas, const RECT& hole) {
     areas.swap(left);
 }
 
-// What a browser window has to be covered with, beside its fields. A program may leave what is behind a notice out of what
-// it tells, while it is still in sight, dimmed: what is not read stays covered, and only the notice is left to be seen.
-// False when the whole window has to be covered.
-bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, std::vector<RECT>& covers) {
-    std::vector<RECT> notices;
-    RECT area{};
+// The notices of a browser window, where nothing else is read: a program may leave what is behind one out of what it
+// tells, while it is still in sight, dimmed. `over`: the page they are on, or the window. False when the whole window has
+// to be covered.
+bool loneNotices(IUIAutomation* uia, IUIAutomationElement* root, HWND window, RECT& over, std::vector<RECT>& notices) {
+    if (!GetWindowRect(window, &over)) return false;
     VARIANT value;
     value.vt = VT_I4;
     value.lVal = UIA_DocumentControlTypeId;
@@ -354,16 +353,16 @@ bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, s
                 || FAILED(root->FindFirst(TreeScope_Descendants, isDocument.get(), page.out()))) return false;
             if (!page) return true; // a menu or a bubble
         }
+        if (FAILED(page->get_CurrentBoundingRectangle(&over))) return false;
         int left = 100;
         const int only = readsOnlyNotices(walker.get(), page.get(), notices, left);
         if (only < 0) return false;
-        if (only == 0) return true;
-        if (notices.empty()) {
+        if (only == 0) notices.clear();
+        else if (notices.empty()) {
             // A page with nothing at all in it left since it was found, as when another one is on its way.
             ComPtr<IUIAutomationElement> inside;
             return SUCCEEDED(walker->GetFirstChildElement(page.get(), inside.out())) && inside;
         }
-        if (FAILED(page->get_CurrentBoundingRectangle(&area))) return false;
     } else {
         // No page: a notice of the browser itself may be all that there is to see.
         value.vt = VT_BOOL;
@@ -379,7 +378,7 @@ bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, s
         VariantClear(&name);
         int count = 0;
         if (!isMade || FAILED(root->FindAll(TreeScope_Descendants, either.get(), dialogs.out())) || !dialogs
-            || FAILED(dialogs->get_Length(&count)) || count <= 0 || !GetWindowRect(window, &area)) return false;
+            || FAILED(dialogs->get_Length(&count)) || count <= 0) return false;
         for (int i = 0; i < count; ++i) {
             ComPtr<IUIAutomationElement> dialog;
             RECT at{};
@@ -387,12 +386,18 @@ bool browserCover(IUIAutomation* uia, IUIAutomationElement* root, HWND window, s
             notices.push_back(at);
         }
     }
-    if (IsRectEmpty(&area)) return false;
-    covers.push_back(area);
+    return notices.empty() || !IsRectEmpty(&over);
+}
+
+// The window around its notices, which are all that is left to be seen of it. One as large as the page it is on does not
+// say where the notice itself is, and leaves nothing in sight.
+bool coverAround(HWND window, const RECT& over, const std::vector<RECT>& notices, std::vector<RECT>& covers) {
+    RECT all{};
+    if (!GetWindowRect(window, &all)) return false;
+    covers.push_back(all);
     for (const RECT& notice : notices) {
-        // One as large as what it is over does not say where the notice itself is.
-        const bool isAllOfIt = notice.right - notice.left >= (area.right - area.left) * 9 / 10
-            && notice.bottom - notice.top >= (area.bottom - area.top) * 9 / 10;
+        const bool isAllOfIt = notice.right - notice.left >= (over.right - over.left) * 9 / 10
+            && notice.bottom - notice.top >= (over.bottom - over.top) * 9 / 10;
         if (!isAllOfIt) cutOut(covers, notice);
     }
     return true;
@@ -2192,7 +2197,7 @@ int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, i
         IUIAutomation* uia = sharedUIA();
         ComPtr<IUIAutomationElement> root;
         ComPtr<IUIAutomationCacheRequest> cache;
-        ComPtr<IUIAutomationCondition> isPassword;
+        ComPtr<IUIAutomationCondition> isPassword, isModal, either;
         ComPtr<IUIAutomationElementArray> fields;
         VARIANT yes;
         yes.vt = VT_BOOL;
@@ -2203,13 +2208,39 @@ int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, i
         if (!uia || !rects || capacity < 0 || IsHungAppWindow(reinterpret_cast<HWND>(hwnd))
             || !windowElement(uia, hwnd, root, true, &isKnown) || !isKnown
             || FAILED(uia->CreateCacheRequest(cache.out())) || FAILED(cache->AddProperty(UIA_BoundingRectanglePropertyId))
+            || FAILED(cache->AddProperty(UIA_IsPasswordPropertyId))
             || FAILED(uia->CreatePropertyCondition(UIA_IsPasswordPropertyId, yes, isPassword.out()))) return -1;
-        std::vector<RECT> covers;
-        if (is_browser && !browserCover(uia, root.get(), reinterpret_cast<HWND>(hwnd), covers)) return -1;
+        // A browser is asked for its modal notices in the same search.
+        if (is_browser && (FAILED(uia->CreatePropertyCondition(UIA_WindowIsModalPropertyId, yes, isModal.out()))
+                           || FAILED(uia->CreateOrCondition(isPassword.get(), isModal.get(), either.out())))) return -1;
+        const HWND window = reinterpret_cast<HWND>(hwnd);
+        RECT over{};
+        std::vector<RECT> notices, modals, secrets, covers;
+        if (is_browser && !loneNotices(uia, root.get(), window, over, notices)) return -1;
         const auto turn = rowsTurn(root.get());
-        if (FAILED(root->FindAllBuildCache(TreeScope_Descendants, isPassword.get(), cache.get(), fields.out())) || !fields) return -1;
+        if (FAILED(root->FindAllBuildCache(TreeScope_Descendants, is_browser ? either.get() : isPassword.get(), cache.get(), fields.out()))
+            || !fields) return -1;
         int length = 0, count = 0;
         if (FAILED(fields->get_Length(&length)) || length < 0) return -1;
+        for (int i = 0; i < length; ++i) {
+            ComPtr<IUIAutomationElement> field;
+            BOOL isSecret = TRUE;
+            RECT rect{}, on{};
+            if (FAILED(fields->GetElement(i, field.out())) || !field || FAILED(field->get_CachedIsPassword(&isSecret))) return -1;
+            const bool isPlaced = cachedRect(field.get(), rect) && rect.right > rect.left && rect.bottom > rect.top;
+            // A field whose position cannot be trusted makes the whole read unchecked: skipping it could leave a
+            // secret showing.
+            if (isSecret) {
+                if (!isPlaced) return -1;
+                secrets.push_back(rect);
+            } else if (isPlaced && IntersectRect(&on, &rect, &over)) {
+                modals.push_back(rect);
+            }
+        }
+        // Beside a notice that is modal nothing can be used, whatever else is read.
+        if (!modals.empty()) notices = std::move(modals);
+        if (!notices.empty() && !coverAround(window, over, notices, covers)) return -1;
+        covers.insert(covers.end(), secrets.begin(), secrets.end());
         for (const RECT& cover : covers) {
             if (count >= capacity) break;
             double* out = rects + 4 * count++;
@@ -2217,19 +2248,6 @@ int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, i
             out[1] = cover.top;
             out[2] = cover.right - cover.left;
             out[3] = cover.bottom - cover.top;
-        }
-        for (int i = 0; i < length && count < capacity; ++i) {
-            ComPtr<IUIAutomationElement> field;
-            RECT rect{};
-            // A field whose position cannot be trusted makes the whole read unchecked: skipping it could leave a
-            // secret showing.
-            if (FAILED(fields->GetElement(i, field.out())) || !field || !cachedRect(field.get(), rect)
-                || rect.right <= rect.left || rect.bottom <= rect.top) return -1;
-            double* out = rects + 4 * count++;
-            out[0] = rect.left;
-            out[1] = rect.top;
-            out[2] = rect.right - rect.left;
-            out[3] = rect.bottom - rect.top;
         }
         return count;
     } catch (...) {

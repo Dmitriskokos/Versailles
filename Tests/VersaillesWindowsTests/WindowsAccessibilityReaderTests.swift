@@ -59,9 +59,17 @@ private final class SlowPage: @unchecked Sendable {
                                                      size, size, page ?? window, nil, GetModuleHandleW(nil), nil)
                         _ = CreateWindowExW(0, wideString("BUTTON"), nil, DWORD(WS_CHILD | WS_VISIBLE), 0, 0, 10, 10,
                                             notice, nil, GetModuleHandleW(nil), nil)
+                    } else if message == UINT(WM_APP + 3) {
+                        // A modal notice: a window of its own, over one that takes nothing meanwhile.
+                        var at = RECT()
+                        GetWindowRect(window, &at)
+                        _ = CreateWindowExW(DWORD(WS_EX_NOACTIVATE), wideString("#32770"), nil,
+                                            DWORD(WS_POPUP) | DWORD(WS_VISIBLE) | DWORD(WS_CAPTION), at.left + 30, at.top + 30, 40, 40,
+                                            window, nil, GetModuleHandleW(nil), nil)
+                        EnableWindow(window, false)
                     } else if message == UINT(WM_APP) {
-                        // Windows tells a rich text of many lines as a document.
-                        let page = CreateWindowExW(0, wideString("RICHEDIT50W"), nil, DWORD(WS_CHILD | WS_VISIBLE | ES_MULTILINE), 0, 0, 100, 100,
+                        // Windows tells a rich text of many lines as a document. It starts below what a browser has above its page.
+                        let page = CreateWindowExW(0, wideString("RICHEDIT50W"), nil, DWORD(WS_CHILD | WS_VISIBLE | ES_MULTILINE), 0, 10, 100, 90,
                                                    window, nil, GetModuleHandleW(nil), nil)
                         _ = CreateWindowExW(0, wideString("BUTTON"), nil, DWORD(WS_CHILD | WS_VISIBLE), 0, 0, 20, 20,
                                             page, nil, GetModuleHandleW(nil), nil)
@@ -90,6 +98,8 @@ private final class SlowPage: @unchecked Sendable {
     func showNotice(in window: HWND?, keepingThePage: Bool = false, size: Int = 40) {
         SendMessageW(window, UINT(WM_APP + 2), WPARAM(keepingThePage ? 1 : 0), LPARAM(size))
     }
+
+    func showModalNotice() { SendMessageW(window, UINT(WM_APP + 3), 0, 0) }
 
     /// It goes with this one, when this one is closed.
     func openAnotherWindow(_ kind: Another) -> HWND? { HWND(bitPattern: Int(SendMessageW(window, UINT(WM_APP + 1), WPARAM(kind.rawValue), 0))) }
@@ -176,7 +186,7 @@ struct WindowsAccessibilityStreamTests {
     }
 
     /// What is not read of a page stays covered, and the notice that is read is left to be seen.
-    @Test func whereOnlyANoticeIsReadTheRestOfThePageIsCovered() throws {
+    @Test func whereOnlyANoticeIsReadTheRestOfTheWindowIsCovered() throws {
         let browser = SlowPage(questions: .max)
         defer { browser.close() }
         let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
@@ -186,7 +196,22 @@ struct WindowsAccessibilityStreamTests {
         #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight")
         for corner in [Point(x: whole.minX + 1, y: whole.minY + 1), Point(x: whole.maxX - 1, y: whole.maxY - 1),
                        Point(x: whole.minX + 1, y: whole.center.y), Point(x: whole.center.x, y: whole.maxY - 1)] {
-            #expect(cover.contains { $0.contains(corner) }, "the page around it is covered")
+            #expect(cover.contains { $0.contains(corner) }, "the window around it is covered")
+        }
+    }
+
+    /// Nothing beside a modal notice can be used, read or not.
+    @Test func whereANoticeIsModalTheRestOfTheWindowIsCovered() throws {
+        let browser = SlowPage(questions: .max)
+        defer { browser.close() }
+        let window = try #require(browser.window), whole = try #require(wholeWindowRect(window))
+        browser.showItsPage()
+        #expect(coverOnceRead(of: window, isBrowser: true) == [], "the page is read before the notice comes")
+        browser.showModalNotice()
+        let cover = try #require(coverOnceRead(of: window, isBrowser: true))
+        #expect(!cover.contains { $0.contains(whole.center) }, "the notice is in sight")
+        for corner in [Point(x: whole.minX + 1, y: whole.minY + 1), Point(x: whole.maxX - 1, y: whole.maxY - 1)] {
+            #expect(cover.contains { $0.contains(corner) }, "the rest is covered, though it is still read")
         }
     }
 

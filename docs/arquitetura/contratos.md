@@ -279,6 +279,7 @@ Configuração e registro:
   - `frames(_ config: CaptureConfiguration) -> AsyncThrowingStream<ScreenFrame, Error>`, com o portão de mudança: só emite quando `changeRatio` passa do limiar;
   - `setActivity(_ level: CaptureActivity) async`, com `.idle` (fps mínimo: o stream continua vivo a cerca de 0,2 fps e não pausa; quem quer zero trabalho chama `stop()`) e `.active` (fps alto, por exemplo 12).
   - `CaptureConfiguration`: `display: DisplayID?`, `maxDimension: Int`, `format: .jpeg(quality) | .png`, `idleFPS`, `activeFPS`, `changeThreshold`, `excludeOwnWindows: Bool`, `showsCursor: Bool`.
+  - Janela de navegador no Windows (27/12/2026): fica coberta na foto até a página dela ser lida. Quando da página só se lê um aviso, ou o Windows diz que um aviso é modal, a janela inteira é coberta e só o aviso fica à mostra. Limite aceito: a página que deixa de se mostrar à leitura sem que o aviso seja dito modal, e que ainda mostra alguma coisa fora dele (um único link que seja), conta como lida.
 - `AccessibilityReader` (ler e agir via AX, com um único dono na plataforma porque compartilha o cache de handles):
   - `frontmostApplication() async throws -> AppRef?`;
   - `frontmostResolution() async throws -> FrontmostResolution` (aditivo, 19/12/2026), com `.external(AppRef)`, `.ownProcess(AppRef)` e `.unknown`. Há uma implementação padrão no protocolo, que traduz `nil` de `frontmostApplication()` como `.unknown`;
