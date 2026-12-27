@@ -91,6 +91,20 @@ import VersaillesRuntime
         await #expect(throws: OnlyTheRequestLeaves.nobodyHears) { try await session.finishInput() }
     }
 
+    @Test(.timeLimit(.minutes(1))) func theNameIsReadAsSoonAsThePersonStops() async throws {
+        let session = try await LinuxWakeRecognizer(WindowsOnDeviceParakeetProvider.onlyHere(Readings(["Versailles."])))
+            .makeWakeSession(locale: "pt-BR", format: Self.format, contextualPhrases: [])
+        for isVoice in [true, true, true, true, true, true, true, false, false, false] { try await session.append(Self.sound(isVoice)) }
+        var written = session.transcripts.makeAsyncIterator()
+        let first = try #require(try await written.next())
+        #expect(first.text == "Versailles." && first.endsSegment && !first.isFinal)
+        await session.cancel()
+    }
+
+    @Test func theHeavierModelGetsMoreThreads() {
+        #expect(LinuxParakeet.threads(for: .parakeet) == 1 && LinuxParakeet.threads(for: .fluidPro) >= 2)
+    }
+
     // MARK: A microphone open for minutes
 
     /// 100 ms of a voice, or of a quiet room.

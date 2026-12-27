@@ -29,8 +29,8 @@ extension WindowsSettings {
         let status = updates.lastRefusal.map(words.refusal)
             ?? words.status(updates.phase, restartsWhenFree: updates.restartsWhenFree, lastCheck: updates.lastCheck)
         let action = switch updates.phase {
-        case .checking, .downloading: ("", "")
-        case .ready: (updates.restartsWhenFree ? words.cancel : words.restartNow, "general.updates.restart")
+        case .checking, .downloading, .installing, .installed: ("", "")
+        case .ready: (updates.restartsWhenFree ? words.cancel : HostSystem.current == .linux ? words.install : words.restartNow, "general.updates.restart")
         case .available: (words.openPage, "general.updates.page")
         default: (words.lookNow, "general.updates.look")
         }

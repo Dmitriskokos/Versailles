@@ -32,13 +32,17 @@ enum LinuxParakeet {
     /// One thread: more of them spin for half a second after each reading, and nothing here can tell them not to. Four took 4.9 s of
     /// processor to read 3 s of sound in 0.11 s, and one takes 0.18 s for both. It stays in the memory by choice, or because somebody
     /// may call at any moment (`waits`).
-    static func engine(in folder: URL, waits: Bool = false, verify: (@Sendable () -> Bool)? = nil, onLoadFailed: (@Sendable () -> Void)? = nil) -> WindowsParakeet {
-        WindowsParakeet(folder: folder, threads: 1,
+    static func engine(in folder: URL, threads: Int32 = 1, waits: Bool = false, verify: (@Sendable () -> Bool)? = nil, onLoadFailed: (@Sendable () -> Void)? = nil) -> WindowsParakeet {
+        WindowsParakeet(folder: folder, threads: threads,
                         keepLoaded: { VoiceModelResidency.keepVoiceModelLoaded() || waits && WakeSettings.load().isActive },
                         // `read` writes them, where it knows which words moved.
                         personalWords: { PersonalWords() }, verify: verify, onLoadFailed: onLoadFailed,
                         hooks: hooks(locale: { WindowsSessionAssembly.speechLocale() }, words: { .load() }))
     }
+
+    /// Fluid Speech Pro takes 1.7 s of processor for the shortest sound: alone, its words came after everybody had stopped waiting for
+    /// them (0.7 s), and with four threads it takes 0.55 s.
+    static func threads(for model: WindowsVoiceModel) -> Int32 { model.id == WindowsVoiceModel.fluidPro.id ? WindowsParakeet.threadCount() : 1 }
 
     static func hooks(locale: @escaping @Sendable () -> String, words: @escaping @Sendable () -> PersonalWords,
                       read: @escaping Reader = WindowsParakeet.Hooks.live.read) -> WindowsParakeet.Hooks {
@@ -210,9 +214,9 @@ struct ParakeetOrNobody: ParakeetTranscribing {
 }
 
 extension WindowsOnDeviceParakeetProvider {
-    static func onlyHere(_ inference: any ParakeetTranscribing, partials: ParakeetPartialPolicy? = nil) -> Self {
-        Self(inference: ParakeetOrNobody(inference: inference), partials: partials)
-    }
+    /// It reads at the pauses too, for the name as for the rest: every 1.5 s alone, as Windows does for the name, fell in the middle
+    /// of it, "Versa aí." was written, and the call was dropped (8 synthetic voices, one of 24 calls in Portuguese, 27/12/2026).
+    static func onlyHere(_ inference: any ParakeetTranscribing) -> Self { Self(inference: ParakeetOrNobody(inference: inference)) }
 }
 
 /// Whichever model is in use when somebody speaks.

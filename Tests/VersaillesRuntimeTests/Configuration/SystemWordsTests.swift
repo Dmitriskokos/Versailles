@@ -42,6 +42,7 @@ struct SystemWordsTests {
         let problems: [SpokenMessages.DecisionProblem] = [.notConfigured, .unreadableKey(.keychainUnavailable(code: 1312)), .localMode, .timedOut, .rateLimited, .refusedKey, .failed]
             + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
         said += problems.map { SpokenMessages.decisionUnavailable($0, preferredLanguages: languages, on: .windows) }
+        said.append(SpokenMessages.reconnectQuebraGalho(preferredLanguages: languages, on: .windows))
         said += OpenCodeRefusal.allCases.map { SpokenMessages.openCodeRefusal($0, preferredLanguages: languages, on: .windows) }
         said += [SpokenMessages.NotARequestReason.nothingHeard, .incomplete, .notACommand]
             .map { SpokenMessages.notARequest($0, preferredLanguages: languages, on: .windows) }
@@ -202,6 +203,16 @@ struct SystemWordsTests {
             == "O modo local só faz comandos simples. Desligue-o em Ajustes › Provedores › Decisão.")
         #expect(SpokenMessages.localModeOnly(preferredLanguages: ["en-US"], on: .mac)
             == "Local mode only runs simple commands. Turn it off in Settings › Providers › Decision.")
+    }
+
+    @Test(arguments: [
+        (HostSystem.mac, "em Ajustes do Sistema, Privacidade e Segurança.", "in System Settings, Privacy & Security."),
+        (.windows, "em Configurações do Windows, Privacidade e segurança, Microfone.", "in Windows Settings, Privacy & security, Microphone."),
+        (.linux, "em Configurações, Som, Dispositivo de entrada.", "in Settings, Sound, Input Device."),
+    ])
+    func theListeningSaysWhereTheMicrophoneIsInEachSystem(_ system: HostSystem, _ portuguese: String, _ english: String) {
+        #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["pt-BR"], on: system).hasSuffix(portuguese))
+        #expect(WakeSettingsText.unavailable(.microphonePermission, preferredLanguages: ["en-US"], on: system).hasSuffix(english))
     }
 
     @Test func microphonePermissionNamesTheMicrophonePageAndLowercaseWordInBothSystems() {
