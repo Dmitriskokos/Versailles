@@ -255,19 +255,19 @@ struct EndOfAPaymentTests {
 
     /// "Aperta o enter" in the field of that form presses the same button.
     @Test(arguments: ["Concluir", "Finalizar", "Confirmar", "Enviar", "Submit"]) func returnPressesIt(_ name: String) async {
-        func asks(_ texts: [String], on name: String = name, before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> Bool {
+        func answer(_ texts: [String], on name: String = name, before: Set<ConfirmationCategory> = ConfirmationPreferences.default.asksBefore) async -> LastStepOfAPurchaseTests.Answer {
             let nodes = texts.enumerated().map { PostScreens.text("t\($0)", $1, at: 20, 500 + Double($0) * 25) } + [Self.field("Observação", value: "ok", focused: true), PostScreens.button("b", name, at: 20, 700)]
             let context = StepGateContext(
                 snapshot: PostScreens.screen("Loja", nodes), focusedApp: PostScreens.app, screenTextInPrompt: false, url: URL(string: "https://loja.example/fone"),
                 userRequestText: "aperta o enter", turnID: UUID(), speaker: .person, isWebPage: true)
             let gate = SafetyStepGate(taintTracker: TaintTracker(), preferencesStore: InMemoryConfirmationPreferencesStore(.init(asksBefore: before)))
-            return await gate.evaluate(step: LoopTestFixtures.step(Action(line: "press return")!, origin: .fastPath), context: context) != StepGateDecision.allow
+            return LastStepOfAPurchaseTests.Answer(await gate.evaluate(step: LoopTestFixtures.step(Action(line: "press return")!, origin: .fastPath), context: context))
         }
-        #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"]))
-        #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], before: Self.off) == asks([], before: Self.off))
-        #expect(await asks(["Total: R$ 172,80"]) == asks([]))
-        #expect(await asks(["Total: R$ 172,80", "Visa •••• 4242"], on: ""), "a button with no name")
-        #expect(await asks(["Total: R$ 172,80"], on: "") == asks([], on: ""), "a button with no name, with nothing to pay with")
+        #expect(await answer(["Total: R$ 172,80", "Visa •••• 4242"]) == .pays)
+        #expect(await answer(["Total: R$ 172,80", "Visa •••• 4242"], before: Self.off) == answer([], before: Self.off))
+        #expect(await answer(["Total: R$ 172,80"]) == answer([]))
+        #expect(await answer(["Total: R$ 172,80", "Visa •••• 4242"], on: "") == .pays, "a button with no name")
+        #expect(await answer(["Total: R$ 172,80"], on: "") == answer([], on: "") == .pays, "a button with no name, with nothing to pay with")
     }
 
     // MARK: Warnings

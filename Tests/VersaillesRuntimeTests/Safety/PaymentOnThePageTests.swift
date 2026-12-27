@@ -81,4 +81,12 @@ struct PaymentOnThePageTests {
         }
         #expect(await answer("Confirmar", [total, card], origin: .planner, said: "resume a página", off: true) != .runs)
     }
+
+    @Test func returnInAPaidConversation() async {
+        let field = PostScreens.Node(id: "field", role: .textArea, raw: "AXTextArea", label: "Mensagem", value: "Chego cedo", frame: Rect(x: 20, y: 700, width: 300, height: 35), isFocused: true)
+        var screen = Shop.Screen(control: .init(name: "Enviar", place: .page, role: .button), others: [field], isMessaging: true, isReturn: true)
+        #expect(await Shop.answer(screen, "aperta o enter", .fastPath) == .runs)
+        screen.texts = [("Preço da mensagem: R$ 7,90. Você será cobrado agora", 40)]
+        #expect(await Shop.answer(screen, "aperta o enter", .fastPath) == .pays)
+    }
 }
