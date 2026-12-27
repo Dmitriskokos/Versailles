@@ -216,13 +216,13 @@ struct ScrollAreaChooserTests {
         let choose: @Sendable (AccessibilitySnapshot) -> Void = {
             _ = ScrollAreaChooser.choose(in: $0, surroundings: surroundings, lastClick: nil, keeping: nil)
         }
-        let times = await fastestThreadCPUTimes(rounds: 15, [
-            { choose(large) }, { choose(huge) }, { Self.plainPass(large) },
-        ])
-        let growth = times[1] / times[0], passes = times[0] / times[2]
-        print("scroll-choice 3000=\(times[0]) 30000=\(times[1]) growth=\(growth) passes=\(passes)")
-        #expect(growth < 40, "3 000: \(times[0]), 30 000: \(times[1])")
-        #expect(passes < 4, "3 000: \(times[0]), one plain pass: \(times[2])")
+        // Apart: run between the two, the large size would leave the plain pass with a cold cache.
+        let sizes = await fastestThreadCPUTimes(rounds: 15, [{ choose(large) }, { choose(huge) }])
+        let same = await fastestThreadCPUTimes(rounds: 15, [{ choose(large) }, { Self.plainPass(large) }])
+        let growth = sizes[1] / sizes[0], passes = same[0] / same[1]
+        print("scroll-choice 3000=\(sizes[0]) 30000=\(sizes[1]) growth=\(growth) passes=\(passes)")
+        #expect(growth < 40, "3 000: \(sizes[0]), 30 000: \(sizes[1])")
+        #expect(passes < 4, "3 000: \(same[0]), one plain pass: \(same[1])")
     }
 
     private static func page(elements count: Int) -> AccessibilitySnapshot {
