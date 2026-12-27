@@ -40,6 +40,12 @@ private final class SlowPage: @unchecked Sendable {
                     if message == UINT(WM_GETOBJECT) {
                         SlowPage.questionsToGo -= 1
                         if SlowPage.questionsToGo == 0 { PostMessageW(window, UINT(WM_APP), 0, 0) }
+                    } else if message == UINT(WM_APP + 1) {
+                        // Another window of the same program, one a person can resize, whose page never comes.
+                        let other = CreateWindowExW(DWORD(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW), wideString("Chrome_WidgetWin_test"), nil,
+                                                    DWORD(WS_POPUP) | DWORD(WS_VISIBLE) | DWORD(WS_THICKFRAME), -9000, -8800, 100, 100,
+                                                    nil, nil, GetModuleHandleW(nil), nil)
+                        return LRESULT(Int(bitPattern: other))
                     } else if message == UINT(WM_APP) {
                         // Windows tells a rich text of many lines as a document.
                         let page = CreateWindowExW(0, wideString("RICHEDIT50W"), nil, DWORD(WS_CHILD | WS_VISIBLE | ES_MULTILINE), 0, 0, 100, 100,
@@ -63,6 +69,9 @@ private final class SlowPage: @unchecked Sendable {
     }
 
     func showItsPage() { SendMessageW(window, UINT(WM_APP), 0, 0) }
+
+    /// It goes with this one, when this one is closed.
+    func openAnotherWindow() -> HWND? { HWND(bitPattern: Int(SendMessageW(window, UINT(WM_APP + 1), 0, 0))) }
 
     func close() {
         PostMessageW(window, UINT(WM_CLOSE), 0, 0)
@@ -137,6 +146,8 @@ struct WindowsAccessibilityStreamTests {
         #expect(passwordRects(of: window, isBrowser: true) == [whole], "its page has still not come")
         browser.showItsPage()
         #expect(coverOnceRead(of: window, isBrowser: true) == [], "it was read, and there is nothing to cover")
+        let other = try #require(browser.openAnotherWindow()), all = try #require(wholeWindowRect(other))
+        #expect(passwordRects(of: other, isBrowser: true) == [all], "the page of one window says nothing about another")
     }
 
     /// Some programs are made with a browser and never tell of a page: covered for ever, nothing could be done in them.

@@ -228,10 +228,27 @@ DWORD pageProcess(HWND window) {
     return pid;
 }
 
-// Whether the page of a window has been read. One with no browser in it has none to wait for.
-bool isPageRead(HWND window) {
+// Whether the tree under `root` has a page with something in it.
+bool hasPage(IUIAutomation* uia, IUIAutomationElement* root) {
+    VARIANT document;
+    document.vt = VT_I4;
+    document.lVal = UIA_DocumentControlTypeId;
+    ComPtr<IUIAutomationCondition> isDocument;
+    ComPtr<IUIAutomationTreeWalker> walker;
+    ComPtr<IUIAutomationElement> page, inside;
+    return SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, document, isDocument.out()))
+        && SUCCEEDED(uia->get_ControlViewWalker(walker.out())) && walker
+        && SUCCEEDED(root->FindFirst(TreeScope_Descendants, isDocument.get(), page.out())) && page
+        && SUCCEEDED(walker->GetFirstChildElement(page.get(), inside.out())) && inside;
+}
+
+// Whether the page of a browser window has been read. A window the person can resize holds a page of its own, looked for
+// in it: another window of the program says nothing about it. The rest, menus and bubbles, go by what the program showed.
+// One with no browser in it has none to wait for.
+bool isPageRead(IUIAutomation* uia, IUIAutomationElement* root, HWND window) {
     const DWORD pid = pageProcess(window);
     if (pid == 0) return true;
+    if (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) return hasPage(uia, root);
     std::lock_guard<std::mutex> lock(pagesMutex);
     const auto page = pages.find(pid);
     return page != pages.end() && page->second.isHere;
@@ -2041,7 +2058,7 @@ int versailles_uia_password_rects(uintptr_t hwnd, double* rects, int capacity, i
         // it is reported unchecked and covered whole, without holding the picture up.
         if (!uia || !rects || capacity < 0 || IsHungAppWindow(reinterpret_cast<HWND>(hwnd))
             || !windowElement(uia, hwnd, root, true, &isKnown) || !isKnown
-            || (is_browser && !isPageRead(reinterpret_cast<HWND>(hwnd)))
+            || (is_browser && !isPageRead(uia, root.get(), reinterpret_cast<HWND>(hwnd)))
             || FAILED(uia->CreateCacheRequest(cache.out())) || FAILED(cache->AddProperty(UIA_BoundingRectanglePropertyId))
             || FAILED(uia->CreatePropertyCondition(UIA_IsPasswordPropertyId, yes, isPassword.out()))) return -1;
         const auto turn = rowsTurn(root.get());
