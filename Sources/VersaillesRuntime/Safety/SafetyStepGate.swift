@@ -333,14 +333,28 @@ public struct SafetyStepGate: StepGate {
         return await readAround(element)
     }
 
-    /// The plain form that `button` sends, read whole before and again now, in time.
-    private func plainForm(sentBy button: ScreenElement, on snapshot: AccessibilitySnapshot) async -> PlainForm? {
-        guard !snapshot.truncated, snapshot.offscreenLeftOut != true, !DialogText.holds(button, in: snapshot) else { return nil }
+    /// What is around `button`, read again now, whole and in time. Nil when it is not, or when the screen was not read whole before.
+    private func secondLook(around button: ScreenElement, after snapshot: AccessibilitySnapshot) async -> AccessibilitySnapshot? {
+        guard !snapshot.truncated, snapshot.offscreenLeftOut != true else { return nil }
         let look = await SecondLook.read(within: longestSecondLook) { await around(button) }
         diagnostics?(look.logLine)
-        guard let now = look.piece, !now.truncated, now.offscreenLeftOut != true, !DialogText.holds(button, in: now),
-              [snapshot, now].allSatisfy({ UnreadParts.silentFrames($0.elements).isEmpty }) else { return nil }
+        guard let now = look.piece, !now.truncated, now.offscreenLeftOut != true, [snapshot, now].allSatisfy({ UnreadParts.silentFrames($0.elements).isEmpty }) else { return nil }
+        return now
+    }
+
+    /// The plain form that `button` sends.
+    private func plainForm(sentBy button: ScreenElement, on snapshot: AccessibilitySnapshot) async -> PlainForm? {
+        guard !DialogText.holds(button, in: snapshot), let now = await secondLook(around: button, after: snapshot), !DialogText.holds(button, in: now) else { return nil }
         return PlainForm.around(button, near: now.elements, page: snapshot.elements)
+    }
+
+    /// What `button` shares, attaches or clears, when its window says so, before and now.
+    private func plainReach(of button: ScreenElement, for order: ReachOrder, on snapshot: AccessibilitySnapshot) async -> PlainReach? {
+        func reach(_ screen: AccessibilitySnapshot) -> PlainReach? {
+            PlainReach.of(button, for: order, in: DialogText.contents(around: button, in: screen), title: snapshot.windowTitle)
+        }
+        guard let before = reach(snapshot), let now = await secondLook(around: button, after: snapshot), reach(now) == before else { return nil }
+        return before
     }
 
     /// Whether what is around `element` says that sending pays, erases, accepts or lets somebody in, or was not read beside it.
@@ -540,11 +554,14 @@ public struct SafetyStepGate: StepGate {
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
                                          maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker))
-            // The words that send a form are read against the form itself.
-            if input.speaker == .person, !preferences.asks(before: .sendOrPublish), !focusedElementIsSecure, metadata?.secureElementIDs.isEmpty != false, let element,
-               PlainForm.mayRelease(known, reasons: RiskClassifier.classify(step: known, context: SafetyContext(target: target, now: .distantPast)).reasons,
-                                    button: element, requestText: input.userRequestText) {
-                target.plainForm = await plainForm(sentBy: element, on: snapshot)
+            // The words that send, share, attach or clear are read against the window itself.
+            if input.speaker == .person, !focusedElementIsSecure, metadata?.secureElementIDs.isEmpty != false, let element {
+                let reasons = RiskClassifier.classify(step: known, context: SafetyContext(target: target, now: .distantPast)).reasons
+                if !preferences.asks(before: .sendOrPublish), PlainForm.mayRelease(known, reasons: reasons, button: element, requestText: input.userRequestText) {
+                    target.plainForm = await plainForm(sentBy: element, on: snapshot)
+                } else if let order = PlainReach.order(for: known, reasons: reasons, requestText: input.userRequestText, asksBefore: Set(ConfirmationCategory.allCases.filter(preferences.asks(before:)))) {
+                    target.plainReach = await plainReach(of: element, for: order, on: snapshot)
+                }
             }
         }
         return SafetyContext(
@@ -577,7 +594,7 @@ public struct SafetyStepGate: StepGate {
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
         var evaluation = evaluate(input.userRequestText)
-        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil, let turnID = input.turnID {
+        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil || safetyContext.target.plainReach != nil, let turnID = input.turnID {
             // Allowed only because the person asked: the words release one action of the kind, not several.
             let unasked = evaluate(nil)
             // Words that only made the address of a link believed released a page to write on, not the sending.

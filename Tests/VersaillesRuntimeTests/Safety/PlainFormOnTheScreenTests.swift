@@ -224,15 +224,6 @@ struct PlainFormOnTheScreenTests {
 
     // MARK: What stayed as it was
 
-    @Test("sharing, attaching and clearing ask whatever was said")
-    func outOfIt() async {
-        let sheet = Self.dialog([StepScreen.text("w", "Compartilhar"), StepScreen.line("who", "Adicionar pessoas", "Ana"), Self.go("Compartilhar")])
-        #expect(await !Self.runs("compartilha esse arquivo com a Ana", on: sheet))
-        let picker = Self.dialog([StepScreen.group("r", "AXRow", [StepScreen.text("rt", "foto.jpg")]).with { $0.isSelected = true }, Self.go("Abrir")]).with { $0.flows = [.upload] }
-        #expect(await !Self.runs("anexa essa foto", on: picker))
-        #expect(await !Self.runs("limpa o histórico", on: Self.dialog([StepScreen.text("w", "Só aqui."), Self.go("Limpar histórico")]), gate: Self.gate(sheet, asks: [])))
-    }
-
     @Test("the request for a message still sends it, and only it")
     func message() async {
         let chat = StepScreen.page([StepScreen.text("t", "Ana"), StepScreen.box("text", "Mensagem", "oi"), Self.go("Enviar")]).with { $0.flows = [.messaging] }

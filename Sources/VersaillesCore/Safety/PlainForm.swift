@@ -35,15 +35,19 @@ public enum PlainForm: Sendable, Hashable {
 
     /// What the last line asks for, when it is that order and not one word more.
     static func asked(in requestText: String?) -> PlainForm? {
-        guard let line = requestText?.split(whereSeparator: \.isNewline).last(where: { $0.contains(where: \.isLetter) }) else { return nil }
+        let order = lastOrder(in: requestText).filter { !articles.contains($0) }.joined(separator: " ")
+        return formOrders.contains(order) ? .form : newsletterOrders.contains(order) ? .newsletter : nil
+    }
+
+    /// The words of the last line, without the courtesies around them. None when it asks a question or quotes somebody.
+    static func lastOrder(in requestText: String?, isPlain: (Character) -> Bool = \.isLetter) -> [String] {
+        guard let line = requestText?.split(whereSeparator: \.isNewline).last(where: { $0.contains(where: \.isLetter) }) else { return [] }
         let text = SafetyTextAnalysis.normalized(String(line))
-        // A question asks for nothing, and what is quoted is somebody else's.
-        guard text.allSatisfy({ $0.isLetter || " ,.!-".contains($0) }) else { return nil }
+        guard text.allSatisfy({ isPlain($0) || " ,.!-".contains($0) }) else { return [] }
         var said = RequestIntent.words(text)[...]
         while let first = said.first, courtesy.contains(first) || first == "pode" { said.removeFirst() }
         while let last = said.last, courtesy.contains(last) { said.removeLast() }
-        let order = said.filter { !articles.contains($0) }.joined(separator: " ")
-        return formOrders.contains(order) ? .form : newsletterOrders.contains(order) ? .newsletter : nil
+        return Array(said)
     }
 
     // MARK: The page
@@ -101,13 +105,13 @@ public enum PlainForm: Sendable, Hashable {
         }
     }
 
-    private static func names(of element: ScreenElement) -> [String] {
+    static func names(of element: ScreenElement) -> [String] {
         let own = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
         // Many a field is named only by the words that go away when somebody writes in it.
         return (own.isEmpty && RiskClassifier.isTextInput(element) ? [element.placeholder ?? ""] : own).map(name)
     }
 
-    private static func name(_ text: String) -> String {
+    static func name(_ text: String) -> String {
         RequestIntent.words(SafetyTextAnalysis.normalized(text)).filter { !articles.contains($0) && !filling.contains($0) }.joined(separator: " ")
     }
 
@@ -124,7 +128,7 @@ public enum PlainForm: Sendable, Hashable {
     // MARK: Words
 
     private static let courtesy: Set<String> = ["ok", "okay", "sim", "yes", "versailles", "hey", "ei", "agora", "ja", "now", "por", "favor", "please", "obrigado", "obrigada", "thanks"]
-    private static let articles: Set<String> = ["o", "a", "os", "as", "um", "uma", "esse", "essa", "este", "esta", "the", "this", "de", "do", "da", "dos", "das", "of", "se"]
+    static let articles: Set<String> = ["o", "a", "os", "as", "um", "uma", "esse", "essa", "este", "esta", "the", "this", "de", "do", "da", "dos", "das", "of", "se"]
     /// Beside the name of a field.
     private static let filling: Set<String> = [
         "seu", "sua", "your", "digite", "informe", "escreva", "insira", "preencha", "enter", "type", "aqui", "here", "obrigatorio", "obrigatoria", "required", "opcional", "optional",

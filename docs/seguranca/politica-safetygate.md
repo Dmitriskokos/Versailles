@@ -418,9 +418,9 @@ As regras são as mesmas; o que muda é o nome das coisas. Antes de julgar, a tr
 - **A barra de endereço do Explorador e a janela Executar** rodam o que está escrito nelas e seguem a regra do Terminal. Ir para uma pasta deste computador não pergunta.
 - **Comandos que nunca rodam**, além dos da seção 5: os que baixam e executam (`iwr … | iex`, `mshta https:…`), o PowerShell codificado, `format`, `diskpart`, apagar a raiz de um disco, desligar o antivírus, o firewall ou o Controle de Conta, e copiar as senhas guardadas.
 
-### 6.13 Formulário simples (26/12/2026)
+### 6.13 Formulário simples, compartilhar, anexar e limpar o histórico (26/12/2026)
 
-Decisão de produto: com “Enviar ou publicar” desligada, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Com a linha ligada, continua perguntando. Compartilhar, anexar e limpar o histórico não mudam: perguntam sempre.
+Decisão de produto: com “Enviar ou publicar” desligada, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Com a linha ligada, continua perguntando.
 
 A regra (`PlainForm`) é uma lista curta do que é conhecido. O que não está nela pergunta.
 
@@ -431,6 +431,16 @@ A regra (`PlainForm`) é uma lista curta do que é conhecido. O que não está n
 - **Newsletter:** “me inscreve na newsletter” vale quando há um campo só, de e-mail, e o botão é “Inscrever” ou “Subscribe”.
 - **A leitura:** a tela tem de ter vindo inteira, e o que está em volta do botão é lido de novo na hora do clique. Se não vier inteiro, ou passar de 300 ms (`SecondLook`), pergunta. O registro do app diz quanto levou, e nada do que havia ali.
 - Passo que veio de texto da tela, sinal de instrução e bloqueio não mudam.
+
+**Compartilhar, anexar e limpar o histórico** (`PlainReach`) seguem a mesma ideia: compartilhar e anexar com “Enviar ou publicar” desligada, limpar com “Apagar para sempre” desligada. O botão tem de estar numa janela de diálogo, e **tudo o que essa janela mostra** tem de estar na lista curta ou ser o que a pessoa disse. Valem também as regras de quem falou, da leitura feita duas vezes e de uma vez por pedido.
+
+| Pedido | O botão | O que a janela pode mostrar |
+|---|---|---|
+| “compartilha esse arquivo com a Ana” | “Compartilhar”, ou “Compartilhar com Ana” | a Ana, uma vez só e com o nome exatamente como foi dito; “Restrito” ou permissão só de leitura; o nome do arquivo, se for o que foi dito ou o que está aberto |
+| “anexa essa foto”, “anexa o relatório” | “Abrir”, “Anexar” ou “Escolher” | um arquivo escolhido, com o nome dito; sem nome dito, só foto ou vídeo com nome de câmera, como “IMG_1234.jpg” |
+| “limpa o histórico” | “Limpar Histórico”, com o mesmo histórico que foi dito | o aviso de que o histórico será limpo, e nenhum outro dado marcado |
+
+Outra pessoa, outro nome parecido, outra permissão, outro arquivo, um aviso que fala de mais alguma coisa ou uma palavra desconhecida: pergunta. “Qualquer pessoa com o link”, vários itens, pasta e item de menu perguntam sempre.
 
 ## 7. Regras de contaminação (taint)
 

@@ -100,6 +100,8 @@ public struct TargetContext: Sendable, Hashable, Codable {
     /// The plain form that the target sends, by a reading made right before the press. Nil when it is no such form or nobody looked, and
     /// then it asks. It is not encoded, so it is nil again in a context read back.
     public var plainForm: PlainForm?
+    /// The same, for a window that shares, attaches or clears just what was said.
+    public var plainReach: PlainReach?
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.
     public var surroundings = StepSurroundings()
     /// The system whose keys and applications the rules go by: the one of this build, which is why it is not encoded either.
