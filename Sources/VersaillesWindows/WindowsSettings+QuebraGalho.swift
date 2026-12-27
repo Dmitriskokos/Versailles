@@ -100,14 +100,12 @@ extension WindowsSettings {
         changeQuebraGalhoForm(edit: { state in
             guard let name = account.selection(for: state.entry), name != state.entry.model else { return }
             state.entry.model = name
-            state.modelReplaced = true
         }, new: { state in
             guard let shared = state.shared else { return }
             for use in shared.uses {
                 let entry = account.withLogin(shared.entry(for: use, in: rules))
                 guard let name = account.selection(for: entry), name != shared.names[use] else { continue }
                 state.shared?.names[use] = name
-                state.modelReplaced.insert(use)
             }
         })
     }
@@ -246,13 +244,12 @@ extension WindowsSettings {
     }
 
     /// The models that the key of the login allows for one use, to choose from.
-    func quebraGalhoModelLines(_ id: String, _ title: String, entry: ConfiguredProvider, replaced: Bool) -> [SettingsLine] {
+    func quebraGalhoModelLines(_ id: String, _ title: String, entry: ConfiguredProvider) -> [SettingsLine] {
         let names = quebraGalho.models(for: entry)
         if !names.isEmpty {
             return [
                 .row(title, on: .inline), .list(id, value: entry.model, width: 260, names.map { .init(value: $0, title: $0) }),
-            ] + (replaced ? [.row("", text("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
-                                           "The previous model is unavailable. We selected the first one allowed."))] : [])
+            ]
         }
         if quebraGalho.catalog != nil {
             return [.row(title), .status(.bad, text("Esta chave não libera modelos para este uso.", "This key allows no models for this use."))]

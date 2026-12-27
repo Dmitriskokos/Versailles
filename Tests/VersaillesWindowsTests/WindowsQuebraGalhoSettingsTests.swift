@@ -228,10 +228,13 @@ struct WindowsQuebraGalhoSettingsTests {
         #expect(try bench.saved("jev") == .jev())
         var lines = await bench.settings.providersPage
         #expect(lines.list("provider.edit.model")?.value == "writer")
-        #expect(lines.contains(.row("", say("O modelo anterior não está disponível. Selecionamos o primeiro liberado.",
-                                                  "The previous model is unavailable. We selected the first one allowed."), on: .joined)))
-        #expect(lines.contains(.status(.plain, say("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: writer, decider.",
-                                                   "QuebraGalho doesn't allow the model that was chosen. Now in use: writer, decider."))))
+        // One sentence, with the names of the models now in use: not the generic caption in the picker, and not none.
+        let named = say("O QuebraGalho não libera o modelo que estava escolhido. Agora em uso: writer, decider.",
+                        "QuebraGalho doesn't allow the model that was chosen. Now in use: writer, decider.")
+        let generic = say("O modelo anterior não está disponível.", "The previous model is unavailable.")
+        let said = SettingsLine.encode(lines)
+        #expect(said.components(separatedBy: named).count - 1 == 1, "the named sentence is said exactly once")
+        #expect(!said.contains(generic), "the generic caption is gone")
         #expect(!lines.contains { $0.id == "provider.edit.models" || $0.id == "provider.edit.key" })
         #expect(lines.button("provider.edit.save")?.enabled == true && lines.button("provider.edit.test")?.enabled == true)
 

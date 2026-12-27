@@ -21,8 +21,8 @@ struct ProviderPageState {
         var loadingModels = false
         var modelCatalog: [String]?
         var modelListError: String?
-        /// With the login of QuebraGalho: the person asked to paste a key, and the account did not have the model that was chosen.
-        var manual = false, modelReplaced = false
+        /// With the login of QuebraGalho: the person asked to paste a key.
+        var manual = false
         var feedback: Feedback?
 
         var hasUnsavedChanges: Bool { !key.isEmpty || entry != original }
@@ -46,8 +46,8 @@ struct ProviderPageState {
         var modelCatalog: [String]?
         var modelListError: String?
         var saving = false
-        /// As in `EditState`, for each use.
-        var manual = false, modelReplaced: Set<SharedKeyService.Use> = []
+        /// As in `EditState`.
+        var manual = false
         var feedback: Feedback?
 
         var draftKey: Secret? {
@@ -1305,7 +1305,7 @@ extension WindowsSettings {
                       ClaudeCodeSubscriptionModel.suggestedModels.map { .init(value: $0, title: ClaudeCodeLabels.model($0)) }),
             ]
         } else if signedIn {
-            lines += quebraGalhoModelLines("provider.edit.model", text("Modelo", "Model"), entry: entry, replaced: state.modelReplaced)
+            lines += quebraGalhoModelLines("provider.edit.model", text("Modelo", "Model"), entry: entry)
         } else {
             lines += [.row("", on: .joined), .text("provider.edit.model", value: entry.model, width: 260, hint: text("Modelo", "Model"), name: text("Modelo", "Model"))]
             if canList {
@@ -1406,8 +1406,7 @@ extension WindowsSettings {
                 guard shared.chosen.contains(use) else { continue }
                 let title = use == .decision ? text("Modelo para decidir", "Model for deciding") : text("Modelo para escrever", "Model for writing")
                 if signedIn {
-                    lines += quebraGalhoModelLines("provider.new.model:\(use.keyName)", title, entry: entry(for: use, of: shared),
-                                                   replaced: state.modelReplaced.contains(use))
+                    lines += quebraGalhoModelLines("provider.new.model:\(use.keyName)", title, entry: entry(for: use, of: shared))
                     continue
                 }
                 lines += modelLines("provider.new.model:\(use.keyName)", value: shared.names[use] ?? "", name: title, list: "provider.new.models:\(use.keyName)",
