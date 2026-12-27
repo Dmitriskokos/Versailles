@@ -182,7 +182,7 @@ check(!blocked.get_ancestor(Gtk.ListBox) && blocked.has_css_class('strong') && w
 
 // The words of the person and the name are each one card, and what comes after has its own.
 draw(`window\tExample\npage\tvoice\tVoice\ngroup\tWords\t\twords\nrow\t\tNames it mishears\nrow\t\t\t\tjoined\ntext\twords\t\t200\tType\nbutton\twords.add\tAdd\t\ttyped\nrow\t\t\t\tjoined\nbutton\twords.remove:Figma\tRemove Figma\tchip\t\tFigma\t\nbutton\twords.remove:Linear\tRemove Linear\tchip\t\tLinear\t1\n`
-    + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\t\tparted\nbutton\twake.phrase.add\tMore\tadd\nbutton\twake.phrase.restore\tSuggested\nrow\t\t\t\tjoined\ntext\twake.phrase:1\tVersailles\t260\tName\tPhrase 1\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE738\nrow\tHow easily\t\t\tjoined\ntabs\twake.sensitivity\ta\ta\tHard\tb\tEasy\nrow\tGo on\tWith no name\t\tparted\nswitch\tfollowUp.enabled\t0\t\t\tleft\nrow\tSeconds\t5–300\t\tinline\ntext\tfollowUp.seconds\t60\t66\t\t\toff\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
+    + `group\tBy voice\t\tvoice\nrow\tListen\tIt waits for its name\nswitch\twake.enabled\t0\t\t\tleft\nrow\tPhrases\tOnly at the start\t\tparted\nbutton\twake.phrase.add\tMore\tadd\nbutton\twake.phrase.restore\tSuggested\nrow\t\t\t\tjoined\ntext\twake.phrase:1\tVersailles\t260\tName\tPhrase 1\nbutton\twake.phrase.remove:1\tRemove\ticon\t\t\uE738\nrow\tHow easily\t\t\tjoined\ntabs\twake.sensitivity\ta\ta\tHard\tb\tEasy\nrow\tGo on\tWith no name\t\tparted\nswitch\tfollowUp.enabled\t0\t\t\tleft\nrow\tTime (seconds)\t5–300\t\tinline\ntext\tfollowUp.seconds\t60\t66\t\t\toff\nrow\tLevel\tOf the sound\nbutton\tvoice.micTest\tTest\n${close}`, 'voice', 900);
 const cardOf = name => named(name).get_ancestor(Gtk.ListBoxRow), typed = place(named('words'));
 check(cardOf('words') === cardOf('words.remove:Linear') && cardOf('wake.enabled') === cardOf('wake.phrase:1') && cardOf('voice.micTest') !== cardOf('wake.enabled'), 'What goes together is in one card');
 check(typed.get_y() > bounds('Names it mishears').get_y() && typed.get_width() > 600 && place(named('wake.phrase:1')).get_width() > 600, 'The fields are under their words and take the width');
@@ -195,9 +195,10 @@ check(place(named('words.remove:Figma')).get_y() === place(named('words.remove:L
 check(!words.some(w => w.label === 'Phrase 1'), 'A phrase is not numbered');
 check(cardOf('words.remove:Linear') && named('words.remove:Linear').get_parent().has_css_class('lit') && !named('words.remove:Figma').get_parent().has_css_class('lit'), 'Only the word written again is lit');
 check(Gtk.test_accessible_has_property(named('words.remove:Figma'), Gtk.AccessibleProperty.LABEL), 'What takes a word away has a name');
-const seconds = place(named('followUp.seconds')), called = bounds('Seconds'), range = bounds('5–300');
+const seconds = place(named('followUp.seconds')), called = bounds('Time (seconds)'), range = bounds('5–300');
 check(cardOf('followUp.seconds') === cardOf('wake.enabled') && !named('followUp.seconds').sensitive && seconds.get_width() <= 80, `The seconds are a narrow field, off with their switch, and not ${seconds.get_width()} wide`);
 check(called.get_x() < seconds.get_x() && seconds.get_x() < range.get_x() && Math.abs(middle(called) - middle(seconds)) <= 2 && Math.abs(middle(range) - middle(seconds)) <= 2, 'Their name, the field and the range share a line');
+check(words.find(w => w.label === 'Time (seconds)').get_layout().get_line_count() === 1, 'Their name is in one line');
 const parts = [...all(cardOf('wake.enabled'), Gtk.Separator)].map(one => middle(place(one)));
 check(parts.length === 2 && parts[0] < bounds('Phrases').get_y() && parts[1] > bounds('How easily').get_y() && parts[1] < bounds('Go on').get_y(), 'Only what the program parts has a line before it');
 check(!named('words.add').sensitive, 'There is nothing to add yet');

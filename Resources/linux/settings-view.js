@@ -956,7 +956,7 @@ export class Settings {
         if (field && surface === 'inline') {
             // As narrow as what is typed in it, which stays in its middle.
             field.set({width_chars: 4, max_width_chars: 4, xalign: .5});
-            end.prepend(label(title));
+            end.prepend(new Gtk.Label({label: title}));
             end.append(label(detail, 'detail', 'strong'));
             part.append(end);
             return;
