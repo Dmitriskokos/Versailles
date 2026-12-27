@@ -323,4 +323,15 @@ struct LastStepOfAPurchaseTests {
         #expect(await Self.at("129,90", .checkout, [("Total a pagar: R$ 129,90", 60), ("Pix", 40)]) == .pays)
         #expect(await Self.at("2", .checkout, [("Total a pagar: R$ 129,90", 60), ("Pix", 40)]) == .runs)
     }
+
+    // MARK: Choosing on the way there
+
+    @Test(arguments: ["Aumentar quantidade", "Increase quantity", "Parcelar em 3x", "Em até 12x", "Visa •••• 4242", "Mastercard final 4242", "Dinheiro", "Outro meio de pagamento", "Receber amanhã R$ 9,90"])
+    func quantityAndTheWayToPayDoNot(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.checkout, .page] { #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)") }
+    }
+
+    @Test func installmentsAtABankAsk() async {
+        #expect(await Self.at("Parcelar em 12x", .bank, Self.paidWith) == .pays)
+    }
 }

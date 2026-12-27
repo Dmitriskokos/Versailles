@@ -262,6 +262,10 @@ enum PurchaseClick {
         let looks = looking.contains(verb), chooses = choosing.contains(verb)
         // "Continuar com PayPal", "Google Pay", "Continue to pay".
         if !looks, !chooses, !wallets.isDisjoint(with: order) || rest.contains(where: { paying.contains($0) && !nouns.contains($0) || $0 == "pay" }) { return false }
+        // "Aumentar quantidade", "Visa •••• 4242", "Parcelar em 3x" (at a bank that one may borrow), "Em até 12x".
+        if rest.contains(where: ["quantidade", "quantity", "qty"].contains), !buying.contains(verb) { return true }
+        if SubscriptionButton.cards.contains(verb), rest.allSatisfy({ ofACard.contains($0) || $0.allSatisfy(\.isNumber) }) { return true }
+        if !place.isBank, ActionVerbs.forms(["parcelar"]).contains(verb) || order.starts(with: ["em", "ate"]) { return true }
         // "Your orders", "Seguir para o pagamento".
         if yours.contains(verb) { return !place.isPriced && !rest.isEmpty && rest.allSatisfy { choices.contains($0) || looking.contains($0) } }
         if following(order) { return !place.isPriced && plans.union(subscriptions).isDisjoint(with: rest) }
@@ -475,11 +479,11 @@ enum PurchaseClick {
         "home", "my", "history", "profile", "account", "accounts", "settings", "privacy", "terms", "conditions", "about", "contact", "how", "where", "forgot", "receipt", "log",
     ])
     private static let exchanging = ActionVerbs.forms(["trocar", "mudar", "alterar", "adicionar", "incluir", "inserir", "colocar", "retirar"]).union(["change", "switch", "add", "put"])
-    private static let choosing = ActionVerbs.forms(["escolher", "selecionar", "usar", "adicionar", "incluir", "inserir", "informar", "preencher", "digitar", "marcar", "definir", "retirar", "entregar", "colocar"])
-        .union(["choose", "select", "pick", "use", "add", "enter", "set", "ship", "deliver", "put"])
+    private static let choosing = ActionVerbs.forms(["receber", "escolher", "selecionar", "usar", "adicionar", "incluir", "inserir", "informar", "preencher", "digitar", "marcar", "definir", "retirar", "entregar", "colocar"])
+        .union(["receive", "choose", "select", "pick", "use", "add", "enter", "set", "ship", "deliver", "put"])
     /// What one chooses there, by its own name: the delivery, the way to pay, the parts of the page.
     private static let choices: Set<String> = [
-        "sem", "entrega", "frete", "sedex", "pac", "retirada", "expressa", "padrao", "economica", "normal", "gratis", "boleto", "pix", "copia", "cola", "cartao", "cartoes", "credito", "debito", "vale", "parcela", "parcelas",
+        "dinheiro", "cash", "outro", "outra", "other", "sem", "entrega", "frete", "sedex", "pac", "retirada", "expressa", "padrao", "economica", "normal", "gratis", "boleto", "pix", "copia", "cola", "cartao", "cartoes", "credito", "debito", "vale", "parcela", "parcelas",
         "parcelamento", "cupom", "cupons", "endereco", "enderecos", "assento", "assentos", "quantidade", "forma", "formas", "metodo", "metodos", "pagamento", "pagamentos", "pedido", "pedidos", "compra", "compras",
         "carrinho", "sacola", "assinatura", "assinaturas", "transferencia", "transferencias", "emprestimos", "investimentos", "area", "reserva", "reservas", "visitante", "etapa", "passo", "dados", "informacoes", "email",
         "telefone", "nome", "cep", "data", "horario", "ida", "volta", "idioma", "todos", "todas", "selecao", "opcao", "opcoes", "codigo", "senha", "pessoa",
@@ -487,6 +491,7 @@ enum PurchaseClick {
         "methods", "payment", "payments", "order", "orders", "cart", "bag", "subscription", "subscriptions", "transfers", "loans", "investments", "guest", "step", "information", "info", "phone", "name", "zip", "date",
         "time", "language", "all", "selection", "option", "options", "code", "password",
     ]
+    private static let ofACard: Set<String> = ["final", "terminado", "terminada", "em", "ending", "in", "credito", "credit", "debito", "debit"]
     private static let delivering: Set<String> = ["entrega", "delivery", "shipping", "pickup", "address"]
     private static let discounts: Set<String> = ["cupom", "coupon", "codigo", "code", "desconto", "discount", "filtro", "filtros", "filter", "filters"]
     /// What "Confirmar" may be about without paying: who receives it and, in a shop, how it arrives.
