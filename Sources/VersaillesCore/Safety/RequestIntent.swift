@@ -604,6 +604,21 @@ struct RequestIntent {
             }
         }
     }
+    /// A decimal price can span clauses. Match the whole name, including the cents or an icon.
+    func namesPaymentButton(_ names: [String]) -> Bool {
+        if asksToPress(names) { return true }
+        return names.contains { name in
+            let label = Self.normalize(name)
+            guard !label.isEmpty, normalizedText.hasSuffix(" " + label) else { return false }
+            let prefix = Self.words(String(normalizedText.dropLast(label.count)))
+            guard let verb = prefix.first, Self.pressVerbs.contains(verb), prefix.dropFirst().allSatisfy(Self.beforeAControl.contains) else { return false }
+            return !Self.playingVerbs.contains(verb) || Self.touches(prefix.dropFirst())
+        }
+    }
+
+    /// "Avança": the local grammar's words for the one button that goes on.
+    var asksToStepForward: Bool { CommandGrammar.forwardPhrases.contains(Self.words(normalizedText).joined(separator: " ")) }
+
     static let pressVerbs = ActionVerbs.forms(["clicar", "apertar", "tocar", "pressionar"]).union(["click", "press", "tap", "hit"])
     /// "Toca Send in the Clowns" plays a song; "toca em enviar" and "toca o botão enviar" touch a control.
     static let playingVerbs = ActionVerbs.forms(["tocar"])

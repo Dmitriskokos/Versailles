@@ -139,6 +139,11 @@ struct AroundTheButtonTests {
         #expect(await asked(Self.cut(Self.post(inside: [PostScreens.text("t", "Ao postar, você aceita o regulamento", at: 420, 270)]))).isEmpty, "what was read is enough")
         let other = PostScreens.screen("Página", [PostScreens.button("b", "Curtir", at: 900, 300)])
         #expect(await asked(Self.cut(other), "clica em curtir").isEmpty, "it sends nothing")
+        // What pays may be in the part left out: beside a total, whatever the name is, and with nothing seen for a name that says nothing.
+        let owing = [PostScreens.text("t", "Total: R$ 90,00", at: 420, 270)]
+        #expect(await asked(Self.cut(Self.post(inside: owing)), asks: true) == ["1/b"])
+        #expect(await asked(Self.post(inside: owing), asks: true).isEmpty, "the reading is whole")
+        for name in ["OK", "Concluir", ""] { #expect(await asked(Self.cut(PostScreens.screen("Página", [PostScreens.button("b", name, at: 900, 300)])), "clica no botão", asks: true) == ["1/b"], "\(name)") }
     }
 
     @Test("Return in a reading cut short")
@@ -187,7 +192,7 @@ struct AroundTheButtonTests {
     func theButtonLeftOut() async throws {
         let enter = try #require(Action(line: "press return"))
         for reading in [Self.cut(Self.line(nil)), Self.leftOut(Self.line(nil))] {
-            for (button, before) in [("Excluir permanentemente", ConfirmationPreferences.default.asksBefore), ("Comprar", [.payOrBuy])] {
+            for (button, before) in [("Excluir permanentemente", ConfirmationPreferences.default.asksBefore), ("Comprar agora", [.payOrBuy])] {
                 for speaker in Self.everybody {
                     for asks in [true, false] {
                         #expect(await !Self.runs(enter, on: reading, said: "aperta o enter", by: speaker, asks: asks, before: before, readAround: { _ in Self.line(button) }), "\(button) \(speaker) \(asks)")
@@ -217,7 +222,9 @@ struct AroundTheButtonTests {
             }
         }
         #expect(await asked(enter, Self.line(nil)).isEmpty, "the reading is whole")
-        #expect(await asked(enter, Self.cut(Self.line("Comprar"))).isEmpty, "it was found")
+        #expect(await asked(enter, Self.cut(Self.line(nil, name: ""))) == ["1/f"], "a field with no name")
+        #expect(await asked(enter, Self.cut(Self.line("Convidar"))).isEmpty, "it was found")
+        #expect(await asked(enter, Self.cut(Self.line("Comprar"))) == ["1/b"], "it was found, and the card may be beside it")
         #expect(await asked(typing, Self.cut(Self.line(nil))).isEmpty, "nothing is pressed")
         #expect(await asked(enter, Self.cut(Self.line(nil, name: "Buscar produtos"))).isEmpty, "a search")
         #expect(await asked(enter, Self.cut(Self.line(nil, name: "Mensagem", role: .textArea))).isEmpty, "there Return is a new line, or sends")

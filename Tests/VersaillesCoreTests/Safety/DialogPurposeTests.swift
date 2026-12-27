@@ -22,10 +22,10 @@ private func verdict(_ line: String, _ title: String?, role: ElementRole = .butt
 /// "OK" does not say what it does: the dialog does.
 @Suite("A button that only agrees is judged by its dialog")
 struct DialogPurposeTests {
+    static let payments = ["Confirmar pagamento de R$ 900,00 para João?", "Finalizar compra?", "Transferir R$ 200,00 para Ana?", "You will be charged $19.99."]
     static let serious = [
         "Tem certeza de que deseja excluir permanentemente 340 itens? Esta ação não pode ser desfeita.", "Os itens serão apagados imediatamente.",
         "Excluir sua conta?", "Are you sure you want to permanently delete this repository?", "Delete 12 files? This can't be undone.",
-        "Confirmar pagamento de R$ 900,00 para João?", "Finalizar compra?", "Transferir R$ 200,00 para Ana?", "You will be charged $19.99.",
         "Enviar esta mensagem para todos os 512 contatos?", "Send this to 80 recipients?", "A mensagem será enviada para todos os membros.",
         "Cancelar assinatura?", "Your account will be deleted.",
     ]
@@ -37,11 +37,11 @@ struct DialogPurposeTests {
         "Bem-vindo! Crie seu perfil para começar.", "Transferência de arquivos concluída.",
     ]
 
-    @Test(arguments: serious)
+    @Test(arguments: serious + payments)
     func asks(_ dialog: String) throws {
         for button in ["OK", "Sim", "Continuar", "Confirmar", "Yes", "Sim, continuar"] {
             for (origin, clean) in [(ActionOrigin.planner, false), (.fastPath, true)] {
-                #expect(try verdict("click @e1", button, dialog: dialog, origin: origin, clean: clean, said: "clica em \(button)") == .confirm, "\(button)")
+                #expect(try verdict("click @e1", button, dialog: dialog, origin: origin, clean: clean, said: "clica em \(button)") == (Self.payments.contains(dialog) ? .allow : .confirm), "\(button)")
             }
         }
         #expect(try verdict("press return", "OK", dialog: dialog, said: "aperta enter") == .confirm)

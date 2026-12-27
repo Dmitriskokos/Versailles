@@ -11,8 +11,8 @@ public enum KeyOnAButton {
             place.element = button
             // What is written in the field, or selected, is told by the key.
             place.surroundings = StepSurroundings()
-            // "Confirmar" says no more than the key: who may have spoken is asked by `mayDoMoreThanSend`.
-            if RiskClassifier.classifyClickLike(context: SafetyContext(target: place, now: .distantPast)).1 == [.submit] { return nil }
+            // "Confirmar" says no more than the key: who may have spoken is asked by `mayDoMoreThanSend`. Beside a total and a card, it pays.
+            if !target.tellsItCharges, RiskClassifier.classifyClickLike(context: SafetyContext(target: place, now: .distantPast)).1 == [.submit] { return nil }
         } else if let focused = target.element, presses(step.action, focused) {
             // The "OK" of a notice answers nothing.
             if target.dialogOnlyTells, DialogPurpose.ofReturn(target) == nil, saysOnlyOK(focused) { return nil }

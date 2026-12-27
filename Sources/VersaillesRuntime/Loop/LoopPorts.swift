@@ -9,7 +9,10 @@ import VersaillesProviders
 
 /// The snapshot and optional image returned by an `Observer`.
 public struct ObservationUpdate: Sendable {
-    public var snapshot: AccessibilitySnapshot
+    public var snapshot: AccessibilitySnapshot {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var image: ImagePayload?
     public var changeRatio: Double?
     /// Indicates that element references from the previous snapshot should no longer be trusted.
@@ -327,7 +330,10 @@ public extension TurnRouter {
 /// safety classification (own UI, shell surface, secure field, security dialog and similar)
 /// is derived inside the safety adapter so upstream wiring cannot silently drop a boolean.
 public struct StepGateContext: Sendable {
-    public var snapshot: AccessibilitySnapshot?
+    public var snapshot: AccessibilitySnapshot? {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var focusedApp: AppRef?
     public var elementOwner: AppRef?
     public var focusedElement: ObservedFocusedElement?

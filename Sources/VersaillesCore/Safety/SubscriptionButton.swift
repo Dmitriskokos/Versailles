@@ -129,7 +129,7 @@ public enum SubscriptionButton {
         let name = SafetyTextAnalysis.normalized(text)
         return (matches(text, hiddenNumber) || matches(name, endOfACard)) && !waysToPay.union(cards).isDisjoint(with: RequestIntent.words(name))
     }
-    private static let cards: Set<String> = ["visa", "mastercard", "elo", "amex", "hipercard", "maestro"]
+    static let cards: Set<String> = ["visa", "mastercard", "elo", "amex", "hipercard", "maestro"]
 
     /// Whether an option to choose is a way to pay.
     public static func isAWayToPay(_ option: String) -> Bool {
@@ -142,7 +142,7 @@ public enum SubscriptionButton {
         isAWayToPay(text) && RequestIntent.words(SafetyTextAnalysis.normalized(text)).count <= 3
     }
 
-    private static func matches(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+    private static func matches(_ text: String, _ pattern: String) -> Bool { SecretPatternMatcher.containsMatch(pattern: pattern, in: text) }
 
     private static let masked = #"[•●∙·*]{2,}[-\s]*\d{4}"#
     /// "•••• 4242", "....4242", "… 4242", "XXXX-XXXX-XXXX-4242", "1234 1234 1234 1234". Dots also end a sentence: after them only

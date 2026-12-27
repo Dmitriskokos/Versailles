@@ -8308,7 +8308,7 @@ public actor SessionCoordinator {
             let sending = question == nil ? askedAboutSending(step, asked, reasons: evaluation?.reasons ?? [], target: approvedTarget, context: gateContext) : nil
             async let hasChanged = watchFields(of: sending)
             // What it deletes is found again by itself, below: the name that a gallery shows over the one chosen is no dialog that answers for it.
-            let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext.snapshot, isSending: sending != nil), askedAt = timeSource.now()
+            let dialog = deleted != nil ? nil : dialogAsked(by: step, on: approvedTarget, in: gateContext, isSending: sending != nil, reasons: evaluation?.reasons ?? []), askedAt = timeSource.now()
             // Behind the lock or a permission window, a question is one that nobody sees.
             if let reason = dependencies.executor.outOfReach { return await stopOutOfReach(reason, generation: generation) }
             let outcome = if let sending, sending.message != nil, sending == approved { ConfirmationOutcome.approved } else {
@@ -8351,7 +8351,7 @@ public actor SessionCoordinator {
                     }
                     guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
                     let there = dialog.button(on: whole.snapshot)
-                    let isTheSame = DialogText.around(there, in: whole.snapshot).map { DialogText.asksTheSame(dialog.words, $0, after: askedAt.duration(to: timeSource.now())) } == true
+                    let isTheSame = dialog.isTheSame(around: there, in: whole.snapshot, after: askedAt.duration(to: timeSource.now()))
                     if !isTheSame {
                         diagnose("the dialog asked about changed; judged again")
                         guard !turnDialogChanged else {
@@ -9509,6 +9509,7 @@ public actor SessionCoordinator {
             speaker: currentSpeaker,
             isWebPage: enrichment?.isWebPage ?? false
         )
+        if let observation { context.reading = observation.reading }
         context.frontApplicationWasOpenedByThisRequest = turnOpenedApplication.map {
             Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0)
         } ?? false
@@ -9682,32 +9683,47 @@ public actor SessionCoordinator {
         static func == (one: Self, other: Self) -> Bool { one.question == other.question && one.message == other.message }
     }
 
-    /// The dialog that a press answers, as it was when it was asked about.
+    /// What a press answers, as it was when it was asked about: the words of its dialog, and what the page around it charges, with what.
     private struct DialogAsked {
-        var words: String
+        var words: String?
+        var charge: [String]?
         var pressed: ScreenElement
 
-        /// The button that was asked about, on another reading: where it was, or the only one of that name in a dialog.
+        func isTheSame(around there: ScreenElement?, in snapshot: AccessibilitySnapshot, after elapsed: Duration) -> Bool {
+            guard let there else { return false }
+            if let words, DialogText.around(there, in: snapshot).map({ DialogText.asksTheSame(words, $0, after: elapsed) }) != true { return false }
+            guard let charge else { return true }
+            let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
+            return charge == PaymentReading(DialogText.withoutTheDraft(in: focus, of: snapshot).elements).toPay(around: there)
+        }
+
+        /// The button that was asked about, on another reading: where it was, or the only one of that name, in a dialog if it was in one.
         func button(on snapshot: AccessibilitySnapshot) -> ScreenElement? {
             if let same = snapshot.elements.first(where: { ElementIdentity.mismatch(approved: pressed, live: $0, approvedValueIsRedacted: true) == nil }) { return same }
             let alike = snapshot.elements.filter {
-                $0.role == pressed.role && $0.title == pressed.title && $0.label == pressed.label && DialogText.holds($0, in: snapshot)
+                $0.role == pressed.role && $0.title == pressed.title && $0.label == pressed.label && (words == nil || DialogText.holds($0, in: snapshot))
             }
             return alike.count == 1 ? alike[0] : nil
         }
     }
 
-    /// Nil when `step` presses nothing or no dialog is there. An item has its own way to be found again after the yes, and so does a message written
+    /// Nil when `step` presses nothing, or no dialog is there and nothing is charged. An item has its own way to be found again after the yes, and so does a message written
     /// in the dialog, where other words come and go ("Rascunho salvo").
-    private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in snapshot: AccessibilitySnapshot?, isSending: Bool) -> DialogAsked? {
+    private func dialogAsked(by step: ActionStep, on target: ScreenElement?, in context: StepGateContext, isSending: Bool, reasons: [SafetyReason]) -> DialogAsked? {
         switch step.action {
         case .click, .performElementAction, .press: break
         default: return nil
         }
-        guard itemStep?.id != step.id, let snapshot,
-              let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }),
-              let words = DialogText.around(pressed, in: snapshot), !(isSending && DialogText.holdsAField(around: pressed, in: snapshot)) else { return nil }
-        return DialogAsked(words: words, pressed: pressed)
+        guard itemStep?.id != step.id, let snapshot = context.snapshot,
+              let pressed = target ?? snapshot.elements.first(where: { $0.id == snapshot.focusedElement || $0.isFocused }) else { return nil }
+        let words = isSending && DialogText.holdsAField(around: pressed, in: snapshot) ? nil : DialogText.around(pressed, in: snapshot)
+        let charge: [String]?
+        if Set(reasons).isDisjoint(with: [.payment, .purchase]) { charge = nil }
+        else {
+            let focus = snapshot.elements.first { $0.id == snapshot.focusedElement || $0.isFocused }
+            charge = context.reading.payment(in: snapshot, focus: focus).reading.toPay(around: pressed)
+        }
+        return words == nil && charge == nil ? nil : DialogAsked(words: words, charge: charge, pressed: pressed)
     }
 
     /// The same press on `button`, of a newer reading.
