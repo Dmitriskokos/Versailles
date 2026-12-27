@@ -6827,7 +6827,9 @@ public actor SessionCoordinator {
                 }
             }
             // Once it plays, only what was asked for after it is left to see.
-            let unopened: EndCheck.Doubt? = executedSteps == 0 && !isUnaddressed && EndCheck.isOpenOrder(transcript) ? .openOrderUndone : nil
+            // Not after a question of its own: the second round would be asked without what the person answered.
+            let unopened: EndCheck.Doubt? = executedSteps == 0 && !isUnaddressed && turnConversation == nil && EndCheck.isOpenOrder(transcript)
+                ? .openOrderUndone : nil
             if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
                let first = doubt(.done, ends, worked: worked) ?? unopened, !foundDoneWhileSpeaking && !plays || first.isPartLeft {
                 switch await seeThatItIsDone(first) {
