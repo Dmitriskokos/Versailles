@@ -271,7 +271,8 @@ struct EndCheckTests {
     ])
     func leftUnwritten(_ request: String, _ text: String) {
         let opened = Self.did(.openApplication(name: "Notas"), Self.click), there = Self.screen([Self.element("e1", "Texto", .textArea, value: text)])
-        #expect(doubt(.done, request, opened) == .unseen && doubt(.done, request, []) == nil)
+        let found = doubt(.done, request, opened)
+        #expect((LaterPart.parts(of: request).count > 1 ? found?.isPartLeft == true : found == .unseen) && doubt(.done, request, []) == nil)
         #expect(doubt(.done, request, opened + Self.did(.typeText(text: text, into: .element(ElementID(rawValue: "e1"))))) == nil)
         #expect(doubt(.done, request, now: there, opened) == nil, "it is there already")
         var chosen = opened

@@ -178,7 +178,7 @@ public struct SessionGateEnrichment: StepGateContextEnrichmentProvider {
         if isWebPage {
             // Said even when the address cannot be read: the gate treats the page's fields as connected (A3).
             result.isWebPage = true
-            let page = await readPage(snapshot.app)
+            let page = WindowPlace.isMovedByTheSystem(step.action, on: system) ? nil : await readPage(snapshot.app)
             result.url = page?.url
             let title = snapshot.windowTitle ?? page?.title
             let flows = WebPageClassifier.flows(url: page?.url, title: title, snapshot: snapshot, step: step)

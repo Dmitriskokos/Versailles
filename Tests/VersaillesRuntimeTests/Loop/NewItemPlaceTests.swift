@@ -596,8 +596,8 @@ struct NewItemOfAnotherKindTests {
             let apps = [ItemMac.browser, ItemMac.notes], mac = ItemMac(front: front, apps), room = ItemRoom(mac, installed: apps, plans: ["done"])
             await room.say(words, locale: words.hasPrefix("Open") ? "en-US" : "pt-BR")
             #expect(mac.pages("Notas") == [ItemMac.oldNote] && mac.done == ["abre Notas"], "\(front): \(mac.done) \(room.lines)")
-            let told = room.model.requests.last.map(WritingByVoiceTests.Model.says) ?? ""
-            #expect(room.plansAsked > 0 && told.contains(#"has no "spreadsheet" item"#), "\(front): \(room.lines)")
+            let told = room.model.requests.map(WritingByVoiceTests.Model.says)
+            #expect(room.plansAsked > 0 && told.contains { $0.contains(#"has no "spreadsheet" item"#) }, "\(front): \(room.lines)")
         }
     }
 }

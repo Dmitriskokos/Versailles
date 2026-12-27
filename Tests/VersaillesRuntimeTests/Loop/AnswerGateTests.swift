@@ -68,9 +68,10 @@ struct AnswerGateTests {
 
     private static func decide(
         _ words: String, _ origin: RequestOrigin, _ time: Time, _ kind: Kind, conversation: ConversationSound? = nil, soundWhileSaid: Bool? = nil,
-        voice: MeasuredVoice? = nil, sound: Sign = .no, call: Sign = .no, hasMore: Bool = false
+        voice: MeasuredVoice? = nil, sound: Sign = .no, call: Sign = .no, hasMore: Bool = false, wasRaised: Bool = false
     ) -> AnswerGate.Verdict {
-        let said = time.said(words, origin, conversation: conversation, sound: soundWhileSaid, voice: voice)
+        var said = time.said(words, origin, conversation: conversation, sound: soundWhileSaid, voice: voice)
+        said.wasRaised = wasRaised
         let span = SpeechSpan(said, now: moment(20), host: time == .withNoClock ? nil : 20_000_000_000, pressed: time == .byTheShortcut ? moment(17) : nil,
                               hadBegun: time == .thePartialCameBefore ? moment(9) : nil)
         var answer = AnswerGate.Answer(said, during: span)
@@ -122,6 +123,10 @@ struct AnswerGateTests {
         ("pode apagar e depois abre o Safari", "abre o Safari"), ("sim abre o Safari", "abre o Safari"), ("sim, pode apagar, e abre o Safari", "abre o Safari"),
         ("yes, and open Safari", "open Safari"), ("pode apagar o arquivo de ontem", nil), ("pode abrir o Safari", nil), ("confirmar presença no evento", nil),
         ("pode apagar, mas só o de ontem", nil), ("não, abre o Safari", nil), ("abre o Safari", nil), ("apaga o arquivo", nil),
+        ("sim, digita a palavra não", "digita a palavra não"), ("sim, abre o Notas e digita não", "abre o Notas e digita não"),
+        ("yes, type the word never", "type the word never"), ("sim, não esquece de abrir o Safari", "não esquece de abrir o Safari"),
+        ("pode apagar, e depois pode fechar", "pode fechar"), ("pode apagar, pode sim", ""), ("sim, espera eu ver", ""), ("sim, acho que não", ""),
+        ("sim, não abre o Safari", ""), ("yes, but don't", ""), ("pode… espera", ""), ("sim, não apaga o arquivo", ""), ("ok, não", ""),
     ] as [(String, String?)])
     func afterTheAnswer(text: String, rest: String?) {
         #expect(ConfirmationMatcher.afterTheAnswer(in: text, to: nil) == rest)
@@ -189,6 +194,18 @@ struct AnswerGateTests {
     func aQuestion() {
         #expect(Self.decide("Confirma?", .openMicrophone, .byItsWords, .send, voice: .room) == .asksAgain(.notTheWords))
         for origin in [RequestOrigin.typed, .shortcut, .wakePhrase] { #expect(Self.decide("Confirma?", origin, .byItsWords, .send) == .approves) }
+    }
+
+    /// With nothing else wrong with it, and with everything.
+    @Test("words read louder never approve, and refuse all the same", arguments: origins)
+    func readLouder(origin: RequestOrigin) {
+        for kind in Kind.allCases {
+            for (time, voice, sound) in [(Time.byItsWords, nil as MeasuredVoice?, Sign.no), (.byItsWords, .room, .no), (.nobodyKnows, nil, .unknown), (.beforeTheQuestion, .mixed, .yes)] {
+                func louder(_ words: String) -> AnswerGate.Verdict { Self.decide(words, origin, time, kind, voice: voice, sound: sound, wasRaised: true) }
+                for words in [kind.yes, "sim", "ok", "abre a Calculadora"] { #expect(louder(words) == .asksAgain(.tooLow), "\(kind) \(time) \(words)") }
+                for words in ["não", "cancela", "sim, mas não"] { #expect(louder(words) == .refuses, "\(kind) \(time) \(words)") }
+            }
+        }
     }
 
     @Test("it says why it asks again")

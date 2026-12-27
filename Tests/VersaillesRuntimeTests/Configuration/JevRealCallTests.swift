@@ -119,7 +119,7 @@ struct JevRealCallTests {
 
         let r400 = await tester.testJevWithRealCall(jev(baseURL: server.url("/bad400")))
         #expect(r400.failure == .requestRejected)
-        #expect(r400.messagePtBR == appText("O provedor recusou o pedido de teste (400): Invalid image request", "The provider rejected the test request (400): Invalid image request"))
+        #expect(r400.messagePtBR == appText("O provedor recusou o pedido de teste (400): Invalid image request. Confira a chave, o endereço e o modelo do provedor.", "The provider rejected the test request (400): Invalid image request. Check the key, the address and the model of the provider."))
     }
 
     @Test func status429And503AreTransient() async throws {
@@ -178,7 +178,10 @@ struct JevRealCallTests {
         let transport = StubTransport { _ in HTTPResponse(statusCode: 422, body: Data(body.utf8)) }
         let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
         let reason = try #require(report.messagePtBR.split(separator: ":", maxSplits: 1).last)
-        #expect(reason.trimmingCharacters(in: .whitespaces).count <= ProviderConnectionTester.reasonLimit)
+            .trimmingCharacters(in: .whitespaces)
+        let hint = appText("Confira a chave", "Check the key")
+        let serverReason = String(reason.split(separator: ". \(hint)", maxSplits: 1).first ?? Substring(reason))
+        #expect(serverReason.count <= ProviderConnectionTester.reasonLimit)
         assertNoKey(report)
         #expect(!report.messagePtBR.contains("sk-live"))
 
@@ -194,7 +197,18 @@ struct JevRealCallTests {
         for body in ["", "<html><body>Bad Request</body></html>"] {
             let transport = StubTransport { _ in HTTPResponse(statusCode: 422, body: Data(body.utf8)) }
             let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
-            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (422).", "The provider rejected the test request (422)."))
+            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (422). Confira a chave, o endereço e o modelo do provedor.", "The provider rejected the test request (422). Check the key, the address and the model of the provider."))
+        }
+    }
+
+    /// A server reason already ending in punctuation must not double it before the hint.
+    @Test func reasonPunctuationDoesNotDouble() async throws {
+        for (ending, label) in [(".", "dot"), ("!", "bang"), ("?", "question"), ("", "none")] {
+            let body = "{\"detail\":\"Modelo inválido\(ending)\"}"
+            let transport = StubTransport { _ in HTTPResponse(statusCode: 400, body: Data(body.utf8)) }
+            let report = await (try await tester(transport)).testJevWithRealCall(ConfiguredProvider.jev())
+            #expect(report.messagePtBR == appText("O provedor recusou o pedido de teste (400): Modelo inválido. Confira a chave, o endereço e o modelo do provedor.", "The provider rejected the test request (400): Modelo inválido. Check the key, the address and the model of the provider."), "\(label)")
+            #expect(!report.messagePtBR.contains(".."), "\(label): \(report.messagePtBR)")
         }
     }
 
