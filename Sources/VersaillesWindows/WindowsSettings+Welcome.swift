@@ -848,10 +848,10 @@ extension WindowsSettings {
             .row(text("Usar o histórico do navegador", "Use browser history"), on: .bare),
             .toggle("welcome.history", PrivacySettings.isUsingBrowserHistory(in: defaults), side: .left),
             .note(text("Para abrir sites pelo nome. A leitura é só neste computador e nada sai dele.",
-                       "To open sites by name. It is read only on this computer, and nothing leaves it.")),
+                       "To open sites by name. It is read only on this computer, and nothing leaves it."), explains: true),
             .row(FailureReportStrings.consentTitle(preferredLanguages: languages, on: .current), on: .bare),
             .toggle("welcome.failureLog", defaults.bool(forKey: FailureLogStore.defaultsKey), side: .left),
-            .note(FailureReportStrings.consentBody(preferredLanguages: languages, on: .current)),
+            .note(FailureReportStrings.consentBody(preferredLanguages: languages, on: .current), explains: true),
             .column(.right),
         ]
         guard speaks else {
