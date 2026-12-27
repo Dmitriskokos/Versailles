@@ -469,8 +469,8 @@ public actor SessionCoordinator {
     private var observationLacksPicture = false
     /// Something came over what a step was about to click: whatever was read before it is not used again.
     private var observationIsOutdated = false
-    /// `currentObservation` is what the system knows of a browser that did not answer the glance: no element of it can be
-    /// found again.
+    /// `currentObservation` is what the system knows of a browser that did not answer the glance, or of the window to be placed: no element of
+    /// it can be found again.
     private var observationIsUnanswered = false
     /// What the person would be told of the step that failed and had the request decided again, until something says it.
     private var turnUntoldFailure: String?
@@ -2476,6 +2476,11 @@ public actor SessionCoordinator {
 
     /// The glance; for a request that loses nothing by it, what the system knows when the browser takes too long to answer.
     private func glance(for need: ScreenNeed) async -> (update: ObservationUpdate, isUnanswered: Bool)? {
+        if need == .windowInFront {
+            // What was just asked may still be bringing its application forward, whose window is the one meant: its screen is waited for.
+            guard verification == nil, let front = await dependencies.observer.frontNow(), ScreenlessRequest.isEnough(front.snapshot, for: need) else { return nil }
+            return (front, true)
+        }
         guard need.goesOnUnanswered else { return await dependencies.observer.glance().map { ($0, false) } }
         enum Answer: Sendable { case came(ObservationUpdate?), late }
         let first = ObserverValueWaiter<Answer>()
