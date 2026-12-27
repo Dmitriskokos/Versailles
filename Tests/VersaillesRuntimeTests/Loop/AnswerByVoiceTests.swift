@@ -98,8 +98,8 @@ struct AnswerByVoiceTests {
                     gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: executor,
                     observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     gateContextEnrichmentProvider: injection.map(Enrichment.init), stopListener: listener, mediaPlayback: playback,
-                    soundSilencer: silencer, measureVoice: {
-                        switch Heard(rawValue: ($1.first ?? 0) % 1_000) {
+                    soundSilencer: silencer, measureVoice: { _, times, _ in
+                        switch Heard(rawValue: (times.first ?? 0) % 1_000) {
                         case .room?: .room
                         case .overNothing?: .silence
                         case .theComputer?: .loudspeaker

@@ -125,6 +125,21 @@ struct VoiceEvidenceTests {
         #expect(evidence.reading(ofWordsAt: [60, 74, 90, 108, 125].map(Self.word)).origin == .loudspeaker, "a word nobody near said")
     }
 
+    /// A cough before the question, and then the loudspeaker: the word is not of who coughed.
+    @Test func whatIsHeardInThePauseSaysNothingOfTheWord() {
+        let rest = reference.indices.map { sample in
+            (60..<100).contains(sample / Self.block) ? voice[sample] : sample >= 752 ? reference[sample - 752] * 0.5 : 0
+        }
+        let evidence = evidence(rest: rest, loudness: { (60..<100).contains($0) || (120..<150).contains($0) ? 18 : 1 })
+        let times = [55, 150].map(Self.word)
+        #expect(evidence.reading(ofWordsAt: times, since: Self.word(120)).origin == .loudspeaker)
+        // The rest is as it was: a beginning can only take the proof away, never bring it.
+        for began in [nil, 20, 60, 66].map({ $0.map(Self.word) }) {
+            #expect(self.evidence().reading(ofWordsAt: words, since: began).origin == .room)
+            #expect(self.evidence(follows: true).reading(ofWordsAt: words, since: began).origin == .loudspeaker)
+        }
+    }
+
     /// A loud vowel over it, a thousand times stronger, hides nothing.
     @Test func aFaintCopyUnderALoudVowelIsStillACopy() {
         let rest = reference.indices.map { sample in
@@ -343,11 +358,53 @@ struct VoiceEvidenceTests {
         #expect(VoiceEvidence().delay(ofWordsAt: times) == nil, "there is nothing to look in")
     }
 
+    /// Where there is no sound of the Mac, a delay found is a guess: the end of a word may look like any other piece of it.
+    @Test("how late a sound is, is told only with the words and all that played before them", arguments: [
+        (0..<0, false, true), (240..<280, false, false), (0..<230, false, false), (0..<230, true, true),
+    ])
+    func whatADelayIsFoundIn(missing: Range<Int>, playedNothing: Bool, isFound: Bool) {
+        let evidence = VoiceEvidence(), block = EchoCanceller.blockSize
+        for index in 0..<300 {
+            let played = (index * block..<(index + 1) * block).map { FakeMusicMac.music($0) }, isHere = !missing.contains(index)
+            evidence.add(rest: played, reference: isHere ? (played, played) : nil, voice: .init(), isKnown: isHere,
+                         playsNothing: !isHere && playedNothing, knowsTheDelay: false)
+            evidence.sent(1, endingAt: 1e12 + Double(index + 1) * 16e6)
+        }
+        #expect((evidence.delay(ofWordsAt: [240, 265, 290].map { UInt64(1e12 + Double($0) * 16e6) }) != nil) == isFound)
+    }
+
+    /// Music with no words has a beat, and somebody who speaks over it falls in with it more than with speech.
+    @Test("over what nobody could read, words may follow it a little more", arguments: [(0.5 as Float?, true), (0.65, false), (nil, false)])
+    func whoFollowsWhatNobodyRead(rhythm: Float?, isSomebody: Bool) {
+        for knowsTheDelay in [true, false] {
+            #expect(VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: 3, nothingRead: true) == isSomebody)
+        }
+    }
+
+    /// The canceller leaves something of every loudspeaker, and a recognizer may make a sentence of it.
+    @Test("the less is left of the words, the less they may follow what played", arguments: [
+        (0.39 as Float, 1 as Float, true), (0.355, -9.7, false), (0.3, -7, true), (0, -11.4, false),
+    ])
+    func whoIsHardlyHeard(rhythm: Float, margin: Float, isSomebody: Bool) {
+        #expect(VoiceEvidence.isSomebody(rhythm: rhythm, margin: margin, knowsTheDelay: true, words: 3) == isSomebody)
+        #expect(VoiceEvidence.isSomebody(rhythm: 0, margin: margin, knowsTheDelay: false, words: 3), "of late sound the margin says nothing")
+    }
+
     @Test("words nobody played are of somebody only when they do not follow what played, one word less than a sentence", arguments: [
         (0.3 as Float?, true, 3, true), (0.5, true, 3, false), (0.5, false, 3, true), (0.8, false, 3, false),
         (0.3, false, 1, true), (0.5, false, 1, false), (0.5, true, 1, false), (nil, true, 3, false), (nil, false, 1, false),
+        // Against what played as no voice is: the delay it was compared at is a wrong one.
+        (-0.5, false, 3, false), (-0.3, false, 3, true), (-0.5, true, 3, true),
     ])
     func whoFollowsWhatPlayed(rhythm: Float?, knowsTheDelay: Bool, words: Int, isSomebody: Bool) {
         #expect(VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: knowsTheDelay, words: words) == isSomebody)
+    }
+
+    /// What fits in the first second of a sound may all be misread.
+    @Test("before the room is known, only more words than a sound has time for are somebody's", arguments: [(4, false), (5, true)])
+    func whoSpeaksAsASoundBegins(words: Int, isSomebody: Bool) {
+        for nothingRead in [true, false] {
+            #expect(VoiceEvidence.isSomebody(rhythm: 0, knowsTheDelay: false, knowsTheRoom: false, words: words, nothingRead: nothingRead) == isSomebody)
+        }
     }
 }

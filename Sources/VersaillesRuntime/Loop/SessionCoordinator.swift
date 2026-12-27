@@ -155,8 +155,9 @@ public actor SessionCoordinator {
         /// What the request before left to go on with. The app gives every session the same one.
         public var recentRequest: RecentRequest
         /// What the microphone says of words heard while this Mac had an output open, by when each one was said
-        /// (`Transcript.wordTimes`). Only asked of words nobody measured yet. Nil: nobody can tell.
-        public var measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)?
+        /// (`Transcript.wordTimes`) and by when the first one began (`Transcript.earliestStart`), which also tells what question they
+        /// answer. Only asked of words nobody measured yet. Nil: nobody can tell.
+        public var measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)?
         /// Now, on the clock of `Transcript.wordTimes`: when the words of an answer began. Nil: nobody can tell.
         public var hostTime: (@Sendable () -> UInt64)?
         /// Asked once, when the model says that words in doubt (`Transcript.goesOn`) are for the assistant, before anything of
@@ -197,7 +198,7 @@ public actor SessionCoordinator {
             soundSilencer: (any SoundSilencing)? = nil,
             sound: (any SoundLevelKeeping)? = nil,
             recentRequest: RecentRequest = RecentRequest(),
-            measureVoice: (@Sendable (_ words: String, _ times: [UInt64]) async -> MeasuredVoice?)? = nil,
+            measureVoice: (@Sendable (_ words: String, _ times: [UInt64], _ began: UInt64?) async -> MeasuredVoice?)? = nil,
             hostTime: (@Sendable () -> UInt64)? = nil,
             mayTakeWordsInDoubt: (@Sendable () async -> Bool)? = nil,
             openApplications: (any OpenApplicationsListing)? = nil,
@@ -1890,7 +1891,7 @@ public actor SessionCoordinator {
             guard pendingConfirmation?.id == pending.id else { return .turnOver }
             switch classification {
             case .approve:
-                if await weigh(AnswerGate.Answer(transcript, during: span), transcript.wordTimes, for: pending.id) == .approves {
+                if await weigh(AnswerGate.Answer(transcript, during: span), transcript.wordTimes, transcript.earliestStart, for: pending.id) == .approves {
                     await dependencies.eventBus.publish(.transcript(transcript))
                 }
                 return .turnOver
@@ -2161,10 +2162,11 @@ public actor SessionCoordinator {
     /// only when, since it was asked, no refusal stands and nothing heard is still to be read. That is waited for until `longestWait`; then
     /// it is asked again, and nothing said to it until then counts. Nil when the question is gone.
     @discardableResult
-    private func weigh(_ answer: AnswerGate.Answer, _ times: [UInt64]?, for id: UUID) async -> AnswerGate.Verdict? {
+    private func weigh(_ answer: AnswerGate.Answer, _ times: [UInt64]?, _ began: UInt64?, for id: UUID) async -> AnswerGate.Verdict? {
         guard let pending = pendingConfirmation, pending.id == id else { return nil }
-        let known = await looked(into: answer, times, for: pending.asked, watchedBy: pending.quiet)
+        // One wait for all: what else was heard is read while the sound and the voice are looked at.
         let words = dependencies.onTheirWay, limit = timeSource.now().advanced(by: Self.longestWait)
+        let known = await looked(into: answer, times, began, for: pending.asked, watchedBy: pending.quiet)
         while let pending = pendingConfirmation, pending.id == id, pending.continuation != nil {
             var asked = pending.asked
             asked.mayBeRefused = words.hasWords(since: pending.heardBefore)
@@ -2190,13 +2192,14 @@ public actor SessionCoordinator {
         return nil
     }
 
-    /// How long a yes waits for what else was heard. The microphone of the answer may take `StopOnlyListener.unfinishedStopDelay` to know
-    /// that a word was the last.
+    /// How long a yes waits for what else was heard, counted from before the sound is looked at and its voice measured. The microphone of
+    /// the answer may take `StopOnlyListener.unfinishedStopDelay` to know that a word was the last.
     static let longestWait: Duration = .seconds(2)
 
     /// `answer` with what the question heard meanwhile. Its words are compared with what this computer played only when something may have
     /// played: that takes a moment.
-    private func looked(into answer: AnswerGate.Answer, _ times: [UInt64]?, for question: AnswerGate.Question, watchedBy quiet: QuietWatch?) async -> AnswerGate.Answer {
+    private func looked(into answer: AnswerGate.Answer, _ times: [UInt64]?, _ began: UInt64?, for question: AnswerGate.Question,
+                        watchedBy quiet: QuietWatch?) async -> AnswerGate.Answer {
         guard answer.origin != .typed else { return answer }
         var answer = answer
         if let quiet { (answer.sound, answer.call) = await quiet.during(answer.span) }
@@ -2207,7 +2210,7 @@ public actor SessionCoordinator {
         case .approves: (answer.sound, answer.call) != (.no, .no)
         case .refuses: false
         }
-        if mayHavePlayed { answer.voice = await measure(answer.words, times) }
+        if mayHavePlayed { answer.voice = await measure(answer.words, times, began) }
         return answer
     }
 
@@ -2217,7 +2220,7 @@ public actor SessionCoordinator {
         // What it goes on to say is for the model to read.
         answer.words = AnswerGate.words(portuguese: true)
         let question = AnswerGate.Question(shownAt: asked.shownAt)
-        let known = await looked(into: answer, transcript.wordTimes, for: question, watchedBy: asked.quiet)
+        let known = await looked(into: answer, transcript.wordTimes, transcript.earliestStart, for: question, watchedBy: asked.quiet)
         let verdict = AnswerGate.decide(known, to: question)
         if case let .asksAgain(reason) = verdict { diagnose("answer not proven reason=\(reason.rawValue)") }
         return verdict == .approves
@@ -2279,9 +2282,9 @@ public actor SessionCoordinator {
     }
 
     /// An output left open that plays nothing, as a paused video's, is silence.
-    private func measure(_ words: String, _ times: [UInt64]?) async -> MeasuredVoice? {
+    private func measure(_ words: String, _ times: [UInt64]?, _ began: UInt64?) async -> MeasuredVoice? {
         guard let times, !times.isEmpty else { return nil }
-        return await dependencies.measureVoice?(words, times)
+        return await dependencies.measureVoice?(words, times, began)
     }
 
     /// Whether an answer may be the assistant's own voice: the question it reads out has these very words, and it was
@@ -8616,14 +8619,14 @@ public actor SessionCoordinator {
         }
         let heard = AnswerGate.Answer(transcript(of: answer, id), during: span)
         switch classify(answer.words, to: pending) {
-        case .approve: await weigh(heard, answer.wordTimes, for: pending.id)
+        case .approve: await weigh(heard, answer.wordTimes, answer.earliestStart, for: pending.id)
         // It closed the question as it was heard, unless it was said to somebody else, before there was one.
         case .reject: diagnose("confirmation answer ignored reason=saidBeforeTheQuestion")
         case .nonAuthorizingAffirmative: await setAside(whyNot(heard, to: pending), pending.id)
         case .bargeIn:
             guard answer.isByName else { return await setAside(.notTheWords, pending.id) }
             guard pending.act?.isCorrected(by: answer.words) == true else { return diagnose("confirmation answer ignored reason=noAnswer") }
-            let measured = await measure(answer.words, answer.wordTimes)
+            let measured = await measure(answer.words, answer.wordTimes, answer.earliestStart)
             guard activeTurnGeneration == generation, pendingConfirmation?.id == pending.id else { return }
             // "Versailles, não, o da Débora": the question about hers is asked as after the same words with the shortcut held.
             var said = transcript(of: answer, id)

@@ -373,6 +373,18 @@ struct AnswerListeningTests {
         await untimed.close()
     }
 
+    @Test("the pause in the time of its first word is no part of it: who said it is also looked for from where the voice began")
+    func thePauseBefore() async throws {
+        let bench = try await Bench()
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        await bench.hear(Self.sound(false, 400, from: 0) + Self.sound(true, 600, from: 400))
+        await bench.say("pode confirmar", wordTimes: [1_100, 1_700, 2_000].map { $0 * 1_000_000 })
+        await bench.settle(expecting: 1)
+        guard case let .answer(answer)? = bench.heard.values.last else { return }
+        #expect(answer.wordTimes == [1_100, 1_700, 2_000].map { $0 * 1_000_000 } && answer.earliestStart == 1_400_000_000)
+        await bench.close()
+    }
+
     @Test("from a recognizer that does not say when, it began with the voice, and a noise before is no voice of its own", arguments: [false, true])
     func whenTheVoiceBegan(afterANoise: Bool) async throws {
         let bench = try await Bench()
