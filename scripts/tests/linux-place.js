@@ -1,4 +1,7 @@
-// The steps of `Place`, with a window of lies and no desktop: `gjs -m scripts/tests/linux-place.js`.
+// The steps of `Place`, and what `PlaceAgain` of the extension says of them, with a window of lies and no desktop:
+// `gjs -m scripts/tests/linux-place.js`.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import {F11, place} from '../../Resources/linux/versailles@versailles.dev/place.js';
 
 const check = (is, said) => { if (!is) throw new Error(said); };
@@ -17,6 +20,7 @@ function fakeWindow({frame = {x: 345, y: 153, width: 800, height: 600}, restored
         make_fullscreen: () => { calls.push('make_fullscreen'); window.full = true; },
         unmaximize: () => { calls.push('unmaximize'); window.flags = 0; window.frame = {...window.restored}; },
         set_maximize_flags: f => { calls.push(`set_maximize_flags:${f}`); window.flags = f; },
+        get_monitor: () => 0,
         allows_move: () => movable,
         allows_resize: () => resizable,
         get_work_area_current_monitor: () => window.area,
@@ -120,4 +124,35 @@ const LEFT = [0, 0, 0.5, 1];
     check(window.calls.length === 1, `Only the first move was made: ${window.calls}`);
 }
 
-print('linux-place: all 8 cases passed');
+/** The `extension.js` itself, with stand-ins for what only the shell has: its imports are taken out and these take their names. */
+async function extension() {
+    const folder = Gio.File.new_for_uri(import.meta.url).resolve_relative_path('../../../Resources/linux/versailles@versailles.dev');
+    const [, bytes] = folder.get_child('extension.js').load_contents(null);
+    globalThis.standIns = {
+        Gio, GLib, Clutter: {}, Extension: class {}, NAME: 'dev.versailles.Test',
+        Main: {overview: {visible: false}, layoutManager: {modalDialogGroup: {get_children: () => []}}},
+    };
+    const source = `const {${Object.keys(globalThis.standIns)}} = globalThis.standIns;\n`
+        + `import {isOn, place, spot} from '${folder.get_child('place.js').get_uri()}';\n`
+        + new TextDecoder().decode(bytes).replace(/^import .*$/gm, '');
+    const file = `${GLib.dir_make_tmp('versailles-place-XXXXXX')}/extension.js`;
+    GLib.file_set_contents(file, source);
+    return (await import(GLib.filename_to_uri(file, null))).default;
+}
+
+// 9. `PlaceAgain` says "put" only for a window that went: `Place` says why one did not in a word, which is true too.
+{
+    const Versailles = await extension();
+    for (const [how, said] of [[{}, 'put'], [{movable: false}, 'left'], [{onMove: () => false}, 'left']]) {
+        const window = fakeWindow(how), {x, y, width, height} = window.frame;
+        globalThis.global = {display: {focus_window: window, get_monitor_scale: () => 1, connect: () => 1, disconnect: () => {}}};
+        const shell = Object.assign(Object.create(Versailles.prototype),
+            {_isOn: true, _touched: 0, _left: new WeakMap(), _window: () => window});
+        const answer = await shell.call({}, 'PlaceAgain', {id: 7, part: LEFT, since: 1, attempt: 1, seen: [x, y, width, height]});
+        check(answer === said, `PlaceAgain says "${answer}", not "${said}"`);
+        // Past every reason to leave it alone before the move.
+        check(how.movable === false || window.calls.some(c => c.startsWith('move:')), `It was moved: ${window.calls}`);
+    }
+}
+
+print('linux-place: all 9 cases passed');
