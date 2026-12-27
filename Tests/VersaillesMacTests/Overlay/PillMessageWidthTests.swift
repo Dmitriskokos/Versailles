@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 import VersaillesCore
-import VersaillesRuntime
+@testable import VersaillesRuntime
 @testable import VersaillesMac
 
 /// An error says at its end where to go ("Settings › Providers"): the pill grows before those words are cut.
@@ -39,6 +39,23 @@ struct PillMessageWidthTests {
         for message in [SpokenMessages.needsDecisionKey(preferredLanguages: language), SpokenMessages.localModeOnly(preferredLanguages: language)] {
             let width = DobraLayout.messageWidth(message, controls: .none, least: 350, most: InvocationPanel.width)
             #expect(Self.fits(message, width: width, controls: .none), "\(message)")
+        }
+    }
+
+    /// The half-read doubt with a long name: it names the action and the item, and still fits the pill.
+    @Test(arguments: languages)
+    func theNewDoubtFitsWithALongName(_ language: [String]) {
+        let longName = "Maria Eduarda Albuquerque de Mendonça"
+        let pt = language.first?.hasPrefix("pt") ?? true
+        let item = pt ? "o post de \(longName)" : "the post by \(longName)"
+        for action in [ItemRequest.Action.like, .save, .repost, .comment, .follow] {
+            for undoes in [false, true] {
+                if action == .comment && undoes { continue }
+                let message = SpokenMessages.itemSeenAlreadySo(
+                    ItemRequest(action: action, undoes: undoes), item, preferredLanguages: language)
+                let width = DobraLayout.messageWidth(message, controls: .dismiss, least: 396)
+                #expect(width <= 640 && Self.fits(message, width: width, controls: .dismiss), "\(message)")
+            }
         }
     }
 
