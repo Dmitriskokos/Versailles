@@ -57,19 +57,22 @@ struct ParakeetDownloadTests {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             try content.prefix(100_001).write(to: destination.appendingPathComponent("tiny.bin.partial"))
             let manager = try makeManager(root: root, base: base, expectedContent: content)
-            let collector = ProgressCollector()
-            let observer = Task { for await state in await manager.states { if case .downloading(let p) = state { collector.add(p) } } }
+            // Listening before it starts and until it is ready: from this machine the whole file takes a few milliseconds.
+            let states = await manager.states
             try await manager.download()
-            #expect(await manager.state == .ready)
-            observer.cancel()
-            let intermediate = collector.values.filter { $0 > 0 && $0 < 1 }
-            #expect(intermediate.count >= 2, "progress values: \(collector.values)")
+            var values: [Double] = []
+            for await state in states {
+                if case .downloading(let progress) = state { values.append(progress) }
+                if state == .ready { break }
+            }
+            let intermediate = values.filter { $0 > 0 && $0 < 1 }
+            #expect(intermediate.count == 2, "one each 4 MB: \(values)")
             #expect(intermediate == intermediate.sorted())
         }
     }
 
     @Test(.timeLimit(.minutes(5))) func cancellationPreservesPartialBytes() async throws {
-        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024)) { root, base in
+        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024), stopsAfter: 2 * 1024 * 1024) { root, base in
             let manager = try makeManager(root: root, base: base)
             try FileManager.default.createDirectory(at: manager.modelDirectory, withIntermediateDirectories: true)
             try Data(repeating: 7, count: 1024).write(to: manager.modelDirectory.appendingPathComponent("tiny.bin.partial"))
@@ -86,7 +89,7 @@ struct ParakeetDownloadTests {
     }
 
     @Test(.timeLimit(.minutes(5))) func removeIsRefusedWhileDownloadingThenAllowedAfterCancel() async throws {
-        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024)) { root, base in
+        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024), stopsAfter: 2 * 1024 * 1024) { root, base in
             let manager = try makeManager(root: root, base: base)
             let task = Task { try await manager.download() }
             await pollWhile(every: .milliseconds(10)) {
@@ -113,14 +116,14 @@ struct ParakeetDownloadTests {
             try await transfer.finished()
             try handle.close()
             #expect(sizes.reduce(0, +) == content.count)
-            #expect(sizes.count < content.count / 1024)
+            #expect(sizes.count < content.count / 1024 && sizes.allSatisfy { $0 <= ParakeetTransfer.step })
             #expect(try Data(contentsOf: partial) == content)
         }
     }
 
     /// The file is closed right after: a piece written later would go to whatever is open there by then.
     @Test(.timeLimit(.minutes(5))) func nothingIsWrittenOnceACancelledTransferHasFinished() async throws {
-        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024)) { root, base in
+        try await withLocalServer(content: Data(repeating: 7, count: 64 * 1024 * 1024), stopsAfter: 2 * 1024 * 1024) { root, base in
             let (transfer, handle, partial) = try await openTransfer(root: root, base: base)
             let task = Task {
                 for await _ in transfer.write(to: handle) {
@@ -130,7 +133,7 @@ struct ParakeetDownloadTests {
             }
             await #expect(throws: URLError.self) { try await task.value }
             let size = try handle.offset()
-            #expect(size > 0 && size < 64 * 1024 * 1024)
+            #expect(size > 0 && size <= 2 * 1024 * 1024)
             #expect(try Data(contentsOf: partial).count == Int(size))
             await #expect(throws: URLError.self) { try await transfer.finished() }
             #expect(try handle.offset() == size)
@@ -168,35 +171,31 @@ struct ParakeetDownloadTests {
         )
     }
 
-    private func withLocalServer(corrupt: Bool = false, content: Data? = nil, body: (URL, URL) async throws -> Void) async throws {
+    /// `stopsAfter`: the server sends this much and then nothing, with the connection open, so the transfer cannot end first.
+    private func withLocalServer(corrupt: Bool = false, content: Data? = nil, stopsAfter: Int? = nil, body: (URL, URL) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let payload = root.appendingPathComponent("payload")
         try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: true)
         let payloadData = content ?? Data((corrupt ? "corrupted!" : "hello world").utf8)
         try payloadData.write(to: payload.appendingPathComponent("tiny.bin"))
-        let server = try LocalHTTPServer(content: payloadData, log: root.appendingPathComponent("requests.jsonl"))
+        let server = try LocalHTTPServer(content: payloadData, stopsAfter: stopsAfter, log: root.appendingPathComponent("requests.jsonl"))
         defer { server.stop(); try? FileManager.default.removeItem(at: root) }
         try await body(root, URL(string: "http://127.0.0.1:\(server.port)")!)
     }
-}
-
-private final class ProgressCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [Double] = []
-    func add(_ value: Double) { lock.lock(); storage.append(value); lock.unlock() }
-    var values: [Double] { lock.lock(); defer { lock.unlock() }; return storage }
 }
 
 private final class LocalHTTPServer: @unchecked Sendable {
     private(set) var port: UInt16 = 0
     private let listener: Int32
     private let content: Data
+    private let stopsAfter: Int?
     private let log: URL
     private var running = true
     private let lock = NSLock()
 
-    init(content: Data, log: URL) throws {
+    init(content: Data, stopsAfter: Int? = nil, log: URL) throws {
         self.content = content
+        self.stopsAfter = stopsAfter
         self.log = log
         signal(SIGPIPE, SIG_IGN)
         listener = socket(AF_INET, SOCK_STREAM, 0)
@@ -238,8 +237,10 @@ private final class LocalHTTPServer: @unchecked Sendable {
             _ = headers.withCString { write(client, $0, strlen($0)) }
             content.withUnsafeBytes { bytes in
                 guard let base = bytes.baseAddress?.advanced(by: start) else { return }
-                _ = write(client, base, content.count - start)
+                _ = write(client, base, min(content.count - start, stopsAfter ?? .max))
             }
+            // Until the client leaves.
+            if stopsAfter != nil { _ = read(client, &byte, 1) }
             close(client)
         }
     }

@@ -5,8 +5,11 @@ import Foundation
 /// `URLSession.bytes` hands the body over one byte at a time. For the 600 MB of the voice model that is 600 million turns of
 /// an asynchronous loop, and on a fast line the loop, not the network, decided how long the download took.
 ///
-/// Each piece is written before the next one is taken, so a slow disk does not pile the model up in memory.
+/// Each piece is written before the next one is taken, so a slow disk does not pile the model up in memory. A fast line may
+/// deliver many megabytes in one: they are written, and told, `step` by `step`, so the progress moves on any line.
 final class ParakeetTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let step = 1024 * 1024
+
     private let task: URLSessionDataTask
     private let lock = NSLock()
     /// The rest is touched only with `lock`.
@@ -39,7 +42,7 @@ final class ParakeetTransfer: NSObject, URLSessionDataDelegate, @unchecked Senda
         } onCancel: { task.cancel() }
     }
 
-    /// Lets the body come, each piece straight to `file`. Yields the size of each piece written.
+    /// Lets the body come, each piece straight to `file`. Yields how much was written, `step` at most each time.
     func write(to file: FileHandle) -> AsyncStream<Int> {
         let goOn = lock.withLock {
             self.file = file
@@ -86,8 +89,13 @@ final class ParakeetTransfer: NSObject, URLSessionDataDelegate, @unchecked Senda
     func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard let file = lock.withLock({ writeError == nil ? self.file : nil }) else { return }
         do {
-            try file.write(contentsOf: data)
-            pieces.continuation.yield(data.count)
+            var rest = data
+            while !rest.isEmpty {
+                let part = rest.prefix(Self.step)
+                try file.write(contentsOf: part)
+                pieces.continuation.yield(part.count)
+                rest = rest.dropFirst(Self.step)
+            }
         } catch {
             lock.withLock { writeError = error }
             dataTask.cancel()
