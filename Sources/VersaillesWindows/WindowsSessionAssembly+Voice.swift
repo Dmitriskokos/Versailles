@@ -680,7 +680,9 @@ extension WindowsSessionAssembly {
     }
 
     /// The bar closed, by hand or by itself: what runs of a sentence still being said stops too, as on the Mac.
+    /// The mark of a voice too low dies with the request that set it: no ending carries it to the next one.
     func closeTheRequest() async {
+        stateLock.withLock { voiceState.wasTooLow = false }
         await endListening()
         await stateLock.withLock { voiceState.called }?.live?.leave()
     }

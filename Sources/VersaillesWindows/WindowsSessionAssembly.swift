@@ -403,6 +403,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
 
     /// Immediately interrupts the active turn or listening state.
     public func interrupt() async {
+        stateLock.withLock { voiceState.wasTooLow = false }
         await currentSession()?.interrupt(source: .ui)
         await closeEarlyCall()
         await endTheWindow()
