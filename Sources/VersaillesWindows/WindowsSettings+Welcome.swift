@@ -88,7 +88,7 @@ private struct WelcomeHardwareBridge: HardwareProfileProvider, Sendable {
         return HardwareInfo(
             chip: "PC", architecture: "x86_64",
             physicalMemoryBytes: 8 * 1_073_741_824,
-            hasNeuralEngine: false, osName: "Windows",
+            hasNeuralEngine: false, osName: SystemNames.system,
             osVersion: OSVersion(major: 10, minor: 0, patch: 22_621)
         )
     }

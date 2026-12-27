@@ -567,14 +567,7 @@ extension WindowsSettings {
                  text("Ajuda o Versailles a ouvir você com música.", "Helps Versailles hear you over music.")),
             .toggle("sound.lowers", ListeningVolume.rule(defaults: defaults)(), side: .left),
         ]
-        #if !os(Linux)
-        lines += [
-            .row(text("Reduzir ruído", "Reduce noise"),
-                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
-                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
-            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise, side: .left),
-        ]
-        #endif
+        lines += noiseLines
         lines += [
             .row(SpeechLanguage.settingTitle(preferredLanguages: languages), on: .bare),
             .tabs("speech.language", value: SpeechLanguage.current(in: defaults).rawValue,
@@ -634,6 +627,16 @@ extension WindowsSettings {
             .toggle("followUp.enabled", wake.followUpEnabled, side: .left),
             .list("followUp.seconds", value: String(wake.followUpSeconds), width: 140,
                   Set([15, 30, 60, 120, 300, wake.followUpSeconds]).sorted().map { .init(value: String($0), title: time($0)) }),
+        ]
+    }
+
+    private var noiseLines: [SettingsLine] {
+        guard !outside.missing.contains(.noiseReduction) else { return [] }
+        return [
+            .row(text("Reduzir ruído", "Reduce noise"),
+                 text("Pede ao Windows o tratamento de voz do microfone. Ajuda em lugar barulhento, quando o aparelho oferece.",
+                      "Asks Windows for the microphone's voice processing. Helps in noisy places, when the device offers it.")),
+            .toggle("sound.reduceNoise", VoiceInputSettings.load(from: defaults).reduceNoise, side: .left),
         ]
     }
 

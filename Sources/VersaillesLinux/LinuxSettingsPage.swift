@@ -16,14 +16,16 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("Pede ao Windows", "Pede ao sistema"), ("Asks Windows", "Asks the system"),
     ("Abrir Som no Windows", "Abrir Som nas Configurações"), ("Open Sound in Windows", "Open Sound in Settings"),
     ("Como o Windows", "Como o sistema"), ("Same as Windows", "Same as the system"),
-    ("Vidro claro ou escuro, conforme o tema do Windows.", "Clara ou escura, conforme o estilo do sistema."),
-    ("Light or dark glass, following the Windows theme.", "Light or dark, following the style of the system."),
+    ("Vidro claro ou escuro, conforme o tema do Windows (", "Clara ou escura, conforme o estilo do sistema ("),
+    ("Light or dark glass, following the Windows theme (", "Light or dark, following the style of the system ("),
     ("Vidro escuro, sempre.", "Sempre escura."), ("Always dark glass.", "Always dark."),
     ("Vidro claro, sempre.", "Sempre clara."), ("Always light glass.", "Always light."),
     ("Com os efeitos de transparência desligados no Windows, a barra usa fundo sólido.", "O estilo do sistema fica em Configurações › Aparência."),
     ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
     ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita."),
     ("sits near the clock behind the ^\u{00A0}arrow; you can drag it out to keep it visible.", "is at the top of the screen, on the right."),
+    // As short as on the Mac: the longer one leaves no room for the words beside it.
+    ("recomendado para este computador", "recomendado para o seu PC"), ("recommended for this computer", "recommended for your PC"),
     // Local mode keeps the voice on this computer too, and only the voice over the internet is told the words of the person.
     ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
     ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
