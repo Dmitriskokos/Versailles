@@ -439,7 +439,7 @@ extension WindowsSessionAssembly {
             startedAt: now, updatedAt: now, providerID: "windows-wake",
             origin: call.origin, soundWhileSaid: call.soundWhileSaid,
             isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
-        transcript.measured = call.measured
+        (transcript.measured, transcript.wasRaised) = (call.measured, call.wasRaised)
         transcript.goesOn = call.goesOn
         await current.runTurn(transcript: transcript)
         guard currentSession() === current else {
@@ -488,7 +488,7 @@ extension WindowsSessionAssembly {
                 startedAt: now, updatedAt: now, providerID: "windows-wake",
                 origin: call.origin, soundWhileSaid: call.soundWhileSaid,
                 isJudgedRequest: call.isJudgedRequest, wordTimes: call.wordTimes)
-            transcript.measured = call.measured
+            (transcript.measured, transcript.wasRaised) = (call.measured, call.wasRaised)
             transcript.goesOn = call.goesOn
             transcript.continuesLastAction = call.continuesLastAction
             transcript.isStillBeingSaid = call.isStillBeingSaid

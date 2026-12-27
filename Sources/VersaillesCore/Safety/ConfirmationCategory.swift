@@ -184,6 +184,8 @@ public enum ConfirmationCategoryPolicy {
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
         }
+        // What no line asks runs when the person named it.
+        if isNamedWithNoLineToAsk(category, step: step, context: context, requestText: requestText, asksBefore: asksBefore) { return (.allow, true) }
         let askedByPerson: Bool
         switch step.origin {
         case .user:
@@ -421,6 +423,33 @@ public enum ConfirmationCategoryPolicy {
             return category(of: step, risk: risk, reasons: reasons, context: alone, bundleIdentifier: nil) == wanted
         }
         return committing.isEmpty ? names : committing
+    }
+
+    /// Whether no line of Ajustes asks and the person named what is done: the button by its name, which may lack its price, the keys, or
+    /// following a profile that charges. A button that sends and pays is of two lines, and both have to let it go.
+    private static func isNamedWithNoLineToAsk(
+        _ category: ConfirmationCategory, step: ActionStep, context: SafetyContext, requestText: String?, asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        switch category {
+        case .payOrBuy:
+            // With the line on, this is only what does not charge: the last step of a purchase was asked above.
+            break
+        case .deletePermanently:
+            guard !asksBefore.contains(category) else { return false }
+        case .sendOrPublish:
+            guard !asksBefore.contains(.payOrBuy), context.target.element.map(PurchaseClick.sendsAndPays) == true else { return false }
+        default: return false
+        }
+        let intent = RequestIntent(requestText)
+        // Return and space alone say nothing of what the window does.
+        if case let .press(combo) = step.action { return category == .deletePermanently && !combo.modifiers.isEmpty && context.target.isDictated(combo, by: intent) }
+        guard isClickLike(step.action), let element = context.target.element,
+              !DialogPurpose.agreeing.isSuperset(of: RequestIntent.words(SafetyTextAnalysis.visibleLabel(element))) else { return false }
+        if category == .payOrBuy, !asksBefore.contains(category), PaidFollow.isAPaidFollow(element), intent.asksToFollow { return true }
+        var names = committingNames(of: step, category: category, context: context)
+        // "Clica em responder" on "Responder e pagar": with both lines off, what it does first names it.
+        if category == .sendOrPublish { names += names.compactMap { $0.split(separator: /\s(?:e|and|&)\s/).first.map(String.init) } }
+        return intent.asksToPress(names, orWithoutItsPrice: true)
     }
 
     /// Whether the person's own words ask for this step's kind of action (clause-initial verbs,

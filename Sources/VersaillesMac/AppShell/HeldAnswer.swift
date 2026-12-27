@@ -190,6 +190,7 @@ public final class HeldAnswer {
         guard let before else { return whole }
         whole.text = before.text + ". " + heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
         (whole.heardSince, whole.voiceSince) = (before.earliestStart, before.voiceSince)
+        whole.wasRaised = before.wasRaised || heard.wasRaised
         whole.wordTimes = before.wordTimes.flatMap { first in heard.wordTimes.map { first + $0 } }
         return whole
     }

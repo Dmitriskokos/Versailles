@@ -12,7 +12,7 @@ public enum SafetyBlockMessage {
     ) -> String {
         let reasons = Set(evaluation.reasons)
         if reasons.contains(.controlCharacter) {
-            return ControlCharacterPolicy.refusal(in: languages)
+            return ControlCharacterPolicy.refusal(in: languages, on: system)
         }
         if reasons.contains(.selfApproval) {
             return ownWindowRefusal(step.action, languages)
@@ -46,8 +46,8 @@ public enum SafetyBlockMessage {
         }
         if reasons.contains(.unknownTarget) {
             return localizedText(
-                "Não consegui saber em que app essa ação ia acontecer, então não fiz.",
-                "I couldn't tell which app this would happen in, so I didn't do it.", languages)
+                "Não consegui saber em que app essa ação ia acontecer, então não fiz. Clique no app e peça de novo.",
+                "I couldn't tell which app this would happen in, so I didn't do it. Click the app and ask again.", languages)
         }
         let action = described(step.typed, applicationDisplayName, languages, system)
         return localizedText(
@@ -82,7 +82,7 @@ public enum SafetyBlockMessage {
             default: break
             }
         }
-        return SafetyTextAnalysis.actionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages: languages)
+        return SafetyTextAnalysis.actionDescription(action, applicationDisplayName: applicationDisplayName, preferredLanguages: languages, on: system)
     }
 
     private static func ownWindowRefusal(_ action: Action, _ languages: [String]) -> String {
