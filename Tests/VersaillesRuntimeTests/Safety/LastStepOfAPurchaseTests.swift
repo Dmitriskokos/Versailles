@@ -318,4 +318,9 @@ struct LastStepOfAPurchaseTests {
     func aGestureThatPaysAsksAnywhere(_ name: String) async {
         #expect(await Self.at(name, .page, []) == .pays)
     }
+
+    @Test func anAmountAloneIsNotTheNumberOfAPage() async {
+        #expect(await Self.at("129,90", .checkout, [("Total a pagar: R$ 129,90", 60), ("Pix", 40)]) == .pays)
+        #expect(await Self.at("2", .checkout, [("Total a pagar: R$ 129,90", 60), ("Pix", 40)]) == .runs)
+    }
 }

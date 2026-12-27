@@ -194,7 +194,9 @@ enum PurchaseClick {
         let orders = orders(in: all.filter { !$0.contains("cookies") })
         // "OK", "Sim", the number of a page. "Eu quero" and "R$ 49,90" take it.
         if orders.isEmpty {
-            guard !place.isPriced, all.allSatisfy(wanting.isDisjoint) else { return .unknown }
+            // "129,90" is an amount, not the number of a page.
+            let isAnAmount = written.contains { $0.range(of: #"^\s*\d+(?:[.,]\d{3})*[.,]\d{2}\s*$"#, options: .regularExpression) != nil }
+            guard !place.isPriced, !isAnAmount, all.allSatisfy(wanting.isDisjoint) else { return .unknown }
             return all.allSatisfy { $0.contains("cookies") || $0.allSatisfy { $0.allSatisfy(\.isNumber) } } ? .leads : .agrees
         }
         let found = orders.map { says($0, place) }
