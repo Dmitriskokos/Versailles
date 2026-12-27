@@ -46,9 +46,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let atLogin = MacLoginItem.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         if !testing, AppLocation.mustMove() {
             mustMove = true
-            AppLocation.askToMove()
+            if !atLogin { AppLocation.askToMove() }
             NSApp.terminate(nil)
             return
         }
@@ -166,6 +167,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     + "modifiers=\(app.shortcut.isObservingModifiers)")
                 app.startWake()
                 updates.start()
+                guard !atLogin else { return }
                 let replay = ProcessInfo.processInfo.environment["VERSAILLES_REPLAY_ONBOARDING"] == "1"
                 if !configured || replay {
                     app.setup.show(animate: replay || (app.model.ready && app.model.state.currentStep == .welcome))
