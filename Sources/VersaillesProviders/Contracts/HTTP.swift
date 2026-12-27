@@ -218,11 +218,40 @@ public protocol HTTPTransport: Sendable {
     /// Opens a connection to `host` ahead of the first real request (TCP, TLS, HTTP/2), with no
     /// credentials, no body and no model usage. Wrappers forward it; the default does nothing.
     func warmUp(host: String, port: Int) async
+    /// Whether whoever is at `url` says anything to a request with no credentials and no body, within a few seconds.
+    func answers(_ url: URL) async -> Bool
 }
 
 public extension HTTPTransport {
     func warmUp(host: String, port: Int) async {}
+    func answers(_ url: URL) async -> Bool { false }
 }
+
+#if !os(Windows)
+public extension URLSession {
+    /// For who made a session and is done with it, in place of `finishTasksAndInvalidate()`.
+    ///
+    /// Foundation on Linux ends the whole program when a session goes away with a secure connection still open: libcurl tells it of
+    /// each connection it closes (seen with 8.18, of Ubuntu 26.04), and by then the object that listens is half gone. There, the
+    /// session stays until the program ends.
+    func letGo() {
+        finishTasksAndInvalidate()
+        #if os(Linux)
+        KeptSessions.shared.keep(self)
+        #endif
+    }
+}
+#endif
+
+#if os(Linux)
+final class KeptSessions: @unchecked Sendable {
+    static let shared = KeptSessions()
+    private let lock = NSLock()
+    private var sessions: [URLSession] = []
+    func keep(_ session: URLSession) { lock.withLock { sessions.append(session) } }
+    func holds(_ session: URLSession) -> Bool { lock.withLock { sessions.contains { $0 === session } } }
+}
+#endif
 
 /// Reuses one session so HTTP/2 connections can stay warm. Windows uses WinHTTP for safe cancellation.
 ///
@@ -327,13 +356,22 @@ public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
         await live.check(.init(host: host, port: port))
     }
 
-    /// One HEAD with no credentials and no body. What it answers does not matter, only that it did and the connection it leaves open.
+    public func answers(_ url: URL) async -> Bool {
+        await Self.head(on: live.current, url: url)
+    }
+
+    /// What it answers does not matter, only that it did and the connection it leaves open.
     private static func answers(on session: Session, at endpoint: ConnectionKeepAlive.Endpoint) async -> Bool {
         var components = URLComponents()
         components.scheme = "https"
         components.host = endpoint.host
         components.port = endpoint.port
         guard !endpoint.host.isEmpty, let url = components.url else { return false }
+        return await head(on: session, url: url)
+    }
+
+    /// One HEAD with no credentials and no body. Any answer at all counts.
+    private static func head(on session: Session, url: URL) async -> Bool {
         #if os(Windows)
         return (try? await session.send(HTTPRequest(url: url, method: "HEAD", timeout: .seconds(3)))) != nil
         #else

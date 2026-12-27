@@ -18,6 +18,9 @@ public actor WindowsSettings {
         var beginSpokenTestListening: @Sendable (@Sendable @escaping (String) -> Void, @Sendable @escaping () -> Void) async -> String? = { _, _ in nil }
         var finishSpokenTestListening: @Sendable () async -> SpokenTestCaptureResult = { .heardNothing(microphone: nil) }
         var cancelSpokenTestListening: @Sendable () async -> Void = {}
+        /// What this system cannot do: the pages do not offer it.
+        var missing: Set<Missing> = WindowsSettings.missing
+        enum Missing { case spokenTest, nameTest, noiseReduction }
         var beginMicrophoneTest: @Sendable (@Sendable @escaping (Int) -> Void, @Sendable @escaping (Bool) -> Void) async -> MicrophoneTestStartResult = { _, _ in .failed }
         var stopMicrophoneTest: @Sendable () async -> Void = {}
         var autoCloseDelay: Duration = .seconds(8)
@@ -73,8 +76,12 @@ public actor WindowsSettings {
         var showLevel: @Sendable (Int) -> Void = { WindowsSettings.showLevel($0) }
         /// Opens a known `https://` page (such as where to create an API key) in the default browser.
         var openURL: @Sendable (URL) -> Void = { _ in }
-        /// The ChatGPT sign-in page, in the person's browser. False when it did not open.
+        /// A sign-in page, of ChatGPT or of QuebraGalho, in the person's browser. False when it did not open.
         var openSignIn: @MainActor @Sendable (URL) -> Bool = { _ in false }
+        /// What the key of a login says it is for, in the panel of the service. Never the name of this computer.
+        var device = "PC com Windows"
+        /// What the wait for the answer to a sign-in goes by.
+        var signInClock: any Clock<Duration> = ContinuousClock()
         var failureLog: FailureLogStore?
         var removeTraceLogs: @Sendable () async -> Void = {}
         var reportEnvironment: @Sendable () async -> FailureReportEnvironment = {
@@ -109,6 +116,7 @@ public actor WindowsSettings {
     /// What is done one after the other, in the order of the clicks: a button must not run ahead of the field changed before it.
     let turns: AsyncStream<@Sendable (WindowsSettings) async -> Void>.Continuation
     var welcome = false
+    private(set) var isOpen = false
     /// The control to take the keyboard to, once: what the person just did put it, or what it is about, somewhere else.
     var next = ""
 
@@ -123,6 +131,8 @@ public actor WindowsSettings {
     var permissions = PermissionsPageState(), general = GeneralPageState(), welcomeState = WelcomePageState()
     var chatGPT = ChatGPTPageState()
     var chatGPTModel: ChatGPTSignInModel?
+    var quebraGalho = QuebraGalhoAccount.State()
+    var quebraGalhoModel: QuebraGalhoAccount?
     var privacy = PrivacyPageState(), report = ReportPageState(), own = OwnPageState()
 
     /// True while step 6's spoken Calculator test owns the global shortcut. Safe to read on the keyboard thread.
@@ -215,36 +225,44 @@ public actor WindowsSettings {
     }
 
     /// `welcome`: the first time, or asked for again.
-    public nonisolated func open(welcome: Bool = false) { turns.yield { await $0.show(welcome: welcome) } }
+    public nonisolated func open(welcome: Bool = false) { turns.yield { await $0.show(welcome: welcome, isNew: !$0.isOpen) } }
 
     /// Opens the "Report a problem" view directly (for the tray menu item).
     public nonisolated func openReport() { turns.yield { await $0.showReport() } }
 
     /// For a notice that says what to change: at the page where it is, and with `control`, the id of a line of that page, right there.
     public nonisolated func open(section: SettingsSection, at control: String? = nil) {
-        turns.yield { await $0.show(section: section, at: control) }
+        turns.yield { await $0.show(section: section, at: control, isNew: !$0.isOpen) }
     }
 
     /// `WindowsUIAction.settingsChanged`.
     public nonisolated func heard(_ change: String) { turns.yield { await $0.take(change) } }
 
-    func show(welcome: Bool = false, section: SettingsSection? = nil, at control: String? = nil) async {
+    /// `isNew`: the window was closed.
+    func show(welcome: Bool = false, section: SettingsSection? = nil, at control: String? = nil, isNew: Bool = false) async {
         // While onboarding is open or has not finished, opening Settings or reopening the app stays on the setup step.
         let shouldWelcome = welcome || self.welcome || hasIncompleteOnboarding()
         report.task?.cancel()
         report.open = false
+        isOpen = true
         await look()
         if shouldWelcome {
             let needsInit = !self.welcome || welcome
             self.welcome = true
-            if needsInit { await beginWelcome(explicit: welcome) }
-            else { await refreshWelcomeState() }
+            if needsInit {
+                // Its step of the providers is the list, whatever was being changed in Settings.
+                await closeProviders()
+                await beginWelcome(explicit: welcome)
+            } else {
+                await refreshWelcomeState()
+            }
             next = control ?? ""
             outside.open(SettingsLine.encode(lines), nil)
             next = ""
             return
         }
         self.welcome = false
+        if isNew, control == nil { await openOnTheMain() }
         next = control ?? ""
         outside.open(SettingsLine.encode(lines), section ?? pageOfTheTrouble())
         next = ""
@@ -370,6 +388,7 @@ public actor WindowsSettings {
 
     /// What only made sense while the window was open.
     private func close() async {
+        isOpen = false
         if welcome { await closeWelcome() }
         welcome = false
         report.task?.cancel()
