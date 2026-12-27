@@ -567,10 +567,10 @@ public struct ProviderConnectionTester: Sendable {
         _ models: [ProviderModelInfo], keepingOrder: Bool = false
     ) -> [ProviderModelInfo] {
         var seen = Set<String>()
-        // A name that could not be saved, for it looks like a key, is not offered either.
-        let unique = models.filter { !SecretHeuristics.containsSuspectedSecret($0.id) && seen.insert($0.id).inserted }.map { model in
+        // Only the known forms of a key: the wider search takes long names of real models for one.
+        let unique = models.filter { !SecretHeuristics.matchesKnownPatterns($0.id) && seen.insert($0.id).inserted }.map { model in
             var model = model
-            if model.displayName.map(SecretHeuristics.containsSuspectedSecret) == true { model.displayName = nil }
+            if model.displayName.map(SecretHeuristics.matchesKnownPatterns) == true { model.displayName = nil }
             return model
         }
         if keepingOrder { return unique }

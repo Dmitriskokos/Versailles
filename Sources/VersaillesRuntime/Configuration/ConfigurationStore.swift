@@ -502,7 +502,7 @@ enum SecretHeuristics {
         return false
     }
 
-    private static func matchesKnownPatterns(_ text: String) -> Bool {
+    static func matchesKnownPatterns(_ text: String) -> Bool {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         for regex in compiledKnownPatterns where regex.firstMatch(in: text, range: range) != nil {
             return true
