@@ -207,7 +207,7 @@ enum PurchaseClick {
         let rest = order.dropFirst()
         guard let first = rest.first, wallets.isDisjoint(with: rest), plans.union(subscriptions).union(funds).isDisjoint(with: rest), !rest.contains(where: { paying.contains($0) && !nouns.contains($0) || $0 == "pay" }) else { return false }
         if ["sem", "without", "como", "as", "lendo", "reading", "comprando", "shopping", "assistindo", "watching", "navegando", "browsing"].contains(first) { return true }
-        if order.first.map(ActionVerbs.forms(["salvar"]).union(["save"]).contains) == true { return rest.allSatisfy { choices.contains($0) || between.contains($0) } }
+        if order.first.map(ActionVerbs.forms(["salvar"]).union(["save"]).contains) == true { return rest.allSatisfy { choices.contains($0) || between.contains($0) || ["proxima", "proximo", "next", "for"].contains($0) } }
         guard ["para", "pra", "ao", "a", "to"].contains(first) else { return false }
         let there = rest.filter { !between.contains($0) && !["ao", "de", "do", "da", "of"].contains($0) && !$0.allSatisfy(\.isNumber) && !leading.contains($0) }
         return !there.isEmpty && there.allSatisfy { choices.subtracting(objects).contains($0) || ["pagamento", "payment", "checkout", "revisao", "review", "carrinho", "cart"].contains($0) }
@@ -327,6 +327,14 @@ enum PurchaseClick {
 
     /// "Finalizar compra", "Fechar pedido (2 itens)", "Checkout": the names that shops give to the way out of a cart, and to a last step too
     /// (`CartPage`). With a price or anything else on it, it is another button.
+    static func endsAnOrder(_ element: ScreenElement) -> Bool {
+        let names = texts(of: element)
+        return !names.isEmpty && names.allSatisfy { name in
+            let order = name.filter { !between.contains($0) }
+            return order.count == 2 && ActionVerbs.forms(["finalizar", "concluir"]).contains(order[0]) && order[1] == "pedido"
+        }
+    }
+
     static func leavesACart(_ element: ScreenElement) -> Bool {
         let texts = texts(of: element)
         return [.button, .link].contains(element.role) && !SafetyTextAnalysis.namesAnAmount(element) && !texts.isEmpty && texts.allSatisfy { text in

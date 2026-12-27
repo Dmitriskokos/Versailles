@@ -109,4 +109,10 @@ struct PaymentOnThePageTests {
             #expect(await answer(name, ["Pacote especial por R$ 76,30", card], distance: 590) == .pays)
         }
     }
+
+    @Test func preparingAPayment() async {
+        #expect(await answer("Salvar o cartão para a próxima compra", [total, card], in: .checkout) == .runs)
+        #expect(await answer("Finalizar pedido", [total, "Escolha como pagar na próxima página"], in: .checkout, cart: true) == .runs)
+        #expect(await answer("Finalizar pedido", [total, card, "Escolha como pagar na próxima página"], in: .checkout, cart: true) == .pays)
+    }
 }
