@@ -514,7 +514,7 @@ O que a linha não pergunta segue exatamente como se ela estivesse desligada: a 
 
 As categorias continuam separadas por dentro do SafetyGate. Nada aqui libera um bloqueio absoluto (seção 5), um passo de origem não confiável ou vindo de texto da tela, um sinal de injeção, nem um passo cujo motivo fica fora das categorias. Um pedido com o atalho, dito pela pessoa, não pergunta antes de enviar quando "Enviar ou publicar" está no padrão.
 
-### 6.15 Formulário simples (26/12/2026)
+### 6.15 Formulário simples, compartilhar, anexar e limpar o histórico (26/12/2026)
 
 Decisão de produto: pedido com o atalho, “envia o formulário” envia sem perguntar **um formulário simples de uma página, uma vez por pedido**. Vale com “Enviar ou publicar” (6.14) no padrão ou desligada. Quem ficou com a escolha antiga de perguntar sempre continua com a pergunta.
 
@@ -534,6 +534,18 @@ A regra (`PlainForm`) é uma lista curta do que é conhecido. O que não está n
 - **Outra coisa** (`AnotherThing`): “compartilha com a Ana” não vira link público, e “Criar link público” pergunta quando o pedido não fala em link público. “Envia o formulário” não troca senha: “Alterar senha” segue a linha das senhas (6.14).
 
 **“Cadastre-se”, “Registre-se”, “Criar conta”, “Get started”, “Finalizar”, “Concluir”, “Participar” e parecidos** (`PlainForm.signsUp`) enviam quando algum campo da página está preenchido, e aí seguem “Enviar ou publicar”: desligada, não perguntam; no padrão, perguntam como “Enviar”. Sem nada preenchido só abrem uma página, e não perguntam. Quem escolheu perguntar sempre é perguntado com ou sem campo preenchido. Senha na página segue as regras de senha.
+
+**Compartilhar, anexar e limpar o histórico** (`PlainReach`) seguem a mesma ideia: compartilhar e anexar com o atalho e “Enviar ou publicar” no padrão ou desligada, limpar com “Apagar para sempre” desligada. O botão tem de estar numa janela de diálogo, e **tudo o que essa janela mostra** tem de estar na lista curta ou ser o que a pessoa disse. Valem também as regras de quem falou, da leitura feita duas vezes e de uma vez por pedido.
+
+| Pedido | O botão | O que a janela pode mostrar |
+|---|---|---|
+| “compartilha esse arquivo com a Ana” | “Compartilhar”, ou “Compartilhar com Ana” | a Ana, uma vez só e com o nome exatamente como foi dito; o acesso geral “Restrito” **e** a permissão só de leitura, os dois à vista; o nome do arquivo, se for o que foi dito ou o que está aberto |
+| “anexa essa foto”, “anexa o relatório” | “Abrir”, “Anexar” ou “Escolher” | um arquivo escolhido, com o nome dito e o mesmo nas duas leituras; sem nome dito, só foto ou vídeo com nome de câmera, como “IMG_1234.jpg” |
+| “limpa o histórico” | “Limpar Histórico”, com o mesmo histórico que foi dito | numa janela do próprio navegador, o aviso de que o histórico de navegação ou de busca será limpo, e nenhum outro dado marcado |
+
+Outra pessoa, outro nome parecido, outra permissão, outro arquivo, um aviso que fala de mais alguma coisa ou uma palavra desconhecida: pergunta. “Qualquer pessoa com o link” em qualquer lugar da tela, aviso de que o arquivo vai na hora em que é escolhido, vários itens, pasta e item de menu perguntam sempre. O histórico de uma conversa, o de downloads e uma janela que não diz de que histórico fala também.
+
+“Compartilhar” solto numa página costuma só abrir a janela que pergunta com quem, e aí não pergunta. Se a página já fala da pessoa do pedido, pergunta.
 
 ## 7. Regras de contaminação (taint)
 

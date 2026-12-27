@@ -139,6 +139,12 @@ enum DialogText {
         return false
     }
 
+    /// The innermost dialog around `button` and all that is in it, in reading order. Nil when it is in none.
+    static func contents(around button: ScreenElement, in snapshot: AccessibilitySnapshot) -> [ScreenElement]? {
+        guard holds(button, in: snapshot) else { return nil }
+        return dialog(around: button, in: snapshot) { _ in true }.map { [$0.itself] + $0.inside.map(\.item) }
+    }
+
     static func isDialog(_ element: ScreenElement) -> Bool {
         ["AXSheet", "AXPopover"].contains(element.rawRole)
             || ["AXDialog", "AXSystemDialog", "AXApplicationAlert", "AXApplicationAlertDialog", "AXApplicationDialog"].contains(element.subrole ?? "")

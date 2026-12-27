@@ -18,6 +18,7 @@ public actor RequestLedger {
         case copy
         case paste
         case delete
+        case attach
     }
 
     private var turnID: UUID?
@@ -39,6 +40,14 @@ public actor RequestLedger {
         if PlainForm.releases(step, reasons: unasked.reasons, context: context, requestText: requestText) {
             // A form and a message are both one thing sent, whichever rule releases them.
             return released.updateValue(1, forKey: .send) == nil
+        }
+        if let reach = PlainReach.releases(step, reasons: unasked.reasons, context: context, requestText: requestText) {
+            let kind: Kind = switch reach {
+            case .share: .send
+            case .attach: .attach
+            case .clear: .delete
+            }
+            return released.updateValue(1, forKey: kind) == nil
         }
         guard let category = ConfirmationCategoryPolicy.category(
             of: step, risk: unasked.risk, reasons: unasked.reasons, context: context, bundleIdentifier: nil),

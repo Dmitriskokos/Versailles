@@ -116,6 +116,8 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var isInAFilledForm = false
     /// The words send the form to somebody whom the screen does not name. The gate looks for the name.
     public var goesToSomebodyNotHere = false
+    /// The same, for a window that shares, attaches or clears just what was said.
+    public var plainReach: PlainReach?
     /// What the screen shows around the target. Text of the screen is in it, so it is not encoded.
     public var surroundings = StepSurroundings()
     /// The system whose keys and applications the rules go by: the one of this build, which is why it is not encoded either.

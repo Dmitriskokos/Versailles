@@ -310,6 +310,12 @@ public struct SafetyStepGate: StepGate {
         return places.contains { $0.map { Set(PlainForm.words($0)).isSuperset(of: name) } == true }
     }
 
+    /// Whether the screen says the name of any of `people`.
+    private static func mentions(_ people: Set<String>, on snapshot: AccessibilitySnapshot) -> Bool {
+        guard !people.isEmpty else { return false }
+        return ([snapshot.windowTitle] + snapshot.elements.flatMap { [$0.title, $0.label, $0.value] }).contains { $0.map { !people.isDisjoint(with: PlainForm.words($0)) } == true }
+    }
+
     /// Whether what was read of the screen has a card or a price by the month in it. A long profile is never read whole, and is no reason to ask.
     private static func showsAPayment(_ snapshot: AccessibilitySnapshot?, beside button: ScreenElement?) -> Bool {
         guard let snapshot else { return false }
@@ -386,6 +392,12 @@ public struct SafetyStepGate: StepGate {
         return await readAround(element)
     }
 
+    /// What is around `button`, read again now, whole and in time. Nil when it is not, or when the screen was not read whole before.
+    private func secondLook(around button: ScreenElement, after snapshot: AccessibilitySnapshot) async -> AccessibilitySnapshot? {
+        guard !snapshot.truncated, snapshot.offscreenLeftOut != true else { return nil }
+        return Self.whole(await look(around: button), after: snapshot)
+    }
+
     private func look(around button: ScreenElement?) async -> AccessibilitySnapshot? {
         let look = await SecondLook.read(within: longestSecondLook) { await around(button) }
         diagnostics?(look.logLine)
@@ -402,6 +414,20 @@ public struct SafetyStepGate: StepGate {
         guard !DialogText.holds(button, in: snapshot), let now = whole(now, after: snapshot), !DialogText.holds(button, in: now) else { return nil }
         return PlainForm.around(button, near: now.elements, page: snapshot.elements, title: snapshot.windowTitle)
     }
+
+    /// What `button` shares, attaches or clears, when its window says so, before and now.
+    private func plainReach(of button: ScreenElement, for order: ReachOrder, on snapshot: AccessibilitySnapshot, url: URL?) async -> PlainReach? {
+        let isABrowser = KnownApplications.isBrowser(snapshot.app.bundleID), isItsOwnPage = url?.scheme.map { Self.browserSchemes.contains($0.lowercased()) } == true
+        func reach(_ screen: AccessibilitySnapshot) -> PlainReach.Found? {
+            PlainReach.of(button, for: order, in: DialogText.contents(around: button, in: screen), screen: screen.elements, title: snapshot.windowTitle,
+                          isTheBrowsers: isABrowser && (isItsOwnPage || Self.pages(around: button, in: screen) == 0))
+        }
+        guard let before = reach(snapshot), let now = await secondLook(around: button, after: snapshot), reach(now) == before else { return nil }
+        return before.reach
+    }
+
+    /// Of the pages a browser makes itself, like its settings and its history.
+    private static let browserSchemes: Set<String> = ["chrome", "edge", "brave", "vivaldi", "opera", "arc", "about"]
 
     /// Whether what is around `element` says that sending pays, erases, accepts or lets somebody in, or was not read beside it.
     private static func sendingMayDoMore(around element: ScreenElement?, on snapshot: AccessibilitySnapshot, focused: ScreenElement?) -> Bool {
@@ -607,6 +633,8 @@ public struct SafetyStepGate: StepGate {
         if input.isWebPage, let snapshot = input.snapshot {
             // Whoever wants to be asked before all that is sent is asked by "Cadastre-se" too, filled in or not.
             target.isInAFilledForm = preferences.asks(before: .sendOrPublish) || preferences.asksWhenSaidWithoutShortcut && Self.isFilledIn(snapshot)
+            // On a page that already speaks of whoever it is for, "Compartilhar" may share at once instead of asking with whom.
+            if OpeningButton.kind(of: element) == .sharing, Self.mentions(ReachOrder.people(in: input.userRequestText), on: snapshot) { target.surroundings.onlyOpens = false }
             target.goesToSomebodyNotHere = Self.isAForm(snapshot, input.sensitiveFlows)
                 && (PlainForm.recipient(in: input.userRequestText).map { !Self.names($0, on: snapshot, button: element) } == true || PlainForm.waits(in: input.userRequestText))
         }
@@ -621,7 +649,7 @@ public struct SafetyStepGate: StepGate {
         if let snapshot = input.snapshot {
             target = await lookingAround(target, for: known, on: snapshot, focused: focusedSnapshotElement,
                                          maySendUnasked: !preferences.asksWhenSaidWithoutShortcut && [.caller, .anyone].contains(input.speaker), reading: reading)
-            // The words that send a form are read against the form itself.
+            // The words that send, share, attach or clear are read against the window itself.
             if input.speaker == .person, !focusedElementIsSecure, metadata?.secureElementIDs.isEmpty != false, let element {
                 let reasons = RiskClassifier.classify(step: known, context: SafetyContext(target: target, now: .distantPast)).reasons
                 if PlainForm.mayRelease(known, reasons: reasons, button: element, requestText: input.userRequestText) {
@@ -629,6 +657,8 @@ public struct SafetyStepGate: StepGate {
                     if !preferences.asks(before: .sendOrPublish) { target.plainForm = Self.plainForm(sentBy: element, on: snapshot, now: now) }
                     // "Inscrever-se" follows for free, unless it may be paid, or the page was not read whole.
                     if Self.whole(now, after: snapshot) == nil || PlainForm.maySell(element, near: now?.elements, page: snapshot.elements, title: snapshot.windowTitle) { target.showsAPayment = true }
+                } else if let order = PlainReach.order(for: known, reasons: reasons, requestText: input.userRequestText, asksBefore: Set(ConfirmationCategory.allCases.filter(preferences.asks(before:)))) {
+                    target.plainReach = await plainReach(of: element, for: order, on: snapshot, url: input.url)
                 }
             }
         }
@@ -676,7 +706,7 @@ public struct SafetyStepGate: StepGate {
             judge(step, in: safetyContext, input: input, taint: taint, preferences: preferences, requestText: requestText)
         }
         var evaluation = evaluate(input.userRequestText)
-        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil, let turnID = input.turnID {
+        if evaluation.verdict == .allow, step.origin == .planner || safetyContext.target.plainForm != nil || safetyContext.target.plainReach != nil, let turnID = input.turnID {
             // Allowed only because the person asked: the words release one action of the kind, not several.
             let unasked = evaluate(nil)
             // Words that only made the address of a link believed released a page to write on, not the sending.
