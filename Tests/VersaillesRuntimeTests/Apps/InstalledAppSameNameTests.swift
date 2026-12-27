@@ -99,8 +99,9 @@ struct InstalledAppSameNameTests {
         for text in ["abre o Bloco de Notas", "abre o bloco de notas aí", "open Notepad", "Open Notepad now."] {
             #expect(opened(text) == [.openApplication(name: hasBoth ? shown : "Notepad++")], "\(text)")
         }
-        for text in ["abre o Notepad++", "Open Notepad++."] { #expect(opened(text) == [.openApplication(name: "Notepad++")], "\(text)") }
-        for (text, app) in [("abre o bloco de notas e", hasBoth ? shown : "Notepad++"), ("open Notepad", hasBoth ? shown : "Notepad++"), ("abre o Notepad++", "Notepad++")] {
+        for text in ["abre o Notepad++", "Open Notepad++.", "abre o app Notepad++", "open the Notepad++ app", "abre o Notepad++ aí"] { #expect(opened(text) == [.openApplication(name: "Notepad++")], "\(text)") }
+        for (text, app) in [("abre o bloco de notas e", hasBoth ? shown : "Notepad++"), ("open Notepad", hasBoth ? shown : "Notepad++"), ("abre o Notepad++", "Notepad++"),
+                            ("abre o Notepad++ e", "Notepad++"), ("abre o app Notepad++", "Notepad++"), ("open the Notepad++ app now", "Notepad++")] {
             var live = LiveSpeechCoordinator(fastPath: engine, applicationNames: { catalog.snapshot().map(\.displayName) })
             let said = Transcript(id: UUID(), text: text, isFinal: false, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "windows-parakeet")
             #expect(live.atThePause(said).compactMap(\.application).map(\.displayName) == [app], "\(text)")

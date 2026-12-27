@@ -631,7 +631,7 @@ public struct CommandGrammar: Sendable {
         // sits in `words` tells which of the original's own words it is.
         var objectStart = words.count - rest.count
         // Trailing politeness: "abre o terminal, por favor" -> strip "por favor"/"please".
-        rest = stripPolitenessTail(rest)
+        rest = withoutLooseEnd(stripPolitenessTail(rest))
         // "abre as notas no meu Mac": the computer it runs on adds nothing to the app's name.
         if isOpen { rest = Self.strippingThisComputer(rest) }
         // "abre o app do X", "o programa de X": from here on it is what "abre X" is, but never an address.
@@ -974,16 +974,39 @@ public struct CommandGrammar: Sendable {
     func application(said object: String) -> FastPathApplication? {
         guard let app = appResolver?.resolveApplication(named: object) else { return nil }
         guard isByNameOnly else { return app }
-        let name = TextNormalizer.normalize(app.displayName)
-        // Whole words of the name, or all its letters heard with other spaces ("ar dia").
-        return applicationCalled(object) != nil || " \(name) ".contains(" \(object) ")
-            || name.filter { $0 != " " } == object.filter { $0 != " " } ? app : nil
+        if applicationCalled(object) != nil { return app }
+        // Whole words of one of its names, or all its letters heard with other spaces ("ar dia").
+        let letters = object.filter { $0 != " " }
+        return ([app.displayName] + (appResolver?.otherNames(of: app) ?? [])).map(TextNormalizer.normalize)
+            .contains { " \($0) ".contains(" \(object) ") || $0.filter { $0 != " " } == letters } ? app : nil
     }
 
     /// The installed app whose name sounds most like `object` when it is none for sure, or nil.
     private func similarApplication(to object: String) -> FastPathApplication? {
         guard !isByNameOnly, let appResolver, !Self.positionWords.contains(object) else { return nil }
         return appResolver.similarApplications(to: object).first
+    }
+
+    /// Said at the end of an order, they add nothing to it: "abre o Word aí", "abre o Word, tá?", "open Word now".
+    static let looseEnds: Set<String> = ["ai", "ne", "ta", "ok", "agora", "now"]
+
+    /// "Bloco de Notas aí" is the Bloco de Notas: the loose words after the whole name of an installed application, unless they
+    /// are part of it ("Notion AI"). Anything else stays as it was said, or its few letters would make it another name.
+    private func withoutLooseEnd(_ words: [String]) -> [String] {
+        guard words.count > 1, let last = words.last, Self.looseEnds.contains(last), wholeName(words) == nil else { return words }
+        let rest = withoutLooseEnd(stripPolitenessTail(words.dropLast()))
+        return wholeName(rest) == nil ? words : rest
+    }
+
+    /// The installed application whose whole name `words` are, said to be one or not ("o app X"). What a name has between
+    /// parentheses is not said.
+    func wholeName(_ words: [String]) -> String? {
+        let words = openedName(words), object = words.joined(separator: " ")
+        guard !words.isEmpty else { return nil }
+        if case let .openApplication(name)? = wholeNameOpening(words) { return name }
+        if let app = applicationCalled(object) { return app.displayName }
+        guard let name = appResolver?.resolveApplication(named: object)?.displayName, let extra = name.firstIndex(of: "(") else { return nil }
+        return TextNormalizer.normalize(String(name[..<extra])) == object ? name : nil
     }
 
     private func stripPolitenessTail(_ words: [String]) -> [String] {

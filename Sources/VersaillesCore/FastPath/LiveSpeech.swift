@@ -1041,7 +1041,7 @@ public struct LiveSpeechCoordinator: Sendable {
     /// name as heard, or written the way a recognizer writes it) and no installed app's name continues it
     /// ("abre o Safari" waits: "Safari Technology Preview" might follow). A name of one or two letters waits for a
     /// longer pause: "abre o X" is also how "x ponto com" starts.
-    /// In "abre o Word e…" the "e" begins the next order: the name before it is whole, unless an installed one goes on with that "e".
+    /// In "abre o Word e…" the "e" begins the next order: a whole name before it opens, unless an installed one goes on with that "e".
     private mutating func stableTailOpening(_ said: LiveSpeechSegment, paused: Bool) -> LiveSpeechRequest? {
         guard let names = applicationNames?() else { return nil }
         let joiner = said.words.last.flatMap { ["e", "and"].contains($0) ? $0 : nil }, words = said.words.dropLast(joiner == nil ? 0 : 1)
@@ -1049,12 +1049,23 @@ public struct LiveSpeechCoordinator: Sendable {
         let clause = classify(tail.text, lastActionLine: lastLocalActionLine)
         guard clause.kind == .open, case let .openApplication(name)? = clause.action,
               let app = lowRiskApplication(named: name, action: .openApplication(name: name)), app.displayName == name else { return nil }
+        // "Abre o Word aí": what may go on is "Word aí", and a longer "Word …" no more.
         let object = Self.object(of: tail.words)
-        let spoken = object.joined(separator: " ")
+        let loose = object.dropFirst().reversed().prefix(while: CommandGrammar.looseEnds.contains).count
+        let spoken = object.dropLast(loose).joined(separator: " "), after = said.words.suffix(said.words.count - words.count + loose)
+        if joiner != nil {
+            let isWhole = [tail.words, tail.words.dropLast(loose)].contains { words in
+                (1..<words.count).contains {
+                    let last = Array(words.suffix($0))
+                    return last.joined(separator: " ") == LiveSpeechSegmenter.identity(name) || fastPath.grammar.wholeName(last) == name
+                }
+            }
+            guard isWhole else { return nil }
+        }
         // "abre o WhatsApp no…" resembles the name enough to be read as it, and the browser may come next.
         if object.count > 1, ["no", "em", "in", "on"].contains(object.last), spoken != LiveSpeechSegmenter.identity(app.displayName) { return nil }
         guard paused || spoken.count > 2 else { return nil }
-        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)].map { name in joiner.map { name + " " + $0 } ?? name }
+        let probes = [spoken, LiveSpeechSegmenter.identity(app.displayName)].map { ([$0] + after).joined(separator: " ") }
         // The resolver knows which names count (a build folder's copy never continues the installed app's
         // name); without it, any installed name that goes on from the spoken one does.
         let answers = probes.compactMap { fastPath.isApplicationNameContinued($0) }

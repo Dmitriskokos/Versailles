@@ -186,6 +186,11 @@ public struct AppNameMatcher: Sendable {
         }
     }
 
+    /// The alternate names of the installed app with this bundle identifier.
+    func otherNames(of bundleID: String) -> [String] {
+        indexedApps.first { $0.app.bundleID == bundleID }?.app.alternateNames ?? []
+    }
+
     /// Exact identity lookup for execution: no aliases, prefixes, or edit distance.
     ///
     /// Several apps can answer to one exact name (an installed app and a development copy whose file has the
