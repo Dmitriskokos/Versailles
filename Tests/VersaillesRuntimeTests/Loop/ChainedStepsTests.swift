@@ -16,7 +16,8 @@ struct ChainedStepsTests {
     }
 
     private static func harness(
-        _ steps: [ActionStep], observer: FakeObserver, executor: FakeStepExecutor? = nil, system: HostSystem = .mac
+        _ steps: [ActionStep], observer: FakeObserver, executor: FakeStepExecutor? = nil, system: HostSystem = .mac,
+        frontWaiter: (any FrontApplicationWaiting)? = nil
     ) -> LoopTestHarness {
         let executor = executor ?? FakeStepExecutor { step in
             var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
@@ -27,6 +28,7 @@ struct ChainedStepsTests {
             observer: observer,
             router: FakeTurnRouter { _, _ in .local(steps: steps, spokenReply: nil) },
             executor: executor,
+            frontWaiter: frontWaiter,
             system: system
         )
     }
@@ -68,6 +70,50 @@ struct ChainedStepsTests {
         #expect(await observer.readinessAsked.map(\.app) == [Self.notes])
         #expect(await observer.currentCount == 1, "only the one the request began with")
         #expect(await waitUntil { await observer.reobserveActions == [move] }, "only the one behind the last step")
+        await harness.coordinator.stop()
+    }
+
+    /// The shell of Linux moves the window and knows of it before the program answers a reader. With another application in front, or none,
+    /// and for a shortcut, the application is waited for as before.
+    @Test("On Linux the window of an app that opens moves as soon as the system has it in front", arguments: [
+        (HostSystem.linux, true, true, true), (.linux, false, true, false), (.linux, nil, true, false), (.linux, true, false, false), (.mac, true, true, false),
+    ] as [(HostSystem, Bool?, Bool, Bool)])
+    func theSystemMovesTheWindow(_ system: HostSystem, _ isInFront: Bool?, _ moves: Bool, _ atOnce: Bool) async throws {
+        let observer = FakeObserver()
+        let next = moves ? LoopTestFixtures.step(.press(try #require(CommonCommand.windowRight.keys(on: system).first)), origin: .fastPath) : Self.press("n")
+        await Self.ready(observer)
+        if let isInFront {
+            let app = isInFront ? Self.notes : AppRef(bundleID: "test.other", name: "Other", pid: Self.notes.pid + 1)
+            let window = ScreenElement(id: ElementID(rawValue: "front-window"), role: .window, rawRole: "AXWindow", app: app)
+            await observer.answerFront(ObservationUpdate(snapshot: AccessibilitySnapshot(app: app, elements: [window], capturedAt: Date())))
+        }
+        let harness = Self.harness([Self.open, next], observer: observer, system: system)
+        await run(harness)
+        let steps = await harness.executor.executedSteps
+        #expect(steps.map(\.action) == [Self.open.action, next.action])
+        #expect(steps.map(\.onlyItsWindowMovesNext) == [system == .linux && moves, false])
+        #expect(await observer.readinessAsked.isEmpty == atOnce)
+        await harness.coordinator.stop()
+    }
+
+    /// One that takes longer than `open` waits for is told without its process, and is known by its identifier once it comes to the front.
+    @Test("On Linux an app that is slow to open is waited for, and its window moves as soon as it is in front", arguments: [true, false])
+    func aSlowAppIsWaitedFor(_ comes: Bool) async throws {
+        let observer = FakeObserver(), waiter = SlowApp(comes: comes)
+        let move = LoopTestFixtures.step(.press(try #require(CommonCommand.windowRight.keys(on: .linux).first)), origin: .fastPath)
+        await Self.ready(observer)
+        let app = comes ? Self.notes : AppRef(bundleID: "test.other", name: "Other", pid: Self.notes.pid + 1)
+        let window = ScreenElement(id: ElementID(rawValue: "front-window"), role: .window, rawRole: "AXWindow", app: app)
+        await observer.answerFront(ObservationUpdate(snapshot: AccessibilitySnapshot(app: app, elements: [window], capturedAt: Date())))
+        let executor = FakeStepExecutor { step in
+            var result = ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+            if case .openApplication = step.action { result.openedApplication = AppRef(bundleID: Self.notes.bundleID, name: Self.notes.name, pid: 0) }
+            return result
+        }
+        let harness = Self.harness([Self.open, move], observer: observer, executor: executor, system: .linux, frontWaiter: waiter)
+        await run(harness)
+        #expect(await waiter.asked == 1)
+        #expect(await observer.readinessAsked.isEmpty == comes)
         await harness.coordinator.stop()
     }
 
@@ -223,4 +269,14 @@ private func combo(_ key: String, _ modifiers: Set<Modifier>) -> KeyCombo {
 private struct FixedMenuProbe: NewItemMenuProbing {
     let title: String
     func commandNMenuItemTitle(in app: AppRef, timeout: Duration) async -> String? { title }
+}
+
+private actor SlowApp: FrontApplicationWaiting {
+    private(set) var asked = 0
+    private let comes: Bool
+    init(comes: Bool) { self.comes = comes }
+    func waitUntilFront(_ app: AppRef, timeout: Duration) async -> Bool {
+        asked += 1
+        return comes
+    }
 }

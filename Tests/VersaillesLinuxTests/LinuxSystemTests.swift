@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import VersaillesCore
 import VersaillesPlatform
-import VersaillesRuntime
+@testable import VersaillesRuntime
 @testable import VersaillesLinux
 
 @Suite("What Linux says of itself, and the keys")
@@ -191,6 +191,99 @@ struct LinuxSystemTests {
         guard let part else { return }
         let asked = gnome.everythingAsked.last?.arguments ?? ""
         #expect(asked.contains("\"part\":\(part)") && asked.contains("\"id\":7"), "\(asked)")
+    }
+
+    /// The gate asks a browser for its address before every other step, and the whole answer of a page that opens took a second.
+    @Test("The page of a browser is not read to move its window, and is for every other step", arguments: [
+        (HostSystem.linux, true, 0), (.linux, false, 1), (.windows, true, 1), (.mac, true, 1),
+    ])
+    func thePageIsNotReadToMoveItsWindow(_ system: HostSystem, _ moves: Bool, _ reads: Int) async throws {
+        let read = OSAllocatedUnfairLock(initialState: 0)
+        let gate = SessionGateEnrichment(readClipboard: { nil }, readPage: { _ in
+            read.withLock { $0 += 1 }
+            return nil
+        }, system: system)
+        let keys = try moves ? #require(CommonCommand.windowRight.keys(on: system).first) : KeyCombo(key: "return")
+        let browser = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 40)
+        let result = await gate.enrichment(for: ActionStep(id: UUID(), action: .press(keys), origin: .fastPath),
+                                           snapshot: AccessibilitySnapshot(app: browser, elements: [], capturedAt: Date()))
+        #expect(result.isWebPage)
+        #expect(read.withLock { $0 } == reads)
+    }
+
+    @Test("A window that came is known as soon as the shell tells of it, or of the keyboard it took", .timeLimit(.minutes(1)), arguments: [
+        ("window", #"{"change":"opened","id":7,"window":{"id":7,"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":true,"x11":false,"shown":true}}"#),
+        ("focus", #"{"id":7,"takesText":false}"#),
+    ])
+    func newsOfAWindow(_ kind: String, _ details: String) async throws {
+        let isOpen = OSAllocatedUnfairLock(initialState: false)
+        let gnome = FakeShell { _ in
+            let window = #"{"id":7,"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":[0,0,9,9],"focused":true,"x11":false,"shown":true}"#
+            return #"{"windows":[\#(isOpen.withLock { $0 } ? window : "")],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"#
+        }
+        let shell = GnomeShell(bus: gnome.way)
+        // Asked again by itself only in an hour: the news is what brings the answer.
+        async let front = shell.firstState(within: .seconds(3_600), every: .seconds(3_600)) { $0.front?.id }
+        await gnome.wasAsked("Windows")
+        isOpen.withLock { $0 = true }
+        gnome.tell(kind, details, lasts: .seconds(1))
+        #expect(try await front == 7)
+        #expect(gnome.everythingAsked.count == 2)
+        // With no news it is asked for all the same, until there is no time left.
+        var times = 0
+        #expect(try await shell.firstState(within: .seconds(60), every: .milliseconds(1)) { _ in
+            times += 1
+            return times == 3 ? true : nil
+        } == true)
+        #expect(try await shell.firstState(within: .zero) { _ in Bool?.none } == nil)
+    }
+
+    /// What happens to a window after it was placed, and how many times it is put there in all.
+    enum After: CaseIterable {
+        case nothing, sameSize, ownSize, ownSizeTwice, anotherWindow, touchedFirst, touchedMeanwhile, askedAgain, wasOpenBefore
+
+        var times: Int { self == .ownSize || self == .ownSizeTwice ? 2 : 1 }
+    }
+
+    @Test("A window whose program takes its own size again goes back to its place once, unless the person touched it", .timeLimit(.minutes(1)), arguments: After.allCases)
+    func keptInItsPlace(_ after: After) async throws {
+        @Sendable func window(_ id: Int, _ frame: String) -> String {
+            #"{"id":\#(id),"pid":40,"title":"","kind":0,"app":null,"wmClass":null,"frame":\#(frame),"focused":true,"x11":false,"shown":true}"#
+        }
+        let there = "[800,32,800,868]", away = "[434,222,732,489]"
+        let gnome = FakeShell { method in
+            switch method {
+            case "Windows": #"{"windows":[\#(window(7, there))],"screens":[],"pointer":[0,0],"overview":false,"asking":false}"#
+            case "Place": "true"
+            default: "null"
+            }
+        }
+        let placed = PlacedWindows(limit: .milliseconds(400), rest: .milliseconds(after == .touchedMeanwhile ? 100 : 1))
+        let command = LinuxWindowCommand(shell: GnomeShell(bus: gnome.way), placed: placed), app = AppRef(bundleID: nil, name: "Terminal", pid: 40)
+        if after != .wasOpenBefore { placed.opened(7) }
+        #expect(await WindowPlace.right.place(app, by: command) == true)
+        func changed(_ id: Int, _ frame: String) { gnome.tell("window", #"{"change":"changed","id":\#(id),"window":\#(window(id, frame))}"#, lasts: .seconds(5)) }
+        switch after {
+        case .nothing: break
+        case .sameSize: changed(7, there)
+        case .ownSize, .wasOpenBefore: changed(7, away)
+        case .ownSizeTwice:
+            changed(7, away)
+            for _ in 0..<2 { await gnome.wasAsked("Place") }
+            changed(7, away)
+        case .anotherWindow: changed(8, away)
+        case .touchedFirst:
+            gnome.tell("click", #"{"x":1,"y":1}"#)
+            changed(7, away)
+        case .touchedMeanwhile:
+            changed(7, away)
+            gnome.tell("click", #"{"x":1,"y":1}"#)
+        case .askedAgain:
+            _ = await command.mayPlaceWindow(of: app)
+            changed(7, away)
+        }
+        await placed.settled()
+        #expect(gnome.everythingAsked.filter { $0.method == "Place" }.count == after.times)
     }
 
     @Test("A setting just saved is there, whoever else asks for the name of the person at the same time", .timeLimit(.minutes(1)))

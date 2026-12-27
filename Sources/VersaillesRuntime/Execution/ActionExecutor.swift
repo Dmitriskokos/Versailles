@@ -695,6 +695,7 @@ public struct ActionExecutor: Sendable {
                         readsBackText: step.rationale != ActionStep.directWriteRationale,
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
+                        onlyItsWindowMovesNext: step.onlyItsWindowMovesNext,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -1040,6 +1041,7 @@ public struct ActionExecutor: Sendable {
         readsBackText: Bool = true,
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
+        onlyItsWindowMovesNext: Bool = false,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1248,7 +1250,7 @@ public struct ActionExecutor: Sendable {
             }
             await tracker.setOpenedApplication(opened, wasRunning: wasRunning)
             await tracker.markEffectApplied()
-            if wasRunning == false { try await awaitWindow(of: opened) }
+            if wasRunning == false, !onlyItsWindowMovesNext { try await awaitWindow(of: opened) }
 
         case let .openURL(url):
             if let openURLWith {

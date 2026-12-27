@@ -16,6 +16,8 @@ struct LinuxKeysTests {
         #expect(watching.change { $0.streams -= 1 } == nil, "a step ended, not the request")
         #expect(watching.change { $0.isWorking = false } == false)
         #expect(watching.change { $0.isWorking = false } == nil)
+        #expect(watching.change { $0.windows += 1 } == true, "a window is kept in its place after the request")
+        #expect(watching.change { $0.windows -= 1 } == false)
     }
 
     @Test("The end of a sum is a key in a calculator, and a letter everywhere else", arguments: [

@@ -38,13 +38,16 @@ private final class CountingClock: Clock, @unchecked Sendable {
 
 @Suite("Opening an app waits for the window of one just launched", .timeLimit(.minutes(5)))
 struct LaunchedWindowTests {
-    private func open(running: [AppRef], reader: FakeAccessibilityReader, clock: CountingClock) async -> ActionOutcome {
+    private func open(
+        running: [AppRef], reader: FakeAccessibilityReader, clock: CountingClock, onlyItsWindowMovesNext: Bool = false
+    ) async -> ActionOutcome {
         let executor = ActionExecutor(
             input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: running),
             accessibility: reader, clock: clock,
             style: { ActionStyle(typingMode: .fastTyping, visibility: .foreground) })
-        return await executor.execute(ActionStep(id: UUID(), action: .openApplication(name: "Calculadora"),
-                                                 origin: .fastPath))
+        var step = ActionStep(id: UUID(), action: .openApplication(name: "Calculadora"), origin: .fastPath)
+        step.onlyItsWindowMovesNext = onlyItsWindowMovesNext
+        return await executor.execute(step)
     }
 
     @Test func theWindowAndItsFocusAreWaitedFor() async {
@@ -61,6 +64,13 @@ struct LaunchedWindowTests {
         let clock = CountingClock()
         let reader = FakeAccessibilityReader(snapshots: [screen([])], frontmost: calculator)
         #expect(await open(running: [calculator], reader: reader, clock: clock) == .success)
+        #expect(clock.waits == 0)
+    }
+
+    @Test func aWindowThatOnlyMovesNextNeedsNoFocus() async {
+        let clock = CountingClock()
+        let reader = FakeAccessibilityReader(snapshots: [screen([])], frontmost: calculator)
+        #expect(await open(running: [], reader: reader, clock: clock, onlyItsWindowMovesNext: true) == .success)
         #expect(clock.waits == 0)
     }
 
