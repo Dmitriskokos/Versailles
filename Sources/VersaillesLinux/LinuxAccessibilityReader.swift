@@ -396,6 +396,8 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
     struct Hidden: Sendable {
         var rects: [Rect] = []
         var windows: [UInt64: Secrets] = [:]
+        /// The windows that tell what is in them some time after it is drawn.
+        var late: [Late] = []
 
         /// - Parameter answers: the password fields of each part of `look`, in the same order.
         init(_ look: Look, answers: [[Rect]?]) {
@@ -406,6 +408,60 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         static func paint(before: Hidden, after: Hidden) -> [Rect] {
             before.rects + after.rects + Set(before.windows.keys).union(after.windows.keys).flatMap { Secrets.paint(before.windows[$0], after.windows[$0]) }
         }
+    }
+
+    /// A window that tells what is in it up to `latest` after it is drawn, or later when more was running than there were processors for.
+    struct Late: Sendable { var window: ShellWindow, shown: [Rect], latest: AccessibilityBus.Lateness, wasBusy: Bool }
+
+    /// With other programs in the way there is no saying how late a window tells. What was drawn for this long before a picture is asked about.
+    private static let busyFor = Duration.milliseconds(2400)
+
+    /// Waits until the windows have told of all that was drawn in them before the last picture.
+    /// - Parameter drawn: nil when the extension does not say what was.
+    /// - Returns: what may have been in the picture and not be told of yet, when there is no knowing.
+    func settle(_ late: [Late], drawn: ShellDrawn?, isEnlarged: Bool) async -> [Rect] {
+        let began = ContinuousClock.now
+        return await bus.together(late) { [self] late -> [Rect] in
+            func end(_ latest: Duration) -> ContinuousClock.Instant { began + (drawn?.wait(for: late.shown, latest: latest) ?? latest) }
+            func ask(_ latest: Duration, until limit: ContinuousClock.Instant) async -> AccessibilityBus.Untold {
+                await bus.hurry(late.window, until: limit) { drawn?.hasChanged(in: $0, latest: latest) ?? true }
+            }
+            var isBusy = late.wasBusy || Self.isBusy
+            if !isBusy {
+                let last = end(late.latest.usual)
+                guard last > .now else { return [] }
+                var left = await ask(late.latest.usual, until: last)
+                isBusy = Self.isBusy
+                if left == .places, !isBusy {
+                    try? await Task.sleep(until: min(last, end(AccessibilityBus.placesLate)))
+                    left = await ask(late.latest.usual, until: last)
+                    isBusy = Self.isBusy
+                }
+                if left != .unknown, !isBusy { return [] }
+                if !isBusy {
+                    try? await Task.sleep(until: last)
+                    isBusy = Self.isBusy
+                }
+                if !isBusy { return [] }
+            }
+            try? await Task.sleep(until: end(late.latest.busy))
+            guard late.latest.isAsked, late.shown.contains(where: { drawn?.hasChanged(in: $0, latest: Self.busyFor) ?? true }),
+                  await ask(Self.busyFor, until: .now + .seconds(1)) == .unknown else { return [] }
+            return await outsideFilms(drawn?.changed(in: late.shown, latest: Self.busyFor) ?? late.shown, of: late.window, isEnlarged: isEnlarged)
+        }.flatMap { $0 }
+    }
+
+    /// What of the last picture nobody told of: it was drawn too short a time before it to be in the first reading, and went before the second.
+    func untold(_ drawn: ShellDrawn, in late: [Late], read: Double, isEnlarged: Bool) async -> [Rect] {
+        await bus.together(late) { [self] late -> [Rect] in
+            let places = drawn.untold(in: late.shown, latest: !late.wasBusy && !Self.isBusy ? late.latest.usual : late.latest.isAsked ? Self.busyFor : late.latest.busy, read: read)
+            return await outsideFilms(places, of: late.window, isEnlarged: isEnlarged)
+        }.flatMap { $0 }
+    }
+
+    private func outsideFilms(_ places: [Rect], of window: ShellWindow, isEnlarged: Bool) async -> [Rect] {
+        guard !places.isEmpty else { return [] }
+        return await bus.films(in: window, isEnlarged: isEnlarged).reduce(places) { left, film in left.flatMap { uncovered($0, by: film) } }
     }
 
     /// What is hidden because of whose window it is, and the windows whose password fields are still to be asked for, each with what of it shows.
@@ -428,9 +484,19 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         return look
     }
 
+    /// More is running than there are processors for: everything takes longer.
+    static var isBusy: Bool {
+        let told = (try? String(contentsOfFile: "/proc/stat", encoding: .utf8))?.split(separator: "\n").first { $0.hasPrefix("procs_running ") }
+        return told.flatMap { Int($0.split(separator: " ")[1]) }.map { $0 > ProcessInfo.processInfo.activeProcessorCount } ?? true
+    }
+
     func hidden(in state: ShellState) async -> Hidden {
         let look = Self.look(at: state.windows, own: ownProcessIDs)
         let windows = look.parts.map(\.window)
+        let isBusy = Self.isBusy
+        async let late = bus.together(look.parts) { [bus] part in
+            await bus.lateness(of: part.window).map { Late(window: part.window, shown: part.shown, latest: $0, wasBusy: isBusy) }
+        }
         let answers = await bus.together(look.parts) { [bus] part -> [Rect]? in
             let window = part.window
             if window.isMenu, let holder = await bus.holder(of: window, among: windows, isEnlarged: state.isEnlarged) {
@@ -440,7 +506,9 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
             guard fields == nil, window.isMenu else { return fields }
             return await bus.isClearWithItsWindows(window, isEnlarged: state.isEnlarged) ? [] : nil
         }
-        return Hidden(look, answers: answers)
+        var hidden = Hidden(look, answers: answers)
+        hidden.late = await late.compactMap { $0 }
+        return hidden
     }
 
     // MARK: Changes

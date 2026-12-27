@@ -422,6 +422,125 @@ final class AccessibilityBus: Sendable {
         return told
     }
 
+    /// How late a program usually tells, and how late with other programs in the way, and whether it tells sooner when asked.
+    struct Lateness: Sendable { var usual: Duration, busy: Duration, isAsked: Bool }
+
+    /// How long after something is drawn in a window its program may still be about to tell of it, when that is long. Browsers draw a page first,
+    /// and the more came with it, the later they tell: Chrome took 0.7 s with 2000 lines, and 0.9 s when the computer had no processor to spare.
+    func lateness(of window: ShellWindow) async -> Lateness? {
+        for candidate in Self.alike(await siblings(of: window), window) {
+            switch await toolkit(of: candidate.object) {
+            case "Chromium": return Lateness(usual: .milliseconds(1000), busy: .milliseconds(1500), isAsked: true)
+            case "Gecko": return Lateness(usual: .milliseconds(100), busy: .milliseconds(200), isAsked: false)
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// What a window has yet to tell of what was drawn in it.
+    enum Untold: Sendable { case nothing, places, unknown }
+
+    /// Has Chrome tell at once all it has left to tell of the pages in a window. Asked what is at a point it asks the page there, and before that
+    /// answers it tells everything that changed, unless it is already telling something: that is let through first. A frame of another site is a
+    /// page of its own, asked through the ones around it. Things that only moved may still wait for `placesLate`, so with a password anywhere the
+    /// places are not known.
+    /// - Parameter hasChanged: whether something may be left to tell of what is at a place of the screen.
+    func hurry(_ window: ShellWindow, until limit: ContinuousClock.Instant, hasChanged: @escaping @Sendable (Rect) -> Bool) async -> Untold {
+        let candidates = Self.alike(await siblings(of: window), window)
+        guard candidates.count == 1, let holder = candidates.first, await toolkit(of: holder.object) == "Chromium" else { return .unknown }
+        let layout = window.layout(root: holder.extents)
+        var asked: Set<Accessible> = []
+        async let clear = PageRest.clear(browser: window.pid, until: limit)
+        // A frame may come to be known only after the page around it told of it.
+        for _ in 0..<3 {
+            guard let told = await pages(in: holder.object) else { return .unknown }
+            let left = told.pages.filter { !asked.contains($0.object) && ($0.around.isEmpty || hasChanged(layout.onScreen($0.place))) }
+            guard let threads = await clear else { return .unknown }
+            if left.isEmpty {
+                guard !asked.isEmpty, PageRest.areStill(threads, of: window.pid) else { return .unknown }
+                return told.hasAField ? .places : .nothing
+            }
+            let around = left.reduce(into: Set<Accessible>()) { $0.formUnion($1.around) }, inner = left.filter { !around.contains($0.object) }
+            guard inner.count <= 6 else { return .unknown }
+            for round in 0..<inner.count {
+                // Chrome keeps the last answer alone: the last to be asked is another each time, and then it is seen whether the question got there.
+                let last = inner[round % inner.count], others = inner.filter { $0.object != last.object }
+                guard await PageRest.after(threads, browser: window.pid, until: limit, {
+                    let wereAsked = await self.together(others) { await self.whatIsAt(the: $0) != nil }.allSatisfy { $0 }
+                    return await self.whatIsAt(the: last) != nil && wereAsked
+                }) else { return .unknown }
+                if !last.around.isEmpty { guard let found = await whatIsAt(the: last), await holds(last.object, found) else { return .unknown } }
+            }
+            asked.formUnion(left.map(\.object))
+        }
+        return .unknown
+    }
+
+    /// A page or a frame with one, where it is in its window and the ones it is in.
+    private struct Page: Sendable { var object: Accessible, place: Rect, around: Set<Accessible> }
+
+    private func whatIsAt(the page: Page) async -> Accessible? {
+        // In the middle of a frame is what it has; at the edge of the window is its border.
+        let point = page.around.isEmpty ? Point(x: page.place.minX + 1, y: page.place.minY + 1) : page.place.center
+        return try? await ask(page.object, Interface.component, "GetAccessibleAtPoint", [.int(Int32(point.x)), .int(Int32(point.y)), Self.ofWindow])[0].flatMap(Accessible.init)
+    }
+
+    private func holds(_ page: Accessible, _ object: Accessible) async -> Bool {
+        var current = object
+        for _ in 0..<80 where current != page {
+            guard let parent = await parent(of: current) else { return false }
+            current = parent
+        }
+        return current == page
+    }
+
+    /// For how long Chrome may keep to itself that something moved: half a second since it last told of one that did.
+    static let placesLate = Duration.milliseconds(510)
+
+    /// The pages of a window that show, and whether there is a password in any, seen or not.
+    private func pages(in window: Accessible) async -> (pages: [Page], hasAField: Bool)? {
+        guard let answer = try? await ask(window, Interface.collection, "GetMatches", Self.fieldsAndPages, timeout: .seconds(2)),
+              case let .list(told)? = answer[0], case let objects = told.compactMap(Accessible.init), objects.count == told.count,
+              told.count < Self.mostInAWindow else { return nil }
+        let parts = await together(objects) { ($0, await self.role(of: $0)) }
+        guard !parts.contains(where: { $0.1 == nil }) else { return nil }
+        let documents = Set(parts.filter { $0.1 == AccessibleKind.webDocument }.map(\.0))
+        let pages = await together(Array(documents)) { page -> (shows: Bool, page: Page?) in
+            guard await self.states(of: page)?.contains(.showing) != false else { return (false, nil) }
+            var around: Set<Accessible> = [], current = page
+            for _ in 0..<80 where current != window {
+                guard let parent = await self.parent(of: current) else { return (true, nil) }
+                if documents.contains(parent) { around.insert(parent) }
+                current = parent
+            }
+            guard current == window, let place = await self.extents(of: page), abs(place.minX) < 1e6, abs(place.minY) < 1e6 else { return (true, nil) }
+            return (true, Page(object: page, place: place, around: around))
+        }.filter(\.shows)
+        // One that nobody knows where it is may be anywhere.
+        guard !pages.isEmpty, pages.allSatisfy({ $0.page != nil }) else { return nil }
+        // Of a frame, what shows of it in the ones around. In a few points across there is no field.
+        let places = Dictionary(uniqueKeysWithValues: pages.compactMap { $0.page }.map { ($0.object, $0.place) })
+        let seen = pages.compactMap(\.page).compactMap { page -> Page? in
+            guard let place = page.around.reduce(page.place as Rect?, { left, one in places[one].flatMap { left?.intersection($0) } }) else { return nil }
+            guard page.around.isEmpty || ShellDrawn.mayHoldAField(place) else { return nil }
+            return Page(object: page.object, place: place, around: page.around)
+        }
+        return (seen, parts.contains { $0.1 == AccessibleKind.passwordText })
+    }
+
+    private static let moving = matches([AccessibleKind.animation, AccessibleKind.canvas, AccessibleKind.image, AccessibleKind.progressBar, AccessibleKind.video],
+                                        [.showing], most: 100)
+
+    /// Where a browser says that there are pictures and films, which change by themselves.
+    func films(in window: ShellWindow, isEnlarged: Bool) async -> [Rect] {
+        await together(Self.alike(await siblings(of: window), window)) { candidate in
+            let told = try? await self.ask(candidate.object, Interface.collection, "GetMatches", Self.moving, timeout: .seconds(2))
+            let films = await self.together((told?[0]?.list ?? []).compactMap(Accessible.init)) { await self.browserPart($0, isEnlarged: isEnlarged).place }
+            return films.compactMap { $0 }.map(window.layout(root: candidate.extents).onScreen)
+        }.flatMap { $0 }
+    }
+
     /// What a few questions tell of the passwords in a window of GTK 4. Of the other programs, some leave things out of the list.
     private func verdict(on window: Accessible, toolkit: String) async -> AccessibleListing.Verdict {
         guard toolkit == "GTK" else { return .unsure(passwords: [], unread: []) }

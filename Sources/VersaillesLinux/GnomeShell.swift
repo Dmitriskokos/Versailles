@@ -185,6 +185,9 @@ struct GnomeShell: Sendable {
     /// None while the system asks the person something: that is only for them, and what is behind it waits.
     func state() async throws -> ShellState { try await call("Windows", as: ShellState.self).whenFree() }
 
+    /// What the windows drew around the last picture. Nil from an older extension.
+    func drawn() async -> ShellDrawn? { try? await call("Drawn", as: ShellDrawn.self) }
+
     /// Whether the extension answers this program.
     func answers() async -> Bool { (try? await call("Windows", as: ShellState.self)) != nil }
 

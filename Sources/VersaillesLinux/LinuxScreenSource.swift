@@ -69,14 +69,33 @@ public final class LinuxScreenSource: ScreenSource, @unchecked Sendable {
         let reduced = try await shell.picture(of: area, scale: drawnAt, cursor: config.showsCursor)
         let whole = reduced == nil ? try await shell.picture(cursor: config.showsCursor) : Data()
         times.end("picture")
+        // Nothing to wait for in a page that did not change for a while.
+        let unsure = before.late.isEmpty ? [] : await reader.settle(before.late, drawn: await shell.drawn(), isEnlarged: state.isEnlarged)
+        times.end("wait")
         // An older extension gives all the screens together, in the pixels of the finest one.
         let screens = state.screens.map(\.rect), left = screens.map(\.minX).min()!, top = screens.map(\.minY).min()!
         let place = reduced != nil ? area : Rect(x: left, y: top, width: screens.map(\.maxX).max()! - left, height: screens.map(\.maxY).max()! - top)
         // What moved while the picture was taken, with its window or inside it, is covered where it was and where it is.
         let now = try await shell.state()
         times.end("state again")
-        let secrets = await LinuxAccessibilityReader.Hidden.paint(before: before, after: reader.hidden(in: now))
+        let after = await reader.hidden(in: now)
+        var secrets = unsure + LinuxAccessibilityReader.Hidden.paint(before: before, after: after)
         times.end("read again")
+        // An older extension does not say what was drawn. When this one does not, it may have been anything.
+        if !before.late.isEmpty, reduced != nil {
+            var drawn = await shell.drawn()
+            let read = drawn?.now ?? 0
+            for _ in 0..<3 where drawn?.isComing(until: read) == true {
+                try await Task.sleep(for: .milliseconds(20))
+                drawn = await shell.drawn()
+            }
+            if let drawn {
+                secrets += await reader.untold(drawn, in: before.late, read: read, isEnlarged: state.isEnlarged)
+            } else {
+                secrets += before.late.flatMap(\.shown)
+            }
+        }
+        times.end("drawn")
         // Painted before the second reading, and written down during it.
         let png = await reduced?.value ?? whole
         times.end("rest of the picture")

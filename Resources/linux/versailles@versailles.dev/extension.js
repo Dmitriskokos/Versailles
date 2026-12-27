@@ -14,7 +14,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
 import {WayBack} from './back.js';
 import {Interface, isVirtual} from './ui.js';
-import {WindowNews, box, describe} from './windows.js';
+import {Drawings, WindowNews, box, describe} from './windows.js';
 
 // All that is on the bus for everyone: to ask for the Versailles program, or for its Settings when it is open. Whoever asks gets
 // nothing back, and what the two say to each other never passes there (`channel.js`).
@@ -75,6 +75,7 @@ export default class Versailles extends Extension {
         // Also when the screen locks: nobody uses the computer through here meanwhile.
         this._isOn = false;
         this._letGo();
+        this._forgetDrawings();
         const isLocked = Main.sessionMode.isLocked;
         for (const program of this._programs) program.tell('presence', {here: false, why: isLocked ? 'locked' : 'off'});
         this._development?.destroy();
@@ -146,7 +147,10 @@ export default class Versailles extends Extension {
         // In the overview the windows are drawn small and elsewhere: what is painted over the passwords would miss them.
         await this._leaveOverview(program, false);
         // It paints before it returns, and only the writing goes on after: what we show is not in it, and does not blink.
-        const unseen = paint => this._ui ? this._ui.whileHidden(paint) : paint();
+        const unseen = paint => {
+            program.pictured = GLib.get_monotonic_time();
+            return this._ui ? this._ui.whileHidden(paint) : paint();
+        };
         if (area) {
             const [x, y, width, height] = area, {FORCE_CURSORS, NO_CURSORS} = Clutter.PaintFlag;
             const texture = unseen(() => global.stage.paint_to_content(new Mtk.Rectangle({x, y, width, height}), scale, null,
@@ -186,6 +190,7 @@ export default class Versailles extends Extension {
             this._news?.destroy();
             this._news = isWatched ? new WindowNews((kind, details) => { for (const program of this._watchers) program.tell(kind, details); }) : null;
         }
+        if (isWatched) this._rememberDrawings();
         // The keys that joined the ones of the shortcut are heard here too.
         const on = isWatched || !!this._ui?.isShortcutDown || !!this._ui?.wantsEscape;
         if (on === !!this._captured) return;
@@ -198,6 +203,25 @@ export default class Versailles extends Extension {
             return Clutter.EVENT_PROPAGATE;
         });
         this._waitForActivity();
+    }
+
+    /** What the windows draw is remembered while a program watches or takes pictures, and for a moment after. */
+    _rememberDrawings() {
+        this._drawings ??= new Drawings();
+        if (this._forgetting) GLib.source_remove(this._forgetting);
+        this._forgetting = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 5000, () => {
+            if (this._watchers.size > 0) return GLib.SOURCE_CONTINUE;
+            this._forgetting = 0;
+            this._forgetDrawings();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _forgetDrawings() {
+        if (this._forgetting) GLib.source_remove(this._forgetting);
+        this._forgetting = 0;
+        this._drawings?.destroy();
+        this._drawings = null;
     }
 
     _waitForActivity() {
@@ -296,6 +320,8 @@ const NOW = () => Math.floor(GLib.get_monotonic_time() / 1000) >>> 0;
 const METHODS = {
     /** Every window, the one in front first, with the screens and the mouse, all at the same instant. */
     Windows() {
+        // Pictures come after it.
+        this._rememberDrawings();
         const primary = Main.layoutManager.primaryIndex;
         return {
             windows: global.get_window_actors().reverse().map(describe),
@@ -309,6 +335,11 @@ const METHODS = {
 
     /** It got to the end of its opening. */
     Opened(_none, program) { if (program === this._app) this._wayBack.opened(); },
+
+    /** When the last picture of this program was painted, and what the windows drew before and after it, in microseconds. */
+    Drawn(_none, program) {
+        return {now: GLib.get_monotonic_time(), pictured: program.pictured ?? 0, ...this._drawings?.told ?? {since: GLib.get_monotonic_time(), drawn: []}};
+    },
 
     Watch({on}, program) {
         this._watchers[on ? 'add' : 'delete'](program);

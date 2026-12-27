@@ -69,7 +69,9 @@ func main() async throws {
         let times = option("--times", in: &arguments).flatMap(Int.init)
         guard let file = arguments.first else { throw Refused(words: help) }
         if let times {
-            let source = LinuxScreenSource(reader: reader)
+            // As while a request runs: the shell tells then what the windows do.
+            let source = LinuxScreenSource(reader: reader), activity = Task { for await _ in LinuxInputDriver().userActivityWithPoint {} }
+            defer { activity.cancel() }
             for number in 1...max(1, times) {
                 let frame = try await source.capture(CaptureConfiguration(
                     maxDimension: 768, format: .jpeg(quality: 0.55), idleFPS: 1, activeFPS: 1, changeThreshold: 0, excludeOwnWindows: true, showsCursor: false))
