@@ -115,6 +115,17 @@ import VersaillesRuntime
         #expect(engine.textPlace(in: chat, after: "escreve oi", wasInFront: true) == nil)
     }
 
+    /// Which of two editors with the same name is meant nobody knows: nothing is written in either. Opening one goes on as everywhere.
+    @Test func twoEditorsWithTheSameNameAreADoubt() {
+        let apps = ["org.example.a", "org.example.b"].map {
+            InstalledApp(displayName: "Editor \($0.suffix(1))", bundleID: $0, path: "/usr/share/applications/\($0).desktop", alternateNames: ["Bloco"], writesText: true)
+        }
+        func engine(_ apps: [InstalledApp]) -> FastPathEngine { FastPathEngine(appResolver: InstalledAppResolver(apps: apps, aliases: [:]), system: .linux) }
+        #expect(engine(apps).textPlace(in: "escreve bom dia no Bloco") == nil)
+        #expect(engine([apps[0]]).textPlace(in: "escreve bom dia no Bloco")?.application?.bundleID == "org.example.a")
+        #expect(InstalledAppResolver(apps: apps, aliases: [:]).tiedApplications(for: "Bloco").isEmpty)
+    }
+
     /// A program the person names that is not installed is just words: the assistant cannot know it was
     /// a program ("escreve reunião no escritório", "escreve bom dia no EditorQueNaoExiste" with no such
     /// program installed or in the table).

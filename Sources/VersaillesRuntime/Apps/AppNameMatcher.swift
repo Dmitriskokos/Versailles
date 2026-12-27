@@ -246,30 +246,19 @@ public struct AppNameMatcher: Sendable {
         return match(input)
     }
 
+    /// Every installed app that has `input` for a whole name, also where `match` settles for one of them.
+    public func apps(called input: String) -> [InstalledApp] {
+        let query = Self.normalize(input)
+        guard !query.isEmpty else { return [] }
+        return indexedApps.filter { entry in entry.names.contains { $0.text == query } }.map(\.app)
+    }
+
     /// The installed apps that answer equally well to `input` when `match` found none for that reason alone: the
     /// name is the start (or one whole word, or the same letters) of several apps' names and nothing sets one
     /// above the others ("System" for "System Settings" and "System Information"). Empty when `match` found an
     /// app, when no app answers, and when the doubt is only of spelling (a tie between near misses is for
     /// `similarApps`). Sorted by display name; the apps that share one name are told apart by their labels.
     public func tiedApps(for input: String, limit: Int = 3) -> [InstalledApp] {
-        // Two programs with the very same spoken name are a tie even when a tolerant tier would pick
-        // one by standing or order: asking for that name alone cannot say which is meant. On the Mac and on Windows
-        // `matchExact` settles it.
-        let query = Self.normalize(input)
-        if HostSystem.current == .linux, !query.isEmpty {
-            let exact = indexedApps.filter { entry in
-                entry.names.contains { $0.text == query }
-            }
-            let distinct = Set(exact.map(\.app.bundleID))
-            if distinct.count > 1 {
-                let ordered = exact.sorted {
-                    let names = $0.app.displayName.localizedCaseInsensitiveCompare($1.app.displayName)
-                    if names != .orderedSame { return names == .orderedAscending }
-                    return Self.isBefore($0.app, $1.app)
-                }
-                return ordered.prefix(limit).map { present(Candidate(entry: $0, quality: 0), guessed: true) }
-            }
-        }
         guard case let .tied(candidates) = lookup(input) else { return [] }
         let ordered = candidates.sorted {
             let names = $0.entry.app.displayName.localizedCaseInsensitiveCompare($1.entry.app.displayName)

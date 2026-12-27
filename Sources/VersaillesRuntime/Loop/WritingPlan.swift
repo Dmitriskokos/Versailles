@@ -294,11 +294,11 @@ enum WritingPlan: Hashable {
 
     /// The field of several lines the person is in, when it is the one they named. Told by its role, its name, its window and its
     /// application, never by what it holds; never one that searches or that may hold a secret, nor a terminal (`FieldFinder`).
-    static func editor(on observation: ObservationUpdate?, named place: WritingRequest.Place?, system: HostSystem = .current) -> ScreenElement? {
+    static func editor(on observation: ObservationUpdate?, named place: WritingRequest.Place?) -> ScreenElement? {
         guard let observation, let field = FieldFinder.focused(on: observation.snapshot), isEditor(field, app: observation.snapshot.app),
               isOfTheFront(field, on: observation), observation.metadata?.focusedElement.map({ $0.id == field.id }) != false else { return nil }
         guard case let .named(name)? = place, !anyEditor.contains(name) else { return field }
-        return calls(field, name, on: observation.snapshot, system: system) ? field : nil
+        return calls(field, name, on: observation.snapshot) ? field : nil
     }
 
     private static func isOfTheFront(_ field: ScreenElement, on observation: ObservationUpdate) -> Bool {
@@ -329,11 +329,8 @@ enum WritingPlan: Hashable {
     static func isEmpty(_ field: ScreenElement) -> Bool { field.value.map { $0.isEmpty || $0 == ObservationValuePolicy.hiddenValueMarker(for: "") } == true }
 
     /// Whether the field, its window or its application says it is `name`.
-    private static func calls(_ field: ScreenElement, _ name: String, on snapshot: AccessibilitySnapshot, system: HostSystem) -> Bool {
-        // On Linux the document's own title is no one's name: a window called "Pluma.txt" in some other editor
-        // must not take what was asked for Pluma. Only the field's own words and the application count.
-        let titles = system == .linux ? [] : [field.title, snapshot.windowTitle]
-        let told = (titles + [field.label, field.placeholder, field.help, snapshot.app.name, snapshot.app.bundleID]).compactMap { $0 }
+    private static func calls(_ field: ScreenElement, _ name: String, on snapshot: AccessibilitySnapshot) -> Bool {
+        let told = [field.title, field.label, field.placeholder, field.help, snapshot.windowTitle, snapshot.app.name, snapshot.app.bundleID].compactMap { $0 }
         let words = TextNormalizer.normalize(told.joined(separator: " ")).split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let kind = kinds.first(where: { $0.names.contains(name) }) else {
             // The name of an application or of a site.

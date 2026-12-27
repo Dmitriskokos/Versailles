@@ -3534,7 +3534,7 @@ public actor SessionCoordinator {
             // "Resume essa página nas notas" too is for a new note, and not for the one the application opens on.
             if isANewRequest, turnRequestedNewItem == nil, transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker,
                let asked = FastPathEngine(appResolver: applicationResolver, system: system).placeForWhatIsShown(in: transcript.text),
-               WritingPlan.editor(on: currentObservation, named: .named(asked.name), system: system) == nil { turnRequestedNewItem = asked.kind }
+               WritingPlan.editor(on: currentObservation, named: .named(asked.name)) == nil { turnRequestedNewItem = asked.kind }
 
             // A request about a position or a control of a player whose controls are hidden: the pointer brings
             // them back and the screen is read again, before anyone decides on it.
@@ -10624,7 +10624,7 @@ public actor SessionCoordinator {
         let isInApplication = !place.isOnlyInApplication || place.application.map { Self.sameApplication(currentObservation?.snapshot.app, Self.reference(to: $0)) } == true
         // On Linux "escreve X no Mousepad" is of that application: a new item there, never the one already open,
         // whatever its field looks like. Only a place that is not of one application may go to the cursor.
-        let isThere = !(system == .linux && place.isOnlyInApplication) && !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name), system: system) != nil
+        let isThere = !(system == .linux && place.isOnlyInApplication) && !place.name.isEmpty && isInApplication && WritingPlan.editor(on: currentObservation, named: .named(place.name)) != nil
         var text = ItemText(title: place.title)
         switch place.content {
         case let .words(words):
@@ -10874,7 +10874,7 @@ public actor SessionCoordinator {
         let engine = FastPathEngine(appResolver: applicationResolver), instruction = engine.withoutTheCall(transcript.text), locale = transcript.locale
         let writer = dependencies.router as? any DirectTextWriting
         var text = text, there: FieldText?
-        let field = WritingPlan.editor(on: currentObservation, named: asked.place, system: system)
+        let field = WritingPlan.editor(on: currentObservation, named: asked.place)
         if asked.kind == .remake || asked.kind == .goOn, let field { there = await dependencies.executor.text(in: field) }
         // What is written again is what is there now.
         var isThere = false
@@ -11400,7 +11400,7 @@ public actor SessionCoordinator {
     /// Whether `text`, which `asked` would be about, is in another note, another tab or another field, and the one the person is in holds
     /// another text: the words are then of what is there. One they changed with their own hands is still that text, told by most of its words.
     private func isElsewhere(_ text: RecentConversation.Text, for asked: WritingRequest) async -> Bool {
-        guard asked.kind == .remake || asked.kind == .goOn, text.app != nil, let field = WritingPlan.editor(on: currentObservation, named: asked.place, system: system),
+        guard asked.kind == .remake || asked.kind == .goOn, text.app != nil, let field = WritingPlan.editor(on: currentObservation, named: asked.place),
               let there = await dependencies.executor.text(in: field), !there.whole.allSatisfy(\.isWhitespace) else { return false }
         let left = await textThere(text, for: asked)
         guard left.isThere, let own = left.text else { return !TextChange.isMostly(text.whole, in: there.whole) }
