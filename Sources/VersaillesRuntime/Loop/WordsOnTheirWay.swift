@@ -42,6 +42,9 @@ public final class WordsOnTheirWay: @unchecked Sendable {
 
     // MARK: Whoever reads them
 
+    /// When `said` was written, against `now`; nil once it was read.
+    func number(of said: Transcript) -> UInt64? { lock.withLock { transcripts[Words(said)] } }
+
     public func isRead(_ ticket: Ticket?) {
         if let ticket { change { waiting.remove(ticket.number) } }
     }

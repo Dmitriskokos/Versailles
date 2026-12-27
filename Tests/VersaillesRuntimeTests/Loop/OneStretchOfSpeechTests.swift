@@ -326,10 +326,136 @@ struct OneStretchOfSpeechTests {
         await bench.end(turn)
     }
 
+    // MARK: Words that come when their question is over
+
+    /// How the question ended with the words still on their way.
+    enum End: String, CaseIterable { case refused, declined, approved, stopped }
+    /// Every way in which words get to the session with no question named: `answer(_:to:)` and the stop-only microphone name theirs.
+    static let waysIn: [(way: Way?, start: Start)] = [Way.openMicrophone, .byName, .shortcut].flatMap { way in Start.known(to: way).map { (way, $0) } } + [(nil, .words)]
+
+    /// `words`, begun with the question on the screen, or sent when they are typed.
+    private static func sayUnderTheQuestion(_ words: String, _ way: Way?, _ start: Start, in bench: Bench) async throws -> Said {
+        if let way { return try await begin(words, way, start, in: bench) }
+        let typed = bench.said(words, .typed, conversation: nil), coordinator = bench.coordinator
+        coordinator.isComing(typed)
+        return Said { await coordinator.runTurn(transcript: typed) }
+    }
+
+    /// The question is over, and the turn that asked it too, before the words of `said` get there.
+    private static func endTheQuestion(_ end: End, _ turn: Task<Void, Never>, in bench: Bench) async throws {
+        let question = try #require(await bench.coordinator.pendingQuestion)
+        switch end {
+        case .refused: await bench.coordinator.heard(bench.said("não", conversation: nil))
+        case .declined: await bench.coordinator.resolveConfirmation(id: question, approved: false)
+        case .approved: await bench.coordinator.resolveConfirmation(id: question, approved: true)
+        case .stopped: await bench.coordinator.interrupt(source: .voice)
+        }
+        await turn.value
+        #expect(await waitUntil { await bench.coordinator.pendingQuestion == nil })
+    }
+
+    /// What was asked for after `said` got there, besides the first request. A new request asks its own question, which nobody answers.
+    private static func asksFor(_ said: Said, in bench: Bench) async -> [String] {
+        let isOver = Box(false)
+        let delivery = Task {
+            await said.deliver()
+            isOver.value = true
+        }
+        #expect(await waitUntil {
+            let asked = await bench.overlay.confirmationRequests.count, isResting = await !bench.coordinator.hasTurn
+            return asked > 1 || isOver.value && isResting
+        })
+        let asked = await bench.router.routedTranscripts.dropFirst().map(\.text)
+        await bench.coordinator.stop()
+        await delivery.value
+        return asked
+    }
+
+    @Test("an answer that comes when its question is over is no request, however it is said and however the question ended", arguments: waysIn, End.allCases)
+    func theQuestionIsOver(said: (way: Way?, start: Start), end: End) async throws {
+        for words in ["pode apagar", "sim", "Pode apagar, por favor."] {
+            let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask()
+            bench.time.advance(by: .seconds(1))
+            let yes = try await Self.sayUnderTheQuestion(words, said.way, said.start, in: bench)
+            bench.time.advance(by: .milliseconds(500))
+            try await Self.endTheQuestion(end, turn, in: bench)
+            bench.time.advance(by: .milliseconds(300))
+            #expect(await Self.asksFor(yes, in: bench) == [], "\(words)")
+            #expect(await bench.overlay.confirmationRequests.count == 1, "\(words): nobody is asked again")
+            #expect(await bench.executor.executedSteps.count == (end == .approved ? 1 : 0), "\(words)")
+        }
+    }
+
+    @Test("what is asked for after the answer is done, without the answer", arguments: waysIn)
+    func moreThanTheAnswer(way: Way?, start: Start) async throws {
+        let bench = Bench(["Excluir permanentemente"]), turn = await bench.ask()
+        bench.time.advance(by: .seconds(1))
+        let yes = try await Self.sayUnderTheQuestion("pode apagar, e abre o Safari", way, start, in: bench)
+        bench.time.advance(by: .milliseconds(500))
+        try await Self.endTheQuestion(.refused, turn, in: bench)
+        #expect(await Self.asksFor(yes, in: bench) == ["abre o Safari"])
+    }
+
+    @Test("the same words said with no question on the screen are a request, soon after one too", arguments: waysIn, [true, false])
+    func noQuestionThere(said: (way: Way?, start: Start), isAfterOne: Bool) async throws {
+        let bench = Bench(["Excluir permanentemente"])
+        if isAfterOne {
+            let turn = await bench.ask()
+            bench.time.advance(by: .seconds(1))
+            try await Self.endTheQuestion(.declined, turn, in: bench)
+            // Told by nothing, they may still be of the question for a while.
+            bench.time.advance(by: said.start == .nobodyKnows ? SessionCoordinator.longestToWrite : .milliseconds(700))
+        } else {
+            #expect(await bench.coordinator.pendingQuestion == nil)
+            let first = Task { await bench.coordinator.runTurn(transcript: bench.said("resolve as minhas mensagens", .shortcut, conversation: nil)) }
+            await bench.asked(1)
+            await bench.coordinator.interrupt(source: .voice)
+            await first.value
+            bench.time.advance(by: .seconds(60))
+        }
+        let request = try await Self.sayUnderTheQuestion("pode apagar", said.way, said.start, in: bench)
+        bench.time.advance(by: .milliseconds(500))
+        #expect(await Self.asksFor(request, in: bench).count == 1)
+    }
+
+    @Test("what was typed to a question that is over says nothing to the next one")
+    func typedToTheOneBefore() async throws {
+        let bench = Bench(["Enviar", "Excluir permanentemente"]), turn = await bench.ask()
+        let first = try #require(await bench.coordinator.pendingQuestion)
+        let yes = try await Self.sayUnderTheQuestion("sim", nil, .words, in: bench)
+        await bench.coordinator.resolveConfirmation(id: first, approved: true)
+        #expect(await bench.runs(1))
+        await bench.asked(2)
+        await yes.deliver()
+        #expect(await waitUntil {
+            let isTold = await !bench.overlay.hints.isEmpty, ran = await bench.executor.executedSteps.count
+            return isTold || ran > 1
+        })
+        #expect(await bench.overlay.hints == [Self.line(.saidBeforeTheQuestion)])
+        #expect(await bench.executor.executedSteps.count == 1)
+        await bench.end(turn)
+    }
+
+    @Test("a stop said to a question that was clicked meanwhile still stops what it let run")
+    func aStopIsNoLateAnswer() async throws {
+        let running = LoopLatch(), bench = Bench(["Excluir permanentemente"], running: running), turn = await bench.ask()
+        bench.time.advance(by: .seconds(1))
+        let stop = try await Self.sayUnderTheQuestion("cancela", .shortcut, .words, in: bench)
+        let question = try #require(await bench.coordinator.pendingQuestion)
+        await bench.coordinator.resolveConfirmation(id: question, approved: true)
+        #expect(await running.waitUntilEntered())
+        #expect(await bench.coordinator.pendingQuestion == nil)
+        let stopping = Task { await stop.deliver() }
+        #expect(await waitUntil { await bench.coordinator.wasStopped })
+        await running.open()
+        await stopping.value
+        await bench.end(turn)
+    }
+
     // MARK: How it is said and answered
 
     /// Words that began, to be handed over once they were said.
-    private struct Said { var deliver: () async -> Void }
+    private struct Said: Sendable { var deliver: @Sendable () async -> Void }
 
     private static func line(_ reason: AnswerSetAside) -> String {
         let isPortuguese = SpokenMessages.isPortuguese()

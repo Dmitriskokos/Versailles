@@ -269,6 +269,8 @@ O que é bloqueado continua bloqueado, com qualquer resposta. O que se digita ap
 
 **O “sim” espera o que já foi ouvido** (`WordsOnTheirWay`). Cada microfone tem o seu reconhecedor, e o que se digita não tem nenhum: um “não” já escrito por um deles pode estar a caminho quando o “sim” de outro vai valer. Quem escreve as palavras avisa antes de entregá-las, e a sessão diz quando as leu. Um “sim” que ia aprovar espera até não faltar nenhuma, no máximo 2 segundos. Se for uma recusa, ela ganha. Se passar o limite, ou se o microfone fechou com palavras que ninguém leu, o “sim” não vale, e a pílula pede de novo: “Ouvi outra fala junto”. O que um reconhecedor ainda não escreveu ninguém tem como saber: se for uma recusa, ela só vale quando chega.
 
+**A resposta que chega tarde não é pedido** (`SessionCoordinator.pastQuestion`). O que se começou a dizer com uma pergunta na tela, ou se digitou com ela ali, é daquela pergunta, por mais tarde que chegue. Se ela já acabou, por recusa, clique, tempo ou parada, e a fala é só uma resposta (“sim”, “pode apagar”, “pode apagar, por favor”), ela é jogada fora: quem disse não não é perguntado outra vez. Se a fala pede mais (“pode apagar, e abre o Safari”), só o resto vira pedido. Sem saber quando a fala começou, vale o que chega até 2 segundos depois do fim da pergunta. “Pode apagar” dito sem pergunta na tela continua sendo pedido, e “cancela” continua parando o que estiver rodando.
+
 **“Há uma chamada?” é perguntado sempre**, também sem som nenhum e antes de olhar o som. Uma chamada que passou durante a resposta conta como chamada.
 
 **O prazo é o do relógio.** Passado o prazo, a pergunta não aprova mais nada, nem pelo clique, e não ganha mais tempo, mesmo que o aviso de fim ainda não tenha rodado.

@@ -116,6 +116,17 @@ struct AnswerGateTests {
         #expect(wronglyAsked.isEmpty, "\(wronglyAsked.count): \(wronglyAsked.prefix(5))")
     }
 
+    @Test("what is left after the answer a sentence opens with", arguments: [
+        ("pode apagar", ""), ("Sim.", ""), ("ok", ""), ("confirma", ""), ("sim, pode apagar", ""), ("pode apagar, por favor", ""), ("não", ""), ("sim, mas não", ""),
+        ("yes, go ahead", ""), ("pode apagar, e abre o Safari", "abre o Safari"), ("Pode apagar. Que horas são?", "Que horas são?"),
+        ("pode apagar e depois abre o Safari", "abre o Safari"), ("sim abre o Safari", "abre o Safari"), ("sim, pode apagar, e abre o Safari", "abre o Safari"),
+        ("yes, and open Safari", "open Safari"), ("pode apagar o arquivo de ontem", nil), ("pode abrir o Safari", nil), ("confirmar presença no evento", nil),
+        ("pode apagar, mas só o de ontem", nil), ("não, abre o Safari", nil), ("abre o Safari", nil), ("apaga o arquivo", nil),
+    ] as [(String, String?)])
+    func afterTheAnswer(text: String, rest: String?) {
+        #expect(ConfirmationMatcher.afterTheAnswer(in: text, to: nil) == rest)
+    }
+
     @Test("with something heard and still to be read, no yes counts, and the rest is as it was", arguments: origins)
     func moreOnItsWay(origin: RequestOrigin) {
         for time in Time.allCases {

@@ -281,6 +281,16 @@ public actor SessionCoordinator {
         }
     }
 
+    /// A question that is over. What was said while it was there was said to it, however late it gets here.
+    private struct PastQuestion {
+        var id: UUID
+        var act: ItemAct?
+        var since: ContinuousClock.Instant
+        var until: ContinuousClock.Instant
+        /// What was written meanwhile, by the numbers of `WordsOnTheirWay`: after the first and up to the last.
+        var heard: (after: UInt64, upTo: UInt64)
+    }
+
     /// When a question was first on the screen, told by who drew it.
     private final class ShownMoment: @unchecked Sendable {
         private let lock = NSLock()
@@ -537,6 +547,11 @@ public actor SessionCoordinator {
     private var pendingConfirmation: PendingConfirmation?
     /// The last question that ended, and how: an answer that comes late is told from one that was already given.
     private var endedQuestion: (id: UUID, outcome: ConfirmationOutcome, act: ItemAct?)?
+    /// The last questions that ended, the latest at the end. An answer that comes late may be to one of them.
+    private var pastQuestions: [PastQuestion] = []
+    private static let pastQuestionsKept = 8
+    /// How long after a question ended words may still come that were said to it, when nobody knows when they began.
+    static let longestToWrite: Duration = .seconds(2)
     /// The listening for "pare" that an answer with the shortcut held closed, to open again after it.
     private var stopListeningPaused: (transcript: Transcript, generation: UInt64)?
     /// The shortcut is held over a question: its microphone is the only one.
@@ -1450,6 +1465,9 @@ public actor SessionCoordinator {
     /// What ran last was stopped, and nothing began since: true from the first moment of the stop.
     public var wasStopped: Bool { lastInterruptedGeneration == activeTurnGeneration }
 
+    /// A request runs (read by tests).
+    var hasTurn: Bool { activeTurnTask != nil }
+
     /// Returns whether a confirmation request is currently pending.
     public var hasPendingConfirmation: Bool {
         pendingConfirmation != nil
@@ -1709,7 +1727,15 @@ public actor SessionCoordinator {
     ) async {
         // Before anything is waited for: a refusal waits for nothing.
         if !hasStopped, let question, question == pendingConfirmation?.id { heard(transcript) }
+        let number = dependencies.onTheirWay?.number(of: transcript)
         dependencies.onTheirWay?.isRead(transcript)
+        var span = span, past: PastQuestion?
+        if let pending = pendingConfirmation {
+            // Written before it was asked, as what was typed to the one before: it answers this one no more than words said then.
+            if let number, number <= pending.heardBefore { span.hadBegun = min(span.hadBegun ?? pending.since, pending.since) - SpeechSpan.slack }
+        } else if question == nil {
+            past = pastQuestion(for: transcript, during: span, number: number)
+        }
         // Words in doubt that were left before their turn began, too.
         guard !hasStopped else { return diagnose("transcript dropped: the session is closed") }
         if transcript.isFinal { (openingToTakeBack, openingBefore) = (openingBefore.map { (transcript.id, $0) }, nil) }
@@ -1901,8 +1927,17 @@ public actor SessionCoordinator {
             case .goesOn: break
             case .turnOver: return
             }
-        } else if let question, ConfirmationMatcher.isAnswer(transcript.text, to: endedQuestion?.id == question ? endedQuestion?.act : nil) {
-            return diagnose("confirmation answer ignored reason=theQuestionIsGone")
+        } else if question != nil || past != nil && !stops, whichOne == nil,
+                  let rest = afterTheAnswer(in: transcript, to: (past ?? pastQuestions.last { $0.id == question })?.act) {
+            // Said to a question that is over, it is no request: who said no would be asked again.
+            diagnose("confirmation answer ignored reason=theQuestionIsGone more=\(!rest.text.isEmpty)")
+            await dependencies.router.cancelSpeculation()
+            guard rest.text.isEmpty else {
+                return await processIncomingTranscript(rest, awaitCompletion: awaitCompletion, saidTo: nil, createdItemApplication: createdItemApplication, during: span)
+            }
+            // What stopped says so for a moment, and then goes away by itself.
+            if activeTurnTask == nil, pendingConfirmation == nil, state != .interrupted { await endRequestWithNothingToDo() }
+            return
         }
 
         await take(
@@ -2170,6 +2205,38 @@ public actor SessionCoordinator {
                 || pending.act?.isCorrected(by: words) == true else { return transcript }
         var transcript = transcript
         (transcript.text, transcript.origin) = (ConfirmationMatcher.refusal(before: words, in: transcript.text) ?? words, .wakePhrase)
+        return transcript
+    }
+
+    /// The question that was on the screen when `transcript` was said, and that is over. `number`: when it was written, for whoever keeps
+    /// count (`WordsOnTheirWay`): what is typed has no other time. When nobody knows when it was said, only words that ask for nothing are
+    /// of the question: "comenta no post da Débora: boa semana", right after another comment on it, is the next request.
+    private func pastQuestion(for transcript: Transcript, during span: SpeechSpan, number: UInt64?) -> PastQuestion? {
+        let isKnown = span.began != nil && transcript.earliestStart != nil
+        guard var past = pastQuestions.last(where: { asked in
+            if let number, number > asked.heard.after, number <= asked.heard.upTo { return true }
+            guard transcript.origin != .typed else { return false }
+            // The shortcut may have gone down long before the words, which then have no time of their own.
+            if let began = span.began, transcript.earliestStart != nil || began >= asked.since {
+                let first = min(began, span.hadBegun ?? began)
+                return first + SpeechSpan.slack >= asked.since && first - SpeechSpan.slack <= asked.until
+            }
+            let hadBegun = span.hadBegun ?? timeSource.now()
+            return hadBegun >= asked.since && hadBegun < asked.until + Self.longestToWrite
+        }) else { return nil }
+        if !isKnown, number.map({ $0 <= past.heard.upTo }) != true { past.act = nil }
+        return past
+    }
+
+    /// What `transcript` says besides an answer, empty when it says nothing else; nil when it opens with no answer.
+    private func afterTheAnswer(in transcript: Transcript, to act: ItemAct?) -> Transcript? {
+        let words = WakePhraseDetector(settings: .load()).wordsAfterTheName(in: transcript.text)
+        guard let rest = ConfirmationMatcher.afterTheAnswer(in: words ?? transcript.text, to: act) else { return nil }
+        var transcript = transcript
+        func count(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+        if let times = transcript.wordTimes, times.count == count(transcript.text) + 1 { transcript.wordTimes = times.suffix(count(rest) + 1) }
+        transcript.text = rest
+        if words != nil, transcript.origin == .openMicrophone { transcript.origin = .wakePhrase }
         return transcript
     }
 
@@ -9261,6 +9328,7 @@ public actor SessionCoordinator {
         }
 
         endedQuestion = (request.id, outcome, act)
+        noteTheEnd(of: request.id)
         turnAsked.append(act)
         Task { await quiet?.end() }
         overlayTask.cancel()
@@ -9329,8 +9397,17 @@ public actor SessionCoordinator {
     private func resolveConfirmation(_ id: UUID, _ outcome: ConfirmationOutcome) {
         guard let pending = pendingConfirmation, pending.id == id, let continuation = pending.continuation else { return }
         pendingConfirmation?.continuation = nil
+        noteTheEnd(of: id)
         continuation.yield(outcome == .approved && isOver(id) ? .expired : outcome)
         continuation.finish()
+    }
+
+    /// From the moment it is answered: the turn that asked may take a while to know.
+    private func noteTheEnd(of id: UUID) {
+        guard let pending = pendingConfirmation, pending.id == id, pastQuestions.last?.id != id else { return }
+        pastQuestions.append(PastQuestion(id: id, act: pending.act, since: pending.since, until: timeSource.now(),
+                                          heard: (pending.heardBefore, dependencies.onTheirWay?.now ?? pending.heardBefore)))
+        if pastQuestions.count > Self.pastQuestionsKept { pastQuestions.removeFirst() }
     }
 
     private func cancelPendingConfirmation() {

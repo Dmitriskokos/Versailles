@@ -40,7 +40,7 @@ struct AnswerToItsOwnQuestionTests {
     }
 
     struct Bench {
-        let time: ManualTimeSource, playback = Playback(), executor = FakeStepExecutor(), listener: FakeStopListener
+        let time: ManualTimeSource, playback = Playback(), executor: FakeStepExecutor, listener: FakeStopListener
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), coordinator: SessionCoordinator
         /// Held, the check of who is at the computer waits for it. The same for the measure of a voice.
         let presence = Box<LoopLatch?>(nil), measuring = Box<LoopLatch?>(nil), silencing = Box<LoopLatch?>(nil), voice = FakeVoiceIO()
@@ -48,10 +48,19 @@ struct AnswerToItsOwnQuestionTests {
         let onTheirWay = WordsOnTheirWay()
         /// What the microphone makes of any words.
         let measure = Box<MeasuredVoice?>(.room)
+        /// What was asked for, in the words that got there.
+        let router: FakeTurnRouter
         private let observer: FakeObserver, screen: ObservationUpdate
 
         /// `labels`: the buttons the plan clicks, one after the other. Each asks.
-        init(_ labels: [String], silences: Bool = false) {
+        /// `running`: held, a step runs until it opens.
+        init(_ labels: [String], silences: Bool = false, running: LoopLatch? = nil) {
+            executor = running.map { latch in
+                FakeStepExecutor { step in
+                    await latch.enterAndWait()
+                    return ActionExecutionResult(step: step, outcome: .success, duration: .zero, effectApplied: true)
+                }
+            } ?? FakeStepExecutor()
             let time = ManualTimeSource()
             (self.time, listener) = (time, FakeStopListener(now: time.source.now, onTheirWay: onTheirWay))
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
@@ -64,9 +73,10 @@ struct AnswerToItsOwnQuestionTests {
             let read = ObservationUpdate(snapshot: snapshot, generation: 1, metadata: ObservationMetadata(
                 focusedApp: app, elementOwners: Dictionary(uniqueKeysWithValues: buttons.map { ($0.id, app) }), containsScreenReadText: true))
             (screen, observer) = (read, FakeObserver(snapshot: snapshot, reobserveHandler: { _, _ in read }))
+            router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) }
             coordinator = SessionCoordinator(
                 dependencies: .init(
-                    router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) },
+                    router: router,
                     gate: SafetyStepGate(confirmationTimeout: .seconds(3_600), preferencesStore: InMemoryConfirmationPreferencesStore()),
                     executor: executor, observer: observer, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                     stopListener: listener, mediaPlayback: playback, soundSilencer: silences ? Silencer(playback: playback, isSlow: silencing) : nil,

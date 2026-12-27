@@ -100,6 +100,31 @@ public enum ConfirmationMatcher: Sendable {
         return !isRefusal(text) && (approvalPhrases.contains { words.hasPrefix($0 + " ") } || isAnswer(text))
     }
 
+    /// What is asked for in `text` after the answers it opens with: "abre o Safari" of "pode apagar, e abre o Safari", and nothing of "sim, pode
+    /// apagar" and "pode apagar, por favor". Nil when it opens with none, or goes on to say what it would approve ("pode apagar, mas só o de
+    /// ontem"). A refusal with more is read whole: "não, o de ontem".
+    static func afterTheAnswer(in text: String, to act: ItemAct?) -> String? {
+        let whole = Courtesy.without(text, isWhole: true)
+        if isAnswer(whole, to: act) || ["ok", "okay"].contains(normalize(whole)) { return "" }
+        let words = text.split { !$0.isLetter && !$0.isNumber }
+        for count in stride(from: min(words.count - 1, longestAnswer), to: 0, by: -1) {
+            let answer = String(text[..<words[count - 1].endIndex])
+            guard isAnswer(answer, to: act), !isRefusal(answer) else { continue }
+            let pause = text[words[count - 1].endIndex..<words[count].startIndex].contains { ",;:.!?\u{2026}".contains($0) }
+            let more = words[count...].drop { joiners.contains(normalize(String($0))) }
+            // "Pode apagar o arquivo" is all one sentence. "Sim" is never the beginning of an order.
+            guard pause || more.count < words.count - count || ["sim", "yes"].contains(normalize(answer)) else { continue }
+            guard let first = more.first else { return "" }
+            guard !limits.contains(normalize(String(first))) else { return nil }
+            let rest = String(text[first.startIndex...])
+            return afterTheAnswer(in: rest, to: act) ?? rest
+        }
+        return nil
+    }
+
+    private static let joiners: Set<String> = ["e", "and", "depois", "entao", "ai", "then"]
+    private static let limits: Set<String> = ["mas", "so", "apenas", "somente", "menos", "exceto", "but", "only", "just", "except"]
+
     /// "Não. Versailles, sim": what refuses in `text` before `answer`, which was said after the name. In one breath, it is a no.
     static func refusal(before answer: String, in text: String) -> String? {
         guard let place = text.range(of: answer, options: .backwards) else { return nil }
