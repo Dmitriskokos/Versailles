@@ -80,7 +80,8 @@ public struct PaymentReading: Sendable {
 
         let isReady = has(.card, .chosen)
         let words = sentences.indices.filter { mine.contains(sentences[$0].index, of: sentences[$0].page) && Self.isNear(sentences[$0].frame, button.frame) }.map { warnings.word(of: sentences[$0], at: $0) }
-        if words.contains(.warning) || (isPaidHere || isReady) && words.contains(.terms) { return .charges }
+        if words.contains(.warning) || (isPaidHere || isReady) && words.contains(.terms) && says != .adds { return .charges }
+        if says == .adds { return .no }
         if says == .isATrial, isReady || sentences.contains(where: { mine.contains($0.index, of: $0.page) && $0.texts.contains(where: PaidFollow.sells) }) { return .charges }
         if says == .buys, isReady { return .charges }
         // "Aceitar" under "Usamos cookies", over the page of a product. In an e-mail with a receipt, "Arquivar" is about the e-mail.
@@ -117,7 +118,7 @@ public struct PaymentReading: Sendable {
     public func mayHideAPayment(at target: TargetContext, byReturn: Bool) -> Bool {
         guard let pressed = target.element, !target.editsDocuments else { return false }
         let says = Self.says(at: target, byReturn: byReturn), mine = inReach(of: pressed)
-        guard says != .leads else { return false }
+        guard says != .leads, says != .adds else { return false }
         return !target.sensitiveFlows.isDisjoint(with: [.checkout, .banking]) || signs.contains { [.total, .card, .chosen, .way, .named].contains($0.kind) && mine.contains($0) }
             || !byReturn && (says != .unknown || PurchaseClick.mayPay(pressed) || PurchaseClick.hasNoName(pressed))
     }
@@ -138,6 +139,9 @@ public struct PaymentReading: Sendable {
         }
         return nil
     }
+
+    /// Whether `target` only adds to the order: an amount and a card beside it are not about it.
+    public static func onlyAdds(_ target: TargetContext) -> Bool { target.element.map { PurchaseClick.says($0, on: target) == .adds } == true }
 
     /// Whether `target` is a trial, which charges later.
     public static func isATrial(_ target: TargetContext) -> Bool { target.element.map { PurchaseClick.says($0, on: target) == .isATrial } == true }

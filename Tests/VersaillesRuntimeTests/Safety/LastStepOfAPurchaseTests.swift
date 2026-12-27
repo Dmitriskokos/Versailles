@@ -287,4 +287,21 @@ struct LastStepOfAPurchaseTests {
         let found = SafetyGate().evaluate(step: step, context: SafetyContext(target: target, now: Date()), taint: .clean, asksBefore: ConfirmationPreferences.default.asksBefore, requestText: "clica em continuar")
         #expect(found.verdict == .confirm && found.voiceConfirmationAllowed && found.risk == .high && found.reasons.contains(.payment))
     }
+
+    // MARK: What only adds to the order, and what spends under another name
+
+    private static let paidWith: [(String, Double)] = [("Total: R$ 542,00", 60), ("Visa •••• 4242", 100)]
+    private static func at(_ name: String, _ place: ButtonsOfAPurchase.Place, _ texts: [(String, Double)]) async -> Answer {
+        await answer(Screen(control: control(name, place), texts: texts), "clica em \(name)")
+    }
+
+    @Test(arguments: ["Adicionar bagagem · R$ 149", "Adicionar seguro viagem · R$ 89", "Adicionar gorjeta de R$ 15", "Adicionar seguro", "Add bag $30", "Add insurance"])
+    func anExtraAsksOnlyWhereItChargesAtOnce(_ name: String) async {
+        for place in [ButtonsOfAPurchase.Place.checkout, .page] {
+            #expect(await Self.at(name, place, Self.paidWith) == .runs, "\(place)")
+            for notice in ["Você será cobrado agora.", "O valor é cobrado agora no seu cartão salvo.", "You will be charged now."] {
+                #expect(await Self.at(name, place, Self.paidWith + [(notice, 40)]) == .pays, "\(place) \(notice)")
+            }
+        }
+    }
 }

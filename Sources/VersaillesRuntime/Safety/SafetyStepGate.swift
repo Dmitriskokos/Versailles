@@ -567,7 +567,7 @@ public struct SafetyStepGate: StepGate {
         let mayPay = isPressed && PaymentReading.matters(at: target, byReturn: typesReturn)
         let payment = mayPay ? input.snapshot.map { input.reading.payment(in: $0, focus: focusedSnapshotElement) } : nil
         let hasBill = !typesReturn && target.isInsidePage && !target.editsDocuments && target.sensitiveFlows.isDisjoint(with: [.messaging])
-            && payment?.group != nil && payment?.group == element?.parent
+            && payment?.group != nil && payment?.group == element?.parent && !PaymentReading.onlyAdds(target)
         let reading = hasBill ? nil : payment?.reading, seen = payment?.elements
         // The rest of the screen is worth reading only when it may decide: for a step that sends, with the question off.
         if let snapshot = input.snapshot {

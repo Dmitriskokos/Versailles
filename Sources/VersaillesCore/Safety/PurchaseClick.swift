@@ -39,7 +39,7 @@ enum PurchaseClick {
         }
         // Where one pays, a name that nobody knows may be the one that does. In a box that asks to pay, so may "Pronto".
         let says = says(element, place, target)
-        return isInABox ? says != .leads : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .goesOn, .agrees].contains(says)
+        return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .goesOn, .agrees].contains(says)
     }
 
     private static func exchangesMoney(_ name: String) -> Bool {
@@ -139,6 +139,8 @@ enum PurchaseClick {
     enum Says {
         /// It clearly looks, goes back, chooses, or goes to a step that it names: "Ver resumo", "Entrega expressa", "Confirmar endereço", "Ir para o pagamento".
         case leads
+        /// "Adicionar seguro", "Add bag": one more line in the order, which only a warning beside it turns into a charge.
+        case adds
         /// "Continuar", "Próximo", an arrow: the next step, whatever it is.
         case goesOn
         /// "OK", "Sim", "Pronto": yes to what the screen says.
@@ -165,6 +167,7 @@ enum PurchaseClick {
         let isDrawn = [.group, .image, .staticText, .cell, .row].contains(element.role)
             && parts(of: element).contains { $0.count <= 3 && opening(of: $0).first.map(finishing.union(submitting).union(paying).union(buying).contains) == true && contacts.union(confirming).union(messages).isDisjoint(with: $0) }
         guard isDrawn || [.button, .link, .menuItem, .other].contains(element.role) else { return .leads }
+        if !place.isBank, addsAnExtra(element) { return .adds }
         // The product in the summary of the order.
         if element.role == .link, place.isPriced { return .leads }
         var written = [element.title, element.label].compactMap { $0.map(ShortcutHint.removed) }.filter { !$0.isEmpty }
@@ -185,9 +188,7 @@ enum PurchaseClick {
         if all.contains(where: { buys(opening(of: $0)) }) { return .buys }
         // Only the first letters of a word are left of it.
         if all.isEmpty { return .unknown }
-        let orders = all.flatMap { part in
-            part.contains("cookies") ? [] : part.split(whereSeparator: joining.contains).map { opening(of: Array($0)) }.filter { !$0.isEmpty }
-        }
+        let orders = orders(in: all.filter { !$0.contains("cookies") })
         // "OK", "Sim", the number of a page. "Eu quero" and "R$ 49,90" take it.
         if orders.isEmpty {
             guard !place.isPriced, all.allSatisfy(wanting.isDisjoint) else { return .unknown }
@@ -200,6 +201,17 @@ enum PurchaseClick {
             return goesElsewhere ? .leads : .unknown
         }
         return found.contains(.goesOn) ? .goesOn : found.contains(.agrees) ? .agrees : .leads
+    }
+
+    private static func orders(in parts: [[String]]) -> [ArraySlice<String>] {
+        parts.flatMap { $0.split(whereSeparator: joining.contains).map { opening(of: Array($0)) } }.filter { !$0.isEmpty }
+    }
+
+    /// Only that order: "Adicionar seguro e pagar" also pays, and "Add to bag" puts in the cart.
+    private static func addsAnExtra(_ element: ScreenElement) -> Bool {
+        let found = orders(in: parts(of: element))
+        guard found.count == 1, let order = found.first, let verb = order.first, adding.contains(verb) else { return false }
+        return !["ao", "na", "no", "to", "in"].contains(order.dropFirst().first) && !extras.isDisjoint(with: order.dropFirst())
     }
 
     private static func says(_ order: ArraySlice<String>, _ place: Place) -> Says {
@@ -390,6 +402,8 @@ enum PurchaseClick {
     ]
     /// At the end of a button that subscribes, how often it charges, or that it is at once: "Subscribe yearly", "Subscribe free trial".
     private static let byTime: Set<String> = ["monthly", "yearly", "annually", "weekly", "mensalmente", "anualmente", "trial", "now"]
+    private static let adding = ActionVerbs.forms(["adicionar", "incluir"]).union(["add"])
+    private static let extras: Set<String> = ["bagagem", "bagagens", "mala", "malas", "bag", "bags", "baggage", "luggage", "seguro", "protecao", "insurance", "protection", "gorjeta", "gorjetas", "tip"]
     private static let moving = ActionVerbs.forms(["transferir"]).union(["transfer"])
     private static let moved: Set<String> = ["arquivo", "arquivos", "foto", "fotos", "dados", "chamada", "ligacao", "file", "files", "photos", "data", "call"]
     private static let sending = ActionVerbs.forms(["enviar", "mandar"]).union(["send"])
