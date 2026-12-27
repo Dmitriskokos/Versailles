@@ -403,14 +403,17 @@ public struct LiveSpeechRequest: Hashable, Sendable {
     public var application: FastPathApplication?
     /// For a final turn: clauses already done while the person spoke and left out of it.
     public var skippedClauses: Int
+    /// The early clause that this one undoes: with that one never started, this one is not run either.
+    public var takesBack: UUID?
 
     public init(kind: Kind, detail: String, clause: LiveSpeechClauseKind = .other,
-                application: FastPathApplication? = nil, skippedClauses: Int = 0) {
+                application: FastPathApplication? = nil, skippedClauses: Int = 0, takesBack: UUID? = nil) {
         self.kind = kind
         self.detail = detail
         self.clause = clause
         self.application = application
         self.skippedClauses = skippedClauses
+        self.takesBack = takesBack
     }
 
     /// What an early clause did, in the person's terms ("Opened Notes"); nil when there is no short way to say it.
@@ -716,7 +719,7 @@ public struct LiveSpeechCoordinator: Sendable {
     public mutating func poll() -> [LiveSpeechRequest] {
         guard !finished, let lastChange,
               segmentEnded || lastChange.duration(to: now()) >= stabilityDelay else { return [] }
-        let unread = segmenter
+        let unread = segmenter, last = acted.last
         // A request that ends in a word that may go on waits for the next words, or for a pause.
         let isCut = lastWordMayGoOn && !segmentEnded && lastChange.duration(to: now()) < LiveSpeechSegmenter.pauseDelay
         source.said = (date(of: wordsSince ?? lastChange), date(of: now()))
@@ -734,6 +737,11 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         let paused = createsAfterPause && !speaksAgain
             && lastChange.duration(to: now()) >= LiveSpeechSegmenter.pauseDelay
+        switch volumeGoesOn(in: lastPartial, isOver: false) {
+        case .stillSaid: return []
+        case let .another(back): return [back].compactMap(\.self) + poll()
+        case .no: break
+        }
         if let windows = placeWindows(isOver: paused, isCut: isCut) { return windows }
         let ingested = segmenter.ingestTokens(lastPartial)
         if !paused, let tail = ingested.tail, classify(tail.text, lastActionLine: lastLocalActionLine).isStop,
@@ -768,7 +776,7 @@ public struct LiveSpeechCoordinator: Sendable {
                 ? (paused ? pausedStop(tail) : nil)
                 : isCut ? tailOfWholeWords(tail) : completed(tail).flatMap { immediate($0, clause: classify($0.text, lastActionLine: lastLocalActionLine)) }
                     ?? stableTailOpening(tail, paused: paused) ?? reversibleTailClause(tail)
-                    ?? (segmentEnded ? fullScreenTailClause(tail) : nil)
+                    ?? (segmentEnded ? markedTailClause(tail) : nil)
                     ?? (paused ? pausedTailClause(tail) : nil)
             if let opening {
                 segmenter.consumeTail()
@@ -781,7 +789,7 @@ public struct LiveSpeechCoordinator: Sendable {
         }
         let read = segmenter.consumedWords.count
         if read != unread.consumedWords.count { wordsSince = LiveSpeechTokens(lastPartial).words.count > read ? lastChange : nil }
-        return requests
+        return stoppingTheVolume(requests, after: last)
     }
 
     /// The name of the application and the beginning of a place open it; the side, said later, only moves its window
@@ -822,6 +830,67 @@ public struct LiveSpeechCoordinator: Sendable {
         let before = SpokenWindow.prefix(of: tokens.text(of: 0..<(words.count - 1)), using: fastPath)
         // "Na direita nã…": whole without it, and it may take the side back.
         return before.last?.isBegun == true ? before : windows.filter { !$0.isBegun }
+    }
+
+    private enum VolumeGoesOn {
+        case no, stillSaid
+        /// The clause asks for something else: what takes the step back, or nil when a number says where the volume ends anyway.
+        case another(LiveSpeechRequest?)
+    }
+
+    /// "Aumenta o volume" ran at the first pause, and the person went on with it: "para 50", "um pouco", "do Spotify". The clause is then
+    /// read whole, as if none of it had run. `isOver`: `text` is the final.
+    private mutating func volumeGoesOn(in text: String, isOver: Bool) -> VolumeGoesOn {
+        guard !hasDeferred, let ran = acted.last, case let .volume(steps)? = ran.intent, volumeBack(steps) != nil else { return .no }
+        let read = segmenter.consumedWords, start = read.count - ran.segment.words.count
+        let tokens = LiveSpeechTokens(text), words = tokens.words
+        guard start >= 0, Array(read[start...]) == ran.segment.words, words.count > start, words.starts(with: read[..<start]) else { return .no }
+        let isAsRead = words.starts(with: read)
+        // A partial that writes other words waits for the final.
+        guard isAsRead ? words.count > read.count && !LiveSpeechSegmenter.connectors.contains(words[read.count]) : isOver else { return .no }
+        let end = LiveSpeechSegmenter.clauseEnd(in: tokens, from: start)
+        if isAsRead, end <= read.count { return .no }
+        guard isOver || end < words.count else { return .stillSaid }
+        let whole = classify(tokens.text(of: start..<end), lastActionLine: ran.lineBefore)
+        if whole.intent == ran.intent {
+            if isAsRead {
+                acted[acted.count - 1].segment = LiveSpeechSegment(text: tokens.text(of: start..<end), words: Array(words[start..<end]))
+                segmenter.consumed = Array(words[..<end])
+            }
+            return .no
+        }
+        var isNumbered = false
+        if case let .press(combo)? = whole.action { isNumbered = combo.systemSetting != nil }
+        // The final wrote something else there: the usual reading of a final tells what. "Baixa" for "abaixa" is the same step.
+        let isSameStep = end >= read.count && classify(tokens.text(of: start..<read.count), lastActionLine: ran.lineBefore).intent == ran.intent
+        if !isAsRead, !isNumbered, !isSameStep { guard case .volume? = whole.intent else { return .no } }
+        acted.removeLast()
+        saidActionLine = ran.lineBefore
+        segmenter.consumed = Array(words[..<start])
+        return .another(isNumbered ? nil : volumeBack(ran))
+    }
+
+    /// "Aumenta o volume… cancela": the stop, and then the step back. `last`: what ran before these words.
+    private func stoppingTheVolume(_ requests: [LiveSpeechRequest], after last: Acted?) -> [LiveSpeechRequest] {
+        guard case .stop? = requests.first?.kind, let last, let back = volumeBack(last) else { return requests }
+        return [requests[0], back] + requests.dropFirst()
+    }
+
+    private func volumeBack(_ ran: Acted) -> LiveSpeechRequest? {
+        guard case let .volume(steps)? = ran.intent, let order = volumeBack(steps) else { return nil }
+        return LiveSpeechRequest(kind: .immediate(Self.transcript(order, like: source)), detail: localizedText("Ajustando a tela", "Adjusting the screen"),
+                                 clause: .screen, takesBack: ran.transcriptID)
+    }
+
+    /// The order that undoes `steps` of the volume, for the sizes with a word.
+    private func volumeBack(_ steps: Int) -> String? {
+        let isEnglish = source.locale.hasPrefix("en"), verb = isEnglish ? "turn \(steps > 0 ? "down" : "up") the volume" : steps > 0 ? "abaixa o volume" : "aumenta o volume"
+        return switch abs(steps) {
+        case 1: verb + (isEnglish ? " a bit" : " um pouco")
+        case 2: verb
+        case 4: verb + (isEnglish ? " a lot" : " bastante")
+        default: nil
+        }
     }
 
     /// The requests in `partial`, after which the person paused.
@@ -1130,11 +1199,16 @@ public struct LiveSpeechCoordinator: Sendable {
         return immediate(tail, clause: clause)
     }
 
-    /// "tela cheia" waits for the recognizer's mark of a pause, not for the longer one.
-    private mutating func fullScreenTailClause(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
+    /// "tela cheia" and "aumenta o volume" wait for the recognizer's mark of a pause, not for the longer one.
+    private mutating func markedTailClause(_ tail: LiveSpeechSegment) -> LiveSpeechRequest? {
         let clause = classify(tail.text, lastActionLine: lastLocalActionLine)
-        guard case .fullScreen? = clause.intent else { return nil }
-        return immediate(tail, clause: clause)
+        switch clause.intent {
+        case .fullScreen: return immediate(tail, clause: clause)
+        // "Aumenta o volume do" goes on. Without the shortcut, who called by name ends the sentence with half a second of silence.
+        case let .volume(steps) where createsAfterPause && tail.words.last.map(Self.closingWords.contains) == true && volumeBack(steps) != nil:
+            return immediate(tail, clause: clause)
+        default: return nil
+        }
     }
 
     private static func isWhole(_ clause: Reading, words: [String]) -> Bool {
@@ -1301,7 +1375,8 @@ public struct LiveSpeechCoordinator: Sendable {
             source.said = (date(of: wordsSince ?? lastChange ?? now()), date(of: now()))
             placed = placeWindows(isOver: true) ?? []
         }
-        return placed + finalRequests(for: transcript)
+        if case let .another(back?) = volumeGoesOn(in: transcript.text, isOver: true) { placed.append(back) }
+        return placed + stoppingTheVolume(finalRequests(for: transcript), after: acted.last)
     }
 
     private func finalRequests(for transcript: Transcript) -> [LiveSpeechRequest] {

@@ -314,7 +314,7 @@ final class InvocationLiveSpeech {
 
     func enqueue(_ requests: [LiveSpeechRequest]) {
         guard !requests.isEmpty else { return }
-        var incoming: [LiveSpeechRequest] = []
+        var incoming: [LiveSpeechRequest] = [], neverStarted: [LiveSpeechRequest] = []
         for request in requests.flatMap(stoppingWhatItTakesBack) {
             switch request.kind {
             case .immediate, .clauseTurn, .deferred: ShortcutTrace.log("live: clause ready kind=\(request.clause.rawValue)")
@@ -324,6 +324,7 @@ final class InvocationLiveSpeech {
             switch request.kind {
             case .stop:
                 // Never queued: behind the turn running it would arrive when there is nothing left to stop.
+                neverStarted = (queue + incoming).filter(Self.isEarlyClause)
                 incoming.removeAll(where: Self.isEarlyClause)
                 stop()
             case .corrected:
@@ -334,6 +335,7 @@ final class InvocationLiveSpeech {
                 if dropped > 0 { ShortcutTrace.log("live: correction dropped queued=\(dropped)") }
                 incoming.append(request)
             default:
+                if let undone = request.takesBack, neverStarted.contains(where: { if case let .immediate(said) = $0.kind { said.id == undone } else { false } }) { continue }
                 incoming.append(request)
             }
         }
