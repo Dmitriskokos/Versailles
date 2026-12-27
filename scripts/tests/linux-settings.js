@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 import {Settings, installStyle} from '../../Resources/linux/settings-view.js';
-import {keysIn} from '../../Resources/linux/settings-art.js';
+import {gleam, guideGlass, keysIn} from '../../Resources/linux/settings-art.js';
 import {Rows, placesMoved} from '../../Resources/linux/settings-rows.js';
 
 Adw.init();
@@ -27,6 +27,8 @@ function bounds(text) {
 const voice = bounds('Voice'), general = bounds('General'), version = bounds('Version');
 if (voice.get_y() !== general.get_y() || voice.get_x() >= general.get_x() || general.get_y() >= version.get_y())
     throw new Error('Both sections must sit side by side above the selected page');
+const written = words[0].get_pango_context();
+if (written.load_font(written.get_font_description()).describe().get_family() !== 'Adwaita Sans') throw new Error('The window has the face that comes with it');
 
 /** Draws one description again and says where each word is. */
 function draw(description, page, height = 554) {
@@ -71,6 +73,16 @@ const bySaying = words.find(w => w.label === 'Or hold the keys');
 check(bySaying.has_css_class('caption') && bySaying.accessible_role === Gtk.AccessibleRole.STATUS && bounds('Test').get_y() < bounds('Or hold the keys').get_y() && bounds('Or hold the keys').get_y() < bounds('History').get_y(), 'The test by voice is under its button');
 const history = [...all(window.content, Gtk.Switch)][0];
 check(Gtk.test_accessible_has_property(history, Gtk.AccessibleProperty.DESCRIPTION) && bounds('Only here').get_y() > bounds('History').get_y(), 'What it does is under the switch, and said with it');
+
+// With a voice, it asks to speak: what to say, large, the keys, and a card with what was heard. The other way is a small link.
+const speaking = surface => `window\tSetup\nsetup\t6\t7\tStep\t316\tLast\tHold the keys and say:\nrequest\t“Open it”\ncolumn\tleft\nrow\t\t\t\tbare\nbutton\twelcome.demo\tWithout speaking\tquiet\ncolumn\tright\nkeys\tCtrl\tSpace\nrow\tHold to start\tThen let go\tmicrophone\t${surface}`;
+draw(speaking('said'), null);
+const role = text => words.find(w => w.label === text).accessible_role;
+check(words.find(w => w.label === '“Open it”').has_css_class('to-say') && bounds('Hold the keys and say:').get_y() < bounds('“Open it”').get_y(), 'What to say is large, under how to say it');
+check([...all(window.content, Gtk.Button)].find(b => b.name === 'welcome.demo').has_css_class('link'), 'The way without speaking is small');
+check(role('Hold to start') === Gtk.AccessibleRole.STATUS && words.find(w => w.label === 'Hold to start').get_ancestor(Gtk.ListBoxRow).has_css_class('heard-card'), 'The card says what changed');
+draw(speaking('heard'), null);
+check(role('Hold to start') !== Gtk.AccessibleRole.STATUS, 'It does not talk over the person');
 
 // The capsule that divides a page is at the left, and the button after it at the right. A note stays under what it explains.
 draw('window\tExample\npage\tparts\tParts\ntabs\tpart\tb\ta\tFirst\tb\tSecond\nbutton\tadd\tAdd\ticon\nnote\tWhat it is\nrow\tAlpha\tOne\t\tline\nhandle\tmove:a\tUp\tDown\n'
@@ -158,11 +170,59 @@ check(named('key').text === 'invented-key', 'A key that was typed stays in its f
 draw(secretPage(0, 'c'), 'keys');
 draw(secretPage(1, 'd'), 'keys');
 check(named('key').text === '', 'A key does not come back after the program let it go');
+const noField = detail => `window\tExample\npage\tkeys\tKeys\t${detail}\nrow\tNo field\n${close}`;
 named('key').text = 'invented-key';
 named('key').emit('activate');
-draw(`window\tExample\npage\tkeys\tKeys\nrow\tNo field\n${close}`, 'keys');
+draw(noField('made before the program heard it'), 'keys');
 draw(secretPage(1, 'e'), 'keys');
-check(named('key').text === '', 'A key does not stay after its field is gone');
+check(named('key').text === 'invented-key', 'A key just said is still there when its field comes back');
+draw(noField('f'), 'keys');
+draw(secretPage(1, 'g'), 'keys');
+check(named('key').text === '' && !named('key').placeholder_text.includes('Paste'), 'One that was heard does not stay after its field is gone, and the field says that there is one');
+draw(secretPage(0, 'h'), 'keys');
+check(named('key').placeholder_text === 'Paste it', 'With none typed the field asks for one');
+named('key').text = 'invented-key';
+named('key').emit('activate');
+draw(noField('i'), 'keys');
+draw(secretPage(0, 'j').replace('row\tKey', 'group\tAnother provider\nrow\tKey'), 'keys');
+check(named('key').text === '', 'The field of another provider does not get it');
+draw(secretPage(1, 'k'), 'keys');
+check(named('key').text === '', 'Nor does it come back after that');
+
+// The window goes down to its widest row and no further.
+const least = () => window.content.measure(Gtk.Orientation.HORIZONTAL, -1)[0];
+draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\ngroup\tOffline\tNo internet\twords\nrow\tModel\tFast.\tvoice\nstatus\taccent\trecommended for this computer\nbutton\tget\tDownload\n${close}`, 'voices');
+check(words.find(w => w.label === 'recommended for this computer').get_layout().get_line_count() === 1, 'What is recommended is in one line where there is room');
+settings.drawn.get('voices').layout(true);
+check(least() <= 320, `What is recommended goes to another line before it is cut, not ${least()}`);
+settings.drawn.get('voices').layout(false);
+draw(`window\tExample\npage\tkeys\tKeys\npage\tvoices\tVoices\nrow\tTest\nbutton\tpaid\tA real call, which may cost a few cents more\n${close}`, 'voices');
+check(least() > 320 && window.width_request === least(), 'The window is as wide as its widest row at least');
+draw(noField('l'), 'keys');
+// The toolkit ends the program when it lays the buttons at the bottom in less than they take.
+const complaints = [];
+GLib.log_set_writer_func((_level, fields) => {
+    const message = new TextDecoder().decode(fields.MESSAGE);
+    if (message.includes('size_allocate')) complaints.push(message);
+    return GLib.LogWriterOutput.HANDLED;
+});
+window.content.allocate(1, 554, -1, null);
+GLib.log_set_writer_default();
+check(!complaints.length, `Nothing is laid in less than no room: ${complaints}`);
+window.content.allocate(864, 554, -1, null);
+
+// The glass can be asked to draw before its window is on the screen, or with no window at all.
+for (const isInside of [false, true]) {
+    const all = guideGlass(new Gtk.Label({label: 'Inside'})), glass = all.get_child(), around = isInside ? new Gtk.Window({child: all}) : null;
+    all.allocate(400, 300, -1, null);
+    const snapshot = new Gtk.Snapshot();
+    glass.vfunc_snapshot(snapshot);
+    check(glass.get_width() === 400 && !snapshot.to_node(), 'It waits for the window');
+    around?.destroy();
+}
+
+// The rim of the guide shines most where its edge looks at the light, and what is inside it does not.
+check(gleam(516, 1, 0, -1, 1) > 0.8 && gleam(60, 1, 0, -1, 1) < 0.4 && gleam(516, 24, 0, -1, 24) < 0.001, 'The rim shines over its light');
 
 // What is said on the page has its links after it, and its note near.
 draw(`window\tExample\npage\tkeys\tKeys\nrow\tIt needs a key.\t\t\tbare\nrow\t\tGet a key:\t\tbare\nbutton\tget\tExample\tlink\nnote\tOne is free.\nrow\tAlpha\tOne\t\tline\nbutton\tprovider.edit:a\tEdit\n${close}`, 'keys');
@@ -173,6 +233,42 @@ check(before.get_y() - needs.get_y() - needs.get_height() <= 8 && bounds('One is
 // Every row of the step of the voice keeps its name, and only the wave has none.
 draw('window\tSetup\nsetup\t3\t7\tStep\t268\tVoice\tChoose one.\nrow\t\t\t\tbare\nlevel\nbutton\ttest\tTest\nrow\tModel\tFast\tvoice\nbutton\tget\tDownload\nrow\t\tSilent\t\tbare\nswitch\tsilent\t1\t\t\tleft', null);
 check(bounds('Model').get_x() > 48 + 268 && place(named('silent')).get_x() < bounds('Silent').get_x(), 'The models and the switch are there');
+
+// All of a provider is in one card, with what goes for all of them after it, as `WindowsSettings+Providers.swift` says it.
+const editor = (address, typed = 0) => `window\tExample\npage\tproviders\tProviders\ntabs\tprovider.tab\tb\ta\tOne\tb\tTwo\nbutton\tprovider.add\tAdd\ticon\t\t\uE710\nrow\t\tWho decides\t\tbare\nrow\tOmega\t\nbutton\tprovider.back\tList\tback\t\nswitch\tprovider.edit.enabled\t1\t\tActive\n`
+    + (typed ? '' : 'row\t\t\t\tflow\nstatus\tkey\tKey saved\n') + `row\t\t${address}\t\tjoined\nrow\t\t\t\tjoined\nsecret\tprovider.edit.key\t${typed}\tNew key\nrow\t\tKept here\t\tjoined\nrow\t\t\t\tflow\nbutton\tprovider.keyPage:a\tGet a key\tlink\t\n`
+    + 'row\t\t\t\tjoined\ntext\tprovider.edit.model\talpha-1\t260\tModel\tModel\nbutton\tprovider.edit.models\tList models\t\t\nrow\t\t\t\tflow\nbutton\tprovider.edit.save\tSave\tmain\t\nbutton\tprovider.edit.test\tTest\t\t\nstatus\tsmall\tTesting saves\n'
+    + `row\t\t\t\tflow\nbutton\tprovider.edit.paidTest\tTest with money\t\t\nrow\t\tThey hear you\t\tbare\n${close}`;
+draw(editor('https://example.test/v1'), 'providers', 900);
+const inCard = name => named(name).get_ancestor(Gtk.ListBoxRow), theCard = inCard('provider.back'), keyField = place(named('provider.edit.key')), nameField = place(named('provider.edit.model'));
+check(['provider.edit.enabled', 'provider.edit.key', 'provider.keyPage:a', 'provider.edit.model', 'provider.edit.save', 'provider.edit.paidTest'].every(name => inCard(name) === theCard), 'The editor is one card');
+check(!inCard('provider.add') && !words.find(w => w.label === 'Who decides').get_ancestor(Gtk.ListBox) && bounds('Who decides').get_y() < place(theCard).get_y(), 'The tabs and what they are for stay over the card');
+check(!words.find(w => w.label === 'They hear you').get_ancestor(Gtk.ListBox) && bounds('They hear you').get_y() > place(named('provider.edit.paidTest')).get_y(), 'What goes for all of them is after the card');
+check(place(named('provider.back')).get_x() < bounds('Omega').get_x() && place(named('provider.edit.enabled')).get_x() < bounds('Active').get_x() && Math.abs(middle(bounds('Active')) - middle(bounds('Omega'))) < 2, 'The way back, the name and the switch are in one line');
+check(Gtk.test_accessible_has_property(named('provider.back'), Gtk.AccessibleProperty.LABEL) && [...all(named('provider.back'), Gtk.Label)][0].get_prev_sibling(), 'The way back has its arrow and its name');
+check(words.find(w => w.label === 'Active').get_layout().get_line_count() === 1, 'The word of the switch is never cut in two');
+const edges = place(theCard);
+check(edges.get_x() + edges.get_width() - bounds('Active').get_x() - bounds('Active').get_width() < 20 && place(named('provider.back')).get_x() - edges.get_x() < 20, 'The switch ends the line, and the way back begins it');
+check(keyField.get_width() > 760 && bounds('Kept here').get_y() > keyField.get_y() && place(named('provider.edit.models')).get_x() > nameField.get_x() + nameField.get_width(), 'The key takes the width, and the model leaves room for its button');
+check(['provider.keyPage:a', 'provider.edit.save', 'provider.edit.paidTest'].every(name => place(named(name)).get_x() === place(named('provider.back')).get_x()), 'What has no words of its own goes from the left');
+check(place(named('provider.edit.save')).get_x() < place(named('provider.edit.test')).get_x() && bounds('Testing saves').get_x() > place(named('provider.edit.test')).get_x(), 'Whoever saves comes first, and what the test does last');
+// The name of the field is the same for all of them: a key stays with the provider it was typed for.
+named('provider.edit.key').text = 'invented-key';
+named('provider.edit.key').emit('activate');
+draw(editor('https://example.test/v1', 1), 'providers', 900);
+check(named('provider.edit.key').text === 'invented-key', 'The key stays in its field when the card says less');
+draw(editor('https://other.test/v1', 1), 'providers', 900);
+check(named('provider.edit.key').text === '', 'The key does not go to another provider with the same name');
+
+// The form of a new one, with its login: the code of the browser is large and read by its own words, and who is in is in one line.
+const adding = (...lines) => [`window\tExample\npage\tproviders\tProviders\nrow\tSigma\t\nbutton\tprovider.back\tBack\t\t`, ...lines, 'row\t\tThey hear you\t\tbare', close].join('\n');
+draw(adding('row\t\t\t\tflow', 'status\tcode\tWXYZ-1234\tCheck W X Y Z', 'row\t\tCheck it there\t\tjoined', 'row\t\t\t\tflow', 'button\tagain\tOpen again\t\t', 'button\tcancel\tCancel\t\t'), 'providers', 900);
+const code = words.find(w => w.label === 'WXYZ-1234');
+check(code.has_css_class('code') && Gtk.test_accessible_has_property(code, Gtk.AccessibleProperty.LABEL) && bounds('WXYZ-1234').get_height() > 1.4 * bounds('Check it there').get_height(), 'The code is large, with words of its own for a screen reader');
+check(place(named('provider.back')).get_x() > bounds('Sigma').get_x() + bounds('Sigma').get_width() && place(named('cancel')).get_x() > place(named('again')).get_x() && place(named('again')).get_y() === place(named('cancel')).get_y(), 'What gives the form up is at the end of its title, and the buttons are side by side');
+draw(adding('row\tSigned in\tExample account\tcheck\tjoined', 'button\tout\tSign out\t\t', 'row\t\tUse it to write\t\tjoined', 'switch\tuse\t1\t\t\tleft', 'row\tModel\t\t\tinline', 'list\tmodel\tb\t260', 'item\ta\talpha', 'item\tb\tbeta'), 'providers', 900);
+check(Math.abs(middle(place(named('out'))) - middle(place(words.find(w => w.label === 'Signed in').get_ancestor(Adw.WrapBox)))) < 2 && place(named('out')).get_x() > bounds('Signed in').get_x() + 300, 'The way out is at the end of the line of who is in');
+check(place(named('use')).get_x() < bounds('Use it to write').get_x() && bounds('Model').get_x() < place(named('model')).get_x() && place(named('model')).get_x() - bounds('Model').get_x() - bounds('Model').get_width() < 12, 'A switch goes before its words, and a list right after them');
 
 // What no choice changes is written on the page, with no card, under its lock.
 draw(`window\tExample\npage\tasking\tAsking\ngroup\tAsk before\nrow\tSend\tA message\nswitch\tsend\t1\t\tAsk\nnote\tFor what you asked\ngroup\tAlways blocked\t\tlock\nrow\t\tPasswords\t\tbare\nnote\tNobody turns it off\n${close}`, 'asking');
@@ -205,11 +301,13 @@ check(!named('words.add').sensitive, 'There is nothing to add yet');
 named('words').text = 'Notion';
 check(named('words.add').sensitive, 'What was written can be added');
 named('words').emit('activate');
+named('words').text = 'GitHub, Figma,';
+check(!named('words').text && !named('words.add').sensitive, 'A comma ends the word, and the field is ready for the next one');
 
-// The shortcut in use is said once: by the keys, and in the setup beside the title too.
-const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tok\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
+// The shortcut in use is said by the keys, and at the end of the title.
+const taking = '\nkeys\tCtrl\tSpace\nrow\tHold it\nstatus\tcurrent\tCtrl+Space\nrecorder\tshortcut\tClick\tPress\twide\tAny';
 draw(`window\tExample\npage\tshortcut\tShortcut${taking}\n${close}`, 'shortcut');
-check(!words.some(w => w.label === 'Ctrl+Space'), 'The page of the shortcut does not repeat it');
+check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The page of the shortcut says it beside the title');
 draw(`window\tSetup\nsetup\t5\t7\tStep\t316\tShortcut\tHold it.${taking}`, null);
 check(Math.abs(middle(bounds('Ctrl+Space')) - middle(bounds('Hold it'))) <= 2, 'The setup says it beside the title');
 

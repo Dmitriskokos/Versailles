@@ -127,6 +127,11 @@ public enum WakeSettingsText {
         let hearsPortuguese = locale.hasPrefix("pt")
         switch reason {
         case .microphonePermission:
+            // GNOME asks no program outside a sandbox for the microphone, and has no page of it in Privacy: without it, there is none.
+            if system == .linux {
+                return pick("Ainda não posso ouvir: ligue um microfone e escolha-o em Configurações, Som, Dispositivo de entrada.",
+                            "I can’t listen yet: connect a microphone and choose it in Settings, Sound, Input Device.", preferredLanguages)
+            }
             return system == .mac
                 ? pick("Ainda não posso ouvir: libere o microfone para o Versailles em Ajustes do Sistema, Privacidade e Segurança.",
                        "I can’t listen yet: allow the microphone for Versailles in System Settings, Privacy & Security.", preferredLanguages)
