@@ -598,6 +598,17 @@ public struct ActionExecutor: Sendable {
 
     public func pointerGone() async { await trail.end() }
 
+    public func forgetWindows() async { await menuCommand?.forgetWindows() }
+
+    /// Whether `action` may minimize, hide, close or fill the screen with a window. What opens or writes leaves it where it is.
+    private static func mayBeOfAWindow(_ action: Action) -> Bool {
+        switch action {
+        case let .press(combo): WindowPlace(combo) == nil
+        case .click, .drag, .performElementAction: true
+        default: false
+        }
+    }
+
     public var drawsPointer: Bool { pointerGuide != nil && style().visibility == .foreground }
 
     public var glidesScrolls: Bool { true }
@@ -664,6 +675,7 @@ public struct ActionExecutor: Sendable {
         let executionTask = Task<Void, Error> {
             // A press by accessibility goes through no key or mouse, so the hands are asked before any step.
             if let reason = self.input.outOfReach { throw reason }
+            if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 do {
@@ -1161,7 +1173,11 @@ public struct ActionExecutor: Sendable {
             try await bringToFront(app)
             try Task.checkCancellation()
             await tracker.use(.accessibility)
-            guard await place.place(app, by: menuCommand) else { throw TargetResolutionError.noWindowCommand(place) }
+            guard await place.place(app, by: menuCommand) else {
+                // The person is told what is in the way, and not that it cannot be done.
+                if await !menuCommand.mayPlaceWindow(of: app) { throw ScreenOutOfReach.systemWindow }
+                throw TargetResolutionError.noWindowCommand(place)
+            }
             await tracker.markEffectApplied()
 
         // No key does it on Windows: the application is told apart by its windows, and none has to come to the front first.
@@ -1173,7 +1189,7 @@ public struct ActionExecutor: Sendable {
             await tracker.use(.accessibility)
             do {
                 try await applications.perform(command, in: app)
-            } catch let error where !(error is CancellationError) {
+            } catch let error where !(error is CancellationError || error is ScreenOutOfReach) {
                 guard let place = WindowPlace(combo) else { throw error }
                 throw TargetResolutionError.noWindowCommand(place)
             }

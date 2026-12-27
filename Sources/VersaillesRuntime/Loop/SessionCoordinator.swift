@@ -664,11 +664,13 @@ public actor SessionCoordinator {
         public func takeBack() async -> Bool { await goBack() }
         /// Whether `words`, said since, are an answer to something this asked: then they are not the rest of its sentence.
         public func isAnswered(by words: String) -> Bool { asked.contains { ConfirmationMatcher.isAnswer(words, to: $0) } }
+        /// Or placed its window, as "abre o Notas na direita" does with it in front already.
         public var hasOpened: Bool {
             steps.contains {
                 switch $0 {
                 case .openApplication: true
                 case let .openURL(url): WaysBack.application(of: url) != nil
+                case let .press(keys): WindowPlace(keys) != nil
                 default: false
                 }
             }
@@ -1195,6 +1197,8 @@ public actor SessionCoordinator {
     /// request). The microphone and the recognizer belong to that hold, so they stay open; only the turn stops.
     public func interrupt(source: InterruptSource, keepsMicrophone: Bool = false) async {
         endVerification()
+        // Ahead of the guards: what placed the window is over by then.
+        Task { [executor = dependencies.executor] in await executor.forgetWindows() }
         guard isInterruptibleState || activeTurnTask != nil else { return }
         // Idempotency under concurrency: the first interrupt marks the bumped generation
         // synchronously (below, before any await), so a duplicate that enters during the
@@ -1675,6 +1679,7 @@ public actor SessionCoordinator {
                                        isQuestion: StopPhrases.endsAsAQuestion(transcript.text))
             if !stops { stops = await isAStopNow(transcript) }
         }
+        if stops { await dependencies.executor.forgetWindows() }
         if stops, !isAtWork, whichOne == nil {
             var isBare = StopPhrases.isBarePause(normalized: normalized, config: .default)
             // "pare" just after the assistant's last step is for the assistant, which already finished: the key
@@ -3881,6 +3886,7 @@ public actor SessionCoordinator {
 
         case let .local(steps, spokenReply):
             await emitTiming(stage: .routeDecided, detail: "local")
+            if steps.isEmpty, spokenReply == nil { notePlacedWindow(transcript, front: currentObservation?.snapshot.app) }
             return await executeBatchRoute(
                 transcript: transcript,
                 steps: steps,
@@ -9536,6 +9542,13 @@ public actor SessionCoordinator {
             turnWaysBack.opening = .init(app: app ?? AppRef(bundleID: bundle, name: bundle, pid: 0), launchedSince: wasOpen ? nil : turnBegan, frontBefore: turnFrontBefore)
         }
         turnWaysBack.steps.append(way)
+    }
+
+    /// The router placed the window in front by itself, on a Mac (`WindowPlace.place`), and left no step and nothing to say: it is one of this turn all
+    /// the same.
+    private func notePlacedWindow(_ transcript: Transcript, front: AppRef?) {
+        guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
+        turnLocalSteps.append(.press(keys))
     }
 
     /// Remembers what the turn's own local steps did: the app it opened, the new item it created there.
