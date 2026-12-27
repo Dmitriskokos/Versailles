@@ -17,7 +17,13 @@ extension FastPathEngine {
         guard decision.route == .local, !decision.stop else { return false }
         let stripped = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
         let said = LiveSpeechTokens(stripped.hasWakeWord ? stripped.originalRemainder ?? "" : transcript.text)
-        let joints = Self.joints(of: said)
+        var joints = Self.joints(of: said)
+        // A button clicked by its whole name: the "e" of "Salvar e voltar" joins nothing, one said outside of the name still does.
+        for name in Self.clickedNames(decision, on: snapshot) {
+            for start in said.words.indices where said.words[start...].starts(with: name) {
+                joints.removeAll { $0.end > start && $0.next < start + name.count }
+            }
+        }
         guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return false }
         let isCalled = transcript.isDeliberate || stripped.hasWakeWord
         var orders = 0, isOneLeft = false
@@ -25,6 +31,11 @@ extension FastPathEngine {
             var piece = transcript
             piece.text = said.text(of: start..<end)
             let order = read(piece), words = Array(said.words[start..<end])
+            // "… e minimiza a", "… e manda um e": a partial cut mid-order. It is no second order yet: handed to the model,
+            // the final would be handed to it again.
+            if end == said.tokens.count, words.last.map({ LiveSpeechSegmenter.nounMarkers.contains($0) || Self.joining.contains($0) }) == true {
+                continue
+            }
             let isDone: Bool
             if Self.isWholeOrder(order) {
                 isDone = order.actions.allSatisfy(decision.actions.contains) && (order.intent == nil || order.intent == decision.intent)
@@ -52,6 +63,14 @@ extension FastPathEngine {
             case let .openURL(url): url.query != nil || Self.holds(TextNormalizer.words(TextNormalizer.normalize(url.lastPathComponent)), in: words)
             default: false
             }
+        }
+    }
+
+    /// The names, as words, of the elements the decision clicks.
+    private static func clickedNames(_ decision: FastPathDecision, on snapshot: AccessibilitySnapshot?) -> [[String]] {
+        decision.actions.flatMap { action -> [[String]] in
+            guard case let .click(.element(id), _, _) = action, let element = snapshot?.elements.first(where: { $0.id == id }) else { return [] }
+            return [element.title, element.label].compactMap { $0.map { LiveSpeechTokens($0).words } }.filter { !$0.isEmpty }
         }
     }
 
@@ -91,6 +110,8 @@ extension FastPathEngine {
         let words = TextNormalizer.words(stripRequestLeadIns(words.joined(separator: " "))).drop { ["me", "nos", "tambem", "also"].contains($0) }
         // "Para mim", "para eu ver", and to stop what moves is no order after one.
         guard words.count > 1, let verb = words.first, verb != "para", CalledByName.imperatives.contains(verb) else { return false }
+        // "Deixa eu ler", "let me read", "deixa ver": said of what the person is about to do, whatever the verb.
+        if ["deixa", "deixe", "let"].contains(verb), ["eu", "me", "ver"].contains(words.dropFirst().first) { return false }
         return !(calling.contains(verb) && words.dropFirst().allSatisfy(empty.contains))
     }
 

@@ -1002,6 +1002,12 @@ public struct LiveSpeechCoordinator: Sendable {
 
     private mutating func immediate(_ segment: LiveSpeechSegment, clause: Reading, placing: SpokenWindow? = nil) -> LiveSpeechRequest? {
         let transcript = Self.transcript(Self.canonical(segment.text), like: source)
+        // The session reads it as asked of the assistant, which `classify` does not: with two orders in it, it would go to the
+        // model now ("rola pra baixo e resume a página…"), and the final would go there again. A window to place is read by
+        // `SpokenWindow`, not by the grammar.
+        guard placing != nil
+            || fastPath.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: lastLocalActionLine).route != .planner
+        else { return nil }
         guard let action = clause.action else {
             // A screen command is resolved on the screen without a model; the continuous scroll never runs early.
             guard let intent = clause.intent, !intent.isContinuous else { return nil }
