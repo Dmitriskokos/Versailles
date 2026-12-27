@@ -225,6 +225,10 @@ final class AccessibilityBus: Sendable {
         node.range = await range
         node.text = await text
         node.placeholder = await placeholder
+        // Listed as a field like any other, it may have become one of a password before its text was asked for.
+        if listed != nil, isField, node.text?.isEmpty == false, await role(of: object).map({ $0 == AccessibleKind.passwordText }) ?? true {
+            (node.role, node.text) = (AccessibleKind.passwordText, nil)
+        }
         return node
     }
 

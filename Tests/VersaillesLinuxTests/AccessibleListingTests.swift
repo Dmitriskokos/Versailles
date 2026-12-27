@@ -46,6 +46,20 @@ struct AccessibleListingTests {
         #expect(await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, nil) } }).whole == nil)
     }
 
+    @Test("A list with a password that nothing in the window holds is not all of it; one of another window does not matter", arguments: [("window", false), ("lost", false), ("other", true)])
+    func stray(parent: String, isWhole: Bool) async {
+        let list = BusValue.list([.list([Self.window, Self.line("label", in: "window", role: 29), Self.line("other", in: "root", role: AccessibleKind.frame, children: 1),
+                                         Self.line("field", in: parent, role: AccessibleKind.passwordText)])])
+        let whole = await AccessibleListing.verdict(on: Self.object("window"), list: { list }, children: { $0.map { ($0, [Self.object("label")]) } }).whole
+        #expect((whole != nil) == isWhole)
+    }
+
+    @Test("A list of more than is worth going through is none")
+    func tooLong() {
+        func list(_ count: Int) -> AccessibleListing? { AccessibleListing(.list([.list((0..<count).map { Self.line("\($0)", in: "window") })])) }
+        #expect(list(AccessibleListing.most) != nil && list(AccessibleListing.most + 1) == nil)
+    }
+
     @Test("A password that the window has is remembered")
     func password() async {
         #expect(await Self.verdict([Self.window, Self.line("field", in: "window", role: AccessibleKind.passwordText)], told: ["window": ["field"]]) == Self.saw("field"))

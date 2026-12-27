@@ -14,14 +14,17 @@ struct AccessibleListing: Sendable {
         var states: AccessibleStates
     }
 
+    /// Of all the windows of a program together, hidden things included.
+    static let most = 10_000
+
     private(set) var items: [Accessible: Item] = [:]
     /// What each object with something inside answered when asked.
     private(set) var children: [Accessible: [Accessible]] = [:]
 
     /// Each as `(itself, program, parent, place in the parent, how many children, interfaces, name, role, description, states)`. Nil when it
-    /// says two things of the same object, and for what is not a list.
+    /// says two things of the same object, for what is not a list and for a list of more than is worth going through.
     init?(_ answer: BusValue?) {
-        guard case let .list(lines)? = answer?[0] else { return nil }
+        guard case let .list(lines)? = answer?[0], lines.count <= Self.most else { return nil }
         for told in lines {
             guard told.list.count == 10, let object = Accessible(told[0]), let count = told[4]?.whole, let role = told[7]?.whole else { continue }
             let item = Item(parent: Accessible(told[2]), childCount: count, interfaces: Set((told[5]?.list ?? []).compactMap(\.text)),
@@ -84,6 +87,8 @@ struct AccessibleListing: Sendable {
                 showsSomething = showsSomething || object != window && item?.states.contains(.showing) == true
                 pending += inside
             }
+            // A password that is listed in this window and that nothing in it holds: hidden, or its box did not tell of it.
+            if secret.contains(where: { !seen.contains($0) && last.isUnder(window, $0) }) { isKnown = false }
             untold = unread.filter { last.items[$0] != nil }
             // Only what keeps growing gets this far.
             if untold.isEmpty || round == 8 {
@@ -95,6 +100,18 @@ struct AccessibleListing: Sendable {
     }
 
     private var passwords: Set<Accessible> { Set(items.filter { $0.value.role == AccessibleKind.passwordText }.keys) }
+
+    /// Also when what holds it is not listed: nothing tells then that it is in another window.
+    private func isUnder(_ window: Accessible, _ object: Accessible) -> Bool {
+        var current = object
+        for _ in 0..<60 where current != window {
+            guard let parent = items[current]?.parent, items[parent] != nil else {
+                return current == object || ![AccessibleKind.frame, AccessibleKind.window].contains(items[current]?.role)
+            }
+            current = parent
+        }
+        return true
+    }
 
     /// The window and what is in it, hidden or not, of what has something inside.
     func holders(under window: Accessible) -> [Accessible] {
