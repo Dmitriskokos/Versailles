@@ -14,8 +14,10 @@ final class ScriptedStopSession: SpeechToTextSession, @unchecked Sendable {
     private var cancelled = false
     private var written = "", writtenTimes: [UInt64]?, unwritten: String?, asked = 0
     private var lastEmpty: UInt64?
+    let forgetsWordlessAudio: Duration?
 
-    init() {
+    init(forgetsWordlessAudio: Duration? = nil) {
+        self.forgetsWordlessAudio = forgetsWordlessAudio
         (transcripts, continuation) = AsyncThrowingStream.makeStream(of: Transcript.self)
     }
 
@@ -67,8 +69,10 @@ actor ScriptedOnDeviceRecognizer: OnDeviceSpeechRecognizing {
     private(set) var sessions: [ScriptedStopSession] = []
     private let sessionsBeforeFailing: Int
     private let slowAfterFirst: LoopLatch?
+    private let forgetsWordlessAudio: Duration?
 
-    init(fails: Bool = false, sessionsBeforeFailing: Int = .max, slowAfterFirst: LoopLatch? = nil) {
+    init(fails: Bool = false, sessionsBeforeFailing: Int = .max, slowAfterFirst: LoopLatch? = nil, forgetsWordlessAudio: Duration? = nil) {
+        self.forgetsWordlessAudio = forgetsWordlessAudio
         self.sessionsBeforeFailing = fails ? 0 : sessionsBeforeFailing
         self.slowAfterFirst = slowAfterFirst
     }
@@ -78,7 +82,7 @@ actor ScriptedOnDeviceRecognizer: OnDeviceSpeechRecognizing {
     func makeSession(locale: String, format: AudioFormat) async throws -> any SpeechToTextSession {
         if sessions.count >= sessionsBeforeFailing { throw VersaillesError.invalidInput("no recognizer") }
         if !sessions.isEmpty { await slowAfterFirst?.enterAndWait() }
-        let session = ScriptedStopSession()
+        let session = ScriptedStopSession(forgetsWordlessAudio: forgetsWordlessAudio)
         sessions.append(session)
         return session
     }

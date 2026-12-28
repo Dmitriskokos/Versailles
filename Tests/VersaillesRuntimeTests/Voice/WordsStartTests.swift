@@ -43,6 +43,31 @@ struct WordsStartTests {
         #expect(start.earliest == tenths(40), "closed by itself, it does not say where the next begins")
     }
 
+    /// Three voices, each 100 ms, then `after`.
+    private func threeVoices(_ after: (inout WordsStart) -> Void) -> UInt64? {
+        var start = WordsStart()
+        for at in [5, 25, 45] as [UInt64] { start.heardAVoice(in: tenths(at), lasting: .milliseconds(100)) }
+        after(&start)
+        return start.unwritten
+    }
+
+    @Test func voicesThatAreNotToldApartStayUntilSomethingAccountsForThem() {
+        #expect(threeVoices { _ in } == tenths(4))
+        // Texts with no times let go of the two told apart, one each, and of no other.
+        #expect(threeVoices { $0.end() } == tenths(24))
+        #expect(threeVoices { $0.end(); $0.end(); $0.end(); $0.end() } == tenths(44))
+        // The text of a cut is of all that was heard until it.
+        #expect(threeVoices { $0.end(); $0.end(); $0.cut(at: tenths(60)); $0.end() } == nil)
+        #expect(threeVoices { $0.cut(at: tenths(60)); $0.heardAVoice(in: tenths(65), lasting: .milliseconds(100)); $0.end(); $0.end() }
+            == tenths(64))
+        // A text that tells when it ended lets go of what it reaches.
+        #expect(threeVoices { $0.end(coveredUntil: tenths(50)) } == nil)
+        #expect(threeVoices { $0.end(coveredUntil: tenths(30)) } == tenths(44))
+        #expect(threeVoices { $0.end(); $0.end(); $0.end(coveredUntil: tenths(30)) } == tenths(44))
+        // So does a recognizer that no longer has the sound.
+        #expect(threeVoices { $0.forgetTheUnwritten() } == nil)
+    }
+
     @Test func audioNobodyTimedSaysNothing() {
         var start = WordsStart()
         start.hear(chunk(0))

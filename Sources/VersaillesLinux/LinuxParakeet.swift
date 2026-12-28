@@ -271,6 +271,8 @@ actor ParakeetSentencesSession: SpeechToTextSession {
     private let pair = AsyncThrowingStream<Transcript, Error>.makeStream()
     nonisolated var transcripts: AsyncThrowingStream<Transcript, Error> { pair.stream }
     nonisolated let marksPauses = true
+    /// `wordless`, and room to spare.
+    nonisolated let forgetsWordlessAudio: Duration? = .seconds(15)
 
     init(_ first: any SpeechToTextSession, next: @escaping @Sendable () async throws -> any SpeechToTextSession) {
         (sentence, open) = (first, next)

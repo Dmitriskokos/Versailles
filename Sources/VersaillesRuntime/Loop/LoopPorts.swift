@@ -844,6 +844,8 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var earliestStart: UInt64?
     /// As `Transcript.wasRaised`.
     public var wasRaised = false
+    /// Sooner than `began`, when the words may be of a voice heard before the one they were dated by.
+    public var mayHaveBegun: ContinuousClock.Instant?
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
     public var question: UUID?
     /// Whoever takes it says when a refusal in it is noted.
