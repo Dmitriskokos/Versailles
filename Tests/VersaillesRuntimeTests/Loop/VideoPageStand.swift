@@ -148,6 +148,8 @@ actor VideoStand: Observer {
         /// Its bar says the whole too ("1:00 / 10:32"), as a page writes on its own.
         var barSaysTheWhole = false
         var muted = false
+        /// A muted player offers to take the sound back.
+        var offersSound = false
         /// The person goes to the tab of a radio that plays, this long after the video was pressed, and whether the window shows its tabs.
         var leaves: Duration?
         var showsTabs = false
@@ -267,7 +269,9 @@ actor VideoStand: Observer {
     }
 
     var snapshot: AccessibilitySnapshot {
-        let front = pageInFront
+        var front = pageInFront
+        // Read now, by the time of the test.
+        front.capturedAt = front.capturedAt.addingTimeInterval(time.elapsed / .seconds(1))
         guard page.showsTabs else { return front }
         var shown = front
         let group = ScreenElement(id: ElementID(rawValue: "tabs"), role: .group, rawRole: "AXTabGroup", frame: Rect(x: 0, y: 0, width: 1_300, height: 28),
@@ -306,6 +310,11 @@ actor VideoStand: Observer {
         }
         if page.barSaysTheWhole, let at = elements.firstIndex(where: { $0.role == .slider }) {
             elements[at].valueDescription = VideoBrowser.clock(second) + " / " + VideoBrowser.clock(page.total)
+        }
+        if page.offersSound {
+            elements.append(ScreenElement(id: ElementID(rawValue: "video-unmute"), role: .button, rawRole: "AXButton", label: browser.english ? "Unmute" : "Ativar som",
+                                          frame: Rect(x: Self.frame.minX + 50, y: Self.frame.maxY - 60, width: 30, height: 16), isEnabled: true,
+                                          actions: ["AXPress"], depth: 4, app: browser.app))
         }
         if !page.tellsTime { elements.removeAll { ["video-bar", "video-elapsed", "video-remaining"].contains($0.id.rawValue) } }
         elements.append(browser.text("name", Self.title, Rect(x: 20, y: 700, width: 600, height: 24)))

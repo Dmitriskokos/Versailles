@@ -39,7 +39,8 @@ extension WindowsSessionAssembly {
             menuCommand: LinuxWindowCommand(),
             style: { ActionStyle.load() },
             logSink: StderrLogSink(),
-            players: LinuxPlayers()
+            players: LinuxPlayers(),
+            mediaPlayback: LinuxMedia(soundPlaying: soundPlaying, inACall: inACall)
         )
     }
 

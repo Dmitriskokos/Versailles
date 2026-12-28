@@ -11,7 +11,7 @@ struct BareResumeTests {
     @Test("the stopped video plays by its own button", arguments: VideoBrowser.all)
     func plays(browser: VideoBrowser) async {
         for text in ["continua", "toca", "continue"] {
-            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true))
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false))
             #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty && did.asked == 0, "\(text) \(did)")
         }
     }
@@ -66,13 +66,28 @@ struct BareResumeTests {
 
     @Test func aPlayerThatCannotBeHeardOfGetsNoKey() async throws {
         let did = try await route("continua", sound: nil, player: .open)
-        #expect(did.keys.isEmpty && did.said == SpokenMessages.nothingToResume(), "\(did)")
+        #expect(did.keys.isEmpty && did.said == nil, "\(did)")
     }
 
+    /// As on a screen with no video: whoever reads it decides, for the play key would open the music application.
     @Test(arguments: ["continua", "toca"], [false, nil] as [Bool?])
-    func withNothingKnownToBePausedThePersonIsTold(text: String, sound: Bool?) async throws {
-        let did = try await route(text, sound: sound)
-        #expect(did.keys.isEmpty && did.said == SpokenMessages.nothingToResume(), "\(did)")
+    func withNothingKnownToBePausedItIsForTheModel(text: String, sound: Bool?) async throws {
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
+        context.openPlayer = nil
+        let decision = try await TurnRouterEngine().route(
+            transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
+        // No model is given to this router: what is left for one is not decided.
+        guard case .unableToDecide = decision else { Issue.record("\(text) \(decision)"); return }
+    }
+
+    @Test(arguments: ["continua", "toca"])
+    func aPauseOfTheAppIsGoneOnWith(text: String) async throws {
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+        context.pausedPrograms = [7]
+        let decision = try await TurnRouterEngine().route(
+            transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
+        guard case let .steps(steps, _, _) = decision else { Issue.record("\(decision)"); return }
+        #expect(steps.map(\.action) == [ScreenIntentResolver.mediaKey] && steps.first?.resumesAPause == [7])
     }
 
     /// With no video in sight, a button that plays or goes on may be what the word asks for.
@@ -113,12 +128,13 @@ struct BareResumeTests {
         func play() async -> PlayResult { answers }
     }
 
-    /// A past pause is no reason to send a global key with no known player.
+    /// The whole loop: "pausa a música" presses the key, and "continua" after it presses it again, and only then.
     @Test func afterTheSoundWasPaused() async {
         let key = [ScreenIntentResolver.mediaKey]
+        let browser = FakeApplicationController(runningApplications: [Self.blank.app])
         for (first, sound) in [("pausa a música", true), ("aumenta o volume", false)] {
-            let pressed = await Self.said([first, "continua"], sound: sound)
-            #expect(pressed.filter { key.contains($0) }.count == (sound ? 1 : 0), "\(first) \(pressed)")
+            let pressed = await Self.said([first, "continua"], sound: sound, applications: browser)
+            #expect(pressed.filter { key.contains($0) }.count == (sound ? 2 : 0), "\(first) \(pressed)")
         }
     }
 

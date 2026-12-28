@@ -15,7 +15,7 @@ struct ResumeProofTests {
     func aPlayingVideoIsNeverToggled(browser: VideoBrowser, condition: Condition) async {
         for text in BareResumeDoubtTests.words {
             let page = VideoStand.Page(browser: browser, second: 60, alwaysSaysPlay: true,
-                                       barStaysOld: condition == .stale, muted: condition == .muted)
+                                       barStaysOld: condition == .stale, muted: condition == .muted, offersSound: condition == .muted)
             let did = await VideoSession.say(text, page, soundIsKnown: condition != .unknownAudio)
             let reply = condition == .stale ? SpokenMessages.pauseUnknown() : SpokenMessages.alreadyPlaying()
             #expect(did.lines.contains { $0.contains("actions=[answer] chars=\(reply.count)") })
@@ -25,7 +25,8 @@ struct ResumeProofTests {
 
     @Test(arguments: VideoBrowser.all, [false, true])
     func silenceCannotProveAPause(browser: VideoBrowser, showsBar: Bool) async {
-        let page = VideoStand.Page(browser: browser, second: 60, alwaysSaysPlay: true, tellsTime: showsBar, barStaysOld: true, muted: true)
+        let page = VideoStand.Page(browser: browser, second: 60, alwaysSaysPlay: true, tellsTime: showsBar, barStaysOld: true, muted: true,
+                                   offersSound: true)
         let did = await VideoSession.say("continua", page)
         #expect(did.done.isEmpty && did.plays && did.errors.isEmpty)
         #expect(did.lines.contains { $0.contains("actions=[answer] chars=\(SpokenMessages.pauseUnknown().count)") })

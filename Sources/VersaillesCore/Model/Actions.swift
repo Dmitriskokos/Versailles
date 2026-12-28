@@ -581,6 +581,9 @@ public struct ActionStep: Hashable, Codable, Sendable {
     public var movesThePlayer: Bool = false
     /// A bare resume tries direct playback first and rechecks the player just before a global toggle. Never decoded.
     public var resumesAPlayer: Bool = false
+    /// For the play key that goes on with what the app itself paused: the programs that must all still be open, with nothing
+    /// sounding, just before it. Never decoded.
+    public var resumesAPause: Set<Int32>?
     /// The press only opens where a comment is written: the person asked to comment, and the local grammar found the button. Set by
     /// the router, never decoded, as above; the gate takes it back when the screen shows something the press could send.
     public var opensAReply: Bool = false
