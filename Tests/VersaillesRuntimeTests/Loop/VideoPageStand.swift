@@ -226,6 +226,7 @@ actor VideoStand: Observer {
     func act(_ action: Action, fromHere: Int? = nil) {
         (readings, doneAt, readAfter) = (0, time.elapsed, .zero)
         switch action {
+        case .openURL: done.append("open-url")
         case .moveMouse: hovers = true
         case let .wait(milliseconds): time.pass(.milliseconds(milliseconds))
         case let .performElementAction(id, _), let .click(.element(id), _, _): press(id.rawValue)

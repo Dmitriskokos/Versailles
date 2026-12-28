@@ -13,6 +13,40 @@ struct OpenThenActTests {
         "open the gato astronauta video and pause it", "open the gato astronauta video and then pause the video"
     ]
 
+    @Test("done without finding or opening anything leaves the previous player alone", arguments: [
+        "abre o vídeo do cachorro surfista e vai pro minuto 5", "open the surfing dog video and go to minute 5",
+        "abre o vídeo do cachorro surfista e pausa o vídeo", "open the surfing dog video and pause the video",
+        "pesquisa cachorro e vai pro minuto 5", "search for dogs and go to minute 5",
+        "acha o vídeo do cachorro e pausa o vídeo", "look for the dog video and pause the video"
+    ])
+    func missingFirstPart(text: String) async {
+        let page = VideoStand.Page(browser: .init(kind: .chrome, english: false), second: 33)
+        let did = await VideoSession.say(text, page, model: [])
+        #expect(did.done.isEmpty && did.plays && did.second < 40, "\(text) \(did.done) \(did.second)")
+        #expect(did.errors == [SpokenMessages.requestNotFinished(reason: nil)], "\(text) \(did.shown)")
+    }
+
+    @Test("a local search that never shows results leaves the previous video alone",
+          arguments: ["pesquisa cachorro e pausa o vídeo", "search for dogs and pause the video"])
+    func noSearchResults(text: String) async {
+        let page = VideoStand.Page(browser: .init(kind: .chrome, english: false), second: 33)
+        let did = await VideoSession.say(text, page)
+        #expect(did.done == ["open-url"] && did.plays && did.asked == 0, "\(text) \(did.done)")
+        #expect(did.errors == [SpokenMessages.requestNotFinished(reason: nil)], "\(text) \(did.shown)")
+    }
+
+    @Test("a model step cannot use the old player as the first part of the request", arguments: [
+        "abre o vídeo do cachorro surfista e pausa o vídeo", "open the surfing dog video and pause the video"
+    ])
+    func oldPlayer(text: String) async {
+        let page = VideoStand.Page(browser: .init(kind: .chrome, english: true), second: 33)
+        let pause = Action.performElementAction(ElementID(rawValue: "video-play"), name: "AXPress")
+        for steps in [[pause], [ScreenIntentResolver.mediaKey], [.wait(milliseconds: 100)]] {
+            let did = await VideoSession.say(text, page, model: steps)
+            #expect(did.done.isEmpty && did.plays && did.errors.count == 1, "\(text) \(did.done) \(did.shown)")
+        }
+    }
+
     @Test("is paused once it plays, however late its player comes", arguments: VideoBrowser.all)
     func pauses(browser: VideoBrowser) async {
         for text in Self.pausing {

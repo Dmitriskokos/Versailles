@@ -5730,6 +5730,7 @@ public actor SessionCoordinator {
         diagnose("search then order chosen=\(chosen == nil ? "no" : "yes") readings=\(readings)\(why)")
 
         var left = chain.orders
+        let results = currentObservation?.snapshot
         if let chosen {
             let pressed = await runSingleStep(
                 step(on: .click(target: .element(chosen), button: .left, count: 1), origin: .planner),
@@ -5752,6 +5753,19 @@ public actor SessionCoordinator {
         }
         var rest = transcript
         rest.text = left
+        // An accepted search URL may have left the old player in front. Only the results, or the video chosen there, count.
+        if let intent = PlayerGoal.intent(of: left, in: transcript) {
+            switch intent {
+            case .media(.pause), .media(.play), .skip, .seek, .seekTo, .captions:
+                guard let results, chain.showsResults(results) else {
+                    return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
+                }
+                guard chosen != nil || AskedHere.hasAPlayer(results) else {
+                    return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
+                }
+            default: break
+            }
+        }
         // What is left may have a local way of its own ("rola pra baixo", "em tela cheia").
         let steps: [ActionStep]?
         do throws(ScreenOutOfReach) {
@@ -6201,6 +6215,7 @@ public actor SessionCoordinator {
         let parts = onlyAnswer == nil && soundBefore == nil ? (dependencies.router as? any RequestReading)?.seenDone(transcript) : nil
         // What the player in front is left at, held against it whoever pressed what.
         let playerOrder = PlayerGoal.order(in: transcript)
+        let followUp = onlyAnswer == nil ? playerOrder?.afterOpening : nil
         let heardBefore = playerOrder == nil ? nil : await dependencies.mediaPlayback?.isAudioPlaying()
         var playerGoal = onlyAnswer == nil ? PlayerGoal(
             transcript, order: playerOrder, on: currentObservation?.snapshot, heard: heardBefore, position: turnMediaPosition, at: timeSource.now()) : nil
@@ -6625,6 +6640,10 @@ public actor SessionCoordinator {
                             )
                             shouldReplan = true
                             return .goesOn
+                        }
+                        if followUp != nil, PlayerControls.usesPlayer(step.action, on: currentObservation?.snapshot), turnOpenedVideo == nil {
+                            await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
+                            return .turnOver
                         }
                         if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey,
                            UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()),
@@ -7286,7 +7305,7 @@ public actor SessionCoordinator {
                await !pageIsRead(for: transcript, acted: !worked.isEmpty, generation: generation) { return }
             // The player that was there still waits to be played: its own button, before the model is asked again.
             if sawTerminal { playerGoal?.count(worked, on: currentObservation?.snapshot) }
-            if sawTerminal, playbackRounds == 0, playerGoal?.end == .playing, untoldRefusal == nil, unrecoveredFailure == nil,
+            if sawTerminal, followUp == nil, playbackRounds == 0, playerGoal?.end == .playing, untoldRefusal == nil, unrecoveredFailure == nil,
                let screenBefore, let now = currentObservation?.snapshot, !PlaybackRequest.isAnotherScreen(now, than: screenBefore) {
                 guard let seen = await sees(&playerGoal, tells: false, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation)
                 else { return }
@@ -7313,6 +7332,9 @@ public actor SessionCoordinator {
                 }
             }
 
+            if sawTerminal, followUp != nil, turnOpenedVideo == nil, untoldRefusal == nil, unrecoveredFailure == nil {
+                return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
+            }
             if sawTerminal, playerGoal != nil, untoldRefusal == nil, unrecoveredFailure == nil {
                 if let before = screenBefore, let now = currentObservation?.snapshot, PlaybackRequest.isAnotherScreen(now, than: before),
                    !PlayerGoal.wasStoppedOnTheWay(on: now) {

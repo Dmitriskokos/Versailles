@@ -62,7 +62,7 @@ struct PlayerGoal: Sendable {
     /// What the words leave the player in front at, or the last of their parts does ("abre o vídeo … e pausa"). Nil when they name what is heard, which may
     /// be no player of the screen, and for a bare "pausa" with nothing `heard`: whoever took it chose what to stop.
     /// `order`: what `order(in:)` read in `transcript`, read once by whoever asks. `position`: where the media is, when the bar is known to be behind.
-    init?(_ transcript: Transcript, order: (intent: ScreenIntent, isAll: Bool)?, on snapshot: AccessibilitySnapshot?, heard: Bool?, position: Int? = nil,
+    init?(_ transcript: Transcript, order: Order?, on snapshot: AccessibilitySnapshot?, heard: Bool?, position: Int? = nil,
           at now: ContinuousClock.Instant) {
         guard let order else { return nil }
         (since, self.heard) = (now, heard)
@@ -118,10 +118,31 @@ struct PlayerGoal: Sendable {
         }
     }
 
+    struct Order {
+        let intent: ScreenIntent
+        let isAll: Bool
+        var afterOpening: OpenThenAct.FollowUp?
+    }
+
     /// The order for a player in the words: all of them, or their last part.
-    static func order(in transcript: Transcript) -> (intent: ScreenIntent, isAll: Bool)? {
-        if let whole = intent(of: transcript.text, in: transcript) { return (whole, true) }
-        return NextOrder.after(transcript.text, firstPart: { writing.isDisjoint(with: words($0)) }).flatMap { intent(of: $0, in: transcript) }.map { ($0, false) }
+    static func order(in transcript: Transcript) -> Order? {
+        if let whole = intent(of: transcript.text, in: transcript) { return Order(intent: whole, isAll: true) }
+        var first = ""
+        guard let text = NextOrder.after(transcript.text, firstPart: {
+            first = $0
+            return writing.isDisjoint(with: words($0))
+        }), let intent = intent(of: text, in: transcript) else { return nil }
+        var order = Order(intent: intent, isAll: false)
+        switch intent {
+        case .media(.pause), .media(.play), .skip, .seek, .seekTo, .fullScreen, .captions:
+            var rest = transcript
+            rest.text = text
+            if LaterPart.opensOrFinds(first), !FastPathEngine().namesWhatIsHeard(rest) {
+                order.afterOpening = .init(rest: rest, intent: intent)
+            }
+        default: break
+        }
+        return order
     }
 
     /// What one part of a request asks of the screen, when it asks for nothing else.

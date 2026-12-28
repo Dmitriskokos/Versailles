@@ -77,6 +77,14 @@ struct LaterPart: Equatable, Sendable {
         return LaterPart(text: parts[lastDone + 1].text, index: lastDone + 1, opens: parts[lastDone + 1].kind == .opens, isAfterPlaying: playing.map { $0 <= lastDone } == true)
     }
 
+    /// Whether a player is to be found by the first order, before doing anything to it.
+    static func opensOrFinds(_ first: String) -> Bool {
+        let order = words(first).drop { leads.contains($0) || ["me", "can", "could", "pode"].contains($0) }
+        guard let verb = order.first else { return false }
+        return opening.contains(verb) || order.starts(with: ["look", "for"])
+            || ["acha", "ache", "achar", "encontra", "encontre", "encontrar", "localiza", "localize", "locate"].contains(verb)
+    }
+
     /// The step that was to start what plays: the press that opened its page, or the address of it. One that only opened a search is not.
     private static func start(of steps: [Step], from: Int, where isFree: (Int) -> Bool) -> Int? {
         let free = steps.indices.filter { $0 >= from && isFree($0) }, presses = free.filter { steps[$0].mayStart }
