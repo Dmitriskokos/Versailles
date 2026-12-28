@@ -128,6 +128,7 @@ public actor SessionCoordinator {
         public var gate: any StepGate
         public var executor: any StepExecutor
         public var observer: any Observer
+        var pageReadingClock: any ObservationClock = ContinuousObservationClock()
         public var voice: any VoiceIO
         public var overlay: any Overlay
         public var journal: ActionJournal
@@ -8000,6 +8001,7 @@ public actor SessionCoordinator {
         //. Before anything else about the step, so the answer never depends on the route,
         // on which element the model chose, or on whether that element is still on the screen.
         // Not for the person going elsewhere in their own words, which the page has no part in.
+        var pageDeadline: ContinuousClock.Instant?
         if !isAskedNavigation(step) {
             if observationIsGlance, SuspiciousPagePolicy.actsOnPage(step.action) {
                 // Not what the glance was taken for: only the tree tells whether the page may be acted on.
@@ -8014,7 +8016,11 @@ public actor SessionCoordinator {
             // Nor is the whole page read for a window that moves right after its application opens: the next step that acts
             // on the page has it read then, as it is by that time.
             if !observationIsGlance, !(observationIsPartial && Self.onlyMovesTheWindow(step.action)) {
-                guard await readWholePageIfNeeded(wait: waitsForTheFirstPart(step.action)) else {
+                if suspiciousPage.needsFullReading != nil {
+                    pageDeadline = dependencies.pageReadingClock.now.advanced(by: Self.wholePageWait)
+                }
+                let wait = pageWaitedForStep != step.id && waitsForTheFirstPart(step.action)
+                guard await readWholePageIfNeeded(wait: wait) else {
                     return await pageChangedDuringReading(generation: generation)
                 }
             }
@@ -8096,7 +8102,7 @@ public actor SessionCoordinator {
 
         return await settleTexts(
             of: step, on: resolvedElement, scroll: scroll, metadata: resolvedMetadata, dragged: dragged,
-            turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
+            pageDeadline: pageDeadline, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
             asking: question, mayDecideAgain: mayDecideAgain, approved: approved)
     }
@@ -8108,6 +8114,7 @@ public actor SessionCoordinator {
         scroll: ScrollChoice?,
         metadata resolvedMetadata: ObservationMetadata?,
         dragged: [ScreenElement?],
+        pageDeadline: ContinuousClock.Instant?,
         turnDeadline: ContinuousClock.Instant,
         executedSteps: inout Int,
         generation: UInt64,
@@ -8211,7 +8218,7 @@ public actor SessionCoordinator {
 
         return await judge(
             step, on: resolvedElement, scroll: scroll, metadata: resolvedMetadata, dragged: dragged, deletingKeyLanding: deletingKeyLanding,
-            turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
+            pageDeadline: pageDeadline, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation,
             screenTextInPrompt: screenTextInPrompt, reobserveAfter: reobserveAfter, picture: picture, afterwards: afterwards, next: next,
             asking: question, mayDecideAgain: mayDecideAgain, approved: approved)
     }
@@ -8224,6 +8231,7 @@ public actor SessionCoordinator {
         metadata resolvedMetadata: ObservationMetadata?,
         dragged: [ScreenElement?],
         deletingKeyLanding: DeletingKeyGuard.Landing?,
+        pageDeadline: ContinuousClock.Instant?,
         turnDeadline: ContinuousClock.Instant,
         executedSteps: inout Int,
         generation: UInt64,
@@ -8293,7 +8301,7 @@ public actor SessionCoordinator {
                 decision = ready
             } else {
                 pageWaitedForStep = step.id
-                guard await readRestOfPage(until: turnDeadline, generation: generation) else {
+                guard await readRestOfPage(until: pageDeadline, turnDeadline: turnDeadline, generation: generation) else {
                     return await pageChangedDuringReading(generation: generation)
                 }
                 guard !Task.isCancelled, activeTurnGeneration == generation else { return .stopTurnInterrupted }
@@ -9536,7 +9544,7 @@ public actor SessionCoordinator {
             guard wait else { return mergePageReading(await scanner.pageInstructionScanSoFar(for: snapshot), for: document) }
             let started = timeSource.now()
             defer { diagnose("page sweep waited ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))") }
-            switch await Self.boundedFullReading(limit: Self.fullPageReadingWait, { await scanner.pageInstructionScan(for: snapshot) }) {
+            switch await boundedFullReading(limit: Self.fullPageReadingWait, { await scanner.pageInstructionScan(for: snapshot) }) {
             case .late:
                 // The next step on this document asks again (the reading goes on in the observer).
                 diagnose("suspicious page full reading late")
@@ -9562,7 +9570,9 @@ public actor SessionCoordinator {
     private static let wholePageWait: Duration = .seconds(10)
 
     /// Waits for the rest of the page in front. What was found by the time it gives up counts too.
-    private func readRestOfPage(until turnDeadline: ContinuousClock.Instant, generation: UInt64) async -> Bool {
+    private func readRestOfPage(
+        until pageDeadline: ContinuousClock.Instant?, turnDeadline: ContinuousClock.Instant, generation: UInt64
+    ) async -> Bool {
         guard let document = suspiciousPage.needsFullReading,
               let scanner = dependencies.observer as? any PageInstructionScanning,
               let snapshot = currentObservation?.snapshot else { return true }
@@ -9574,8 +9584,10 @@ public actor SessionCoordinator {
         }
         let started = timeSource.now()
         defer { diagnose("whole page waited ms=\(Int(started.duration(to: timeSource.now()) / .milliseconds(1)))") }
-        let limit = min(Self.wholePageWait, started.duration(to: turnDeadline))
-        let answer = await Self.boundedFullReading(limit: limit) { await scanner.wholePageInstructionScan(for: snapshot) }
+        // The first part and everything since it come out of the same ten seconds.
+        let remaining = pageDeadline.map { dependencies.pageReadingClock.now.duration(to: $0) } ?? Self.wholePageWait
+        let limit = min(remaining, started.duration(to: turnDeadline))
+        let answer = await boundedFullReading(limit: limit) { await scanner.wholePageInstructionScan(for: snapshot) }
         let reading: PageInstructionScan?
         switch answer {
         case let .read(part): reading = part
@@ -9618,16 +9630,17 @@ public actor SessionCoordinator {
         case late
     }
 
-    private static func boundedFullReading(
+    private func boundedFullReading(
         limit: Duration,
         _ reading: @escaping @Sendable () async -> PageInstructionScan?
     ) async -> FullPageReading {
+        guard limit > .zero else { return .late }
         // Not a task group: a group waits for every child, and the reading cannot be cancelled once the
         // observer started it. The first of the two answers wins; the other is dropped.
         let first = ObserverValueWaiter<FullPageReading>()
         Task { first.complete(.read(await reading())) }
-        let timer = Task {
-            try? await Task.sleep(for: limit)
+        let timer = Task { [clock = dependencies.pageReadingClock] in
+            try? await clock.sleep(for: limit)
             first.complete(.late)
         }
         let answer = await withTaskCancellationHandler {

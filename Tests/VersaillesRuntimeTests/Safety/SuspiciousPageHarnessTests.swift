@@ -309,12 +309,14 @@ struct SuspiciousPageHarnessTests {
                                          + [.control(.done)])
             }
         )
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router, gate: gate, executor: executor, observer: observer,
+            voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+            diagnostics: { line in Task { await log.append(line) } }
+        )
+        if let clock = long?.clock { dependencies.pageReadingClock = clock }
         let coordinator = SessionCoordinator(
-            dependencies: SessionCoordinator.Dependencies(
-                router: router, gate: gate, executor: executor, observer: observer,
-                voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
-                diagnostics: { line in Task { await log.append(line) } }
-            ),
+            dependencies: dependencies,
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(20)),
             applicationResolver: Catalog(), timeSource: ManualTimeSource().source
         )

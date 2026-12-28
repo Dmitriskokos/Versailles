@@ -10,6 +10,8 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
     struct Rest: Sendable {
         /// What each part after the first adds.
         var parts: [[ScreenElement]]
+        var clock: (any ObservationClock)?
+        var holdReading: LoopLatch?
         var changesAt: Int?
         var onObservation: (@Sendable (String?) -> Void)?
         /// How the reading of the whole page goes: to its end, never to it, to it only when begun again, or to a part that
@@ -35,6 +37,7 @@ final class LongPage: AccessibilityReader, @unchecked Sendable {
             reads.parts += 1
             return (reads.parts, reads.sweeps.count > 1)
         }
+        await rest.holdReading?.enterAndWait()
         if part == rest.changesAt, !isBegunAgain {
             page.windowTitle = "Outra aba"
             base.setSnapshots([page], frontmost: page.app)
@@ -140,6 +143,20 @@ struct PageReadInPartsTests {
     @Test func aReadingThatWasGivenUpOnIsBegunAgain() async {
         let result = await Self.run(.click("eSend"), .init(parts: [Self.filler(2, Harness.injection)], ends: .onceBegunAgain))
         #expect(result.executed.isEmpty && result.refusalShown, "\(result)")
+    }
+
+    @Test func theFirstPartSharesTheTimeForTheWholePage() async {
+        struct Clock: ObservationClock {
+            let time = ManualTimeSource()
+            var now: ContinuousClock.Instant { time.source.now() }
+            func sleep(for duration: Duration) async throws { time.advance(by: duration) }
+        }
+        let clock = Clock()
+        let hold = LoopLatch()
+        let result = await Self.run(.click("eSend"), .init(parts: [], clock: clock, holdReading: hold))
+        await hold.open()
+        #expect(Self.waited(result) && result.confirmationsAsked == 1)
+        #expect(clock.time.elapsed == .seconds(10))
     }
 
     /// Both take the whole wait: what was found by then refuses, and finding nothing does not.
