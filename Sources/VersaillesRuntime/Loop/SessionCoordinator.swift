@@ -736,6 +736,8 @@ public actor SessionCoordinator {
     private var turnOpenedWhileSpeaking: AppRef?
     /// The local steps this turn did.
     private var turnLocalSteps: [Action] = []
+    /// Successful actions of this request, including those before the planner. Waits only spend the step budget.
+    private var turnActionsDone = 0
 
     /// What a turn did, for the session that goes on with it (`Transcript.continuesLastAction`): on the Mac each call has its own.
     public struct TurnDone: Sendable {
@@ -3424,6 +3426,10 @@ public actor SessionCoordinator {
             turnAsked = []
             turnWasOnMoney = false
             turnPageLookedAt = nil
+        }
+        turnActionsDone = turnStepsDoneWhileSpeaking.count { action in
+            if case .wait = action { return false }
+            return true
         }
         typedIntoHiddenFields.reset()
         turnScenes.removeAll()
@@ -6169,7 +6175,7 @@ public actor SessionCoordinator {
             ? await dependencies.mediaPlayback?.isAudioPlaying() : nil
         // Asked only whether what was pressed plays, the model starts on the page that opened.
         let screenBefore = (turnPressOpened ? turnScreenAsked : nil) ?? currentObservation?.snapshot
-        let stepsBefore = executedSteps
+        let actionsBefore = turnActionsDone
         // A click of this request landed on something that may start the media.
         var actedOnThePage = false
         // The same, with something else sounding before the request.
@@ -7185,7 +7191,7 @@ public actor SessionCoordinator {
                 return
             }
             // The one answer of a request that gets only one: a question or an answer to the person ended above.
-            if let onlyAnswer, !sawTerminal || cannotReason != nil || executedSteps == stepsBefore || unrecoveredFailure != nil {
+            if let onlyAnswer, !sawTerminal || cannotReason != nil || turnActionsDone == actionsBefore || unrecoveredFailure != nil {
                 return await tellTheOnlyAnswer(onlyAnswer)
             }
 
@@ -7282,7 +7288,7 @@ public actor SessionCoordinator {
             }
             // Once it plays, only what was asked for after it is left to see.
             // Not after a question of its own: the second round would be asked without what the person answered.
-            let unopened: EndCheck.Doubt? = executedSteps == 0 && !isUnaddressed && turnConversation == nil && EndCheck.isOpenOrder(transcript)
+            let unopened: EndCheck.Doubt? = turnActionsDone == 0 && !isUnaddressed && turnConversation == nil && EndCheck.isOpenOrder(transcript)
                 ? .openOrderUndone : nil
             if sawTerminal, onlyAnswer == nil, untoldRefusal == nil, unrecoveredFailure == nil,
                let first = doubt(.done, ends, worked: worked) ?? unopened, !foundDoneWhileSpeaking && !plays || first.isPartLeft {
@@ -7302,7 +7308,7 @@ public actor SessionCoordinator {
                 guard await sees(&playerGoal, turnDeadline: turnDeadline, executedSteps: &executedSteps, generation: generation) != nil else { return }
             }
 
-            let endWithTheAnswer: (Int) async -> Void = { [self] executedSteps in
+            let endWithTheAnswer: () async -> Void = { [self] in
                 launchDetachedTeardownIfActive(generation: generation)
                 if let untoldRefusal {
                     await presentFailure(untoldRefusal, generation: generation)
@@ -7319,24 +7325,24 @@ public actor SessionCoordinator {
                     await emitTiming(stage: .turnFinished, detail: finished)
                     await transition(to: .idle, detail: nil, expectedGeneration: generation)
                     return
-                } else if executedSteps == 0, !foundDoneWhileSpeaking {
-                    // `done` before a single step was tried: the request is not served, and the pill never
+                } else if turnActionsDone == 0 {
+                    // `done` with no action completed: the request is not served, and the pill never
                     // closes in silence over that (the field log, 20/12/2026). It says what was heard: a mishearing
                     // is the usual reason (22/12/2026).
                     await presentFailure(SpokenMessages.requestNotUnderstood(heard: transcript.text), generation: generation)
                     guard canContinueGeneration(generation) else { return }
                 }
-                if untoldRefusal == nil, executedSteps > 0, let withheld = takeWithheldDataNotice() {
+                if untoldRefusal == nil, turnActionsDone > 0, let withheld = takeWithheldDataNotice() {
                     // M16: the steps done left out what is never typed; the person reads it instead of "Pronto".
                     await presentNotice(withheld, generation: generation, state: .error)
                     guard canContinueGeneration(generation) else { return }
                 }
-                let finished = untoldRefusal != nil ? "failed" : executedSteps == 0 && !foundDoneWhileSpeaking ? "nothing-done" : "done"
+                let finished = untoldRefusal != nil ? "failed" : turnActionsDone == 0 ? "nothing-done" : "done"
                 await emitTiming(stage: .turnFinished, detail: finished)
                 await transition(to: .idle, detail: nil, expectedGeneration: generation)
                 return
             }
-            if sawTerminal { return await endWithTheAnswer(executedSteps) }
+            if sawTerminal { return await endWithTheAnswer() }
 
             guard !Task.isCancelled, activeTurnGeneration == generation else { return }
 
@@ -8714,7 +8720,10 @@ public actor SessionCoordinator {
         turnScenes[step.id] = scene(of: step.action, element: resolvedElement, on: observationBefore)
         lastStepChangedScreen = true
         lastStepWrittenField = executionResult.writtenField
-        if case .wait = step.action {} else { lastStepOpened = executionResult.openedApplication }
+        if case .wait = step.action {} else {
+            lastStepOpened = executionResult.openedApplication
+            if executionResult.outcome == .success, activeTurnGeneration == generation { turnActionsDone += 1 }
+        }
         executedSteps += 1
         noteTurnLocalProgress(step: step, result: executionResult, frontApplication: gateContext.focusedApp)
         if executionResult.effectApplied || executionResult.outcome == .success { await keep(wayBack, after: executionResult) }
@@ -10633,6 +10642,7 @@ public actor SessionCoordinator {
     /// the same.
     private func notePlacedWindow(_ transcript: Transcript, front: AppRef?) {
         guard system == .mac, let front, let keys = WindowRequest.placement(of: front, transcript.text, applications: applicationResolver, on: system) else { return }
+        turnActionsDone += 1
         turnLocalSteps.append(.press(keys))
         turnWaysBack.leavesAWindowPlaced = true
     }
@@ -12402,7 +12412,9 @@ public actor SessionCoordinator {
         await dependencies.journal.record(step: step, outcome: outcome, duration: start.duration(to: .now), effectApplied: result == .changed)
         guard canContinueGeneration(generation) else { return .stopTurnInterrupted }
         switch result {
-        case .changed: return .continueTurn
+        case .changed:
+            turnActionsDone += 1
+            return .continueTurn
         // It is as they asked: the app of the same sentence neither stays closed nor waits for words about this.
         case .already where hasMoreToDo: return .continueTurn
         case .already: await presentNotice(SpokenMessages.alreadySo(), generation: generation)

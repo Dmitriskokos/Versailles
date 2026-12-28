@@ -77,6 +77,37 @@ struct PlannerDoneWithoutActingTests {
         await harness.coordinator.stop()
     }
 
+    @Test(arguments: [false, true], ["Abre o arquivo de teste", "Open the test file"])
+    func aWaitAloneNeverCompletesAnOpenOrder(firstWaits: Bool, request: String) async {
+        let wait = LoopTestFixtures.step(.wait(milliseconds: 5))
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in .planner(stream: makePlannedStream(firstWaits ? [.action(wait), .control(.done)] : [.control(.done)])) },
+            continueHandler: { _, _ in makePlannedStream([.action(LoopTestFixtures.step(.wait(milliseconds: 6))), .control(.done)]) })
+        let harness = LoopTestHarness(router: router)
+        await harness.coordinator.runTurn(transcript: held(request))
+        #expect(await router.continuationContexts.count == 1)
+        let messages = await harness.overlay.states.filter { $0.0 == .error }.compactMap(\.1)
+        #expect(messages == [SpokenMessages.requestNotUnderstood(heard: request)])
+        await harness.coordinator.stop()
+    }
+
+    @Test func anActionBeforeTheModelStillCounts() async {
+        let open = LoopTestFixtures.step(.openApplication(name: "Notas"), origin: .fastPath)
+        let router = FakeTurnRouter { transcript, _ in
+            if !transcript.continuesLastAction { return .local(steps: [open]) }
+            return .planner(stream: makePlannedStream([.action(LoopTestFixtures.step(.wait(milliseconds: 5))), .control(.done)]))
+        }
+        let harness = LoopTestHarness(router: router)
+        await harness.coordinator.runTurn(transcript: held("abre o Notas"))
+        var rest = held("abre o Notas e espera")
+        rest.continuesLastAction = true
+        await harness.coordinator.runTurn(transcript: rest)
+        #expect(await harness.executor.executedSteps.count == 2)
+        #expect(await router.continuationContexts.isEmpty)
+        #expect(await harness.overlay.states.allSatisfy { $0.0 != .error })
+        await harness.coordinator.stop()
+    }
+
     @Test("A done on any other words ends at once, as before", arguments: [
         "Ouais mais c'est bon.", "Abriu o arquivo?", "Abre o arquivo?", "Abril foi longo", "Abreu é o sobrenome dela", "Abri o Finder ontem",
         "Abriu", "Abre o", "Open source is great",
