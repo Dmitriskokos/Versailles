@@ -2104,7 +2104,7 @@ extension TurnRouterEngine {
         case .focused:
             slider = nil
         }
-        guard let slider, let click = ScreenIntentResolver.seekClick(on: slider, fraction: fraction) else { return steps }
+        guard let slider, let click = ScreenIntentResolver.seekClick(on: slider, fraction: fraction, among: snapshot.elements) else { return steps }
         var step = steps[0]
         step.action = click
         return [step]

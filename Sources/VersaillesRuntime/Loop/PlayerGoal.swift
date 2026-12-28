@@ -25,7 +25,9 @@ struct PlayerGoal: Sendable {
     let end: End
     /// A time forward or back: from where, by how much, and whether the bar it was read on may have been old.
     private var skip: (from: Int, seconds: Int, mayBeOld: Bool)?
-    /// It stood stopped when the words were said: what went by since is no time that it played.
+    /// It offered to play when the words were said.
+    private var offeredToPlay = false
+    /// It stood stopped then, or its clock was seen to stand since: what went by is no time that it played.
     private var stoodStopped = false
     /// The button was called that way before anything was done: its name alone proves nothing.
     private var wasCalledSo = false
@@ -92,9 +94,23 @@ struct PlayerGoal: Sendable {
         guard let snapshot else { return }
         pressed = (pause(on: snapshot) + play(on: snapshot)).only.flatMap(Self.state)
         wasCalledSo = [.playing, .stopped].contains(end) && reading(on: snapshot, at: now) == .so
-        // One that stands stopped stays where its bar says.
-        stoodStopped = heard != true && isShownStopped(on: snapshot)
-        if stoodStopped { skip?.mayBeOld = false }
+        offeredToPlay = isShownStopped(on: snapshot)
+        // With something that sounds, the offer alone does not tell: its clock is asked (`restsOnTimePlayed`).
+        if offeredToPlay, heard != true { stands() }
+    }
+
+    /// It is stopped: it stays where its bar says.
+    mutating func stands() {
+        stoodStopped = true
+        skip?.mayBeOld = false
+    }
+
+    /// Only the time since the words were said puts `snapshot` where it was asked, on a player that offered to play then and still does.
+    /// Something else sounds, so it may have played meanwhile, or stand past the mark: its clock tells which.
+    func restsOnTimePlayed(on snapshot: AccessibilitySnapshot) -> Bool {
+        guard case let .at(second) = end, offeredToPlay, !stoodStopped, isShownStopped(on: snapshot),
+              let time = ScreenIntentResolver.mediaTime(in: snapshot), time.isToTheSecond else { return false }
+        return time.current > min(second, time.total) + Self.slack
     }
 
     /// The player's own control is pressed for it: `button`, or its bar when there is none, with this sound just before.
@@ -170,7 +186,7 @@ struct PlayerGoal: Sendable {
         // for one with no sound: both are right.
         let goal = min(second, time.total), latest = goal + (stoodStopped && isShownStopped(on: snapshot) ? 0 : played(until: now)), slack = time.isToTheSecond ? Self.slack : max(Self.slack, time.total / 500)
         func isWithin(_ slack: Int) -> Bool { time.current >= goal - slack && time.current <= latest + slack }
-        if isWithin(slack) { return .so }
+        if isWithin(slack) { return restsOnTimePlayed(on: snapshot) ? .unsure : .so }
         if !time.isToTheSecond, isWithin(Self.roundedAway) { return .unsure }
         // It moved, and not from where its bar said: how far it went is not known.
         guard let skip, skip.mayBeOld else { return .notSo }

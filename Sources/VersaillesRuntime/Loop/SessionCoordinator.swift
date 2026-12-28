@@ -5191,7 +5191,8 @@ public actor SessionCoordinator {
     }
 
     /// One reading is all it takes when the player shows at once that it did as asked. One that does not is looked at for as long as it may be late.
-    private func look(for goal: PlayerGoal, generation: UInt64) async -> PlayerGoal.Reading {
+    private func look(for asked: PlayerGoal, generation: UInt64) async -> PlayerGoal.Reading {
+        var goal = asked
         let began = timeSource.now()
         var last = PlayerGoal.Reading.unsure, goesOn: Bool?, isKept = false
         // Since when its time is what it is.
@@ -5203,6 +5204,16 @@ public actor SessionCoordinator {
             currentObservation = now
             observationLacksPicture = true
             let at = timeSource.now(), reading = goal.reading(on: now.snapshot, at: at)
+            if goal.restsOnTimePlayed(on: now.snapshot), let time = ScreenIntentResolver.mediaTime(in: now.snapshot) {
+                // One that goes on played meanwhile; one whose clock stands is past the mark.
+                if let mark, time.current > mark.second { return .so }
+                if let mark, mark.at.duration(to: at) >= PlayerGoal.longEnough {
+                    goal.stands()
+                    return goal.reading(on: now.snapshot, at: at)
+                }
+                if mark?.second != time.current { mark = (time.current, at) }
+                continue
+            }
             if reading == .so || reading == .untold { return reading }
             if goal.isSwitched(on: now.snapshot) { return .so }
             if goal.isHeard(await dependencies.mediaPlayback?.isAudioPlaying()) { return .so }
@@ -8265,7 +8276,10 @@ public actor SessionCoordinator {
             DragByReference.approved(
                 dragged[end], under: endpointHits.indices.contains(end) ? pointHitElement(endpointHits[end]) : nil, in: currentObservation?.snapshot)
         }
-        let approvedTarget = deletingKeyLanding?.holder ?? resolvedElement ?? underPoints[0]
+        var approvedTarget = deletingKeyLanding?.holder ?? resolvedElement ?? underPoints[0]
+        if resolvedElement == nil, case let .click(.point(point), _, _) = step.action, let part = approvedTarget {
+            approvedTarget = ScreenIntentResolver.bar(holding: part, at: point, among: currentObservation?.snapshot.elements ?? [])
+        }
         let approvedDropTarget = underPoints[1]
         var gateContext = await makeGateContext(
             for: step,

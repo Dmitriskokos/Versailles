@@ -727,6 +727,7 @@ public struct ActionExecutor: Sendable {
             if let reason = self.input.outOfReach { throw reason }
             if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
+                try await self.bringUpBar(for: step, on: approvedTarget, tracker: tracker)
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
                 // Its own player is asked directly: the key goes to whichever the system saw last, the video of a page included.
                 if step.resumesAPlayer, let told = await self.players?.play() {
@@ -1021,6 +1022,21 @@ public struct ActionExecutor: Sendable {
 
     private enum BarAnswer { case there, elsewhere, still }
 
+    /// Safari takes the controls of a playing video away: the video is then over the whole bar, and the bar may still say where
+    /// the media was when they went. The pointer goes where the click will go and the bar is waited for, so that the click, and a
+    /// time counted from where the media is, go to the bar as it is now.
+    private func bringUpBar(for step: ActionStep, on bar: ScreenElement?, tracker: StepMetadataTracker) async throws {
+        guard let bar, let goal = BarGoal(of: step, on: bar), let cover = try? await accessibility.element(at: goal.point),
+              cover.subrole == "AXVideo", cover.app?.pid == bar.app?.pid else { return }
+        try Task.checkCancellation()
+        await tracker.use(.mouse)
+        try await input.execute(.moveMouse(to: goal.point))
+        for _ in 0..<Self.barReads {
+            try await clock.sleep(for: Self.barRead)
+            if (try? await accessibility.element(at: goal.point))?.role == .slider { return }
+        }
+    }
+
     /// A time forward or back on a bar that may hold the place of the last jump: the one of a browser's own player is not written
     /// while it plays. One step of it and the same one back bring it up to date, and the click goes as far as asked from there.
     private func fromWhereItIs(_ step: ActionStep, on bar: ScreenElement?, tracker: StepMetadataTracker) async throws -> ActionStep {
@@ -1051,8 +1067,9 @@ public struct ActionExecutor: Sendable {
               abs(now - before) > Self.seekTolerance else { return step }
         let second = min(max(now + seconds, 0), total)
         var upToDate = step
-        upToDate.action = .click(
-            target: .point(Point(x: frame.minX + frame.size.width * Double(second) / Double(total), y: point.y)), button: button, count: count)
+        // Moved by the difference from where the click already was, which counts the ends the bar keeps for its thumb.
+        let x = point.x + frame.size.width * Double(second - (ScreenIntentResolver.barGoal(of: step.rationale) ?? second)) / Double(total)
+        upToDate.action = .click(target: .point(Point(x: min(max(x, frame.minX + 1), frame.maxX - 1), y: point.y)), button: button, count: count)
         upToDate.rationale = ScreenIntentResolver.seekRationale(to: second)
         logBar("was old; the time is counted from where the media is")
         return upToDate
