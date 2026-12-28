@@ -123,6 +123,29 @@ struct LineOffTests {
         }
     }
 
+    @Test("asked only to follow, a button with the charge said beside it is told of and not pressed", arguments: [
+        ("Seguir", "Ao seguir, você será cobrado agora em R$ 19,90."), ("Follow", "We will charge your card now."), ("Inscrever-se", "Ao se inscrever, você será cobrado agora em R$ 19,90."),
+    ])
+    func toldOfTheNotice(label: String, notice: String) async {
+        let said = label == "Follow" ? "follow this profile" : "segue esse perfil"
+        let screen = StepScreen.page([StepScreen.button("go", label, at: 100, 400), StepScreen.text("n", notice, at: 100, 440)])
+        for origin in [ActionOrigin.planner, .fastPath] {
+            guard case let .block(reason) = await Self.decision(said, on: screen, lines: Self.without(.payOrBuy), origin: origin) else {
+                Issue.record("not told: \(label) \(origin)")
+                continue
+            }
+            #expect(reason.contains(label), "\(reason)")
+            #expect(await Self.asks(said, on: screen, lines: Self.factory, origin: origin), "the line is on")
+        }
+    }
+
+    @Test("a free follow beside an offer of its own runs") func followsBesideAnOffer() async {
+        let screen = StepScreen.page([
+            StepScreen.button("go", "Seguir", at: 100, 200), StepScreen.text("o", "Assine o Premium por R$ 9,90/mês", at: 100, 600), StepScreen.button("p", "Assinar Premium", at: 100, 640),
+        ])
+        for origin in [ActionOrigin.planner, .fastPath] { #expect(await !Self.asks("segue esse perfil", on: screen, lines: Self.without(.payOrBuy), origin: origin)) }
+    }
+
     // MARK: A button that sends and pays follows both lines
 
     @Test("sends and pays", arguments: [("clica em responder", "Responder e pagar"), ("clica em postar", "Postar e pagar"), ("clica em enviar", "Enviar e pagar")])

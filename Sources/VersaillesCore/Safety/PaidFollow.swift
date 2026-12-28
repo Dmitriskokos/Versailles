@@ -26,7 +26,7 @@ public enum PaidFollow {
     public static func chargesWhoOnlyAskedToFollow(_ target: TargetContext, requestText: String?) -> Bool {
         let intent = RequestIntent(requestText)
         guard let element = target.element, intent.asksToFollow, !intent.asksToPay else { return false }
-        return isAPaidSubscription(target) || isToFollow(element) && charges(element)
+        return isAPaidSubscription(target) || isToFollow(element) && (charges(element) || target.tellsItCharges)
     }
     static let followingOnly: Set<String> = ["seguir", "siga", "segue", "follow"]
 
