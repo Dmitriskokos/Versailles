@@ -160,6 +160,24 @@ struct RequestIntent {
     /// The person asked to grant access, authorize, approve, release or withdraw.
     var asksToGrantOrApprove: Bool { asksWith(ActionVerbs.grant) }
 
+    /// "Recorta esse texto", "cut this".
+    var asksToCut: Bool { !isHeldBack && asksWith(Self.cutting) }
+    private static let cutting = ActionVerbs.forms(["recortar"]).union(["cut"])
+
+    /// "Tira um print", "take a screenshot".
+    var asksForAScreenshot: Bool { asks(Self.capturing, anyOf: ["print", "screenshot", "captura", "foto", "tela", "screen"]) }
+    private static let capturing = ActionVerbs.forms(["tirar", "fazer", "capturar"]).union(["faz", "faca", "take", "capture"])
+
+    /// "Abre o painel de emojis", "show the emoji panel".
+    var asksForTheEmojiPanel: Bool { asks(Self.showing, anyOf: ["emoji", "emojis"]) }
+    private static let showing = ActionVerbs.open.union(ActionVerbs.forms(["mostrar"])).union(["show"])
+
+    private func asks(_ verbs: Set<String>, anyOf things: Set<String>) -> Bool {
+        !isHeldBack && clauses.contains { clause in
+            clause.head.map(verbs.contains) == true && !things.isDisjoint(with: Self.objectWords(of: clause))
+        }
+    }
+
     /// "Bloqueia a tela", "lock my computer": the whole of it said, and nothing else. "Bloqueia a Ana" and "bloqueia a tela em cinco minutos" are not it.
     var asksToLockTheComputer: Bool {
         asksWith(ActionVerbs.lock) && clauses.contains { clause in
@@ -233,6 +251,8 @@ struct RequestIntent {
     /// The person asked to open something ("abre o Terminal"), not negated ("não abre o Terminal") and not
     /// just mentioned ("lê sobre atalhos do Mac").
     var asksToOpen: Bool { asksWith(ActionVerbs.open) }
+
+    var asksToDownload: Bool { !isHeldBack && asksWith(ActionVerbs.download) }
 
     /// The person asked to open or play the item called `words`, said right after the verb or after what kind of thing it
     /// is ("abre o evento Pagar aluguel"). "Abre a página e me mostra como comprar agora" names no item.

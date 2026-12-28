@@ -168,6 +168,10 @@ public struct SafetyGate: Sendable {
            CommonActionPolicy.allowsLowRiskStepDespiteScreenText(step, context: context) {
             baseVerdict = .allow
         }
+        if baseVerdict == .confirm, risk == .low, step.origin == .planner, commonStepRelief,
+           CommonActionPolicy.opensATabAsAsked(step, target: context.target, requestText: requestText) {
+            baseVerdict = .allow
+        }
         // Not even the person's own words, read without a model, end the session with no question.
         if baseVerdict == .allow, ComputerPower.ended(by: step.action, context.target) != nil { baseVerdict = .confirm }
         var verdict = Self.applicationAdjustedVerdict(
@@ -218,6 +222,12 @@ public struct SafetyGate: Sendable {
                 verdict = .allow
                 preferenceChanged = true
             }
+            if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
+               ConfirmationCategoryPolicy.pressesTheAskedSystemKeys(
+                   step, askedBy: speaker, reasons: reasons, target: context.target, requestText: requestText) {
+                verdict = .allow
+                preferenceChanged = true
+            }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
             if verdict == .confirm, !closesAPurchase, !AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore),
@@ -233,6 +243,20 @@ public struct SafetyGate: Sendable {
                                                                  asksWithoutShortcut: asksWithoutShortcut,
                                                                  isSuspected: strongContamination || reasons.contains(.injectionObserved)) {
             verdict = .confirm
+            preferenceChanged = true
+        }
+        // The address is one of the app's own tables, whole: it carries nothing of the screen, however long its name is.
+        if verdict == .confirm, let asksBefore, !strongContamination, step.origin != .untrusted,
+           [.person, .caller, .anyone].contains(speaker), !context.target.isSystemSecurityDialog,
+           Set(reasons).isSubset(of: [.customURLScheme, .urlDataExfiltration, .contaminatedSession]),
+           !asksBefore.contains(.terminalAndSystemSettings) || !KnownPlace.isASettingsPage(step.action, on: context.target.system),
+           KnownPlace.opensAsAsked(step, requestText: requestText) {
+            verdict = .allow
+            preferenceChanged = true
+        }
+        if verdict == .confirm, let asksBefore, !asksBefore.contains(.copyAndPaste), !strongContamination, step.origin != .untrusted,
+           ConfirmationCategoryPolicy.cutsAsAsked(step, askedBy: speaker, reasons: reasons, target: context.target, requestText: requestText) {
+            verdict = .allow
             preferenceChanged = true
         }
         if verdict == .confirm, risk == .low, step.origin != .untrusted, !strongContamination,

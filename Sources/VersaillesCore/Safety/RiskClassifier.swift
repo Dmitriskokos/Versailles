@@ -413,7 +413,10 @@ public enum RiskClassifier {
         if !SecretPatternMatcher.paymentCardMatches(in: payload).isEmpty {
             return (.high, [.sensitiveDataInput])
         }
-        if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context) {
+        // "Como renovar o passaporte" in a search box, with no number at all, is a question about a document and not its data.
+        let onlySearchesAboutIt = SafetyTextAnalysis.isSearchField(context.target.element) && context.target.sensitiveFlows.isEmpty
+            && !payload.contains(where: \.isNumber)
+        if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context), !onlySearchesAboutIt {
             return (.high, [.sensitiveDataInput])
         }
         if containsPersonalData(payload), isConnectedField(context) {
