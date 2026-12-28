@@ -12,6 +12,7 @@ struct CostSaidByTheControlTests {
         Button("Cancel and be charged $5"), Button("Cancel for $5"), Button("Cancelar e ser cobrado R$ 5"), Button("Cancelar por R$ 5"),
         Button("Cancelar reserva · multa de R$ 20"), Button("Cancel · $5 fee"), Button("Cancelar · não reembolsável, taxa de R$ 20"),
         Button("Cancelar o pedido por R$ 0,99"), Button("Cancel order for $5"), Button("Cancelar a assinatura por onze reais"),
+        Button("Cancelar por 5 pesos"), Button("Cancelar o pedido por cinco pesos"),
         Button("Continuar grátis", help: "We will charge your card now."), Button("Continuar grátis", help: "Será cobrado agora"),
         Button("Continue for free", help: "We will charge your card now."), Button("Transferir onze reais para Ana"),
     ]

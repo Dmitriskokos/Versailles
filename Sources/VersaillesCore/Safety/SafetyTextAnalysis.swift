@@ -418,7 +418,13 @@ enum SafetyTextAnalysis {
     /// "por R$ 0,99", "for $5": what is paid to have it done.
     static func namesAPriceAfterFor(_ text: String) -> Bool {
         let priced = SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text
-        return priced.range(of: #"\b(?:por|for) +(?:(?:(?:r|us|u|a|c|nz|hk|mx)?\$|€|£|¥|(?:brl|usd|eur|gbp)\b) ?\d|\d[\d.,]* ?(?:€|(?:reais|real|brl|usd|eur|gbp|dolares|dolar|dollars?|euros?)\b))"#, options: .regularExpression) != nil
+        var rest = priced.startIndex..<priced.endIndex
+        while let word = priced.range(of: #"\b(?:por|for) +"#, options: .regularExpression, range: rest) {
+            // The amount right there, as `namesAPositiveAmount` knows one.
+            if RiskClassifier.moneyAmountRegex?.firstMatch(in: priced, options: .anchored, range: NSRange(word.upperBound..., in: priced)) != nil { return true }
+            rest = word.upperBound..<priced.endIndex
+        }
+        return false
     }
     static func chargesLater(_ text: String) -> Bool { containsAnyTerm(text, laterCharges) }
     private static let laterCharges = [
