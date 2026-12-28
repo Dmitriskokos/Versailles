@@ -42,7 +42,8 @@ extension WindowsSessionAssembly {
             pointerTrail: pointerTrail,
             menuCommand: WindowsMenuCommand(),
             style: { ActionStyle.load() },
-            logSink: StderrLogSink()
+            logSink: StderrLogSink(),
+            mediaPlayback: stateLock.withLock { test.playback } ?? CoreAudioPlaybackProbe()
         )
     }
 

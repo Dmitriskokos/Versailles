@@ -183,10 +183,8 @@ public struct RoutingContext: Sendable {
     /// What the loop knows of this request and the list does not say, told beside `plannerNote`. Nothing went wrong, so it makes
     /// the model neither think nor see the picture.
     public var plannerHint: String? = nil
-    /// The play key paused something that nothing resumed since (`PendingPause`). Read for a bare "continua" only.
-    var pausePending = false
-    /// The video that a bare "continua" would press goes on already (`VideoThatMayGoOn`).
-    var videoPlays = false
+    /// Evidence for the play button that a bare resume would press.
+    var videoPlayback = VideoPlayback.unknown
     /// A player of the person that is open. Read only for "continua" said alone.
     var openPlayer: OpenPlayer?
     /// The line of the last request of an earlier turn, only while `RecentRequest.window` has not passed since it ran:

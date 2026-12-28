@@ -61,9 +61,6 @@ public final class RecentRequest: Sendable {
     /// What was said and answered before, for the requests that lean on it. It outlives the line: `forget` leaves it.
     public let conversation: RecentConversation
 
-    /// It outlives the line and the conversation: only what resumes spends it.
-    let pause = PendingPause()
-
     public init(conversation: RecentConversation = RecentConversation()) { self.conversation = conversation }
 
     /// The line to go on with (`FollowUpRequest`), nil when there is none or its time passed.

@@ -1,53 +1,51 @@
 import Foundation
 import VersaillesCore
-import VersaillesPlatform
 
-/// A pause made with the play/pause key that nothing resumed since: all that lets a bare "continua" press the key where no player
-/// tells of itself. One for the whole app (`RecentRequest`), and never written anywhere.
-final class PendingPause: @unchecked Sendable {
-    private let lock = NSLock()
-    /// Whether a known player was open when the key paused. Nil: nothing is left paused.
-    private var withAPlayer: Bool?
+/// A button called Play may keep that name while playing. Neither silence nor a frozen browser bar proves a pause.
+enum VideoPlayback: Hashable, Sendable {
+    case unknown, playing, stopped(ElementID)
 
-    func keep(withAPlayer: Bool) { lock.withLock { self.withAPlayer = withAPlayer } }
-
-    func spend() { lock.withLock { withAPlayer = nil } }
-
-    /// A player that plays says nothing is left paused, and one that was open then and is gone took its pause with it: the key
-    /// would open another.
-    func isPending(_ player: OpenPlayer?) -> Bool {
-        lock.withLock {
-            if player == .playing || player == nil && withAPlayer == true { withAPlayer = nil }
-            return withAPlayer != nil
-        }
-    }
-}
-
-/// What a bare "continua" would press on a video may be called "Play" for good: pressing it on one that plays stops it.
-enum VideoThatMayGoOn {
-    /// False at once unless something says it may play already: sound that is heard, or the button saying it is down. Then the
-    /// button says which it is, where it can, and else its time: one that stands still for `PlayerGoal.longEnough` is stopped. True
-    /// too where nothing tells, for what is not known to be stopped is left as it is.
-    static func isPlaying(
-        on snapshot: AccessibilitySnapshot, audioPlaying: Bool?, system: HostSystem, clock: TextModelWaitClock,
+    static func read(
+        on snapshot: AccessibilitySnapshot, clock: TextModelWaitClock,
         read: () async -> AccessibilitySnapshot?, isolation: isolated (any Actor)? = #isolation
-    ) async -> Bool {
-        guard PlayerControls.player(in: snapshot) != nil,
-              case let .actions(actions) = ScreenIntentResolver(on: system).resolve(.media(.play), on: snapshot, audioPlaying: audioPlaying),
-              case let .performElementAction(id, _)? = actions.first, let button = snapshot.elements.first(where: { $0.id == id }) else { return false }
-        if button.role == .checkbox, button.value == "1" { return true }
-        if button.role == .checkbox, button.value == "0" { return false }
-        guard audioPlaying == true else { return false }
-        guard let first = ScreenIntentResolver.mediaTime(in: snapshot), first.isToTheSecond else { return true }
-        let began = clock.now()
-        var last: Int?
-        while began.duration(to: clock.now()) < PlayerGoal.longEnough {
-            guard (try? await clock.sleep(clock.now().advanced(by: interval))) != nil else { return true }
-            last = await read().flatMap { ScreenIntentResolver.mediaTime(in: $0)?.current }
-            if let last, last != first.current { return true }
+    ) async -> Self {
+        guard let frame = PlayerControls.player(in: snapshot)?.frame,
+              let button = ScreenIntentResolver.playButton(on: snapshot),
+              PlayerControls.isOnThePlayer(button, frame) else { return .unknown }
+        if let state = declared(by: button) { return state }
+
+        // Another player's clock cannot vouch for this button.
+        func time(on page: AccessibilitySnapshot) -> (second: Int, total: Int, reliable: Bool)? {
+            var player = page
+            player.elements = page.elements.filter { PlayerControls.isOnThePlayer($0, frame) }
+            guard let time = ScreenIntentResolver.mediaTime(in: player), time.isToTheSecond else { return nil }
+            return (time.current, time.total, !ScreenIntentResolver.progressBarMayBeOld(on: player))
         }
-        return last == nil
+
+        guard let first = time(on: snapshot) else { return .unknown }
+        let deadline = clock.now().advanced(by: PlayerGoal.longEnough)
+        var reliable = first.reliable
+        repeat {
+            let next = min(deadline, clock.now().advanced(by: .milliseconds(200)))
+            guard (try? await clock.sleep(next)) != nil, let page = await read(),
+                  FrontWindow.isTheSame(page, as: snapshot) != false, page.pageFingerprint == snapshot.pageFingerprint,
+                  FrontWindow.hasTheSameTitle(page, as: snapshot), PlayerControls.player(in: page)?.frame == frame,
+                  let current = ScreenIntentResolver.playButton(on: page), current.frame == button.frame else { return .unknown }
+            if let state = declared(by: current) { return state == .playing ? .playing : .stopped(button.id) }
+            guard let now = time(on: page), now.total == first.total else { return .unknown }
+            if now.second > first.second { return .playing }
+            guard now.second == first.second else { return .unknown }
+            reliable = reliable && now.reliable
+        } while clock.now() < deadline
+        return reliable ? .stopped(button.id) : .unknown
     }
 
-    private static let interval: Duration = .milliseconds(200)
+    private static func declared(by button: ScreenElement) -> Self? {
+        guard button.role == .checkbox else { return nil }
+        switch button.value {
+        case "1": return .playing
+        case "0": return .stopped(button.id)
+        default: return nil
+        }
+    }
 }

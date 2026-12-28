@@ -437,6 +437,7 @@ public struct ActionExecutor: Sendable {
     private let trail: PointerTrail
     private let logSink: (any LogSink)?
     private let players: (any PlayerTelling)?
+    private let mediaPlayback: (any MediaPlaybackProbing)?
 
     /// - Parameters:
     ///   - textInserter: writes a whole text at the keyboard focus without keystrokes ("só colar o texto").
@@ -469,6 +470,7 @@ public struct ActionExecutor: Sendable {
         style: @escaping @Sendable () -> ActionStyle = { ActionStyle.load() },
         logSink: (any LogSink)? = nil,
         players: (any PlayerTelling)? = nil,
+        mediaPlayback: (any MediaPlaybackProbing)? = nil,
         system: HostSystem = .current
     ) {
         self.system = system
@@ -488,6 +490,7 @@ public struct ActionExecutor: Sendable {
         self.style = style
         self.logSink = logSink
         self.players = players
+        self.mediaPlayback = mediaPlayback
         self.interruptSession = InterruptSession(configuration: configuration)
     }
 
@@ -691,6 +694,7 @@ public struct ActionExecutor: Sendable {
                     case .started: return await tracker.markEffectApplied()
                     // It went on by itself meanwhile: the key would stop it.
                     case .alreadyPlaying: return
+                    case .unavailable: throw VersaillesError.unsupported(SpokenMessages.nothingToResume())
                     case .failed: break
                     }
                 }
@@ -710,6 +714,7 @@ public struct ActionExecutor: Sendable {
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
                         isForItsWindow: step.isForItsWindow,
+                        resumesAPlayer: step.resumesAPlayer,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -1048,6 +1053,14 @@ public struct ActionExecutor: Sendable {
     private static let seekReads = 20
     private static let seekTolerance = 3
 
+    /// Focus may have taken time. On systems without direct control, check for active media streams and a live player again.
+    private func playerStillStopped() async -> Bool {
+        if let players { return await players.openPlayer() == .stopped }
+        guard system != .linux, await mediaPlayback?.isAudioPlaying() == false,
+              let running = try? await applications.runningApplications() else { return false }
+        return running.contains { KnownApplications.isPlayer($0.bundleID, on: system) }
+    }
+
     private func performAction(
         _ action: Action,
         scrollPoint: Point?,
@@ -1063,6 +1076,7 @@ public struct ActionExecutor: Sendable {
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
         isForItsWindow: Bool = false,
+        resumesAPlayer: Bool = false,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1239,6 +1253,10 @@ public struct ActionExecutor: Sendable {
             let key = await asThisMacTakesIt(combo, in: app)
             try Task.checkCancellation()
             await tracker.use(.keys)
+            if resumesAPlayer {
+                guard await playerStillStopped() else { throw VersaillesError.unsupported(SpokenMessages.nothingToResume()) }
+                try Task.checkCancellation()
+            }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 

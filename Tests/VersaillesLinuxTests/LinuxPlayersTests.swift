@@ -31,6 +31,18 @@ struct LinuxPlayersTests {
 
     private static let mpris = "org.mpris.MediaPlayer2."
 
+    @Test func aMissingPlayerIsNotARefusal() async {
+        let bus = Bus([:])
+        #expect(await bus.asked.play() == .unavailable)
+    }
+
+    @Test func anUnknownStatusIsNotStopped() async {
+        let bus = Bus([Self.mpris + "vlc": ("vlc", "Unknown")])
+        #expect(await bus.asked.openPlayer() != .stopped)
+        _ = await bus.asked.play()
+        #expect(bus.told.withLock { $0 }.isEmpty)
+    }
+
     @Test func thePausedPlayerIsToldToPlay() async {
         let bus = Bus([Self.mpris + "rhythmbox": ("org.gnome.Rhythmbox3", "Stopped"), Self.mpris + "spotify": ("spotify", "Paused"),
                        Self.mpris + "firefox.instance_1": ("firefox", "Paused")])
@@ -56,6 +68,6 @@ struct LinuxPlayersTests {
     @Test func aBrowserIsLeftAlone() async {
         let bus = Bus([Self.mpris + "chromium.instance7": ("google-chrome", "Paused"), Self.mpris + "firefox": (nil, "Paused")])
         #expect(await bus.asked.openPlayer() == nil)
-        #expect(await bus.asked.play() == .failed)
+        #expect(await bus.asked.play() == .unavailable)
     }
 }

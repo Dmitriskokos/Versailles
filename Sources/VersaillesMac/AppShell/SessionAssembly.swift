@@ -249,7 +249,7 @@ public struct SessionAssembly: Sendable {
                                       textInserter: AXTextInserter(),
                                       pointerGuide: AzougueCursorGuide(), pointerTrail: pointerTrail,
                                       menuCommand: AXMenuCommand(),
-                                      logSink: StderrLogSink())
+                                      logSink: StderrLogSink(), mediaPlayback: mediaPlayback)
         // A recording says nothing of the microphone of this Mac.
         let isRecording = mayOpenStopMicrophone != nil
         let voiceHeard: @Sendable (Float) -> Void = { if !isRecording { MicrophoneVoiceMemory().learn($0) } }
