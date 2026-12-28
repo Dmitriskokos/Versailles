@@ -53,6 +53,15 @@ enum EverydayActionPolicy {
               !target.isFocusedElementSecure else { return false }
 
         let own = Set(reasons).subtracting([.contaminatedSession])
+        if own == [.download], risk == .medium, [.person, .caller, .anyone].contains(speaker),
+           target.sensitiveFlows.isEmpty, let element = target.element, element.role == .button,
+           onlyDownloads(element, requestText: requestText) {
+            switch step.action {
+            case .click(_, .left, 1): return true
+            case let .performElementAction(_, name): return name.lowercased() == "axpress"
+            default: return false
+            }
+        }
         switch step.action {
         case let .click(place, _, _):
             // A point of the picture where nothing can be read. In a store, an installer or a call it could buy, install or
@@ -74,6 +83,22 @@ enum EverydayActionPolicy {
         default:
             return false
         }
+    }
+
+    /// A download can be followed by another verb on the same button, such as "Download and run".
+    private static func onlyDownloads(_ element: ScreenElement, requestText: String?) -> Bool {
+        guard let requestText, RequestIntent(requestText).asksToDownload, !HarmlessClick.startsADownload(element) else { return false }
+        let names = [element.title, element.label].compactMap { $0 }.filter { !$0.isEmpty }
+        let objects: Set<String> = ["pdf", "arquivo", "documento", "relatorio", "anexo", "imagem", "foto", "video",
+                                    "file", "document", "report", "attachment", "image", "photo", "agora", "now"]
+        guard !names.isEmpty, names.allSatisfy({ name in
+            let words = RequestIntent.words(SafetyTextAnalysis.normalized(name))
+            return words.first.map(ActionVerbs.download.contains) == true && words.dropFirst().allSatisfy(objects.contains)
+        }) else { return false }
+        let details = SafetyTextAnalysis.visibleLabel(element) + " " + SafetyTextAnalysis.normalized(requestText)
+        return Set(RequestIntent.words(details.removingPercentEncoding ?? details)).isDisjoint(with: [
+            "dmg", "pkg", "mpkg", "exe", "msi", "msix", "deb", "rpm", "appimage", "apk", "app", "installer", "instalador",
+        ])
     }
 
     /// Scrolling, a click in a text, Space (a preview, the next page), Cmd+O and Cmd+Down (open the selected item) in any application. Space

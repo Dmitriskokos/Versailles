@@ -234,6 +234,8 @@ struct RequestIntent {
     /// just mentioned ("lê sobre atalhos do Mac").
     var asksToOpen: Bool { asksWith(ActionVerbs.open) }
 
+    var asksToDownload: Bool { !isHeldBack && asksWith(ActionVerbs.download) }
+
     /// The person asked to open or play the item called `words`, said right after the verb or after what kind of thing it
     /// is ("abre o evento Pagar aluguel"). "Abre a página e me mostra como comprar agora" names no item.
     ///

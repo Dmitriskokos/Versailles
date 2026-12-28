@@ -52,4 +52,23 @@ struct RequestedActionsTests {
         check(copy, "copia isso", on: TargetContext(), expect: .confirm)
         check(copy, "copia isso", on: TargetContext(app: browser, isPasswordManagerSurface: true), expect: .block)
     }
+
+    @Test func onlyDownloadWhenAsked() {
+        let click = Action.click(target: .element(id), button: .left, count: 1)
+        func button(_ label: String, value: String? = nil) -> TargetContext {
+            let button = ScreenElement(id: id, role: .button, rawRole: "AXButton", label: label, value: value, app: browser)
+            return TargetContext(app: browser, element: button, isWebPage: true)
+        }
+        check(click, "baixa esse PDF", on: button("Baixar PDF"), expect: .allow)
+        check(click, "download this PDF", on: button("Download"), expect: .allow)
+        check(click, "não baixa esse PDF", on: button("Baixar"), expect: .confirm)
+        check(click, "leia o relatório", on: button("Baixar PDF"), expect: .confirm)
+        check(click, "baixa esse PDF", on: button("Baixar e executar"), expect: .confirm)
+        check(click, "baixa esse PDF", on: button("Download and install"), expect: .confirm)
+        for suffix in ["dmg", "pkg", "exe", "msi", "deb", "rpm"] {
+            check(click, "baixa o arquivo", on: button("Baixar pacote.\(suffix)"), expect: .confirm, before: [.passwordManagersAndInstallers])
+            check(click, "download this", on: button("Download", value: "https://example.org/file.\(suffix)"),
+                  expect: .confirm, before: [.passwordManagersAndInstallers])
+        }
+    }
 }

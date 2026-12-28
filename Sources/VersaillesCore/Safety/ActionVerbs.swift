@@ -84,7 +84,7 @@ enum ActionVerbs {
             case .install: return ActionVerbs.labelInstall
             case .copy: return ActionVerbs.copy
             case .confirm: return ActionVerbs.labelConfirm
-            case .download: return ActionVerbs.labelDownload
+            case .download: return ActionVerbs.download
             case .commit: return ActionVerbs.labelCommit
             case .follow: return ActionVerbs.labelFollow
             case .actOnAnItem: return ActionVerbs.labelActOnAnItem
@@ -104,7 +104,7 @@ enum ActionVerbs {
     private static let labelClose = forms(["fechar", "sair", "desconectar", "deslogar"])
     private static let labelInstall = forms(["instalar"])
     private static let labelConfirm = forms(["confirmar"])
-    private static let labelDownload = forms(["baixar"])
+    static let download = forms(["baixar"]).union(["download"])
     /// Takes an offer or a call, starts one, enters a meeting, follows or cuts somebody off, or writes over what was there.
     private static let labelCommit = forms(["aceitar", "atender", "ligar", "participar", "ingressar", "bloquear", "substituir"])
         .union(["accept", "answer", "call", "join", "block", "replace", "overwrite", "seguir", "siga", "follow"])
