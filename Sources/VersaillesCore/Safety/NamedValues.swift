@@ -484,9 +484,9 @@ struct NamedValues {
         var joint: Int
     }
 
-    /// The groups of digits from the first one of the word at `place` on: as many as a card or a date needs. The groups of a card are also shown apart by ":", "*"
-    /// or "…", in an address by "+", and one indented under the other.
-    private func groups(from place: Int) -> [Group] {
+    /// The groups of digits from the first one of the word at `place` on: as many as a card, a date or a telephone needs. The groups of a
+    /// card are also shown apart by ":", "*" or "…", in an address by "+", and one indented under the other.
+    private func groups(from place: Int, telephone: Bool = false) -> [Group] {
         var at = tokens[place].start
         var groups: [Group] = []
         var joint = 0, apart = 0
@@ -502,14 +502,15 @@ struct NamedValues {
                     if groups[last].count > 19 { break }
                 } else {
                     // A card goes on after a first group of four; a date begins with one of one or two.
-                    if groups.count == 6 || groups.count == 1 && (groups[0].count == 3 || groups[0].count > 4)
-                        || groups.count == 2 && groups[0].count < 3 { break }
+                    if groups.count == 6 || !telephone && (groups.count == 1 && (groups[0].count == 3 || groups[0].count > 4)
+                        || groups.count == 3 && groups[0].count < 3) { break }
                     groups.append(Group(start: at, end: at + width, head: value, joint: joint))
                     joint = 0
                     apart = 0
                 }
             } else if !groups.isEmpty {
-                guard apart < 8, Self.separatesDigits(scalar) || scalar == ":" || scalar == "*" || scalar == "…" || scalar == "+" else { break }
+                guard apart < 8, Self.separatesDigits(scalar) || scalar == ":" || scalar == "*" || scalar == "…" || scalar == "+"
+                    || telephone && (scalar == "(" || scalar == ")") else { break }
                 apart += 1
                 if !scalar.properties.isWhitespace, scalar.properties.generalCategory != .format { joint = joint &* 0x110000 &+ Int(scalar.value) }
             }
@@ -522,6 +523,20 @@ struct NamedValues {
     private func followsAPlus(_ start: Int) -> Bool {
         guard start > 0, units[start - 1] == 43 else { return false }
         return start == 1 || [9, 10, 13, 32, 58, 160].contains(units[start - 2])
+    }
+
+    /// Where the date, or the telephone, that begins at `start` ends: neither is the number of a document. A telephone is told by a "+" and
+    /// a country code apart from the rest, in fifteen digits at most; in one piece after a "+" it is not told from any other number.
+    private func endOfDateOrTelephone(from place: Int, at start: Int) -> Int? {
+        if followsAPlus(start) {
+            let groups = groups(from: place, telephone: true)
+            guard groups.count > 1, groups[0].count < 4 else { return nil }
+            var digits = 0
+            return groups.prefix { digits += $0.count; return digits <= 15 }.last?.end
+        }
+        let groups = groups(from: place)
+        guard groups.count > 1, groups[0].count < 3, groups[1].joint == 0x2F else { return nil }
+        return groups.count > 2 && groups[2].joint == 0x2F ? groups[2].end : groups[1].end
     }
 
     /// A number written as a card is, whatever its last digit: in one piece of thirteen to nineteen digits, or in the groups a card is
@@ -555,8 +570,8 @@ struct NamedValues {
                 if token.mark == ".", place + 1 < tokens.count, tokens[place + 1].shape == .blank, word(place - 1).count > 3 { return }
                 place += 1
             case .word:
-                // The next "cartão" reads what follows it.
-                if kind == .card, Self.cardNames.contains(token.word) { return }
+                // The next name of the kind reads what follows it.
+                if (kind == .card ? Self.cardNames : Self.documentNames).contains(token.word) { return }
                 if token.hasDigit {
                     var start = token.start
                     while start < token.end {
@@ -564,17 +579,15 @@ struct NamedValues {
                         if scalar.properties.generalCategory == .decimalNumber { break }
                         start += width
                     }
-                    if followsAPlus(start) { return }
                     if kind == .card {
                         if let card = card(from: place) { return add(card.start, card.end, kind) }
-                    } else {
-                        // "10/01/2027 12:30" is when, and "1.234.567,89" is money.
-                        let groups = groups(from: place)
-                        if groups.count > 1, groups[0].count < 3, groups[1].joint == 0x2F { return }
-                        if let run = digits(from: place, separators: nil, gap: 4), (9...14).contains(run.count),
-                           !(run.end - token.start > 3 && units[run.end - 3] == 44) {
-                            return add(start, run.end, kind)
-                        }
+                    } else if let end = endOfDateOrTelephone(from: place, at: start) {
+                        // Passed over whole, as one word.
+                        while place + 1 < tokens.count, tokens[place + 1].start < end { place += 1 }
+                    } else if let run = digits(from: place, separators: nil, gap: 4), (9...14).contains(run.count),
+                              !(run.end - token.start > 3 && units[run.end - 3] == 44) {
+                        // "1.234.567,89" is money.
+                        return add(start, run.end, kind)
                     }
                 }
                 words += 1
