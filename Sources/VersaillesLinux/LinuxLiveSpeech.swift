@@ -38,7 +38,9 @@ extension WindowsSessionAssembly {
                     // The question may be gone when they get here: an answer is then nobody's, and no request.
                     await coordinator.handleAnswer(words, to: question)
                 } else if !wasTaken {
-                    await coordinator.handleVoiceEvent(event)
+                    // With nothing running there is nothing to stop, and the conversation listens on.
+                    let hasNothingToStop = StopPhrases.stopsTheAssistant(words.text) ? await isBetweenRequests(coordinator) : false
+                    if !hasNothingToStop { await coordinator.handleVoiceEvent(event) }
                 } else if await voice.live?.lastThatRan == words.id {
                     // Its partials get to the session only now: without its end after them, the answer that comes next would be taken as
                     // begun with it, before the question.
@@ -63,7 +65,7 @@ extension WindowsSessionAssembly {
     /// The person ends it, by word: what runs stops with it.
     private func endConversation(by source: InterruptSource) async {
         recentRequest.forget()
-        await endListening()
+        await leaveConversation()
         await voiceOfTheSession?.live?.leave()
         await currentSession()?.interrupt(source: source)
     }

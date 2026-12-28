@@ -393,10 +393,36 @@ struct WindowRequestTests {
         guard case let .planned(stream, _) = routed.decision else { Issue.record("not told"); return }
         var told: [PlannedStep] = []
         for try await step in stream { told.append(step) }
-        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowNotPlaced(.left), readsScreen: false)))] && routed.modelCalls == 0)
+        #expect(told == [.control(.answer(PlannerAnswer(text: SpokenMessages.windowNotPlaced(.left, on: .mac), readsScreen: false)))] && routed.modelCalls == 0)
         #expect(SpokenMessages.windowNotPlaced(.right, preferredLanguages: ["pt-BR"], on: .mac) == "Não deu pra pôr a janela na direita.")
         #expect(SpokenMessages.windowNotPlaced(.bottomLeft, preferredLanguages: ["pt-BR"], on: .mac) == "Não deu pra pôr a janela no canto inferior esquerdo.")
         #expect(SpokenMessages.windowNotPlaced(.left, preferredLanguages: ["en-US"], on: .mac) == "I couldn't put the window on the left.")
+    }
+
+    @Test("On Linux a window that fitted and ran out of time is not one that refused", arguments: [
+        (WindowPlacementFailure.timedOut, "pt-BR", "Não deu pra pôr a janela na esquerda: não deu tempo."),
+        (WindowPlacementFailure.timedOut, "en-US", "I couldn't put the window on the left: there was not enough time."),
+        (WindowPlacementFailure.refused, "pt-BR", "Não deu pra pôr a janela na esquerda: este programa não deixa."),
+        (WindowPlacementFailure.refused, "en-US", "I couldn't put the window on the left: this program doesn't allow it."),
+        (nil as WindowPlacementFailure?, "pt-BR", "Não deu pra pôr a janela na esquerda: este programa não deixa."),
+        (WindowPlacementFailure.taken, "pt-BR", "Não deu pra pôr a janela na esquerda: este programa não deixa."),
+    ])
+    func tellsWhyItDidNotGo(_ failure: WindowPlacementFailure?, _ language: String, _ said: String) async throws {
+        #expect(SpokenMessages.windowNotPlaced(.left, failure: failure, preferredLanguages: [language], on: .linux) == said)
+        // The router says it as it happened, in the language of the system. One that the person took is left to them, and that is what is said.
+        let routed = try await route("põe essa janela na esquerda", menu: Menu(.notPressed, failure: failure), on: .linux)
+        guard case let .planned(stream, _) = routed.decision else { Issue.record("not told"); return }
+        var told: [PlannedStep] = []
+        for try await step in stream { told.append(step) }
+        let expected = failure == .taken ? SpokenMessages.windowLeft() : SpokenMessages.windowNotPlaced(.left, failure: failure, on: .linux)
+        #expect(told == [.control(.answer(PlannerAnswer(text: expected, readsScreen: false)))])
+    }
+
+    @Test("On Linux a window the person took is not a step that failed: it is left to them")
+    func takenOnLinux() async throws {
+        let line = try Action.press(#require(WindowPlace.left.keys(on: .linux))).line(on: .linux)
+        let pressed = try await press(line, menu: Menu(.notPressed, failure: .taken), on: .linux)
+        #expect(pressed.outcome == .failed(reason: ActionExecutor.windowTakenReason) && pressed.keys.isEmpty)
     }
 
     @Test("The gate lets the keys run, also with nobody knowing what has the focus: the system takes them before any application", arguments: [left, right] + WindowPlace.allCases.dropFirst(2).map(named), HostSystem.allCases)
@@ -419,6 +445,8 @@ struct WindowRequestTests {
         let outcome: MenuCommandOutcome
         /// Whether the window goes there when it is moved by itself; nil when the person took it on its way.
         let moves: Bool?
+        /// Why the last placement failed, when the system can tell.
+        let failure: WindowPlacementFailure?
         /// Whether it stopped there by the item: nil when nobody can tell.
         let rests: Bool?
         let isAsked: Bool
@@ -430,9 +458,9 @@ struct WindowRequestTests {
         private(set) var asked: [(titles: [String], submenus: [String], app: AppRef)] = []
         let refusal: ScreenOutOfReach?
         private(set) var moved: [WindowPlace] = [], watched: [WindowPlace] = [], forgotten = 0
-        init(_ outcome: MenuCommandOutcome, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false, isFirst: Bool = false, keeps: Bool = false,
-             refusal: ScreenOutOfReach? = nil) {
-            (self.outcome, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, moves, rests, isAsked, isFirst, keeps)
+        init(_ outcome: MenuCommandOutcome, failure: WindowPlacementFailure? = nil, moves: Bool? = false, rests: Bool? = true, isAsked: Bool = false,
+             isFirst: Bool = false, keeps: Bool = false, refusal: ScreenOutOfReach? = nil) {
+            (self.outcome, self.failure, self.moves, self.rests, self.isAsked, self.isFirst, self.keeps) = (outcome, failure, moves, rests, isAsked, isFirst, keeps)
             self.refusal = refusal
         }
 
@@ -445,6 +473,7 @@ struct WindowRequestTests {
             return keeps
         }
         func movesWindowsFirst(of app: AppRef) async -> Bool { isFirst }
+        func lastPlacementFailure() async -> WindowPlacementFailure? { failure }
 
         func moveWindow(of app: AppRef, to place: WindowPlace) async -> Bool? {
             moved.append(place)
@@ -603,13 +632,14 @@ struct WindowRequestTests {
         #expect(ActionExecutor.windowNotPlaced("No application known to be in front") == nil)
     }
 
-    @Test("On Linux the shell is asked for a half, also of a terminal, and nothing is typed", arguments: [left, right])
-    func linuxAsksItsShell(_ line: String) async throws {
+    @Test("On Linux the shell is asked for every place, also of a terminal, and nothing is typed", arguments: WindowPlace.allCases)
+    func linuxAsksItsShell(_ place: WindowPlace) async throws {
         let menu = Menu(.pressed), terminal = AppRef(bundleID: "org.gnome.Ptyxis", name: "Terminal", pid: 8)
+        let line = try Action.press(#require(place.keys(on: .linux))).line(on: .linux)
         let pressed = try await press(line, menu: menu, in: terminal, on: .linux)
         #expect(pressed.outcome == .success && pressed.keys.isEmpty)
-        #expect(await menu.asked.map(\.submenus) == [WindowPlace.menuTitles])
-        let routed = try await route(line == Self.left ? "põe o Lumora na esquerda" : "põe o Lumora na direita", menu: menu, on: .linux)
+        #expect(await menu.asked.map(\.titles) == [place.itemTitles])
+        let routed = try await route("põe o Lumora \(place.said(english: false))", menu: menu, on: .linux)
         guard case let .steps(steps, _, _) = routed.decision else { Issue.record("not local"); return }
         #expect(steps.isEmpty)
         #expect(await menu.asked.count == 2)

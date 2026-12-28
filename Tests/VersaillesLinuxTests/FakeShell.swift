@@ -83,11 +83,14 @@ final class FakeShell: @unchecked Sendable {
     private func serve(_ method: String, _ values: BusValue, _ invocation: OpaquePointer) {
         let isPicture = method.hasPrefix("Picture"), place = values[2]?.list.compactMap(\.whole).map(String.init) ?? []
         let call = isPicture ? Call(method: method, arguments: (place + (values[3]?.number.map { ["\($0)"] } ?? [])).joined(separator: " ")) : Call(method: values[0]?.text ?? "", arguments: values[1]?.text ?? "")
+        // As the extension: the answer is made before anybody can know that it was asked. Who waits for the call and then changes
+        // something does not change the answer to it.
+        let answer = isPicture ? nil : reply(call)
         asked.withLock { $0.append(call) }
         heard.yield(call)
         func refuse() { g_dbus_method_invocation_return_dbus_error(invocation, GnomeShell.name + ".Failed", "No") }
         guard isPicture else {
-            guard let text = reply(call) else { return refuse() }
+            guard let text = answer else { return refuse() }
             var parts: [OpaquePointer?] = [g_variant_new_string(text)]
             return g_dbus_method_invocation_return_value(invocation, g_variant_new_tuple(&parts, 1))
         }
@@ -106,12 +109,12 @@ final class FakeShell: @unchecked Sendable {
         }
     }
 
-    /// Tells the program something, as `Program.tell` does. The number of the message, for the ones about it.
-    /// `at`: when it happened, in nanoseconds of `DispatchTime`; now when nil.
+    /// Tells the program something, as `Program.tell` does. The number of the message, for the ones about it. `moment`: when the person did
+    /// it, in nanoseconds, if not now.
     @discardableResult
-    func tell(_ kind: String, _ details: String = "{}", lasts: Duration? = nil, about: UInt64? = nil, at: UInt64? = nil) -> UInt64 {
+    func tell(_ kind: String, _ details: String = "{}", lasts: Duration? = nil, about: UInt64? = nil, at moment: UInt64? = nil) -> UInt64 {
         let id = last.withLock { $0 += 1; return $0 }
-        let at = (at ?? DispatchTime.now().uptimeNanoseconds) / 1000
+        let at = (moment ?? DispatchTime.now().uptimeNanoseconds) / 1000
         let until = lasts.map { #","until":\#(at + UInt64($0 / .microseconds(1)))"# } ?? "", before = about.map { #","about":\#($0)"# } ?? ""
         send(#"{"version":1,"id":\#(id),"at":\#(at)\#(until)\#(before),"kind":"\#(kind)","details":\#(details)}"#)
         return id

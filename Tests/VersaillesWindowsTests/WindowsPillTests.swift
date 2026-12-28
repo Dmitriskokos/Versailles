@@ -718,6 +718,28 @@ extension WindowsPillTests {
         #expect(jumped.first?.0 == 800 && jumped.first?.1 == 500)
     }
 
+    /// #779: a host can stop before its thread takes the last command, such as the one that gives high contrast back. The next
+    /// host follows Windows again all the same.
+    @Test func aNewHostKeepsNothingOfTheHighContrastOfTheOneBefore() async throws {
+        let forced = ShownPill()
+        forced.host.setHighContrast(true)
+        await forced.overlay.show(state: .thinking, detail: nil)
+        _ = await ShownPill.says { $0.contains("Pensando") }
+        forced.host.stop()
+
+        let pill = ShownPill()
+        defer { pill.host.stop() }
+        pill.host.setTheme(.light)
+        await pill.overlay.show(state: .thinking, detail: nil)
+        _ = await ShownPill.says { $0.contains("Pensando") }
+        let window = try #require(ownWindow("VersaillesPill"))
+        // The top border of the card: black in high contrast, light in the light theme.
+        let border = await stillColours(window) { width, dpi in
+            (width / 2 - 40 * dpi / 96...width / 2 + 40 * dpi / 96).map { ($0, 18 * dpi / 96 + 1) }
+        }
+        #expect(border.contains { $0 != 0 }, "the new host still draws the border of high contrast")
+    }
+
     /// A20: high contrast switches pill surface to solid system window color and restores cleanly.
     @Test func highContrastUsesSolidSurface() async throws {
         let pill = ShownPill()

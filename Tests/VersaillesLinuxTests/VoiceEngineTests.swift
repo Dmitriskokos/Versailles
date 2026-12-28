@@ -49,7 +49,7 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_VOICE_DOWNLOAD_TEST"] == nil)) func anEngineThatIsNotTheOneOfThisAppHearsNothing() async throws {
         for name in WindowsVoiceModel.engineParts.keys { _ = try library(name) }
         #expect(VoiceEngine.sherpa(in: folder) == nil)
-        await #expect(throws: (any Error).self) { try await WindowsParakeet(folder: folder, keep: { false }).read([0.1]) }
+        await #expect(throws: (any Error).self) { try await LinuxParakeet.engine(in: folder).read([0.1]) }
     }
 
     @Test(.timeLimit(.minutes(1))) func whatIsNoFileIsNotWaitedFor() throws {

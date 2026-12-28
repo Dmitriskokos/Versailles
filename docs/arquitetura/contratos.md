@@ -431,21 +431,31 @@ O pedido local inteiro gera `press volume-N`, com N inteiro de 0 a 100, sem modi
 Na mesma frase, abrir um app e o volume ("abre o Safari e põe o volume em 50") saem os dois, na ordem dita.
 A sessão confere a origem e o pedido depois do portão de segurança. A porta `SystemControls`
 devolve `changed` só depois de reler a saída padrão. Os demais resultados são `already`
-(já estava assim), `unavailable` (sem controle) e `failed` (não foi possível confirmar).
+(já estava assim), `unavailable` (sem controle), `failed` (não foi possível confirmar) e `unanswered` (o serviço
+do ajuste não respondeu: a frase diz isso, nunca que o controle não existe).
 Zero não usa a tecla de mudo. `SoundOutput.currentOutput()` inclui fones e saídas no mudo; um número
 acima de zero tira o mudo (`setMuted`), e tirar o mudo conta como `changed`.
-O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso (o Linux de
-hoje), o pedido segue para o modelo como qualquer outro.
+O roteador só lê como ajuste o que o app declara em `TurnRouterEngine(settings:)`. Sem isso, o pedido segue para o modelo como qualquer outro.
 
 O brilho usa `press brightness-up`, `brightness-down` (um passo de 1/16) e `brightness-N`. O Mac usa o
 DisplayServices (privado) e o Windows, DDC/CI no monitor principal ou WMI na tela do notebook. Há telas com dez
 degraus: mais e menos valem quando a tela andou para o lado pedido (se não andou, tenta um passo de 1/8), e um
-número vale o degrau mais perto, o da lista da própria tela quando ela a diz.
+número vale o degrau mais perto, o da lista da própria tela quando ela a diz. O Linux usa o Mutter
+(`org.gnome.Mutter.DisplayConfig`: `Backlight` e `SetBacklight`), porque o GNOME 50 não tem mais o brilho no
+serviço de energia; num monitor de mesa o Mutter não diz brilho nenhum.
 
 O Wi-Fi usa `press wifi-on` e `wifi-off`. Desligar avisa antes, e o aviso termina antes de a rede cair. Na leitura ao vivo,
 desligar nunca roda com a pessoa ainda falando: espera o fim, como o que fecha ou apaga.
 Quando o sistema não deixa mudar (`failed`), a sessão abre a página de Wi-Fi dos ajustes
-(`showWiFiSettings`). Nada nesse caminho usa a rede.
+(`showWiFiSettings`). Nada nesse caminho usa a rede. O Linux escreve `WirelessEnabled` no NetworkManager, como a
+chave do GNOME, e não pede senha: o que o sistema recusar é `failed`. Uma chave física que segura o rádio
+(`WirelessHardwareEnabled`) também.
+
+Antes de desligar, a sessão pergunta duas coisas: se o Wi-Fi está ligado (`isWiFiOn`) e se o computador segue na
+internet sem ele (`keepsInternetWithoutWiFi`; no Linux, um cabo conectado em que o NetworkManager vê a internet
+inteira, e só com a checagem de conectividade dele ligada). Com o cabo não há aviso. Se a leitura do Wi-Fi não
+responde ou é recusada, nada é desligado; na dúvida sobre o cabo, o aviso é dito. No Linux, um serviço que para de
+responder tem uns 3 s antes de o pedido virar `unanswered`, e uma escrita sem resposta só vale se a leitura a mostrar.
 
 Sem rede, a voz de nuvem não ouve nem fala, e a escuta aberta passa para a do aparelho (`OfflineSpeechToText` e
 `OfflineTextToSpeech`, Runtime). A decisão é por frase: a nuvem só recebe o áudio no fim, então o que já foi gravado
@@ -469,7 +479,8 @@ estiver pronto. No Windows, o Parakeet instalado já ouve primeiro; sem ele, a e
 lida pela voz do Windows.
 
 Claro e escuro usam o mesmo caminho, com `press dark-mode-on` e `press dark-mode-off`. O Mac usa o SkyLight
-(privado, procurado pelo nome) e o Windows, o registro. Escolher um encerra o "Automático" do Mac.
+(privado, procurado pelo nome), o Windows, o registro, e o Linux, o GSettings
+(`org.gnome.desktop.interface color-scheme`). Escolher um encerra o "Automático" do Mac.
 
 ## 7. VersaillesTestSupport
 
@@ -574,7 +585,7 @@ As fixtures ficam em `Tests/Fixtures/`. Inclua pelo menos um snapshot AX realist
 - `WakeListener(mayRunAtAPause:)` recebe o pedido e se ele foi dito com o nome (Runtime, 26/12/2026).
 - `WakeGateEvent.voicePaused` e `.voiceWentOn`, `WakeVoiceGateConfiguration.settle` e `WakeEvent` com os mesmos dois (Runtime, 26/12/2026): a pessoa se calou, e a voz ainda não acabou; e um som depois disso, mesmo baixo. O `WakeListener` só lê a frase na pausa se recebeu `mayRunAtAPause`, e nunca com som deste computador, nem quando não dá para saber.
 - `WakeActivation.goesOnWith` e `continuesLastAction` (Runtime, 26/12/2026): o pedido que já rodou na pausa, e se o resto da frase muda essa ação. `request` é a frase inteira, lida de novo desde a primeira palavra; o `WakeController` a troca pelo que falta (`Environment.requestAtAPause`), ou não abre nada.
-- `OpeningTakenBack` (Core, 26/12/2026): o que se diz logo depois de um app aberto cedo demais e volta atrás nele. "Não, o Safari" troca (`.replaced`), "não" ou "deixa pra lá" desiste (`.dropped`), "deixa pra lá e escreve bom dia" desiste e segue com outro pedido (`.goneOn`), e o resto não mexe no que abriu ("e não fecha o Mail", "aliás, cria uma nota"). Quem desfaz é o `SessionCoordinator`, antes de fazer o que vem depois: na desistência, volta para o app de antes; nos dois casos, fecha o app que este pedido abriu, e só se ele não estava aberto. "Abre o Notas, não o Safari" fica com o Notas: a vírgula muda o sentido, então quem corta a frase lê o resto junto com a abertura (`onlyDeniesAnother`). `request(inWhole:)` lê do mesmo jeito a frase dita de uma vez. O `ReadInPiecesTests` compara as duas leituras em cada pausa possível.
+- `OpeningTakenBack` (Core, 26/12/2026): o que se diz logo depois de um app aberto cedo demais e volta atrás nele. "Não, o Safari" troca (`.replaced`), "não" ou "deixa pra lá" desiste (`.dropped`), "deixa pra lá e escreve bom dia" desiste e segue com outro pedido (`.goneOn`), e o resto não mexe no que abriu ("e não fecha o Mail", "aliás, cria uma nota"). Quem desfaz é o `SessionCoordinator`, antes de fazer o que vem depois: na desistência, volta para o app de antes; nos dois casos, fecha o app que este pedido abriu, e só se ele não estava aberto. "Abre o Notas, não o Safari" fica com o Notas: a vírgula muda o sentido, então quem corta a frase lê o resto junto com a abertura (`onlyDeniesAnother`). `request(inWhole:)` lê do mesmo jeito a frase dita de uma vez. O `ReadInPiecesTests` compara as duas leituras em cada pausa possível. Dito num pedido próprio, até 10 s depois de um pedido que só abriu um app (`RecentRequest.opening`), só a troca vale: "não, a Calculadora" fecha o app que aquele pedido abriu, se ninguém clicou nem digitou nele, e abre o outro.
 - `ApplicationController.quit(_:launchedSince:)` (Platform, 26/12/2026): pede ao app que feche, como a pessoa faria (Command-Q no Mac, o botão de fechar de cada janela no Windows e no Linux). O app ainda pode perguntar sobre o que não foi salvo. No Windows e no Linux, só as janelas do programa pedido: na dúvida o app fica aberto e a frase diz isso. Só fecha um processo que nasceu depois daquele momento: um app da barra de menus ou da bandeja já estava aberto, mesmo sem janela. Dá erro quando não há como pedir.
 - `RequestAtAPause.mayRunAlready(in:after:)` (Core, 26/12/2026): com a frase ainda sendo dita, o próximo pedido dela que já acabou, porque a pessoa passou para outro. Aceita só o que `mayRun(_:)` aceita, um de cada vez e na ordem, e nada se a frase nega ou volta atrás. `after` são os que já rodaram. Um app abre com o nome inteiro e o começo de um lugar ("abre a Calculadora na"; "no" só com o lugar, "no lado", porque pode ser "no Chrome"), e o lado, dito depois, vira um pedido que só move a janela ("põe Calculadora na esquerda"): `goesOn(_:with:)` reconhece os dois como o mesmo pedido, e um "não, o Safari" ainda desfaz a abertura.
 - `WakeEffect.runWhileSaid(_:)` e `WakeActivationHandler.runWhileSaid(_:)` (Runtime, 26/12/2026): um desses pedidos, para rodar ao lado da escuta, que continua. No fim da frase vem o `openVoiceMode(_:)` de sempre, com a frase inteira, `goesOnWith` e `hadOrdersWhileSaid`: quem rodou os pedidos espera o último acabar e pede só o que falta. Um pedido que chega com outro ainda rodando espera o fim da frase, para não começar depois de um "não". Quem recusou um deles pede tudo dali em diante. Se a pessoa parou um deles, nada mais da frase é feito (`WakeController.lastRequestWasStopped`).

@@ -173,6 +173,12 @@ private final class UnansweredOverlay: Overlay {
             try await isNow()
             try await talks(until: "it hears the person") { isHeard }
         }
+        /// "Ativar escuta": the microphone goes on for what comes next, until told otherwise.
+        func converse() async throws {
+            await assembly.listenOn()
+            try await isNow()
+            try await talks(until: "it hears the person") { assembly.voiceOfTheSession?.isHearing == true }
+        }
         /// The person stops talking, and the room is quiet until something happens.
         func pauses(until what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
             do {
@@ -254,6 +260,34 @@ private final class UnansweredOverlay: Overlay {
         try await app.opens(2)
         try await app.rests()
         #expect(await app.opened == ["Calculadora", "Relógio"], "the end brings only the rest")
+        await app.end()
+    }
+
+    /// The part before it runs until the final came, and ends before what is left of it is there to run.
+    @Test func aPartThatEndsAsTheFinalComesEndsNothing() async throws {
+        let app = try await App()
+        app.hands.gate.shut()
+        try await app.press()
+        app.writer.hears("abre a calculadora e")
+        try await app.opens(1)
+        let voice = try #require(app.assembly.voiceOfTheSession), live = try #require(voice.live)
+        let goesOn = OSAllocatedUnfairLock(initialState: false)
+        await MainActor.run { [gate = app.hands.gate] in
+            live.endsUtterance = { @MainActor [ends = live.endsUtterance] in
+                // It is told once more when all of the final was taken.
+                live.endsUtterance = ends
+                await ends()
+                gate.open()
+                await pollWhile { live.live.queueTask != nil }
+                goesOn.withLock { $0 = live.live.queueTask == nil && voice.isMidRequest }
+            }
+        }
+        app.writer.ends(with: "Abre a calculadora e abre o relógio.")
+        app.release()
+        try await app.opens(2)
+        try await app.rests()
+        #expect(goesOn.withLock { $0 }, "the request is not over: the rest is still to come")
+        #expect(await app.opened == ["Calculadora", "Relógio"])
         await app.end()
     }
 
@@ -440,7 +474,7 @@ private final class UnansweredOverlay: Overlay {
         await LinuxVoiceSession.$asked.withValue(app.assembly.voiceSession.locks) { await app.assembly.reloadConfiguration() }
         await app.assembly.personLeft()
         await app.assembly.personReturned()
-        try await app.call()
+        try await app.converse()
         app.writer.ends(with: "Abre a calculadora.")
         try await app.pauses(until: "it is done") { await !app.opened.isEmpty }
         try await app.pauses(until: "it listens for the next one") {

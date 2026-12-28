@@ -12,10 +12,13 @@ final class LinuxVoiceSession: Sendable {
     let openWindow = LinuxOpenWindow()
 
     private struct State {
-        var isAway = false
-        var locks = 0
+        /// `isMet`: somebody was here since the app opened, with somewhere to show that it listens.
+        var isAway = false, isMet = false
+        var locks = 0, lockedAt: ContinuousClock.Instant?
         /// So far, and the ones whose microphone is on its way.
         var presses = 0, opening = 0
+        /// The ones of `opening` whose request did not begin yet, and whether the one that has its turn is out of it.
+        var waiting = 0, isTaken = true
         /// How many times the person closed what listens, or was about to.
         var closings = 0
         /// ``closings`` as the shortcut went down, until its request begins.
@@ -27,9 +30,18 @@ final class LinuxVoiceSession: Sendable {
         var leaving: Task<Void, Never>?
         var limit = Duration.seconds(10)
         var test: (any AudioInput & AnyObject)?
+        var testsTheName = false
+        var requests: RequestUnderWay?
+        var conversation: OpenConversation?
         weak var settings: WindowsSettings?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
+    /// The listening for the name. Nil until something asks for it.
+    @MainActor var wake: WindowsWakeState?
+    /// Who follows the lock of the screen for it.
+    @MainActor var tellsOfTheLock: ((SessionPresence.Signal) -> Void)?
+
+    nonisolated init() {}
 
     /// Takes the shortcut for the setup's test, and shows what the test in Settings hears.
     var settings: WindowsSettings? { state.withLock { $0.settings } }
@@ -41,6 +53,16 @@ final class LinuxVoiceSession: Sendable {
     var locks: Int { state.withLock { $0.locks } }
     /// ``locks``, or nil while it is.
     var presence: Int? { state.withLock { $0.isAway ? nil : $0.locks } }
+    /// The same for words whose voice began at `moment`: nil when the screen locked since then, too.
+    func presence(ofAVoiceSince moment: ContinuousClock.Instant?) -> Int? {
+        state.withLock {
+            guard !$0.isAway else { return nil }
+            guard let lockedAt = $0.lockedAt else { return $0.locks }
+            return moment.map { $0 > lockedAt } == true ? $0.locks : nil
+        }
+    }
+    /// Somebody is here, and sees when it listens.
+    var isMet: Bool { state.withLock { $0.isMet && !$0.isAway } }
     /// ``locks`` when the request under way was said, if that was before it began. Only around the request: a task that outlives it
     /// would be refused after the next lock.
     @TaskLocal static var asked: Int?
@@ -51,14 +73,14 @@ final class LinuxVoiceSession: Sendable {
     }
 
     /// Returns the microphone of the test in Settings, for whoever locks to close.
-    func leave() -> (any AudioInput)? {
+    func leave(at moment: ContinuousClock.Instant = .now) -> (any AudioInput)? {
         // What is held is over, and its release may never come.
         defer {
             hold.isHeard()
             invocation.state.withLock { $0.hands }?.heard(.invocationCancelled)
         }
         return state.withLock {
-            ($0.isAway, $0.locks, $0.closings) = (true, $0.locks + 1, $0.closings + 1)
+            ($0.isAway, $0.locks, $0.lockedAt, $0.closings) = (true, $0.locks + 1, moment, $0.closings + 1)
             defer { $0.test = nil }
             return $0.test
         }
@@ -74,7 +96,21 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    func comeBack() { state.withLock { $0.isAway = false } }
+    func comeBack() { state.withLock { ($0.isAway, $0.isMet) = (false, true) } }
+
+    /// The request of the person, told to the only one who waits for the next sentence.
+    func requests(_ make: () -> RequestUnderWay) -> RequestUnderWay {
+        state.withLock {
+            let requests = $0.requests ?? make()
+            $0.requests = requests
+            return requests
+        }
+    }
+    /// The one of "Ativar escuta".
+    var conversation: OpenConversation? {
+        get { state.withLock { $0.conversation } }
+        set { state.withLock { $0.conversation = newValue } }
+    }
 
     /// The person asks with the key, and until ``pressIsOver()`` their microphone is on its way. What was heard before it is no part of
     /// the request.
@@ -83,14 +119,21 @@ final class LinuxVoiceSession: Sendable {
     func pressBegins(_ tail: MicrophoneTail?) -> Int {
         defer { hold.isHeard() }
         return state.withLock {
-            ($0.presses, $0.opening) = ($0.presses + 1, $0.opening + 1)
+            ($0.presses, $0.opening, $0.waiting) = ($0.presses + 1, $0.opening + 1, $0.waiting + 1)
             tail?.beginAtThePress()
             guard tail == nil, let keysDown = $0.keysDown else { return $0.closings }
             $0.keysDown = nil
             return keysDown
         }
     }
-    func pressIsOver() { state.withLock { $0.opening -= 1 } }
+    func pressIsOver() {
+        pressIsTaken()
+        state.withLock { $0.opening -= 1 }
+    }
+    /// The request of the press that has its turn began, or will not.
+    func pressIsTaken() { state.withLock { if !$0.isTaken { ($0.isTaken, $0.waiting) = (true, $0.waiting - 1) } } }
+    /// Somebody already speaks to a press whose request is still to begin: the end of the one before it leaves that sound alone.
+    var pressWaits: Bool { hold.pressWaits || state.withLock { $0.waiting > 0 } }
     /// How long a microphone may be on its way: the key of a service or the speakers may never answer.
     func opensWithin(_ limit: Duration) { state.withLock { $0.limit = limit } }
     var isOpening: Bool { state.withLock { $0.opening > 0 } }
@@ -120,6 +163,7 @@ final class LinuxVoiceSession: Sendable {
         var last = state.withLock { state in
             let opening = Task { [before = state.lastOpening, limit = state.limit, self] in
                 _ = await before?.value
+                self.state.withLock { $0.isTaken = false }
                 defer { pressIsOver() }
                 if let leaving = self.state.withLock({ $0.leaving }) {
                     _ = await isDone(within: limit) { await leaving.value; return true }
@@ -138,14 +182,13 @@ final class LinuxVoiceSession: Sendable {
         }
     }
 
-    /// For a call by the name, whose request may begin before now: `begin` says from when. False: the person pressed the key since
-    /// `presses`, and that microphone would give what only this computer may hear.
-    func nameGoesFirst(since presses: Int, _ begin: () -> Void) -> Bool {
-        state.withLock {
-            guard $0.opening == 0, $0.presses == presses, !hold.isPressed else { return false }
-            begin()
-            return true
-        }
+    /// For the microphone a call by the name opens. False: the person pressed the key since `presses`, and has theirs on its way.
+    func nameGoesFirst(since presses: Int) -> Bool { state.withLock { $0.opening == 0 && $0.presses == presses } && !hold.isPressed }
+
+    /// The test of the name in Settings: what is pressed or said then is no request.
+    var testsTheName: Bool {
+        get { state.withLock { $0.testsTheName } }
+        set { state.withLock { $0.testsTheName = newValue } }
     }
 
     /// False: nobody is there to see that the microphone is open.
@@ -193,7 +236,10 @@ extension WindowsSessionAssembly {
 
     func connectVoice(to dependencies: inout SessionCoordinator.Dependencies) {
         dependencies.measureVoice = { [weak self] in await self?.whoSaid($0, at: $1, since: $2) }
-        dependencies.voiceFailureMessage = { LinuxSpeech.whyItFailed($0) }
+        dependencies.voiceFailureMessage = { [weak self] in
+            // The words were kept for a model that never came: nobody read them.
+            LinuxSpeech.whyItFailed($0) ?? (self?.voiceModelFailed == true ? VoiceProblem.preparationFailed.message(on: .linux) : nil)
+        }
         dependencies.sound = listeningVolume
         dependencies.soundSilencer = listeningVolume
         dependencies.hostTime = { WindowsAudioInput.hostTimeNanos() }
@@ -208,12 +254,21 @@ extension WindowsSessionAssembly {
     }
 
     /// The voice of one session, and what listens beside it while a request runs.
-    func makeVoice(over registry: ProviderRegistry) async -> (voice: CalledVoiceIO, stopListener: StopOnlyListener?) {
+    struct Voice {
+        let io: CalledVoiceIO, stopListener: StopOnlyListener?
+        /// What hears the person. Nil with nobody to.
+        let speechToText: (any SpeechToTextProvider)?
+        var hears: Bool { speechToText != nil }
+    }
+
+    func makeVoice(over registry: ProviderRegistry) async -> Voice {
         let reserve = await registry.speechToTextProvider(), parakeet = parakeetInUse()
-        let local = parakeet.map { WindowsParakeetProvider(hear: $0.read, reserve: reserve, prepare: $0.prepare) }
-        let speechToText = test.recognizer ?? local ?? reserve ?? UnavailableSpeechToTextProvider()
+        let local: (request: any SpeechToTextProvider, waiting: any OnDeviceSpeechRecognizing)? = parakeet.map { engine in
+            (WindowsParakeetProvider(inference: engine, reserve: reserve), WindowsOnDeviceParakeetProvider.onlyHere(engine))
+        }
+        let speechToText = test.recognizer ?? local?.request ?? reserve ?? UnavailableSpeechToTextProvider()
         let textToSpeech = await registry.textToSpeechProvider() ?? systemVoice()
-        let recognizer = HeardSinceTheLock(base: OnlyTheRequestLeaves(asked: speechToText, waiting: hearsHere ? test.recognizer ?? local?.onlyHere : nil),
+        let recognizer = HeardSinceTheLock(base: OnlyTheRequestLeaves(asked: speechToText, waiting: hearsHere ? test.recognizer ?? local?.waiting : nil),
                                            presence: { [voiceSession] in voiceSession.presence })
         let voice = CalledVoiceIO(VoicePipeline(dependencies: .init(
             audioInput: listening.requests,
@@ -241,44 +296,39 @@ extension WindowsSessionAssembly {
         // recognizer on this computer: nobody asked for that sound to go anywhere.
         let stopListener = parakeet.map { engine in
             StopOnlyListener(
-                audioInput: listening.commands, recognizer: ParakeetSentences(hear: engine.read),
+                audioInput: listening.commands, recognizer: ParakeetSentences(inference: engine),
                 mayOpenMicrophone: { [voiceSession] in !voiceSession.isAway && versailles_win_has_microphone() != 0 },
                 names: { WakePhraseDetector(settings: .load()) }, diagnostics: { WindowsTrace.log($0) },
                 hostTime: { WindowsAudioInput.hostTimeNanos() }, onCommand: { [tail] in tail.begin() }, onTheirWay: onTheirWay)
         }
-        stateLock.withLock {
-            let isHeard = !(speechToText is UnavailableSpeechToTextProvider)
-            (voiceState.called, canListen, self.stopListener) = (voice, isHeard, stopListener)
-            voiceState.speechToText = isHeard ? speechToText : nil
-        }
-        return (voice, stopListener)
+        return Voice(io: voice, stopListener: stopListener, speechToText: speechToText is UnavailableSpeechToTextProvider ? nil : speechToText)
     }
 
     /// What the voice does as the session goes from one state to another, until it ends.
     func follow(_ coordinator: SessionCoordinator, _ events: AsyncStream<AgentEvent>) async -> Task<Void, Never> {
-        let voice = voiceOfTheSession, conversation = voice.map { openConversation(over: $0, coordinator) }
-        let tell: @Sendable (AgentState) async -> Void = { [weak self] in
-            await conversation?.handle(.stateChanged($0))
-            await self?.names?.changed(to: $0)
+        let requests = requests, voice = voiceOfTheSession, conversation = voice.map { openConversation(over: $0, coordinator, requests) }
+        voiceSession.conversation = conversation
+        // In this order: whether the conversation goes on is known by then.
+        let tell: @Sendable (AgentEvent) async -> Void = {
+            await conversation?.handle($0)
+            await requests.handle($0)
         }
         voice?.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
                               heard: { await coordinator.heard($0) }))
-        if let voice { await actBeforeTheEnd(of: coordinator, over: voice, tell: tell) }
+        if let voice { await actBeforeTheEnd(of: coordinator, over: voice) { await tell(.stateChanged($0)) } }
         let said = voice?.events
         followTheHands()
         return Task {
             async let hearing: Void? = if let voice, let said { hear(said, of: voice, for: coordinator) } else { nil }
             for await event in events {
-                guard case let .stateChanged(state) = event else {
-                    await conversation?.handle(event)
-                    continue
+                if case let .stateChanged(state) = event {
+                    if state != .listening { voiceSession.openWindow.closed() }
+                    noteSession(state)
+                    if state != .idle { prepareAnswer() }
+                    // Between the parts of a sentence it rests and listens again, and the request goes on. Its end is told apart.
+                    if [.idle, .listening].contains(state), voice?.isMidRequest == true { continue }
                 }
-                if state != .listening { voiceSession.openWindow.closed() }
-                noteSession(state)
-                if state != .idle { prepareAnswer() }
-                // Between the parts of a sentence it rests and listens again, and the request goes on. Its end is told apart.
-                if [.idle, .listening].contains(state), voice?.isMidRequest == true { continue }
-                await tell(state)
+                await tell(event)
             }
             await conversation?.end()
             voice?.live = nil
@@ -318,30 +368,34 @@ extension WindowsSessionAssembly {
             Task { await interrupt() }
         case .personLeft:
             // Before the task has its turn: nothing opens meanwhile.
-            let test = voiceSession.leave()
+            let test = leave()
             voiceSession.leaves { [self] in await close(test) }
         case .personReturned:
             voiceSession.comeBack()
-            Task { await tellTheName() }
+            Task { await tellTheNameOfTheLock() }
         default: break
         }
     }
 
-    /// Starts a voice listening turn. Whoever asks for it says when the request begins (`LinuxVoiceSession.pressBegins`).
-    private func startListening(held: Bool = false, untilTold: Bool = false) async {
+    /// Starts a voice listening turn, of a request that began. Whoever asks for it says when (`LinuxVoiceSession.pressBegins`).
+    private func startListening(held: Bool = false, conversation: Bool = false) async {
         await ensureSession()
-        // Nobody waits for the person to read it.
-        guard hearsSpeech else { return _ = Task { await sayThereIsNoVoice() } }
-        // The microphone is one: the setup's test gives it up, before this opens it.
-        await cancelSpokenTestListening(forRequest: true)
-        await voiceOfTheSession?.press(held: held, untilTold: untilTold) { await currentSession()?.beginListening(locale: nil) }
+        if hearsSpeech {
+            // The microphone is one: the setup's test gives it up, before this opens it.
+            await cancelSpokenTestListening(forRequest: true)
+            await voiceOfTheSession?.press(held: held, conversation: conversation) { await currentSession()?.beginListening(locale: nil) }
+        } else {
+            // Nobody waits for the person to read it.
+            Task { await sayThereIsNoVoice() }
+        }
+        await requests.cameBack(goesOn: false)
     }
 
     var voiceOfTheSession: CalledVoiceIO? { stateLock.withLock { voiceState.called } }
 
     /// "Ativar escuta": listens, and goes on listening after each request until it is told otherwise.
     public func listenOn() async {
-        await listen(openAtThePress(), untilTold: true)
+        await listen(openAtThePress(), conversation: true)
     }
 
     /// Before the microphone: with nothing to understand it, opening it would only end in "couldn't start listening".
@@ -379,27 +433,20 @@ extension WindowsSessionAssembly {
     }
 
     @discardableResult
-    private func listen(_ press: Press, held: Bool = false, untilTold: Bool = false) async -> Bool {
+    private func listen(_ press: Press, held: Bool = false, conversation: Bool = false) async -> Bool {
         await voiceSession.opens({ [self] in
-            await ensureSession()
+            // Before anything of it is waited for: the microphone of the name gives way. In its turn: a press that waited for this
+            // outside of it could be overtaken by the next one, and then close the microphone of that.
+            await requests.begins(opensMicrophone: true)
+            if !Task.isCancelled { voiceSession.pressIsTaken() }
+            let listens = await open(press, held: held, conversation: conversation)
             guard !Task.isCancelled else { return false }
-            // Still open from the last request: this is a new one. What is under way keeps its conversation.
-            if let state = await currentSession()?.state, [.listening, .idle, .interrupted].contains(state) { await endWhatListens() }
-            // Another key joined, and the keys close it themselves: nothing said since is for the app.
-            if held, isCalledOff { return true }
-            if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
-                let state = await session.state, isReadingAloud = await session.isReadingAloud
-                if [.idle, .interrupted, .error].contains(state) || isReadingAloud {
-                    await LinuxVoiceSession.$asked.withValue(press.locks) { await startListening(held: held, untilTold: untilTold) }
-                    if voiceSession.isStillAsked(press.closings) { return await session.state == .listening }
-                    // Whoever closed it meanwhile may have found nothing open to close.
-                    await endWhatListens()
-                }
-            }
-            await press.opening?.value
-            if !voiceSession.isPressedAgain { await listening.closeIfUnused() }
-            return false
-        }, gaveUp: { [self] in await didNotOpen(press.closings) })
+            if !listens || held && isCalledOff { await requests.cameBack(goesOn: false) }
+            return listens
+        }, gaveUp: { [self] in
+            await didNotOpen(press.closings)
+            await requests.cameBack(goesOn: false)
+        })
     }
 
     /// It took too long, and what it began ends here, unless that takes too long as well. The person is told, if they still wait for it.
@@ -415,7 +462,28 @@ extension WindowsSessionAssembly {
         if isAsked { Task { await say(appText("Não consegui iniciar a escuta.", "I couldn't start listening.")) } }
     }
 
-    /// Now, and not when the bar and the session are ready: the person speaks with the key. ``listen(_:held:untilTold:)`` ends what
+    private func open(_ press: Press, held: Bool, conversation: Bool) async -> Bool {
+        await ensureSession()
+        guard !Task.isCancelled else { return false }
+        // Still open from the last request: this is a new one. What is under way keeps its conversation.
+        if let state = await currentSession()?.state, [.listening, .idle, .interrupted].contains(state) { await endWhatListens() }
+        // Another key joined, and the keys close it themselves: nothing said since is for the app.
+        if held, isCalledOff { return true }
+        if let session = currentSession(), !voiceSession.isAway, voiceSession.isStillAsked(press.closings) {
+            let state = await session.state, isReadingAloud = await session.isReadingAloud
+            if [.idle, .interrupted, .error].contains(state) || isReadingAloud {
+                await LinuxVoiceSession.$asked.withValue(press.locks) { await startListening(held: held, conversation: conversation) }
+                if voiceSession.isStillAsked(press.closings) { return await session.state == .listening }
+                // Whoever closed it meanwhile may have found nothing open to close.
+                await endWhatListens()
+            }
+        }
+        await press.opening?.value
+        if !voiceSession.isPressedAgain { await listening.closeIfUnused() }
+        return false
+    }
+
+    /// Now, and not when the bar and the session are ready: the person speaks with the key. ``listen(_:held:conversation:)`` ends what
     /// begins here.
     private func openAtThePress() -> Press {
         Press(locks: voiceSession.locks, closings: voiceSession.pressBegins(tail), opening: Task {
@@ -454,15 +522,18 @@ extension WindowsSessionAssembly {
 
     /// The screen locked. Nothing is heard behind it, where nothing shows that the microphone is open, and nothing is read
     /// aloud. The request under way ends: it does not go on when somebody comes back, nor leaves them its question.
-    public func personLeft() async { await close(voiceSession.leave()) }
+    public func personLeft() async { await close(leave()) }
+
+    private func leave() -> (any AudioInput)? { voiceSession.leave(at: (test.clock ?? ContinuousWakeClock()).now) }
 
     private func close(_ test: (any AudioInput)?) async {
+        forgetSound()
         await test?.stop()
         await cancelSpokenTestListening(forRequest: true)
         recentRequest.conversation.personLeft()
         recentRequest.forget()
         voiceOfTheSession?.endConversation()
-        await tellTheName()
+        await tellTheNameOfTheLock()
         await stateLock.withLock { stopListener }?.close()
         let voice = voiceOfTheSession
         await voice?.stopSpeaking()
@@ -477,15 +548,28 @@ extension WindowsSessionAssembly {
         await answerSettles()
     }
 
+    /// The open window hears with the microphone of the name, which keeps more while it is open.
+    func keepSound(forTheOpenWindow isOpen: Bool) {
+        RoomMicrophone.shared.windowChanged(isOpen: isOpen)
+        test.windowSound?(isOpen)
+    }
+
+    /// The sound kept to judge who said the last words.
+    func forgetSound(sparingWhoListens: Bool = false) {
+        RoomMicrophone.shared.forgetSound(sparingWhoListens: sparingWhoListens)
+        test.soundForgotten?(sparingWhoListens)
+    }
+
     /// The person is back, and what is shown is seen.
     public func personReturned() async {
         voiceSession.comeBack()
-        await tellTheName()
+        await tellTheNameOfTheLock()
     }
 
-    /// As it is now: the screen may have been unlocked before this had its turn.
-    private func tellTheName() async {
-        if voiceSession.isAway { await names?.personLeft() } else { await names?.personReturned() }
+    /// The person closed the open microphone, or left: it goes quietly.
+    func leaveConversation() async {
+        await endListening()
+        await endTheWindow()
     }
 
     /// Stops voice listening (and any active turn) back to idle.
@@ -498,23 +582,26 @@ extension WindowsSessionAssembly {
 
     private func toggleListening(_ closings: Int) async {
         _ = await voiceSession.opens({ [self] in
-            await ensureSession()
-            guard !Task.isCancelled else { return false }
             if await currentSession()?.state == .listening {
                 await stopListening()
                 return false
             }
-            guard !voiceSession.isAway, voiceSession.isStillAsked(closings) else { return false }
-            await startListening()
-            if voiceSession.isStillAsked(closings) { return await currentSession()?.state == .listening }
-            await endWhatListens()
+            await requests.begins(opensMicrophone: true)
+            if !Task.isCancelled { voiceSession.pressIsTaken() }
+            await ensureSession()
+            if !voiceSession.isAway, voiceSession.isStillAsked(closings) {
+                await startListening()
+                if voiceSession.isStillAsked(closings) { return await currentSession()?.state == .listening }
+                await endWhatListens()
+            }
+            await requests.cameBack(goesOn: false)
             return false
         }, gaveUp: { [self] in await didNotOpen(closings) })
     }
 
     // MARK: - Who said it, and to whom
 
-    func openConversation(over voice: CalledVoiceIO, _ coordinator: SessionCoordinator) -> OpenConversation {
+    func openConversation(over voice: CalledVoiceIO, _ coordinator: SessionCoordinator, _ requests: RequestUnderWay) -> OpenConversation {
         OpenConversation(
             voice: voice,
             session: .init(listen: { [uiOverlay, openWindow = voiceSession.openWindow] in
@@ -524,15 +611,16 @@ extension WindowsSessionAssembly {
                 openWindow.closed()
                 uiOverlay?.hideOpenMicrophone()
                 return false
-            }, close: { await coordinator.endListening() }, rest: {
-                // Told late, it may find the microphone of the next press: that one is not its to close.
-                guard let listening = voice.listening, await coordinator.state != .listening else { return }
-                await voice.stopListening(listening)
+            }, close: { await coordinator.endListening() },
+            hearsHere: { [weak self] in self?.hearsHere == true },
+            tellHow: { [weak self] in await self?.tellHowToSpeakAgain(coordinator) }, over: { await requests.conversationEnded() }, rest: {
+                // Told late, it may find the next press: neither its microphone nor its conversation is over.
+                guard await coordinator.state != .listening else { return }
+                let listening = voice.listening
+                voice.endConversation()
+                if let listening { await voice.stopListening(listening) }
             }),
-            window: { [weak self] in
-                let settings = SavedSettings.conversation()
-                return voice.isUntilTold && self?.hearsHere == true ? settings.listeningDuration : self?.openWindow(settings)
-            },
+            window: { SavedSettings.conversation().listeningDuration },
             volume: { [listeningVolume] in
                 // The person still talks.
                 guard !voice.isMidRequest else { return }
@@ -542,8 +630,18 @@ extension WindowsSessionAssembly {
             })
     }
 
-    /// How long the microphone stays open after a request. Nil: it closes, by choice or with nobody on this computer to hear it.
-    func openWindow(_ settings: WakeSettings) -> Duration? { settings.followUpEnabled && hearsHere ? settings.listeningDuration : nil }
+    /// "Ativar escuta" waits for the next request, with nothing to stop.
+    func isBetweenRequests(_ coordinator: SessionCoordinator) async -> Bool {
+        guard isConversing, await voiceSession.conversation?.goesOn == true else { return false }
+        return await coordinator.state == .listening
+    }
+
+    /// Not over an answer, a question or an error: they say by themselves what to do now.
+    func tellHowToSpeakAgain(_ coordinator: SessionCoordinator) async {
+        guard await coordinator.state == .idle, uiOverlay?.hasAnAnswer != true else { return }
+        let keys = uiHost?.shortcutName ?? appText("o atalho", "the shortcut")
+        await overlay.show(state: .interrupted, detail: appText("Para falar de novo, use \(keys).", "To speak again, use \(keys)."))
+    }
 
     /// Whether words heard after the request, in the microphone still open, are for the assistant: the Mac's own rule,
     /// given what was just said, answered and asked back.
@@ -557,7 +655,7 @@ extension WindowsSessionAssembly {
     }
 
     /// The Mac's own rule for an order heard over sound that nobody can tell who gave.
-    func hasItsTarget(_ words: String, measured: MeasuredVoice) async -> Bool {
+    func hasItsTarget(_ words: String, measured: MeasuredVoice?) async -> Bool {
         guard let fastPath = stateLock.withLock({ fastPath }) else { return false }
         return await HeardVoice.hasItsTarget(words, measured: measured, on: TargetHere(applications: resolver, reader: accessibility),
                                              fastPath: fastPath, locale: Self.speechLocale())
@@ -566,22 +664,32 @@ extension WindowsSessionAssembly {
     /// What played is read by the reader of the microphone: a video in another language becomes the same wrong words only when the
     /// same one hears both.
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil) async -> MeasuredVoice? {
-        await NativeMicrophone.whoSaid(words, at: times, since: began, read: parakeetInUse().map {
-            ParakeetReader(hear: $0.read, reserve: nil, locale: Self.speechLocale()).readWhatPlayed
-        })
+        var read: ParakeetHearing?
+        if let engine = parakeetInUse() { read = { try await LinuxParakeet.whatPlayed($0, by: engine) } }
+        return await NativeMicrophone.whoSaid(words, at: times, since: began, read: read)
     }
 
     // MARK: - What hears and what speaks
 
-    /// The model chosen for this computer. With none in use, it leaves the memory.
+    private var voiceModelFailed: Bool { stateLock.withLock { voiceState.parakeet?.didFailToLoad == true } }
+
+    /// The model chosen for this computer, and the only one opened: the other one never read again in time what this one did not
+    /// understand. With none in use, it leaves the memory. Nil for a model that was removed: a session made before that still asks
+    /// for it, and it would be told as damaged.
     func parakeetInUse() -> WindowsParakeet? {
-        let models = voiceModels, model = models.inUse, folder = model.flatMap(models.folder(of:))
+        guard let model = voiceModels.inUse else {
+            stateLock.withLock { voiceState.parakeet = nil }
+            return nil
+        }
+        guard voiceModels.isInstalled(model), let folder = voiceModels.folder(of: model) else { return nil }
         return stateLock.withLock {
-            if voiceState.parakeet?.folder != folder {
-                // Settings then offers to download it again.
-                voiceState.parakeet = folder.map { WindowsParakeet(folder: $0, onLoadFailed: { Task { if let model { await models.markDamaged(model.id) } } }) }
-            }
-            return voiceState.parakeet
+            if let engine = voiceState.parakeet, engine.folder == folder, !engine.didFailToLoad { return engine }
+            let engine = test.parakeet?(folder)
+                ?? LinuxParakeet.engine(in: folder, threads: LinuxParakeet.threads(for: model), waits: true,
+                                        verify: { WindowsVoiceModels.hasValidFiles(of: model, in: folder) },
+                                        onLoadFailed: { [voiceModels] in Task { await voiceModels.dropDamaged(model) } })
+            voiceState.parakeet = engine
+            return engine
         }
     }
 

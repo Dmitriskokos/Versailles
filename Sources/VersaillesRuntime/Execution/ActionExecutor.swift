@@ -265,6 +265,8 @@ private actor ExecutorInterruptState {
     private struct ActiveStep {
         let cancel: @Sendable () -> Void
         var interruptSource: InterruptSource?
+        /// The system may be asking the person something for it: a click or a key is the answer, and only Esc stops.
+        var mayBeAsking = false
     }
 
     private var detector: ExecutionInterruptDetector
@@ -275,8 +277,8 @@ private actor ExecutorInterruptState {
         self.detector = detector
     }
 
-    func beginStep(id: UUID, cancel: @escaping @Sendable () -> Void) {
-        activeSteps[id] = ActiveStep(cancel: cancel, interruptSource: nil)
+    func beginStep(id: UUID, mayBeAsking: Bool = false, cancel: @escaping @Sendable () -> Void) {
+        activeSteps[id] = ActiveStep(cancel: cancel, interruptSource: nil, mayBeAsking: mayBeAsking)
     }
 
     func endStep(id: UUID) -> InterruptSource? {
@@ -304,7 +306,7 @@ private actor ExecutorInterruptState {
         }
 
         // Mouse and non-Escape keyboard activity only interrupts while a step is actively running.
-        guard !activeSteps.isEmpty, let source = detector.consume(event) else { return }
+        guard activeSteps.values.contains(where: { !$0.mayBeAsking }), let source = detector.consume(event) else { return }
         await triggerInterrupt(source, eventBus: eventBus)
     }
 
@@ -749,7 +751,7 @@ public struct ActionExecutor: Sendable {
         var refused: ScreenOutOfReach?
         do {
             try await withTaskCancellationHandler {
-                await interruptSession.state.beginStep(id: stepID) {
+                await interruptSession.state.beginStep(id: stepID, mayBeAsking: PermissionWait.folder(of: step.action, on: system) != nil) {
                     executionTask.cancel()
                 }
                 interruptSession.startMonitoring(eventBus: eventBus)
@@ -1176,10 +1178,8 @@ public struct ActionExecutor: Sendable {
                     try await confirmWritten(asked, into: written, before: field.value, typed: true))
             }
 
-        // A place for the window, on a Mac: by the menu, and never by keys (`WindowPlace.place`). On Linux the shell does the two
-        // halves that have keys, also in a terminal.
-        case let .press(combo) where (system == .mac || system == .linux && combo.windowsCommand == nil)
-            && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
+        // A place for the window, by the menu of the Mac or the shell of Linux, and never by keys (`WindowPlace.place`).
+        case let .press(combo) where system != .windows && menuCommand != nil && deletedItem == nil && WindowPlace(combo) != nil:
             guard let menuCommand, let place = WindowPlace(combo), let app = approvedApplication ?? approvedTarget?.app else {
                 throw TargetResolutionError.noApprovedApplication
             }

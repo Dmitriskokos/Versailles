@@ -53,6 +53,7 @@ struct SystemControlsTests {
         (SettingResult.already, SpokenMessages.alreadySo()),
         (.unavailable, appText("Não dá para mudar a aparência neste computador.", "The appearance can't be changed on this computer.")),
         (.failed, appText("Não consegui mudar a aparência.", "I couldn't change the appearance.")),
+        (.unanswered, appText("Não consegui mudar a aparência.", "I couldn't change the appearance.")),
     ])
     func whatWasNotChangedIsSaid(_ result: SettingResult, _ message: String) async {
         #expect(await said("ativa o modo escuro", answering: result).spoken == [message])
@@ -67,7 +68,8 @@ struct SystemControlsTests {
             func add(_ change: BrightnessChange) { all.append(change) }
         }
         for (result, message) in [(SettingResult.changed, nil), (.unavailable, appText("Essa tela não tem controle de brilho.", "This screen has no brightness control.")),
-                                  (.failed, appText("Não consegui ajustar o brilho.", "I couldn't set the brightness."))] {
+                                  (.failed, appText("Não consegui ajustar o brilho.", "I couldn't set the brightness.")),
+                                  (.unanswered, appText("A tela não respondeu.", "The screen didn't answer."))] {
             let asked = Asked(), voice = FakeVoiceIO()
             let session = SessionCoordinator(dependencies: .init(
                 router: InvokedRouter(engine: TurnRouterEngine(settings: [.brightness]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
@@ -193,9 +195,15 @@ struct SystemControlsTests {
     /// What the computer was asked about Wi-Fi, with what had been said aloud by then.
     private actor Radio {
         var asked: [Bool] = [], saidBefore: [String] = [], openedSettings = 0
-        let isOn: Bool?, result: SettingResult, canOpenSettings: Bool, hearsOffline: Bool
-        init(isOn: Bool? = true, result: SettingResult = .changed, canOpenSettings: Bool = true, hearsOffline: Bool = true) {
+        let isOn: Bool?, result: SettingResult, canOpenSettings: Bool, hearsOffline: Bool, isMute: Bool, hasCable: Bool
+        init(isOn: Bool? = true, result: SettingResult = .changed, canOpenSettings: Bool = true, hearsOffline: Bool = true,
+             isMute: Bool = false, hasCable: Bool = false) {
             (self.isOn, self.result, self.canOpenSettings, self.hearsOffline) = (isOn, result, canOpenSettings, hearsOffline)
+            (self.isMute, self.hasCable) = (isMute, hasCable)
+        }
+        func read() throws -> Bool? {
+            if isMute { throw CancellationError() }
+            return isOn
         }
         func set(_ on: Bool, after said: [String]) -> SettingResult {
             asked.append(on)
@@ -215,7 +223,8 @@ struct SystemControlsTests {
                                        generator: FakeGeneratorProvider(failure: .network("offline")), settings: [.wifi])
         let session = SessionCoordinator(dependencies: .init(
             router: InvokedRouter(engine: offline, agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
-            controls: SystemControls(isWiFiOn: { radio.isOn }, setWiFi: { await radio.set($0, after: voice.spokenTexts) },
+            controls: SystemControls(isWiFiOn: { try await radio.read() }, keepsInternetWithoutWiFi: { radio.hasCable },
+                                     setWiFi: { await radio.set($0, after: voice.spokenTexts) },
                                      showWiFiSettings: { await radio.open() }, hearsWithoutNetwork: { radio.hearsOffline }),
             gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
             voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
@@ -255,6 +264,25 @@ struct SystemControlsTests {
         #expect(await said("desliga o Wi-Fi", to: Radio(isOn: false, result: .already)) == [SpokenMessages.alreadySo()])
         #expect(await said("desliga o Wi-Fi", to: Radio(isOn: nil, result: .unavailable))
             == [appText("Este computador não tem Wi-Fi.", "This computer has no Wi-Fi.")])
+    }
+
+    @Test func wiFiStaysOnWhenItCannotBeToldWhetherToWarn() async {
+        let radio = Radio(isMute: true)
+        #expect(await said("desliga o Wi-Fi", to: radio) == [appText("Não consegui falar com a rede.", "I couldn't talk to the network.")])
+        #expect(await radio.asked.isEmpty)
+        #expect(await radio.openedSettings == 0)
+    }
+
+    @Test func withAnotherWayToTheInternetNothingIsSaidAboutWiFiGoingOff() async {
+        let radio = Radio(hasCable: true)
+        #expect(await said("desliga o Wi-Fi", to: radio).isEmpty)
+        #expect(await radio.asked == [false])
+    }
+
+    @Test func aNetworkThatStopsAnsweringIsSaidWithoutOpeningSettings() async {
+        let radio = Radio(isOn: false, result: .unanswered)
+        #expect(await said("liga o Wi-Fi", to: radio) == [appText("Não consegui falar com a rede.", "I couldn't talk to the network.")])
+        #expect(await radio.openedSettings == 0)
     }
 
     /// A radio that stays as it was left, and what was done in which order.
@@ -368,6 +396,18 @@ struct SystemControlsTests {
         await session.runTurn(transcript: LoopTestFixtures.asked(said))
         #expect(await output.requests == [percent])
         #expect(await voice.spokenTexts.isEmpty)
+        await session.stop()
+    }
+
+    @Test func aSoundSystemThatDoesNotAnswerIsSaid() async {
+        let voice = FakeVoiceIO()
+        let session = SessionCoordinator(dependencies: .init(
+            router: InvokedRouter(engine: TurnRouterEngine(settings: [.volume]), agent: AgentProcessIdentity(), isOfOnePress: true, log: { _ in }),
+            controls: SystemControls(setVolume: { _ in .unanswered }),
+            gate: SafetyStepGate(), executor: FakeStepExecutor(), observer: FakeObserver(),
+            voice: voice, overlay: LoopFakeOverlay(), journal: ActionJournal(), eventBus: EventBus()))
+        await session.runTurn(transcript: LoopTestFixtures.asked("volume em 30"))
+        #expect(await voice.spokenTexts == [appText("O som não respondeu.", "The sound system didn't answer.")])
         await session.stop()
     }
 

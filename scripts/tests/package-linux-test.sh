@@ -60,9 +60,11 @@ for action in actions:
     assert [action.findtext("defaults/" + who) for who in ("allow_any", "allow_inactive", "allow_active")] == ["no", "no", "auth_admin"]
     assert {message.get("{http://www.w3.org/XML/1998/namespace}lang") for message in action.findall("message")} == {None, "pt", "pt_BR"}
 END
+check "the window takes the movement it imports" test -f "$WORK/open/usr/lib/versailles/key-press-motion.js"
 check "a package to try takes what is left of the last build" test -e "$OLD_BUILD"
 if command -v gjs >/dev/null; then
     check "the pill leaves a notice of the system in sight" gjs -m "$ROOT/scripts/tests/linux-pill.js"
+    check "a window goes to its place, or says why it did not" gjs -m "$ROOT/scripts/tests/linux-place.js"
     check "a version that does not open three times offers the one before" gjs -m "$ROOT/scripts/tests/linux-back.js"
 else
     echo "  SKIP: the pill and the way back need gjs"

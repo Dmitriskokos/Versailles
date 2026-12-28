@@ -46,7 +46,17 @@ public final class RecentRequest: Sendable {
     struct Moment: Sendable { fileprivate var kept: Kept? }
     var moment: Moment { Moment(kept: box.with { $0 }) }
     /// What was done since was taken back.
-    func goBack(to moment: Moment) { box.with { $0 = moment.kept } }
+    func goBack(to moment: Moment) {
+        box.with { $0 = moment.kept }
+        opened.with { $0 = nil }
+    }
+
+    private final class OpeningBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: (opening: WaysBack.Opening, at: ContinuousClock.Instant)?
+        func with<Value>(_ body: (inout (opening: WaysBack.Opening, at: ContinuousClock.Instant)?) -> Value) -> Value { lock.withLock { body(&kept) } }
+    }
+    private let opened = OpeningBox()
 
     /// What was said and answered before, for the requests that lean on it. It outlives the line: `forget` leaves it.
     public let conversation: RecentConversation
@@ -91,10 +101,23 @@ public final class RecentRequest: Sendable {
     public func forget() {
         forgetLine()
         asked.with { $0 = nil }
+        opened.with { $0 = nil }
     }
 
     /// The open window ran out by itself. A question keeps its own time: it may still be answered with the shortcut.
     public func forgetLine() { box.with { $0 = nil } }
+
+    // MARK: - What was just opened
+
+    /// What the last request opened, when opening it was all it did; nil after any other request that did something.
+    func note(opened opening: WaysBack.Opening?, at now: ContinuousClock.Instant) {
+        opened.with { $0 = opening.map { ($0, now) } }
+    }
+
+    /// The same, inside `window`: another app asked for in its place ("não, o Safari") takes it away.
+    func opening(now: ContinuousClock.Instant) -> WaysBack.Opening? {
+        opened.with { $0.flatMap { Self.isRecent($0.at, now, Self.window) ? $0.opening : nil } }
+    }
 
     // MARK: - Which one?
 
