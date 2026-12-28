@@ -8,22 +8,27 @@ import VersaillesPlatform
 /// given back at `end()`. So is one that comes out of another output after that, and the music that is left when a call is over; a volume
 /// the person raises again meanwhile is theirs (`SoundSilencing`).
 actor QuietWatch {
+    /// How often to check for a call. Open questions may ask less often.
     static let interval: Duration = .milliseconds(150)
-    /// Not looking for longer than this, a whole "sim" may have been played and be over.
-    static let longestPause: Duration = .milliseconds(500)
+    private static let soundInterval: Duration = .milliseconds(75)
+    /// The shortest "sim" in the voice samples at 300 words/min was 185 ms. Leave room for quiet edges.
+    static let longestPause: Duration = .milliseconds(120)
     /// The loudspeaker's last word is still in the room this long after it.
     static let echoTail: Duration = .milliseconds(500)
 
     private let playback: any MediaPlaybackProbing
     private let silencer: (any SoundSilencing)?
     private let question: UUID
-    private let interval: Duration
+    private let callInterval: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sounds: SignHistory
     private var calls: SignHistory
     private var watching: Task<Void, Never>?
-    /// The last look, behind which the next one waits: what they see is told in the order it was seen.
-    private var looking: Task<Void, Never>?
+    /// Four 75 ms periods cover a 300 ms reply. Leave one slot for a verdict or a late wakeup.
+    private static let maxReadings = 5
+    private var readings: [Task<Void, Never>] = []
+    private var checkingCall: Task<Void, Never>?
+    private var nextCall = ContinuousClock.now
     /// The question is being read out loud, which the silence would take away too.
     private var isReading: Bool
     private var hasSilenced = false
@@ -38,10 +43,10 @@ actor QuietWatch {
         self.silencer = silencer
         self.question = question
         self.isReading = isReading
-        self.interval = interval
+        self.callInterval = interval
         self.now = now
         sounds = SignHistory(longestPause: longestPause)
-        calls = SignHistory(longestPause: longestPause)
+        calls = SignHistory(longestPause: max(longestPause, .milliseconds(500)))
     }
 
     /// Whoever asked is gone without saying so: the sound comes back all the same.
@@ -55,8 +60,13 @@ actor QuietWatch {
     func start(for lifetime: Duration? = nil) {
         guard watching == nil, !isOver else { return }
         let last = lifetime.map { now() + $0 }
-        watching = Task { [weak self, interval, now] in
-            while !Task.isCancelled, last.map({ now() < $0 }) ?? true, await self?.look() != nil { try? await Task.sleep(for: interval) }
+        let interval = min(callInterval, Self.soundInterval)
+        watching = Task { [weak self, now] in
+            while !Task.isCancelled, last.map({ now() < $0 }) ?? true {
+                let next = ContinuousClock.now + interval
+                guard await self?.readSound(periodic: true) != nil else { return }
+                try? await Task.sleep(until: next, clock: .continuous)
+            }
         }
     }
 
@@ -76,45 +86,105 @@ actor QuietWatch {
 
     /// What there was during words said just now, or some time ago, as far as somebody looked.
     func during(_ span: SpeechSpan) async -> (sound: AnswerGate.Sign, call: AnswerGate.Sign) {
-        await look()
+        guard await lookedInTime() else { return (.unseen, .unseen) }
         return (sounds.during(span), calls.during(span))
     }
 
     /// What keeps an answer said now from counting; nil when nothing does.
     func obstacle() async -> AnswerSetAside? {
-        await look()
+        guard await lookedInTime() else { return .cannotTell }
         if calls.last == .yes { return .mayBeTheCall }
         if sounds.last == .yes { return .mayBeTheComputer }
         if calls.last == .unknown { return .onlyWithTheShortcut }
         return sounds.last == .no && calls.last == .no ? nil : .cannotTell
     }
 
-    /// Looks once more, after any look still under way, and takes the sound away if it is to be.
-    func look() async {
-        let before = looking
-        let look = Task {
-            await before?.value
-            await lookNow()
+    /// A call lookup can take longer than the whole answer. Keep sampling sound while it runs.
+    private func pollCall() {
+        guard !isOver, checkingCall == nil else { return }
+        if ContinuousClock.now >= nextCall || sounds.last != .no && silencer != nil && (silence == nil || silence == .silent) {
+            _ = checkCall()
         }
-        looking = look
-        await look.value
+    }
+
+    /// The system may never reply. A full queue cannot take a fresh reading, and a late one must
+    /// leave the answer to the voice measurement. The readings themselves can still come back.
+    private func lookedInTime() async -> Bool {
+        guard !isOver, readings.count < Self.maxReadings else { return false }
+        let (results, result) = AsyncStream<Bool>.makeStream()
+        let deadline = Task {
+            try? await Task.sleep(for: SessionCoordinator.longestWait)
+            result.finish()
+        }
+        defer { deadline.cancel() }
+        Task {
+            await look()
+            result.yield(true)
+            result.finish()
+        }
+        for await checked in results { return checked }
+        return false
+    }
+
+    /// For the invitation and the verdict, collect a fresh reading of both.
+    func look() async {
+        await readSound()
+        if let checkingCall { await checkingCall.value }
+        guard !isOver else { return }
+        let check = checkingCall ?? checkCall()
+        await check.value
+    }
+
+    /// Start the next sample on time, even when a previous answer is slow. Commit in order so that a
+    /// quick silence cannot hide an earlier sound. Forced readings wait for their result, including all
+    /// earlier samples. A busy poller skips a tick, leaving a gap for the history to judge.
+    private func readSound(periodic: Bool = false, known: AnswerGate.Sign? = nil) async {
+        while readings.count >= Self.maxReadings, let first = readings.first {
+            if periodic { return }
+            await first.value
+        }
+        guard !isOver else { return }
+        let before = readings.last, asked = now()
+        let read = Task<Void, Never> { [weak self, playback, now] in
+            let heard = known == nil ? await playback.isAnySoundPlaying() : nil
+            let answered = now()
+            await before?.value
+            await self?.record(heard, known: known, asked: asked, answered: answered, periodic: periodic)
+        }
+        readings.append(read)
+        if !periodic { await read.value }
+    }
+
+    private func record(_ heard: Bool?, known: AnswerGate.Sign?, asked: ContinuousClock.Instant, answered: ContinuousClock.Instant,
+                        periodic: Bool) {
+        readings.removeFirst()
+        sounds.note(known ?? sign(heard), asked: asked, answered: answered)
+        if periodic { pollCall() }
+    }
+
+    private func checkCall() -> Task<Void, Never> {
+        nextCall = .now + callInterval
+        let check = Task {
+            defer { checkingCall = nil }
+            await checkCallAndSilence()
+        }
+        checkingCall = check
+        return check
     }
 
     /// A reading that did not come is one nobody made, and said again it is known. `unknown`, which the shortcut held is enough for, is only
     /// of a system that never tells.
     private func sign(_ heard: Bool?) -> AnswerGate.Sign { heard == nil && playback.saysWhatPlays ? .unseen : .init(heard) }
 
-    private func lookNow() async {
-        // First, and with no sound too: a call may be silent just now, or come out where nobody hears it here.
-        var asked = now()
+    private func checkCallAndSilence() async {
+        // A call may be silent just now, or come out where nobody hears it here.
+        let asked = now()
         var call = sign(await playback.isInACall())
         // The call kept the sound as it was. With nobody on it any more, what is left may be taken away.
         if call == .no, silence == .inACall || silence == .impossible && calls.last != .no { silence = nil }
-        let calledAt = (asked, now())
-        defer { calls.note(call, asked: calledAt.0, answered: calledAt.1) }
-        asked = now()
-        let sound = sign(await playback.isAnySoundPlaying())
-        sounds.note(sound, asked: asked, answered: now())
+        let answered = now()
+        defer { calls.note(call, asked: asked, answered: answered) }
+        let sound = sounds.last
         guard sound != .no else { return }
         // Something is heard again: this is no silence. It may come out of an output that was not in use then.
         if silence == .silent { silence = nil }
@@ -130,14 +200,13 @@ actor QuietWatch {
         }
         silence = came
         // It went on until now, however long that took.
-        sounds.note(sound, asked: asked, answered: now())
+        await readSound(known: sound)
         if came == .inACall { call = .yes }
         // It ended meanwhile, and gave back what was not taken yet.
         if isOver { return await silencer.giveBack(after: question) }
         guard came == .silent else { return }
         // One output is silent now. Another may play on.
-        asked = now()
-        sounds.note(sign(await playback.isAnySoundPlaying()), asked: asked, answered: now())
+        await readSound()
     }
 }
 
@@ -148,10 +217,12 @@ struct SignHistory {
     private struct Stretch {
         let sign: AnswerGate.Sign
         let from: Instant
+        /// A silent sample may have been taken as late as the end of its query.
+        let latestStart: Instant
         var to: Instant
     }
 
-    /// With more than this between two looks, nobody knows what came and went.
+    /// With this much time between two looks, nobody knows what came and went.
     let longestPause: Duration
     private var stretches: [Stretch] = []
 
@@ -161,11 +232,13 @@ struct SignHistory {
 
     /// A look takes a moment: silence is sure of when it was asked for, and anything else may be of the whole of it.
     mutating func note(_ sign: AnswerGate.Sign, asked: Instant, answered: Instant) {
+        // To bridge two silences, allow for the first being read at its start and the next at its end.
+        let latestStart = sign == .no ? answered : asked
         let seen = sign == .no ? asked : answered
-        if let last = stretches.last, last.sign == sign, asked - last.to <= longestPause {
+        if let last = stretches.last, last.sign == sign, latestStart - last.to < longestPause {
             stretches[stretches.count - 1].to = max(last.to, seen)
         } else {
-            stretches.append(Stretch(sign: sign, from: asked, to: seen))
+            stretches.append(Stretch(sign: sign, from: asked, latestStart: latestStart, to: seen))
         }
     }
 
@@ -178,11 +251,11 @@ struct SignHistory {
             let before = index > 0 ? stretches[index - 1] : nil, after = index + 1 < stretches.count ? stretches[index + 1] : nil
             // It may have begun as soon as nothing was last seen, and have gone on until nothing was seen again.
             if let before, before.to >= span.end { break }
-            if let before, stretch.from - before.to > longestPause, stretch.from > from { found.insert(.unseen) }
+            if let before, stretch.latestStart - before.to >= longestPause, stretch.latestStart > from { found.insert(.unseen) }
             if stretch.to >= from || after.map({ $0.from > began }) ?? true { found.insert(stretch.sign) }
         }
         // Nobody has looked since.
-        if let last = stretches.last, last.to < span.end, span.end - last.to > longestPause { found.insert(.unseen) }
+        if let last = stretches.last, last.to < span.end, span.end - last.to >= longestPause { found.insert(.unseen) }
         return [.yes, .unseen, .unknown].first(where: found.contains) ?? .no
     }
 }

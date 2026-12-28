@@ -152,7 +152,9 @@ struct PlannerWaitLoopTests {
             // Bounds how long a fast command waits to know whether this computer said it; a verdict that is in does not wait.
             "ComputerVerdict.swift: try? await Task.sleep(for: limit)",
             // Listens for sound while a question waits for its answer: beside the loop, never between two actions.
-            "QuietWatch.swift: while !Task.isCancelled, last.map({ now() < $0 }) ?? true, await self?.look() != nil { try? await Task.sleep(for: interval) }",
+            // A sound probe that never returns cannot hold the question open forever.
+            "QuietWatch.swift: try? await Task.sleep(for: SessionCoordinator.longestWait)",
+            "QuietWatch.swift: try? await Task.sleep(until: next, clock: .continuous)",
             // The real clock behind the model's waits, plain and on time, which the test above replaces.
             "TextModelWait.swift: sleep: { try await Task.sleep(until: $0, clock: .continuous) },",
             "TextModelWait.swift: sleepOnTime: { try await Task.sleep(until: $0, tolerance: .milliseconds(2), clock: .continuous) }",

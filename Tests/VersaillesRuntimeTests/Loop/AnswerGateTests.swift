@@ -261,11 +261,11 @@ struct AnswerGateTests {
     // MARK: The sound around it
 
     private struct Look { var at: Double, sign: Sign }
-    /// Looks every 0,15 s from second 0 to second 20. `heard`: when there was something, `blind`: when nobody could tell.
+    /// Looks every 75 ms from second 0 to second 20. `heard`: when there was something, `blind`: when nobody could tell.
     private static func history(_ heard: ClosedRange<Double>? = nil, blind: ClosedRange<Double>? = nil, skipping: ClosedRange<Double>? = nil) -> SignHistory {
         var history = SignHistory(longestPause: QuietWatch.longestPause)
-        for look in 0...133 {
-            let time = Double(look) * 0.15
+        for look in 0...266 {
+            let time = Double(look) * 0.075
             if skipping?.contains(time) == true { continue }
             history.note(heard?.contains(time) == true ? .yes : blind?.contains(time) == true ? .unknown : .no, asked: moment(time), answered: moment(time + 0.001))
         }
@@ -283,7 +283,7 @@ struct AnswerGateTests {
         #expect(Self.history(blind: heard).during(span) == (sign == .yes ? .unknown : sign))
     }
 
-    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unseen), (10.2...10.4, .no), (0...10.2, .unseen), (12...14, .no), (10.4...20, .unseen)]
+    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unseen), (10.2...10.4, .unseen), (0...10.2, .unseen), (12...14, .no), (10.4...20, .unseen)]
         as [(ClosedRange<Double>, Sign)])
     func nobodyLooked(skipping: ClosedRange<Double>, sign: Sign) {
         #expect(Self.history(skipping: skipping).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == sign)

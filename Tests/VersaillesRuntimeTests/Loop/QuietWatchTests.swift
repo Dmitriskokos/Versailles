@@ -10,9 +10,9 @@ struct QuietWatchTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var playing = true
-        private var call: Bool?, asked = 0, slowness: (@Sendable () -> Void)?
+        private var call: Bool?, asked = 0, slowness: (@Sendable () async -> Void)?
         /// Each reading of the sound takes this.
-        func takes(_ time: @escaping @Sendable () -> Void) { lock.withLock { slowness = time } }
+        func takes(_ time: @escaping @Sendable () async -> Void) { lock.withLock { slowness = time } }
         var looks: Int { lock.withLock { asked } }
         /// False of a system that never tells, as macOS before 14.2.
         let saysWhatPlays: Bool
@@ -22,7 +22,7 @@ struct QuietWatchTests {
         func hangUp() { lock.withLock { call = false } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? {
-            lock.withLock { slowness }?()
+            await lock.withLock { slowness }?()
             return lock.withLock {
                 asked += 1
                 return playing
@@ -51,7 +51,7 @@ struct QuietWatchTests {
     }
 
     @Test("a reading that comes late is one nobody made of what was said meanwhile", arguments: [
-        (Duration.milliseconds(100), AnswerGate.Sign.no), (.milliseconds(600), .unseen),
+        (Duration.milliseconds(59), AnswerGate.Sign.no), (.milliseconds(60), .unseen), (.milliseconds(100), .unseen), (.milliseconds(600), .unseen),
     ])
     func comesLate(reading: Duration, sound: AnswerGate.Sign) async {
         let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, now: time.source.now)
@@ -80,6 +80,155 @@ struct QuietWatchTests {
         await watch.look()
         time.advance(by: .seconds(1))
         #expect(await watch.during(SpeechSpan(began: began, end: ended)).sound == sound)
+    }
+
+    /// A quiet reading can be of any instant between the request and the reply.
+    @Test(arguments: [(44, AnswerGate.Sign.no), (45, .unseen), (150, .unseen), (300, .unseen)])
+    func possibleGap(milliseconds: Int, expected: AnswerGate.Sign) {
+        let start = ContinuousClock.now
+        var history = SignHistory(longestPause: QuietWatch.longestPause)
+        history.note(.no, asked: start, answered: start)
+        for at in [75, 150, 225] {
+            let asked = start + .milliseconds(at)
+            history.note(.no, asked: asked, answered: asked + .milliseconds(milliseconds))
+        }
+        let span = SpeechSpan(began: start + .milliseconds(5), end: start + .milliseconds(190))
+        #expect(history.during(span) == expected)
+    }
+
+    /// Even a system that stops answering must leave the question open and be heard again when it returns.
+    @Test func unansweredReadings() async {
+        let blocked = LoopLatch(), count = Box(0), result = Box<AnswerGate.Sign?>(nil)
+        let playback = Playback(), watch = QuietWatch(playback)
+        playback.stop()
+        await watch.look()
+        playback.takes {
+            count.update { $0 += 1 }
+            await blocked.enterAndWait()
+        }
+        let began = ContinuousClock.now
+        await watch.start()
+        #expect(await waitUntil { count.value == 5 })
+        let span = SpeechSpan(began: began, end: .now)
+        let verdict = Task { result.value = await watch.during(span).sound }
+        let returned = await waitUntil(timeout: .seconds(2)) { result.value != nil }
+        #expect(count.value == 5)
+        await blocked.open()
+        await verdict.value
+        #expect(returned)
+        #expect(result.value == .unseen)
+        playback.takes {}
+        await watch.look()
+        #expect(await watch.obstacle() == nil)
+        await watch.end()
+    }
+
+    /// A slow call lookup must not keep a word from being heard on the other output.
+    @Test func soundWhileCheckingTheCall() async {
+        let call = LoopLatch(), reads = Box(0)
+        struct SlowCall: MediaPlaybackProbing {
+            let call: LoopLatch, reads: Box<Int>
+            func isAudioPlaying() async -> Bool? { false }
+            func isInACall() async -> Bool? { await call.enterAndWait(); return false }
+            func isAnySoundPlaying() async -> Bool? { reads.update { $0 += 1 }; return false }
+        }
+        let watch = QuietWatch(SlowCall(call: call, reads: reads))
+        await watch.start()
+        #expect(await call.waitUntilEntered())
+        let before = reads.value
+        let keptListening = await waitUntil(timeout: .seconds(2)) { reads.value >= before + 2 }
+        await call.open()
+        await watch.end()
+        #expect(keptListening)
+    }
+
+    /// A slow positive reading must survive a newer, faster silence.
+    @Test func lateSound() async {
+        actor Output: MediaPlaybackProbing {
+            let first = LoopLatch()
+            var checkedAgain = false
+            func isAudioPlaying() async -> Bool? { false }
+            func isInACall() async -> Bool? { false }
+            func isAnySoundPlaying() async -> Bool? {
+                if await first.hasEntered { checkedAgain = true; return false }
+                await first.enterAndWait()
+                return true
+            }
+        }
+        let output = Output(), watch = QuietWatch(output)
+        await watch.start()
+        #expect(await output.first.waitUntilEntered())
+        let began = ContinuousClock.now
+        let overlapped = await waitUntil(timeout: .seconds(2)) { await output.checkedAgain }
+        let end = ContinuousClock.now
+        await output.first.open()
+        #expect(overlapped)
+        #expect(await watch.during(SpeechSpan(began: began, end: end)).sound == .yes)
+        await watch.end()
+    }
+
+    enum Reading: CaseIterable { case missed, heard, late, quiet }
+
+    /// A short answer, delivered when the output is playing again. A quiet reading belongs to the instant it began.
+    @Test(arguments: Reading.allCases, [false, true])
+    func oneWord(reading: Reading, realTime: Bool) async throws {
+        let time = ManualTimeSource(), playback = Playback()
+        let clock: TextModelWaitClock = realTime ? .continuous : time.source
+        let start = clock.now()
+        let instant = Box(start)
+        let watch = QuietWatch(playback, now: { instant.value })
+        playback.stop()
+        @Sendable func advance(_ milliseconds: Int) async throws {
+            if realTime { try await Task.sleep(for: .milliseconds(milliseconds)) }
+            else { time.advance(by: .milliseconds(milliseconds)) }
+            instant.value = clock.now()
+        }
+        if reading == .late { playback.takes { try? await advance(470) } }
+        await watch.look()
+        let began = start + .milliseconds(5)
+        let end = began + .milliseconds(450)
+        var covered = true
+        switch reading {
+        case .missed:
+            try await advance(472)
+            await watch.look()
+        case .heard:
+            try await advance(250)
+            playback.start()
+            await watch.look()
+            try await advance(222)
+        case .late:
+            playback.takes {}
+        case .quiet:
+            for _ in 0..<8 {
+                let previous = instant.value
+                try await advance(60)
+                // A busy runner may sleep through a reading. That is a gap too, even in a quiet room.
+                if previous < end, instant.value - previous >= .milliseconds(120) { covered = false }
+                await watch.look()
+            }
+        }
+        if reading != .quiet {
+            try await advance(150)
+            playback.start()
+        }
+        let span = SpeechSpan(began: began, end: end)
+        let result = await watch.during(span)
+        let expected: AnswerGate.Sign = switch reading {
+        case .quiet: covered ? .no : .unseen
+        case .missed: .unseen
+        case .heard, .late: .yes
+        }
+        #expect(result.sound == expected)
+        let question = AnswerGate.Question(shownAt: start - .seconds(1))
+        for word in ["sim", "yes"] {
+            var answer = AnswerGate.Answer(words: word, origin: .openMicrophone, span: span, sound: result.sound, call: result.call)
+            #expect((AnswerGate.decide(answer, to: question) == .approves) == (reading == .quiet && covered))
+            answer.voice = .room
+            #expect(AnswerGate.decide(answer, to: question) == .approves)
+            answer.voice = .loudspeaker
+            #expect(AnswerGate.decide(answer, to: question) == .asksAgain(.loudspeaker))
+        }
     }
 
     /// Silences the playback it was given, and notes what it was asked.
