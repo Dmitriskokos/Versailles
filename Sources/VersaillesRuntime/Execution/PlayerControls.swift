@@ -222,6 +222,10 @@ enum PlayerControls {
     static func usesPlayer(_ action: Action, on screen: AccessibilitySnapshot?) -> Bool {
         if action == ScreenIntentResolver.mediaKey { return true }
         if case let .press(keys) = action {
+            // With no player on the screen, or with a field in focus, the key is not a player's.
+            guard let screen, AskedHere.hasAPlayer(screen) else { return false }
+            let focused = screen.elements.first { $0.id == screen.focusedElement } ?? screen.elements.first(where: \.isFocused)
+            guard focused.map({ [.textField, .textArea, .comboBox].contains($0.role) }) != true else { return false }
             return keys.modifiers.isEmpty && ["space", "k", "j", "l", "f", "left", "right", "home", "end"].contains(keys.key)
         }
         guard let screen else { return false }

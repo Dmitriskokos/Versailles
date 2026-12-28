@@ -36,4 +36,32 @@ struct VideoGateTests {
         let did = await VideoSession.say(text, page, model: [first, Self.pause])
         #expect(did.done == [isTab ? "tab0" : "other", "video-play"] && !did.plays && did.errors.isEmpty, "\(text) \(did.done) \(did.shown)")
     }
+
+    @Test("with no player on the screen, a key goes through while the video is looked for", arguments: [
+        "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video"
+    ], ["end", "space", "right", "f"])
+    func keysOnTheList(text: String, key: String) async {
+        let did = await VideoSession.say(text, list, model: [Action(line: "press \(key)")!, Self.click("title0")])
+        #expect(did.done == ["key \(key)", "title0", "video-play"] && !did.plays && did.errors.isEmpty, "\(text) \(key) \(did.done) \(did.shown)")
+    }
+
+    @Test("a key still does not reach the player of another video", arguments: [
+        "abre o vídeo do cachorro surfista e pausa o vídeo", "open the surfing dog video and pause the video"
+    ])
+    func keyOnTheOldPlayer(text: String) async {
+        var page = playing
+        page.spacePauses = true
+        for steps in [[Action(line: "press space")!], [Self.watch, Self.pause]] {
+            let did = await VideoSession.say(text, page, model: steps)
+            #expect(did.plays && did.errors == [SpokenMessages.requestNotFinished(reason: nil)], "\(text) \(did.done) \(did.shown)")
+        }
+    }
+
+    @Test("a key pressed in a field is no key of the player")
+    func keyInAField() {
+        var screen = chrome.page("Gato", chrome.player("video", VideoStand.frame, second: 1, of: 90, playing: true, shows: true, fullScreen: false))
+        #expect(PlayerControls.usesPlayer(Action(line: "press end")!, on: screen))
+        screen.focusedElement = ElementID(rawValue: "address")
+        #expect(!PlayerControls.usesPlayer(Action(line: "press end")!, on: screen))
+    }
 }
