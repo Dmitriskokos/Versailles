@@ -77,13 +77,39 @@ struct LaterPart: Equatable, Sendable {
         return LaterPart(text: parts[lastDone + 1].text, index: lastDone + 1, opens: parts[lastDone + 1].kind == .opens, isAfterPlaying: playing.map { $0 <= lastDone } == true)
     }
 
-    /// Whether a player is to be found by the first order, before doing anything to it.
+    /// Whether the first order asks to open or search for a video, which is then to be got to before its player is used: a search, or to open
+    /// or find what is called a video. Never a tab, an application or a control, and never an order of the player ("volta pro vídeo").
     static func opensOrFinds(_ first: String) -> Bool {
-        let order = words(first).drop { leads.contains($0) || ["me", "can", "could", "pode"].contains($0) }
-        guard let verb = order.first else { return false }
-        return opening.contains(verb) || order.starts(with: ["look", "for"])
-            || ["acha", "ache", "achar", "encontra", "encontre", "encontrar", "localiza", "localize", "locate"].contains(verb)
+        // Each order of the part on its own: "entra no YouTube, procura gatos".
+        first.split { ",;.".contains($0) }.contains { clause in
+            let words = words(String(clause))
+            return words.indices.contains { index in
+                guard index == 0 || joints.contains(words[index - 1]) else { return false }
+                var order = words[index...].drop { leads.contains($0) || ["me", "can", "could", "pode"].contains($0) }
+                guard let verb = order.popFirst() else { return false }
+                if verb == "look" { guard order.popFirst() == "for" else { return false } }
+                // "A aba do vídeo" and "the video tab" are the tab.
+                guard let head = order.first(where: { !beforeTheThing.contains($0) }), !notVideos.contains(head),
+                      !zip(order, order.dropFirst()).contains(where: { videoNouns.contains($0) && notVideos.contains($1) })
+                else { return false }
+                return searches.contains(verb) || (verb == "look" || opensOrFindsOne.contains(verb)) && !videoNouns.isDisjoint(with: order)
+            }
+        }
     }
+
+    private static let searches: Set<String> = [
+        "pesquisa", "pesquise", "pesquisar", "busca", "busque", "buscar", "procura", "procure", "procurar", "search",
+    ]
+    private static let opensOrFindsOne: Set<String> = [
+        "abre", "abra", "abrir", "open", "launch", "acha", "ache", "achar", "encontra", "encontre", "encontrar", "localiza", "localize", "locate", "find",
+    ]
+    static let videoNouns: Set<String> = ["video", "videos", "clipe", "clip", "filme", "movie", "episodio", "episode", "trailer"]
+    private static let beforeTheThing: Set<String> = ["o", "a", "os", "as", "um", "uma", "the", "an", "me", "for", "por", "no", "na", "em", "in", "on"]
+    /// What is brought or pressed, and is no video.
+    private static let notVideos: Set<String> = [
+        "aba", "abas", "guia", "guias", "tab", "tabs", "app", "apps", "aplicativo", "programa", "janela", "window", "botao", "button", "icone", "icon", "menu",
+        "opcao", "option", "pasta", "folder", "arquivo", "file", "legenda", "legendas", "captions", "subtitles", "ajustes", "configuracoes", "settings",
+    ]
 
     /// The step that was to start what plays: the press that opened its page, or the address of it. One that only opened a search is not.
     private static func start(of steps: [Step], from: Int, where isFree: (Int) -> Bool) -> Int? {
