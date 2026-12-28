@@ -58,6 +58,15 @@ public final class RecentRequest: Sendable {
     }
     private let opened = OpeningBox()
 
+    private final class ProgramBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: (app: AppRef, at: ContinuousClock.Instant, ended: Int)?
+        func with<Value>(_ body: (inout (app: AppRef, at: ContinuousClock.Instant, ended: Int)?) -> Value) -> Value { lock.withLock { body(&kept) } }
+    }
+    private let brought = ProgramBox()
+    /// Long enough to look at where the window went and say what to do with it.
+    private static let programLifetime: Duration = .seconds(180)
+
     /// What was said and answered before, for the requests that lean on it. It outlives the line: `forget` leaves it.
     public let conversation: RecentConversation
 
@@ -105,6 +114,7 @@ public final class RecentRequest: Sendable {
         forgetLine()
         asked.with { $0 = nil }
         opened.with { $0 = nil }
+        brought.with { $0 = nil }
     }
 
     /// The open window ran out by itself. A question keeps its own time: it may still be answered with the shortcut.
@@ -120,6 +130,20 @@ public final class RecentRequest: Sendable {
     /// The same, inside `window`: another app asked for in its place ("não, o Safari") takes it away.
     func opening(now: ContinuousClock.Instant) -> WaysBack.Opening? {
         opened.with { $0.flatMap { Self.isRecent($0.at, now, Self.window) ? $0.opening : nil } }
+    }
+
+    // MARK: - The program of the last request
+
+    /// The one program the last request opened or placed, when it did nothing else; nil after any other request.
+    func note(program: AppRef?, at now: ContinuousClock.Instant) {
+        let ended = conversation.timesEnded
+        brought.with { $0 = program.map { ($0, now, ended) } }
+    }
+
+    /// The same, for "fecha ele" said next in this conversation.
+    func program(now: ContinuousClock.Instant) -> AppRef? {
+        let ended = conversation.timesEnded
+        return brought.with { $0.flatMap { Self.isRecent($0.at, now, Self.programLifetime) && $0.ended == ended ? $0.app : nil } }
     }
 
     // MARK: - Which one?
