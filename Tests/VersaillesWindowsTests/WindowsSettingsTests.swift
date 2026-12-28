@@ -1408,8 +1408,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1438,8 +1438,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1484,7 +1484,7 @@ extension SettingsLine {
         await bench.settings.show(welcome: false)
         await bench.take("provider.edit:anthropic\t", "provider.edit.model\tclaude-outro",
                          "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
-        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não guardou a chave, e nada foi alterado."))))
+        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não confirmou que guardou a chave. Salve de novo."))))
         #expect(try bench.store.load().providers == before)
         #expect(!bench.asked.take().contains("session"))
     }

@@ -1014,7 +1014,8 @@ extension WindowsSettings {
                     try? FileManager.default.removeItem(at: store.fileURL)
                 }
                 await recordSettingsFailure(code: "settings.save")
-                return text("O Windows não guardou a chave, e nada foi alterado.", "Windows did not store the key, and nothing was changed.")
+                // The key may be in the vault by now: only the settings were put back.
+                return keyNotConfirmed
             }
             do {
                 for ref in uniqueRefs {
@@ -1030,8 +1031,7 @@ extension WindowsSettings {
                     try? FileManager.default.removeItem(at: store.fileURL)
                 }
                 await recordSettingsFailure(code: "settings.save")
-                return text("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.",
-                            "Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+                return keyNotConfirmed
             }
         }
 
@@ -1071,6 +1071,10 @@ extension WindowsSettings {
 
     var notSaved: String {
         text("Não deu para salvar. Veja se há espaço no disco e tente de novo.", "Could not save. Check the space on the disk and try again.")
+    }
+
+    var keyNotConfirmed: String {
+        text("O Windows não confirmou que guardou a chave. Salve de novo.", "Windows could not confirm that it stored the key. Save again.")
     }
 
     var badModel: String {

@@ -6,11 +6,9 @@ import VersaillesRuntime
 /// What the pages shared with Windows and the Mac say, and how it is said here.
 let wordsOfLinux: [(theirs: String, here: String)] = [
     ("no Gerenciador de Credenciais do Windows", "no chaveiro do sistema"), ("in the Windows Credential Manager", "in the system keyring"),
-    ("O Windows não confirmou a chave no Gerenciador de Credenciais.", "O chaveiro do sistema não confirmou a chave."),
-    ("Windows could not confirm the key in Credential Manager.", "The system keyring could not confirm the key."),
     ("Cofre de chaves do Windows", "Chaveiro do sistema"), ("Windows Credential Manager", "System keyring"),
-    ("O Windows não guardou a chave, e nada foi alterado.", "O chaveiro do sistema não guardou a chave, e nada foi alterado. Salve de novo e, se ele pedir uma senha, digite-a."),
-    ("Windows did not store the key, and nothing was changed.", "The system keyring did not store the key, and nothing was changed. Save again and, if it asks for a password, type it."),
+    ("O Windows não confirmou que guardou a chave. Salve de novo.", "O chaveiro do sistema não confirmou que guardou a chave. Salve de novo e, se ele pedir uma senha, digite-a."),
+    ("Windows could not confirm that it stored the key. Save again.", "The system keyring could not confirm that it stored the key. Save again and, if it asks for a password, type it."),
     ("é do Windows ou dos programas", "é do sistema ou dos programas"), ("belongs to Windows or to", "belongs to the system or to"),
     // Ctrl+Alt with a function key leaves the desktop.
     ("com outra tecla, ou só uma de F1 a F11.", "com outra tecla (não Ctrl+Alt+F1–F12), ou só uma de F1 a F11."),
