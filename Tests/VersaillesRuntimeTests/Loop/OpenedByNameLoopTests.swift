@@ -156,3 +156,62 @@ struct OpenedByNameLoopTests {
         #expect(await turn.asked.count >= 1)
     }
 }
+
+/// A follow-up with no name and no shortcut asks to close a program by a name said short: the key is pressed with no question only when that
+/// name is of the program in front.
+@Suite("The name said to close")
+struct NameSaidToCloseLoopTests {
+    private static let apps = InstalledAppsCatalog(initialApps: [
+        InstalledApp(displayName: "Ghostty", bundleID: "com.mitchellh.ghostty", path: "/Applications/Ghostty.app"),
+        InstalledApp(displayName: "Lousa", bundleID: "dev.test.lousa", path: "/Applications/Lousa.app"),
+    ])
+    private static let terminal = AppRef(bundleID: "com.mitchellh.ghostty", name: "Ghostty", pid: 7)
+    private static let board = AppRef(bundleID: "dev.test.lousa", name: "Lousa", pid: 8)
+
+    private func run(_ said: String, in front: AppRef, origin: ActionOrigin = .fastPath, asks: Set<ConfirmationCategory> = []) async throws
+        -> (questions: Int, pressed: Int) {
+        let step = ActionStep(id: UUID(), action: .press(try KeyCombo(key: "q", modifiers: [.command])), origin: origin)
+        let router = FakeTurnRouter(
+            routeHandler: { _, _ in origin == .fastPath ? .local(steps: [step]) : .planner(stream: makePlannedStream([.action(step), .control(.done)])) },
+            continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
+        let area = ScreenElement(
+            id: ElementID(rawValue: "e1"), role: .textArea, rawRole: "AXTextArea", frame: Rect(x: 0, y: 40, width: 600, height: 400),
+            isFocused: true, app: front)
+        let observer = FakeObserver(snapshot: AccessibilitySnapshot(
+            app: front, windowTitle: "projeto", elements: [area], capturedAt: Date(), truncated: false, focusedElement: area.id))
+        let overlay = LoopFakeOverlay(confirmationBehavior: .approve(delay: .zero))
+        let executor = FakeStepExecutor()
+        let coordinator = SessionCoordinator(
+            dependencies: SessionCoordinator.Dependencies(
+                router: router,
+                gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
+                executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: Self.apps, system: .mac, timeSource: ManualTimeSource().source)
+        var transcript = LoopTestFixtures.transcript(said)
+        (transcript.origin, transcript.soundWhileSaid) = (.openMicrophone, false)
+        await coordinator.runTurn(transcript: transcript)
+        let questions = await overlay.confirmationRequests.count
+        let pressed = await executor.executedSteps.count
+        await coordinator.stop()
+        return (questions, pressed)
+    }
+
+    @Test(arguments: [ActionOrigin.fastPath, .planner])
+    func theProgramInFrontWasNamed(origin: ActionOrigin) async throws {
+        for said in ["Encerra o ghost.", "Fecha o Ghostty, por favor.", "quit ghost"] {
+            let run = try await run(said, in: Self.terminal, origin: origin)
+            #expect(run.questions == 0 && run.pressed == 1, "\(said): \(run)")
+        }
+    }
+
+    @Test(arguments: ["Fecha.", "Fecha isso.", "Encerra a lousa.", "Não fecha o ghost."])
+    func nobodyNamedTheProgramInFront(said: String) async throws {
+        let run = try await run(said, in: Self.terminal)
+        #expect(run.questions == 1, "\(said): \(run)")
+    }
+
+    @Test func anotherProgramIsInFrontOrTheLineIsOn() async throws {
+        #expect(try await run("Encerra o ghost.", in: Self.board).questions == 1)
+        #expect(try await run("Encerra o ghost.", in: Self.terminal, asks: [.closeOrQuit]).questions == 1)
+    }
+}

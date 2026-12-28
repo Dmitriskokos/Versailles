@@ -127,6 +127,12 @@ public enum ConfirmationCategoryPolicy {
         RequestIntent(requestText).categories
     }
 
+    /// Whether one of the names said after a verb that closes is what `isIt` looks for, by the installed applications the loop knows.
+    /// `exactly`: only the whole name of an application counts.
+    package static func saidToClose(_ requestText: String?, isIt: (_ name: String, _ exactly: Bool) -> Bool) -> Bool {
+        RequestIntent(requestText).namesSaidToClose.contains { isIt($0.name, $0.isAlsoASurface) }
+    }
+
     /// Applies the preferences to a verdict.
     ///
     /// - Parameters:

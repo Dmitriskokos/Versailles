@@ -731,6 +731,28 @@ struct RequestIntent {
         return [name, identifier].contains(where: asksToClose(named:))
     }
 
+    /// The person asked to close this program: by its name, or as "the browser" when it is one.
+    func namesTheProgramToClose(_ app: AppRef, on system: HostSystem) -> Bool {
+        namesToClose(app) || KnownApplications.isBrowser(app.bundleID, on: system)
+            && saidToClose.contains { $0.first == "navegador" || $0.first == "browser" }
+    }
+
+    /// What follows each verb that closes or quits and was not denied.
+    private var saidToClose: [[String]] {
+        clauses.filter { clause in !clause.negated && clause.head.map { ActionVerbs.close.contains($0) || ActionVerbs.quit.contains($0) } == true }
+            .map { Self.objectWords(of: $0) }
+    }
+
+    /// The names said to close that may be of an application, for who knows the installed ones. `isAlsoASurface`: the word is that of a window
+    /// or a tab too ("notas"), so only the whole name of an application counts.
+    var namesSaidToClose: [(name: String, isAlsoASurface: Bool)] {
+        saidToClose.compactMap { words in
+            guard let first = words.first, !Self.applicationWords.contains(first), !Self.sessionWords.contains(first),
+                  !words.contains(where: Self.remainderWords.contains), words.count == 1 || !Self.surfaceWords.contains(first) else { return nil }
+            return (words.joined(separator: " "), Self.surfaceWords.contains(first))
+        }
+    }
+
     /// Closing without saving was said ("fecha sem salvar", "descarta", "don't save").
     var asksToDiscard: Bool {
         guard !clauses.contains(where: { $0.negated && $0.head.map(ActionVerbs.discard.contains) == true }) else { return false }

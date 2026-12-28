@@ -382,6 +382,8 @@ public struct StepGateContext: Sendable {
     public var frontApplicationWasOpenedByThisRequest = false
     /// The last Cmd+C of this request was there (`SessionCoordinator`, never the model).
     public var frontApplicationWasCopiedFromByThisRequest = false
+    /// The request names it, after a verb that closes, by a name that finds it among the installed applications.
+    public var frontApplicationWasNamedToClose = false
     /// A password manager or a terminal was in front in the last minute (`TargetContext.followsSensitiveApplication`).
     public var followsSensitiveApplication = false
     /// The address of the link the step presses, read just now (`StepGateContextEnrichment.linkAddress`).

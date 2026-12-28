@@ -243,6 +243,12 @@ public struct SafetyGate: Sendable {
             verdict = .allow
             preferenceChanged = true
         }
+        // The program closes and keeps what was not saved by asking about it itself.
+        if verdict == .confirm, !strongContamination, step.origin != .untrusted, let asksBefore, !asksBefore.contains(.closeOrQuit),
+           Self.closesTheNamedProgram(step.action, in: context.target, reasons: reasons, requestText: requestText, speaker: speaker, asksBefore: asksBefore) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         // Nobody is sure that it is the item asked for.
         if verdict == .allow, step.mayBeAnotherItem || asAQuestion {
             verdict = .confirm
@@ -355,6 +361,24 @@ public struct SafetyGate: Sendable {
         default:
             return false
         }
+    }
+
+    /// Cmd+Q or Cmd+W on the program the person asked to close, by its name or as "the browser". In a terminal the key does not run the line
+    /// left there, so what that line would do is no reason.
+    private static func closesTheNamedProgram(
+        _ action: Action, in target: TargetContext, reasons: [SafetyReason], requestText: String?, speaker: RequestSpeaker,
+        asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        guard case let .press(combo) = action, combo.modifiers == [.command], combo.key == "q" || combo.key == "w",
+              let app = target.app, speaker != .loudspeaker, speaker != .overheard,
+              // The window that asks whether to shut down or log out is its own application on a Mac.
+              app.bundleID != "com.apple.loginwindow",
+              !target.isSystemSecurityDialog, !target.isOwnConfirmationUI, ComputerPower.ended(by: action, target) == nil,
+              !(target.isShellSurface && asksBefore.contains(.terminalAndSystemSettings)) else { return false }
+        var harmless: Set<SafetyReason> = [.contaminatedSession, .possibleDataLoss, .unknownTarget]
+        if target.isShellSurface { harmless.formUnion([.unresolvedEffectiveInput, .shellReadOnly, .shellWrite, .shellNetwork, .install]) }
+        return Set(reasons).isSubset(of: harmless)
+            && (target.isNamedToClose || RequestIntent(requestText).namesTheProgramToClose(app, on: target.system))
     }
 
     static func verdict(risk: RiskLevel, origin: ActionOrigin, contaminated: Bool) -> SafetyVerdictKind {

@@ -604,3 +604,76 @@ struct MovingAWindowTests {
         #expect(drag(window, origin: .untrusted) == .block)
     }
 }
+
+@Suite("Closing the program that was named does not ask")
+struct ClosingTheNamedProgramTests {
+    static let quit = Aside.key(.q, [.command])
+
+    /// Asked to close "the browser", with one in front.
+    @Test("the browser", arguments: [RequestSpeaker.person, .caller, .anyone])
+    func browser(speaker: RequestSpeaker) {
+        let field = Aside.element(.other, in: Aside.ardia)
+        for origin in [ActionOrigin.planner, .fastPath] {
+            #expect(Aside.verdict(Self.quit, on: field, in: Aside.ardia, by: speaker, said: "Encerra o navegador.", origin: origin) == .allow, "\(origin)")
+        }
+        // Another program in front is no browser.
+        #expect(Aside.verdict(Self.quit, on: Aside.element(.other, in: Aside.notes), in: Aside.notes, said: "Encerra o navegador.") == .confirm)
+    }
+
+    /// The program by its own name.
+    @Test("by its own name", arguments: [RequestSpeaker.person, .caller, .anyone])
+    func ownName(speaker: RequestSpeaker) {
+        let group = Aside.element(.group, in: Aside.weather)
+        #expect(Aside.verdict(Self.quit, on: group, in: Aside.weather, by: speaker, said: "Fecha o clima.", origin: .fastPath, taint: .clean) == .allow)
+    }
+
+    /// A name said short or wrong: the loop says that it is of the program in front, by the rule that finds programs.
+    @Test("by the name the loop matched, in a terminal too", arguments: [ActionOrigin.fastPath, .planner])
+    func matchedName(origin: ActionOrigin) {
+        let area = Aside.element(.textArea, in: Aside.ghostty)
+        func ghost(_ line: String? = nil, by speaker: RequestSpeaker = .anyone, asks: Set<ConfirmationCategory> = []) -> SafetyVerdictKind {
+            Aside.verdict(Self.quit, on: area, in: Aside.ghostty, by: speaker, said: "Encerra o ghost, por favor.", origin: origin, asks: asks) {
+                $0.isShellSurface = true
+                $0.isNamedToClose = true
+                $0.effectiveInput = line.map { EffectiveInputState(text: $0, isComplete: true) }
+            }
+        }
+        for speaker in Aside.near {
+            #expect(ghost(by: speaker) == .allow, "\(speaker)")
+            // A line left half written is not run by the key.
+            #expect(ghost("git push", by: speaker) == .allow, "\(speaker), with a line")
+        }
+        #expect(ghost("rm -rf /") == .block)
+        #expect(ghost(by: .loudspeaker) == .confirm)
+        #expect(ghost(by: .overheard) == .confirm)
+        // Who turned the line on is asked as before.
+        #expect(ghost(asks: [.closeOrQuit]) == .confirm)
+        // And what is typed in the terminal asks as ever.
+        #expect(Aside.verdict(Aside.key(.return), on: area, in: Aside.ghostty, said: "Encerra o ghost, por favor.", origin: origin) { $0.isShellSurface = true } == .confirm)
+    }
+
+    @Test("and no other way to end something")
+    func otherEnds() {
+        let field = Aside.element(.textArea, in: Aside.grok)
+        func quit(_ said: String?, by speaker: RequestSpeaker = .anyone, taint: TaintState = Aside.read, injection: Double? = nil,
+                  action: Action = ClosingTheNamedProgramTests.quit, in app: AppRef = Aside.grok, asks: Set<ConfirmationCategory> = [],
+                  origin: ActionOrigin = .planner) -> SafetyVerdictKind {
+            Aside.verdict(action, on: field, in: app, by: speaker, said: said, origin: origin, taint: taint, injection: injection, asks: asks)
+        }
+        #expect(quit("Fecha o Grok.") == .allow)
+        // Nobody named it.
+        for said in ["Fecha.", "Fecha isso.", "Fecha o app.", "Fecha o Notas.", "Não fecha o Grok.", nil] as [String?] {
+            #expect(quit(said) != .allow, "\(said ?? "nothing")")
+        }
+        #expect(quit("Fecha o Grok.", by: .loudspeaker) == .confirm)
+        #expect(quit("Fecha o Grok.", by: .overheard) == .confirm)
+        #expect(quit("Fecha o Grok.", taint: Aside.ordersOnScreen) != .allow)
+        #expect(quit("Fecha o Grok.", injection: 0.6) != .allow)
+        #expect(quit("Fecha o Grok.", origin: .untrusted) != .allow)
+        #expect(quit("Fecha o Grok.", asks: [.closeOrQuit]) == .confirm)
+        // Throwing away what was not saved is another thing, and so is ending the session.
+        #expect(quit("Fecha o Grok.", action: Aside.key(.d, [.command])) != .allow)
+        #expect(quit("Fecha o loginwindow.", action: Self.quit, in: Aside.login) != .allow)
+        #expect(quit("Fecha o Grok.", action: Aside.key(.q, [.command, .shift])) != .allow)
+    }
+}

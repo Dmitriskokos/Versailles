@@ -9896,6 +9896,14 @@ public actor SessionCoordinator {
             Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0)
         } ?? false
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
+        if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver {
+            context.frontApplicationWasNamedToClose = ConfirmationCategoryPolicy.saidToClose(currentRequestText) { name, exactly in
+                // The rule that would open an application by that name: "ghost" is the one whose name begins so.
+                let found = exactly ? applicationResolver.resolveExactApplication(named: name)
+                    : applicationResolver.resolveApplication(named: name) ?? applicationResolver.similarApplications(to: name).first
+                return found?.bundleID.caseInsensitiveCompare(front) == .orderedSame
+            }
+        }
         context.linkAddress = enrichment?.linkAddress
         context.again = enrichment?.again
         context.followsSensitiveApplication = sensitiveApplicationSeenAt.map {
