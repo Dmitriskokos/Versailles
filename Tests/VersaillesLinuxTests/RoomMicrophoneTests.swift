@@ -377,6 +377,20 @@ import VersaillesPlatform
         if isOpen { room.stop(one) }
     }
 
+    /// The screen locks, or the name is turned off, while the words that played are being read.
+    @Test("a reading that began before the sound was forgotten answers nothing and keeps nothing", arguments: [true, false])
+    func forgottenWhileItRead(sparingWhoListens: Bool) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        let film = film(into: real, until: real.now)
+        let answer = await room.whoSaid("abre agenda", at: film.times, read: { samples in
+            room.forgetSound(sparingWhoListens: sparingWhoListens)
+            return try await film.read(samples)
+        })
+        #expect(answer == nil)
+        room.stop(one)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: nil) == nil)
+    }
+
     @Test func aRequestIsToldThatTheMicrophoneIsMutedAndTheNameWaits() throws {
         let real = Real(), room = RoomMicrophone(real.device), ear = Ear()
         real.isMuted = true
