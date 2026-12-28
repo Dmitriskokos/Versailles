@@ -79,22 +79,32 @@ struct LaterPart: Equatable, Sendable {
 
     /// Whether the first order asks to open or search for a video, which is then to be got to before its player is used: a search, or to open
     /// or find what is called a video. Never a tab, an application or a control, and never an order of the player ("volta pro vídeo").
-    static func opensOrFinds(_ first: String) -> Bool {
+    static func opensOrFinds(_ first: String) -> Bool { orderForAVideo(in: first) != nil }
+
+    /// What the video to open is called, as far as the words say: nil for a search, which is to find it whatever is in front, and with no name.
+    static func videoNamed(_ first: String) -> String? {
+        guard let order = orderForAVideo(in: first), !order.isSearch else { return nil }
+        let name = order.object.filter { !beforeTheThing.contains($0) && !videoNouns.contains($0) }
+        return name.isEmpty ? nil : name.joined(separator: " ")
+    }
+
+    private static func orderForAVideo(in first: String) -> (isSearch: Bool, object: [String])? {
         // Each order of the part on its own: "entra no YouTube, procura gatos".
-        first.split { ",;.".contains($0) }.contains { clause in
+        for clause in first.split(whereSeparator: { ",;.".contains($0) }) {
             let words = words(String(clause))
-            return words.indices.contains { index in
-                guard index == 0 || joints.contains(words[index - 1]) else { return false }
+            for index in words.indices where index == 0 || joints.contains(words[index - 1]) {
                 var order = words[index...].drop { leads.contains($0) || ["me", "can", "could", "pode"].contains($0) }
-                guard let verb = order.popFirst() else { return false }
-                if verb == "look" { guard order.popFirst() == "for" else { return false } }
+                guard let verb = order.popFirst() else { continue }
+                if verb == "look" { guard order.popFirst() == "for" else { continue } }
                 // "A aba do vídeo" and "the video tab" are the tab.
                 guard let head = order.first(where: { !beforeTheThing.contains($0) }), !notVideos.contains(head),
                       !zip(order, order.dropFirst()).contains(where: { videoNouns.contains($0) && notVideos.contains($1) })
-                else { return false }
-                return searches.contains(verb) || (verb == "look" || opensOrFindsOne.contains(verb)) && !videoNouns.isDisjoint(with: order)
+                else { continue }
+                if searches.contains(verb) { return (true, Array(order)) }
+                if verb == "look" || opensOrFindsOne.contains(verb), !videoNouns.isDisjoint(with: order) { return (verb == "look", Array(order)) }
             }
         }
+        return nil
     }
 
     private static let searches: Set<String> = [

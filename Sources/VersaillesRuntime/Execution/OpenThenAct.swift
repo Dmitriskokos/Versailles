@@ -53,7 +53,15 @@ struct OpenThenAct {
     struct FollowUp {
         let rest: Transcript
         let intent: ScreenIntent
+        /// What the request calls the video to open, when it names it (`LaterPart.videoNamed`).
+        var named: String?
         var pauses: Bool { intent == .media(.pause) }
+
+        /// Whether the video the request names is in front already, with its player: there is nothing left to get to.
+        func isInFront(_ screen: AccessibilitySnapshot) -> Bool {
+            let name = Set(PlayByName.terms(named ?? ""))
+            return !name.isEmpty && name.isSubset(of: PlayByName.terms(screen.windowTitle ?? "")) && AskedHere.hasAPlayer(screen)
+        }
 
         func hasItsControl(_ snapshot: AccessibilitySnapshot) -> Bool {
             if case .actions = ScreenIntentResolver().resolve(intent, on: snapshot) { return true }

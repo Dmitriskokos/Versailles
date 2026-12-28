@@ -138,7 +138,7 @@ struct PlayerGoal: Sendable {
             var rest = transcript
             rest.text = text
             if LaterPart.opensOrFinds(first), !FastPathEngine().namesWhatIsHeard(rest) {
-                order.afterOpening = .init(rest: rest, intent: intent)
+                order.afterOpening = .init(rest: rest, intent: intent, named: LaterPart.videoNamed(first))
             }
         default: break
         }

@@ -65,6 +65,14 @@ struct VideoGateTests {
         #expect(!PlayerControls.usesPlayer(Action(line: "press end")!, on: screen))
     }
 
+    @Test("the video asked for is in front already", arguments: [
+        "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video"
+    ])
+    func alreadyThere(text: String) async {
+        let did = await VideoSession.say(text, playing, model: [Self.pause])
+        #expect(did.done == ["video-play"] && !did.plays && did.errors.isEmpty, "\(text) \(did.done) \(did.shown)")
+    }
+
     @Test("an address the model opens is the video's, with or without a bar of tabs", arguments: [
         "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video"
     ], [VideoBrowser.Kind.safari, .chrome])

@@ -6661,7 +6661,7 @@ public actor SessionCoordinator {
                             return .goesOn
                         }
                         if followUp != nil || turnOpenedVideo != nil, PlayerControls.usesPlayer(step.action, on: currentObservation?.snapshot) {
-                            guard let video = turnOpenedVideo, let now = currentObservation?.snapshot, video.hasItsPlayer(now) else {
+                            guard let now = currentObservation?.snapshot, turnOpenedVideo?.hasItsPlayer(now) ?? (followUp?.isInFront(now) == true) else {
                                 await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                                 return .turnOver
                             }
@@ -7360,7 +7360,8 @@ public actor SessionCoordinator {
                 }
             }
 
-            if sawTerminal, followUp != nil, turnOpenedVideo == nil, untoldRefusal == nil, unrecoveredFailure == nil {
+            if sawTerminal, let followUp, turnOpenedVideo == nil, currentObservation.map({ followUp.isInFront($0.snapshot) }) != true,
+               untoldRefusal == nil, unrecoveredFailure == nil {
                 return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
             }
             if sawTerminal, playerGoal != nil, untoldRefusal == nil, unrecoveredFailure == nil {
