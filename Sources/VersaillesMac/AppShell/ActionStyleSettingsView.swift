@@ -160,7 +160,7 @@ extension TypingMode {
     var settingsSummaryPtBR: String {
         switch self {
         case .fastTyping: appText("Escreve na tela em ritmo rápido para você acompanhar o texto aparecendo.", "Types on screen at a fast pace so you can watch the text appear.")
-        case .paste: appText("Insere o texto de uma vez sem digitar nem alterar sua área de transferência.", "Inserts the text all at once, without typing or changing your clipboard.")
+        case .paste: appText("Insere o texto de uma vez, sem alterar sua área de transferência.", "Inserts the text all at once, without changing your clipboard.")
         }
     }
 

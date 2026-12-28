@@ -27,7 +27,7 @@ private extension HiddenSettings {
 }
 
 @Suite struct SettingsMacWordsTests {
-    @Test(arguments: [("pt-BR", ["Se o app não aceitar", "Traz o app para", "o app vem para", "de uma vez sem digitar"], "programa"),
+    @Test(arguments: [("pt-BR", ["Se o app não aceitar", "Traz o app para", "o app vem para", "de uma vez, sem alterar"], "programa"),
                       ("en-US", ["If an app won't take it", "Brings the app to", "the app comes to"], "program")])
     func theActionsPageSaysAppAsTheMacDoes(_ language: String, _ says: [String], _ never: String) async throws {
         let bench = try Bench(languages: [language])
