@@ -654,11 +654,31 @@ struct ClosingTheNamedProgramTests {
             "Fecha as notas.", "Fecha o Grok e o Safari.", "Fecha o Grok, por favor, e o Safari.", "Fecha o Grok, Safari.", "Fecha o Grok e fecha o Safari.", "Sai da conta.",
             // Denied anywhere, put off or taken back.
             "Não fecha o Grok.", "Fecha o Grok, não fecha o Grok Bot.", "Fecha o Grok.\nNão fecha o Grok.", "Fecha o Grok, só amanhã.",
-            "Fecha o Grok amanhã.",
+            "Fecha o Grok amanhã.", "Fecha o Grok depois.", "Fecha o Grok, depois.",
             // Somebody's words.
             "«Fecha o Grok»", "\"Fecha o Grok\"", "‘fecha o Grok’", "'fecha o Grok'", "Escreve “fecha o Grok”.",
         ] {
             #expect(name(said) == nil, "\(said): \(name(said) ?? "")")
+        }
+    }
+
+    /// Takes a word by a whole name, or by the singular of a plural name, as the catalog does.
+    private struct Things: FastPathApplicationResolving {
+        static let names = ["fotos", "notas", "mapas", "bolsa", "terminal", "calculadora"]
+        private func app(_ name: String?) -> FastPathApplication? { name.map { FastPathApplication(displayName: $0, bundleID: "dev.test.\($0)") } }
+        func resolveApplication(named name: String) -> FastPathApplication? { app(Self.names.first { $0 == name || $0 == name + "s" }) }
+        func resolveExactApplication(named name: String) -> FastPathApplication? { app(Self.names.first { $0 == name }) }
+        func isApplicationRunning(bundleID: String) -> Bool? { true }
+    }
+
+    @Test("a thing of the screen closes a program only by its whole name, never by its singular")
+    func thingOfTheScreen() {
+        let grammar = CommandGrammar(appResolver: Things())
+        for said in Things.names {
+            #expect(grammar.applicationSaidToClose(said)?.displayName == said, "\(said)")
+        }
+        for said in ["foto", "nota", "mapa"] {
+            #expect(grammar.applicationSaidToClose(said) == nil, "\(said)")
         }
     }
 

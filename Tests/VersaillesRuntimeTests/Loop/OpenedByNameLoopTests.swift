@@ -172,7 +172,9 @@ struct NameSaidToCloseLoopTests {
         InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app"),
         InstalledApp(displayName: "Bolsa", bundleID: "com.apple.stocks", path: "/System/Applications/Stocks.app"),
         InstalledApp(displayName: "Busca", bundleID: "dev.test.busca", path: "/Applications/Busca.app"),
+        InstalledApp(displayName: "Fotos", bundleID: "com.apple.Photos", path: "/System/Applications/Photos.app"),
     ])
+    private static let photos = AppRef(bundleID: "com.apple.Photos", name: "Fotos", pid: 19)
     private static let stocks = AppRef(bundleID: "com.apple.stocks", name: "Bolsa", pid: 14)
     private static let finding = AppRef(bundleID: "dev.test.busca", name: "Busca", pid: 15)
     private static let bot = AppRef(bundleID: "com.anysphere.sand", name: "Grok Bot", pid: 12)
@@ -273,7 +275,7 @@ struct NameSaidToCloseLoopTests {
 
     @Test func inDoubtItAsksAsBefore() async throws {
         for (said, front) in [
-            ("Fecha o outro navegador.", Self.safari), ("Fecha a busca.", Self.finding), ("Fecha o Ghost, só amanhã.", Self.terminal),
+            ("Fecha o outro navegador.", Self.safari), ("Fecha a busca.", Self.finding), ("Fecha a foto.", Self.photos), ("Fecha a nota.", Self.notes), ("Fecha o Ghost, só amanhã.", Self.terminal),
             ("Fecha o Ghost, não fecha o Ghostty.", Self.terminal), ("‘fecha o Ghost’", Self.terminal), ("'fecha o Ghost'", Self.terminal),
         ] {
             let run = try await run(said, in: front)

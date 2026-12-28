@@ -81,6 +81,10 @@ extension CommandGrammar {
         // What `closeCommand` takes for a thing of the screen is no application here either.
         guard let head = name.split(separator: " ").first.map(String.init),
               !Self.screenThings.contains(head), !Self.tabWords.contains(head), !Self.windowWords.contains(head) else { return nil }
+        // A word that also names a thing in sight ("a foto", "o mapa") is the program only by its whole name, as said.
+        if RequestIntent.surfaceWords.contains(name) || Self.ordinaryWords.contains(name) || OpenMicrophoneFilter.screenThings.contains(name) {
+            return appResolver?.application(wholeNamed: name)
+        }
         if case let .one(app) = namedApplication(name, byEar: false) { return app }
         guard appResolver?.similarApplications(to: name).count == 1, case let .one(app) = namedApplication(name, byEar: true) else { return nil }
         return app

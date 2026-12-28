@@ -737,6 +737,8 @@ struct RequestIntent {
         let closing = clauses.indices.filter { clauses[$0].head.map { ActionVerbs.close.contains($0) || ActionVerbs.quit.contains($0) } == true }
         // "Fecha o X e o Y" leaves the second name in a part of its own: what comes next has to be nothing, thanks or an order to open.
         guard closing.count == 1, let place = closing.first, let head = clauses[place].headIndex,
+              // Still asked for once delays and corrections are read: kept as a name, or as the act itself.
+              !closeNames.isEmpty || !acts.isDisjoint(with: [.closeSurface, .quitApp]),
               clauses[(place + 1)...].first(where: { !Set($0.tokens).isSubset(of: Self.thanks) })
                   .map({ $0.head.map(ActionVerbs.open.contains) == true }) ?? true,
               !Self.words(normalizedText).contains(where: Self.negations.contains),
@@ -1489,7 +1491,7 @@ struct RequestIntent {
     private static let everyoneWords: Set<String> = ["todos", "todas", "todo", "all", "everyone", "everybody", "geral"]
 
     /// What an app closes, besides itself.
-    private static let surfaceWords: Set<String> = [
+    static let surfaceWords: Set<String> = [
         "janela", "janelas", "aba", "abas", "guia", "guias", "documento", "documentos", "arquivo", "arquivos", "nota",
         "notas", "aviso", "banner", "popup", "pop", "dialogo", "caixa", "painel", "menu", "conversa", "chat", "pagina",
         "paginas", "site", "tela", "pasta", "projeto", "planilha", "apresentacao", "relatorio", "texto", "pdf", "foto",
