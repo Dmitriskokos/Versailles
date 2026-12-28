@@ -418,20 +418,31 @@ private final class InterruptSession: @unchecked Sendable {
     }
 }
 
+/// The windows under the points of the steps checked, each under its own step: one checked meanwhile takes nothing away.
+private final class ApprovedPlaces: @unchecked Sendable {
+    /// Only a few steps are ever between their check and their action. One dropped from here is refused, never let through.
+    private static let kept = 8
+    private let lock = NSLock()
+    private var steps: [(id: UUID, windows: [Point: WindowReached])] = []
+
+    func set(_ windows: [Point: WindowReached], of step: UUID) {
+        lock.withLock {
+            steps.removeAll { $0.id == step }
+            steps.append((step, windows))
+            if steps.count > Self.kept { steps.removeFirst() }
+        }
+    }
+
+    func window(at point: Point, of step: UUID) -> WindowReached? {
+        lock.withLock { steps.first { $0.id == step }?.windows[point] }
+    }
+}
+
 /// Executes `ActionStep` values against `InputDriver`, `ApplicationController` and `AccessibilityReader`.
 ///
 /// Safety policy checks are intentionally outside this type and composed in Phase 2 by the agent loop.
 /// The caller passes the element that check approved; the executor never looks an element id up in a new
 /// reading of the screen, because ids are only reading order and may name another control by then.
-/// The windows under the points of the last step checked.
-private final class ApprovedPlaces: @unchecked Sendable {
-    private let lock = NSLock()
-    private var windows: [Point: WindowReached] = [:]
-
-    func set(_ new: [Point: WindowReached]) { lock.withLock { windows = new } }
-    func window(at point: Point) -> WindowReached? { lock.withLock { windows[point] } }
-}
-
 public struct ActionExecutor: Sendable {
     private let approvedPlaces = ApprovedPlaces()
     public let input: any InputDriver
@@ -517,9 +528,10 @@ public struct ActionExecutor: Sendable {
         case let .drag(from, to): [from, to]
         default: []
         }
+        guard !points.isEmpty else { return }
         var windows: [Point: WindowReached] = [:]
         for point in points { windows[point] = await accessibility.windowReached(at: point) }
-        approvedPlaces.set(windows)
+        approvedPlaces.set(windows, of: step.id)
     }
 
     /// Clears any remembered Escape press on this executor's interrupt detector.
@@ -729,6 +741,7 @@ public struct ActionExecutor: Sendable {
                 do {
                     try await self.performAction(
                         step.action,
+                        of: step.id,
                         scrollPoint: scrollPoint,
                         approvedTarget: approvedTarget,
                         approvedDropTarget: approvedDropTarget,
@@ -749,7 +762,7 @@ public struct ActionExecutor: Sendable {
                     )
                     try await self.confirmSeek(step, on: approvedTarget) {
                         try await self.performAction(
-                            step.action, scrollPoint: scrollPoint, approvedTarget: approvedTarget,
+                            step.action, of: step.id, scrollPoint: scrollPoint, approvedTarget: approvedTarget,
                             approvedDropTarget: approvedDropTarget, approvedApplication: approvedApplication,
                             openURLWith: openURLWith, replacingAllowed: false, style: style, tracker: tracker,
                             pointer: pointer
@@ -759,7 +772,7 @@ public struct ActionExecutor: Sendable {
                     // The place on the progress bar cannot be clicked, or the click did not take the media there.
                     guard let goal = BarGoal(of: step, on: approvedTarget), let bar = approvedTarget else { throw error }
                     try await self.reach(goal, on: bar, after: error, context: StepContext(
-                        style: style, approvedTarget: bar, approvedDropTarget: nil, tracker: tracker, pointer: pointer,
+                        stepID: step.id, style: style, approvedTarget: bar, approvedDropTarget: nil, tracker: tracker, pointer: pointer,
                         mayHover: false
                     ))
                 }
@@ -891,6 +904,7 @@ public struct ActionExecutor: Sendable {
 
     /// What one step needs while it runs: the person's choices and the element the safety check approved.
     private struct StepContext: Sendable {
+        let stepID: UUID
         let style: ActionStyle
         let approvedTarget: ScreenElement?
         let approvedDropTarget: ScreenElement?
@@ -1100,6 +1114,7 @@ public struct ActionExecutor: Sendable {
 
     private func performAction(
         _ action: Action,
+        of stepID: UUID,
         scrollPoint: Point?,
         approvedTarget: ScreenElement?,
         approvedDropTarget: ScreenElement?,
@@ -1120,6 +1135,7 @@ public struct ActionExecutor: Sendable {
     ) async throws {
         try Task.checkCancellation()
         let context = StepContext(
+            stepID: stepID,
             style: style,
             approvedTarget: approvedTarget,
             approvedDropTarget: approvedDropTarget,
@@ -1513,10 +1529,15 @@ public struct ActionExecutor: Sendable {
         }
     }
 
-    /// Fails unless the window `found` at `point` is the one that was there when the step was checked, when one was noted.
-    private func requireApprovedWindow(_ found: WindowReached?, at point: Point) throws {
-        guard let approved = approvedPlaces.window(at: point) else { return }
-        guard found?.isSameWindow(as: approved) == true else { throw TargetResolutionError.windowAtPointChanged }
+    /// Fails unless the window `found` at `point` is the one that was there when this step was checked. A reader that can
+    /// tell what is there is held to that: with nothing noted, it cannot be known to be the same. One that cannot tell, then
+    /// and now, leaves things as they were.
+    private func requireApprovedWindow(_ found: WindowReached?, at point: Point, of step: UUID) throws {
+        switch (approvedPlaces.window(at: point, of: step), found) {
+        case (nil, nil): return
+        case let (approved?, found?) where found.isSameWindow(as: approved): return
+        default: throw TargetResolutionError.windowAtPointChanged
+        }
     }
 
     /// Fails unless the drop still lands where it would have when the button went down. A window dragged by its bar, or
@@ -1618,7 +1639,7 @@ public struct ActionExecutor: Sendable {
         }
         if isBlindClick {
             try await requireApprovedApplication(context)
-            try requireApprovedWindow(await accessibility.windowReached(at: point), at: point)
+            try requireApprovedWindow(await accessibility.windowReached(at: point), at: point, of: context.stepID)
         }
         try Task.checkCancellation()
         await context.tracker.use(.mouse)
@@ -2241,8 +2262,8 @@ public struct ActionExecutor: Sendable {
         // The window at each end before the button goes down: what the drop is held against.
         let origin = await accessibility.windowReached(at: from)
         let destination = await accessibility.windowReached(at: to)
-        if context.approvedTarget == nil { try requireApprovedWindow(origin, at: from) }
-        if context.approvedDropTarget == nil { try requireApprovedWindow(destination, at: to) }
+        if context.approvedTarget == nil { try requireApprovedWindow(origin, at: from, of: context.stepID) }
+        if context.approvedDropTarget == nil { try requireApprovedWindow(destination, at: to, of: context.stepID) }
         try Task.checkCancellation()
         await tracker.use(.mouse)
         try await input.execute(.moveMouse(to: from))

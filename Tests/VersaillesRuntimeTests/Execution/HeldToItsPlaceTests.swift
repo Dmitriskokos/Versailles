@@ -69,7 +69,11 @@ private struct HeldDesk {
         let step = ActionStep(id: UUID(), action: action, origin: .planner)
         await executor.noteWindows(under: step)
         meanwhile()
-        return await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app)
+        return await perform(step)
+    }
+
+    func perform(_ step: ActionStep) async -> ActionExecutionResult {
+        await executor.executeStep(step, approvedTarget: nil, approvedDropTarget: nil, approvedApplication: app)
     }
 
     func goToTheChat() {
@@ -135,6 +139,42 @@ struct HeldToItsPlaceTests {
 
         #expect(failed(result))
         #expect(desk.sent.isEmpty)
+    }
+
+    @Test func aStepCheckedMeanwhileDoesNotTakeTheNoteOfTheOneStillToAct() async {
+        let desk = HeldDesk([from: board, to: tray])
+        let first = ActionStep(id: UUID(), action: blindClick, origin: .planner)
+        let other = ActionStep(id: UUID(), action: .click(target: .point(to), button: .left, count: 1), origin: .planner)
+        await desk.executor.noteWindows(under: first)
+        await desk.executor.noteWindows(under: other)
+        desk.screen[from] = tray
+
+        #expect(failed(await desk.perform(first)))
+        #expect(desk.sent.isEmpty)
+
+        #expect(await desk.perform(other).outcome == .success)
+        #expect(desk.sent == [.click(button: .left, at: to, count: 1)])
+    }
+
+    @Test(arguments: [blindClick, blindDrag])
+    func withNothingNotedAReaderThatCanTellIsNotActedOn(action: Action) async {
+        let desk = HeldDesk([from: board, to: tray])
+
+        let result = await desk.perform(ActionStep(id: UUID(), action: action, origin: .planner))
+
+        #expect(failed(result))
+        #expect(desk.sent.isEmpty)
+    }
+
+    @Test(arguments: [blindClick, blindDrag])
+    func aReaderThatCannotTellIsActedOnAsBefore(action: Action) async {
+        let desk = HeldDesk([:])
+        desk.reader.setWindows { _ in nil }
+
+        let result = await desk.run(action)
+
+        #expect(result.outcome == .success)
+        #expect(!desk.sent.isEmpty)
     }
 
     /// The Dock and the menu bar are not windows of the application in front, and are clicked all the same.
