@@ -319,10 +319,19 @@ struct WhereThePartsMeetTests {
             if ending == .request { await coordinator.runTurn(transcript: said) }
         }
 
+        /// The question is on the screen. It is pending a moment before that, and nothing answers it yet: what is said then is set aside,
+        /// with no hint, and whoever waits for the turn would wait for ever.
+        func isOnScreen() async -> Bool {
+            await waitUntil {
+                let isDrawn = await !overlay.confirmationRequests.isEmpty, waits = await coordinator.hasPendingConfirmation
+                return isDrawn && waits
+            }
+        }
+
         /// Asks by name, waits for the question and answers it. True when the question stays and says how to answer: nothing is lost.
         func ask(_ text: String, thenAnswer answer: String) async throws -> Bool {
             let turn = Task { await say(text, .wakePhrase) }
-            #expect(await waitUntil { await coordinator.hasPendingConfirmation })
+            #expect(await isOnScreen())
             try await answerWithTheShortcut(answer)
             let stays = await !overlay.hints.isEmpty
             if stays { await coordinator.interrupt(source: .escapeKey) }
@@ -336,10 +345,7 @@ struct WhereThePartsMeetTests {
             var heard = LoopTestFixtures.transcript(answer)
             (heard.origin, heard.conversation) = (origin, sound)
             let turn = Task { await coordinator.runTurn(transcript: LoopTestFixtures.transcript(text)) }
-            let isAsked = await waitUntil {
-                let isDrawn = await !overlay.confirmationRequests.isEmpty, waits = await coordinator.hasPendingConfirmation
-                return isDrawn && waits
-            }
+            let isAsked = await isOnScreen()
             #expect(isAsked)
             // An answer to a question that comes later is lost, and the turn would wait for one for ever.
             guard isAsked else {
@@ -652,7 +658,7 @@ struct WhereThePartsMeetTests {
     func aNoThatNamesAnotherPostAsksAboutIt(_ answer: String) async throws {
         let session = Session(answers: .hang)
         let turn = Task { await session.say("Dá RT no post do Davi", .wakePhrase) }
-        #expect(await waitUntil { await session.coordinator.hasPendingConfirmation })
+        #expect(await session.isOnScreen())
         let answering = Task { try await session.answerWithTheShortcut(answer) }
         try #require(await waitUntil { await session.overlay.confirmationRequests.count == 2 })
         #expect(await session.overlay.confirmationRequests.last?.summary == Self.asked("Débora Lima"))
