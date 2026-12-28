@@ -113,17 +113,21 @@ struct BareResumeDoubtTests {
         #expect(did == (.unproven, .zero, 1), "\(did)")
     }
 
-    /// A page with a video and no button to play it is read by the model, not answered for it.
+    /// A video with no visible play button cannot be resumed safely.
     @Test(arguments: VideoBrowser.all, [true, false])
-    func withNoButtonInSightItIsForTheModel(browser: VideoBrowser, sound: Bool) async throws {
+    func withNoButtonInSightThereIsNoPress(browser: VideoBrowser, sound: Bool) async throws {
         var screen = browser.page("Vídeo", browser.player("video", VideoStand.frame, second: 60, of: 600, playing: false, shows: false, fullScreen: false))
         screen.elements.removeAll { $0.role == .button }
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound ? nil : false)
         context.openPlayer = .open
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript("continua"), snapshot: screen, screenImage: nil, context: context, speculated: nil)
-        // No model is given to this router: what is left for one is not decided.
-        guard case .unableToDecide = decision else { Issue.record("\(decision)"); return }
+        guard case let .planned(stream, _) = decision else { Issue.record("\(decision)"); return }
+        var said: String?
+        for try await step in stream {
+            if case let .control(.answer(answer)) = step { said = answer.text }
+        }
+        #expect(said == SpokenMessages.pauseUnknown())
     }
 
     // MARK: - What was paused
@@ -172,14 +176,14 @@ struct BareResumeDoubtTests {
     }
 
     /// Music in a tab of a browser, which no player tells of.
-    @Test(arguments: ["continua", "toca"])
-    func aPauseIsGoneOnWithOnce(text: String) async {
+    @Test(arguments: ["continua", "toca", "continue"])
+    func aProcessCannotIdentifyThePausedTab(text: String) async {
         let desk = Desk(sound: true, running: [Self.chrome])
         #expect(await desk.say("pausa a música") == 1)
-        #expect(await desk.say(text) == 2)
+        #expect(await desk.say(text) == 1)
         // The music ended: the old pause is no reason for another press.
         await desk.speakers.set(false)
-        #expect(await desk.say(text) == 2)
+        #expect(await desk.say(text) == 1)
         await desk.harness.coordinator.stop()
     }
 
@@ -216,9 +220,9 @@ struct BareResumeDoubtTests {
         func play() -> PlayResult { .alreadyPlaying }
     }
 
-    /// The programs and the silence are looked at again just before the key: focus may have taken its time.
+    /// Even a previously scheduled key cannot go to an unidentified player.
     @Test(arguments: [(false, false, false), (true, false, false), (false, true, false), (false, false, true)])
-    func theKeyOfAPauseIsCheckedAgain(changes: (closed: Bool, sounds: Bool, playerPlays: Bool)) async throws {
+    func aProcessNeverAuthorizesTheKey(changes: (closed: Bool, sounds: Bool, playerPlays: Bool)) async throws {
         var page = Self.blank.elements[0]
         page.app = Self.blank.app
         let applications = FakeApplicationController(runningApplications: [Self.blank.app, Self.chrome])
@@ -230,8 +234,7 @@ struct BareResumeDoubtTests {
             input: input, applications: applications, accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
             players: changes.playerPlays ? Playing() : nil, mediaPlayback: FakeMediaPlayback(playing: changes.sounds))
         let result = await executor.executeStep(step, approvedTarget: page)
-        let goes = !changes.closed && !changes.sounds && !changes.playerPlays
-        #expect(input.recordedPrimitives().count == (goes ? 1 : 0) && (result.outcome == .success) == goes, "\(result.outcome)")
+        #expect(input.recordedPrimitives().isEmpty && result.outcome != .success, "\(result.outcome)")
     }
 
     private func route(_ text: String, sound: Bool, player: OpenPlayer) async throws -> (keys: Int, said: String?, asksThePlayer: Bool) {

@@ -437,7 +437,6 @@ public struct ActionExecutor: Sendable {
     private let trail: PointerTrail
     private let logSink: (any LogSink)?
     private let players: (any PlayerTelling)?
-    private let mediaPlayback: (any MediaPlaybackProbing)?
 
     /// - Parameters:
     ///   - textInserter: writes a whole text at the keyboard focus without keystrokes ("só colar o texto").
@@ -490,7 +489,6 @@ public struct ActionExecutor: Sendable {
         self.style = style
         self.logSink = logSink
         self.players = players
-        self.mediaPlayback = mediaPlayback
         self.interruptSession = InterruptSession(configuration: configuration)
     }
 
@@ -688,13 +686,13 @@ public struct ActionExecutor: Sendable {
             if Self.mayBeOfAWindow(step.action) { await self.forgetWindows() }
             do {
                 let step = try await self.fromWhereItIs(step, on: approvedTarget, tracker: tracker)
-                // Its own player is asked directly: the key goes to whichever the system saw last, the video of a page included.
-                if step.resumesAPlayer, let told = await self.players?.play() {
-                    switch told {
+                // A process can host several tabs. Never let a failed or missing direct command turn into a global toggle.
+                if step.resumesAPause != nil { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                if step.resumesAPlayer, step.action == ScreenIntentResolver.mediaKey {
+                    switch await self.players?.play() {
                     case .started: return await tracker.markEffectApplied()
-                    // It went on by itself meanwhile: the key would stop it.
                     case .alreadyPlaying: return
-                    case .unavailable, .failed: throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
+                    case .failed, .unavailable, nil: throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
                     }
                 }
                 do {
@@ -713,7 +711,6 @@ public struct ActionExecutor: Sendable {
                         mayHover: BarGoal(of: step, on: approvedTarget) == nil,
                         deleting: step.deletedItem,
                         isForItsWindow: step.isForItsWindow,
-                        resuming: step.resumesAPlayer || step.resumesAPause != nil ? step : nil,
                         style: style,
                         tracker: tracker,
                         pointer: pointer
@@ -1052,19 +1049,6 @@ public struct ActionExecutor: Sendable {
     private static let seekReads = 20
     private static let seekTolerance = 3
 
-    /// Focus may have taken time: whether what `step` goes on with is still stopped, just before the key that toggles.
-    private func isStillStopped(for step: ActionStep) async -> Bool {
-        if let programs = step.resumesAPause {
-            guard await mediaPlayback?.isAudioPlaying() == false, await players?.openPlayer() != .playing,
-                  let running = try? await applications.runningApplications() else { return false }
-            return programs.isSubset(of: Set(running.map(\.pid)))
-        }
-        if let players { return await players.openPlayer() == .stopped }
-        guard system != .linux, await mediaPlayback?.isAudioPlaying() == false,
-              let running = try? await applications.runningApplications() else { return false }
-        return running.contains { KnownApplications.isPlayer($0.bundleID, on: system) }
-    }
-
     private func performAction(
         _ action: Action,
         scrollPoint: Point?,
@@ -1080,7 +1064,6 @@ public struct ActionExecutor: Sendable {
         mayHover: Bool = true,
         deleting deletedItem: AskedDeletion.Item? = nil,
         isForItsWindow: Bool = false,
-        resuming: ActionStep? = nil,
         style: ActionStyle,
         tracker: StepMetadataTracker,
         pointer: StepPointer
@@ -1257,10 +1240,6 @@ public struct ActionExecutor: Sendable {
             let key = await asThisMacTakesIt(combo, in: app)
             try Task.checkCancellation()
             await tracker.use(.keys)
-            if let resuming {
-                guard await isStillStopped(for: resuming) else { throw VersaillesError.unsupported(SpokenMessages.nothingToResume()) }
-                try Task.checkCancellation()
-            }
             try await input.execute(.press(key))
             await tracker.markEffectApplied()
 

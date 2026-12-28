@@ -63,13 +63,13 @@ struct ResumeProofTests {
         #expect(input.recordedPrimitives().isEmpty && !result.effectApplied && result.outcome != .success)
     }
 
-    @Test(arguments: [HostSystem.mac, .windows], [(true, false), (false, true), (false, false)])
-    func theApplicationMustStillBeOpenAndStopped(system: HostSystem, changes: (closed: Bool, playing: Bool)) async throws {
+    @Test(arguments: systems, [(true, false), (false, true), (false, false)])
+    func aMissingDirectPlayerNeverFallsBackToTheApplication(system: HostSystem, changes: (closed: Bool, playing: Bool)) async throws {
         let screen = VideoBrowser.all[0].page("Page", [])
         let app = AppRef(bundleID: system == .mac ? "com.spotify.client" : "Spotify.exe", name: "Spotify", pid: 42)
         let applications = FakeApplicationController(runningApplications: [screen.app, app])
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
-        context.openPlayer = .open
+        context.openPlayer = .stopped
         let route = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript("continue"), snapshot: screen, screenImage: nil, context: context, speculated: nil)
         guard case let .steps(steps, _, _) = route, let step = steps.first else {
@@ -82,12 +82,32 @@ struct ResumeProofTests {
                                       accessibility: FakeAccessibilityReader(snapshots: [screen], frontmost: screen.app),
                                       mediaPlayback: FakeMediaPlayback(playing: changes.playing), system: system)
         let result = await executor.executeStep(step, approvedTarget: screen.elements.last)
-        if changes.closed || changes.playing {
-            #expect(input.recordedPrimitives().isEmpty && !result.effectApplied && result.outcome != .success)
-        } else {
-            #expect(input.recordedPrimitives().count == 1 && result.effectApplied && result.outcome == .success)
+        #expect(input.recordedPrimitives().isEmpty && !result.effectApplied && result.outcome != .success)
+    }
+
+    @Test(arguments: systems, ["continua", "continue"])
+    func aProcessIsNotAPause(system: HostSystem, text: String) async throws {
+        let screen = VideoBrowser.all[0].page("Page", [])
+        for player in [OpenPlayer.open, nil] {
+            var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+            context.openPlayer = player
+            context.pausedPrograms = [screen.app.pid]
+            let engine = TurnRouterEngine(fastPath: FastPathEngine(system: system),
+                                          plannerPromptBuilder: PlannerPromptBuilder(configuration: .init(isWindows: system == .windows, isLinux: system == .linux)))
+            let route = try await engine.route(transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
+            guard case let .planned(stream, _) = route else {
+                Issue.record("Expected an answer without a media key")
+                continue
+            }
+            var said: String?
+            for try await step in stream {
+                if case let .control(.answer(answer)) = step { said = answer.text }
+            }
+            #expect(said == SpokenMessages.pauseUnknown())
         }
     }
+
+    private static let systems: [HostSystem] = [.mac, .windows, .linux]
 
     @Test(arguments: ["continua", "continue"])
     func aFailedResumeEndsTheTurn(text: String) async {

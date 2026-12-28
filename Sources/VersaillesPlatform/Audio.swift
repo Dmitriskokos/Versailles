@@ -84,7 +84,7 @@ public protocol SoundLevelKeeping: Sendable {
 
 /// A player of the person that is open, when the request is to go on with it.
 public enum OpenPlayer: Sendable, Equatable {
-    /// Open, and the system cannot say what it does: the play key is the way to it.
+    /// Open, and the system cannot say what it does.
     case open
     /// Open, and says by itself that it is stopped.
     case stopped
