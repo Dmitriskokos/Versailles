@@ -13,7 +13,7 @@ plan. It is written in Swift 6.
 ## Download and install
 
 Get the installer and its `.sha256` file from
-[Releases](https://github.com/graseeel/Versailles/releases).
+[Releases](https://github.com/Grasel-Labs/Versailles/releases).
 
 ### Mac
 
@@ -311,7 +311,7 @@ You need macOS 14 or later and Xcode 27 / Swift 6.4 or newer. Swift 6.3
 `Sources/VersaillesMac/AppShell/ShellWindow.swift`.
 
 ```sh
-git clone https://github.com/graseeel/Versailles
+git clone https://github.com/Grasel-Labs/Versailles
 cd Versailles
 scripts/package-app.sh --install
 open ~/Applications/Versailles.app
