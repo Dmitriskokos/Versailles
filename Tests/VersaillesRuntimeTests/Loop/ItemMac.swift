@@ -42,7 +42,8 @@ final class ItemMac: @unchecked Sendable {
         var tellsLengthAlone = false
 
         init(_ name: String, _ bundleID: String, pid: Int32, menu: String? = nil, making: Making = .window) {
-            ref = AppRef(bundleID: bundleID, name: name, pid: pid)
+            // Past every process number of a system: the app knows itself by its own, and whoever runs the tests may have any of the small ones.
+            ref = AppRef(bundleID: bundleID, name: name, pid: 1_000_000_000 + pid)
             (self.menu, self.making) = (menu, making)
         }
     }
