@@ -101,4 +101,22 @@ struct RequestedActionsTests {
         }
         check(cut, "recorta esse texto", on: TargetContext(app: browser), expect: .confirm)
     }
+
+    @Test func exactSystemShortcuts() throws {
+        for system in [HostSystem.mac, .windows, .linux] {
+            var target = TargetContext(app: browser, isWebPage: true)
+            target.system = system
+            for (command, request) in [(CommonCommand.captureScreen, "tira um print"), (.emoji, "abre o painel de emojis"),
+                                       (.lockScreen, "bloqueia a tela")] {
+                if system == .linux && command == .lockScreen { continue }
+                let key = try #require(command.keys(on: system).first)
+                check(.press(key), request, on: target, expect: .allow)
+                if command != .captureScreen || system == .mac {
+                    check(.press(key), "leia esta página", on: target, expect: .confirm)
+                }
+                if command == .lockScreen { check(.press(key), "não bloqueia a tela", on: target, expect: .confirm, from: [.planner]) }
+            }
+            check(.press(KeyCombo(.d, [.command, .shift])), "tira um print", on: target, expect: .confirm)
+        }
+    }
 }

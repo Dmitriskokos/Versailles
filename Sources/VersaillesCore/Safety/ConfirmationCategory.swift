@@ -423,6 +423,20 @@ public enum ConfirmationCategoryPolicy {
         return RequestIntent(requestText).asksToCut
     }
 
+    /// "Tira um print", "abre o painel de emojis", "bloqueia a tela": only the system's own keys for just that, when the words ask for it.
+    static func pressesTheAskedSystemKeys(
+        _ step: ActionStep, askedBy speaker: RequestSpeaker, reasons: [SafetyReason], target: TargetContext, requestText: String?
+    ) -> Bool {
+        // They go to the system, so no field or button has to be known.
+        guard case let .press(combo) = step.action, [.person, .caller, .anyone].contains(speaker), !target.isSystemSecurityDialog,
+              Set(reasons).isSubset(of: [.contaminatedSession, .unknownTarget]) else { return false }
+        func isOne(of commands: CommonCommand...) -> Bool { commands.contains { $0.keys(on: target.system) == [combo] } }
+        let intent = RequestIntent(requestText)
+        return isOne(of: .captureScreen, .captureArea) && intent.asksForAScreenshot
+            || isOne(of: .emoji) && intent.asksForTheEmojiPanel
+            || isOne(of: .lockScreen) && intent.asksToLockTheComputer
+    }
+
     /// Whether a step copies or pastes, and the words asked for that very thing: "copia" releases no paste. In a terminal, near a
     /// password or a payment, and when the text to paste could send by itself, the words are not enough.
     private static func copiesOrPastesAsAsked(
