@@ -93,4 +93,16 @@ struct VideoGateTests {
             #expect(video.hasItsPlayer(watch) && !video.isLeft(on: watch))
         }
     }
+
+    @Test("one reading without the player does not end what was done", arguments: [
+        "abre o vídeo do gato astronauta e pausa", "open the gato astronauta video and pause it",
+        "abre o vídeo do gato astronauta e coloca em tela cheia", "open the gato astronauta video and go full screen"
+    ])
+    func blink(text: String) async {
+        var page = list
+        let isFull = text.contains("cheia") || text.contains("full")
+        (page.blinks, page.blinkAfter) = (1, isFull ? "video-full" : "video-play")
+        let did = await VideoSession.say(text, page)
+        #expect(did.done == ["title0", page.blinkAfter] && did.isFullScreen == isFull && did.errors.isEmpty, "\(text) \(did.done) \(did.shown)")
+    }
 }

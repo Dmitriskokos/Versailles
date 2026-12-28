@@ -5894,6 +5894,10 @@ public actor SessionCoordinator {
     private func isOnTheVideo(generation: UInt64) async -> Bool {
         guard canContinueGeneration(generation) else { return false }
         guard let video = turnOpenedVideo else { return true }
+        if video.wasSeen, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true {
+            await readOnceMore(generation: generation)
+            guard canContinueGeneration(generation) else { return false }
+        }
         if let now = currentObservation?.snapshot, video.isLeft(on: now) {
             diagnose("open then act: another page in front; nothing done there")
             await finishHere(telling: video.leftMessage, generation: generation)
@@ -5902,6 +5906,27 @@ public actor SessionCoordinator {
         guard video.wasSeen, currentObservation.map({ video.hasItsPlayer($0.snapshot) }) != true else { return true }
         await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
         return false
+    }
+
+    /// Whether the player in front may be used for a video that was to be got to: the video's own, or the one the request names, in front
+    /// already.
+    private func playerIsOfTheVideo(_ followUp: OpenThenAct.FollowUp?, generation: UInt64) async -> Bool {
+        for again in [false, true] {
+            if again { await readOnceMore(generation: generation) }
+            guard canContinueGeneration(generation), let now = currentObservation?.snapshot else { continue }
+            guard turnOpenedVideo?.hasItsPlayer(now) ?? (followUp?.isInFront(now) == true) else { continue }
+            turnOpenedVideo?.wasSeen = true
+            return true
+        }
+        return false
+    }
+
+    /// One reading may come without the player, on an ad or a page drawing itself: it is read once more before anything is given up.
+    private func readOnceMore(generation: UInt64) async {
+        try? await timeSource.sleep(timeSource.now().advanced(by: PlaybackRequest.pollInterval))
+        guard canContinueGeneration(generation), let again = await treeAsItIs(), canContinueGeneration(generation) else { return }
+        currentObservation = again
+        observationLacksPicture = true
     }
 
     /// Stops the player of the page that just opened, by its own button, brought up when it is away. Says so when it was stopped already. False
@@ -6661,11 +6686,10 @@ public actor SessionCoordinator {
                             return .goesOn
                         }
                         if followUp != nil || turnOpenedVideo != nil, PlayerControls.usesPlayer(step.action, on: currentObservation?.snapshot) {
-                            guard let now = currentObservation?.snapshot, turnOpenedVideo?.hasItsPlayer(now) ?? (followUp?.isInFront(now) == true) else {
+                            guard await playerIsOfTheVideo(followUp, generation: generation) else {
                                 await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                                 return .turnOver
                             }
-                            turnOpenedVideo?.wasSeen = true
                         }
                         if step.origin != .fastPath, step.action == ScreenIntentResolver.mediaKey,
                            UnreadPage.refusesThePlayKey(for: transcript, audioPlaying: await dependencies.mediaPlayback?.isAudioPlaying()),
