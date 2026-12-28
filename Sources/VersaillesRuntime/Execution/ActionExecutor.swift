@@ -1244,9 +1244,12 @@ public struct ActionExecutor: Sendable {
             try Task.checkCancellation()
             await tracker.use(.keys)
             if let pause = resuming?.resumesAPause {
-                guard let running = try? await applications.runningApplications(), pause.programs.isSubset(of: Set(running.map(\.pid))),
-                      await players?.openPlayer() != .playing, await mediaPlayback?.isAudioPlaying() == false, pause.take()
-                else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                guard let running = try? await applications.runningApplications() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
+                guard pause.programs.isSubset(of: Set(running.map(\.pid))), await players?.openPlayer() != .playing else {
+                    _ = pause.take()
+                    throw VersaillesError.unsupported(SpokenMessages.pauseUnknown())
+                }
+                guard await mediaPlayback?.isAudioPlaying() == false, pause.take() else { throw VersaillesError.unsupported(SpokenMessages.pauseUnknown()) }
                 try Task.checkCancellation()
             }
             try await input.execute(.press(key))

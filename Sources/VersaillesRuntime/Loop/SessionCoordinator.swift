@@ -9051,8 +9051,8 @@ public actor SessionCoordinator {
     }
 
     /// The players and browsers that are open.
-    private func openPrograms() async -> Set<Int32> {
-        let running = (try? await dependencies.applications?.runningApplications()) ?? []
+    private func openPrograms() async -> Set<Int32>? {
+        guard let running = try? await dependencies.applications?.runningApplications() else { return nil }
         return Set(running.filter {
             KnownApplications.isPlayer($0.bundleID, on: system) || KnownApplications.isBrowser($0.bundleID, on: system)
         }.map(\.pid))
@@ -9062,7 +9062,7 @@ public actor SessionCoordinator {
     private func noteThePause(_ action: Action, heard: Bool?) async {
         let isKey = action == ScreenIntentResolver.mediaKey
         if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
-            dependencies.recentRequest.pause.keep(await openPrograms(), at: timeSource.now())
+            dependencies.recentRequest.pause.keep(await openPrograms() ?? [], at: timeSource.now())
         } else if isKey || turnGoesOn && AfterStep.isClick(action) {
             dependencies.recentRequest.pause.spend()
         }

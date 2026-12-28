@@ -2,7 +2,7 @@ import Foundation
 import VersaillesCore
 import VersaillesPlatform
 
-/// A pause made by the media key is good for one request, across sessions.
+/// A pause made by the media key is good for one press, across sessions.
 final class PendingPause: @unchecked Sendable {
     private let lock = NSLock()
     private var programs: Set<Int32> = []
@@ -31,20 +31,27 @@ final class PendingPause: @unchecked Sendable {
         }
     }
 
-    /// Transfer the pause to this request only. An expired pause still explains the words, so the router can answer.
-    func held(open: Set<Int32>, player: OpenPlayer?, now: @escaping @Sendable () -> ContinuousClock.Instant) -> MediaKeyPause? {
+    /// Only the latest request can press. A failed reading leaves the pause available for another try. An expired pause still explains the words, so the router can answer.
+    func held(open: Set<Int32>?, player: OpenPlayer?, now: @escaping @Sendable () -> ContinuousClock.Instant) -> MediaKeyPause? {
         lock.withLock {
             request = nil
-            defer { programs = [] }
-            guard !programs.isEmpty, let expires, player != .playing, programs.isSubset(of: open) else { return nil }
+            guard !programs.isEmpty, let expires else { return nil }
+            if player == .playing || open.map({ !programs.isSubset(of: $0) }) == true {
+                programs = []
+                return nil
+            }
             let id = UUID()
             request = id
             return MediaKeyPause(programs: programs) { [weak self] consume in
                 guard let self else { return false }
                 return self.lock.withLock {
-                    guard self.request == id, now() <= expires else { return false }
-                    if consume { self.request = nil }
-                    return true
+                    guard self.request == id else { return false }
+                    let expired = now() > expires
+                    if expired || consume {
+                        self.programs = []
+                        self.request = nil
+                    }
+                    return !expired && open != nil
                 }
             }
         }

@@ -246,6 +246,33 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
+    @Test(arguments: ["continua", "continue"])
+    func aBriefSoundDoesNotSpendThePause(text: String) async {
+        let desk = Desk(sound: true, running: [Self.chrome])
+        #expect(await desk.say(text == "continue" ? "pause the music" : "pausa a música") == 1)
+        desk.harness.time.advance(by: .seconds(11))
+        await desk.speakers.set(true)
+        #expect(await desk.say(text) == 1)
+        await desk.speakers.set(false)
+        #expect(await desk.say(text) == 2)
+        await desk.speakers.set(false)
+        #expect(await desk.say(text) == 2)
+        await desk.harness.coordinator.stop()
+    }
+
+    @Test func onlyTheLatestAttemptCanUseThePause() throws {
+        let pause = PendingPause()
+        let now = ContinuousClock.now
+        pause.keep([7], at: now)
+        func held() -> MediaKeyPause? { pause.held(open: [7], player: nil, now: { now }) }
+        let first = try #require(held())
+        let second = try #require(held())
+        #expect(!first.take())
+        #expect(second.take())
+        #expect(!second.take())
+        #expect(held() == nil)
+    }
+
     enum Change: CaseIterable { case none, closed, sounds, unknown, playerPlays, expired, anotherRequest }
 
     @Test(arguments: ["continua", "continue"], Change.allCases)
@@ -272,6 +299,12 @@ struct BareResumeDoubtTests {
         let result = await executor.executeStep(step, approvedTarget: page)
         #expect(input.recordedPrimitives().count == (change == .none ? 1 : 0))
         #expect(result.effectApplied == (change == .none))
+        if [.unknown, .sounds].contains(change) {
+            #expect(await desk.say(text) == 3)
+            #expect(step.resumesAPause?.take() == false)
+        } else if change == .playerPlays || change == .none {
+            #expect(await desk.say(text) == 2)
+        }
         await desk.harness.coordinator.stop()
     }
 
