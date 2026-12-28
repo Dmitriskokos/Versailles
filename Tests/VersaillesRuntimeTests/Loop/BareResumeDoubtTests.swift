@@ -273,7 +273,15 @@ struct BareResumeDoubtTests {
         #expect(held() == nil)
     }
 
-    enum Change: CaseIterable { case none, closed, sounds, unknown, playerPlays, expired, anotherRequest }
+    private struct CancelAtSilence: MediaPlaybackProbing {
+        func isAudioPlaying() async -> Bool? {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return false
+        }
+        func isAnySoundPlaying() async -> Bool? { false }
+    }
+
+    enum Change: CaseIterable { case none, closed, sounds, unknown, playerPlays, expired, anotherRequest, cancelled }
 
     @Test(arguments: ["continua", "continue"], Change.allCases)
     func checkAgainAtTheKey(text: String, change: Change) async throws {
@@ -295,11 +303,13 @@ struct BareResumeDoubtTests {
         let input = FakeInputDriver()
         let executor = ActionExecutor(
             input: input, applications: desk.applications, accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
-            players: change == .playerPlays ? Playing() : nil, mediaPlayback: change == .unknown ? nil : FakeMediaPlayback(playing: change == .sounds))
+            players: change == .playerPlays ? Playing() : nil, mediaPlayback: change == .cancelled ? CancelAtSilence() :
+                (change == .unknown ? nil : FakeMediaPlayback(playing: change == .sounds)))
         let result = await executor.executeStep(step, approvedTarget: page)
         #expect(input.recordedPrimitives().count == (change == .none ? 1 : 0))
         #expect(result.effectApplied == (change == .none))
-        if [.unknown, .sounds].contains(change) {
+        if change == .cancelled { #expect(step.resumesAPause?.isCurrent == true) }
+        if [.unknown, .sounds, .cancelled].contains(change) {
             #expect(await desk.say(text) == 3)
             #expect(step.resumesAPause?.take() == false)
         } else if change == .playerPlays || change == .none {
