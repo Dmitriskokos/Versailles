@@ -330,6 +330,25 @@ import VersaillesPlatform
         #expect(await room.whoSaid("sim", at: words, read: nil) == nil, "nor once the sound is gone")
     }
 
+    enum LetGo: CaseIterable { case judged, outOfTime, replaced }
+
+    /// Another output is seen to play after the words were judged, and the microphone that saw it goes.
+    @Test("an answer that stopped counting is not given once its microphone is let go", arguments: LetGo.allCases)
+    func anAnswerIsLookedAtBeforeItsMicrophoneGoes(how: LetGo) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        // Ended long enough before the microphone closes, it is kept for a while after.
+        let words = speech(into: real, until: how == .judged ? real.now : real.now - 1_600_000_000)
+        #expect(await room.whoSaid("sim", at: words, read: nil) == .room)
+        real.hears(0, at: real.now + 16_000_000, outputs: VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE)
+        room.stop(one)
+        switch how {
+        case .judged: break
+        case .outOfTime: real.later[0].1()
+        case .replaced: _ = try #require(listen(Ear.deaf, to: room))
+        }
+        #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
+    }
+
     @Test func aRequestIsToldThatTheMicrophoneIsMutedAndTheNameWaits() throws {
         let real = Real(), room = RoomMicrophone(real.device), ear = Ear()
         real.isMuted = true

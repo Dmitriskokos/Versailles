@@ -183,17 +183,24 @@ final class RoomMicrophone: @unchecked Sendable {
         lock.withLock {
             answer = nil
             guard let opening else { return }
-            guard opening.handle != nil else { return self.opening = nil }
+            guard opening.handle != nil else { return discard() }
             guard !sparingWhoListens else { return }
             opening.leavesNothing = true
             opening.played.forget()
         }
     }
 
+    /// With the lock held. What tells that an answer is no proof goes with the microphone that heard it, so the one kept is looked
+    /// at before.
+    private func discard() {
+        if let answer, let first = answer.times.min(), opening?.played.proven(answer.measured, from: first) == nil { self.answer = nil }
+        opening = nil
+    }
+
     /// With the lock held.
     private func forgetIfJudged(_ opening: Opening) {
         guard self.opening === opening, let closed = opening.closed, closed <= opening.judged + Self.endsWithin else { return }
-        self.opening = nil
+        discard()
     }
 
     /// The real one closed at `moment`, and told all it had.
@@ -201,12 +208,12 @@ final class RoomMicrophone: @unchecked Sendable {
         let waits = lock.withLock { () -> Bool in
             guard self.opening === opening else { return false }
             opening.closed = moment
-            if opening.leavesNothing { self.opening = nil } else { forgetIfJudged(opening) }
+            if opening.leavesNothing { discard() } else { forgetIfJudged(opening) }
             return self.opening != nil
         }
         guard waits else { return }
         device.after(Self.forgottenAfter) { [weak self, weak opening] in
-            self?.lock.withLock { if let self, let opening, self.opening === opening { self.opening = nil } }
+            self?.lock.withLock { if let self, let opening, self.opening === opening { self.discard() } }
         }
     }
 
@@ -249,6 +256,7 @@ final class RoomMicrophone: @unchecked Sendable {
                 return nil
             }
             opening.handle = handle
+            discard()
             (self.opening, openings[id]) = (opening, opening)
             return id
         }
