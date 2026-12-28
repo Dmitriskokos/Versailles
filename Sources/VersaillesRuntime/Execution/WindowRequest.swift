@@ -26,6 +26,12 @@ enum WindowRequest {
         placement(of: app, request, applications: applications, on: system) != nil
     }
 
+    /// Whether the first thing `request` asks is a place for a window it does not name: "ele na direita e o Mail na esquerda".
+    static func placesUnnamedFirst(_ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> Bool {
+        guard let applications, let first = Reader(request, system, nil).places(CitedApplicationFinder(applications: applications) { [] })?.first else { return false }
+        return first.application == nil
+    }
+
     /// The step that does it, when that is all.
     static func placement(of app: AppRef, _ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> KeyCombo? {
         guard let applications else { return nil }

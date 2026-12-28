@@ -351,26 +351,28 @@ struct WindowRequestTests {
     /// What brings the application forward, or never does.
     private actor Coming: FrontApplicationWaiting {
         private(set) var asked: [AppRef] = []
-        private let arrive: @Sendable () async -> Bool
-        init(_ arrive: @escaping @Sendable () async -> Bool) { self.arrive = arrive }
+        private let arrive: @Sendable (AppRef) async -> Bool
+        init(_ arrive: @escaping @Sendable (AppRef) async -> Bool) { self.arrive = arrive }
         func waitUntilFront(_ app: AppRef, timeout: Duration) async -> Bool {
             asked.append(app)
-            return await arrive()
+            return await arrive(app)
         }
     }
 
     /// "Abre o ventania", a pause, "e coloca ele na direita": another application may be in front by then.
     @Test("Said after its opening ran, \"ele\" is what was opened, and nothing moves until that is in front",
-          arguments: [true, false], ["comes", "never comes", "is there"])
-    func saidAfterTheOpening(_ inOneSession: Bool, _ opened: String) async throws {
+          arguments: [true, false], ["comes", "never comes", "is there"].flatMap { [($0, false), ($0, true)] })
+    func saidAfterTheOpening(_ inOneSession: Bool, _ scene: (opened: String, andAnother: Bool)) async throws {
+        let (opened, andAnother) = scene
         let observer = FakeObserver(snapshot: Self.screen()), menu = Menu(.pressed), generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
-        let coming = Coming {
-            if opened == "comes" { await observer.setSnapshot(Self.screen(front: Self.windy)) }
-            return opened == "comes"
+        let coming = Coming { app in
+            if opened != "never comes" { await observer.setSnapshot(Self.screen(front: app)) }
+            return opened != "never comes"
         }
         let executor = FakeStepExecutor { step in
             ActionExecutionResult(step: step, outcome: .success, duration: .zero,
-                                  openedApplication: step.action == .openApplication(name: "Ventaniax") ? Self.windy : nil, effectApplied: true)
+                                  openedApplication: step.action == .openApplication(name: "Ventaniax") ? Self.windy
+                                      : step.action == .openApplication(name: "Lumora") ? Self.front : nil, effectApplied: true)
         }
         var engine = Self.engine(Self.pieces, front: Self.front, generator: generator, on: .mac)
         engine.menuCommand = menu
@@ -387,14 +389,17 @@ struct WindowRequestTests {
         await first.runTurn(transcript: beginning)
         if !inOneSession { await second.goesOn(with: first.lastTurnDid) }
         await observer.setSnapshot(Self.screen(front: opened == "is there" ? Self.windy : Self.front))
-        var rest = RoutingFixtures.transcript("e coloca ele na direita")
+        // The second one is of the application that is in front meanwhile.
+        var rest = RoutingFixtures.transcript("e coloca ele na direita" + (andAnother ? " e o Lumora na esquerda" : ""))
         (rest.origin, rest.providerID, rest.startedAt) = (.shortcut, "final-call", beginning.startedAt.addingTimeInterval(-1))
         await second.runTurn(transcript: rest)
 
         let open = Action.openApplication(name: "Ventaniax"), place = try Action.press(#require(WindowPlace.right.keys(on: .mac)))
         let done = await executor.executedSteps.map { $0.action }
-        #expect(done == (opened == "comes" ? [open, place] : [open]))
-        #expect(await coming.asked == (opened == "is there" ? [] : [Self.windy]))
+        let other = andAnother && opened != "never comes"
+        let left = try Action.press(#require(WindowPlace.left.keys(on: .mac)))
+        #expect(done == [open] + (opened == "comes" ? [place] : []) + (other ? [.openApplication(name: "Lumora"), left] : []))
+        #expect(await coming.asked == (opened == "is there" ? [] : [Self.windy]) + (other ? [Self.front] : []))
         // The menu is of the application it was said of, or of none.
         let pressed = await menu.asked.map { $0.app.bundleID }
         #expect(pressed == (opened == "is there" ? [Self.windy.bundleID] : []))

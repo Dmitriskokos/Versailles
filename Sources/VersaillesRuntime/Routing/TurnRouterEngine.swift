@@ -651,9 +651,9 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     }
 
     /// The steps that place or hide a window (`WindowRequest`).
-    func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64? = nil) -> [ActionStep]? {
+    func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, front: AppRef? = nil, generation: UInt64? = nil) -> [ActionStep]? {
         citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: snapshot?.app, applications: $0, on: fastPath.system)
+            WindowRequest.actions(for: transcript.text, front: front ?? snapshot?.app, applications: $0, on: fastPath.system)
         }?.map { action in
             ActionStep(id: UUID(), action: action, origin: .fastPath,
                        provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
@@ -668,10 +668,10 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         var metrics = metrics, missing: String?
         // "Ele" is what this request opened a moment before. With another application in front, the step goes to the loop, which waits for
         // that one and moves nothing without it: no menu is pressed for what is there now.
-        let isAwaited = openedByThisRequest.map { opened in
+        let awaited = openedByThisRequest.flatMap { opened in
             !SessionCoordinator.sameApplication(snapshot?.app, opened)
-                && WindowRequest.onlyPlaces(opened, transcript.text, applications: fastPath.appResolver, on: fastPath.system)
-        } ?? false
+                && WindowRequest.placesUnnamedFirst(transcript.text, applications: fastPath.appResolver, on: fastPath.system) ? opened : nil
+        }
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
@@ -679,8 +679,9 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             metrics.totalDuration = started.duration(to: ContinuousClock.now)
             return .steps([], metrics: metrics, route: .local)
         }
-        guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if !isAwaited, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
+        // Read with that one in front, where it will be: what is in front now is opened again when it is named.
+        guard var steps = windowSteps(transcript, on: snapshot, front: awaited, generation: generation) else { return nil }
+        if awaited == nil, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
            fastPath.system != .windows, let place = WindowPlace(keys) {
             let isThere = try await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true
