@@ -140,4 +140,40 @@ struct NumbersAndWordsBesideNamesTests {
         #expect(PrivacyRedactor().redactText(text).text == text)
         #expect(PrivacyRedactor.recorded(text) == text)
     }
+
+    /// In an address a number is written "4111+1111": the one beside a name goes whole from the line of the journal.
+    @Test(arguments: [
+        "senha%3A+4111+1111+1111+1111", "senha+4111+1111+1111+1111", "a+senha+%C3%A9+4111+1111+1111+1111", "pin%3A+4111+1111+1111+1111",
+        "senha%3A+3782+822463+10005", "senha%253A%2B4111%2B1111%2B1111%2B1111", "senha%3A%204111%201111%201111%201111",
+        "pin%3A%204111%201111%201111%201111", "password%3A+4111+1111+1111+1111",
+    ])
+    func aCardAfterANameInAnAddressGoesWhole(query: String) throws {
+        let url = try #require(URL(string: "https://example.com/?q=" + query))
+        let line = try #require(ActionJournal.sanitizedActionLine(for: .openURL(url)))
+        for group in ["1111", "822463", "10005"] { #expect(!line.contains(group), "\(line)") }
+    }
+
+    /// Beside "cartão" only a number written as a card is one: a date, a time, an amount, a telephone or a protocol is none.
+    @Test(arguments: [
+        "Cartão de débito 1.234,56 12/12/2026", "Cartão\n12/12/2026 14:35", "Fatura do cartão 10/01/2027 - 10/02/2027",
+        "Pague no cartão 10/01/2027 12:30", "Limite do cartão 15.000,00 12.345,67", "Cartão\n1.234,56\n2.345,67\n3.456,78",
+        "Card balance 1,234.56 5,678.90 9,012.34", "Cartão - protocolo 2026.1227.1950.0001", "Cartão, ramal 3456-7890, 0800 123 4567",
+        "Card support +55 11 91234-5678", "card order 702-1234567-1234567", "Cartão 100 200 300 400",
+        "Compras no cartão 27/12 26/12 25/12 24/12", "Cartão 2026.1227.1950.0001", "Card +5511912345678",
+        "CPF emitido em 10/01/2027 12:30", "CPF ou telefone: +55 11 91234-5678",
+    ])
+    func whatIsNoCardStaysBesideTheWord(text: String) {
+        #expect(PrivacyRedactor().redactText(text).text == text)
+        #expect(PrivacyRedactor.recorded(text) == text)
+    }
+
+    @Test(arguments: [
+        "cartão 4111 1111 1111 1112", "cartão 4111 - 1111 - 1111 - 1112", "cartão 4111 1111 1111\n1112", "cartão 3782 822463 10006",
+        "cartão 4111111111111112", "cartão final 15 4111 1111 1111 1112", "Cartão: 5500-0000-0000-0005 12/29", "card 4111 1111 1111 1111 123",
+    ])
+    func whatIsWrittenAsACardStillGoes(text: String) {
+        for written in [PrivacyRedactor().redactText(text).text, PrivacyRedactor.recorded(text)] {
+            #expect(!written.contains("1112") && !written.contains("10006") && !written.contains("0005") && !written.contains("1111"), "\(written)")
+        }
+    }
 }

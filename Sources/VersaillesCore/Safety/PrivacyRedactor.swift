@@ -227,9 +227,9 @@ public struct PrivacyRedactor: Sendable {
         return SecretPatternMatcher.replacingMatches(regex: SecretPatternMatcher.pixKeyRegex, in: clean, template: "<redacted>").text
     }
 
-    /// What `NamedValues` finds beside its name.
-    private func coveringNamedValues(in text: String, categories: [RedactionCategory]) -> RedactedText {
-        let found = NamedValues.found(in: text)
+    /// What `NamedValues` finds beside its name. `found` saves reading again a text already read.
+    private func coveringNamedValues(in text: String, found: [NamedValues.Found]? = nil, categories: [RedactionCategory]) -> RedactedText {
+        let found = found ?? NamedValues.found(in: text)
         var places: [(range: NSRange, with: String)] = []
         var report = RedactionReport.empty
         for value in found {
@@ -274,7 +274,8 @@ public struct PrivacyRedactor: Sendable {
 
     private static func endsAValue(_ unit: UInt16) -> Bool {
         if let scalar = Unicode.Scalar(unit), scalar.properties.isWhitespace { return true }
-        return ",;)]}&#\"'".utf16.contains(unit)
+        // "+" is a blank in an address.
+        return ",;)]}&#+\"'".utf16.contains(unit)
     }
 
     /// Redacts sensitive shapes from free text. The result is suitable for provider evidence, not for logs by itself.
@@ -312,8 +313,9 @@ public struct PrivacyRedactor: Sendable {
         }
 
         // What a name stands beside goes before any rule takes a piece of it; codes go after, where the rule for them takes the word too.
-        if prefilter.hasName {
-            let named = coveringNamedValues(in: working, categories: enabledCategories.filter { $0 != .otp })
+        let read = prefilter.hasName ? (text: working, found: NamedValues.found(in: working)) : nil
+        if let read {
+            let named = coveringNamedValues(in: read.text, found: read.found, categories: enabledCategories.filter { $0 != .otp })
             working = named.text
             report.merge(named.report)
         }
@@ -344,8 +346,9 @@ public struct PrivacyRedactor: Sendable {
             report.merge(redacted.report)
         }
 
-        if prefilter.hasName {
-            let codes = coveringNamedValues(in: working, categories: enabledCategories.filter { $0 == .otp })
+        if let read {
+            let codes = coveringNamedValues(in: working, found: working == read.text ? read.found : nil,
+                                            categories: enabledCategories.filter { $0 == .otp })
             working = codes.text
             report.merge(codes.report)
         }

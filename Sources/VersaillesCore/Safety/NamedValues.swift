@@ -217,9 +217,9 @@ struct NamedValues {
             } else if Self.codeNames.contains(word) {
                 code(named: place)
             } else if Self.documentNames.contains(word) {
-                number(named: place, kind: .document, words: 6, digits: 9...14)
+                number(named: place, kind: .document, words: 6)
             } else if Self.cardNames.contains(word) {
-                number(named: place, kind: .card, words: 5, digits: 12...32)
+                number(named: place, kind: .card, words: 5)
             } else if tokens[place].allDigits {
                 codeSaidFirst(at: place)
             }
@@ -409,6 +409,8 @@ struct NamedValues {
 
     /// Four to eight digits, or three and three.
     private mutating func coverCode(at place: Int, fewest: Int) {
+        // "pin: 4111 1111 …": what is there is a card, and goes whole.
+        if let card = card(from: place) { return add(card.start, card.end, .code) }
         let token = tokens[place]
         guard token.allDigits else { return }
         let length = token.end - token.start
@@ -435,7 +437,7 @@ struct NamedValues {
         if Self.codeNames.contains(word(at)) { add(token.start, token.end, .code) }
     }
 
-    private static let inOneLine: Set<Unicode.Scalar> = [" ", "\u{A0}", ".", "-"]
+    private static let inOneLine: Set<Unicode.Scalar> = [" ", "\u{A0}", ".", "-", "+"]
 
     private struct Digits {
         var count: Int
@@ -443,7 +445,7 @@ struct NamedValues {
     }
 
     /// The digits from the first one of the word at `place` on, with no more than `gap` separators between two. Stops at forty.
-    private func digits(from place: Int, separators: Set<Unicode.Scalar>?, gap: Int, extra: Set<Unicode.Scalar> = []) -> Digits? {
+    private func digits(from place: Int, separators: Set<Unicode.Scalar>?, gap: Int) -> Digits? {
         var at = tokens[place].start
         var count = 0, end = at, apart = 0
         while at < units.count, count < 40 {
@@ -454,7 +456,7 @@ struct NamedValues {
                 end = at + width
                 apart = 0
             } else if count > 0 {
-                let separates = separators?.contains(scalar) ?? (Self.separatesDigits(scalar) || extra.contains(scalar))
+                let separates = separators?.contains(scalar) ?? Self.separatesDigits(scalar)
                 apart += 1
                 if !separates || apart > gap { break }
             }
@@ -472,8 +474,74 @@ struct NamedValues {
         }
     }
 
-    /// The number of a document or a card: whatever its digits, when its name is beside it.
-    private mutating func number(named name: Int, kind: Kind, words most: Int, digits wanted: ClosedRange<Int>) {
+    private struct Group {
+        var start: Int
+        var end: Int
+        var count = 1
+        /// The first two digits.
+        var head: Int
+        /// The marks between it and the one before, rolled into one number: zero for blanks alone.
+        var joint: Int
+    }
+
+    /// The groups of digits from the first one of the word at `place` on: as many as a card or a date needs. The groups of a card are also shown apart by ":", "*"
+    /// or "…", in an address by "+", and one indented under the other.
+    private func groups(from place: Int) -> [Group] {
+        var at = tokens[place].start
+        var groups: [Group] = []
+        var joint = 0, apart = 0
+        while at < units.count {
+            var (scalar, width) = SecretPatternMatcher.scalar(at: at, in: units)
+            if scalar == "%", let decoded = percent(at: at) { (scalar, width) = decoded }
+            if scalar.properties.generalCategory == .decimalNumber {
+                let value = Int(scalar.properties.numericValue ?? 0)
+                if let last = groups.indices.last, apart == 0 {
+                    groups[last].end = at + width
+                    groups[last].count += 1
+                    if groups[last].count == 2 { groups[last].head = groups[last].head * 10 + value }
+                    if groups[last].count > 19 { break }
+                } else {
+                    // A card goes on after a first group of four; a date begins with one of one or two.
+                    if groups.count == 6 || groups.count == 1 && (groups[0].count == 3 || groups[0].count > 4)
+                        || groups.count == 2 && groups[0].count < 3 { break }
+                    groups.append(Group(start: at, end: at + width, head: value, joint: joint))
+                    joint = 0
+                    apart = 0
+                }
+            } else if !groups.isEmpty {
+                guard apart < 8, Self.separatesDigits(scalar) || scalar == ":" || scalar == "*" || scalar == "…" || scalar == "+" else { break }
+                apart += 1
+                if !scalar.properties.isWhitespace, scalar.properties.generalCategory != .format { joint = joint &* 0x110000 &+ Int(scalar.value) }
+            }
+            at += width
+        }
+        return groups
+    }
+
+    /// "+5511912345678" is a telephone.
+    private func followsAPlus(_ start: Int) -> Bool {
+        guard start > 0, units[start - 1] == 43 else { return false }
+        return start == 1 || [9, 10, 13, 32, 58, 160].contains(units[start - 2])
+    }
+
+    /// A number written as a card is, whatever its last digit: in one piece of thirteen to nineteen digits, or in the groups a card is
+    /// shown in with the same mark all through, and starting as the cards in use do. A date, a time, an amount or a telephone is none.
+    private func card(from place: Int) -> (start: Int, end: Int)? {
+        let groups = groups(from: place)
+        guard let first = groups.first, first.count > 1 else { return nil }
+        guard (30...69).contains(first.head) || (22...27).contains(first.head) else { return nil }
+        if (13...19).contains(first.count) { return followsAPlus(first.start) ? nil : (first.start, first.end) }
+        guard first.count == 4, groups.count > 2 else { return nil }
+        if groups[1].count == 6, (4...5).contains(groups[2].count), groups[1].joint == groups[2].joint { return (first.start, groups[2].end) }
+        guard groups.count > 3, groups[1].count == 4, groups[2].count == 4, (1...4).contains(groups[3].count),
+              groups[2].joint == groups[1].joint, groups[3].joint == groups[1].joint else { return nil }
+        // Nineteen digits, or a card with the three of its back.
+        if groups.count > 4, groups[3].count == 4, groups[4].count == 3, groups[4].joint == groups[1].joint { return (first.start, groups[4].end) }
+        return (first.start, groups[3].end)
+    }
+
+    /// The number of a document or a card: whatever its last digits, when its name is beside it.
+    private mutating func number(named name: Int, kind: Kind, words most: Int) {
         var place = name + 1
         var words = 0
         while place < tokens.count {
@@ -487,18 +555,27 @@ struct NamedValues {
                 if token.mark == ".", place + 1 < tokens.count, tokens[place + 1].shape == .blank, word(place - 1).count > 3 { return }
                 place += 1
             case .word:
-                // "PIS 1.234.567,89" is money.
-                // The groups of a card are also shown apart by ":", "*" or "…", and one indented under the other.
-                if token.hasDigit, let run = self.digits(from: place, separators: nil, gap: kind == .card ? 8 : 4,
-                                                         extra: kind == .card ? [":", "*", "…"] : []), wanted.contains(run.count),
-                   !(kind == .document && run.end - token.start > 3 && units[run.end - 3] == 44) {
+                // The next "cartão" reads what follows it.
+                if kind == .card, Self.cardNames.contains(token.word) { return }
+                if token.hasDigit {
                     var start = token.start
                     while start < token.end {
                         let (scalar, width) = SecretPatternMatcher.scalar(at: start, in: units)
                         if scalar.properties.generalCategory == .decimalNumber { break }
                         start += width
                     }
-                    return add(start, run.end, kind)
+                    if followsAPlus(start) { return }
+                    if kind == .card {
+                        if let card = card(from: place) { return add(card.start, card.end, kind) }
+                    } else {
+                        // "10/01/2027 12:30" is when, and "1.234.567,89" is money.
+                        let groups = groups(from: place)
+                        if groups.count > 1, groups[0].count < 3, groups[1].joint == 0x2F { return }
+                        if let run = digits(from: place, separators: nil, gap: 4), (9...14).contains(run.count),
+                           !(run.end - token.start > 3 && units[run.end - 3] == 44) {
+                            return add(start, run.end, kind)
+                        }
+                    }
                 }
                 words += 1
                 if words > most { return }
