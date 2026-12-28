@@ -100,7 +100,8 @@ struct EarlyRoundTests {
             return reading(second, 3, of: notes)
         }
         async let turn: Void = session.run()
-        #expect(await waitUntil { await session.observer.waitsOver == 1 && session.writer.requests.count == 2 })
+        #expect(await waitUntil { await session.observer.waitsOver == 1 && session.writer.hasOpenCall })
+        #expect(session.writer.requests.count == 2)
         #expect(await session.executor.executedSteps.count == 1)
         session.writer.answerOpenCalls("click @b\ndone\n")
         await turn
@@ -280,7 +281,7 @@ struct EarlyRoundTests {
         }
         let turn = Task { await session.run() }
         // The line is written when the round has the answer.
-        #expect(await waitUntil { session.early.first?.contains("used=yes") == true })
+        #expect(await waitUntil { session.early.first?.contains("used=yes") == true && session.writer.hasOpenCall })
         session.writer.refuseOpenCalls()
         await turn.value
         #expect(session.writer.requests.count == 3)
@@ -594,6 +595,8 @@ private final class ScriptedWriter: GeneratorProvider, @unchecked Sendable {
     init(_ answers: [String?]) { self.answers = answers }
 
     var requests: [GenerationRequest] { lock.withLock { stored } }
+    /// A recorded request can still be building its stream. Only then can the test deliver its answer.
+    var hasOpenCall: Bool { lock.withLock { !open.isEmpty } }
     var answered: Int { lock.withLock { ended.answered } }
     var cancelled: Int { lock.withLock { ended.cancelled } }
 
@@ -614,8 +617,8 @@ private final class ScriptedWriter: GeneratorProvider, @unchecked Sendable {
         let index = lock.withLock { stored.append(request); return stored.count - 1 }
         return AsyncThrowingStream { continuation in
             guard let answer = answers[min(index, answers.count - 1)] else {
-                lock.withLock { open.append(continuation) }
                 continuation.onTermination = { _ in self.lock.withLock { self.ended.cancelled += 1 } }
+                lock.withLock { open.append(continuation) }
                 return
             }
             if answer == "!" {
