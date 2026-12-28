@@ -235,6 +235,15 @@ public struct SafetyGate: Sendable {
             verdict = .confirm
             preferenceChanged = true
         }
+        // The address is one of the app's own tables, whole: it carries nothing of the screen, however long its name is.
+        if verdict == .confirm, let asksBefore, !strongContamination, step.origin != .untrusted,
+           [.person, .caller, .anyone].contains(speaker), !context.target.isSystemSecurityDialog,
+           Set(reasons).isSubset(of: [.customURLScheme, .urlDataExfiltration, .contaminatedSession]),
+           !asksBefore.contains(.terminalAndSystemSettings) || !KnownPlace.isASettingsPage(step.action, on: context.target.system),
+           KnownPlace.opensAsAsked(step, requestText: requestText) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         if verdict == .confirm, risk == .low, step.origin != .untrusted, !strongContamination,
            ConfirmationCategoryPolicy.switchesTab(step, askedBy: speaker, context: context) {
             verdict = .allow
