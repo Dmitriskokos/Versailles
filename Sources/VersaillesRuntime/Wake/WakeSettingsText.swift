@@ -23,10 +23,10 @@ public enum WakeSettingsText {
         }
         return pick(
             "Diga uma das frases abaixo, como “Versailles, abre o YouTube”, e o Versailles abre no modo de fala. "
-                + "Com isto ligado, o microfone fica ligado enquanto o app está aberto (\(sign.pt)). "
+                + "Com isto ligado, o microfone fica ligado com a tela desbloqueada (\(sign.pt)). "
                 + "Tudo é ouvido e conferido neste \(names.computer): nenhum áudio sai daqui antes de você chamar.",
             "Say one of the phrases below, like “Versailles, open YouTube”, and Versailles opens in speech mode. "
-                + "With this on, the microphone stays on while the app is open (\(sign.en)). "
+                + "With this on, the microphone stays on while the screen is unlocked (\(sign.en)). "
                 + "Everything is heard and checked on this \(names.computer): no audio leaves it before you call.",
             preferredLanguages
         )
