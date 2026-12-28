@@ -12,12 +12,9 @@ public struct FastPathEngine: Sendable {
     /// Whose keyboard the person says the keys of.
     public let system: HostSystem
 
-    var spans: RequestSpans?
-
     var grammar: CommandGrammar {
         var grammar = CommandGrammar(config: config, appResolver: appResolver, system: system)
         grammar.isByNameOnly = isByNameOnly
-        grammar.spans = spans
         return grammar
     }
 
@@ -160,16 +157,13 @@ public struct FastPathEngine: Sendable {
     ) -> FastPathDecision {
         // "Próxima aba, se puder", "pausa, por gentileza".
         let said = restored(transcript), asked = withoutCourtesy(said, isWhole: true)
-        var reader = self
-        let words = TextNormalizer.words(TextNormalizer.normalize(asked.text))
-        reader.spans = RequestSpans(words: words, original: asked.text, apps: appResolver)
-        let decision = reader.decide(transcript, said: said, asked: asked, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
-        switch reader.leftOut(of: decision, in: asked, on: snapshot, reading: {
+        let decision = decide(transcript, said: said, asked: asked, sessionOpen: sessionOpen, snapshot: snapshot, lastActionLine: lastActionLine)
+        switch leftOut(of: decision, in: asked, on: snapshot, reading: {
             evaluateAsSaid(transcript: $0, sessionOpen: sessionOpen, snapshot: nil, lastActionLine: nil)
         }) {
         case nil: return decision
         case let .doHere(actions)?: return FastPathDecision(addressed: true, stop: false, route: .local, actions: actions, reason: .compositeCommand)
-        case .forTheModel?: return reader.compound(asked, snapshot: snapshot, lastActionLine: lastActionLine)
+        case .forTheModel?: return compound(asked, snapshot: snapshot, lastActionLine: lastActionLine)
         }
     }
 
@@ -745,8 +739,8 @@ public struct FastPathEngine: Sendable {
         }
         let bodyOriginal = originalRemainderAfterWake(original: original, stripped: stripped, bodyNormalized: bodyNormalized)
         let bodyWords = TextNormalizer.words(bodyNormalized)
-        let protected = grammar.protectedWords(bodyWords, bodyOriginal)
-        grammar.spans = protected
+        // Built only when a split in two closes: reading a name costs a look at the catalog.
+        let protected = { grammar.protectedWords(bodyWords, bodyOriginal) }
         // "volume em 50 e abre o Safari": the setting and the app, in the order said, no model.
         if !grammar.isAskedBack, let both = CompoundRequest.openingAndSetting(
             words: bodyWords, original: bodyOriginal, protected: protected,

@@ -249,17 +249,17 @@ public struct LiveSpeechSegmenter: Sendable {
         while index < words.count {
             let word = words[index]
             // "Abre o vídeo “Gato astronauta e pausa”": nothing between quotes starts a clause.
-            if protected.contains(index) {
+            if protected.holds(index) {
                 index += 1
                 continue
             }
             if Self.connectors.contains(word), let verbIndex = verbIndex(in: words, after: index, clauseStart: clauseStart),
                !((pressesAButton || index == clauseStart + 1 && !opensWithCommand) && Self.mayEndAName(words, at: verbIndex)),
-               !protected.contains(verbIndex) {
+               !protected.contains(index), !protected.contains(verbIndex) {
                 return (index, verbIndex)
             }
             if Self.opensClause(words, at: index, clauseStart: clauseStart), tokens[index - 1].punctuationAfter,
-               !Self.isObject(words, at: index, clauseStart: clauseStart) {
+               !Self.isObject(words, at: index, clauseStart: clauseStart), !protected.contains(index) {
                 return (index, index)
             }
             // "abre o Safari e não rola pra baixo": after a "não" the verb starts nothing of its own.
@@ -272,7 +272,7 @@ public struct LiveSpeechSegmenter: Sendable {
                !Self.nounMarkers.contains(words[index - 1]) || transcript.continuesAddress(index - 1),
                (Self.bareImperatives.contains(word) && Self.cutsWithoutPunctuation(words, at: index))
                 || (Self.startsRepeat(words, at: index)
-                    && Self.isFinishedScroll(Array(words[clauseStart..<index]))) {
+                    && Self.isFinishedScroll(Array(words[clauseStart..<index]))), !protected.contains(index) {
                 return (index, index)
             }
             index += 1

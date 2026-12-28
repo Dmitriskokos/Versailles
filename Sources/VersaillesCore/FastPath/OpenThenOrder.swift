@@ -6,7 +6,7 @@ extension FastPathEngine {
     /// Every step of "abre o Finder e abre a pasta Downloads" and "abre o Chrome e pesquisa gatos". Nil when `rest` is more than that.
     func steps(opening: Action, then rest: String) -> [Action]? {
         guard case let .openApplication(name) = opening, let app = appResolver?.resolveExactApplication(named: name)?.bundleID,
-              !rest.contains(where: RequestSpans.quotes.contains) else { return nil }
+              !rest.contains(where: RequestSpans.quotes.subtracting(["'", "’"]).contains) else { return nil }
         let words = TextNormalizer.words(TextNormalizer.normalize(rest))
         let place = Self.placeToGo(words)
         if KnownApplications.isFileManager(app) {

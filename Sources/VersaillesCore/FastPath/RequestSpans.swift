@@ -8,18 +8,42 @@ package struct RequestSpans: Sendable {
     private(set) var application: Range<Int>?
     private(set) var waitsForMore = false
     private(set) var keyVerb: Int?
+    private let apps: (any FastPathApplicationResolving)?
+    private let isStillSaid: Bool
 
-    package func contains(_ word: Int) -> Bool { ranges.contains { $0.contains(word) } }
+    package func contains(_ word: Int) -> Bool { holds(word) || partsAName(word) }
+
+    /// Inside a quote, a title, a dictation or the name an opening asks for. Cheap: it reads no catalog.
+    func holds(_ word: Int) -> Bool { ranges.contains { $0.contains(word) } }
+
+    /// "Mostra o Dr. | Play Studio": whether word `word` goes on an installed application's name, wherever it is said.
+    /// Ask it only where a cut is about to be made, since each asking reads the catalog.
+    private func partsAName(_ word: Int) -> Bool {
+        guard let apps, word > 0, word < words.count else { return false }
+        // Longer than any name said in the middle of a request; one right after the opening may be as long as it is.
+        let longest = 6
+        // Neither is a name parted from the "o aplicativo" that announces it.
+        let last = Self.markers.contains(words[word - 1]) ? word : word - 1
+        return (max(0, word - longest + 1)...last).contains { start in
+            let shortest = max(word + 1, start + 2), most = min(words.count, start + longest)
+            return shortest <= most && (shortest...most).contains { apps.application(wholeNamed: words[start..<$0].joined(separator: " ")) != nil }
+                || isStillSaid && words.count - start <= longest && apps.isApplicationNameContinued(words[start...].joined(separator: " ")) == true
+        }
+    }
 
     static let pairs: [Character: Character] = ["\"": "\"", "“": "”", "‘": "’", "'": "'", "«": "»", "‹": "›", "„": "“", "「": "」", "『": "』", "`": "`"]
     static let quotes = Set(pairs.keys).union(pairs.values)
     private static let articles = ["o", "a", "the", "pro", "para", "to", "no", "na"]
     private static let markers = ["aplicativo", "app", "application"]
     private static let closing = ["fecha", "feche", "fechar", "close", "quit", "encerra", "encerre", "launch"]
+    /// The verbs that open one thing of a list by its title: "volta" and "go" move what is already playing.
+    private static let choosing = ["abre", "abra", "abrir", "open"]
 
     package init(words: [String], original: String?, apps: (any FastPathApplicationResolving)? = nil,
                  titles: [[String]] = [], partial: Bool = false) {
         self.words = words
+        self.apps = apps
+        isStillSaid = partial
         guard let first = words.first else { return }
         if let original, original.contains(where: Self.quotes.contains) {
             markQuotes(in: original, partial: partial)
@@ -51,13 +75,16 @@ package struct RequestSpans: Sendable {
                 }
             }
         }
-        // Only the final turn can see the list and tell a title from an order after it.
-        if partial, CompoundRequest.openingVerbs.contains(first), words.prefix(4).contains("video") { waitsForMore = true }
-        if let marker = words.dropFirst().firstIndex(where: { ["arquivo", "file"].contains($0) }), !contains(marker),
-           CompoundRequest.openingVerbs.contains(first), words[1..<marker].allSatisfy(Self.articles.contains) {
+        // Only the final turn can see the list and tell a title from an order after it. A stop waits for nothing.
+        if partial, Self.choosing.contains(first), words.prefix(4).contains("video"),
+           !words.suffix(3).contains(where: CompoundRequest.takingBack.contains) { waitsForMore = true }
+        for marker in words.indices.dropFirst() where ["arquivo", "file"].contains(words[marker]) && !holds(marker) {
+            // The file an opening asks for, wherever that opening is said in the sentence.
+            guard let verb = words[..<marker].lastIndex(where: { !Self.articles.contains($0) }),
+                  CompoundRequest.openingVerbs.contains(words[verb]) else { continue }
             let start = marker + 1
             let end = ranges.first(where: { $0.lowerBound == start })?.upperBound ?? words.indices.dropFirst(start + 1).first {
-                ["then", "depois", "entao"].contains(words[$0]) && CompoundRequest.opensAnOrder(words, at: $0)
+                CompoundRequest.connectors.contains(words[$0]) && CompoundRequest.opensAnOrder(words, at: $0)
             } ?? words.count
             ranges.append(start..<end)
             if partial && end == words.count { waitsForMore = true }
@@ -70,7 +97,7 @@ package struct RequestSpans: Sendable {
             }
             // A sentence followed by a key ends a dictation. A comma belongs to the text.
             if let original, let verb = words.lastIndex(where: ["aperta", "aperte", "pressiona", "pressione", "press"].contains),
-               verb > 1, !contains(verb) {
+               verb > 1, !holds(verb) {
                 let tokens = LiveSpeechTokens(original).tokens
                 let i = tokens.count - words.count + verb
                 if i > 0, i < tokens.count {
@@ -80,9 +107,9 @@ package struct RequestSpans: Sendable {
             }
             // "Write hello and save": a separate imperative can follow the text, outside quotes.
             let next = words.indices.dropFirst(2).first { index in
-                guard CompoundRequest.connectors.contains(words[index]), !contains(index) else { return false }
+                guard CompoundRequest.connectors.contains(words[index]), !holds(index) else { return false }
                 let rest = words[(index + 1)...].drop(while: CompoundRequest.connectors.contains)
-                guard let verb = rest.first, !contains(rest.startIndex) else { return false }
+                guard let verb = rest.first, !holds(rest.startIndex) else { return false }
                 return CalledByName.isVerbOfAnOrder(verb) || DirectWriteRequest.followUpWords.contains(verb)
             }
             ranges.append(1..<(next ?? keyVerb ?? words.count))
@@ -96,8 +123,9 @@ package struct RequestSpans: Sendable {
         let dropped = tokens.count - words.count
         for i in text.indices where Self.quotes.contains(text[i]) {
             let mark = text[i], next = text.index(after: i)
-            if "'’".contains(mark), i > text.startIndex, next < text.endIndex,
-               text[text.index(before: i)].isLetter, text[next].isLetter { continue }
+            // "don't", "the Johns' folder": after a letter it opens nothing, and it closes only what was opened.
+            if "'’".contains(mark), i > text.startIndex, text[text.index(before: i)].isLetter,
+               next < text.endIndex && text[next].isLetter || stack.last?.close != mark { continue }
             while word < tokens.count, tokens[word].range.lowerBound < i { word += 1 }
             let at = max(0, word - dropped)
             if let open = stack.last, open.close == mark {

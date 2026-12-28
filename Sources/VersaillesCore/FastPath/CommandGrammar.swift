@@ -24,11 +24,9 @@ public struct CommandGrammar: Sendable {
     let system: HostSystem
     /// Whether the request asks back or quotes, "open Sound settings?" (`FastPathEngine.isAskedBackOrQuoted`).
     var isAskedBack = false
-    var spans: RequestSpans?
 
     func protectedWords(_ words: [String], _ original: String?) -> RequestSpans {
-        if let spans, spans.words == words { return spans }
-        return RequestSpans(words: words, original: original, apps: appResolver)
+        RequestSpans(words: words, original: original, apps: appResolver)
     }
     /// The words are still being said (`FastPathEngine.byNameOnly`).
     var isByNameOnly = false
@@ -94,13 +92,12 @@ public struct CommandGrammar: Sendable {
         if let intent = MediaCommands.intent(words: words) { return .intent(intent) }
 
         // --- composite guard: two action verbs joined by "e"/"and", or a second order after an application -> planner/decision
-        let protected = protectedWords(words, originalRemainder)
         // "Write" can ask for a composition. If what follows is itself a whole compound command,
         // leave that ambiguity to the planner without executing any part of it.
         if ["escreve", "escreva", "write"].contains(words[0]), words.count > 3,
            CalledByName.isVerbOfAnOrder(words[1]), actionVerbCount(Array(words.dropFirst())) > 1,
            words.contains(where: CompoundRequest.connectors.contains) { return .noMatch(.openEndedTask) }
-        if isComposite(words, protected) || namesAnApplicationThenOrders(words, original: originalRemainder, protected) { return .noMatch(.compositeCommand) }
+        if isComposite(words, originalRemainder) || namesAnApplicationThenOrders(words, original: originalRemainder) { return .noMatch(.compositeCommand) }
 
         // "vai para o fim da página", "volta para o topo": before the scroll phrases, which would read "desce a
         // pagina ate o fim" as one short scroll.
@@ -196,28 +193,38 @@ public struct CommandGrammar: Sendable {
     /// "Abre o Finder. Escreve bom dia", "open Notes then type hello": the name an opening or a closing asks for ends
     /// where another order starts: after the punctuation the recognizer writes, a word of sequence or the whole name
     /// of an installed application. Read as part of the name, the second order was lost.
-    private func namesAnApplicationThenOrders(_ words: [String], original: String?, _ protected: RequestSpans) -> Bool {
+    private func namesAnApplicationThenOrders(_ words: [String], original: String?) -> Bool {
         guard words.count >= 3, CompoundRequest.openingVerbs.contains(words[0]) || Self.closingVerbs.contains(words[0]) else { return false }
+        let protected = protectedWords(words, original)
         if protected.application?.upperBound == words.count { return false }
         let alignment = OriginalAlignment(words: words, original: original)
+        func isNamed(_ range: Range<Int>) -> Bool {
+            appResolver?.application(wholeNamed: words[range].joined(separator: " ")) != nil
+        }
         return (2..<words.count).contains { index in
             CompoundRequest.opensAnOrder(words, at: index)
                 // After "não" or "deixa pra lá" the next order takes the place of the first, and is read as such.
                 // The "Stop" of "Stop Motion Studio" takes nothing back.
-                && !(1..<index).contains { (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0])) && !protected.contains($0) }
+                && !(1..<index).contains {
+                    (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0]))
+                        && !protected.contains($0) && !protected.contains($0 + 1)
+                }
                 && !protected.contains(index)
                 && (alignment.startsClause(atWord: index) || ["depois", "then", "entao"].contains(words[index])
                     // "Abre o Finder escreve bom dia": a name, then an order, and the two together name nothing.
-                    || protected.application?.upperBound == index)
+                    || (1..<index).contains { isNamed($0..<index) && !isNamed($0..<words.count) })
         }
     }
 
-    private func isComposite(_ words: [String], _ protected: RequestSpans) -> Bool {
+    private func isComposite(_ words: [String], _ original: String?) -> Bool {
         guard words.count >= 5 else { return false }
         // "abre as configurações de data e hora": one page of the Settings, not two requests.
         if (1...2).contains(where: { settingsPage(Array(words[$0...])) != nil }) { return false }
         // "abre o Safari e digita ..." / "open Safari and type ..."
-        for index in words.indices where !protected.contains(index) && (words[index] == "e" || words[index] == "and") {
+        let joins = words.indices.filter { words[$0] == "e" || words[$0] == "and" }
+        guard !joins.isEmpty else { return false }
+        let protected = protectedWords(words, original)
+        for index in joins where !protected.contains(index) {
             let before = words[..<index]
             let after = words[(index + 1)...]
             if actionVerbCount(Array(before)) >= 1, actionVerbCount(Array(after)) >= 1 {

@@ -127,7 +127,7 @@ enum CompoundRequest {
     static func openingAndSystemKey(
         words: [String],
         original: String?,
-        protected: RequestSpans,
+        protected: () -> RequestSpans,
         parse: (_ normalized: String, _ original: String?) -> CommandMatch
     ) -> (opening: Action, intent: ScreenIntent)? {
         guard words.count >= 3 else { return nil }
@@ -137,12 +137,12 @@ enum CompoundRequest {
             guard let intent = MediaCommands.intent(words: Array(words[range])), intent.needsNoScreen else { return nil }
             return intent
         }
-        for index in words.indices where !protected.contains(index) && (words[index] == "e" || words[index] == "and") {
+        for index in words.indices where words[index] == "e" || words[index] == "and" {
             var after = index + 1
             while after < words.count, ["depois", "then", "tambem", "also"].contains(words[after]) { after += 1 }
             guard index > 0, after < words.count else { continue }
-            if let open = opening(0..<index), let intent = command(after..<words.count) { return (open, intent) }
-            if let intent = command(0..<index), let open = opening(after..<words.count) { return (open, intent) }
+            if let open = opening(0..<index), let intent = command(after..<words.count), !protected().contains(index) { return (open, intent) }
+            if let intent = command(0..<index), let open = opening(after..<words.count), !protected().contains(index) { return (open, intent) }
         }
         return nil
     }
@@ -152,7 +152,7 @@ enum CompoundRequest {
     static func openingAndSetting(
         words: [String],
         original: String?,
-        protected: RequestSpans,
+        protected: () -> RequestSpans,
         setting: (_ words: [String], _ original: String) -> Action?,
         parse: (_ normalized: String, _ original: String?) -> CommandMatch
     ) -> [Action]? {
@@ -162,11 +162,11 @@ enum CompoundRequest {
         func change(_ range: Range<Int>) -> Action? {
             alignment.originalText(wordRange: range).flatMap { setting(Array(words[range]), $0) }
         }
-        for end in 1..<(words.count - 1) where !protected.contains(end) && isBoundary(at: end, words: words, alignment: alignment) {
+        for end in 1..<(words.count - 1) where isBoundary(at: end, words: words, alignment: alignment) {
             let after = skippingConnectors(from: end, in: words)
             guard after < words.count else { break }
-            if let first = change(0..<end), let second = opening(after..<words.count) { return [first, second] }
-            if let first = opening(0..<end), let second = change(after..<words.count) { return [first, second] }
+            if let first = change(0..<end), let second = opening(after..<words.count), !protected().contains(end) { return [first, second] }
+            if let first = opening(0..<end), let second = change(after..<words.count), !protected().contains(end) { return [first, second] }
         }
         return nil
     }

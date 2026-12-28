@@ -24,13 +24,8 @@ extension FastPathEngine {
         guard decision.route == .local, !decision.stop else { return nil }
         let stripped = Addressing.stripWake(normalized: TextNormalizer.normalize(transcript.text), original: transcript.text, config: config)
         let said = LiveSpeechTokens(stripped.hasWakeWord ? stripped.originalRemainder ?? "" : transcript.text)
-        let names = Self.clickedNames(decision, on: snapshot)
-        let protected: RequestSpans
-        if let spans, spans.words == said.words, names.isEmpty {
-            protected = spans
-        } else {
-            protected = RequestSpans(words: said.words, original: said.text, apps: appResolver, titles: names)
-        }
+        // A button clicked by its whole name: the "e" of "Salvar e voltar" joins nothing, one said outside of the name still does.
+        let protected = RequestSpans(words: said.words, original: said.text, apps: appResolver, titles: Self.clickedNames(decision, on: snapshot))
         let joints = Self.joints(of: said, protected: protected)
         guard !joints.isEmpty, joints.count <= Self.mostJoints, said.tokens.count <= Self.mostWords, !isMadeOfTheirWords(decision, in: stripped.words, on: snapshot) else { return nil }
         let isCalled = transcript.isDeliberate || stripped.hasWakeWord

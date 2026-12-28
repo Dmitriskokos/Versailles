@@ -163,4 +163,26 @@ struct SaidInOneSentenceTests {
     func singleQuotesKeepTheKeyInTheText(_ text: String, _ literal: String) {
         #expect(Self.read(text).actions == [.typeText(text: literal, into: nil)])
     }
+
+    /// The article before a name, and the apostrophe of an owner, leave the order after them where it was.
+    @Test(arguments: [("abre o arquivo relatório e rola pra baixo", "rola pra baixo"), ("open the file report and then scroll down", "scroll down"),
+                      ("abre o arquivo relatório e fecha a janela", "fecha a janela")])
+    func aFileNameEndsBeforeTheNextOrder(_ text: String, _ order: String) {
+        #expect(NextOrder.split(text)?.orders == order, "\(String(describing: NextOrder.split(text)))")
+    }
+
+    @Test func theApostropheOfAnOwnerOpensNoQuote() {
+        #expect(Self.given("open the Johns' folder and scroll down", "open the Johns' folder and scroll down", paused: true).early
+            == ["open the Johns' folder", "scroll down"])
+    }
+
+    @Test(arguments: ["volta o vídeo 10 segundos", "volta para o vídeo anterior"])
+    func movingAVideoWaitsForNothing(_ text: String) {
+        #expect(!Self.given(text, text, paused: true).early.isEmpty)
+    }
+
+    @Test(arguments: ["abre o vídeo cancela", "abre o vídeo, não, para"])
+    func aStopSaidAfterAVideoIsNotHeld(_ text: String) {
+        #expect(!Self.given(text, text, paused: true).early.isEmpty)
+    }
 }
