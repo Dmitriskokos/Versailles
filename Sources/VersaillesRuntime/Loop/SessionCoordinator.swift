@@ -5761,6 +5761,8 @@ public actor SessionCoordinator {
                 guard let results, chain.showsResults(results) else {
                     return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                 }
+                // Full screen asks for no more than the results: after a pick it is done as any step, and with none the model may still pick one.
+                if case .fullScreen = intent { break }
                 if let chosen {
                     let click = Action.click(target: .element(chosen), button: .left, count: 1)
                     guard let video = OpenThenAct.Opened.choice(click, on: results) else {
@@ -5770,8 +5772,6 @@ public actor SessionCoordinator {
                     return await actOnOpenedVideo(.init(rest: rest, intent: intent), soundBefore: nil, turnDeadline: turnDeadline,
                                                   executedSteps: &executedSteps, generation: generation)
                 }
-                // For full screen with no result picked, results with no player go on to the model, which may pick one.
-                if case .fullScreen = intent { break }
                 guard AskedHere.hasAPlayer(results) else {
                     return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                 }
