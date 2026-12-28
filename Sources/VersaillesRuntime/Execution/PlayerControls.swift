@@ -218,6 +218,29 @@ enum PlayerControls {
     static let pictureNote = "Your click was on the picture of the player and was not run. " + whereAPlaceIs
         + "If no such slider is on screen, say it cannot be done."
 
+    /// On a request to find a video first, a control of the old player cannot stand in for opening the new one.
+    static func usesPlayer(_ action: Action, on screen: AccessibilitySnapshot?) -> Bool {
+        if action == ScreenIntentResolver.mediaKey { return true }
+        if case let .press(keys) = action {
+            // With no player on the screen, or with a field in focus, the key is not a player's.
+            guard let screen, AskedHere.hasAPlayer(screen) else { return false }
+            let focused = screen.elements.first { $0.id == screen.focusedElement } ?? screen.elements.first(where: \.isFocused)
+            guard focused.map({ [.textField, .textArea, .comboBox].contains($0.role) }) != true else { return false }
+            return keys.modifiers.isEmpty && ["space", "k", "j", "l", "f", "left", "right", "home", "end"].contains(keys.key)
+        }
+        guard let screen else { return false }
+        let surface = player(in: screen)
+        switch action {
+        case let .click(.point(point), _, _), let .drag(point, _):
+            return surface?.frame?.contains(point) == true || screen.elements.contains { isAPlayersControl($0) && $0.frame?.contains(point) == true }
+        case let .click(.element(id), _, _), let .performElementAction(id, _), let .setValue(id, _):
+            guard let target = screen.elements.first(where: { $0.id == id }) else { return false }
+            return id == surface?.id || isAPlayersControl(target) || target.role == .slider && isOnThePlayer(target, surface?.frame)
+        case .click(.focused, _, _): return AskedHere.hasAPlayer(screen)
+        default: return false
+        }
+    }
+
     /// Whether a click by `action` falls on the picture of the player: on no control, and not at its foot, where the bar is drawn
     /// even when the tree does not have it.
     static func isOnThePicture(_ action: Action, in snapshot: AccessibilitySnapshot?) -> Bool {
