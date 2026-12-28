@@ -29,6 +29,9 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     // Local mode keeps the voice on this computer too.
     ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
     ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
+    // Here the voice over the internet is not told the words of the person (`OpenAISpeechConfiguration` drops them).
+    ("Valem na voz deste computador e na pela internet.", "Só valem na voz deste computador."),
+    ("Used by voice on this computer and over the internet.", "Only the voice on this computer uses them."),
     // Here, unlike on Windows, waiting for the name keeps the voice in the memory too (`LinuxParakeet.engine`).
     ("volta após 60 segundos sem uso.", "volta após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado."),
     ("freed after 60 seconds idle.", "freed after 60 seconds idle, unless “Wake by voice” is on."),

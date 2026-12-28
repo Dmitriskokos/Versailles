@@ -32,8 +32,8 @@ import VersaillesTestSupport
         #expect(ids.isSuperset(of: ["wake.enabled", "voice.micTest", "sound.lowers", "followUp.enabled"]))
         // Of the local mode, the words of the person and the memory.
         let (here, elsewhere) = language == "pt-BR"
-            ? (["A voz pela internet também fica desligada.", "Valem na voz deste computador e na pela internet.", "após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado", "recomendado para o seu PC", "mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado."], ["escolhidas à parte", "Só valem na voz pela internet", "5 minutos", "recomendado para este computador", "que diz se era para o Versailles"])
-            : (["Voice over the internet is off too.", "Used by voice on this computer and over the internet.", "after 60 seconds idle, unless “Wake by voice” is on", "recommended for your PC", "even to somebody else, may go with the screen to the text model. The rest is ignored."], ["chosen separately", "Only the voice over the internet uses them", "5 minutes", "recommended for this computer", "which tells whether it was for Versailles"])
+            ? (["A voz pela internet também fica desligada.", "Só valem na voz deste computador.", "após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado", "recomendado para o seu PC", "mesmo a outra pessoa, pode ir com a tela ao modelo de texto. O resto é ignorado."], ["escolhidas à parte", "na pela internet", "5 minutos", "recomendado para este computador", "que diz se era para o Versailles"])
+            : (["Voice over the internet is off too.", "Only the voice on this computer uses them.", "after 60 seconds idle, unless “Wake by voice” is on", "recommended for your PC", "even to somebody else, may go with the screen to the text model. The rest is ignored."], ["chosen separately", "and over the internet", "5 minutes", "recommended for this computer", "which tells whether it was for Versailles"])
         for words in here { #expect(said.contains(words), "\(words)") }
         for words in elsewhere { #expect(!said.contains(words), "\(words)") }
     }
