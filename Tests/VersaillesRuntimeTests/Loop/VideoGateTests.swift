@@ -106,6 +106,15 @@ struct VideoGateTests {
         #expect(did.done == ["title0", page.blinkAfter] && did.isFullScreen == isFull && did.errors.isEmpty, "\(text) \(did.done) \(did.shown)")
     }
 
+    @Test("a search that never shows results leaves the previous video as it is, also for full screen", arguments: [
+        "procura cachorro e coloca em tela cheia", "search for dogs and go full screen"
+    ])
+    func noResultsForFullScreen(text: String) async {
+        let did = await VideoSession.say(text, .init(browser: chrome, second: 33))
+        #expect(did.done == ["open-url"] && !did.isFullScreen && did.plays, "\(text) \(did.done)")
+        #expect(did.errors == [SpokenMessages.requestNotFinished(reason: nil)], "\(text) \(did.shown)")
+    }
+
     @Test("a player that goes away after it did as asked is no failure", arguments: [
         "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video"
     ])

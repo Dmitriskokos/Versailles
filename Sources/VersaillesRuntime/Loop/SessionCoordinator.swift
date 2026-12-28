@@ -5757,7 +5757,7 @@ public actor SessionCoordinator {
         // An accepted search URL may have left the old player in front. Only the results, or the video chosen there, count.
         if let intent = PlayerGoal.intent(of: left, in: transcript) {
             switch intent {
-            case .media(.pause), .media(.play), .skip, .seek, .seekTo, .captions:
+            case .media(.pause), .media(.play), .skip, .seek, .seekTo, .fullScreen, .captions:
                 guard let results, chain.showsResults(results) else {
                     return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                 }
@@ -5770,6 +5770,8 @@ public actor SessionCoordinator {
                     return await actOnOpenedVideo(.init(rest: rest, intent: intent), soundBefore: nil, turnDeadline: turnDeadline,
                                                   executedSteps: &executedSteps, generation: generation)
                 }
+                // For full screen with no result picked, results with no player go on to the model, which may pick one.
+                if case .fullScreen = intent { break }
                 guard AskedHere.hasAPlayer(results) else {
                     return await finishHere(telling: SpokenMessages.requestNotFinished(reason: nil), generation: generation)
                 }
