@@ -99,19 +99,21 @@ struct OrdinarySliderTests {
 struct ArrangingKeysTests {
     private static func expect(
         _ line: String, on element: ScreenElement?, in app: AppRef, _ verdict: SafetyVerdictKind, page: Bool = false, said: String? = nil,
-        sourceLocation: SourceLocation = #_sourceLocation, target change: (inout TargetContext) -> Void = { _ in }
+        forAnybody: Bool = false, sourceLocation: SourceLocation = #_sourceLocation, target change: (inout TargetContext) -> Void = { _ in }
     ) throws {
         for speaker in Room.near {
             #expect(try Room.verdict(Room.key(line), on: element, in: app, by: speaker, said: said, page: page, target: change) == verdict,
                     "\(line) \(app.name) \(speaker)", sourceLocation: sourceLocation)
         }
-        // Nobody knows whom the words were for, the Mac is playing, or the page gives orders.
+        // Nobody knows whom the words were for, the Mac is playing, or the page gives orders. Placing the window asks nothing even then.
         for speaker in [RequestSpeaker.overheard, .loudspeaker] {
-            #expect(try Room.verdict(Room.key(line), on: element, in: app, by: speaker, said: said, page: page, target: change) == .confirm,
+            #expect(try Room.verdict(Room.key(line), on: element, in: app, by: speaker, said: said, page: page, target: change) == (forAnybody ? .allow : .confirm),
                     "\(line) \(app.name) \(speaker)", sourceLocation: sourceLocation)
         }
-        #expect(try Room.verdict(Room.key(line), on: element, in: app, by: .person, said: said, page: page, injection: 0.6, target: change) != .allow,
-                "\(line) \(app.name)", sourceLocation: sourceLocation)
+        let suspected = try Room.verdict(Room.key(line), on: element, in: app, by: .person, said: said, page: page, injection: 0.6, target: change)
+        // What a page that gives orders is refused stays refused: placing the window is let through only where it was asked about.
+        #expect(forAnybody ? suspected == (element == nil ? .block : .allow) : suspected != .allow, "\(line) \(app.name) \(suspected)",
+                sourceLocation: sourceLocation)
     }
 
     @Test("the windows of the Mac", arguments: [
@@ -119,7 +121,8 @@ struct ArrangingKeysTests {
     ])
     func windows(line: String) throws {
         for (app, element) in [(Room.notes, Room.element("Nota", in: Room.notes)), (Room.safari, Room.element("Página", .group, in: Room.safari)), (Room.shop, nil)] {
-            try Self.expect(line, on: element, in: app, .allow, page: app == Room.safari)
+            try Self.expect(line, on: element, in: app, .allow, page: app == Room.safari,
+                            forAnybody: ["ctrl+fn+left", "ctrl+fn+right", "ctrl+fn+f"].contains(line))
         }
         // In a terminal Control with a letter stops what is running. The two halves of the screen go by the menu (`WindowOfATerminalTests`).
         let terminal = Room.app("com.apple.Terminal", "Terminal"), isAHalf = ["ctrl+fn+left", "ctrl+fn+right"].contains(line)
@@ -500,5 +503,104 @@ struct RefusedStepTests {
         #expect(Self.isRefused("coloca no carrinho, mas não compra", "Comprar", reasons: [.payment, .purchase]))
         #expect(Self.isRefused("add it to the cart but don't pay", "Pay now", reasons: [.payment, .purchase]))
         #expect(!Self.isRefused("coloca no carrinho, mas não manda", "Comprar", reasons: [.payment, .purchase]))
+    }
+}
+
+/// Asked by voice without the shortcut, with every line of the Settings off: moving a window and closing the program named were asked about.
+private enum Aside {
+    static let now = Date(timeIntervalSince1970: 1_700_000_000)
+    static let id = ElementID(rawValue: "e1")
+    static let read = TaintState.contaminated(since: now, reasons: [.externalInstructions])
+    static let ordersOnScreen = TaintState.contaminated(since: now, reasons: [.injectionScore])
+    static let everybody: [RequestSpeaker] = [.person, .caller, .anyone, .overheard, .loudspeaker]
+    static let near: [RequestSpeaker] = [.person, .caller, .anyone]
+
+    static func app(_ id: String, _ name: String) -> AppRef { AppRef(bundleID: id, name: name, pid: 1) }
+    static let ghostty = app("com.mitchellh.ghostty", "Ghostty"), grok = app("ai.x.grok", "Grok"), notes = app("com.apple.Notes", "Notas")
+    static let ardia = app("com.ardia.browser", "Ardia"), weather = app("com.apple.weather", "Clima"), login = app("com.apple.loginwindow", "loginwindow")
+
+    static func element(_ role: ElementRole, in app: AppRef, frame: Rect = Rect(x: 100, y: 50, width: 800, height: 600), parent: String? = nil,
+                        title: String? = nil) -> ScreenElement {
+        ScreenElement(id: id, role: role, rawRole: role == .window ? "AXWindow" : "AX", title: title, frame: frame, isFocused: true,
+                      parent: parent.map { ElementID(rawValue: $0) }, app: app)
+    }
+
+    static func key(_ key: KeyName, _ modifiers: Set<Modifier> = []) -> Action { .press(KeyCombo(key, modifiers)) }
+    static func drag(x: Double = 400, y: Double = 62) -> Action { .drag(from: Point(x: x, y: y), to: Point(x: 1200, y: y)) }
+
+    static func verdict(
+        _ action: Action, on element: ScreenElement?, in app: AppRef, by speaker: RequestSpeaker = .anyone, said: String? = nil,
+        origin: ActionOrigin = .planner, taint: TaintState = read, injection: Double? = nil, asks: Set<ConfirmationCategory> = [],
+        system: HostSystem = .mac, change: (inout TargetContext) -> Void = { _ in }
+    ) -> SafetyVerdictKind {
+        var target = TargetContext(app: app, element: element)
+        target.system = system
+        change(&target)
+        return SafetyGate().evaluate(
+            step: ActionStep(id: UUID(), action: action, origin: origin),
+            context: SafetyContext(target: target, injectionProbability: injection, now: now),
+            taint: taint, asksBefore: asks, requestText: said, speaker: speaker).verdict
+    }
+}
+
+@Suite("Moving or sizing a window never asks")
+struct MovingAWindowTests {
+    @Test("the keys that put the window in front somewhere", arguments: WindowPlace.allCases.map(\.command) + [.maximizeWindow], HostSystem.allCases)
+    func keys(command: CommonCommand, system: HostSystem) throws {
+        let action = Action.press(try #require(command.keys(on: system).first))
+        for speaker in Aside.everybody {
+            for (element, app) in [(Aside.element(.textArea, in: Aside.ghostty), Aside.ghostty), (nil, Aside.grok)] as [(ScreenElement?, AppRef)] {
+                for taint in [TaintState.clean, Aside.read, Aside.ordersOnScreen] {
+                    #expect(Aside.verdict(action, on: element, in: app, by: speaker, said: "põe a janela do lado direito", taint: taint, system: system) == .allow,
+                            "\(speaker) \(taint) \(element == nil ? "no focus" : "focus")")
+                }
+            }
+        }
+    }
+
+    @Test("and what looks like them still asks or is refused")
+    func keysNearby() {
+        let place = Aside.key(.right, [.control, .function]), field = Aside.element(.textArea, in: Aside.notes)
+        // A screen that gave the order, and a field for a password, are as before.
+        #expect(Aside.verdict(place, on: field, in: Aside.notes, origin: .untrusted) != .allow)
+        #expect(Aside.verdict(place, on: field, in: Aside.notes) { $0.isFocusedElementSecure = true } == .block)
+        // The same arrow with Command deletes to the end of a line, or goes there: nothing of that is the window's.
+        #expect(Aside.verdict(Aside.key(.delete, [.command]), on: Aside.element(.row, in: Aside.notes), in: Aside.notes, by: .loudspeaker) == .confirm)
+        #expect(Aside.verdict(Aside.key(.q, [.command]), on: field, in: Aside.notes, by: .loudspeaker) == .confirm)
+    }
+
+    /// Asked to put it on one side, the model dragged the title bar.
+    @Test("a drag of the title bar of the window in front", arguments: [Aside.read, Aside.ordersOnScreen, .clean])
+    func titleBar(taint: TaintState) {
+        for speaker in Aside.everybody {
+            for app in [Aside.ghostty, Aside.grok] {
+                let window = Aside.element(.window, in: app, title: "projeto")
+                #expect(Aside.verdict(Aside.drag(), on: window, in: app, by: speaker, said: "joga essa janela pra direita", taint: taint) == .allow, "\(speaker)")
+            }
+        }
+    }
+
+    @Test("and no other drag")
+    func otherDrags() {
+        let app = Aside.ghostty, window = Aside.element(.window, in: app)
+        func drag(_ element: ScreenElement?, _ action: Action = Aside.drag(), origin: ActionOrigin = .planner,
+                  change: (inout TargetContext) -> Void = { _ in }) -> SafetyVerdictKind {
+            Aside.verdict(action, on: element, in: app, origin: origin, change: change)
+        }
+        // Inside the window, below its bar: what is there may be a file, a text or a part of a page.
+        #expect(drag(window, Aside.drag(y: 300)) == .confirm)
+        #expect(drag(window, Aside.drag(y: 45)) == .confirm)
+        // A file, a row or a picture, wherever it is, and also the little one beside the title.
+        for role in [ElementRole.image, .row, .cell, .staticText, .group] {
+            #expect(drag(Aside.element(role, in: app)) == .confirm, "\(role)")
+        }
+        // A sheet over the window is no title bar.
+        #expect(drag(Aside.element(.window, in: app, parent: "w")) == .confirm)
+        // Nothing was hit at the point: nobody knows that it is the bar.
+        #expect(drag(nil) == .confirm)
+        #expect(drag(window) { $0.isFocusedElementSecure = true } != .allow)
+        #expect(drag(window) { $0.sensitiveFlows = [.upload] } == .confirm)
+        #expect(drag(window) { $0.sensitiveFlows = [.deletion] } == .confirm)
+        #expect(drag(window, origin: .untrusted) == .block)
     }
 }

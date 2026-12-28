@@ -42,7 +42,9 @@ struct WindowOfATerminalTests {
         #expect(verdict(action, on: system, focused: false, change: { $0.isSystemSecurityDialog = true }) != .allow)
         if system == .mac {
             #expect(verdict(action, on: system, focused: false, change: { $0.isFocusedElementSecure = true }) != .allow)
-            #expect(verdict(action, on: system, taint: .contaminated(since: Date(timeIntervalSince1970: 0), reasons: [.injectionScore]), focused: false) != .allow)
+            // Moving or sizing it asks nothing whatever was read; hiding and minimizing still wait.
+            let suspected = verdict(action, on: system, taint: .contaminated(since: Date(timeIntervalSince1970: 0), reasons: [.injectionScore]), focused: false)
+            #expect((suspected == .allow) == (command != .hideApp && command != .minimizeWindow))
         }
     }
 

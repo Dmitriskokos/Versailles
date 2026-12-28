@@ -248,6 +248,10 @@ public struct SafetyGate: Sendable {
             verdict = .confirm
             preferenceChanged = true
         }
+        // Where a window is and how big shows at once and is undone by hand: whoever spoke and whatever was read, nobody is asked.
+        if verdict == .confirm, step.origin != .untrusted, Self.onlyPlacesTheWindow(step.action, in: context.target, reasons: reasons) {
+            verdict = .allow
+        }
         // "Concluir" that pays is "Pagar" by another name: the same risk and the same question. That it sends something too stays, for what is sent to
         // be the same when the answer comes. "Responder" beside a payment still sends an answer.
         if verdict == .confirm, closesAPurchase, context.target.tellsItCharges || Set(reasons).isDisjoint(with: [.send, .submit])
@@ -331,6 +335,26 @@ public struct SafetyGate: Sendable {
             return .confirm
         }
         return base
+    }
+
+    /// From the top of a window, how far down its title bar is taken to go.
+    private static let titleBarHeight = 40.0
+
+    /// The keys that put the window somewhere or fill the screen with it, and a drag of its title bar.
+    private static func onlyPlacesTheWindow(_ action: Action, in target: TargetContext, reasons: [SafetyReason]) -> Bool {
+        switch action {
+        case let .press(combo):
+            // "Fill" on a Mac has the keys that fill the screen on the other systems. A terminal may be typed them, so there it asks as before.
+            return (WindowPlace.allCases.map(\.command) + [.maximizeWindow]).contains { $0.keys(on: target.system) == [combo] }
+                || target.system == .mac && !target.isShellSurface && combo == KeyCombo(.f, [.control, .function])
+        case let .drag(from, _):
+            // What was hit is the window itself: a file, a row or a part of a page is another element, and a sheet has a parent.
+            guard let window = target.element, window.role == .window, window.parent == nil, let frame = window.frame, frame.contains(from),
+                  from.y - frame.minY <= titleBarHeight, !target.isFocusedElementSecure, !target.isSecureTextField else { return false }
+            return Set(reasons).isSubset(of: [.contaminatedSession, .injectionSuspected, .injectionObserved])
+        default:
+            return false
+        }
     }
 
     static func verdict(risk: RiskLevel, origin: ActionOrigin, contaminated: Bool) -> SafetyVerdictKind {
