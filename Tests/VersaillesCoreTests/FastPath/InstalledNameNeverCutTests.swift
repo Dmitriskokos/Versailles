@@ -112,10 +112,51 @@ struct InstalledNameNeverCutTests {
         }
     }
 
+    /// Said after another order, or after a verb that is no opening, the name is as whole as after "abre".
+    @Test(arguments: names, [
+        "rola pra baixo e abre o %", "open Safari and then open %", "abre o Safari e depois abre o %", "entra no %", "mostra o %",
+        "quero abrir o %", "rola pra baixo e abre o arquivo %",
+    ])
+    func saidLaterItIsNeverParted(_ name: String, _ form: String) {
+        let text = form.replacingOccurrences(of: "%", with: name)
+        let whole = TextNormalizer.normalize(name), head = TextNormalizer.words(whole)[0]
+        for gap in [Duration.milliseconds(400), .seconds(2)] {
+            let ran = said(text, resting: gap).all
+            for order in orders(ran).map(TextNormalizer.normalize) {
+                let words = TextNormalizer.words(order)
+                #expect(!words.contains(head) || order.contains(whole), "\(text) \(gap): \(orders(ran))")
+            }
+            #expect(!ran.contains { if case .takeBack = $0.kind { true } else { false } }, "\(ran.map(\.kind))")
+        }
+    }
+
+    @Test(arguments: names, ["pode abrir o %", "open the % app", "abre o % pra mim"])
+    func politeWordsAroundItChangeNothing(_ name: String, _ form: String) {
+        let text = form.replacingOccurrences(of: "%", with: name)
+        #expect(evaluate(text).actions == [.openApplication(name: name)], "\(text): \(evaluate(text).route) \(evaluate(text).remainder ?? "")")
+    }
+
     /// Only a name that may still go on holds an opening back.
     @Test(arguments: [("abre o Finder agora", "abre o Finder"), ("open Safari now", "open Safari")])
     func anOpeningNoNameGoesOnFromIsNotDelayed(_ text: String, _ opening: String) {
         let early = said(text, resting: .seconds(2), apps: ["Finder", "Safari"]).early
         #expect(orders(early).first == opening, "\(orders(early))")
+    }
+
+    @Test(arguments: [
+        ("scroll down and don't", " minimize the window"), ("scroll down and don’t", " minimize the window"),
+        ("abre o arquivo Dr. Play", " Studio"), ("open the file Dr. Play", " Studio"),
+    ])
+    func thePauseDoesNotReleaseAnInnerVerb(_ first: String, _ rest: String) {
+        final class Clock: @unchecked Sendable { var instant = ContinuousClock.now }
+        let clock = Clock()
+        let reader = FastPathEngine(appResolver: Apps(installed: ["Finder"]), system: .mac)
+        var live = LiveSpeechCoordinator(fastPath: reader, now: { clock.instant })
+        _ = live.ingest(transcript(first, final: false))
+        clock.instant += .seconds(2)
+        let early = live.poll()
+        let final = live.ingest(transcript(first + rest))
+        #expect(orders(early).isEmpty)
+        #expect(orders(final) == [first + rest])
     }
 }

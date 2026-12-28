@@ -14,6 +14,19 @@ import VersaillesTestSupport
 @Suite("Planner done without acting", .serialized)
 struct PlannerDoneWithoutActingTests {
     /// Said with the shortcut held: the person called the assistant for these words.
+    @Test(arguments: ["open Dr. Play Studio then press enter", "abre o Dr. Play Studio e aperta enter"])
+    func unfinishedOrderAfterAnInstalledName(_ text: String) async {
+        let apps = [ItemMac.browser, ItemMac.finder, ItemMac.App("Dr. Play Studio", "dev.test.studio", pid: 652)]
+        let room = ItemRoom(ItemMac(front: "Ardia", apps), installed: apps, plans: Array(repeating: "done", count: 4),
+                            decision: FakeDecisionProvider(answers: [:]), asInApp: true)
+        await room.say(text, locale: text.hasPrefix("open") ? "en-US" : "pt-BR")
+        let notices = await room.said()
+        #expect(room.mac.done == ["abre Dr. Play Studio"])
+        #expect(room.plansAsked == 2)
+        #expect(notices.contains { $0.lowercased().contains("enter") }, "\(notices)")
+        await room.coordinator.stop()
+    }
+
     private func held(_ text: String) -> Transcript {
         var transcript = LoopTestFixtures.transcript(text)
         transcript.origin = .shortcut
@@ -40,6 +53,7 @@ struct PlannerDoneWithoutActingTests {
     @Test("An order to open, answered only done, gets one more look and is done", arguments: [
         "Abriu o arquivo lista de compras", "Abre o arquivo lista de compras", "Abrir o arquivo lista de compras",
         "Open the file shopping list", "Abriu o relatório de ontem", "Abreu Safari",
+        "Abriu o Visual Studio Code.",
     ])
     func openOrderIsLookedAtAgain(heard: String) async {
         // The held key heard "abre" as "abriu" and the model answered only done: the file stayed closed.
@@ -110,6 +124,7 @@ struct PlannerDoneWithoutActingTests {
 
     @Test("A done on any other words ends at once, as before", arguments: [
         "Ouais mais c'est bon.", "Abriu o arquivo?", "Abre o arquivo?", "Abril foi longo", "Abreu é o sobrenome dela", "Abri o Finder ontem",
+        "Abri o Finder hoje", "Abri a porta", "Abriu a porta sozinho",
         "Abriu", "Abre o", "Open source is great",
     ])
     func otherWordsAreNotAskedAgain(heard: String) async {

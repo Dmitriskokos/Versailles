@@ -22,6 +22,13 @@ struct SaidInOneSentenceLoopTests {
     @Test("a video whose name ends in an order is only opened", arguments: VideoBrowser.all)
     func wholeTitle(browser: VideoBrowser) async {
         for (text, title) in [
+            ("abre o vídeo Gato astronauta. Pausa", "Gato astronauta. Pausa"),
+            ("abre o vídeo ‘Gato astronauta. Pausa’", "Gato astronauta. Pausa"),
+            ("abre o vídeo Gato astronauta, pausa", "Gato astronauta, pausa"),
+            ("abre o vídeo Gato astronauta aí pausa", "Gato astronauta aí pausa"),
+            ("abre o vídeo Gato astronauta então pausa", "Gato astronauta então pausa"),
+            ("abre o vídeo Gato astronauta e pausa agora", "Gato astronauta e pausa agora"),
+            ("open the video Astronaut cat. Pause", "Astronaut cat. Pause"),
             ("abre o vídeo “Gato astronauta e pausa”", "Gato astronauta e pausa"), ("abre o vídeo Gato astronauta e pausa", "Gato astronauta e pausa"),
             ("open the video “Astronaut cat and pause”", "Astronaut cat and pause"), ("open the Astronaut cat and pause video", "Astronaut cat and pause"),
             ("open the video Astronaut cat and pause", "Astronaut cat and pause"),
@@ -38,6 +45,8 @@ struct SaidInOneSentenceLoopTests {
     @Test("the order after the name is still done", arguments: VideoBrowser.all)
     func afterTheName(browser: VideoBrowser) async {
         for (text, title) in [
+            ("abre o vídeo Gato astronauta. Pausa e pausa", "Gato astronauta. Pausa"),
+            ("open the video 'Astronaut cat. Pause' and pause it", "Astronaut cat. Pause"),
             ("abre o vídeo “Gato astronauta e pausa” e pausa", "Gato astronauta e pausa"),
             ("open the video “Astronaut cat and pause” and pause it", "Astronaut cat and pause"),
         ] {

@@ -24,6 +24,10 @@ public struct CommandGrammar: Sendable {
     let system: HostSystem
     /// Whether the request asks back or quotes, "open Sound settings?" (`FastPathEngine.isAskedBackOrQuoted`).
     var isAskedBack = false
+
+    func protectedWords(_ words: [String], _ original: String?) -> RequestSpans {
+        RequestSpans(words: words, original: original, apps: appResolver)
+    }
     /// The words are still being said (`FastPathEngine.byNameOnly`).
     var isByNameOnly = false
     /// The words are finished and were said to the app: typed, after its shortcut, or with its name.
@@ -88,7 +92,12 @@ public struct CommandGrammar: Sendable {
         if let intent = MediaCommands.intent(words: words) { return .intent(intent) }
 
         // --- composite guard: two action verbs joined by "e"/"and", or a second order after an application -> planner/decision
-        if isComposite(words) || namesAnApplicationThenOrders(words, original: originalRemainder) { return .noMatch(.compositeCommand) }
+        // "Write" can ask for a composition. If what follows is itself a whole compound command,
+        // leave that ambiguity to the planner without executing any part of it.
+        if ["escreve", "escreva", "write"].contains(words[0]), words.count > 3,
+           CalledByName.isVerbOfAnOrder(words[1]), actionVerbCount(Array(words.dropFirst())) > 1,
+           words.contains(where: CompoundRequest.connectors.contains) { return .noMatch(.openEndedTask) }
+        if isComposite(words, originalRemainder) || namesAnApplicationThenOrders(words, original: originalRemainder) { return .noMatch(.compositeCommand) }
 
         // "vai para o fim da página", "volta para o topo": before the scroll phrases, which would read "desce a
         // pagina ate o fim" as one short scroll.
@@ -186,33 +195,36 @@ public struct CommandGrammar: Sendable {
     /// of an installed application. Read as part of the name, the second order was lost.
     private func namesAnApplicationThenOrders(_ words: [String], original: String?) -> Bool {
         guard words.count >= 3, CompoundRequest.openingVerbs.contains(words[0]) || Self.closingVerbs.contains(words[0]) else { return false }
+        let protected = protectedWords(words, original)
+        if protected.application?.upperBound == words.count { return false }
         let alignment = OriginalAlignment(words: words, original: original)
         func isNamed(_ range: Range<Int>) -> Bool {
             appResolver?.application(wholeNamed: words[range].joined(separator: " ")) != nil
         }
-        func isWordOfAName(_ index: Int) -> Bool {
-            appResolver.map { $0.cutsAName(words, before: index) || $0.cutsAName(words, before: index + 1) } == true
-        }
-        // "Abre o Dr. Play Studio": the whole of it is an installed application's name, dot and all.
-        if isNamed((["o", "a", "the"].contains(words[1]) ? 2 : 1)..<words.count) { return false }
         return (2..<words.count).contains { index in
             CompoundRequest.opensAnOrder(words, at: index)
                 // After "não" or "deixa pra lá" the next order takes the place of the first, and is read as such.
                 // The "Stop" of "Stop Motion Studio" takes nothing back.
-                && !(1..<index).contains { (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0])) && !isWordOfAName($0) }
-                && appResolver?.cutsAName(words, before: index) != true
+                && !(1..<index).contains {
+                    (CompoundRequest.takingBack.contains(words[$0]) || DeniedOrder.isDenial(words[$0]))
+                        && !protected.contains($0) && !protected.contains($0 + 1)
+                }
+                && !protected.contains(index)
                 && (alignment.startsClause(atWord: index) || ["depois", "then", "entao"].contains(words[index])
                     // "Abre o Finder escreve bom dia": a name, then an order, and the two together name nothing.
                     || (1..<index).contains { isNamed($0..<index) && !isNamed($0..<words.count) })
         }
     }
 
-    private func isComposite(_ words: [String]) -> Bool {
+    private func isComposite(_ words: [String], _ original: String?) -> Bool {
         guard words.count >= 5 else { return false }
         // "abre as configurações de data e hora": one page of the Settings, not two requests.
         if (1...2).contains(where: { settingsPage(Array(words[$0...])) != nil }) { return false }
         // "abre o Safari e digita ..." / "open Safari and type ..."
-        for index in words.indices where words[index] == "e" || words[index] == "and" {
+        let joins = words.indices.filter { words[$0] == "e" || words[$0] == "and" }
+        guard !joins.isEmpty else { return false }
+        let protected = protectedWords(words, original)
+        for index in joins where !protected.contains(index) {
             let before = words[..<index]
             let after = words[(index + 1)...]
             if actionVerbCount(Array(before)) >= 1, actionVerbCount(Array(after)) >= 1 {
@@ -1416,8 +1428,7 @@ public struct CommandGrammar: Sendable {
 
     /// `front`: the name of the application in front, which is one whether or not it is installed.
     private func typeAction(normalized: String, words: [String], originalRemainder: String?, front: String?) -> CommandMatch? {
-        let typeVerbs: Set<String> = ["digita", "digite", "escreve", "escreva", "type", "write"]
-        guard let first = words.first, typeVerbs.contains(first) else { return nil }
+        guard let first = words.first, FieldTypingRequest.typingVerbs.contains(first) else { return nil }
         if let originalRemainder, let split = keyAfterDictation(originalRemainder) {
             let head = TextNormalizer.normalize(split.head)
             if case let .local(typed)? = typeAction(normalized: head, words: TextNormalizer.words(head), originalRemainder: split.head, front: front) {
@@ -1454,15 +1465,14 @@ public struct CommandGrammar: Sendable {
                 tail = text
             } else if verbTokens.count == 2 {
                 let head = TextNormalizer.normalize(String(verbTokens[0]))
-                if ["digita", "digite", "escreve", "escreva", "type", "write"].contains(head) {
+                if FieldTypingRequest.typingVerbs.contains(head) {
                     tail = String(verbTokens[1]).trimmingCharacters(in: .whitespaces)
                 }
             }
             if !tail.isEmpty {
                 // Quoted literal tail is always local.
-                if tail.hasPrefix("\"") || tail.hasPrefix("'") {
-                    let literal = unquote(tail)
-                    if !literal.isEmpty { return .local([.typeText(text: literal, into: nil)]) }
+                if tail.count > 2, let first = tail.first, RequestSpans.pairs[first] == tail.last {
+                    return .local([.typeText(text: String(tail.dropFirst().dropLast()), into: nil)])
                 }
                 // Unquoted tail: short dictation is local; long prose with
                 // composition intent ("um e-mail", "pedindo") goes to planner.
@@ -1490,9 +1500,7 @@ public struct CommandGrammar: Sendable {
     /// not after a comma, which the text itself may have.
     private func keyAfterDictation(_ said: String) -> (head: String, key: Action)? {
         let tokens = LiveSpeechTokens(said), words = tokens.words
-        guard let verb = words.lastIndex(where: ["aperta", "aperte", "pressiona", "pressione", "press"].contains), verb > 1, !tokens.isQuoted(verb) else { return nil }
-        let gap = said[tokens.tokens[verb - 1].range.upperBound..<tokens.tokens[verb].range.lowerBound]
-        guard gap.contains(where: ".!?…".contains), gap.last?.isWhitespace == true else { return nil }
+        guard let verb = protectedWords(words, said).keyVerb else { return nil }
         var name = words[(verb + 1)...].drop { ["o", "a", "the", "tecla"].contains($0) }
         if name.count > 1, name.last == "key" { name = name.dropLast() }
         guard name.count == 1, let key = name.first, ["enter", "return", "tab", "esc", "escape"].contains(key),
@@ -1527,16 +1535,6 @@ public struct CommandGrammar: Sendable {
         case .end: .atEnd
         case .top: .atTop
         }
-    }
-
-    private func unquote(_ text: String) -> String {
-        var value = text.trimmingCharacters(in: .whitespaces)
-        if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
-            value = String(value.dropFirst().dropLast())
-        } else if value.hasPrefix("'"), value.hasSuffix("'"), value.count >= 2 {
-            value = String(value.dropFirst().dropLast())
-        }
-        return value
     }
 
     // MARK: - click

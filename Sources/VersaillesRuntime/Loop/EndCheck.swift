@@ -39,6 +39,7 @@ enum EndCheck {
         private(set) var partAsked: LaterPart?
         private var lookedAgain = false
         /// The request's own steps that ran while it was still being said.
+        var remainingOrder: String?
         private var ranAhead: [RepeatedStepGuard.Worked] = []
         private var doubted: PlannedStep?
         private var round = 0
@@ -76,7 +77,7 @@ enum EndCheck {
             }
             return EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
-                now: now, worked: worked, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
+                now: now, worked: worked, remainingOrder: remainingOrder, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
                 goesOn: goesOn, isAPlace: isAPlace
             ))
         }
@@ -168,6 +169,8 @@ enum EndCheck {
         var now: AccessibilitySnapshot?
         /// Every step that acted, in order.
         var worked: [RepeatedStepGuard.Worked] = []
+        /// What the local opening left for the planner.
+        var remainingOrder: String?
         /// What ran while the request was still being said.
         var ranAhead: [RepeatedStepGuard.Worked] = []
         /// The answer being ended.
@@ -222,9 +225,15 @@ enum EndCheck {
         guard said.count > 1 else { return false }
         let isHeardAsPast = SpokenImperatives.soundsLikeOpen(words[0])
         guard isHeardAsPast || openVerbs.contains(words[0]) else { return false }
-        // "Abre o relatório de ontem" asks for that report.
-        if isHeardAsPast, words.indices.dropFirst().contains(where: { ["ontem", "anteontem"].contains(words[$0]) && words[$0 - 1] != "de" }) {
-            return false
+        if isHeardAsPast {
+            let target = determiners.contains(words[1]) ? 2 : 1
+            guard target < words.count else { return false }
+            // In the past tense an article alone is no evidence of a computer request.
+            if ["arquivo", "documento", "relatorio", "pasta", "aplicativo", "app", "site", "aba", "janela"].contains(words[target]) {
+                return target + 1 < words.count
+            }
+            // A name, however many words it has: "Abriu o Visual Studio Code". "Abriu a porta sozinho" tells.
+            return target < said.count && said[target...].allSatisfy { $0.first?.isUppercase == true || $0.dropLast().contains(".") }
         }
         // An article and what it names, a name, or an address.
         return said.count > 2 && determiners.contains(words[1]) || said[1].first?.isUppercase == true || said[1].dropLast().contains(".")
@@ -256,7 +265,7 @@ enum EndCheck {
             if let pasted = wroteNothing(seen) { return .nothingWritten(pasted: pasted) }
             if !savingWords.isDisjoint(with: words), asksToSave(seen.now) { return .saveStillAsked }
             if RequestHints.asksForAReminderInTime(words), !showsTheTime(words, seen) { return .noTimeOnReminder }
-            if let part = LaterPart.left(of: request, after: seen.ranAhead + seen.worked, on: seen.now,
+            if let part = LaterPart.left(of: request, remainingOrder: seen.remainingOrder, after: seen.ranAhead + seen.worked, on: seen.now,
                                          isTold: !asksToBeTold(words) && !leftUntold(request, words, seen), isAPlace: seen.isAPlace) { return .partLeft(part) }
             if asksToBeTold(words) || onlyOpenedTheWay(words, seen) || leftUnanswered(words, seen) || leftUntold(request, words, seen) || leftBlank(words, seen)
                 || leftUnwritten(request, seen) { return .unseen }

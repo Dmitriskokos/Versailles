@@ -509,12 +509,14 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             // model plans the rest from the screen that step leaves, never from the stale one.
             let steps = fast.actions.enumerated().map { index, action in
                 let kind = index < fast.actionItemKinds.count ? fast.actionItemKinds[index] : nil
-                return ActionStep(
+                var step = ActionStep(
                     id: UUID(), action: action,
                     rationale: kind.map { ActionStep.newItemRationale(for: $0) },
                     origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
+                if index == fast.actions.count - 1 { step.remainingOrder = fast.remainder }
+                return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
             var planned: [PlannedStep] = steps.map { .action($0) }

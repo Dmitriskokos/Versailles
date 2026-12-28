@@ -7,7 +7,8 @@ import VersaillesCore
 @Suite("An installed name is never cut, with the app catalog")
 struct InstalledNameWholeTests {
     private static let resolver = InstalledAppResolver(apps: [
-        "Finder", "Finder. Play Studio", "Dr. Play Studio", "Play Books", "Stop Motion Studio", "Abrir Fácil", "Safari",
+        "Finder. Play Music Studio Pro Plus Max", "Finder. Play Games With Friends Online Today", "Finder. Play Music and Video Studio Pro",
+        "Paper and Press Enter", "Finder", "Finder. Play Studio", "Dr. Play Studio", "Play Books", "Stop Motion Studio", "Abrir Fácil", "Safari",
     ].map {
         InstalledApp(displayName: $0, bundleID: "dev.test." + $0.filter(\.isLetter), path: "/Applications/\($0).app")
     }.sortedForCatalog())
@@ -20,6 +21,10 @@ struct InstalledNameWholeTests {
     }
 
     private static let cases = [
+        ("open Finder. Play Music Studio Pro Plus Max", "Finder. Play Music Studio Pro Plus Max"),
+        ("open Finder. Play Games With Friends Online Today", "Finder. Play Games With Friends Online Today"),
+        ("open Finder. Play Music and Video Studio Pro", "Finder. Play Music and Video Studio Pro"),
+        ("open Paper and Press Enter", "Paper and Press Enter"),
         ("abre o Finder. Play Studio", "Finder. Play Studio"), ("abre o Finder, Play Studio", "Finder. Play Studio"),
         ("abre o Dr. Play Studio", "Dr. Play Studio"), ("open Dr. Play Studio", "Dr. Play Studio"),
         ("abre o aplicativo Play Books", "Play Books"), ("abre o Stop Motion Studio", "Stop Motion Studio"), ("abre o Abrir Fácil", "Abrir Fácil"),

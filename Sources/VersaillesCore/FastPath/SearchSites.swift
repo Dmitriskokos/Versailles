@@ -269,8 +269,9 @@ extension SearchSites {
         // After "entra no <site> e pesquisa X", a second order ("… e clica no primeiro") ends what is searched: it is
         // left over, as written. A request that names the site later stays whole when it has more to do.
         let breaks = Set(alignment.clauseStarts().compactMap { $0 > start ? $0 - start : nil })
-        guard enterVerbs.contains(words[start]),
-              let order = NextOrder.start(in: Array(words[start...]), breaks: breaks, isQuoted: { alignment.isQuoted(atWord: start + $0) == true }) else {
+        guard enterVerbs.contains(words[start]) else { return clause(words: words, from: start, alignment: alignment)?.request }
+        let protected = alignment.protectedWords(words)
+        guard let order = NextOrder.start(in: Array(words[start...]), breaks: breaks, protected: { protected.contains(start + $0) }) else {
             return clause(words: words, from: start, alignment: alignment)?.request
         }
         guard let head = clause(words: Array(words[..<(start + order.joiner)]), from: start, alignment: alignment),

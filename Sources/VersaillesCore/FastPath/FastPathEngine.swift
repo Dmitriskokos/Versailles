@@ -738,10 +738,12 @@ public struct FastPathEngine: Sendable {
             return FastPathDecision(addressed: true, stop: false, route: .local, actions: [mentionedOpen], reason: reason)
         }
         let bodyOriginal = originalRemainderAfterWake(original: original, stripped: stripped, bodyNormalized: bodyNormalized)
+        let bodyWords = TextNormalizer.words(bodyNormalized)
+        // Built only when a split in two closes: reading a name costs a look at the catalog.
+        let protected = { grammar.protectedWords(bodyWords, bodyOriginal) }
         // "volume em 50 e abre o Safari": the setting and the app, in the order said, no model.
         if !grammar.isAskedBack, let both = CompoundRequest.openingAndSetting(
-            words: TextNormalizer.words(bodyNormalized),
-            original: bodyOriginal,
+            words: bodyWords, original: bodyOriginal, protected: protected,
             setting: { words, said in
                 SystemSetting.request(words, original: said).flatMap { config.settings.contains($0.kind) ? .press(KeyCombo($0)) : nil }
             },
@@ -753,8 +755,7 @@ public struct FastPathEngine: Sendable {
         }
         // "volta para o Notas e pausa a música": the app comes forward and a system key does the rest, no model.
         if let both = CompoundRequest.openingAndSystemKey(
-            words: TextNormalizer.words(bodyNormalized),
-            original: bodyOriginal,
+            words: bodyWords, original: bodyOriginal, protected: protected,
             parse: { part, originalPart in
                 grammar.parse(normalized: part, originalRemainder: originalPart, snapshot: snapshot, lastActionLine: lastActionLine)
             }
@@ -791,7 +792,6 @@ public struct FastPathEngine: Sendable {
         case let .decision(reason):
             return FastPathDecision(addressed: true, stop: false, route: .decision, actions: [], reason: reason)
         case let .noMatch(reason):
-            let bodyWords = TextNormalizer.words(bodyNormalized)
             if reason == .compositeCommand,
                let decision = openingThenRest(item.words, item.original, grammar: grammar, snapshot: snapshot, lastActionLine: lastActionLine) {
                 return decision
@@ -842,7 +842,7 @@ public struct FastPathEngine: Sendable {
         _ words: [String], _ original: String?, grammar: CommandGrammar, snapshot: AccessibilitySnapshot?, lastActionLine: String?
     ) -> FastPathDecision? {
         guard let split = CompoundRequest.leadingLocalSteps(
-            words: words, original: original, apps: appResolver,
+            words: words, original: original, spans: grammar.protectedWords(words, original),
             parse: { prefix, originalPrefix in
                 grammar.parse(normalized: prefix, originalRemainder: originalPrefix, snapshot: snapshot, lastActionLine: lastActionLine)
             }
