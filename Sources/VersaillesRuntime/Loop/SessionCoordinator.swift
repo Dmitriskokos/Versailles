@@ -6315,7 +6315,7 @@ public actor SessionCoordinator {
                     case .control(.ask):
                         replyFromModel = true
                         replyVerbs.append("ask")
-                    case .control(.cannot):
+                    case .control(.cannot), .control(.appCannot):
                         replyFromModel = true
                         replyVerbs.append("cannot")
                     case let .control(.answer(answer)):
@@ -6437,7 +6437,7 @@ public actor SessionCoordinator {
                         await speakReply(shown, generation: generation)
                         break
 
-                    case let .control(.cannot(reason)):
+                    case let .control(.cannot(reason)), let .control(.appCannot(reason)):
                         sawTerminal = true
                         cannotReason = AnswerText.withoutPasswords(Self.visiblePlannerReason(reason))
                         break
