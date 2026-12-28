@@ -5,13 +5,16 @@ import VersaillesCore
 /// What this computer plays, taken out of what a microphone hears, and who said the words left in it: the canceller and the
 /// proof of the Mac layer, joined here as its `MusicFilter` joins them there. The blocks come from one thread.
 ///
-/// At rest only the last `VoiceEvidence.secondsAtRest` are kept, for a request said together with the name.
+/// At rest only the last ``secondsAtRest`` are kept: for a request said together with the name, and for an answer heard by a
+/// microphone that joins this one while it still waits for the name.
 final class PlayedSound: @unchecked Sendable {
     static let block = EchoCanceller.blockSize
 
     /// Made when something plays for the first time.
     private lazy var room = EchoRoom(EchoCanceller())
-    private let evidence = VoiceEvidence()
+    /// ``heardNothing(ofWordsAt:)`` looks ``lookedBack`` before a word: with less kept, the first answers are never enough.
+    static let secondsAtRest = 10.0
+    private let evidence = VoiceEvidence(secondsAtRest: PlayedSound.secondsAtRest)
     /// While something plays.
     private var speech: CleanSpeech?
     private var loudspeaker = 0

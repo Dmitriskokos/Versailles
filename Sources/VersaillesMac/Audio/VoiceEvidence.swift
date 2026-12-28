@@ -124,7 +124,8 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let longestVoice = 12
     /// 3 s.
     private static let forgottenAfter = 188
-    private static let recent = Int(secondsAtRest * EchoCanceller.sampleRate) / block
+    /// Blocks kept while the audio is not needed.
+    private let recent: Int
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -170,7 +171,10 @@ final class VoiceEvidence: @unchecked Sendable {
     private var unkept = forgottenAfter
     private var nextFollowsSilence = false
 
-    init(keepsAudio: Bool = true) { keeps = keepsAudio }
+    init(keepsAudio: Bool = true, secondsAtRest: Double = VoiceEvidence.secondsAtRest) {
+        keeps = keepsAudio
+        recent = Int(secondsAtRest * EchoCanceller.sampleRate) / Self.block
+    }
 
     // MARK: - From the microphone
 
@@ -182,7 +186,7 @@ final class VoiceEvidence: @unchecked Sendable {
             let isKnown = isKnown && reference != nil
             if !keeps {
                 unkept += 1
-                let old = blocks.count - Self.recent
+                let old = blocks.count - recent
                 if old > 0, unkept >= Self.forgottenAfter {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
