@@ -103,7 +103,7 @@ struct PurchaseLineTests {
     }
 
     /// A zero that charges later, and a price that only has zeros in it.
-    @Test(arguments: ["Assinar por R$ 0,00", "Start trial · $0.00", "R$ 0,00 no primeiro mês", "Instalar por R$ 10,00", "Instalar por R$ 0,50", "Install · $100.00"])
+    @Test(arguments: ["Assinar por R$ 0,00", "Start trial · $0.00", "R$ 0,00 no primeiro mês", "Instalar por R$ 10,00", "Instalar por R$ 0,50", "Install · $100.00", "Try 7 days free", "7 dias grátis", "Testar grátis"])
     func whatStillCostsAsks(_ label: String) async {
         for origin in Self.origins { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: [.checkout]), origin), "\(origin)") }
     }

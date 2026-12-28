@@ -413,6 +413,7 @@ enum SafetyTextAnalysis {
     private static let laterCharges = [
         "trial", "teste", "experimente", "experimentar", "avaliacao", "depois", "then", "after", "primeiro", "first", "mes", "month", "ano", "year",
         "assinar", "assine", "assinatura", "subscribe", "subscription", "inscrever", "inscreva", "plano", "plan",
+        "try", "testar", "dia", "dias", "day", "days", "semana", "semanas", "week", "weeks", "meses", "months", "anos", "years",
     ]
 
     /// Whether the label carries an amount of money: "R$ 90,00", "$9.99".
