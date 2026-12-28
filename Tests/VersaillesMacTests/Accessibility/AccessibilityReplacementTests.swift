@@ -120,6 +120,16 @@ struct AccessibilityReplacementTests {
         #expect(!AccessibilityReplacement.mayReplace(Self.element(frame: nil), on: []))
     }
 
+    @Test func aBarWithNoNameIsToldByItsPlaceWhereItIsTheOnlyOne() {
+        let bar = Self.element(role: .slider, rawRole: "AXSlider", title: nil)
+        #expect(AccessibilityReplacement.mayReplace(bar, on: [bar]))
+        let twin = Self.element("e2", role: .slider, rawRole: "AXSlider", title: nil, frame: Rect(x: 100, y: 300, width: 200, height: 40))
+        #expect(!AccessibilityReplacement.mayReplace(bar, on: [bar, twin]))
+        #expect(AccessibilityReplacement.isToldByItsPlace(bar))
+        #expect(!AccessibilityReplacement.isToldByItsPlace(Self.element(role: .slider, rawRole: "AXSlider", title: "Volume")))
+        #expect(!AccessibilityReplacement.isToldByItsPlace(Self.element()))
+    }
+
     @Test("dead is a node with no role, not a busy application", arguments: [
         (AXError.invalidUIElement, nil as String?, true), (.noValue, nil, true), (.attributeUnsupported, nil, true),
         (.success, nil, true), (.success, "", true), (.success, "AXUnknown", true),

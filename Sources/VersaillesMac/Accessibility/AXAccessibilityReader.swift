@@ -599,7 +599,9 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
         }
         applyMessagingTimeout(to: hit)
 
-        if let existing = existingElement(matching: hit) {
+        let existing = existingElement(matching: hit)
+        // What a bar says changes as the media moves: what was recorded of it is not what it says now.
+        if let existing, existing.rawRole != "AXSlider" {
             return existing
         }
 
@@ -611,13 +613,16 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
             app = nil
         }
 
-        let id = state.withValue { value -> ElementID in
+        let id = existing?.id ?? state.withValue { value -> ElementID in
             value.nextHitIndex += 1
             return ElementID(rawValue: "hit-\(value.nextHitIndex)")
         }
         let attributes = AXAttributeReader(messagingTimeout: axMessagingTimeout)
-        let draft = attributes.draft(element: hit, id: id, parent: nil, depth: 0)
-        let element = ScreenElement(draft: draft, app: app)
+        var draft = attributes.draft(element: hit, id: id, parent: existing?.parent, depth: existing?.depth ?? 0)
+        // Without its words and its ends a Safari bar says a share of the whole, which reads as no seconds.
+        attributes.addSliderRange(to: &draft, of: hit)
+        var element = ScreenElement(draft: draft, app: app)
+        element.parent = existing?.parent
         state.withValue { $0.handles[id] = hit }
         return element
     }
@@ -1049,8 +1054,10 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
     private func liveElement(
         at handle: AXUIElement, id: ElementID, recorded: ScreenElement, attributes: AXAttributeReader
     ) -> ScreenElement? {
-        let read = attributes.draftRead(element: handle, id: id, parent: nil, depth: recorded.depth)
+        var read = attributes.draftRead(element: handle, id: id, parent: nil, depth: recorded.depth)
         guard !read.incomplete else { return nil }
+        // Read back after a click: a bar says where the media is in words and between its ends, as in the reading of the screen.
+        attributes.addSliderRange(to: &read.draft, of: handle)
         var live = ScreenElement(draft: read.draft, app: recorded.app)
         // Same rule as the snapshot: some elements have the focus without saying so themselves.
         if !live.isFocused, let app = live.app, app.pid != ownProcessID,
@@ -1078,8 +1085,8 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
         guard let window, let app = recorded.app, app.pid != ownProcessID,
               let original = screen.first(where: { $0.id == origin }),
               AccessibilityReplacement.mayReplace(original, on: screen) else { return nil }
-        let isContainer = AccessibilityReplacement.containerRoles.contains(original.role)
-        let neighbors = isContainer ? nil : AccessibilitySurroundings.levels(of: origin, on: screen)
+        let isPlaced = AccessibilityReplacement.isToldByItsPlace(original)
+        let neighbors = isPlaced ? nil : AccessibilitySurroundings.levels(of: origin, on: screen)
         let budget = given ?? AccessibilityTimeBudget(
             limitNanoseconds: Self.replacementNanoseconds, nowNanoseconds: nowNanoseconds
         )
@@ -1104,7 +1111,7 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
             },
             isOutOfTime: { budget.isExhausted() },
             isBetweenTheSameNeighbors: { node in
-                isContainer || AccessibilitySurroundings.isSame(recorded: neighbors, live: AccessibilitySurroundings.levels(
+                isPlaced || AccessibilitySurroundings.isSame(recorded: neighbors, live: AccessibilitySurroundings.levels(
                     of: node,
                     parent: { attributes.element($0, "AXParent") },
                     read: { handle in
@@ -1790,6 +1797,7 @@ extension ScreenElement {
             depth: draft.depth,
             app: app
         )
+        (valueDescription, minValue, maxValue) = (draft.valueDescription, draft.minValue, draft.maxValue)
     }
 }
 

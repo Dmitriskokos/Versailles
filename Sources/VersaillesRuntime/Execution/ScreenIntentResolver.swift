@@ -205,15 +205,42 @@ public struct ScreenIntentResolver: Sendable {
         }
     }
 
-    /// The click that puts a horizontal slider at `fraction` of its width, on its vertical centre, kept one point
-    /// inside its ends. Nil without a frame or with a fraction that is not a number.
-    public static func seekClick(on element: ScreenElement, fraction: Double) -> Action? {
+    /// The click that puts a horizontal slider at `fraction` of the way its thumb goes, on its vertical centre, kept one point
+    /// inside its ends. A thumb read among `elements` stops with its middle half its width short of each end, as in a Safari
+    /// player, where the whole width would fall short by a second on a two-minute video. Nil without a frame or with a fraction
+    /// that is not a number.
+    public static func seekClick(on element: ScreenElement, fraction: Double, among elements: [ScreenElement] = []) -> Action? {
         guard fraction.isFinite, let frame = element.frame, frame.size.width > 2 else { return nil }
         let clamped = min(max(fraction, 0), 1)
-        let x = min(max(frame.minX + clamped * frame.size.width, frame.minX + 1), frame.maxX - 1)
+        let thumb = elements.first { $0.parent == element.id && $0.rawRole == "AXValueIndicator" }?.frame
+        let end = thumb.map { min($0.size.width, frame.size.width / 4) / 2 } ?? 0
+        let x = min(max(frame.minX + end + clamped * (frame.size.width - 2 * end), frame.minX + 1), frame.maxX - 1)
         let y = frame.minY + frame.size.height / 2
         return .click(target: .point(Point(x: x, y: y)), button: .left, count: 1)
     }
+
+    /// The bar `element` is drawn as a part of, when the place clicked is on that bar; else `element`. A click there is a click on the bar, and
+    /// the hit test answers with the bar, so a part held as the target would read as covered by it. A part is inside the bar (its thumb) or, in a
+    /// Safari player, a nameless box beside it in the same holder, within its frame (the track drawn under it). Whether something really is over
+    /// the bar is still the live hit test's to say.
+    public static func bar(holding element: ScreenElement, at point: Point, among elements: [ScreenElement]) -> ScreenElement {
+        let drawn: Set<ElementRole> = [.image, .staticText, .group, .other]
+        var (part, seen) = (element, Set<ElementID>())
+        while drawn.contains(part.role), seen.insert(part.id).inserted, let parent = part.parent, let holder = elements.first(where: { $0.id == parent }) {
+            if holder.role == .slider { return holder.frame?.contains(point) == true ? holder : element }
+            part = holder
+        }
+        guard drawn.contains(element.role), element.role != .staticText, names(of: element).isEmpty, let box = element.frame, let holder = element.parent
+        else { return element }
+        return elements.first { bar in
+            guard bar.role == .slider, bar.parent == holder, let frame = bar.frame, frame.contains(point) else { return false }
+            return box.minX >= frame.minX - barOverhang && box.maxX <= frame.maxX + barOverhang
+                && box.minY >= frame.minY - barOverhang && box.maxY <= frame.maxY + barOverhang
+        } ?? element
+    }
+
+    /// How far past its bar a part is drawn, in points: the thumb at an end of it.
+    private static let barOverhang: Double = 4
 
     /// A control or menu title as the resolver compares it: lower case, no accents, no trailing shortcut hint
     /// ("Pausar (k)") or ellipsis, single spaces.
@@ -457,7 +484,7 @@ public struct ScreenIntentResolver: Sendable {
         guard seconds != 0 else { return .alreadyDone }
         if case let .chosen(slider) = Self.progressSlider(in: elements),
            let time = Self.timeShown(by: slider, in: elements) {
-            return click(slider, atSecond: (position ?? time.current) + seconds, of: time.total)
+            return click(slider, atSecond: (position ?? time.current) + seconds, of: time.total, among: elements)
         }
         let buttons = elements.compactMap { element -> (element: ScreenElement, step: Int)? in
             guard element.role == .button, element.isEnabled,
@@ -475,12 +502,12 @@ public struct ScreenIntentResolver: Sendable {
     private func seek(toSecond second: Int, elements: [ScreenElement]) -> ScreenIntentResolution {
         guard case let .chosen(slider) = Self.progressSlider(in: elements),
               let time = Self.timeShown(by: slider, in: elements) else { return .notScreenResolvable }
-        return click(slider, atSecond: second, of: time.total)
+        return click(slider, atSecond: second, of: time.total, among: elements)
     }
 
-    private func click(_ slider: ScreenElement, atSecond second: Int, of total: Int) -> ScreenIntentResolution {
+    private func click(_ slider: ScreenElement, atSecond second: Int, of total: Int, among elements: [ScreenElement]) -> ScreenIntentResolution {
         let target = min(max(second, 0), total)
-        guard let click = Self.seekClick(on: slider, fraction: Double(target) / Double(total)) else {
+        guard let click = Self.seekClick(on: slider, fraction: Double(target) / Double(total), among: elements) else {
             return .notScreenResolvable
         }
         return .actions([click])
@@ -726,7 +753,7 @@ public struct ScreenIntentResolver: Sendable {
         case let .among(candidates):
             return .needsDecision(candidates: candidates.map(\.id))
         case let .chosen(slider):
-            guard let click = Self.seekClick(on: slider, fraction: fraction) else { return .needsDecision(candidates: []) }
+            guard let click = Self.seekClick(on: slider, fraction: fraction, among: elements) else { return .needsDecision(candidates: []) }
             return .actions([click])
         }
     }

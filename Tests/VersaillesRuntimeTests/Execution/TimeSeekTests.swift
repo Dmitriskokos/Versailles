@@ -162,7 +162,8 @@ struct SeekConfirmationTests {
     }
 
     @Test func oneMoreClickWhenItDoesNot() async {
-        let done = await run(Array(repeating: "60", count: 20) + ["70"])
+        // The first answer is the look at what is at the place before the click.
+        let done = await run(Array(repeating: "60", count: 21) + ["70"])
         #expect(done.clicks == 2 && done.failure == nil, "\(done)")
     }
 

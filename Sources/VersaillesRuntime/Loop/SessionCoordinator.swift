@@ -8239,7 +8239,10 @@ public actor SessionCoordinator {
             DragByReference.approved(
                 dragged[end], under: endpointHits.indices.contains(end) ? pointHitElement(endpointHits[end]) : nil, in: currentObservation?.snapshot)
         }
-        let approvedTarget = deletingKeyLanding?.holder ?? resolvedElement ?? underPoints[0]
+        var approvedTarget = deletingKeyLanding?.holder ?? resolvedElement ?? underPoints[0]
+        if resolvedElement == nil, case let .click(.point(point), _, _) = step.action, let part = approvedTarget {
+            approvedTarget = ScreenIntentResolver.bar(holding: part, at: point, among: currentObservation?.snapshot.elements ?? [])
+        }
         let approvedDropTarget = underPoints[1]
         var gateContext = await makeGateContext(
             for: step,
