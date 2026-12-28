@@ -9,10 +9,11 @@ struct RequestedActionsTests {
 
     private func check(
         _ action: Action, _ request: String, on target: TargetContext, expect verdict: SafetyVerdictKind,
-        before: Set<ConfirmationCategory> = [], sourceLocation: SourceLocation = #_sourceLocation
+        before: Set<ConfirmationCategory> = [], from origins: [ActionOrigin] = [.fastPath, .planner],
+        sourceLocation: SourceLocation = #_sourceLocation
     ) {
         let now = Date(timeIntervalSince1970: 0)
-        for origin in [ActionOrigin.fastPath, .planner] {
+        for origin in origins {
             for speaker in [RequestSpeaker.caller, .anyone] {
                 for asks in [false, true] {
                     let result = SafetyGate().evaluate(
@@ -69,6 +70,19 @@ struct RequestedActionsTests {
             check(click, "baixa o arquivo", on: button("Baixar pacote.\(suffix)"), expect: .confirm, before: [.passwordManagersAndInstallers])
             check(click, "download this", on: button("Download", value: "https://example.org/file.\(suffix)"),
                   expect: .confirm, before: [.passwordManagersAndInstallers])
+        }
+    }
+
+    @Test func newTabDuringCheckout() {
+        let newTab = Action.press(KeyCombo(.t, [.command]))
+        for flow in [SensitiveFlow.checkout, .banking] {
+            var target = TargetContext(app: browser, sensitiveFlows: [flow], isWebPage: true)
+            check(newTab, "abre uma nova aba", on: target, expect: .allow)
+            check(.press(KeyCombo(.return, [.command])), "abre uma nova aba", on: target, expect: .confirm)
+            check(newTab, "não abre uma nova aba", on: target, expect: .confirm, from: [.planner])
+            check(newTab, "abre o carrinho", on: target, expect: .confirm, from: [.planner])
+            target.app = AppRef(bundleID: "com.example.shop", name: "Shop", pid: 5)
+            check(newTab, "abre uma nova aba", on: target, expect: .confirm, from: [.planner])
         }
     }
 }

@@ -168,6 +168,10 @@ public struct SafetyGate: Sendable {
            CommonActionPolicy.allowsLowRiskStepDespiteScreenText(step, context: context) {
             baseVerdict = .allow
         }
+        if baseVerdict == .confirm, risk == .low, step.origin == .planner, commonStepRelief,
+           CommonActionPolicy.opensATabAsAsked(step, target: context.target, requestText: requestText) {
+            baseVerdict = .allow
+        }
         // Not even the person's own words, read without a model, end the session with no question.
         if baseVerdict == .allow, ComputerPower.ended(by: step.action, context.target) != nil { baseVerdict = .confirm }
         var verdict = Self.applicationAdjustedVerdict(
