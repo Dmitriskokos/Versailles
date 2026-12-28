@@ -157,22 +157,31 @@ struct OpenedByNameLoopTests {
     }
 }
 
-/// A follow-up with no name and no shortcut asks to close a program by a name said short: the key is pressed with no question only when that
-/// name is of the program in front.
+/// A follow-up with no name and no shortcut asks to close a program by a name said short: the key is pressed with no question only when the
+/// rule that closes programs finds the one in front by that name, and once for each request.
 @Suite("The name said to close")
 struct NameSaidToCloseLoopTests {
     private static let apps = InstalledAppsCatalog(initialApps: [
         InstalledApp(displayName: "Ghostty", bundleID: "com.mitchellh.ghostty", path: "/Applications/Ghostty.app"),
         InstalledApp(displayName: "Lousa", bundleID: "dev.test.lousa", path: "/Applications/Lousa.app"),
+        InstalledApp(displayName: "Maresia Nova", bundleID: "dev.test.maresianova", path: "/Applications/Maresia Nova.app"),
+        InstalledApp(displayName: "Maresia Velha", bundleID: "dev.test.maresiavelha", path: "/Applications/Maresia Velha.app"),
+        InstalledApp(displayName: "Mail", bundleID: "com.apple.mail", path: "/System/Applications/Mail.app"),
+        InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
     ])
     private static let terminal = AppRef(bundleID: "com.mitchellh.ghostty", name: "Ghostty", pid: 7)
     private static let board = AppRef(bundleID: "dev.test.lousa", name: "Lousa", pid: 8)
+    private static let tide = AppRef(bundleID: "dev.test.maresianova", name: "Maresia Nova", pid: 9)
+    private static let mail = AppRef(bundleID: "com.apple.mail", name: "Mail", pid: 10)
+    private static let safari = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 11)
 
-    private func run(_ said: String, in front: AppRef, origin: ActionOrigin = .fastPath, asks: Set<ConfirmationCategory> = []) async throws
-        -> (questions: Int, pressed: Int) {
-        let step = ActionStep(id: UUID(), action: .press(try KeyCombo(key: "q", modifiers: [.command])), origin: origin)
+    private func run(_ said: String, in front: AppRef, keys: [String] = ["q"], origin: ActionOrigin = .fastPath,
+                     asks: Set<ConfirmationCategory> = []) async throws -> (questions: Int, pressed: Int) {
+        let steps = try keys.map { ActionStep(id: UUID(), action: .press(try KeyCombo(key: $0, modifiers: [.command])), origin: origin) }
         let router = FakeTurnRouter(
-            routeHandler: { _, _ in origin == .fastPath ? .local(steps: [step]) : .planner(stream: makePlannedStream([.action(step), .control(.done)])) },
+            routeHandler: { _, _ in
+                origin == .fastPath ? .local(steps: steps) : .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)]))
+            },
             continueHandler: { _, _ in makePlannedStream([.control(.done)]) })
         let area = ScreenElement(
             id: ElementID(rawValue: "e1"), role: .textArea, rawRole: "AXTextArea", frame: Rect(x: 0, y: 40, width: 600, height: 400),
@@ -202,16 +211,30 @@ struct NameSaidToCloseLoopTests {
             let run = try await run(said, in: Self.terminal, origin: origin)
             #expect(run.questions == 0 && run.pressed == 1, "\(said): \(run)")
         }
+        let browser = try await run("Encerra o navegador.", in: Self.safari, origin: origin)
+        #expect(browser.questions == 0 && browser.pressed == 1, "\(browser)")
     }
 
-    @Test(arguments: ["Fecha.", "Fecha isso.", "Encerra a lousa.", "Não fecha o ghost."])
+    @Test(arguments: ["Fecha.", "Fecha isso.", "Encerra a lousa.", "Não fecha o ghost.", "Fecha o ghost.\nNão fecha o ghost."])
     func nobodyNamedTheProgramInFront(said: String) async throws {
         let run = try await run(said, in: Self.terminal)
         #expect(run.questions == 1, "\(said): \(run)")
     }
 
-    @Test func anotherProgramIsInFrontOrTheLineIsOn() async throws {
+    @Test func aDoubtAboutWhichProgramStillAsks() async throws {
+        // Two answer to the name, a service is no program, and "the browser" with a name may be another one.
+        #expect(try await run("Fecha o Maresia.", in: Self.tide).questions == 1)
+        #expect(try await run("Fecha o Gmail.", in: Self.mail).questions == 1)
+        #expect(try await run("Fecha o navegador Firefox.", in: Self.safari).questions == 1)
+        #expect(try await run("Fecha o Safari Technology Preview.", in: Self.safari).questions == 1)
         #expect(try await run("Encerra o ghost.", in: Self.board).questions == 1)
         #expect(try await run("Encerra o ghost.", in: Self.terminal, asks: [.closeOrQuit]).questions == 1)
+    }
+
+    /// The same request releases one closing and no other.
+    @Test(arguments: [["w", "w"], ["w", "q"], ["q", "q"]])
+    func oneClosingForEachRequest(keys: [String]) async throws {
+        let run = try await run("Fecha o Safari.", in: Self.safari, keys: keys, origin: .planner)
+        #expect(run.questions == 1 && run.pressed == 2, "\(keys): \(run)")
     }
 }

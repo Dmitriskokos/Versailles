@@ -8386,7 +8386,8 @@ public actor SessionCoordinator {
             resolvedElement: (deletingKeyLanding?.judged ?? resolvedElement ?? pointHitElement(Self.preferredPointHit(in: pointHits)) ?? dragged[0])
                 .map { ListItemName.named($0, in: currentObservation?.snapshot) },
             screenTextInPrompt: screenTextInPrompt,
-            pointHits: pointHits
+            pointHits: pointHits,
+            dragStart: endpointHits.first??.id
         )
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
@@ -9816,7 +9817,8 @@ public actor SessionCoordinator {
         for step: ActionStep,
         resolvedElement: ScreenElement?,
         screenTextInPrompt: Bool,
-        pointHits: [ObservedHit] = []
+        pointHits: [ObservedHit] = [],
+        dragStart: ElementID? = nil
     ) async -> StepGateContext {
         let observation = currentObservation
         let snapshot = observation?.snapshot
@@ -9897,12 +9899,15 @@ public actor SessionCoordinator {
         } ?? false
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
         if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver {
-            context.frontApplicationWasNamedToClose = ConfirmationCategoryPolicy.saidToClose(currentRequestText) { name, exactly in
-                // The rule that would open an application by that name: "ghost" is the one whose name begins so.
-                let found = exactly ? applicationResolver.resolveExactApplication(named: name)
-                    : applicationResolver.resolveApplication(named: name) ?? applicationResolver.similarApplications(to: name).first
-                return found?.bundleID.caseInsensitiveCompare(front) == .orderedSame
+            let grammar = CommandGrammar(appResolver: applicationResolver, system: system)
+            context.frontApplicationWasNamedToClose = ConfirmationCategoryPolicy.namesSaidToClose(in: currentRequestText).contains { name in
+                name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                    : grammar.applicationSaidToClose(name)?.bundleID.caseInsensitiveCompare(front) == .orderedSame
             }
+        }
+        if case .drag = step.action {
+            context.dragStartElementID = dragStart
+            context.screens = await dependencies.executor.pointerSurroundings().screens
         }
         context.linkAddress = enrichment?.linkAddress
         context.again = enrichment?.again

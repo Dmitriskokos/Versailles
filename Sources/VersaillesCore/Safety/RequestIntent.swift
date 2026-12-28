@@ -731,26 +731,17 @@ struct RequestIntent {
         return [name, identifier].contains(where: asksToClose(named:))
     }
 
-    /// The person asked to close this program: by its name, or as "the browser" when it is one.
-    func namesTheProgramToClose(_ app: AppRef, on system: HostSystem) -> Bool {
-        namesToClose(app) || KnownApplications.isBrowser(app.bundleID, on: system)
-            && saidToClose.contains { $0.first == "navegador" || $0.first == "browser" }
-    }
-
-    /// What follows each verb that closes or quits and was not denied.
-    private var saidToClose: [[String]] {
+    /// What the words in force ask to close, as said: what follows a verb that closes or quits, when it is still asked for after every denial,
+    /// delay and correction. "The browser" only by itself, and nothing that is a window, a tab, a session or what is left of them.
+    var namesSaidToClose: [[String]] {
         clauses.filter { clause in !clause.negated && clause.head.map { ActionVerbs.close.contains($0) || ActionVerbs.quit.contains($0) } == true }
             .map { Self.objectWords(of: $0) }
-    }
-
-    /// The names said to close that may be of an application, for who knows the installed ones. `isAlsoASurface`: the word is that of a window
-    /// or a tab too ("notas"), so only the whole name of an application counts.
-    var namesSaidToClose: [(name: String, isAlsoASurface: Bool)] {
-        saidToClose.compactMap { words in
-            guard let first = words.first, !Self.applicationWords.contains(first), !Self.sessionWords.contains(first),
-                  !words.contains(where: Self.remainderWords.contains), words.count == 1 || !Self.surfaceWords.contains(first) else { return nil }
-            return (words.joined(separator: " "), Self.surfaceWords.contains(first))
-        }
+            .filter { words in
+                guard let first = words.first, !Self.sessionWords.contains(first), !Self.surfaceWords.contains(first),
+                      !words.contains(where: Self.remainderWords.contains) else { return false }
+                if first == "navegador" || first == "browser" { return words.count == 1 && acts.contains(.quitApp) }
+                return !Self.applicationWords.contains(first) && closeNames.contains(Set(words))
+            }
     }
 
     /// Closing without saving was said ("fecha sem salvar", "descarta", "don't save").

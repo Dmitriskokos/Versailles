@@ -75,6 +75,12 @@ extension CommandGrammar {
         "essa", "este", "esta",
     ]
 
+    /// The one installed application that closing `name` means, by the rule of `closeCommand`. Nil when none, or more than one, answers to it.
+    package func applicationSaidToClose(_ name: String) -> FastPathApplication? {
+        if case let .one(app) = namedApplication(name, byEar: false) { return app }
+        return nil
+    }
+
     /// "fecha a calculadora", "sai do Safari", "quit X": the app comes to the front and gets Cmd+Q; one that is
     /// not running is only reported, never opened. "fecha a janela" and "fecha essa aba" are Cmd+W. Nil when the
     /// words are none of these, and the request goes on as before.

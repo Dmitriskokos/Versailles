@@ -79,6 +79,8 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var wasCopiedFromByThisRequest = false
     /// The person asked to close this very application, by a name that finds it. The loop says so, never the model.
     public var isNamedToClose = false
+    /// A drag that only moves the window in front (`SafetyStepGate`, from the reading of the screen).
+    public var dragMovesTheFrontWindow = false
     /// A password manager or a terminal was in front a moment ago: what it showed may be on its way somewhere.
     public var followsSensitiveApplication = false
     /// The target is part of the page itself, not of the browser around it. Also when nobody could tell the two apart.

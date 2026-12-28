@@ -23,8 +23,24 @@ public actor RequestLedger {
 
     private var turnID: UUID?
     private var released: [Kind: Int] = [:]
+    /// The step that closed because the application was named.
+    private var namedClose: UUID?
 
     public init() {}
+
+    private func start(_ turnID: UUID) {
+        guard self.turnID != turnID else { return }
+        (self.turnID, released, namedClose) = (turnID, [:], nil)
+    }
+
+    /// A closing that runs only because its application was named: the first closing of the request, and no other.
+    public func coversNamedClose(_ step: UUID, turnID: UUID) -> Bool {
+        start(turnID)
+        if namedClose == step { return true }
+        guard released[.close, default: 0] == 0 else { return false }
+        (released[.close], namedClose) = (1, step)
+        return true
+    }
 
     /// Records that the words of the request released `step`, and tells whether they still cover it.
     ///
@@ -33,10 +49,7 @@ public actor RequestLedger {
     ///   - turnID: the turn of the request; the count starts over with a new one.
     public func covers(_ step: ActionStep, context: SafetyContext, unasked: SafetyEvaluation, turnID: UUID,
                        requestText: String?) -> Bool {
-        if self.turnID != turnID {
-            self.turnID = turnID
-            released = [:]
-        }
+        start(turnID)
         if PlainForm.releases(step, reasons: unasked.reasons, context: context, requestText: requestText) {
             // A form and a message are both one thing sent, whichever rule releases them.
             return released.updateValue(1, forKey: .send) == nil

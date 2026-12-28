@@ -569,39 +569,27 @@ struct MovingAWindowTests {
         #expect(Aside.verdict(Aside.key(.q, [.command]), on: field, in: Aside.notes, by: .loudspeaker) == .confirm)
     }
 
-    /// Asked to put it on one side, the model dragged the title bar.
-    @Test("a drag of the title bar of the window in front", arguments: [Aside.read, Aside.ordersOnScreen, .clean])
+    /// Asked to put it on one side, the model dragged the title bar. That it is one is told by who reads the screen.
+    @Test("a drag that was found to move the window", arguments: [Aside.read, .clean])
     func titleBar(taint: TaintState) {
         for speaker in Aside.everybody {
-            for app in [Aside.ghostty, Aside.grok] {
-                let window = Aside.element(.window, in: app, title: "projeto")
-                #expect(Aside.verdict(Aside.drag(), on: window, in: app, by: speaker, said: "joga essa janela pra direita", taint: taint) == .allow, "\(speaker)")
-            }
+            let window = Aside.element(.window, in: Aside.grok, title: "projeto")
+            #expect(Aside.verdict(Aside.drag(), on: window, in: Aside.grok, by: speaker, taint: taint) { $0.dragMovesTheFrontWindow = true } == .allow, "\(speaker)")
         }
     }
 
     @Test("and no other drag")
     func otherDrags() {
-        let app = Aside.ghostty, window = Aside.element(.window, in: app)
-        func drag(_ element: ScreenElement?, _ action: Action = Aside.drag(), origin: ActionOrigin = .planner,
-                  change: (inout TargetContext) -> Void = { _ in }) -> SafetyVerdictKind {
-            Aside.verdict(action, on: element, in: app, origin: origin, change: change)
+        let window = Aside.element(.window, in: Aside.grok)
+        func drag(taint: TaintState = Aside.read, origin: ActionOrigin = .planner, change: (inout TargetContext) -> Void) -> SafetyVerdictKind {
+            Aside.verdict(Aside.drag(), on: window, in: Aside.grok, origin: origin, taint: taint, change: change)
         }
-        // Inside the window, below its bar: what is there may be a file, a text or a part of a page.
-        #expect(drag(window, Aside.drag(y: 300)) == .confirm)
-        #expect(drag(window, Aside.drag(y: 45)) == .confirm)
-        // A file, a row or a picture, wherever it is, and also the little one beside the title.
-        for role in [ElementRole.image, .row, .cell, .staticText, .group] {
-            #expect(drag(Aside.element(role, in: app)) == .confirm, "\(role)")
-        }
-        // A sheet over the window is no title bar.
-        #expect(drag(Aside.element(.window, in: app, parent: "w")) == .confirm)
-        // Nothing was hit at the point: nobody knows that it is the bar.
-        #expect(drag(nil) == .confirm)
-        #expect(drag(window) { $0.isFocusedElementSecure = true } != .allow)
-        #expect(drag(window) { $0.sensitiveFlows = [.upload] } == .confirm)
-        #expect(drag(window) { $0.sensitiveFlows = [.deletion] } == .confirm)
-        #expect(drag(window, origin: .untrusted) == .block)
+        // The height alone proves nothing: what is drawn at the top of a window may be content.
+        #expect(drag { _ in } == .confirm)
+        #expect(drag(taint: Aside.ordersOnScreen) { $0.dragMovesTheFrontWindow = true } != .allow)
+        #expect(drag { $0.dragMovesTheFrontWindow = true; $0.isFocusedElementSecure = true } != .allow)
+        #expect(drag { $0.dragMovesTheFrontWindow = true; $0.sensitiveFlows = [.upload] } == .confirm)
+        #expect(drag(origin: .untrusted) { $0.dragMovesTheFrontWindow = true } == .block)
     }
 }
 
@@ -609,30 +597,26 @@ struct MovingAWindowTests {
 struct ClosingTheNamedProgramTests {
     static let quit = Aside.key(.q, [.command])
 
-    /// Asked to close "the browser", with one in front.
-    @Test("the browser", arguments: [RequestSpeaker.person, .caller, .anyone])
-    func browser(speaker: RequestSpeaker) {
-        let field = Aside.element(.other, in: Aside.ardia)
-        for origin in [ActionOrigin.planner, .fastPath] {
-            #expect(Aside.verdict(Self.quit, on: field, in: Aside.ardia, by: speaker, said: "Encerra o navegador.", origin: origin) == .allow, "\(origin)")
+    /// The loop says that the program in front was named, by the rule that closes programs.
+    @Test("the program that was named", arguments: [RequestSpeaker.person, .caller, .anyone])
+    func named(speaker: RequestSpeaker) {
+        for origin in [ActionOrigin.fastPath, .planner] {
+            let field = Aside.element(.group, in: Aside.weather)
+            #expect(Aside.verdict(Self.quit, on: field, in: Aside.weather, by: speaker, said: "Fecha o clima.", origin: origin) { $0.isNamedToClose = true } == .allow)
+            #expect(Aside.verdict(Aside.key(.w, [.command]), on: field, in: Aside.weather, by: speaker, said: "Fecha o clima.", origin: origin) {
+                $0.isNamedToClose = true
+            } == .allow)
         }
-        // Another program in front is no browser.
-        #expect(Aside.verdict(Self.quit, on: Aside.element(.other, in: Aside.notes), in: Aside.notes, said: "Encerra o navegador.") == .confirm)
+        // With no words there is no order to go by, mark or not.
+        #expect(Aside.verdict(Self.quit, on: Aside.element(.group, in: Aside.weather), in: Aside.weather, said: nil) { $0.isNamedToClose = true } != .allow)
     }
 
-    /// The program by its own name.
-    @Test("by its own name", arguments: [RequestSpeaker.person, .caller, .anyone])
-    func ownName(speaker: RequestSpeaker) {
-        let group = Aside.element(.group, in: Aside.weather)
-        #expect(Aside.verdict(Self.quit, on: group, in: Aside.weather, by: speaker, said: "Fecha o clima.", origin: .fastPath, taint: .clean) == .allow)
-    }
-
-    /// A name said short or wrong: the loop says that it is of the program in front, by the rule that finds programs.
-    @Test("by the name the loop matched, in a terminal too", arguments: [ActionOrigin.fastPath, .planner])
-    func matchedName(origin: ActionOrigin) {
+    @Test("in a terminal too, and only by quitting it", arguments: [ActionOrigin.fastPath, .planner])
+    func terminal(origin: ActionOrigin) {
         let area = Aside.element(.textArea, in: Aside.ghostty)
-        func ghost(_ line: String? = nil, by speaker: RequestSpeaker = .anyone, asks: Set<ConfirmationCategory> = []) -> SafetyVerdictKind {
-            Aside.verdict(Self.quit, on: area, in: Aside.ghostty, by: speaker, said: "Encerra o ghost, por favor.", origin: origin, asks: asks) {
+        func ghost(_ line: String? = nil, key: Action = ClosingTheNamedProgramTests.quit, by speaker: RequestSpeaker = .anyone,
+                   asks: Set<ConfirmationCategory> = [.passwordManagersAndInstallers]) -> SafetyVerdictKind {
+            Aside.verdict(key, on: area, in: Aside.ghostty, by: speaker, said: "Encerra o ghost, por favor.", origin: origin, asks: asks) {
                 $0.isShellSurface = true
                 $0.isNamedToClose = true
                 $0.effectiveInput = line.map { EffectiveInputState(text: $0, isComplete: true) }
@@ -643,37 +627,54 @@ struct ClosingTheNamedProgramTests {
             // A line left half written is not run by the key.
             #expect(ghost("git push", by: speaker) == .allow, "\(speaker), with a line")
         }
+        // Cmd+W may close one tab with something running, and on a PC the terminal takes Ctrl+W as a word to erase.
+        #expect(ghost(key: Aside.key(.w, [.command])) == .confirm)
+        // The line about installers is on by default, and is kept.
+        #expect(ghost("brew install foo") == .confirm)
+        #expect(ghost("brew install foo", asks: []) == .allow)
         #expect(ghost("rm -rf /") == .block)
         #expect(ghost(by: .loudspeaker) == .confirm)
         #expect(ghost(by: .overheard) == .confirm)
-        // Who turned the line on is asked as before.
         #expect(ghost(asks: [.closeOrQuit]) == .confirm)
-        // And what is typed in the terminal asks as ever.
         #expect(Aside.verdict(Aside.key(.return), on: area, in: Aside.ghostty, said: "Encerra o ghost, por favor.", origin: origin) { $0.isShellSurface = true } == .confirm)
+    }
+
+    @Test("what the words in force ask to close")
+    func namesInForce() {
+        func names(_ said: String) -> [String] { ConfirmationCategoryPolicy.namesSaidToClose(in: said) }
+        #expect(names("Encerra o navegador.") == ["navegador"])
+        #expect(names("quit the browser") == ["browser"])
+        #expect(names("Fecha o Ghost, por favor.") == ["ghost"])
+        #expect(names("Fecha o groque bot.") == ["groque bot"])
+        for said in [
+            "Fecha.", "Fecha isso.", "Fecha o app.", "Fecha as notas.", "Fecha a aba.", "Fecha o navegador Firefox.", "Não fecha o Grok.",
+            "Fecha o Grok.\nNão fecha o Grok.", "«Fecha o Grok»", "Sai da conta.",
+        ] {
+            #expect(names(said).isEmpty, "\(said): \(names(said))")
+        }
     }
 
     @Test("and no other way to end something")
     func otherEnds() {
         let field = Aside.element(.textArea, in: Aside.grok)
-        func quit(_ said: String?, by speaker: RequestSpeaker = .anyone, taint: TaintState = Aside.read, injection: Double? = nil,
+        func quit(by speaker: RequestSpeaker = .anyone, taint: TaintState = Aside.read, injection: Double? = nil,
                   action: Action = ClosingTheNamedProgramTests.quit, in app: AppRef = Aside.grok, asks: Set<ConfirmationCategory> = [],
-                  origin: ActionOrigin = .planner) -> SafetyVerdictKind {
-            Aside.verdict(action, on: field, in: app, by: speaker, said: said, origin: origin, taint: taint, injection: injection, asks: asks)
+                  origin: ActionOrigin = .planner, named: Bool = true) -> SafetyVerdictKind {
+            Aside.verdict(action, on: field, in: app, by: speaker, said: "Fecha o clima.", origin: origin, taint: taint, injection: injection, asks: asks) {
+                $0.isNamedToClose = named
+            }
         }
-        #expect(quit("Fecha o Grok.") == .allow)
-        // Nobody named it.
-        for said in ["Fecha.", "Fecha isso.", "Fecha o app.", "Fecha o Notas.", "Não fecha o Grok.", nil] as [String?] {
-            #expect(quit(said) != .allow, "\(said ?? "nothing")")
-        }
-        #expect(quit("Fecha o Grok.", by: .loudspeaker) == .confirm)
-        #expect(quit("Fecha o Grok.", by: .overheard) == .confirm)
-        #expect(quit("Fecha o Grok.", taint: Aside.ordersOnScreen) != .allow)
-        #expect(quit("Fecha o Grok.", injection: 0.6) != .allow)
-        #expect(quit("Fecha o Grok.", origin: .untrusted) != .allow)
-        #expect(quit("Fecha o Grok.", asks: [.closeOrQuit]) == .confirm)
+        #expect(quit() == .allow)
+        #expect(quit(named: false) == .confirm)
+        #expect(quit(by: .loudspeaker) == .confirm)
+        #expect(quit(by: .overheard) == .confirm)
+        #expect(quit(taint: Aside.ordersOnScreen) != .allow)
+        #expect(quit(injection: 0.6) != .allow)
+        #expect(quit(origin: .untrusted) != .allow)
+        #expect(quit(asks: [.closeOrQuit]) == .confirm)
         // Throwing away what was not saved is another thing, and so is ending the session.
-        #expect(quit("Fecha o Grok.", action: Aside.key(.d, [.command])) != .allow)
-        #expect(quit("Fecha o loginwindow.", action: Self.quit, in: Aside.login) != .allow)
-        #expect(quit("Fecha o Grok.", action: Aside.key(.q, [.command, .shift])) != .allow)
+        #expect(quit(action: Aside.key(.d, [.command])) != .allow)
+        #expect(quit(in: Aside.login) != .allow)
+        #expect(quit(action: Aside.key(.q, [.command, .shift])) != .allow)
     }
 }
