@@ -45,12 +45,12 @@ struct KnownPlaceTests {
 
     private func runs(
         _ asked: ActionStep, _ speaker: RequestSpeaker, origin: ActionOrigin = .fastPath, on system: HostSystem = .mac, choices: ConfirmationPreferences = .default,
-        afterReadingTheScreen: Bool = false
+        afterReadingTheScreen: Bool = false, request: String = "abre"
     ) async -> Bool {
         let store = InMemoryConfirmationPreferencesStore(choices)
         let snapshot = AccessibilitySnapshot(app: front, windowTitle: "Entrada", elements: [], capturedAt: Date(timeIntervalSince1970: 0))
         var place = StepGateContext(snapshot: snapshot, focusedApp: front, screenTextInPrompt: origin == .planner || afterReadingTheScreen,
-                                    userRequestText: "abre", turnID: UUID(), speaker: speaker)
+                                    userRequestText: request, turnID: UUID(), speaker: speaker)
         // The key of "a pasta Downloads" goes to the file manager that the step before it brought to the front.
         if case .press = asked.action { place.frontApplicationWasOpenedByThisRequest = true }
         var step = asked
@@ -153,12 +153,25 @@ struct KnownPlaceTests {
 
     private func saved(_ json: String) throws -> ConfirmationPreferences { try JSONDecoder().decode(ConfirmationPreferences.self, from: Data(json.utf8)) }
 
-    /// Who spoke is one thing, and a model that has read the screen in this conversation is another: that rule stays as it was.
     @Test func afterAModelReadTheScreen() async throws {
-        let page = try #require(try await said("abre os ajustes de som").first), folder = try #require(try await said("abre a pasta Imagens").first)
-        for speaker in Self.everybody {
-            #expect(await !runs(page, speaker, afterReadingTheScreen: true), "\(speaker)")
-            #expect(await runs(folder, speaker, afterReadingTheScreen: true), "\(speaker)")
+        for asks in [false, true] {
+            let choices = ConfirmationPreferences(asksBefore: [], asksWithoutShortcut: asks)
+            for text in ["abre os ajustes de som", "open Privacy settings", "abre a pasta Imagens"] {
+                let step = try #require(try await said(text).first)
+                for speaker in [RequestSpeaker.person, .caller, .anyone] {
+                    for origin in [ActionOrigin.fastPath, .planner] {
+                        #expect(await runs(step, speaker, origin: origin, choices: choices, afterReadingTheScreen: true, request: text), "\(text) \(speaker) \(origin) \(asks)")
+                    }
+                    #expect(await !runs(step, speaker, origin: .untrusted, choices: choices, afterReadingTheScreen: true, request: text))
+                }
+            }
         }
+        let page = try #require(try await said("abre os ajustes de som").first)
+        for speaker in [RequestSpeaker.overheard, .loudspeaker] {
+            #expect(await !runs(page, speaker, afterReadingTheScreen: true))
+        }
+        #expect(await !runs(page, .anyone, origin: .planner, afterReadingTheScreen: true, request: "abre os ajustes de rede"))
+        let asking = ConfirmationPreferences(asksBefore: [.terminalAndSystemSettings])
+        #expect(await !runs(page, .anyone, choices: asking, afterReadingTheScreen: true, request: "abre os ajustes de som"))
     }
 }

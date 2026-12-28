@@ -233,6 +233,142 @@ struct SurfaceClassifierTests {
         #expect(SurfaceClassifier.isSystemSecurityDialog(owner: helper, snapshot: secureSheetSnap, targetElement: okBtn))
     }
 
+    /// A window of `app` with a dialog in it: what is around the dialog, the dialog, and what the dialog holds.
+    private func dialogScreen(
+        app: AppRef, title: String, around: String? = nil, dialog: (rawRole: String, subrole: String?, words: String),
+        message: String? = nil, buttons: [String]
+    ) -> (snapshot: AccessibilitySnapshot, buttons: [ScreenElement]) {
+        func element(_ id: String, _ role: ElementRole, _ raw: String, in parent: String?, subrole: String? = nil,
+                     title: String? = nil, value: String? = nil) -> ScreenElement {
+            var element = ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: raw, subrole: subrole, title: title,
+                                        value: value, actions: role == .button ? ["AXPress"] : [])
+            element.parent = parent.map { ElementID(rawValue: $0) }
+            return element
+        }
+        let pressed = buttons.enumerated().map { element("b\($0.offset)", .button, "AXButton", in: "dialog", title: $0.element) }
+        let elements = [element("window", .window, "AXWindow", in: nil, subrole: "AXStandardWindow"),
+                        element("tabs", .other, "AXTabGroup", in: "window"),
+                        element("around", .staticText, "AXStaticText", in: "tabs", value: around),
+                        element("dialog", .other, dialog.rawRole, in: "tabs", subrole: dialog.subrole, title: dialog.words),
+                        element("message", .staticText, "AXStaticText", in: "dialog", value: message)] + pressed
+        return (AccessibilitySnapshot(app: app, windowTitle: title, elements: elements, capturedAt: Date(timeIntervalSince1970: 1)), pressed)
+    }
+
+    @Test("A page's confirm is not a system request for what the page, its title or the browser's banner say")
+    func wordsAroundADialogAreNotItsOwn() {
+        let safari = app("com.apple.Safari", name: "Safari")
+        let screen = dialogScreen(
+            app: safari, title: "Política de privacidade",
+            around: "Safari. Desempenho mais rápido, maior proteção de privacidade e duração da bateria.",
+            dialog: ("AXGroup", "AXDialog", "Cancelar o pedido de ensaio 42?"), buttons: ["Cancelar", "OK"])
+        for button in screen.buttons {
+            #expect(!SurfaceClassifier.isSystemSecurityDialog(owner: safari, snapshot: screen.snapshot, targetElement: button))
+        }
+    }
+
+    @Test("A request for leave is still recognized by what the dialog holding the button says", arguments: [
+        ("AXGroup", "AXDialog", "Este site quer acesso à sua localização.", nil, ["Cancelar", "OK"]),
+        ("AXSheet", nil, "", "Digite a senha de administrador para continuar.", ["Cancelar", "OK"]),
+        ("AXSheet", nil, "", "O Safari precisa de autorização para gravar a tela.", ["Cancelar", "Continuar"]),
+        ("AXSheet", nil, "", "O site quer usar o microfone.", ["Não Permitir", "Permitir"]),
+        ("AXSheet", nil, "", "A page wants to use your camera.", ["Don't Allow", "Allow"]),
+    ] as [(String, String?, String, String?, [String])])
+    func theDialogsOwnRequestIsRecognized(rawRole: String, subrole: String?, words: String, message: String?, buttons: [String]) {
+        let safari = app("com.apple.Safari", name: "Safari")
+        let screen = dialogScreen(app: safari, title: "Exemplo", dialog: (rawRole, subrole, words), message: message, buttons: buttons)
+        for button in screen.buttons {
+            #expect(SurfaceClassifier.isSystemSecurityDialog(owner: safari, snapshot: screen.snapshot, targetElement: button))
+        }
+    }
+
+    @Test("A dialog that is the window read is named by the window's title")
+    func aDialogWindowIsReadWithItsTitle() {
+        let helper = app("com.apple.SomeSystemHelper", name: "SomeSystemHelper")
+        var window = ScreenElement(id: ElementID(rawValue: "w"), role: .window, rawRole: "AXWindow", subrole: "AXDialog")
+        var button = ScreenElement(id: ElementID(rawValue: "b"), role: .button, rawRole: "AXButton", title: "OK", actions: ["AXPress"])
+        window.parent = nil
+        button.parent = window.id
+        let snapshot = AccessibilitySnapshot(app: helper, windowTitle: "Autorização necessária", elements: [window, button],
+                                             capturedAt: Date(timeIntervalSince1970: 1))
+        #expect(SurfaceClassifier.isSystemSecurityDialog(owner: helper, snapshot: snapshot, targetElement: button))
+    }
+
+    /// One element of a window's tree: what it is, what holds it, and what it says.
+    private func node(_ id: String, _ raw: String, in parent: String?, subrole: String? = nil, title: String? = nil,
+                      value: String? = nil) -> ScreenElement {
+        let role: ElementRole = raw == "AXButton" ? .button : raw == "AXStaticText" ? .staticText : .other
+        var element = ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: raw, subrole: subrole, title: title,
+                                    value: value, actions: role == .button ? ["AXPress"] : [])
+        element.parent = parent.map { ElementID(rawValue: $0) }
+        return element
+    }
+
+    /// Whether pressing `pressed` in that window of `owner` is pressing in a request of the system.
+    private func isAsked(_ owner: AppRef, _ title: String, _ elements: [ScreenElement], pressing pressed: String) -> Bool {
+        let snapshot = AccessibilitySnapshot(app: owner, windowTitle: title, elements: elements, capturedAt: Date(timeIntervalSince1970: 1))
+        return SurfaceClassifier.isSystemSecurityDialog(owner: owner, snapshot: snapshot,
+                                                        targetElement: elements.first { $0.id.rawValue == pressed })
+    }
+
+    static let systemApps = [("com.apple.finder", "Finder"), ("com.apple.Safari", "Safari")]
+
+    @Test("The title of the system's dialog is read for a sheet in it that only has the button", arguments: systemApps,
+          [("Autorização necessária", "Continuar"), ("Authorization required", "Continue")])
+    func theOuterDialogsTitle(owner: (String, String), words: (title: String, button: String)) {
+        let elements = [node("w", "AXWindow", in: nil, subrole: "AXSystemDialog"), node("s", "AXSheet", in: "w"),
+                        node("b", "AXButton", in: "s", title: words.button)]
+        #expect(isAsked(app(owner.0, name: owner.1), words.title, elements, pressing: "b"))
+    }
+
+    @Test("The sheet's message is read for a group of buttons in it", arguments: systemApps,
+          [("Acesso à pasta Documentos", "Continuar"), ("Access to the Documents folder", "Continue")])
+    func theSheetsMessage(owner: (String, String), words: (message: String, button: String)) {
+        let elements = [node("w", "AXWindow", in: nil, subrole: "AXStandardWindow"), node("s", "AXSheet", in: "w"),
+                        node("m", "AXStaticText", in: "s", value: words.message),
+                        node("g", "AXGroup", in: "s", subrole: "AXApplicationAlert"), node("b", "AXButton", in: "g", title: words.button)]
+        #expect(isAsked(app(owner.0, name: owner.1), "Documentos", elements, pressing: "b"))
+    }
+
+    /// The reading stops at an ordinary window and at a page: their title says nothing of the dialog.
+    @Test func whatIsAroundAnOuterDialogIsNotRead() {
+        let safari = app("com.apple.Safari", name: "Safari")
+        let ordinary = [node("w", "AXWindow", in: nil, subrole: "AXStandardWindow"), node("s", "AXSheet", in: "w"),
+                        node("b", "AXButton", in: "s", title: "Continuar")]
+        #expect(!isAsked(safari, "Autorização necessária", ordinary, pressing: "b"))
+        let inPage = [node("w", "AXWindow", in: nil, subrole: "AXDialog"), node("p", "AXWebArea", in: "w"),
+                      node("s", "AXGroup", in: "p", subrole: "AXDialog"), node("b", "AXButton", in: "s", title: "Continuar")]
+        #expect(!isAsked(safari, "Autorização necessária", inPage, pressing: "b"))
+    }
+
+    /// "Fechar o documento?", with nothing about leave in it.
+    private func closing(_ question: String, _ button: String, also: [ScreenElement]) -> [ScreenElement] {
+        [node("w", "AXWindow", in: nil, subrole: "AXStandardWindow"), node("s", "AXSheet", in: "w"),
+         node("q", "AXStaticText", in: "s", value: question), node("ok", "AXButton", in: "s", title: button)] + also
+    }
+
+    @Test("A button or a password field outside the sheet does not make its question a request for leave", arguments: systemApps,
+          [("Fechar o documento?", "OK", "Permitir"), ("Close the document?", "OK", "Allow")])
+    func whatIsOutsideTheSheet(owner: (String, String), words: (question: String, button: String, outside: String)) {
+        let ref = app(owner.0, name: owner.1)
+        for outside in [node("x", "AXButton", in: "w", title: words.outside), node("x", "AXSecureTextField", in: "w")] {
+            #expect(!isAsked(ref, "Documento", closing(words.question, words.button, also: [outside]), pressing: "ok"), "\(outside.rawRole)")
+        }
+        // Another alert in the sheet says what it is about, and the sheet's button does not answer it.
+        let other = [node("a", "AXGroup", in: "s", subrole: "AXApplicationAlert"),
+                     node("t", "AXStaticText", in: "a", value: "Acesso à pasta Documentos. Access to the Documents folder.")]
+        #expect(!isAsked(ref, "Documento", closing(words.question, words.button, also: other), pressing: "ok"))
+    }
+
+    @Test("A secure field in the sheet, or the one pressed, is still protected", arguments: systemApps)
+    func aSecureFieldStillCounts(owner: (String, String)) {
+        let ref = app(owner.0, name: owner.1)
+        let inside = closing("Fechar o documento?", "OK", also: [node("f", "AXSecureTextField", in: "s")])
+        #expect(isAsked(ref, "Documento", inside, pressing: "ok"))
+        let outside = closing("Fechar o documento?", "OK", also: [node("f", "AXSecureTextField", in: "w")])
+        let snapshot = AccessibilitySnapshot(app: ref, windowTitle: "Documento", elements: outside, capturedAt: Date(timeIntervalSince1970: 1))
+        #expect(SurfaceClassifier.isSystemSecurityDialog(owner: ref, snapshot: snapshot, targetElement: outside.last, isSecureField: true))
+    }
+
     @Test("Apple Passwords classifies as password manager surface")
     func applePasswordsSurface() {
         #expect(SurfaceClassifier.isPasswordManagerSurface(app: app("com.apple.Passwords", name: "Passwords")))

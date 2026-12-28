@@ -124,7 +124,8 @@ final class VoiceEvidence: @unchecked Sendable {
     private static let longestVoice = 12
     /// 3 s.
     private static let forgottenAfter = 188
-    private static let recent = Int(secondsAtRest * EchoCanceller.sampleRate) / block
+    /// Blocks kept while the audio is not needed.
+    private let recent: Int
     /// Silence asked for before the words, 0.4 s: an echo comes up to 0.3 s after what was played.
     private static let silenceBefore = 25
     /// The same where nobody knows how late the sound comes out: 3 s.
@@ -170,7 +171,10 @@ final class VoiceEvidence: @unchecked Sendable {
     private var unkept = forgottenAfter
     private var nextFollowsSilence = false
 
-    init(keepsAudio: Bool = true) { keeps = keepsAudio }
+    init(keepsAudio: Bool = true, secondsAtRest: Double = VoiceEvidence.secondsAtRest) {
+        keeps = keepsAudio
+        recent = Int(secondsAtRest * EchoCanceller.sampleRate) / Self.block
+    }
 
     // MARK: - From the microphone
 
@@ -182,7 +186,7 @@ final class VoiceEvidence: @unchecked Sendable {
             let isKnown = isKnown && reference != nil
             if !keeps {
                 unkept += 1
-                let old = blocks.count - Self.recent
+                let old = blocks.count - recent
                 if old > 0, unkept >= Self.forgottenAfter {
                     for index in (unkept == Self.forgottenAfter ? 0 : old - 1)..<old { blocks[index].forget() }
                 }
@@ -338,12 +342,7 @@ final class VoiceEvidence: @unchecked Sendable {
         }
         guard rest.contains(where: { abs($0) > Self.quietest }), reference.contains(where: { $0 != 0 }), let inverse = Self.longInverse,
               let a = Self.flat(reference, longer: Self.longer), let b = Self.flat(rest, longer: Self.longer) else { return nil }
-        let real = vDSP.add(vDSP.multiply(a.real, b.real), vDSP.multiply(a.imaginary, b.imaginary))
-        let imaginary = vDSP.subtract(vDSP.multiply(a.real, b.imaginary), vDSP.multiply(a.imaginary, b.real))
-        var outReal = [Float](repeating: 0, count: size), outImaginary = outReal
-        vDSP_DFT_Execute(inverse, real, imaginary, &outReal, &outImaginary)
-        let lags = 0..<start
-        let power = vDSP.add(vDSP.square(outReal[lags]), vDSP.square(outImaginary[lags]))
+        let power = Self.correlation(a, b, inverse: inverse, lags: 0..<start)
         let peak = vDSP.indexOfMaximum(power), mean = vDSP.mean(power)
         guard mean > 0 else { return nil }
         guard 10 * log10(peak.1 / mean) >= Self.delayFound else { return (nil, 0) }
@@ -357,6 +356,53 @@ final class VoiceEvidence: @unchecked Sendable {
         let swing = vDSP.add(-vDSP.mean(heard), heard), swingPlayed = vDSP.add(-vDSP.mean(played), played)
         let rhythm = vDSP.dot(swing, swingPlayed) / (vDSP.sumOfSquares(swing) * vDSP.sumOfSquares(swingPlayed) + 1e-9).squareRoot()
         return (Double(peak.0) / EchoCanceller.sampleRate, rhythm)
+    }
+
+    /// Whether any of what played since `from` is in what the microphone had from then to the last word, at any delay that
+    /// fits there, in each channel and in their sum. Nil when it cannot be told: not all of that time is kept, or less than
+    /// a second of it before the words had a sound to be heard.
+    func hearsWhatPlayed(ofWordsAt times: [UInt64], since from: Double) -> Bool? {
+        guard let earliest = times.min(), let latest = times.max() else { return nil }
+        let own = sentOut
+        guard let first = own.firstIndex(where: { ($0.end ?? 0) > from }),
+              let start = own[first].end, start - Self.nanosPerBlock <= from + Self.gapAllowed else { return nil }
+        let all = Array(own[first...].prefix { ($0.end ?? .infinity) - Self.nanosPerBlock < Double(latest) })
+        guard let end = all.last?.end, end >= Double(latest) - Self.gapAllowed,
+              abs(end - start - Double(all.count - 1) * Self.nanosPerBlock) < Self.gapAllowed,
+              all.count + Self.searched <= Self.widest * Self.size / Self.block, !all.contains(where: \.isGone),
+              Double(all.count { $0.left.isEmpty && !$0.playsNothing }) <= Self.missingAllowed * Double(all.count) else { return nil }
+        // A voice may begin a little before the time of its word.
+        let words = all.firstIndex { ($0.end ?? 0) > Double(earliest) - 0.3e9 } ?? all.count
+        guard all[..<words].count(where: { block in block.left.contains { $0 != 0 } || block.right.contains { $0 != 0 } })
+                >= Int(EchoCanceller.sampleRate) / Self.block else { return nil }
+        let size = Self.size * Self.widest
+        var left = [Float](repeating: 0, count: size), right = left
+        for (index, block) in all.enumerated() where !block.left.isEmpty {
+            left.replaceSubrange(index * Self.block ..< (index + 1) * Self.block, with: block.left)
+            right.replaceSubrange(index * Self.block ..< (index + 1) * Self.block, with: block.right)
+        }
+        // The sum of two channels that differ may have nothing of what one of them has.
+        let references = (left == right ? [left] : [left, right, vDSP.add(left, right)]).compactMap { Self.flat($0, longer: Self.widest) }
+        guard !references.isEmpty, let inverse = Self.widestInverse else { return nil }
+        // The words by themselves, where a short copy shows best, and then what was heard before them.
+        for part in [words..<all.count, 0..<words] {
+            for upper in stride(from: part.upperBound, to: part.lowerBound, by: -Self.searched) {
+                let segment = max(part.lowerBound, upper - Self.searched)..<upper
+                var rest = [Float](repeating: 0, count: size)
+                for index in segment where !all[index].rest.isEmpty {
+                    rest.replaceSubrange(index * Self.block ..< (index + 1) * Self.block, with: all[index].rest)
+                }
+                guard rest.contains(where: { abs($0) > Self.quietest }) else { continue }
+                guard let heard = Self.flat(rest, longer: Self.widest) else { return nil }
+                for reference in references {
+                    // No later than the words: nothing comes out before it is played.
+                    let power = Self.correlation(reference, heard, inverse: inverse, lags: 0 ..< upper * Self.block)
+                    let mean = vDSP.mean(power)
+                    if mean > 0, 10 * log10(vDSP.indexOfMaximum(power).1 / mean) >= Self.traceFound { return true }
+                }
+            }
+        }
+        return false
     }
 
     /// Judges the whole of the words, by when each one started and when the last one ended (`Transcript.wordTimes`). One
@@ -504,9 +550,29 @@ final class VoiceEvidence: @unchecked Sendable {
     /// Decibels over the mean of all the lags. Chance gives 10 to 12 in so many.
     private static let delayFound: Float = 17
 
+    /// The same for ``hearsWhatPlayed(ofWordsAt:since:)``, sixteen times as long, 16 s: all it looks in and, at most ``searched``
+    /// blocks of the microphone at a time, what it looks for.
+    private static let widest = 16
+    nonisolated(unsafe) private static let widestForward = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(size * widest), .FORWARD)
+    nonisolated(unsafe) private static let widestInverse = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(size * widest), .INVERSE)
+    /// 5 s.
+    private static let searched = 312
+    /// Decibels over the mean for one of what played to be taken as found there, in so many lags of a voice: what chance gives
+    /// reaches 17, and a copy a second late or more was 19 or more, mostly over 27.
+    private static let traceFound: Float = 18
+
     private struct Spectrum {
         var real: [Float]
         var imaginary: [Float]
+    }
+
+    /// How strong the correlation of `b` with `a` is at each of `lags` samples after it.
+    private static func correlation(_ a: Spectrum, _ b: Spectrum, inverse: OpaquePointer, lags: Range<Int>) -> [Float] {
+        let real = vDSP.add(vDSP.multiply(a.real, b.real), vDSP.multiply(a.imaginary, b.imaginary))
+        let imaginary = vDSP.subtract(vDSP.multiply(a.real, b.imaginary), vDSP.multiply(a.imaginary, b.real))
+        var outReal = [Float](repeating: 0, count: a.real.count), outImaginary = outReal
+        vDSP_DFT_Execute(inverse, real, imaginary, &outReal, &outImaginary)
+        return vDSP.add(vDSP.square(outReal[lags]), vDSP.square(outImaginary[lags]))
     }
 
     /// How clearly what is left is the reference some milliseconds later: the peak of their correlation, in decibels
@@ -556,7 +622,7 @@ final class VoiceEvidence: @unchecked Sendable {
 
     /// The spectrum with every part of the band as strong as the others, so that a vowel does not hide the rest.
     private static func flat(_ samples: [Float], longer: Int = 1) -> Spectrum? {
-        guard let forward = longer == 1 ? forward : longForward else { return nil }
+        guard let forward = longer == 1 ? forward : longer == widest ? widestForward : longForward else { return nil }
         let size = size * longer, band = band.lowerBound * longer..<band.upperBound * longer, smoothing = smoothing * longer
         let silence = [Float](repeating: 0, count: size)
         var real = silence, imaginary = silence

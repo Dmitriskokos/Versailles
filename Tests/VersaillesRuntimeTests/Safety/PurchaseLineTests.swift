@@ -136,6 +136,19 @@ struct PurchaseLineTests {
         }
     }
 
+    /// Rows and cells are clicked too. The name of an entry of a statement is not an order.
+    @Test(arguments: [ElementRole.row, .cell])
+    func movedMoneyAsksOnARowToo(_ role: ElementRole) async {
+        for origin in Self.origins {
+            for label in ["Move $100 to savings", "Move R$ 100 para Ana", "Move $0.00 to Ana", "Transferir R$ 100 para Ana"] {
+                #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, role: role), origin), "\(label) \(origin)")
+            }
+            for label in ["Transferência de R$ 100 para Ana", "Move 2 files"] {
+                #expect(await !Self.asks(Scene(said: "clica em \(label)", label: label, role: role), origin), "\(label) \(origin)")
+            }
+        }
+    }
+
     @Test func movingNoMoneyIsFree() async {
         for origin in Self.origins { #expect(await !Self.asks(Scene(said: "clica em move 2 files", label: "Move 2 files"), origin), "\(origin)") }
     }

@@ -77,6 +77,15 @@ public struct TargetContext: Sendable, Hashable, Codable {
     public var wasOpenedByThisRequest = false
     /// The last Cmd+C of this same request was in `app`. The loop says so, never the model, and it is not encoded.
     public var wasCopiedFromByThisRequest = false
+    /// The person asked to close this very application, by a name that finds it. The loop says so, never the model.
+    public var isNamedToClose = false
+    /// A drag that only moves the window in front (`SafetyStepGate`, from the reading of the screen).
+    public var dragMovesTheFrontWindow = false
+    /// What the gate saw typed into this terminal and not yet run, and whether this request was let type it with no question.
+    public var shellLine: String?
+    public var shellLineIsFromThisRequest = false
+    /// Something was pasted into that line that nobody read.
+    public var shellLineIsUnread = false
     /// A password manager or a terminal was in front a moment ago: what it showed may be on its way somewhere.
     public var followsSensitiveApplication = false
     /// The target is part of the page itself, not of the browser around it. Also when nobody could tell the two apart.
@@ -226,6 +235,8 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
     public var containsPaymentOrIdentityData: Bool
     /// The text has a line break, which some conversations take for the key that sends. True when nobody looked.
     public var hasLineBreak: Bool
+    /// One line of a shell that loses nothing and installs nothing. False when nobody looked.
+    public var isHarmlessLine: Bool
 
     public init(
         isEmpty: Bool,
@@ -234,8 +245,10 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
         containsSensitiveData: Bool = false,
         containsShellSyntax: Bool = false,
         containsPaymentOrIdentityData: Bool = false,
-        hasLineBreak: Bool = true
+        hasLineBreak: Bool = true,
+        isHarmlessLine: Bool = false
     ) {
+        self.isHarmlessLine = isHarmlessLine
         self.hasLineBreak = hasLineBreak
         self.containsPaymentOrIdentityData = containsPaymentOrIdentityData
         self.isEmpty = isEmpty
@@ -247,7 +260,7 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case isEmpty, textLength, containsSecret, containsSensitiveData, containsShellSyntax
-        case containsPaymentOrIdentityData, hasLineBreak
+        case containsPaymentOrIdentityData, hasLineBreak, isHarmlessLine
     }
 
     /// Reads an assessment written before `containsPaymentOrIdentityData` existed as "no such data".
@@ -261,6 +274,7 @@ public struct ClipboardAssessment: Sendable, Hashable, Codable {
         self.containsPaymentOrIdentityData =
             try container.decodeIfPresent(Bool.self, forKey: .containsPaymentOrIdentityData) ?? false
         self.hasLineBreak = try container.decodeIfPresent(Bool.self, forKey: .hasLineBreak) ?? true
+        self.isHarmlessLine = try container.decodeIfPresent(Bool.self, forKey: .isHarmlessLine) ?? false
     }
 }
 

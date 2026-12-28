@@ -60,6 +60,30 @@ import WinSDK
         #expect(await launch().opening(bench.store, bench.secrets, shortcutWorks: true) == .bar)
     }
 
+    /// A file written only to keep a choice sent Settings to the welcome, while opening the app knew better: General was never reached.
+    @Test func settingsAndOpeningAgreeOnAWelcomeLeftHalfway() async throws {
+        let cases: [(saved: [ConfiguredProvider], state: OnboardingState, isHalfway: Bool)] = [
+            ([Self.answering], OnboardingState(), false),
+            ([], OnboardingState(fastPathOnlyUserChoice: true), false),
+            ([], OnboardingState(), true),
+            ([Self.voice], OnboardingState(), true),
+            ([Self.answering], OnboardingState(welcomeAcknowledged: true), true),
+            ([Self.answering], OnboardingState(currentStep: .providers), true),
+            ([], OnboardingState(currentStep: .completed), false),
+        ]
+        for (number, (saved, state, isHalfway)) in cases.enumerated() {
+            let bench = try Bench(saved: saved)
+            defer { bench.end() }
+            if let ref = saved.first?.secretRef { try await bench.secrets.setSecret(Secret("inventada"), for: ref) }
+            try await bench.settings.onboardingStore.save(state)
+            let opens = await launch().opening(bench.store, bench.secrets, shortcutWorks: true)
+            await bench.settings.start()
+            await bench.settings.show()
+            #expect((opens == .welcome) == isHalfway, "opening, case \(number)")
+            #expect(await bench.settings.welcome == isHalfway, "Settings, case \(number)")
+        }
+    }
+
     @Test func settingsThatCannotBeReadAreShown() async throws {
         let bench = try Bench(saved: [Self.answering])
         defer { bench.end() }

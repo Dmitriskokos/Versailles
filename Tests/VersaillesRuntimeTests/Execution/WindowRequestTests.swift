@@ -21,9 +21,9 @@ struct WindowRequestTests {
     private static let front = AppRef(bundleID: "com.example.lumora", name: "Lumora", pid: 7)
 
     /// The same requests on every system, by the names of the Mac's keys.
-    private func lines(_ request: String) -> [String]? {
+    private func lines(_ request: String, front: AppRef = front, applications: CitedApplicationFinder = finder) -> [String]? {
         func lines(on system: HostSystem) -> [String]? {
-            WindowRequest.actions(for: request, front: Self.front, applications: Self.finder, on: system)?.compactMap { try? $0.line(on: system) }
+            WindowRequest.actions(for: request, front: front, applications: applications, on: system)?.compactMap { try? $0.line(on: system) }
         }
         let onAMac = lines(on: .mac)
         #expect(lines(on: .windows) == onAMac?.map(Self.onWindows), "\(request)")
@@ -206,23 +206,102 @@ struct WindowRequestTests {
     ])
     func nearMisses(_ request: String) { #expect(lines(request) == nil) }
 
+    // MARK: "Ele", "it"
+
+    @Test("With nothing named, \"ele\" and \"it\" are the window in front", arguments: [
+        ("Coloca ele na direita.", right), ("Coloca ele na esquerda.", left), ("coloque ele à direita", right), ("põe ela pra esquerda", left),
+        ("bota ele na direita", right), ("joga ela pra direita", right), ("deixa ele na direita", right), ("arrasta ele para a direita", right),
+        ("move ela à esquerda", left), ("manda ele pra direita", right), ("E coloca ele à direita.", right), ("e coloca ele na direita", right), ("e deixa ele na esquerda", left), ("pode colocar ele na direita, por favor", right),
+        ("coloca ele na direita?", right), ("coloca ele na direita, não, na esquerda", left), ("coloca ele na metade direita da tela", right),
+        ("put it on the right", right), ("move it to the left", left), ("can you drag it to the right", right), ("And put it on the left.", left),
+        // Dragging says it with no object at all.
+        ("arrasta para a direita", right), ("Arrasta pra esquerda.", left), ("arraste para a direita", right), ("pode arrastar pra direita", right),
+        ("drag to the left", left),
+    ])
+    func theFrontByAPronoun(_ request: String, _ expected: String) { #expect(lines(request) == [expected]) }
+
+    @Test("The pronoun goes to every place", arguments: WindowPlace.allCases)
+    func theFrontAnywhere(_ place: WindowPlace) {
+        let expected = [place == .left ? Self.left : place == .right ? Self.right : Self.named(place)]
+        // "Em cima" and "at the top" alone may be of a list or of a page: the half of the screen is said.
+        #expect(lines("coloca ele \(place == .top ? "na metade de cima" : place.said(english: false))") == expected)
+        #expect(lines("put it \(place == .top ? "on the top half" : place.said(english: true))") == expected)
+    }
+
+    @Test("A pronoun or a drag that says more than a place for the window goes to whoever reads the screen", arguments: [
+        "coloca ele na direita do texto", "coloca ele na esquerda da planilha", "coloca ele embaixo da tabela", "coloca ele em cima", "coloca ele no topo",
+        "coloca ele em cima do texto", "deixa ele em cima", "coloca ele na direita e escreve", "coloca ele e o texto na direita", "não coloca ele na direita",
+        "\"coloca ele na direita\"", "ele na direita", "ele ficou na direita", "abre ele na direita", "open it on the right", "passa ele pra esquerda",
+        "põe isso na direita", "put this on the right", "put it right", "put it at the top", "coloca na direita", "move to the right", "drag right",
+        "arrasta pra cima", "arrasta pra baixo", "arrasta o texto para a direita", "drag the file to the right", "arrasta para a direita da planilha",
+        // With no object, dragging says where to: "o da direita" is the thing dragged, and "da esquerda" where it comes from.
+        "arrasta o da direita", "arrasta da esquerda", "drag the right half",
+    ])
+    func notTheWindow(_ request: String) { #expect(lines(request) == nil) }
+
+    // MARK: An application called by a piece of its name
+
+    private static let pieces = InstalledAppsCatalog(initialApps: [
+        app("Lumora", "com.example.lumora"), app("Ventaniax", "com.example.wind"),
+        app("Maresia Nova", "com.example.tide.new"), app("Maresia Velha", "com.example.tide.old"),
+    ])
+    private static let windy = AppRef(bundleID: "com.example.wind", name: "Ventaniax", pid: 11)
+    private static let piecesFinder = CitedApplicationFinder(applications: pieces, openBundleIDs: { ["com.example.lumora"] })
+
+    @Test("Asked to open and place it, a piece of the name is enough where it is enough to open", arguments: [
+        ("Abre o ventania e coloca ele à direita.", right), ("Abre o ventania e deixe ele na direita.", right), ("abre o ventania na esquerda", left),
+        ("open ventania and put it on the left", left), ("abre o ventan e depois põe a janela na direita", right), ("open the ventan and put it on the left", left),
+    ])
+    func openedByAPiece(_ request: String, _ placed: String) {
+        #expect(lines(request, applications: Self.piecesFinder) == ["open \"Ventaniax\"", placed])
+        #expect(lines(request, front: Self.windy, applications: Self.piecesFinder) == [placed], "in front already")
+    }
+
+    /// Nil: asked to open it, the grammar asks which one, or knows none.
+    @Test("Who places the window finds what who opens finds, and nothing more", arguments: [
+        ("ventania", "Ventaniax"), ("ventan", "Ventaniax"), ("maresia", nil), ("zumbido", nil), ("app do meu ventan", nil), ("meu ventan", nil),
+    ] as [(String, String?)])
+    func theSameAsTheOpening(_ name: String, _ found: String?) {
+        let now = Date()
+        let opening = FastPathEngine(appResolver: Self.pieces, system: .mac).evaluate(
+            transcript: Transcript(id: UUID(), text: "abre o \(name)", isFinal: true, locale: "pt-BR", startedAt: now, updatedAt: now, providerID: "test", origin: .shortcut),
+            sessionOpen: true, snapshot: nil, lastActionLine: nil)
+        #expect(opening.actions == (found.map { [.openApplication(name: $0)] } ?? []))
+        #expect(lines("abre o \(name) na direita", applications: Self.piecesFinder) == found.map { ["open \"\($0)\"", Self.right] })
+    }
+
+    @Test("A piece of a name is no name where nothing is asked to open", arguments: [
+        "põe o ventania na direita", "esconde o ventan", "o ventania na esquerda",
+    ])
+    func aPieceAlone(_ request: String) { #expect(lines(request, applications: Self.piecesFinder) == nil) }
+
     // MARK: The turn
 
-    private static func screen(focused: Bool = true) -> AccessibilitySnapshot {
+    private static func screen(focused: Bool = true, front: AppRef = front) -> AccessibilitySnapshot {
         let field = ScreenElement(id: ElementID(rawValue: "e1"), role: .textArea, rawRole: "AXTextArea", label: "Texto", isFocused: true, app: front)
         return AccessibilitySnapshot(app: front, elements: focused ? [field] : [], capturedAt: Date(timeIntervalSince1970: 0),
                                      focusedElement: focused ? field.id : nil)
     }
 
-    private func route(_ request: String, menu: Menu?, on system: HostSystem = .mac) async throws -> (decision: RouteDecision, modelCalls: Int) {
-        let generator = FakeGeneratorProvider(events: [.textDelta("done\n"), .finished(GenerationUsage(model: "fake", total: .zero))])
-        var engine = TurnRouterEngine(fastPath: FastPathEngine(system: system), generator: generator,
+    /// The router of the application, which knows what is installed, with `front` on the screen.
+    private static func engine(_ installed: InstalledAppsCatalog, front: AppRef, generator: FakeGeneratorProvider, on system: HostSystem) -> TurnRouterEngine {
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: installed, system: system), generator: generator,
                                       plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
-        engine.citedApplications = Self.finder
+        engine.citedApplications = CitedApplicationFinder(applications: installed, openBundleIDs: { Set([front.bundleID].compactMap { $0 }) })
+        return engine
+    }
+
+    private func route(_ request: String, menu: Menu?, on system: HostSystem = .mac, installed: InstalledAppsCatalog? = nil, front: AppRef = front) async throws
+        -> (decision: RouteDecision, modelCalls: Int) {
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n"), .finished(GenerationUsage(model: "fake", total: .zero))])
+        var engine = installed.map { Self.engine($0, front: front, generator: generator, on: system) } ?? TurnRouterEngine(
+            fastPath: FastPathEngine(system: system), generator: generator,
+            plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux)))
+        if installed == nil { engine.citedApplications = Self.finder }
         engine.menuCommand = menu
         var transcript = RoutingFixtures.transcript(request)
-        transcript.origin = .typed
-        let decision = try await engine.route(transcript: transcript, snapshot: Self.screen(), screenImage: nil,
+        transcript.origin = installed == nil ? .typed : .shortcut
+        let decision = try await engine.route(transcript: transcript, snapshot: Self.screen(front: front), screenImage: nil,
                                               context: RouterSessionContext(sessionOpen: true), speculated: nil)
         return (decision, generator.recordedRequests().count)
     }
@@ -239,6 +318,117 @@ struct WindowRequestTests {
             #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath } && routed.modelCalls == 0)
             #expect(steps.compactMap { try? $0.action.line(on: system) } == (system == .windows ? expected.map(Self.onWindows) : expected))
         }
+    }
+
+    /// Each of these went to the model, which dragged the window: it moved and stayed small. A place for the window also sizes it.
+    private static let asSaid: [(request: String, front: AppRef, opens: String?, place: WindowPlace)] = [
+        ("Abre o ventania e coloca ele à direita.", front, "Ventaniax", .right),
+        ("Coloca ele na esquerda.", AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 9), nil, .left),
+        ("Coloca ele na direita.", front, nil, .right),
+        ("Abre o ventania e deixe ele na direita.", front, "Ventaniax", .right),
+        ("Coloca ele na direita.", windy, nil, .right),
+    ]
+
+    @Test("A whole turn asks no model, and its step is the place of the window", arguments: asSaid.indices)
+    func aWholeTurn(_ index: Int) async throws {
+        let said = Self.asSaid[index], generator = FakeGeneratorProvider(events: [.textDelta("done\n")]), executor = FakeStepExecutor()
+        let coordinator = SessionCoordinator(
+            dependencies: .init(router: InvokedRouter(engine: Self.engine(Self.pieces, front: said.front, generator: generator, on: .mac),
+                                                      agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
+                                gate: FakeStepGate(), executor: executor, observer: FakeObserver(snapshot: Self.screen(front: said.front)),
+                                voice: FakeVoiceIO(), overlay: FakeOverlay(), journal: ActionJournal(), eventBus: EventBus()),
+            applicationResolver: Self.pieces, system: .mac)
+        var transcript = RoutingFixtures.transcript(said.request)
+        transcript.origin = .shortcut
+        await coordinator.runTurn(transcript: transcript)
+        let place = try Action.press(#require(said.place.keys(on: .mac)))
+        #expect(await executor.executedSteps.map(\.action) == (said.opens.map { [.openApplication(name: $0)] } ?? []) + [place])
+        #expect(generator.recordedRequests().isEmpty)
+        await coordinator.stop()
+    }
+
+    /// The grammar opens the application and leaves the rest, which only places its window: read here again, with it in front.
+    /// What brings the application forward, or never does.
+    private actor Coming: FrontApplicationWaiting {
+        private(set) var asked: [AppRef] = []
+        private let arrive: @Sendable (AppRef) async -> Bool
+        init(_ arrive: @escaping @Sendable (AppRef) async -> Bool) { self.arrive = arrive }
+        func waitUntilFront(_ app: AppRef, timeout: Duration) async -> Bool {
+            asked.append(app)
+            return await arrive(app)
+        }
+    }
+
+    /// "Abre o ventania", a pause, "e coloca ele na direita": another application may be in front by then.
+    @Test("Said after its opening ran, \"ele\" is what was opened, and nothing moves until that is in front",
+          arguments: [true, false], ["comes", "never comes", "is there"].flatMap { [($0, ""), ($0, "Lumora"), ($0, "lumora")] })
+    func saidAfterTheOpening(_ inOneSession: Bool, _ scene: (opened: String, another: String)) async throws {
+        // In small letters it is read only by who knows that application is open: the wait does not hang on that.
+        let (opened, another) = scene, andAnother = !another.isEmpty
+        let observer = FakeObserver(snapshot: Self.screen()), menu = Menu(.pressed), generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        let coming = Coming { app in
+            if opened != "never comes" { await observer.setSnapshot(Self.screen(front: app)) }
+            return opened != "never comes"
+        }
+        let executor = FakeStepExecutor { step in
+            ActionExecutionResult(step: step, outcome: .success, duration: .zero,
+                                  openedApplication: step.action == .openApplication(name: "Ventaniax") ? Self.windy
+                                      : step.action == .openApplication(name: "Lumora") ? Self.front : nil, effectApplied: true)
+        }
+        var engine = Self.engine(Self.pieces, front: Self.front, generator: generator, on: .mac)
+        engine.menuCommand = menu
+        let router = InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in })
+        func session() -> SessionCoordinator {
+            SessionCoordinator(
+                dependencies: .init(router: router, gate: FakeStepGate(), executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: FakeOverlay(),
+                                    journal: ActionJournal(), eventBus: EventBus(), frontWaiter: coming),
+                applicationResolver: Self.pieces, system: .mac)
+        }
+        let first = session(), second = inOneSession ? first : session()
+        var beginning = RoutingFixtures.transcript("abre o ventania")
+        (beginning.origin, beginning.providerID) = (.shortcut, LiveSpeechCoordinator.clauseProviderID)
+        await first.runTurn(transcript: beginning)
+        if !inOneSession { await second.goesOn(with: first.lastTurnDid) }
+        await observer.setSnapshot(Self.screen(front: opened == "is there" ? Self.windy : Self.front))
+        // The second one is of the application that is in front meanwhile.
+        var rest = RoutingFixtures.transcript("e coloca ele na direita" + (andAnother ? " e o \(another) na esquerda" : ""))
+        (rest.origin, rest.providerID, rest.startedAt) = (.shortcut, "final-call", beginning.startedAt.addingTimeInterval(-1))
+        await second.runTurn(transcript: rest)
+
+        let open = Action.openApplication(name: "Ventaniax"), place = try Action.press(#require(WindowPlace.right.keys(on: .mac)))
+        let done = await executor.executedSteps.map { $0.action }
+        let other = andAnother && opened != "never comes"
+        let left = try Action.press(#require(WindowPlace.left.keys(on: .mac)))
+        #expect(done == [open] + (opened == "comes" ? [place] : []) + (other ? [.openApplication(name: "Lumora"), left] : []))
+        #expect(await coming.asked == (opened == "is there" ? [] : [Self.windy]) + (other ? [Self.front] : []))
+        // The menu is of the application it was said of, or of none.
+        let pressed = await menu.asked.map { $0.app.bundleID }
+        #expect(pressed == (opened == "is there" ? [Self.windy.bundleID] : []))
+        #expect(generator.recordedRequests().isEmpty)
+        for coordinator in [first, second] { await coordinator.stop() }
+    }
+
+    @Test("What is left after an opening is read again before any model", arguments: [
+        ("abre o ventania. coloca ele na direita", right), ("Abre o ventania e aí coloca ele na direita.", right),
+        ("abre o ventania e agora coloca a janela na esquerda", left), ("abre o ventan e então arrasta para a direita", right),
+    ])
+    func theRestAfterAnOpening(_ request: String, _ placed: String) async throws {
+        for system in HostSystem.allCases {
+            let routed = try await route(request, menu: nil, on: system, installed: Self.pieces)
+            guard case let .steps(steps, _, route) = routed.decision else { Issue.record("not local on \(system)"); continue }
+            #expect(route == .local && steps.allSatisfy { $0.origin == .fastPath } && routed.modelCalls == 0)
+            #expect(steps.compactMap { try? $0.action.line(on: system) } == ["open \"Ventaniax\"", system == .windows ? Self.onWindows(placed) : placed])
+        }
+    }
+
+    @Test("What is left and asks for more than the place of the window is for the model", arguments: [
+        "abre o ventania e aí coloca ele na direita do texto", "abre o ventania e aí coloca o título na direita",
+    ])
+    func theRestForTheModel(_ request: String) async throws {
+        guard case let .planned(stream, _) = try await route(request, menu: nil, installed: Self.pieces).decision else { Issue.record("placed"); return }
+        var told: [PlannedStep] = []
+        for try await step in stream { told.append(step) }
+        #expect(told.count == 1)
     }
 
     @Test("The window in front is placed by its menu, and what is left are steps", arguments: [
@@ -437,6 +627,116 @@ struct WindowRequestTests {
                                          requestText: "põe o Lumora na esquerda").verdict
         }
         for focused in [true, false] { #expect(verdict(.fastPath, focused: focused) == .allow && verdict(.planner, focused: focused) == .allow) }
+    }
+
+    // MARK: "Agora fecha ele"
+
+    private static let shell = AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 21)
+    private static let files = AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 22)
+    /// The programs as the app is put together: the system tells which ones are running.
+    private static let machine = DefaultBrowserApplicationResolver(
+        base: InstalledAppsCatalog(initialApps: [app("Terminal", "com.apple.Terminal"), app("Finder", "com.apple.finder"), app("Lumora", "com.example.lumora")]),
+        defaultBrowser: { nil }, isRunning: { _ in true })
+
+    private struct SilentMac: MediaPlaybackProbing {
+        func isAudioPlaying() async -> Bool? { false }
+        func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
+    }
+
+    /// Requests said one after the other with no shortcut, each in a session of its own, before the real gate with every confirmation line off.
+    private func converse(_ said: [(words: String, front: AppRef)], under element: ScreenElement? = nil, asks: Set<ConfirmationCategory> = []) async
+        -> (pressed: [String], questions: Int, models: Int) {
+        let observer = FakeObserver(snapshot: Self.read(Self.shell)), recent = RecentRequest(), overlay = LoopFakeOverlay(confirmationBehavior: .approve(delay: .zero))
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        let executor = FakeStepExecutor { step in
+            var opened: AppRef?
+            if case let .openApplication(name) = step.action { opened = [Self.shell, Self.files].first { $0.name == name } }
+            return ActionExecutionResult(step: step, outcome: .success, duration: .zero, openedApplication: opened, effectApplied: true)
+        }
+        for request in said {
+            var screen = Self.read(request.front)
+            if let element, request.words == said.last?.words { screen.elements.append(element) }
+            await observer.setSnapshot(screen)
+            let coordinator = SessionCoordinator(
+                dependencies: .init(
+                    router: InvokedRouter(engine: Self.engine(Self.machine, front: request.front, generator: generator), agent: AgentProcessIdentity(),
+                                          isOfOnePress: false, log: { _ in }),
+                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
+                    executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                    mediaPlayback: SilentMac(), recentRequest: recent),
+                applicationResolver: Self.machine, system: .mac)
+            var transcript = RoutingFixtures.transcript(request.words)
+            (transcript.origin, transcript.soundWhileSaid) = (.wakePhrase, false)
+            await coordinator.runTurn(transcript: transcript)
+            await coordinator.stop()
+        }
+        let pressed = await executor.executedSteps.compactMap { if case .press = $0.action { try? $0.action.line(on: .mac) } else { nil } }
+        return (pressed, await overlay.confirmationRequests.count, generator.recordedRequests().count)
+    }
+
+    private static func read(_ front: AppRef) -> AccessibilitySnapshot {
+        let area = ScreenElement(id: ElementID(rawValue: "e1"), role: .textArea, rawRole: "AXTextArea", frame: Rect(x: 0, y: 40, width: 600, height: 400),
+                                 isFocused: true, app: front)
+        return AccessibilitySnapshot(app: front, windowTitle: "projeto", elements: [area], capturedAt: Date(), truncated: false, focusedElement: area.id)
+    }
+
+    private static func engine(_ installed: any FastPathApplicationResolving, front: AppRef, generator: FakeGeneratorProvider) -> TurnRouterEngine {
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: installed, system: .mac), generator: generator,
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration()))
+        engine.citedApplications = CitedApplicationFinder(applications: installed, openBundleIDs: { Set([front.bundleID].compactMap { $0 }) })
+        return engine
+    }
+
+    private static let quit = "press cmd+q"
+
+    @Test("\"Fecha ele\" is the program the request before placed, quit with no model and no question", arguments: [
+        "Agora fecha ele.", "Fecha ele.", "fecha ela agora", "pode fechar ele", "encerra ele", "e fecha ele, por favor", "close it", "Now close it.", "quit it",
+    ])
+    func closesWhatWasPlaced(_ request: String) async {
+        let said = await converse([("Arrasta ele para a esquerda.", Self.shell), (request, Self.shell)])
+        #expect(said.pressed == [Self.left, Self.quit] && said.questions == 0 && said.models == 0, "\(said)")
+    }
+
+    @Test("Also what the request before opened, and the file manager only has its window closed")
+    func closesWhatWasOpened() async {
+        let terminal = await converse([("Abre o Terminal na direita.", Self.shell), ("agora fecha ele", Self.shell)])
+        #expect(terminal.pressed == [Self.right, Self.quit] && terminal.questions == 0 && terminal.models == 0, "\(terminal)")
+        let finder = await converse([("Abre o Finder na esquerda.", Self.files), ("fecha ele", Self.files)])
+        #expect(finder.pressed == [Self.left, "press cmd+w"] && finder.questions == 0 && finder.models == 0, "\(finder)")
+    }
+
+    @Test("Anything else is not quit by \"ele\"", arguments: [
+        "não fecha ele", "fecha ele não", "ele fecha às dez", "fecha isso", "fecha", "\"fecha ele\"", "fecha ele e o Lumora",
+    ])
+    func notAClose(_ request: String) async {
+        let said = await converse([("Arrasta ele para a esquerda.", Self.shell), (request, Self.shell)])
+        #expect(!said.pressed.contains(Self.quit), "\(said)")
+    }
+
+    @Test("\"Ele\" is nothing with no request before, another program in front, a dialog over it, or a request in between")
+    func noProgramToQuit() async {
+        let alone = await converse([("fecha ele", Self.shell)])
+        #expect(!alone.pressed.contains(Self.quit), "\(alone)")
+        let other = await converse([("Arrasta ele para a esquerda.", Self.shell), ("fecha ele", Self.front)])
+        #expect(!other.pressed.contains(Self.quit), "\(other)")
+        let sheet = ScreenElement(id: ElementID(rawValue: "s1"), role: .group, rawRole: "AXSheet", label: "Aviso", app: Self.shell)
+        let covered = await converse([("Arrasta ele para a esquerda.", Self.shell), ("fecha ele", Self.shell)], under: sheet)
+        #expect(!covered.pressed.contains(Self.quit), "\(covered)")
+        let between = await converse([("Arrasta ele para a esquerda.", Self.shell), ("que horas são", Self.shell), ("fecha ele", Self.shell)])
+        #expect(!between.pressed.contains(Self.quit), "\(between)")
+    }
+
+    @Test("With the line about closing on, it is still asked")
+    func keepsAskingWithTheLineOn() async {
+        let said = await converse([("Arrasta ele para a esquerda.", Self.shell), ("Agora fecha ele.", Self.shell)], asks: [.closeOrQuit])
+        #expect(said.questions == 1 && said.models == 0, "\(said)")
+    }
+
+    @Test("A dictated Enter is pressed with no model, also in a terminal", arguments: ["Aperta Enter.", "dá enter", "dá um enter", "press enter", "aperta o enter"])
+    func dictatedEnter(_ request: String) async {
+        let said = await converse([(request, Self.shell)])
+        #expect(said.pressed == ["press return"] && said.models == 0, "\(said)")
     }
 
     // MARK: The menu

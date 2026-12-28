@@ -43,6 +43,9 @@ public struct ScreenObserverConfiguration: Hashable, Sendable {
     /// Whether an active observation keeps the frame stream on. Off until its cost is measured: pictures are then
     /// captured when a snapshot needs one.
     public var streamsFrames = false
+    /// Whether a browser's picture is left out until the reading shows its page. Off where the capture paints over
+    /// what was not read; the Mac's paints nothing.
+    public var picturesWaitForPage = HostSystem.current == .mac
     /// Whether the ordinary wait ends at the first accessibility notification. Off in the app: the first one is often
     /// only the start of a change, so the wait runs to the ceiling and only `showsSettledChange` shortens it.
     public var notificationsEndWait = true
@@ -1839,6 +1842,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     ) async -> Bool {
         let app = snapshot.app
         guard !SurfaceClassifier.isPasswordManagerSurface(app: app) else { return false }
+        if configuration.picturesWaitForPage, Self.mayShowAPageNotRead(snapshot) { return false }
         let treeIsOwn = ObservationMetadataExtractor.isOwnVersailles(
             owner: app, ownProcessID: configuration.ownProcessID, ownBundleIdentifiers: ownBundleIdentifiers)
         func agrees(_ front: FrontmostResolution) -> Bool {
@@ -1858,6 +1862,38 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         if secureFocusKnown { return false }
         guard let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
         return !ObservationValuePolicy.isSecureSingleElement(focus)
+    }
+
+    /// A page on its way, however long it takes; or a browser's own bubble or dialog read alone, which says nothing
+    /// of the page behind it.
+    private static func mayShowAPageNotRead(_ snapshot: AccessibilitySnapshot) -> Bool {
+        guard KnownApplications.isBrowser(snapshot.app.bundleID) else { return false }
+        // A page already known, with nothing in it yet, is on its way whatever its bar says: erased, unreadable or with no field.
+        let isKnownPage = snapshot.pageFingerprint != nil && snapshot.elements.contains { $0.rawRole == "AXWebArea" }
+        if snapshot.isPageUnread || snapshot.showsNoPage && (isKnownPage || !hasNothingInItsAddressBar(snapshot)) { return true }
+        guard let root = snapshot.elements.first,
+              ["AXSheet", "AXPopover"].contains(root.rawRole)
+                || root.rawRole == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains(root.subrole)
+        else { return false }
+        return !snapshot.elements.contains { $0.rawRole == "AXWebArea" }
+    }
+
+    /// The bar is there with nothing written in it, as on the start page and in the settings: no page is behind those.
+    private static func hasNothingInItsAddressBar(_ snapshot: AccessibilitySnapshot) -> Bool {
+        var bar: Int?, hasBar = false
+        // The copy of the tree that goes to the model has each typed value hidden behind its length.
+        let nothing = ObservationValuePolicy.hiddenValueMarker(for: "")
+        for element in snapshot.elements {
+            if let depth = bar, element.depth <= depth { bar = nil }
+            if bar == nil, element.role == .toolbar {
+                bar = element.depth
+                hasBar = true
+            } else if bar != nil, [.textField, .comboBox].contains(element.role), let value = element.value,
+                      value != nothing, value.contains(where: { !$0.isWhitespace }) {
+                return false
+            }
+        }
+        return hasBar && !snapshot.truncated
     }
 
     private static func focusIsSecure(_ snapshot: AccessibilitySnapshot, _ values: ObservationValueClassification) -> Bool {

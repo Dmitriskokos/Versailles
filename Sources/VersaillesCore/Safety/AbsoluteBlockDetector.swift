@@ -80,7 +80,7 @@ public enum AbsoluteBlockDetector {
             reasons.append(.authenticationApproval)
         }
 
-        if target.isPasswordManagerSurface, isCredentialCaptureInPasswordManager(action, elementText: elementText) {
+        if target.isPasswordManagerSurface, isCredentialCaptureInPasswordManager(action, element: target.element, elementText: elementText) {
             reasons.append(.secretExfiltration)
             reasons.append(.credentialAutofill)
         }
@@ -222,11 +222,15 @@ public enum AbsoluteBlockDetector {
         }
     }
 
-    private static func isCredentialCaptureInPasswordManager(_ action: Action, elementText: String) -> Bool {
-        if case let .press(combo) = action, SafetyTextAnalysis.isCopy(combo) {
+    private static func isCredentialCaptureInPasswordManager(_ action: Action, element: ScreenElement?, elementText: String) -> Bool {
+        if case let .press(combo) = action, SafetyTextAnalysis.isCopy(combo) || SafetyTextAnalysis.isCut(combo) {
             return true
         }
-        let copyLike = elementText.contains("copy password") || elementText.contains("copiar senha")
+        if case let .performElementAction(_, name) = action, ["axcut", "cut", "cut:"].contains(SafetyTextAnalysis.normalized(name)) {
+            return true
+        }
+        let copyLike = SafetyTextAnalysis.isCutControl(element)
+            || elementText.contains("copy password") || elementText.contains("copiar senha")
             || elementText.contains("copy token") || elementText.contains("copiar token")
             || elementText.contains("reveal") || elementText.contains("mostrar senha")
             || elementText.contains("autofill") || elementText.contains("preencher senha") || elementText.contains("fill password")
@@ -262,6 +266,53 @@ public enum AbsoluteBlockDetector {
             reasons.append(.catastrophicDestruction)
         }
         return reasons
+    }
+
+    /// Programs that take something away for good, end what is running or change the system.
+    private static let takingAway: Set<String> = [
+        "tee", "set-content", "out-file",
+        "rm", "rmdir", "unlink", "srm", "dd", "shred", "truncate", "diskutil", "fdisk", "parted", "wipefs", "format", "diskpart", "su", "kill",
+        "killall", "pkill", "shutdown", "reboot", "halt", "poweroff", "logoff", "systemctl", "launchctl", "del", "erase", "rd", "ri", "reg",
+        "remove-item", "clear-content", "clc", "stop-process", "spps", "taskkill", "stop-computer", "restart-computer", "format-volume", "clear-disk",
+    ]
+
+    /// What a subcommand of any program says it does ("kubectl delete", "docker system prune", "npm publish").
+    private static let takingAwayWords: Set<String> = [
+        "rm", "remove", "delete", "destroy", "prune", "drop", "purge", "wipe", "uninstall", "publish",
+    ]
+    /// Programs that run the command that follows them, and are not unwrapped above (PowerShell only is with `-command`).
+    private static let runningAnother: Set<String> =
+        ["nice", "time", "timeout", "caffeinate", "watch", "stdbuf", "setsid", "ionice", "powershell", "pwsh"]
+
+    /// One line of a shell that loses nothing and installs nothing: what may be pasted into a terminal with nobody reading it.
+    public static func isHarmlessShellLine(_ text: String, on system: HostSystem = .current) -> Bool {
+        !text.contains(where: \.isNewline) && !cannotBeUndone(text, on: system) && !SafetyTextAnalysis.normalizedShell(text).contains("install")
+    }
+
+    /// Whether a command line may lose what does not come back, or change the system: asked about even with the terminal line off.
+    static func cannotBeUndone(_ command: String, on system: HostSystem) -> Bool {
+        command.split(whereSeparator: \.isNewline).map(String.init).contains { line in
+            // ">" writes over a file.
+            if SafetyTextAnalysis.normalizedShell(line).contains(">") || !shellAbsoluteBlockReasons(line, on: system).isEmpty
+                || pipelineInvokesShell(line, named: shells.union(powerShells), on: system)
+                || SafetyTextAnalysis.shellTokens(line).contains(where: ["sudo", "doas", "runas"].contains) { return true }
+            return invocations(in: line, on: system).contains { executable, arguments in
+                if executable.hasPrefix("mkfs") || takingAway.contains(executable)
+                    || arguments.contains(where: { takingAwayWords.contains($0) || $0.hasPrefix("--delete") })
+                    || runningAnother.contains(executable) && arguments.contains(where: takingAway.contains) { return true }
+                return switch executable {
+                case "chmod", "chown", "chgrp": arguments.contains { $0 == "--recursive" || $0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("r") }
+                case "git": arguments.contains("clean") || arguments.contains("reset") && arguments.contains("--hard")
+                    || arguments.contains("restore") || arguments.contains("checkout") && (arguments.contains(".") || arguments.contains("--"))
+                    || arguments.contains("stash") && arguments.contains("clear")
+                    || arguments.contains("push") && arguments.contains { $0 == "-f" || $0 == "--mirror" || $0.hasPrefix("--force") || $0.hasPrefix("+") }
+                case "find": arguments.contains("-delete")
+                case "sed", "perl": arguments.contains { $0.hasPrefix("-i") || $0.hasPrefix("-pi") }
+                case "crontab": arguments.contains("-r")
+                default: false
+                }
+            }
+        }
     }
 
     private static func isRemoteCodeExecution(_ command: String, on system: HostSystem) -> Bool {

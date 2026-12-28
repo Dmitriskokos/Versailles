@@ -259,7 +259,7 @@ public enum KnownApplications {
     // MARK: Password managers
 
     public static let passwordManagerBundleIdentifiers: Set<String> = [
-        "com.apple.passwords",
+        "com.apple.passwords", "me.proton.pass",
         // Linux: the keyring of GNOME, the one of KDE and what keeps the codes of two steps.
         "org.gnome.seahorse.application", "org.gnome.seahorse", "org.gnome.world.secrets", "org.gnome.passwordsafe",
         "org.kde.kwalletmanager", "org.kde.kwalletmanager5", "com.belmoussaoui.authenticator", "com.yubico.yubioath",
@@ -268,18 +268,24 @@ public enum KnownApplications {
     /// Pieces of a bundle identifier that name a password manager, in any vendor's prefix.
     public static let passwordManagerBundleNeedles: [String] = [
         "1password", "onepassword", "bitwarden", "lastpass", "dashlane", "keepass", "keychain",
+        "in.sinew.enpass-desktop", "com.nordsec.nordpass",
     ]
-    /// The ones that also name one on Linux.
-    private static let passwordManagerDesktopNeedles = ["enpass", "nordpass", "proton-pass", "protonpass"]
+    /// The ones that also name one on Linux, at the start of a part of the name: "in.sinew.enpass" and "enpass_enpass", not "openpass".
+    private static let passwordManagerDesktopPattern = #"(^|[^a-z0-9])(enpass|nordpass|proton-pass|protonpass)"#
 
-    public static let passwordManagerNames: Set<String> = [
+    // Match the program itself, not a folder in its path or the end of another name like OpenPass.
+    private static let passwordManagerPrograms: Set<String> = ["enpass", "nordpass", "protonpass", "proton pass"]
+
+    public static let passwordManagerNames: Set<String> = passwordManagerPrograms.union([
         "1password", "bitwarden", "lastpass", "dashlane", "keychain access", "passwords", "senhas",
-    ]
+    ])
 
-    public static func isPasswordManager(_ bundleIdentifier: String?) -> Bool {
+    public static func isPasswordManager(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
-        return passwordManagerBundleIdentifiers.contains(id) || passwordManagerBundleNeedles.contains { id.contains($0) }
-            || HostSystem.current == .linux && passwordManagerDesktopNeedles.contains { id.contains($0) }
+        return passwordManagerBundleIdentifiers.contains(id) || id.hasPrefix("me.proton.pass.")
+            || passwordManagerBundleNeedles.contains { id.contains($0) }
+            || passwordManagerPrograms.contains(id) || isExecutable(id, in: passwordManagerPrograms, on: system)
+            || system == .linux && id.range(of: passwordManagerDesktopPattern, options: .regularExpression) != nil
     }
 
     /// The same, also by the displayed name, for an app whose identifier says nothing.

@@ -212,7 +212,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         let listed = lastList.take(for: transcript.text, opened: fast.actions)
 
         if fast.route != .ignore, !fast.stop,
-           let decision = try await windowDecision(transcript, on: snapshot, generation: context.snapshotGeneration, metrics: metrics, started: started) {
+           let decision = try await windowDecision(transcript, on: snapshot, openedByThisRequest: context.openedByThisRequest,
+                                                   generation: context.snapshotGeneration, metrics: metrics, started: started) {
             return decision
         }
 
@@ -509,7 +510,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         case .planner where !fast.actions.isEmpty:
             // Compound request: the FastPath closed its first step (opening an app). It runs now; the
             // model plans the rest from the screen that step leaves, never from the stale one.
-            let steps = fast.actions.enumerated().map { index, action in
+            let place = placement(leftBy: fast)
+            var steps = fast.actions.enumerated().map { index, action in
                 let kind = index < fast.actionItemKinds.count ? fast.actionItemKinds[index] : nil
                 var step = ActionStep(
                     id: UUID(), action: action,
@@ -517,10 +519,15 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                     origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
-                if index == fast.actions.count - 1 { step.remainingOrder = fast.remainder }
+                if index == fast.actions.count - 1, place == nil { step.remainingOrder = fast.remainder }
                 return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
+            if let place {
+                steps.append(ActionStep(id: UUID(), action: place, origin: .fastPath,
+                                        provenance: Self.provenance(for: place, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)))
+                return .steps(steps, metrics: metrics, route: .local)
+            }
             var planned: [PlannedStep] = steps.map { .action($0) }
             if generator == nil, jevOnly == nil {
                 // Without a text model nobody can plan the rest: do the first step, then say so plainly.
@@ -634,10 +641,19 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         return program.contains("calculator") || program.hasSuffix(#"\win32calc.exe"#)
     }
 
+    /// "Abre o Notas. Coloca ele na direita": what is left after an opening, when all it asks is where that window goes. It is
+    /// read by `WindowRequest` with the application in front, and no model is asked.
+    private func placement(leftBy fast: FastPathDecision) -> Action? {
+        guard case let .openApplication(name)? = fast.actions.last, let rest = fast.remainder,
+              let app = fastPath.appResolver?.resolveExactApplication(named: name) else { return nil }
+        let opened = AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0)
+        return WindowRequest.placement(of: opened, rest, applications: fastPath.appResolver, on: fastPath.system).map(Action.press)
+    }
+
     /// The steps that place or hide a window (`WindowRequest`).
-    func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64? = nil) -> [ActionStep]? {
+    func windowSteps(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, front: AppRef? = nil, generation: UInt64? = nil) -> [ActionStep]? {
         citedApplications.flatMap {
-            WindowRequest.actions(for: transcript.text, front: snapshot?.app, applications: $0, on: fastPath.system)
+            WindowRequest.actions(for: transcript.text, front: front ?? snapshot?.app, applications: $0, on: fastPath.system)
         }?.map { action in
             ActionStep(id: UUID(), action: action, origin: .fastPath,
                        provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: generation))
@@ -647,9 +663,15 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     /// The item of the menu is pressed here for the window in front, as for full screen: a key would wait for a click whenever
     /// nobody can tell what has the focus, which no window needs. An application that has to come to the front is a step.
     /// On Windows no menu does it: the step is done to the window itself.
-    private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, generation: UInt64?, metrics: RoutingMetrics,
-                                started: ContinuousClock.Instant) async throws -> RouteDecision? {
+    private func windowDecision(_ transcript: Transcript, on snapshot: AccessibilitySnapshot?, openedByThisRequest: AppRef?, generation: UInt64?,
+                                metrics: RoutingMetrics, started: ContinuousClock.Instant) async throws -> RouteDecision? {
         var metrics = metrics, missing: String?
+        // "Ele" is what this request opened a moment before. With another application in front, the step goes to the loop, which waits for
+        // that one and moves nothing without it: no menu is pressed for what is there now.
+        let awaited = openedByThisRequest.flatMap { opened in
+            !SessionCoordinator.sameApplication(snapshot?.app, opened)
+                && WindowRequest.placesUnnamedFirst(transcript.text, on: fastPath.system) ? opened : nil
+        }
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),
            try await menuCommand.pressMenuItem(titledAnyOf: ScreenIntentResolver.fullScreenMenuTitles(enter: true), in: app, timeout: menuCommandTimeout) != .notPressed {
@@ -657,8 +679,9 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             metrics.totalDuration = started.duration(to: ContinuousClock.now)
             return .steps([], metrics: metrics, route: .local)
         }
-        guard var steps = windowSteps(transcript, on: snapshot, generation: generation) else { return nil }
-        if let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
+        // Read with that one in front, where it will be: what is in front now is opened again when it is named.
+        guard var steps = windowSteps(transcript, on: snapshot, front: awaited, generation: generation) else { return nil }
+        if awaited == nil, let menuCommand, let app = snapshot?.app, case let .press(keys)? = steps.first?.action,
            fastPath.system != .windows, let place = WindowPlace(keys) {
             let isThere = try await place.place(app, by: menuCommand)
             metrics.pressedMenuItem = isThere == true

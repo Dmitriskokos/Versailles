@@ -160,6 +160,24 @@ struct RequestIntent {
     /// The person asked to grant access, authorize, approve, release or withdraw.
     var asksToGrantOrApprove: Bool { asksWith(ActionVerbs.grant) }
 
+    /// "Recorta esse texto", "cut this".
+    var asksToCut: Bool { !isHeldBack && asksWith(Self.cutting) }
+    private static let cutting = ActionVerbs.forms(["recortar"]).union(["cut"])
+
+    /// "Tira um print", "take a screenshot".
+    var asksForAScreenshot: Bool { asks(Self.capturing, anyOf: ["print", "screenshot", "captura", "foto", "tela", "screen"]) }
+    private static let capturing = ActionVerbs.forms(["tirar", "fazer", "capturar"]).union(["faz", "faca", "take", "capture"])
+
+    /// "Abre o painel de emojis", "show the emoji panel".
+    var asksForTheEmojiPanel: Bool { asks(Self.showing, anyOf: ["emoji", "emojis"]) }
+    private static let showing = ActionVerbs.open.union(ActionVerbs.forms(["mostrar"])).union(["show"])
+
+    private func asks(_ verbs: Set<String>, anyOf things: Set<String>) -> Bool {
+        !isHeldBack && clauses.contains { clause in
+            clause.head.map(verbs.contains) == true && !things.isDisjoint(with: Self.objectWords(of: clause))
+        }
+    }
+
     /// "Bloqueia a tela", "lock my computer": the whole of it said, and nothing else. "Bloqueia a Ana" and "bloqueia a tela em cinco minutos" are not it.
     var asksToLockTheComputer: Bool {
         asksWith(ActionVerbs.lock) && clauses.contains { clause in
@@ -234,6 +252,8 @@ struct RequestIntent {
     /// just mentioned ("lê sobre atalhos do Mac").
     var asksToOpen: Bool { asksWith(ActionVerbs.open) }
 
+    var asksToDownload: Bool { !isHeldBack && asksWith(ActionVerbs.download) }
+
     /// The person asked to open or play the item called `words`, said right after the verb or after what kind of thing it
     /// is ("abre o evento Pagar aluguel"). "Abre a página e me mostra como comprar agora" names no item.
     ///
@@ -295,6 +315,31 @@ struct RequestIntent {
             return system != .mac && keysOfAPC(modifiers) == keysOfAPC(typed.modifiers) && says(typed.key)
         }
     }
+    /// The words ask to press the keys of `combo`, or name them and nothing else: "control c", "dá enter", "seta para cima".
+    func namesTheKey(_ combo: KeyCombo, on system: HostSystem) -> Bool {
+        if dictates(combo, on: system) { return true }
+        return clauses.contains { clause in
+            var words = Set(clause.tokens).subtracting(Self.aroundAKey)
+            let modifiers = Set(words.compactMap { Self.modifierWords[$0] })
+            words.subtract(Self.modifierWords.keys)
+            let names = Set([combo.key]).union(Self.keyWords[combo.key] ?? []).union(Self.arrowWords[combo.key] ?? [])
+            return !clause.negated && modifiers == combo.modifiers && !words.isEmpty && words.isSubset(of: names)
+        }
+    }
+    private static let aroundAKey: Set<String> = [
+        "da", "de", "manda", "um", "uma", "o", "a", "tecla", "seta", "para", "pra", "no", "na", "terminal", "agora", "por", "favor", "please",
+        "the", "key", "arrow",
+    ]
+    private static let arrowWords: [String: Set<String>] = ["up": ["cima"], "down": ["baixo"], "left": ["esquerda"], "right": ["direita"]]
+
+    /// Every word of `text` is one the person said. As a command of a model's, also: nothing was denied, and no sign of the shell
+    /// joins or redirects anything.
+    func said(everyWordOf text: String, asCommand: Bool) -> Bool {
+        let heard = Set(Self.words(normalizedText)), words = Self.words(SafetyTextAnalysis.normalized(text))
+        guard !words.isEmpty, words.allSatisfy(heard.contains) else { return false }
+        return !asCommand || !text.contains(where: ";&|<>()`$".contains) && heard.isDisjoint(with: Self.negations)
+    }
+
     private static let modifierWords: [String: Modifier] = [
         "cmd": .command, "command": .command, "comando": .command, "shift": .shift, "option": .option, "alt": .option, "opt": .option,
         "control": .control, "ctrl": .control, "fn": .function, "function": .function,
@@ -730,6 +775,39 @@ struct RequestIntent {
         let identifier = app.bundleID?.split(separator: ".").last.map { Set([Self.normalize(String($0))]) } ?? []
         return [name, identifier].contains(where: asksToClose(named:))
     }
+
+    /// The name of the one program the words ask to close, as said, or nil in any doubt: there is one order to close, nothing anywhere is denied
+    /// or put off, and the verb is followed by nothing but an article and the name.
+    var nameToClose: String? {
+        let closing = clauses.indices.filter { clauses[$0].head.map { ActionVerbs.close.contains($0) || ActionVerbs.quit.contains($0) } == true }
+        // "Fecha o X e o Y" leaves the second name in a part of its own: what comes next has to be nothing, thanks or an order to open.
+        guard closing.count == 1, let place = closing.first, let head = clauses[place].headIndex,
+              // Still asked for once delays and corrections are read: kept as a name, or as the act itself.
+              !closeNames.isEmpty || !acts.isDisjoint(with: [.closeSurface, .quitApp]),
+              clauses[(place + 1)...].first(where: { !Set($0.tokens).isSubset(of: Self.thanks) })
+                  .map({ $0.head.map(ActionVerbs.open.contains) == true }) ?? true,
+              !Self.words(normalizedText).contains(where: Self.negations.contains),
+              !clauses.contains(where: { $0.negated || $0.withdraws || RequestTiming.isOnlyLater($0.tokens) || Self.deferred(by: $0) != nil }),
+              !RequestTiming.putsOff(clauses[place].tokens, head: head) else { return nil }
+        var name = Array(clauses[place].afterHead)
+        while let last = name.last, ["favor", "please"].contains(last) {
+            name.removeLast()
+            if last == "favor", name.last == "por" { name.removeLast() }
+        }
+        while let first = name.first, ["o", "a", "the", "meu", "minha"].contains(first) { name.removeFirst() }
+        guard !name.isEmpty, !name.contains(where: { Self.moreThanAName.contains($0) || Self.sessionWords.contains($0) || Self.remainderWords.contains($0) })
+        else { return nil }
+        return name.joined(separator: " ")
+    }
+
+    private static let thanks: Set<String> = ["por", "favor", "please", "obrigado", "obrigada", "valeu", "thanks"]
+
+    /// Words that say which one, how many, or that there is another: with one of them, what follows the verb is not just a name.
+    private static let moreThanAName: Set<String> = [
+        "o", "a", "os", "as", "um", "uma", "e", "ou", "and", "or", "outro", "outra", "outros", "outras", "todos", "todas", "todo", "toda", "primeiro",
+        "primeira", "segundo", "segunda", "ultimo", "ultima", "esse", "essa", "este", "esta", "aquele", "aquela", "isso", "isto", "ai", "the", "this",
+        "that", "these", "those", "other", "another", "all", "every", "first", "second", "last",
+    ]
 
     /// Closing without saving was said ("fecha sem salvar", "descarta", "don't save").
     var asksToDiscard: Bool {
@@ -1458,7 +1536,7 @@ struct RequestIntent {
     private static let everyoneWords: Set<String> = ["todos", "todas", "todo", "all", "everyone", "everybody", "geral"]
 
     /// What an app closes, besides itself.
-    private static let surfaceWords: Set<String> = [
+    static let surfaceWords: Set<String> = [
         "janela", "janelas", "aba", "abas", "guia", "guias", "documento", "documentos", "arquivo", "arquivos", "nota",
         "notas", "aviso", "banner", "popup", "pop", "dialogo", "caixa", "painel", "menu", "conversa", "chat", "pagina",
         "paginas", "site", "tela", "pasta", "projeto", "planilha", "apresentacao", "relatorio", "texto", "pdf", "foto",

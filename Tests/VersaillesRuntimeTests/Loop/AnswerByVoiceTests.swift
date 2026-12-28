@@ -11,7 +11,7 @@ import VersaillesTestSupport
 struct AnswerByVoiceTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
-        private var playing: Bool? = false, asked = 0
+        private var playing: Bool? = false, asked = 0, calls = 0
         private var call: Bool?
         private var tells = true
         init(call: Bool? = false) { self.call = call }
@@ -22,9 +22,16 @@ struct AnswerByVoiceTests {
         func goesDark() { lock.withLock { (playing, call) = (nil, nil) } }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
-        func isAnySoundPlaying() async -> Bool? { lock.withLock { asked += 1; return playing } }
+        private var slowness: (@Sendable () async -> Void)?
+        /// Each reading of the sound waits for this.
+        func takes(_ time: (@Sendable () async -> Void)?) { lock.withLock { slowness = time } }
+        func isAnySoundPlaying() async -> Bool? {
+            await lock.withLock { slowness }?()
+            return lock.withLock { asked += 1; return playing }
+        }
         var timesAsked: Int { lock.withLock { asked } }
-        func isInACall() async -> Bool? { lock.withLock { call } }
+        var callsAsked: Int { lock.withLock { calls } }
+        func isInACall() async -> Bool? { lock.withLock { calls += 1; return call } }
     }
 
     /// The volume of this Mac. `answers`: what becomes of being asked for silence.
@@ -66,7 +73,7 @@ struct AnswerByVoiceTests {
     private struct Bench {
         let time = ManualTimeSource(), playback: Playback, executor = FakeStepExecutor()
         let onTheirWay = WordsOnTheirWay()
-        let overlay = LoopFakeOverlay(confirmationBehavior: .hang), recognizer = ScriptedOnDeviceRecognizer()
+        let overlay = LoopFakeOverlay(confirmationBehavior: .hang), recognizer: ScriptedOnDeviceRecognizer
         let audio = FakeAudioInput.openMicrophone(), microphone: LeftMicrophone
         let voice: FakeVoiceIO, listener: StopOnlyListener, coordinator: SessionCoordinator
         let observer: FakeObserver, screen: ObservationUpdate, silencer: Silencer?
@@ -79,7 +86,8 @@ struct AnswerByVoiceTests {
         /// `labels`: the buttons a plan clicks, one after the other. Each asks.
         /// The text of the screen went to the model, as in every request it plans. `injection`: how much it looks like orders.
         init(_ labels: [String] = ["Enviar"], reading: Duration? = nil, injection: Double? = nil, shortcut: String? = nil,
-             silencing: SoundSilence? = nil, call: Bool? = false, isListening: Bool = true) {
+             silencing: SoundSilence? = nil, call: Bool? = false, isListening: Bool = true, forgetsWordlessAudio: Duration? = nil) {
+            recognizer = ScriptedOnDeviceRecognizer(forgetsWordlessAudio: forgetsWordlessAudio)
             playback = Playback(call: call)
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let buttons = labels.enumerated().map { index, label in
@@ -160,6 +168,28 @@ struct AnswerByVoiceTests {
             }
         }
 
+        /// Audio as it is heard: the clock goes on with it, and it returns once the listener took it.
+        func hear(loud: Bool, _ milliseconds: Int) async throws {
+            let format = AudioFormat(sampleRate: 16_000, channelCount: 1, encoding: .pcmInt16)
+            let session = try #require(await recognizer.sessions.last)
+            let samples = (0..<320).map { Int16(loud ? ($0 % 40 < 20 ? 8_000 : -8_000) : 0) }
+            for _ in 0..<(milliseconds / 20) {
+                time.advance(by: .milliseconds(20))
+                audio.deliver(AudioChunk(format: format, data: samples.withUnsafeBufferPointer { Data(buffer: $0) }, hostTimeNanos: time.host))
+                let end = AudioChunk(format: format, data: Data(), hostTimeNanos: time.host + 1)
+                audio.deliver(end)
+                try #require(await waitUntil { session.emptyChunkTaken == end.hostTimeNanos })
+            }
+        }
+
+        /// A final text. With no `times`, it tells none of its words.
+        func write(_ text: String, at times: [UInt64]? = nil) async throws {
+            let session = try #require(await recognizer.sessions.last)
+            let before = await listener.weighedForTesting
+            session.say(text, isFinal: true, wordTimes: times)
+            #expect(await waitUntil { await listener.weighedForTesting > before }, "\(text)")
+        }
+
         /// The shortcut goes down over the question, and `words` are said with it held.
         func hold(_ words: String, _ heard: Heard = .noProof) async throws {
             let question = try #require(await coordinator.pendingQuestion)
@@ -212,6 +242,177 @@ struct AnswerByVoiceTests {
 
     // MARK: Yes and no
 
+    @Test("with no times of its words, a text began with the first voice heard since the text before", arguments: [true, false])
+    func untimed(saidBefore: Bool) async throws {
+        let bench = Bench(["Enviar", "Excluir permanentemente"])
+        // By name, one microphone stays open across the questions of the request.
+        let turn = await bench.ask(.wakePhrase)
+        await bench.listening()
+        let first = try #require(await bench.coordinator.pendingQuestion)
+        let sessions = await bench.recognizer.sessions.count
+        try await bench.hear(loud: false, 400)
+        if saidBefore {
+            try await bench.hear(loud: true, 600)
+            // Long enough for a voice with no words to be taken for a noise.
+            try await bench.hear(loud: false, 1_800)
+        }
+        await bench.coordinator.resolveConfirmation(id: first, approved: true)
+        await bench.asked(2)
+        try #require(await waitUntil { let now = await bench.coordinator.pendingQuestion; return now != nil && now != first })
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        #expect(await bench.recognizer.sessions.count == sessions)
+        try await bench.write("Versailles yes")
+        #expect(await waitUntil { let runs = await bench.executor.executedSteps.count, hints = await bench.overlay.hints; return runs > 1 || !hints.isEmpty })
+        #expect(await bench.executor.executedSteps.count == (saidBefore ? 1 : 2))
+        #expect(await bench.overlay.hints == (saidBefore ? [Bench.line(.saidBeforeTheQuestion)] : []))
+        await bench.coordinator.stop()
+        await turn.value
+    }
+
+    @Test("a voice the recognizer no longer has is not one of those", arguments: [
+        (forgets: Duration.seconds(15), quiet: 16_000, isWriting: false, counts: false),
+        (.seconds(15), 5_000, false, true),
+        // A recognizer that may still write it, and one that already began to.
+        (nil, 16_000, false, true),
+        (.seconds(15), 16_000, true, true),
+    ])
+    func forgotten(_ row: (forgets: Duration?, quiet: Int, isWriting: Bool, counts: Bool)) async throws {
+        let bench = Bench(forgetsWordlessAudio: row.forgets)
+        let answers = Box<[SpokenAnswer]>([])
+        let commands = await bench.listener.open(locale: "pt-BR", during: .request)
+        let reading = Task {
+            for await case let .answer(answer) in commands { answers.update { $0.append(answer) } }
+        }
+        try #require(await waitUntil { await bench.listener.gaveAudioForTesting })
+        try await bench.hear(loud: false, 400)
+        try await bench.hear(loud: true, 600)
+        if row.isWriting {
+            let session = try #require(await bench.recognizer.sessions.last)
+            let before = await bench.listener.weighedForTesting
+            session.say("hum")
+            #expect(await waitUntil { await bench.listener.weighedForTesting > before })
+        }
+        try await bench.hear(loud: false, row.quiet)
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        let shown = bench.time.source.now()
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        try #require(await waitUntil { !answers.value.isEmpty })
+        let answer = try #require(answers.value.first)
+        let began = try #require(SpeechSpan(answer, now: bench.time.source.now()).hadBegun)
+        #expect((began < shown) == row.counts)
+        await bench.listener.close()
+        await reading.value
+    }
+
+    /// What `before` leaves in the listener, then a question and a yes with no times of its words. True when that yes may have begun
+    /// before the question.
+    private func mayBeFromBefore(_ before: (Bench) async throws -> Void) async throws -> Bool {
+        let bench = Bench()
+        let answers = Box<[SpokenAnswer]>([])
+        let commands = await bench.listener.open(locale: "pt-BR", during: .request)
+        let reading = Task {
+            for await case let .answer(answer) in commands { answers.update { $0.append(answer) } }
+        }
+        try #require(await waitUntil { await bench.listener.gaveAudioForTesting })
+        try await bench.hear(loud: false, 400)
+        try await before(bench)
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        let shown = bench.time.source.now()
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        try #require(await waitUntil { !answers.value.isEmpty })
+        let answer = try #require(answers.value.first)
+        let began = try #require(SpeechSpan(answer, now: bench.time.source.now()).hadBegun)
+        await bench.listener.close()
+        await reading.value
+        return began < shown
+    }
+
+    @Test("a text that tells its times accounts for every voice it reaches, and for none after", arguments: [2, 1])
+    func timedTextCovers(words: Int) async throws {
+        let isLeft = try await mayBeFromBefore { bench in
+            var times: [UInt64] = []
+            for _ in 0..<2 {
+                times.append(bench.time.host)
+                try await bench.hear(loud: true, 400)
+                try await bench.hear(loud: false, 1_200)
+            }
+            // "Bom… dia" in one text, or a text that stops at "bom".
+            let firstEnded = times[0] + 400_000_000, secondEnded = times[1] + 400_000_000
+            if words == 2 {
+                try await bench.write("bom dia", at: times + [secondEnded])
+            } else {
+                try await bench.write("bom", at: [times[0], firstEnded])
+            }
+        }
+        #expect(isLeft == (words == 1))
+    }
+
+    @Test("with more voices than are told apart, texts with no times do not let go of them")
+    func moreVoicesThanTold() async throws {
+        let isLeft = try await mayBeFromBefore { bench in
+            for _ in 0..<3 {
+                try await bench.hear(loud: true, 400)
+                try await bench.hear(loud: false, 1_200)
+            }
+            try await bench.write("um")
+            try await bench.write("dois")
+        }
+        #expect(isLeft)
+    }
+
+    @Test("what plays is looked for since the first voice a text with no times may be of", arguments: [true, false])
+    func soundSinceTheFirstVoice(played: Bool) async throws {
+        let bench = Bench()
+        let turn = await bench.ask(.wakePhrase)
+        await bench.listening()
+        try await bench.hear(loud: false, 400)
+        if played { await bench.plays(true) }
+        try await bench.hear(loud: true, 600)
+        if played { await bench.plays(false) }
+        try await bench.hear(loud: false, 2_000)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        #expect(await waitUntil { let runs = await bench.executor.executedSteps.count, hints = await bench.overlay.hints; return runs > 0 || !hints.isEmpty })
+        #expect(await bench.executor.executedSteps.count == (played ? 0 : 1))
+        #expect(await bench.overlay.hints.isEmpty == !played)
+        await bench.coordinator.stop()
+        await turn.value
+    }
+
+    @Test("a voice heard with no question up is one of those")
+    func untimedWithNoQuestion() async throws {
+        let bench = Bench()
+        let answers = Box<[SpokenAnswer]>([])
+        let commands = await bench.listener.open(locale: "pt-BR", during: .request)
+        let reading = Task {
+            for await case let .answer(answer) in commands { answers.update { $0.append(answer) } }
+        }
+        try #require(await waitUntil { await bench.listener.gaveAudioForTesting })
+        try await bench.hear(loud: false, 400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 200)
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        let shown = bench.time.source.now()
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        try #require(await waitUntil { !answers.value.isEmpty })
+        let answer = try #require(answers.value.first)
+        #expect(try #require(SpeechSpan(answer, now: bench.time.source.now()).hadBegun) < shown)
+        await bench.listener.close()
+        await reading.value
+    }
+
     @Test("with the text of the screen in the request, the word alone approves in silence, whatever is asked", arguments: [
         ("Enviar", "sim"), ("Send", "yes"), ("Pagar agora", "Sim."), ("Comprar", "sim"), ("Excluir", "pode"), ("Excluir permanentemente", "sim"),
         ("Delete permanently", "yes"), ("Apagar todos os dados", "pode sim"), ("Excluir permanentemente", "confirmar"), ("Instalar", "sim"),
@@ -240,6 +441,30 @@ struct AnswerByVoiceTests {
         await bench.say(Bench.yes)
         await bench.settle()
         #expect(await bench.runs())
+        await bench.end(turn)
+    }
+
+    /// A busy machine may take over two real seconds to get to a reading. Where time leaps, that refuses no yes.
+    @Test func aReadingOverTwoRealSecondsLateRefusesNoYesWhereTimeLeaps() async {
+        let bench = Bench(["Comprar"]), held = LoopLatch()
+        let turn = await bench.ask()
+        await bench.listening()
+        bench.playback.takes { await held.enterAndWait() }
+        #expect(await held.waitUntilEntered())
+        let answer = Task {
+            await bench.say(Bench.yes)
+            await bench.settle()
+        }
+        try? await Task.sleep(for: SessionCoordinator.longestWait + .milliseconds(500))
+        bench.playback.takes(nil)
+        await held.open()
+        await answer.value
+        #expect(await waitUntil {
+            if await !bench.overlay.hints.isEmpty { return true }
+            return await !bench.executor.executedSteps.isEmpty
+        })
+        #expect(await bench.overlay.hints.isEmpty)
+        #expect(await bench.executor.executedSteps.count == 1)
         await bench.end(turn)
     }
 
@@ -302,6 +527,11 @@ struct AnswerByVoiceTests {
         await bench.staysAsking()
         // The person does what it says, and says it again.
         await bench.plays(false)
+        // The sound and the call are checked independently. Let the watch see the call end as well.
+        if sound.silence == .inACall {
+            let before = bench.playback.callsAsked
+            #expect(await waitUntil { bench.playback.callsAsked > before })
+        }
         bench.time.advance(by: .seconds(3))
         await bench.say("sim")
         await bench.settle()
@@ -318,14 +548,18 @@ struct AnswerByVoiceTests {
         let bench = Bench(["Comprar"], silencing: silencing, call: false)
         let turn = await bench.ask()
         await bench.listening()
-        // Nobody spoke until this word, which the sound that comes with it tells from one said here.
-        let said = bench.times(of: yes.words, yes.heard)
+        // A quiet reading can land just after the word begins. It must not cover the end as well.
+        var said = bench.times(of: yes.words, yes.heard)
+        await bench.plays(false)
         if silencing == .silent {
             bench.playback.play(true)
             #expect(await waitUntil { bench.silencer?.log == ["silence"] })
         } else {
             await bench.plays(true)
         }
+        // The watch has heard the word, even if it has already turned down the volume.
+        bench.time.advance(by: .milliseconds(150))
+        said[said.count - 1] = bench.time.host
         await bench.say(yes.words, at: said)
         await bench.settle()
         #expect(await waitUntil { await bench.overlay.hints.count == 1 })

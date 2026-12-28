@@ -98,10 +98,17 @@ private struct WelcomeHardwareBridge: HardwareProfileProvider, Sendable {
 extension WindowsSettings {
     var welcomeLocale: OnboardingLocale { OnboardingLocale.system(preferredLanguages: languages) }
 
-    /// True when `onboarding.json` exists and has not reached `.completed`.
+    /// The welcome left halfway, for opening the app and for Settings: not finished, and accepted, past its first step, or with
+    /// nobody to answer a request. Settings writes other choices in the same file, also for who never opened the welcome.
+    static func isHalfway(_ saved: OnboardingState?, _ providers: [ConfiguredProvider]?) -> Bool {
+        guard let saved, saved.currentStep != .completed else { return false }
+        if saved.welcomeAcknowledged || saved.currentStep != .welcome { return true }
+        guard !saved.fastPathOnlyUserChoice, let providers else { return false }
+        return !providers.contains { $0.enabled && $0.functionGroup != .voice }
+    }
+
     func hasIncompleteOnboarding() -> Bool {
-        guard let saved = try? onboardingStore.loadIfPresent() else { return false }
-        return saved.currentStep != .completed
+        Self.isHalfway(try? onboardingStore.loadIfPresent(), (try? store.loadIfPresent() ?? ProvidersConfiguration())?.providers)
     }
 
     /// 1-based visual step number (1..7). Steps 5 and 6 both map to `.shortcutAndDemo`.

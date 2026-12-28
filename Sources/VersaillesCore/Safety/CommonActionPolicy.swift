@@ -97,6 +97,15 @@ public enum CommonActionPolicy {
         }
     }
 
+    /// "Abre uma nova aba" leaves the cart or the payment as it was, in the tab behind. No page can take these keys from a browser.
+    static func opensATabAsAsked(_ step: ActionStep, target: TargetContext, requestText: String?) -> Bool {
+        guard case let .press(combo) = step.action, combo.key == "t",
+              combo.modifiers == [.command] || target.system != .mac && combo.modifiers == [.control],
+              KnownApplications.isBrowser(target.app?.bundleID, on: target.system) else { return false }
+        return RequestIntent(requestText).asksToOpen
+            && !Set(RequestIntent.words(TextNormalizer.normalize(requestText ?? ""))).isDisjoint(with: ["aba", "guia", "tab"])
+    }
+
     private static func isTypingWithoutLineBreak(_ step: ActionStep) -> Bool {
         switch step.action {
         case .typeText, .setValue: SafetyTextAnalysis.returnKeyCount(of: step) == 0

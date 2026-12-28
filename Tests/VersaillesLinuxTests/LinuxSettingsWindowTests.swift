@@ -35,4 +35,19 @@ struct LinuxSettingsWindowTests {
             #expect(await changes.first { _ in true } == nil)
         }
     }
+
+    /// The end of each one is the end of its socket, which could crash the whole process while a `readabilityHandler` read it.
+    /// A race: without that fixed, only some runs of this crash.
+    @Test func manyThatEndAtOnceLeaveTheAppRunning() async {
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<16 {
+                group.addTask {
+                    for _ in 0..<100 {
+                        guard let window = LinuxSettingsWindow(command: ["/bin/sh", "-c", #"printf '"a\t1"\n'"#], changed: { _ in }) else { continue }
+                        while window.isOpen { await Task.yield() }
+                    }
+                }
+            }
+        }
+    }
 }

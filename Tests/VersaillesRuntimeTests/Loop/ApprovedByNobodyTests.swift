@@ -266,6 +266,9 @@ struct ApprovedByNobodyTests {
         await bench.isHeard()
         bench.playback.play(true)
         #expect(await waitUntil { await bench.playback.isAnySoundPlaying() == false })
+        // The volume goes down before the watch records the last sound. The next call check follows both.
+        let before = bench.playback.callsAsked
+        #expect(await waitUntil { bench.playback.callsAsked > before })
         bench.time.advance(by: .seconds(1))
         await bench.coordinator.handleTranscript(bench.said("sim"))
         #expect(await bench.runs())

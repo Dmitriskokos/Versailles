@@ -5,13 +5,16 @@ import VersaillesCore
 /// What this computer plays, taken out of what a microphone hears, and who said the words left in it: the canceller and the
 /// proof of the Mac layer, joined here as its `MusicFilter` joins them there. The blocks come from one thread.
 ///
-/// At rest only the last `VoiceEvidence.secondsAtRest` are kept, for a request said together with the name.
+/// At rest only the last ``secondsAtRest`` are kept: for a request said together with the name, and for an answer heard by a
+/// microphone that joins this one while it still waits for the name.
 final class PlayedSound: @unchecked Sendable {
     static let block = EchoCanceller.blockSize
 
     /// Made when something plays for the first time.
     private lazy var room = EchoRoom(EchoCanceller())
-    private let evidence = VoiceEvidence()
+    /// ``heardNothing(ofWordsAt:)`` looks ``lookedBack`` before a word: with less kept, the first answers are never enough.
+    static let secondsAtRest = 10.0
+    private let evidence = VoiceEvidence(secondsAtRest: PlayedSound.secondsAtRest)
     /// While something plays.
     private var speech: CleanSpeech?
     private var loudspeaker = 0
@@ -25,9 +28,8 @@ final class PlayedSound: @unchecked Sendable {
     /// What the sound server says of the usual output, and since when it has said the same.
     private var usual: Int32 = 0
     private var usualSince: UInt64 = 0
-    /// Since when this loudspeaker is compared, and the blocks of the last seconds in which the microphone gave anything.
+    /// Since when this loudspeaker is compared.
     private var comparedSince: UInt64 = 0
-    private var soundAt: [UInt64] = []
 
     /// Nobody asks about what was heard this many blocks ago when nothing plays any more: 3 s.
     static let forgottenAfter = 188
@@ -54,13 +56,7 @@ final class PlayedSound: @unchecked Sendable {
         if loudspeaker != self.loudspeaker {
             if self.loudspeaker != 0 { room.forget() }
             self.loudspeaker = loudspeaker
-            lock.withLock { (comparedSince, soundAt) = (endedAt, []) }
-        }
-        if samples.contains(where: { abs($0) > Self.quietest }) {
-            lock.withLock {
-                soundAt.removeAll { $0 + Self.stretch * UInt64(Self.stretchesBefore) < endedAt }
-                soundAt.append(endedAt)
-            }
+            lock.withLock { comparedSince = endedAt }
         }
         if !hasPlayed, let reference { hasPlayed = reference.left.contains { $0 != 0 } || reference.right.contains { $0 != 0 } }
         let speech = speech ?? CleanSpeech(room: room, rehearses: false, evidence: evidence)
@@ -156,11 +152,14 @@ final class PlayedSound: @unchecked Sendable {
         case .loudspeaker: return .loudspeaker
         case .partly: return .mixed
         case .room:
-            // In an output for the ears, words that are not a copy of what played, with nothing of it heard before them, have a
-            // likeness to it by chance alone.
             if isForTheEars(since: times.min()!) {
                 if let copy = reading.copy, copy >= Self.plainCopy { return .partly }
-                if !knowsTheDelay, reading.copy != nil, let found, found.seconds == nil, heardNothing(before: times) { return .room }
+                // One word that the canceller cannot vouch for is of the room only with proof: the rhythm of nothing that played,
+                // and none of it in the microphone. Without all of it kept there is no proof.
+                if !knowsTheDelay, comparison.compared < 2 {
+                    return reading.copy != nil && VoiceEvidence.isSomebody(rhythm: rhythm, knowsTheDelay: false, words: comparison.compared)
+                        && heardNothing(ofWordsAt: times) ? .room : .partly
+                }
             }
             // One word may be the played one written another way ("OK" for "Okay").
             if comparison.compared < 2, !comparison.isOneClearWord, !spoken.isEmpty { return .partly }
@@ -177,40 +176,25 @@ final class PlayedSound: @unchecked Sendable {
         return told & VERSAILLES_LINUX_AUDIO_FOR_THE_EARS != 0 && since + Self.voiceBefore + Self.stretch <= first
     }
 
-    /// Whether the microphone heard nothing of what played before the words, at any delay, with a second of sound or more there
-    /// to hear. It asks more of an output than what it says it is.
-    private func heardNothing(before times: [UInt64]) -> Bool {
-        guard let first = times.min(), let played = evidence.played(around: times, lead: PlayedWords.beforeWhenLate + Self.margin,
-                                                                     trail: PlayedWords.after) else { return false }
-        let count = max(0, Int((Double(first) / 1e9 - played.start) * EchoCanceller.sampleRate))
-        guard played.samples.prefix(count).count(where: { $0 != 0 }) >= Int(EchoCanceller.sampleRate) else { return false }
-        var end = first - min(first, Self.voiceBefore)
-        // A microphone that gave nothing all that time did not hear it.
-        let (since, sounds) = lock.withLock { (comparedSince, soundAt) }
-        let from = end - min(end, Self.stretch * UInt64(Self.stretchesBefore))
-        if since + Self.stretch <= end, !sounds.contains(where: { $0 > from && $0 <= end }) { return true }
-        var isTold = false
-        // As many stretches as ``VoiceEvidence/delay(ofWordsAt:after:)`` looks at in one.
-        for _ in 0..<Self.stretchesBefore where end > Self.stretch {
-            if let found = evidence.delay(ofWordsAt: [end - Self.stretch, end]) {
-                if found.seconds != nil { return false }
-                isTold = true
-            }
-            end -= Self.stretch
-        }
-        return isTold
+    /// Whether the microphone had nothing of what played in the seconds up to the words, at any delay, with all of it kept.
+    private func heardNothing(ofWordsAt times: [UInt64]) -> Bool {
+        let since = lock.withLock { comparedSince }
+        guard let first = times.min(), let last = times.max(), since + Self.keptBefore <= first else { return false }
+        // Always the same seconds for the same words: with a part of them let go there is no answer, not a shorter look.
+        let from = max(since, last - min(last, Self.lookedBack))
+        return evidence.hearsWhatPlayed(ofWordsAt: times, since: Double(from)) == false
     }
 
     private static let stretch: UInt64 = 3_200_000_000
-    private static let stretchesBefore = 3
+    /// What has to be kept from before a word, and how far back it is looked in.
+    private static let keptBefore: UInt64 = 4_000_000_000
+    private static let lookedBack: UInt64 = 9_600_000_000
     private static let elsewhereStays: UInt64 = 3_000_000_000
     /// Half a second of the words this clearly a copy of what played is that, in decibels over chance: somebody's voice over a
     /// video stayed under it 94 times in 100, and a copy heard within 0.3 s was mostly far over it.
     private static let plainCopy: Float = 20
     /// A voice may begin a little before the time of its first word.
     private static let voiceBefore: UInt64 = 300_000_000
-    /// Less than this is no sound of anything.
-    private static let quietest: Float = 1e-3
     /// Seconds more of what played: a word that starts right at its edge is not understood.
     private static let margin = 0.2
 }

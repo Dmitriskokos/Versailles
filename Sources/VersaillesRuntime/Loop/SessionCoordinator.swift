@@ -125,6 +125,8 @@ public actor SessionCoordinator {
     public struct Dependencies: Sendable {
         public var controls: SystemControls
         public var router: any TurnRouter
+        /// Whether the `claude` program is on this computer, answered at once (`ClaudeName`; the app is asked of the resolver).
+        public var claudeIsHere: @Sendable () -> Bool = { false }
         public var gate: any StepGate
         public var executor: any StepExecutor
         public var observer: any Observer
@@ -1824,7 +1826,7 @@ public actor SessionCoordinator {
         if !transcript.isFinal {
             // The draft starts from the words the final will be read as.
             let isAnswer = pendingConfirmation != nil || openQuestion != nil
-            await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(transcript)))
+            await handlePartialTranscript(isAnswer ? transcript : FastPathEngine(appResolver: applicationResolver).asAnOrder(FastPathEngine().restored(commandWords(transcript))))
             return
         }
 
@@ -2092,7 +2094,7 @@ public actor SessionCoordinator {
 
         // "Resumo que está escrito aqui": from here on, the model and the safety gate read it as it was said. The answer to a
         // question stays as it was heard.
-        let said = continuedQuestion == nil && whichOne == nil ? rightAfter(transcript) : transcript
+        let said = continuedQuestion == nil && whichOne == nil ? commandWords(rightAfter(transcript)) : transcript
         // Nor is an order read into words that nobody knows whom they are for.
         let goesOn = isUnaddressed || continuedQuestion == nil && !pausesPlayer && whichOne == nil
             && dependencies.recentRequest.conversation.mayAnswer(transcript.text, locale: transcript.locale, now: timeSource.now())
@@ -2290,6 +2292,19 @@ public actor SessionCoordinator {
         }
         if mayHavePlayed { answer.voice = await measure(answer.words, times, began) }
         return answer
+    }
+
+    /// The words of a command a recognizer wrote as others that sound the same (`ClaudeName`, `EnterKey`). Not what was typed,
+    /// nor what may be the loudspeaker's. Claude's name only where Claude is, and no application is called "cloud".
+    private func commandWords(_ transcript: Transcript) -> Transcript {
+        guard transcript.origin != .typed, transcript.origin.isDeliberate || !transcript.mayBeTheLoudspeaker else { return transcript }
+        var said = transcript
+        said.text = EnterKey.restored(in: said.text)
+        if applicationResolver?.application(wholeNamed: "cloud") == nil,
+           dependencies.claudeIsHere() || applicationResolver?.application(wholeNamed: "claude") != nil {
+            said.text = ClaudeName.restored(in: said.text, terminalInFront: KnownApplications.isTerminal(applicationResolver?.frontBundleID(), on: system))
+        }
+        return said
     }
 
     /// Whether a yes to the model's question passes `AnswerGate`.
@@ -3364,8 +3379,13 @@ public actor SessionCoordinator {
     ) async {
         defer { returnedTurnGeneration = generation }
         var transcript = transcript, preparedRoute = preparedRoute
-        turnPlaces = openingOfThisSentence(transcript).flatMap { opening in
+        let openedBefore = openingOfThisSentence(transcript)
+        turnPlaces = openedBefore.flatMap { opening in
             WindowRequest.onlyPlaces(opening.app, transcript.text, applications: applicationResolver, on: system) ? opening : nil
+        }
+        // Also with another window asked for after it.
+        let placedFirst = openedBefore.flatMap { opening in
+            turnPlaces != nil || WindowRequest.placesUnnamedFirst(transcript.text, on: system) ? opening : nil
         }
         let wentBack: (taken: OpeningTakenBack, stillOpen: String?)?
         do throws(ScreenOutOfReach) {
@@ -3393,6 +3413,7 @@ public actor SessionCoordinator {
         endPhrase()
         var executedSteps = 0
         defer { keepOpening(after: executedSteps, generation: generation) }
+        defer { keepProgram(generation: generation) }
         turnBegan = Date()
         turnOpenedApplication = nil
         turnCopiedIn = nil
@@ -3428,6 +3449,8 @@ public actor SessionCoordinator {
             // "Abre as Notas" ran, and "cria uma nota…" is for what may still be opening.
             (turnOpenedApplication, turnLaunchedIt) = (opened, spoken?.launched == true)
         }
+        // "Abre o Notas", a pause, "e coloca ele na direita": what that opened is what goes there, waited for as in one piece.
+        if wentBack == nil, let placedFirst { (turnOpenedApplication, turnLaunchedIt) = (placedFirst.app, placedFirst.launchedSince != nil) }
         turnRefusedOpenItem = nil
         turnWithheldKinds = WithheldRequestData.kinds(in: answeredText)
         turnWithheldDataNotice = SpokenMessages.withheldData(turnWithheldKinds)
@@ -3489,6 +3512,13 @@ public actor SessionCoordinator {
            await answerGoingOn(transcript, turnID: turnID, generation: generation) { return }
         if createdItemApplication == nil, continuedQuestion == nil, !transcript.continuesLastAction, !isUnaddressed,
            await answerSmallTalk(transcript, turnID: turnID, generation: generation) { return }
+
+        if createdItemApplication == nil, turnConversation == nil, whichOne == nil, !isUnaddressed, let meant = await closingWhatWasBrought(transcript) {
+            transcript.text = meant
+            readRequest(as: transcript, generation: generation)
+            preparedRoute = nil
+            await dependencies.router.cancelSpeculation()
+        }
 
         let isANewRequest = createdItemApplication == nil && turnConversation == nil && whichOne == nil && !transcript.continuesLastAction && !isUnaddressed
         if isANewRequest, let meant = heardAsRedo(transcript) ?? heardAsOneMoreItem(transcript) {
@@ -5970,7 +6000,7 @@ public actor SessionCoordinator {
         }
         look(await treeAsItIs())
         var goal = PlayerGoal(.stopped, at: timeSource.now())
-        if isPlaying, currentObservation.map({ goal.reading(on: $0.snapshot, at: timeSource.now()) }) == .so {
+        if isPlaying, let held = currentObservation, goal.reading(on: held.snapshot, at: timeSource.now()) == .so {
             // It started, and its button may be a moment late.
             look(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false))
         }
@@ -8386,7 +8416,8 @@ public actor SessionCoordinator {
             resolvedElement: (deletingKeyLanding?.judged ?? resolvedElement ?? pointHitElement(Self.preferredPointHit(in: pointHits)) ?? dragged[0])
                 .map { ListItemName.named($0, in: currentObservation?.snapshot) },
             screenTextInPrompt: screenTextInPrompt,
-            pointHits: pointHits
+            pointHits: pointHits,
+            dragStart: endpointHits.first??.id
         )
         let isAnItem = step.rationale == ItemDeletion.rationale
         if isAnItem, let turnChosenName, gateContext.again?.selectedItems == nil {
@@ -8841,6 +8872,8 @@ public actor SessionCoordinator {
 
         // 4. Record in journal regardless of outcome.
         await dependencies.journal.record(executionResult)
+        // What was typed or pressed is now there: the gate keeps what waits in a terminal for the next Enter.
+        if executionResult.outcome == .success || executionResult.effectApplied { await dependencies.gate.ran(step) }
         if executionResult.outcome == .success, executionResult.effectApplied {
             await noteThePause(step.action, target: target, heard: heardBeforeTheKey)
         }
@@ -9816,7 +9849,8 @@ public actor SessionCoordinator {
         for step: ActionStep,
         resolvedElement: ScreenElement?,
         screenTextInPrompt: Bool,
-        pointHits: [ObservedHit] = []
+        pointHits: [ObservedHit] = [],
+        dragStart: ElementID? = nil
     ) async -> StepGateContext {
         let observation = currentObservation
         let snapshot = observation?.snapshot
@@ -9896,6 +9930,16 @@ public actor SessionCoordinator {
             Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0)
         } ?? false
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
+        if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver,
+           let name = ConfirmationCategoryPolicy.nameToClose(in: currentRequestText) {
+            context.frontApplicationWasNamedToClose = name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                : CommandGrammar(appResolver: applicationResolver, system: system).applicationSaidToClose(name)?.bundleID
+                    .caseInsensitiveCompare(front) == .orderedSame
+        }
+        if case .drag = step.action {
+            context.dragStartElementID = dragStart
+            context.screens = await dependencies.executor.pointerSurroundings().screens
+        }
         context.linkAddress = enrichment?.linkAddress
         context.again = enrichment?.again
         context.followsSensitiveApplication = sensitiveApplicationSeenAt.map {
@@ -10295,7 +10339,9 @@ public actor SessionCoordinator {
     private func watchForSound(silencer: (any SoundSilencing)? = nil, for question: UUID, isReading: Bool = false, every interval: Duration = QuietWatch.interval) -> QuietWatch? {
         dependencies.mediaPlayback.map {
             QuietWatch($0, silencer: silencer, for: question, isReading: isReading, every: interval,
-                       longestPause: timeSource.leaps ? .seconds(86_400) : QuietWatch.longestPause, now: timeSource.now)
+                       longestPause: timeSource.leaps ? .seconds(86_400) : QuietWatch.longestPause,
+                       // Time that leaps is a test's: there a busy machine, and not a stuck probe, is what takes long.
+                       longestLook: timeSource.leaps ? .seconds(60) : Self.longestWait, clock: timeSource)
         }
     }
 
@@ -11712,6 +11758,40 @@ public actor SessionCoordinator {
         let opening = isAllOpening ? turnOpening : nil
         dependencies.recentRequest.note(
             opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
+    }
+
+    /// What "fecha ele" may be of, said next: the one program this request opened, or whose window it placed, when that is all it did.
+    private func keepProgram(generation: UInt64) {
+        guard activeTurnGeneration == generation else { return }
+        var opened = 0
+        // A step of the model counts as done and is none of the local ones: after it, "ele" may be of what it did.
+        let isOnlyThat = !turnLocalSteps.isEmpty && turnActionsDone <= turnLocalSteps.count
+            && turnLocalSteps.allSatisfy { action in
+                switch action {
+                case .openApplication: opened += 1; return true
+                case let .press(keys): return WindowPlace(keys) != nil
+                default: return false
+                }
+            }
+        // A window placed is the one that was in front when the request began: the screen after the key may not be read yet.
+        let app = opened == 0 ? turnFrontBefore : turnOpenedApplication
+        dependencies.recentRequest.note(program: isOnlyThat && opened < 2 ? app : nil, at: timeSource.now())
+    }
+
+    /// "Agora fecha ele", with the program of the request before still in front and nothing open over it: "fecha o <programa>", which is read, and
+    /// asked about or not, as any other. The file manager does not quit: its window is closed. Nil for any other words or screen.
+    private func closingWhatWasBrought(_ transcript: Transcript) async -> String? {
+        guard let program = dependencies.recentRequest.program(now: timeSource.now()), !transcript.text.contains(where: { "\"\u{201C}\u{201D}\u{AB}\u{BB}".contains($0) })
+        else { return nil }
+        let courtesy: Set<String> = ["agora", "e", "entao", "ai", "pode", "por", "favor", "now", "then", "can", "you", "please"]
+        let words = TextNormalizer.words(TextNormalizer.normalize(transcript.text)).filter { !courtesy.contains($0) }
+        guard words.count == 2, ["fecha", "feche", "fechar", "encerra", "encerre", "encerrar", "close", "quit"].contains(words[0]),
+              ["ele", "ela", "it"].contains(words[1]), let screen = try? await currentObservationForLoop().snapshot,
+              Self.sameApplication(screen.app, program),
+              !screen.elements.contains(where: { ScreenTree.isDialog($0) || $0.role == .menu }) else { return nil }
+        let isEnglish = ["close", "quit"].contains(words[0])
+        if KnownApplications.isFileManager(program.bundleID) { return isEnglish ? "close the window" : "fecha a janela" }
+        return words[0] + (isEnglish ? " " : " o ") + program.name
     }
 
     private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {

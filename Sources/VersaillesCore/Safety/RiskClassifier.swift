@@ -413,7 +413,10 @@ public enum RiskClassifier {
         if !SecretPatternMatcher.paymentCardMatches(in: payload).isEmpty {
             return (.high, [.sensitiveDataInput])
         }
-        if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context) {
+        // "Como renovar o passaporte" in a search box, with no number at all, is a question about a document and not its data.
+        let onlySearchesAboutIt = SafetyTextAnalysis.isSearchField(context.target.element) && context.target.sensitiveFlows.isEmpty
+            && !payload.contains(where: \.isNumber)
+        if containsGovernmentIDOrSensitiveTerm(payload), isConnectedField(context), !onlySearchesAboutIt {
             return (.high, [.sensitiveDataInput])
         }
         if containsPersonalData(payload), isConnectedField(context) {
@@ -422,7 +425,7 @@ public enum RiskClassifier {
         return (.low, [])
     }
 
-    private static func classifyShellInput(
+    static func classifyShellInput(
         step: ActionStep,
         context: SafetyContext,
         policy: SafetyPolicy
@@ -482,7 +485,7 @@ public enum RiskClassifier {
         if SafetyTextAnalysis.isPaste(combo) {
             return classifyPaste(context: context)
         }
-        if SafetyTextAnalysis.isCopy(combo) {
+        if SafetyTextAnalysis.isCopy(combo) || (context.target.isPasswordManagerSurface && SafetyTextAnalysis.isCut(combo)) {
             if SafetyTextAnalysis.isSecureTextField(context.target) || context.target.isPasswordManagerSurface {
                 return (.blocked, [.secretExfiltration])
             }
@@ -698,7 +701,7 @@ public enum RiskClassifier {
             return (.high, [.sharing])
         }
 
-        if containsAny(fullText, [
+        if (context.target.isPasswordManagerSurface && SafetyTextAnalysis.isCutControl(context.target.element)) || containsAny(fullText, [
             "copy password", "copiar senha", "copy token", "copiar token", "reveal password", "mostrar senha",
         ]) {
             return (.blocked, [.secretExfiltration])
@@ -1054,11 +1057,12 @@ public enum RiskClassifier {
     /// "Transferir arquivos", "Transferência de dados", "Transfer call": what is moved is a file, a photo, data or a call, and no money
     /// and no other payment is named. Who receives it says nothing: "Transferir para Dados Ltda" moves money.
     static func movesThingsOnly(_ text: String) -> Bool {
-        let words = RequestIntent.words(text)
+        let figures = TextNormalizer.normalizeNumberWords(text)
+        let words = RequestIntent.words(figures)
         let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
-        let priced = SafetyTextAnalysis.withoutZeroPrices(text, setApart: true)
+        let priced = SafetyTextAnalysis.withoutZeroPrices(figures, setApart: true)
         return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
-            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced)
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced) && !ChargeNotice.isWarned(by: text)
     }
 
     /// Money, a balance, or what is kept and spent as money, with no amount needed.

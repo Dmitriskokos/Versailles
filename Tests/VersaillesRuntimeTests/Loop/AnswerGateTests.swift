@@ -261,11 +261,11 @@ struct AnswerGateTests {
     // MARK: The sound around it
 
     private struct Look { var at: Double, sign: Sign }
-    /// Looks every 0,15 s from second 0 to second 20. `heard`: when there was something, `blind`: when nobody could tell.
+    /// Looks every 75 ms from second 0 to second 20. `heard`: when there was something, `blind`: when nobody could tell.
     private static func history(_ heard: ClosedRange<Double>? = nil, blind: ClosedRange<Double>? = nil, skipping: ClosedRange<Double>? = nil) -> SignHistory {
         var history = SignHistory(longestPause: QuietWatch.longestPause)
-        for look in 0...133 {
-            let time = Double(look) * 0.15
+        for look in 0...266 {
+            let time = Double(look) * 0.075
             if skipping?.contains(time) == true { continue }
             history.note(heard?.contains(time) == true ? .yes : blind?.contains(time) == true ? .unknown : .no, asked: moment(time), answered: moment(time + 0.001))
         }
@@ -283,7 +283,16 @@ struct AnswerGateTests {
         #expect(Self.history(blind: heard).during(span) == (sign == .yes ? .unknown : sign))
     }
 
-    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unseen), (10.2...10.4, .no), (0...10.2, .unseen), (12...14, .no), (10.4...20, .unseen)]
+    @Test("a text with no times is heard around from the first voice it may be of", arguments: [
+        (nil, 8.5...9, .no), (8.0, 8.5...9, .yes), (8.0, 7...7.5, .no), (8.0, nil, .no), (-1.0, nil, .unseen),
+    ] as [(Double?, ClosedRange<Double>?, Sign)])
+    func sinceTheFirstVoice(first: Double?, heard: ClosedRange<Double>?, sign: Sign) {
+        var answer = SpokenAnswer(words: "sim", isByName: false, began: Self.moment(10) - SpeechSpan.slack, ended: Self.moment(11), isGuessed: false)
+        answer.mayHaveBegun = first.map { Self.moment($0) - SpeechSpan.slack }
+        #expect(Self.history(heard).during(SpeechSpan(answer, now: Self.moment(11))) == sign)
+    }
+
+    @Test("with nobody looking, nobody knows", arguments: [(9.8...10.6, .unseen), (10.2...10.4, .unseen), (0...10.2, .unseen), (12...14, .no), (10.4...20, .unseen)]
         as [(ClosedRange<Double>, Sign)])
     func nobodyLooked(skipping: ClosedRange<Double>, sign: Sign) {
         #expect(Self.history(skipping: skipping).during(SpeechSpan(began: Self.moment(10), end: Self.moment(11))) == sign)

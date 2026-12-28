@@ -382,6 +382,11 @@ public struct StepGateContext: Sendable {
     public var frontApplicationWasOpenedByThisRequest = false
     /// The last Cmd+C of this request was there (`SessionCoordinator`, never the model).
     public var frontApplicationWasCopiedFromByThisRequest = false
+    /// The request names it, after a verb that closes, by a name that finds it among the installed applications.
+    public var frontApplicationWasNamedToClose = false
+    /// Of a drag: the element that was hit where it starts, and the frame of every screen.
+    public var dragStartElementID: ElementID?
+    public var screens: [Rect] = []
     /// A password manager or a terminal was in front in the last minute (`TargetContext.followsSensitiveApplication`).
     public var followsSensitiveApplication = false
     /// The address of the link the step presses, read just now (`StepGateContextEnrichment.linkAddress`).
@@ -566,9 +571,13 @@ public protocol StepGate: Sendable {
 
     /// Decides now unless a model step needs the rest of the page. Nil defers the decision until after that wait.
     func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision?
+    /// `step` was carried out, whether it was asked about or not.
+    func ran(_ step: ActionStep) async
 }
 
 extension StepGate {
+    public func ran(_ step: ActionStep) async {}
+
     public func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision? {
         await evaluate(step: step, context: context)
     }
@@ -844,6 +853,8 @@ public struct SpokenAnswer: Hashable, Sendable {
     public var earliestStart: UInt64?
     /// As `Transcript.wasRaised`.
     public var wasRaised = false
+    /// Sooner than `began`, when the words may be of a voice heard before the one they were dated by.
+    public var mayHaveBegun: ContinuousClock.Instant?
     /// The question that was on the screen as it was heard (`ExpectedAnswer.id`).
     public var question: UUID?
     /// Whoever takes it says when a refusal in it is noted.

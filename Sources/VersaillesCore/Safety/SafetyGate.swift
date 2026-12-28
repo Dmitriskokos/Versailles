@@ -168,6 +168,10 @@ public struct SafetyGate: Sendable {
            CommonActionPolicy.allowsLowRiskStepDespiteScreenText(step, context: context) {
             baseVerdict = .allow
         }
+        if baseVerdict == .confirm, risk == .low, step.origin == .planner, commonStepRelief,
+           CommonActionPolicy.opensATabAsAsked(step, target: context.target, requestText: requestText) {
+            baseVerdict = .allow
+        }
         // Not even the person's own words, read without a model, end the session with no question.
         if baseVerdict == .allow, ComputerPower.ended(by: step.action, context.target) != nil { baseVerdict = .confirm }
         var verdict = Self.applicationAdjustedVerdict(
@@ -218,6 +222,12 @@ public struct SafetyGate: Sendable {
                 verdict = .allow
                 preferenceChanged = true
             }
+            if verdict == .confirm, !preferenceChanged, step.origin != .untrusted, !strongContamination,
+               ConfirmationCategoryPolicy.pressesTheAskedSystemKeys(
+                   step, askedBy: speaker, reasons: reasons, target: context.target, requestText: requestText) {
+                verdict = .allow
+                preferenceChanged = true
+            }
             // A click or a key that belongs to no kind of action (play, pause, an icon) does not ask, even after
             // the screen was read (voice test of 21/12/2026, 15h25).
             if verdict == .confirm, !closesAPurchase, !AnotherThing.isDone(by: step, context: context, requestText: requestText, asksBefore: asksBefore),
@@ -235,6 +245,20 @@ public struct SafetyGate: Sendable {
             verdict = .confirm
             preferenceChanged = true
         }
+        // The address is one of the app's own tables, whole: it carries nothing of the screen, however long its name is.
+        if verdict == .confirm, let asksBefore, !strongContamination, step.origin != .untrusted,
+           [.person, .caller, .anyone].contains(speaker), !context.target.isSystemSecurityDialog,
+           Set(reasons).isSubset(of: [.customURLScheme, .urlDataExfiltration, .contaminatedSession]),
+           !asksBefore.contains(.terminalAndSystemSettings) || !KnownPlace.isASettingsPage(step.action, on: context.target.system),
+           KnownPlace.opensAsAsked(step, requestText: requestText) {
+            verdict = .allow
+            preferenceChanged = true
+        }
+        if verdict == .confirm, let asksBefore, !asksBefore.contains(.copyAndPaste), !strongContamination, step.origin != .untrusted,
+           ConfirmationCategoryPolicy.cutsAsAsked(step, askedBy: speaker, reasons: reasons, target: context.target, requestText: requestText) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         if verdict == .confirm, risk == .low, step.origin != .untrusted, !strongContamination,
            ConfirmationCategoryPolicy.switchesTab(step, askedBy: speaker, context: context) {
             verdict = .allow
@@ -243,10 +267,29 @@ public struct SafetyGate: Sendable {
             verdict = .allow
             preferenceChanged = true
         }
+        // The program closes and keeps what was not saved by asking about it itself.
+        if verdict == .confirm, !strongContamination, step.origin != .untrusted, let asksBefore, !asksBefore.contains(.closeOrQuit),
+           requestText != nil, context.target.isNamedToClose, closesTheNamedProgram(step, context: context, reasons: reasons, speaker: speaker, asksBefore: asksBefore) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         // Nobody is sure that it is the item asked for.
         if verdict == .allow, step.mayBeAnotherItem || asAQuestion {
             verdict = .confirm
             preferenceChanged = true
+        }
+        // A real terminal never shows its line, so every key and text there is unknown. With its line of the settings off, what
+        // the person said runs.
+        if verdict == .confirm, step.origin != .untrusted, !strongContamination, !step.mayBeAnotherItem, !asAQuestion,
+           let asksBefore, !asksBefore.contains(.terminalAndSystemSettings),
+           isToldToTheTerminal(step, context: context, reasons: reasons, requestText: requestText, speaker: speaker, asksBefore: asksBefore) {
+            verdict = .allow
+            preferenceChanged = true
+        }
+        // Where a window is and how big shows at once and is undone by hand: whoever spoke and whatever was read, nobody is asked.
+        if verdict == .confirm, step.origin != .untrusted, Self.onlyPlacesTheWindow(
+            step.action, in: context.target, reasons: reasons, isInDoubt: strongContamination || step.mayBeAnotherItem || asAQuestion) {
+            verdict = .allow
         }
         // "Concluir" that pays is "Pagar" by another name: the same risk and the same question. That it sends something too stays, for what is sent to
         // be the same when the answer comes. "Responder" beside a payment still sends an answer.
@@ -331,6 +374,89 @@ public struct SafetyGate: Sendable {
             return .confirm
         }
         return base
+    }
+
+    /// The keys that put the window somewhere or fill the screen with it, and a drag that was found to only move it. The keys run whatever
+    /// was read; the drag is a pointer at a place read from the screen, and any doubt about it keeps the question.
+    private static func onlyPlacesTheWindow(_ action: Action, in target: TargetContext, reasons: [SafetyReason], isInDoubt: Bool) -> Bool {
+        switch action {
+        case let .press(combo):
+            // "Fill" on a Mac has the keys that fill the screen on the other systems. A terminal may be typed them, so there it asks as before.
+            return (WindowPlace.allCases.map(\.command) + [.maximizeWindow]).contains { $0.keys(on: target.system) == [combo] }
+                || target.system == .mac && !target.isShellSurface && combo == KeyCombo(.f, [.control, .function])
+        case .drag:
+            return target.dragMovesTheFrontWindow && !isInDoubt && !target.isFocusedElementSecure && !target.isSecureTextField
+                && Set(reasons).isSubset(of: [.contaminatedSession])
+        default:
+            return false
+        }
+    }
+
+    /// Cmd+Q on the program the person named, or Cmd+W outside a terminal: there it may end one tab with something running, and on a PC the
+    /// terminal takes Ctrl+W to erase a word.
+    private func closesTheNamedProgram(
+        _ step: ActionStep, context: SafetyContext, reasons: [SafetyReason], speaker: RequestSpeaker, asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        let target = context.target
+        guard case let .press(combo) = step.action, combo.modifiers == [.command], combo.key == "q" || combo.key == "w" && !target.isShellSurface,
+              let app = target.app, speaker != .loudspeaker, speaker != .overheard,
+              // The window that asks whether to shut down or log out is its own application on a Mac.
+              app.bundleID != "com.apple.loginwindow",
+              !target.isSystemSecurityDialog, !target.isOwnConfirmationUI, ComputerPower.ended(by: step.action, target) == nil,
+              !(target.isShellSurface && asksBefore.contains(.terminalAndSystemSettings)) else { return false }
+        var own = Set(reasons)
+        if target.isShellSurface {
+            // The key is judged by the line left in the terminal, which quitting does not run. The line about installers is still kept.
+            let line = Set(RiskClassifier.classifyShellInput(step: step, context: context, policy: policy).1)
+            if line.contains(.install), asksBefore.contains(.passwordManagersAndInstallers) { return false }
+            own.subtract(line)
+        }
+        return own.isSubset(of: [.contaminatedSession, .possibleDataLoss, .unknownTarget])
+    }
+
+    /// The text the person dictated, which runs nothing; the keys they said; a command made of their words or one that only reads,
+    /// and the Enter that follows it in the same request. A line that cannot be undone waits for them.
+    private func isToldToTheTerminal(
+        _ step: ActionStep, context: SafetyContext, reasons: [SafetyReason], requestText: String?, speaker: RequestSpeaker,
+        asksBefore: Set<ConfirmationCategory>
+    ) -> Bool {
+        let target = context.target
+        guard target.isShellSurface, let requestText, speaker != .loudspeaker, speaker != .overheard,
+              !target.isSecureTextField, !target.isFocusedElementSecure, !target.isPasswordManagerSurface,
+              !target.isSystemSecurityDialog, !target.isOwnConfirmationUI,
+              Set(reasons).isSubset(of: [.unresolvedEffectiveInput, .contaminatedSession]) else { return false }
+        let intent = RequestIntent(requestText)
+        func waits(_ line: String) -> Bool {
+            AbsoluteBlockDetector.cannotBeUndone(line, on: target.system)
+                || asksBefore.contains(.passwordManagersAndInstallers)
+                && RiskClassifier.classifyShellCommand(line, policy: policy, on: target.system).1.contains(.install)
+        }
+        switch step.action {
+        case let .press(combo):
+            // What is pasted may run by itself: only one line that was looked at and loses nothing goes in unasked.
+            if combo.key == "v" && !combo.modifiers.isDisjoint(with: [.command, .control]) || combo.key == "insert" && combo.modifiers.contains(.shift) {
+                return context.clipboard?.isHarmlessLine == true && (intent.namesTheKey(combo, on: target.system) || intent.acts.contains(.paste))
+            }
+            // Taking back a line that has not run loses nothing. With none waiting, the same key may end what is running.
+            if combo.key == "delete" && !combo.modifiers.contains(.shift) || combo.modifiers == [.control] && ["c", "u"].contains(combo.key),
+               target.shellLine?.isEmpty == false, intent.asksToTakeAway { return true }
+            let isEnter = combo.key == "return"
+            guard intent.namesTheKey(combo, on: target.system) || isEnter && combo.modifiers.isEmpty && target.shellLineIsFromThisRequest
+            else { return false }
+            // Only Enter runs the line that was typed.
+            return !isEnter || !target.shellLineIsUnread && target.shellLine.map(waits) != true
+        case let .typeText(text, _):
+            let runs = SafetyTextAnalysis.returnKeyCount(in: text) > 0
+            // Their words, or only a listing. The grammar types what was dictated; a model's command is held to more.
+            let isDictated = step.origin != .planner
+            let isTheirs = intent.said(everyWordOf: text, asCommand: !isDictated)
+                || text.split(whereSeparator: \.isNewline).allSatisfy {
+                    SafetyTextAnalysis.isSimpleReadOnlyShellCommand(String($0), allowlist: policy.readOnlyShellAllowlist)
+                }
+            return isTheirs && !((runs || !isDictated) && waits((target.shellLine ?? "") + text))
+        default:
+            return false
+        }
     }
 
     static func verdict(risk: RiskLevel, origin: ActionOrigin, contaminated: Bool) -> SafetyVerdictKind {

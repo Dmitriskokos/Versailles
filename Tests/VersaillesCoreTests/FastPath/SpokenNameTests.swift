@@ -42,3 +42,58 @@ struct SpokenNameTests {
     @Test(arguments: ["on the table", "wrote last night", "nova do app", "daí", "think so", "abre às nove", "é lindo", "was there", "what a place"])
     func isNoClearOrder(text: String) { #expect(!CalledByName.isClearOrder(text)) }
 }
+
+/// "Claude" written as "cloud" by a recognizer that was sure of it.
+@Suite("Claude heard as cloud")
+struct ClaudeNameTests {
+    @Test(arguments: [
+        ("abre o cloud", "abre o Claude"), ("Abra o cloud.", "Abra o Claude."), ("roda o cloud", "roda o Claude"),
+        ("inicia o cloud", "inicia o Claude"), ("chama o Cloud", "chama o Claude"), ("Abre cloud.", "Abre Claude."),
+        ("Vai no terminal e abre o cloud.", "Vai no terminal e abre o Claude."), ("abre o terminal e roda o cloud", "abre o terminal e roda o Claude"),
+        ("agora abre o cloud code", "agora abre o Claude Code"), ("abre o cloud no terminal", "abre o Claude no terminal"),
+        ("fecha o cloud code", "fecha o Claude Code"), ("Cloud Code.", "Claude Code."), ("abre o cloud code na direita", "abre o Claude Code na direita"),
+    ])
+    func isTheName(heard: String, written: String) { #expect(ClaudeName.restored(in: heard, terminalInFront: false) == written) }
+
+    @Test(arguments: [
+        "abre o Google Cloud", "abre o iCloud", "abre o Cloud Storage", "abre o SoundCloud", "abre o Creative Cloud", "abre o cloud storage",
+        "salva na cloud", "it is in the cloud", "abre a cloud", "anota: abre o cloud", "manda uma mensagem dizendo abre o cloud",
+        "escreve que o cloud code caiu", "o cloud code é bom", "abre o Cláudio", "abre o cloudflare", "abre o cloud do google",
+        "pesquisa google cloud", "cloud", "abre o cloud e o Safari",
+    ])
+    func isLeftAlone(heard: String) {
+        #expect(ClaudeName.restored(in: heard, terminalInFront: false) == heard)
+        #expect(ClaudeName.restored(in: heard, terminalInFront: true) == heard)
+    }
+
+    @Test func typingItIsTheNameOnlyWithATerminalInFront() {
+        for (heard, written) in [("digita cloud", "digita Claude"), ("Digite cloud.", "Digite Claude."), ("escreve cloud code", "escreve Claude Code")] {
+            #expect(ClaudeName.restored(in: heard, terminalInFront: true) == written)
+            #expect(ClaudeName.restored(in: heard, terminalInFront: false) == heard)
+        }
+        #expect(ClaudeName.restored(in: "no terminal, digita cloud", terminalInFront: false) == "no terminal, digita Claude")
+        #expect(ClaudeName.restored(in: "escreve cloud storage", terminalInFront: true) == "escreve cloud storage")
+    }
+}
+
+/// What the owner's own record has (28/12): "Digita Cloud e da Ender.", "Digita Claudy.", "abre o cloud.".
+@Suite("The words of a command as his record has them")
+struct OwnerRecordTests {
+    @Test func theThreeSpellingsAreTheName() {
+        #expect(ClaudeName.restored(in: "Digita Claudy.", terminalInFront: true) == "Digita Claude.")
+        #expect(ClaudeName.restored(in: "abre o cloud.", terminalInFront: false) == "abre o Claude.")
+        #expect(ClaudeName.restored(in: EnterKey.restored(in: "Digita Cloud e da Ender."), terminalInFront: true) == "Digita Claude e dá Enter.")
+    }
+
+    @Test(arguments: [
+        ("Digita Claude e da Ender.", "Digita Claude e dá Enter."), ("da Ender", "dá Enter"), ("Aperta Ender.", "Aperta Enter."),
+        ("agora dá o Ender", "agora dá o Enter"), ("escreve ls e da Ender", "escreve ls e dá Enter"),
+    ])
+    func enterIsTheKeyWhereItIsAskedFor(heard: String, written: String) { #expect(EnterKey.restored(in: heard) == written) }
+
+    @Test(arguments: [
+        "o livro é da Ender", "escreve que o livro é da Ender", "abre o jogo da Ender", "da Ender para o João", "Ender", "dá enter",
+        "manda uma mensagem: aperta Ender amanhã",
+    ])
+    func enderElsewhereStays(heard: String) { #expect(EnterKey.restored(in: heard) == heard) }
+}

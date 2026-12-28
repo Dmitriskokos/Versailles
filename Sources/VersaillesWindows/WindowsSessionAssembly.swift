@@ -353,6 +353,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
+        dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
         let coordinator = SessionCoordinator(
             dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: namedApplications(),
             system: .windows

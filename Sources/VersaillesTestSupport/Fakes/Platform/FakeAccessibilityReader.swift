@@ -217,7 +217,8 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
                 truncated: base.truncated || truncatedByCount,
                 focusedElement: base.focusedElement.flatMap { focused in
                     elements.contains { $0.id == focused } ? focused : nil
-                }
+                },
+                pageFingerprint: base.pageFingerprint
             )
         }
     }

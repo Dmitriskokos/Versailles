@@ -60,7 +60,8 @@ struct OpenOverAnyAppTests {
 
     @Test("acting on a terminal, the settings or a password manager is judged as before", arguments: fronts.prefix(3).map(\.0))
     func actingOnIt(_ front: String) async throws {
-        for action in [Action.typeText(text: "ls\n", into: nil), .press(try KeyCombo(key: "return", modifiers: [])),
+        // Not a listing and not said: a terminal runs a model's `ls` unasked, but nothing else it was not told.
+        for action in [Action.typeText(text: "make\n", into: nil), .press(try KeyCombo(key: "return", modifiers: [])),
                        .drag(from: Point(x: 1, y: 1), to: Point(x: 300, y: 300))] {
             #expect(await verdict(action, front: front, []) != "allow")
         }
