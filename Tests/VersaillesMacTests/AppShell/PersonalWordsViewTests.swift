@@ -257,17 +257,14 @@ struct PersonalWordsViewTests {
 
     @Test func saysWhenTheChosenVoiceDoesNotReadTheList() throws {
         let copy = PersonalWordsCopy(preferredLanguages: ["pt-BR"])
-        #expect(copy.notice(voice: .parakeetLocal) == nil)
-        for voice in [SpeechEngineOption.appleSpeech, .cloudBYOK, nil] {
-            #expect(copy.notice(voice: voice, appleVoice: true) == "Esta lista só vale com “Apple + Parakeet”.")
-            #expect(copy.notice(voice: voice, appleVoice: false) == "Esta lista só vale com a voz Parakeet.")
-        }
+        for voice in [SpeechEngineOption.parakeetLocal, .appleSpeech, nil] { #expect(copy.notice(voice: voice) == nil) }
+        #expect(copy.notice(voice: .cloudBYOK) == "A voz na nuvem não usa esta lista.")
         let english = PersonalWordsCopy(preferredLanguages: ["en-US"])
-        #expect(english.notice(voice: .appleSpeech, appleVoice: true) == "This list only works with “Apple + Parakeet”.")
-        #expect(english.notice(voice: .cloudBYOK, appleVoice: false) == "This list only works with the Parakeet voice.")
-        let parakeet = try Stage(Self.names(3)), apple = try Stage(Self.names(3), voice: .appleSpeech)
-        defer { parakeet.clean(); apple.clean() }
-        #expect(apple.host.fittingSize.height > parakeet.host.fittingSize.height + 10, "one more line")
+        #expect(english.notice(voice: .appleSpeech) == nil)
+        #expect(english.notice(voice: .cloudBYOK) == "The cloud voice doesn't use this list.")
+        let parakeet = try Stage(Self.names(3)), cloud = try Stage(Self.names(3), voice: .cloudBYOK)
+        defer { parakeet.clean(); cloud.clean() }
+        #expect(cloud.host.fittingSize.height > parakeet.host.fittingSize.height + 10, "one more line")
     }
 
     /// Writes every state to `VERSAILLES_SETTINGS_SNAPSHOTS`. Off otherwise.

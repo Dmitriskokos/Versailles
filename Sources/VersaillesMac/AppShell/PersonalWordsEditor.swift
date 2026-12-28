@@ -146,12 +146,9 @@ struct PersonalWordsCopy: Equatable, Sendable {
         text("Nomes que o Versailles costuma ouvir errado, como GitHub ou um sobrenome. Ficam só neste Mac.",
              "Names Versailles tends to mishear, like GitHub or a surname. They stay on this Mac.")
     }
-    /// Nil when the voice in use reads the list.
-    func notice(voice: SpeechEngineOption?, appleVoice: Bool = SpeechRecommendation.appleVoiceIsHere) -> String? {
-        if voice == .parakeetLocal { return nil }
-        return appleVoice
-            ? text("Esta lista só vale com “Apple + Parakeet”.", "This list only works with “Apple + Parakeet”.")
-            : text("Esta lista só vale com a voz Parakeet.", "This list only works with the Parakeet voice.")
+    /// Nil when the voice in use reads the list: Apple's takes the words as hints, and only the cloud voice is never told them.
+    func notice(voice: SpeechEngineOption?) -> String? {
+        voice == .cloudBYOK ? text("A voz na nuvem não usa esta lista.", "The cloud voice doesn't use this list.") : nil
     }
     var add: String { text("Adicionar", "Add") }
     var remove: String { text("Remover", "Remove") }
