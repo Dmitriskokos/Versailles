@@ -53,7 +53,8 @@ public enum PurchaseClick {
         let isPriced = hasPrice || SafetyTextAnalysis.namesAnAmount(element)
         let place = Place(
             isPage: isAPage(target), isPaidHere: isPaidHere, isBank: target.sensitiveFlows.contains(.banking), isPriced: isPriced,
-            speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]))
+            speaksOfMoney: takesMoney || isPaidHere || !own.isDisjoint(with: [.send, .submit]),
+            movesThings: RiskClassifier.movesThingsOnly(SafetyTextAnalysis.elementText(element)))
         if place.isBank, names(of: element).contains(where: exchangesMoney) { return true }
         if hasPrice {
             if orders(in: parts).contains(where: topsUp) { return true }
@@ -69,16 +70,42 @@ public enum PurchaseClick {
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
-    /// "Instalar por R$ 0,00", "Transferir arquivos": free by its price or in words, or a transfer of no money, with no order to pay.
+    /// "Instalar por R$ 0,00", "Transferir arquivos": free by its price or in words, or a transfer of things, with no order to pay.
     private static func buysNothing(_ element: ScreenElement) -> Bool {
         let name = SafetyTextAnalysis.normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
         let written = words(name)
         let rest = SafetyTextAnalysis.withoutZeroPrices(name)
         guard PaidFollow.price(on: element) == nil, !RiskClassifier.namesAnAmount(rest), ordering.isDisjoint(with: written) else { return false }
         let free = rest != name || written.contains { ["gratis", "gratuito", "gratuita", "free"].contains($0) }
-        return RiskClassifier.movesThingsOnly(name) || free && !SafetyTextAnalysis.chargesLater(name)
+        return RiskClassifier.movesThingsOnly(SafetyTextAnalysis.elementText(element)) || free && !SafetyTextAnalysis.chargesLater(name)
     }
     private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
+
+    /// Orders that spend, besides the transfer itself.
+    static let payingAnother = paying.union(buying).union(signingUp).subtracting(moving).union(["sacar", "withdraw", "depositar", "deposit"])
+
+    /// The object of "transferir" is what comes right after it, past "os", "my" or "2"; "transferência de fotos" and "file transfer"
+    /// name it too.
+    static func movesAThing(_ words: [String], at verb: Int) -> Bool {
+        // "A chamada" is an article; "à Dados Ltda" is who receives.
+        func object(_ rest: ArraySlice<String>) -> ArraySlice<String> {
+            var rest = rest.drop { determiners.contains($0) || $0.allSatisfy(\.isNumber) }
+            if rest.first == "a", rest.dropFirst().first.map(afterA.contains) == true { rest = rest.dropFirst() }
+            return rest
+        }
+        var next = object(words[(verb + 1)...])
+        if ["transferencia", "transferencias", "transfer", "transfers"].contains(words[verb]) {
+            if next.first.map(["de", "do", "da", "dos", "das", "of"].contains) == true { next = object(next.dropFirst()) }
+            // "Contact transfer" may be to a contact: only what is never who receives.
+            if verb > 0, ["file", "files", "data", "photo", "photos", "video", "videos", "call", "calls"].contains(words[verb - 1]) { return true }
+        }
+        return next.first.map(moved.contains) == true
+    }
+    private static let afterA: Set<String> = ["chamada", "ligacao", "foto", "file", "photo", "call", "video"]
+    private static let determiners: Set<String> = [
+        "o", "os", "as", "um", "uma", "uns", "umas", "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas", "este", "esta", "estes", "estas", "esse", "essa",
+        "esses", "essas", "todo", "toda", "todos", "todas", "the", "an", "my", "your", "this", "these", "that", "those", "all", "selected", "new", "phone",
+    ]
 
     /// Installing again or opening another step does not buy the application.
     private static func installs(_ name: String) -> Bool {
@@ -106,6 +133,8 @@ public enum PurchaseClick {
     private struct Place {
         /// A page of the web, where a purchase has more steps. A store of applications charges at the press.
         var isPage, isPaidHere, isBank, isPriced, speaksOfMoney: Bool
+        /// The whole name moves things and no money (`RiskClassifier.movesThingsOnly`).
+        var movesThings = false
     }
 
     private static func isAPage(_ target: TargetContext) -> Bool {
@@ -166,8 +195,8 @@ public enum PurchaseClick {
 
     /// Whether one of the orders a piece gives spends the money: "Revisar e pagar" gives two.
     private static func closes(_ part: [String], _ place: Place) -> Bool {
-        // "Transferir arquivos", "Transfer call", "Assinar contrato".
-        guard moving.isDisjoint(with: part) || moved.isDisjoint(with: part) else { return false }
+        // "Transferir arquivos", "Transfer call".
+        guard moving.isDisjoint(with: part) || !place.movesThings else { return false }
         if isOneClick(part) || elsewhere.contains(part.filter { !$0.allSatisfy(\.isNumber) }.joined(separator: " ")) { return true }
         return part.split(whereSeparator: joining.contains).contains { order in
             // "Dom Casmurro R$ 30,00 Comprar agora": a price ends the name of the product.
@@ -181,7 +210,9 @@ public enum PurchaseClick {
         let rest = order.dropFirst()
         if nouns.contains(verb), rest.first.map(kinds.contains) == true { return false }
         if closesAnOrder(order, place) || paysWithIt(order) || starting.contains(verb) && !subscriptions.isDisjoint(with: rest) || hailing.contains(verb) && rest.contains(where: isARide) { return true }
-        guard asked.isDisjoint(with: rest) else { return false }
+        // Who receives what is paid says nothing of what is paid: "Transferir para contato".
+        let what = paying.contains(verb) ? rest.prefix { !["para", "pra", "to", "ao"].contains($0) } : rest
+        guard asked.isDisjoint(with: what) else { return false }
         let isAName = nouns.contains(verb) && (rest.first?.allSatisfy(\.isNumber) == true || RequestIntent.isNoun(verb, before: rest.first))
         if buying.contains(verb), !isAName, saysHowToPay(rest) { return true }
         if verb == "tip", rest.first == "now" { return true }
