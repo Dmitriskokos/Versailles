@@ -128,7 +128,8 @@ public struct PlannerPromptBuilder: Sendable {
         let isLaterRound = !actionHistory.isEmpty
         let notesInsteadOfThinking = canTurnThinkingOff && !Self.thinksOn(snapshot)
             && (isLaterRound || note == nil && !Self.deservesThinking(transcript.text))
-        let systemInstructions = systemInstructions(notesInsteadOfThinking: notesInsteadOfThinking)
+        let saysASide = WindowPlace.mayBeSaid(in: TextNormalizer.words(TextNormalizer.normalize(transcript.text)))
+        let systemInstructions = systemInstructions(notesInsteadOfThinking: notesInsteadOfThinking, saysASide: saysASide)
         let systemMessage = ChatMessage(role: .system, content: [.text(systemInstructions)])
         // Before the request and its screen: read after them, the model takes "it" for something on the screen. The system
         // text, the one that stays in the cache, comes before both.
@@ -432,7 +433,7 @@ public struct PlannerPromptBuilder: Sendable {
         - There is no Windows key here, and ctrl does not replace it: press takes these names, each alone. print-screen (saves a picture of the whole screen), capture-area (of a part), show-desktop, start-menu, search-windows, all-windows, desktop-left, desktop-right, emoji-panel, lock-screen; for the window in front, hide-app, minimize-window, maximize-window, window-PLACE (left, right, top, bottom or a corner, as top-left). To start an app write open "NAME" (files: open "explorer"; Windows settings: open "Settings"). To open the Run window, write only this one line, with the reason in the user's language: cannot "REASON"
         """
 
-    /// With no key told, the window was dragged: it moved and kept its size.
+    /// With no key told, the window was dragged: it moved and kept its size. Told only of a request that says a side of the screen.
     private static let macRule = """
 
         - Never drag a window: press ctrl+fn+left/right or window-top/bottom(-left/right).
@@ -519,7 +520,7 @@ public struct PlannerPromptBuilder: Sendable {
 
     private var answersQuestions: Bool { configuration.promptTokenBudget >= Self.taskHintsMinimumPromptBudget }
 
-    private func systemInstructions(notesInsteadOfThinking: Bool) -> String {
+    private func systemInstructions(notesInsteadOfThinking: Bool, saysASide: Bool) -> String {
         """
         You are Versailles's streaming action planner. Convert the user's final request into canonical action lines.
 
@@ -532,7 +533,7 @@ public struct PlannerPromptBuilder: Sendable {
         - Target listed elements. If not listed: a key shortcut, or X,Y in attached-image pixels (never without an image, never from <history>).
         - Arithmetic in a calculator: type the whole sum ending in = (type "47*12="), never a click or a line per key.
         - Do not use ask for safety confirmation; the runtime safety gate handles approval.
-        - Ask in the user's language.\(configuration.isWindows ? Self.windowsRule : configuration.isLinux ? Self.linuxRule : Self.macRule)\(taskHints)
+        - Ask in the user's language.\(configuration.isWindows ? Self.windowsRule : configuration.isLinux ? Self.linuxRule : saysASide ? Self.macRule : "")\(taskHints)
 
         CANONICAL ACTION GRAMMAR:
         click TARGET [left|right|middle] [x2] (x2 = double click, opens a file or folder)

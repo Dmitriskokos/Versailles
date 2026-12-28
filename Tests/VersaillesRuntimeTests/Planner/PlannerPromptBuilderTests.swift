@@ -538,10 +538,14 @@ struct PlannerPromptBuilderTests {
     /// Told of no key for it, a model dragged the window: it moved and kept its size.
     @Test func everySystemIsToldTheKeyThatPlacesAWindow() {
         for system in HostSystem.allCases {
-            let request = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux))
-                .makeRequest(transcript: PlannerTestFixtures.transcript("coloca o Lumora ali"), snapshot: PlannerTestFixtures.snapshot(), actionHistory: [])
-            #expect(textParts(request.messages[0]).contains("window-"), "\(system)")
-            #expect(system != .mac || textParts(request.messages[0]).contains("Never drag a window"), "\(system)")
+            let builder = PlannerPromptBuilder(configuration: PlannerPromptConfiguration(isWindows: system == .windows, isLinux: system == .linux))
+            func told(_ said: String) -> String {
+                textParts(builder.makeRequest(transcript: PlannerTestFixtures.transcript(said), snapshot: PlannerTestFixtures.snapshot(), actionHistory: []).messages[0])
+            }
+            #expect(told("coloca o Lumora ali na direita.").contains("window-"), "\(system)")
+            #expect(system != .mac || told("put Lumora at the top").contains("Never drag a window"), "\(system)")
+            // With no side of the screen said, the Mac's text has no room for it (`theNoteTheListAndThePictureSayTheSame`).
+            #expect(system != .mac || !told("abre a aba do meio").contains("Never drag a window"), "\(system)")
         }
     }
 
