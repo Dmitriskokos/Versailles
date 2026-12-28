@@ -12,7 +12,7 @@ actor QuietWatch {
     static let interval: Duration = .milliseconds(150)
     private static let soundInterval: Duration = .milliseconds(75)
     /// The shortest "sim" in the voice samples at 300 words/min was 185 ms. Leave room for quiet edges.
-    static let longestPause: Duration = .milliseconds(120)
+    static let longestPause: Duration = .milliseconds(150)
     /// The loudspeaker's last word is still in the room this long after it.
     static let echoTail: Duration = .milliseconds(500)
 

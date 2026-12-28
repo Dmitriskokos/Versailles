@@ -51,7 +51,7 @@ struct QuietWatchTests {
     }
 
     @Test("a reading that comes late is one nobody made of what was said meanwhile", arguments: [
-        (Duration.milliseconds(59), AnswerGate.Sign.no), (.milliseconds(60), .unseen), (.milliseconds(100), .unseen), (.milliseconds(600), .unseen),
+        (Duration.milliseconds(74), AnswerGate.Sign.no), (.milliseconds(75), .unseen), (.milliseconds(100), .unseen), (.milliseconds(600), .unseen),
     ])
     func comesLate(reading: Duration, sound: AnswerGate.Sign) async {
         let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, clock: time.source)
@@ -83,7 +83,7 @@ struct QuietWatchTests {
     }
 
     /// A quiet reading can be of any instant between the request and the reply.
-    @Test(arguments: [(44, AnswerGate.Sign.no), (45, .unseen), (150, .unseen), (300, .unseen)])
+    @Test(arguments: [(74, AnswerGate.Sign.no), (75, .unseen), (150, .unseen), (300, .unseen)])
     func possibleGap(milliseconds: Int, expected: AnswerGate.Sign) {
         let start = ContinuousClock.now
         var history = SignHistory(longestPause: QuietWatch.longestPause)
@@ -228,7 +228,7 @@ struct QuietWatchTests {
                 let previous = instant.value
                 try await advance(60)
                 // A busy runner may sleep through a reading. That is a gap too, even in a quiet room.
-                if previous < end, instant.value - previous >= .milliseconds(120) { covered = false }
+                if previous < end, instant.value - previous >= QuietWatch.longestPause { covered = false }
                 await watch.look()
             }
         }
