@@ -20,7 +20,7 @@ func eventually(_ what: Comment, isolation: isolated (any Actor)? = #isolation, 
 
 /// Waits for what the app does with no clock of its own: a busy computer makes anything slow, and a wait that ends well took 18 s there.
 /// Only for a test with a `.timeLimit`, which is what ends the wait for what never comes; what was waited for is told then.
-private func comes(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
+func comes(_ what: Comment, isolation: isolated (any Actor)? = #isolation, sourceLocation: SourceLocation = #_sourceLocation, _ isDone: () async -> Bool) async throws {
     do {
         while await !isDone() { try await Task.sleep(for: .milliseconds(2)) }
     } catch {
