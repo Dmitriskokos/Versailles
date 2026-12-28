@@ -1855,12 +1855,30 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     /// of the page behind it.
     private static func mayShowAPageNotRead(_ snapshot: AccessibilitySnapshot) -> Bool {
         guard KnownApplications.isBrowser(snapshot.app.bundleID) else { return false }
-        if snapshot.isPageUnread || snapshot.showsNoPage { return true }
+        if snapshot.isPageUnread || snapshot.showsNoPage && !hasNothingInItsAddressBar(snapshot) { return true }
         guard let root = snapshot.elements.first,
               ["AXSheet", "AXPopover"].contains(root.rawRole)
                 || root.rawRole == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains(root.subrole)
         else { return false }
         return !snapshot.elements.contains { $0.rawRole == "AXWebArea" }
+    }
+
+    /// The bar is there with nothing written in it, as on the start page and in the settings: no page is behind those.
+    private static func hasNothingInItsAddressBar(_ snapshot: AccessibilitySnapshot) -> Bool {
+        var bar: Int?, hasBar = false
+        // The copy of the tree that goes to the model has each typed value hidden behind its length.
+        let nothing = ObservationValuePolicy.hiddenValueMarker(for: "")
+        for element in snapshot.elements {
+            if let depth = bar, element.depth <= depth { bar = nil }
+            if bar == nil, element.role == .toolbar {
+                bar = element.depth
+                hasBar = true
+            } else if bar != nil, [.textField, .comboBox].contains(element.role), let value = element.value,
+                      value != nothing, value.contains(where: { !$0.isWhitespace }) {
+                return false
+            }
+        }
+        return hasBar && !snapshot.truncated
     }
 
     private static func focusIsSecure(_ snapshot: AccessibilitySnapshot, _ values: ObservationValueClassification) -> Bool {

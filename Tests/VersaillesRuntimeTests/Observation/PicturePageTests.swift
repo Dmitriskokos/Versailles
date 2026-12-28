@@ -127,6 +127,31 @@ struct PicturePageTests {
         #expect(await observer.mayStillSendPicture(of: update))
     }
 
+    /// The start page has a bar with nothing written in it, and the settings have one with no field: no page is behind them.
+    private static let startPage = screen([
+        window, bars[0], element("address", .textField, "AXTextField", depth: 2, value: ""),
+        element("edit", .button, "AXButton", depth: 1, frame: Rect(x: 900, y: 750, width: 60, height: 24)),
+    ])
+    private static let settings = screen([
+        window, bars[0], element("general", .button, "AXButton", depth: 2),
+        element("homepage", .textField, "AXTextField", depth: 1, value: "example.com"),
+    ])
+
+    @Test(arguments: [startPage, settings])
+    func withNoAddressInTheBarThereIsNoPageToWaitFor(snapshot: AccessibilitySnapshot) async throws {
+        let (_, observer) = Self.reading(snapshot)
+        let update = try await observer.currentObservation()
+        #expect(update.image == Self.picture)
+        #expect(await observer.mayStillSendPicture(of: update))
+    }
+
+    /// A reading cut short may have stopped before the address.
+    @Test func aCutReadingWithNoAddressStillWaits() async throws {
+        var cut = Self.startPage
+        cut.truncated = true
+        try await Self.withheld(cut)
+    }
+
     /// Where the capture paints what was not read, the picture still goes.
     @Test func elsewhereThePictureGoesAsBefore() async throws {
         let (_, observer) = Self.reading(Self.notPlaced, waits: false)
