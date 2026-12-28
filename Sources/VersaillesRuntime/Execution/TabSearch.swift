@@ -93,8 +93,9 @@ public struct TabSearch: Sendable {
     static let listQuiet = Duration.milliseconds(60)
     /// A list that keeps what it had may not have been narrowed yet.
     static let unchangedQuiet = Duration.milliseconds(250)
-    /// On Windows, rows that do not answer to the name say that it was not, even if the list changed, as when a page takes
-    /// its title: a browser that just opened takes this long at most.
+    /// On Windows, a list as long as before with rows that do not answer to the name may not have been narrowed, even if
+    /// it changed, as when a page takes its title: a browser that just opened takes this long at most. A shorter list was
+    /// narrowed, whatever its titles say: a browser also finds a tab by its address.
     static let wholeListLimit = Duration.milliseconds(1_500)
     static let confirmLimit = Duration.milliseconds(700)
     /// A change of tab waits this long for the title: a sleeping tab loads before it names itself.
@@ -240,7 +241,7 @@ public struct TabSearch: Sendable {
                 last = rows
                 changed = now
             }
-            if system == .windows, now - typed < Self.wholeListLimit,
+            if system == .windows, last.count >= old.count, now - typed < Self.wholeListLimit,
                !last.allSatisfy({ TabStrip.score(title: $0, name: name) > 0 }) { continue }
             if now - changed >= (last == old ? Self.unchangedQuiet : Self.listQuiet) { return last }
             if now - typed >= Self.listLimit { return last }

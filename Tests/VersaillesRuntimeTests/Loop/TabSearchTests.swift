@@ -594,6 +594,21 @@ struct TabSearchTests {
         #expect(app.title == "Brasil – Wikipédia")
     }
 
+    /// A browser also finds a tab by its address, so a narrowed list can hold a title that does not have the name. Fewer
+    /// rows than before say that it was narrowed.
+    @Test func onWindowsAListThatGotShorterIsNotWaitedForThoughATitleDoesNotHaveTheName() async throws {
+        let app = SearchBrowser(wikipedia) {
+            $0.onSleep = { state in
+                if !state.query.isEmpty, !state.filtered.contains("Caixa de entrada") { state.filtered.append("Caixa de entrada") }
+            }
+        }
+        let report = try await search(app, system: .windows).run(name: ["brasil"], query: "brasil", closing: false, in: browser)
+        #expect(report.end == .switched && report.rows == 3, "\(report.logLine)")
+        // Narrowed at 90 ms and quiet for 60 more.
+        let returned = try #require(app.with { $0.returnedAt })
+        #expect(returned <= .milliseconds(160), "\(returned)")
+    }
+
     @Test func whatTheSearchChangedIsPutBackHoweverItEnds() async throws {
         for (name, change, isOpen) in [("banco central", { _ in }, false), ("nada disso", { _ in }, true),
                                        ("brasil", { $0.listsNothing = true }, true)] as [(String, (inout SearchBrowser.State) -> Void, Bool)] {
