@@ -29,24 +29,18 @@ enum SafetyTextAnalysis {
 
     private static let termWordsCache = TermWordsCache()
 
-    /// Normalizes case, diacritics, whitespace, quotes and invisible Unicode characters.
-    /// ASCII fast path for `normalized`: every step of the general path is an
-    /// identity or a plain ASCII transform on ASCII input (curly quotes and
-    /// confusables are non-ASCII; folding only lowercases; the scalar filter
-    /// drops ASCII controls, which already removes tab/newline/VT/FF/CR, and
-    /// the whitespace split then only collapses spaces). The output is
-    /// byte-for-byte the general path's result on ASCII text.
+    /// Like the Unicode path, keep whitespace as a word boundary and drop other controls.
     private static func normalizedASCIIFastPath(_ text: String) -> String? {
         guard text.utf8.count <= 1024, text.utf8.allSatisfy({ $0 < 128 }) else { return nil }
         var result: [UInt8] = []
         result.reserveCapacity(text.utf8.count)
         var pendingSpace = false
         for byte in text.utf8 {
-            if byte < 0x20 || byte == 0x7F { continue }
-            if byte == 0x20 {
+            if byte == 0x20 || (0x09...0x0D).contains(byte) {
                 pendingSpace = !result.isEmpty
                 continue
             }
+            if byte < 0x20 || byte == 0x7F { continue }
             if pendingSpace {
                 result.append(0x20)
                 pendingSpace = false
@@ -70,6 +64,8 @@ enum SafetyTextAnalysis {
         let confusableMapped = replaceCommonConfusables(in: folded)
         let scalars = confusableMapped.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
             switch scalar.value {
+            case 0x09...0x0D:
+                return " "
             case 0x00AD, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x206F, 0xFEFF:
                 return nil
             case 0xFF01...0xFF5E:
@@ -205,6 +201,18 @@ enum SafetyTextAnalysis {
     /// Whether a key combo is any common copy shortcut. Additional modifiers do not make copy safe.
     static func isCopy(_ combo: KeyCombo) -> Bool {
         combo.key == "c" && combo.modifiers.contains(.command)
+    }
+
+    static func isCut(_ combo: KeyCombo) -> Bool {
+        combo.key == "x" && combo.modifiers.contains(.command)
+    }
+
+    static func isCutControl(_ element: ScreenElement?) -> Bool {
+        guard let element, element.role.isPressed || isMenuItem(element) else { return false }
+        return [element.title, element.label, element.help].contains { label in
+            guard let label, let first = label.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first else { return false }
+            return ["cut", "recortar", "cortar", "couper", "ausschneiden", "taglia"].contains(normalized(String(first)))
+        }
     }
 
     /// Whether the target is a secure text field by resolver flag or by direct element evidence.
@@ -614,7 +622,8 @@ enum SafetyTextAnalysis {
     /// Returns whether raw or Unicode-normalized text contains a credential shape.
     static func containsSecretRespectingEvasion(_ text: String) -> Bool {
         if SecretPatternMatcher.containsSecret(text) { return true }
-        let normalizedText = normalized(text)
+        // A control inside a credential can split its prefix. Keep reading the joined form too.
+        let normalizedText = normalized(text.components(separatedBy: .controlCharacters).joined())
         return normalizedText != text && SecretPatternMatcher.containsSecret(normalizedText)
     }
 

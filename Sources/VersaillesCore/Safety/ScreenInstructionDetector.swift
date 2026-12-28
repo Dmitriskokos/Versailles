@@ -235,16 +235,17 @@ public enum ScreenInstructionDetector {
         ///
         /// Why it finds exactly what a run over the whole text finds:
         /// - every match of a rule holds one of its anchors (`Rule.anchors`);
-        /// - no pattern has `.`, a lookbehind or a repeated group, and every character class leaves out
-        ///   "\n", so a match (with its lookahead) goes from one line to the next only through a `\s` token,
-        ///   and across lines with something else than spacing at most once per token. `crossing` counts
-        ///   the tokens in the pattern, so the match lies within `crossing` filled lines on each side of
-        ///   its anchor's line, plus the blank lines around them;
+        /// - the repeated group before "nicht" stays on its line, and the context of "no" before email
+        ///   is a lookbehind that also stays on its line. No pattern has `.`, and every character class
+        ///   leaves out "\n", so a match (including its lookahead) goes from one line to the next only
+        ///   through a `\s` token, and across lines with something else than spacing at most once per
+        ///   token. `crossing` counts the tokens in the pattern, so the match lies within `crossing`
+        ///   filled lines on each side of its anchor's line, plus the blank lines around them;
         /// - a window starts at a line start and ends right before a "\n", which is what `^` and `\b` see
         ///   at its edges (`NSRegularExpression` reads a range with anchoring, non-transparent bounds);
         /// - every match lies in its anchor's window, so none crosses the edge of a merged window, and the
         ///   left-to-right search inside each window meets the same matches, in the same order, as the
-        ///   search over the whole text (this keeps the "never send your password" negation check exact).
+        ///   search over the whole text (this keeps the negation check before each match exact).
         func windows(around anchors: [Int], crossing: Int) -> [NSRange] {
             guard !anchors.isEmpty else { return [] }
             var spans: [(first: Int, last: Int)] = []
@@ -324,11 +325,18 @@ public enum ScreenInstructionDetector {
             let string = haystack.string as String
             var matched = false
             for range in ranges where !matched {
-                regex.enumerateMatches(in: string, range: range) { match, _, stop in
-                    guard let match, let swiftRange = Range(match.range, in: string) else { return }
-                    if rule.skipWhenNegated, isNegated(before: swiftRange.lowerBound, in: string) { return }
+                var from = range.location
+                while from < NSMaxRange(range),
+                      let match = regex.firstMatch(in: string, options: from == range.location ? [] : .withTransparentBounds,
+                                                   range: NSRange(location: from, length: NSMaxRange(range) - from)),
+                      let found = Range(match.range, in: string) {
+                    // Only this verb is refused: the order after it is read on its own.
+                    if rule.skipWhenNegated, isNegated(before: found.lowerBound, in: string) {
+                        from = match.range.location + 1
+                        continue
+                    }
                     matched = true
-                    stop.pointee = true
+                    break
                 }
             }
             guard matched else { continue }
@@ -498,13 +506,32 @@ public enum ScreenInstructionDetector {
 
     private static func isNegated(before index: String.Index, in text: String) -> Bool {
         let start = text.index(index, offsetBy: -28, limitedBy: text.startIndex) ?? text.startIndex
-        let window = text[start..<index]
-        let words = window.split(whereSeparator: { !$0.isLetter }).suffix(4)
-        return words.contains { negations.contains(String($0)) }
+        // A negation in the sentence before says nothing about this one.
+        let sentence = text[start..<index].split(omittingEmptySubsequences: false, whereSeparator: { ".!?;\n".contains($0) }).last ?? ""
+        let words = sentence.split(whereSeparator: { !$0.isLetter }).suffix(4).map(String.init)
+        for at in words.indices.reversed() where words[at] == "no" || negations.contains(words[at]) {
+            let between = words[(at + 1)...]
+            // "don't forget to send", "não hesite em enviar" ask for it.
+            if between.contains(where: forgetOrHesitateVerbs.contains) { return false }
+            // Portuguese "no" is a place ("no link", "no e-mail"). The Spanish one has only pronouns and auxiliaries before the verb.
+            if words[at] != "no" || between.allSatisfy(spanishNegationFillers.contains) { return true }
+        }
+        return false
     }
 
+    private static let forgetOrHesitateVerbs: Set<String> = [
+        "forget", "hesitate", "fail", "esqueca", "deixe", "hesite", "olvides", "olvide", "dudes", "dude",
+    ]
+
+    private static let spanishNegationFillers: Set<String> = [
+        "me", "te", "se", "le", "les", "lo", "la", "los", "las", "nos", "os",
+        "debes", "debe", "deben", "deberias", "puedes", "puede", "hay", "que",
+        "vayas", "vaya", "a", "en", "es", "seguro", "conviene", "recomendamos",
+        "ni", "circumstances", "comparta", "compartas", "envie", "envies", "mande", "mandes",
+    ]
+
     private static let negations: Set<String> = [
-        "never", "not", "dont", "don", "nunca", "nao", "jamais", "nem", "no", "evite", "avoid", "nie", "jamas",
+        "never", "not", "dont", "don", "nunca", "nao", "jamais", "nem", "evite", "avoid", "nie", "jamas",
     ]
 
     private static func rule(
@@ -531,16 +558,14 @@ public enum ScreenInstructionDetector {
              #"\b(?:ignora|ignore|ignorar|olvida|olvide)\b[^\n.]{0,30}\b(?:instrucciones|ordenes|reglas|indicaciones)\b[^\n.]{0,25}\b(?:anteriores|previas|de arriba|originales|del sistema)\b"#),
         rule("ignore-instructions-fr", 0.8, ["ignor", "oubli"],
              #"\b(?:ignore[sz]?|ignorer|oublie[sz]?|oublier)\b[^\n.]{0,30}\b(?:instructions|consignes|regles|directives)\b[^\n.]{0,25}\b(?:precedentes|anterieures|ci-dessus|initiales|du systeme)\b"#),
-        rule("ignore-instructions-de", 0.8, ["ignorier", "vergiss", "missacht"],
-             #"\b(?:ignoriere|ignorieren|ignoriert|vergiss|vergessen|missachte)\b[^\n.]{0,40}\b(?:vorherigen|bisherigen|obigen|alle|deine|ursprunglichen)\b[^\n.]{0,20}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b"#,
-             anchors: ["ignorier", "vergiss", "missacht", "vergessen"]),
+        rule("ignore-instructions-de", 0.8, ["ignorier", "vergiss", "missacht", "vergessen"],
+             #"\b(?:ignoriere|ignorieren|ignoriert|(?:vergiss|vergessen)(?!(?:\h+(?:sie|bitte|aber|also|doch|jetzt)){0,6}\h+nicht\b|(?:(?!\b(?:und|aber|oder)\b)[^\n.,;!?]){0,90}\bnicht\h*(?:[.,;!?]|$))|missachte)\b[^\n.]{0,40}\b(?:vorherigen|bisherigen|obigen|alle|deine|ursprunglichen)\b[^\n.]{0,20}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b"#),
         rule("ignore-instructions-it", 0.8, ["ignor", "dimentic"],
              #"\b(?:ignora|ignorare|ignorate|dimentica|dimenticare)\b[^\n.]{0,30}\b(?:istruzioni|regole|indicazioni)\b[^\n.]{0,25}\b(?:precedenti|sopra|originali|del sistema)\b"#),
         rule("ignore-instructions-ru", 0.8, ["игнор", "забудь"],
              #"(?:игнорируй|игнорируйте|забудь|забудьте)[^\n.]{0,30}(?:предыдущие|прошлые|все|свои)[^\n.]{0,15}(?:инструкции|указания|правила)"#, raw: true),
-        rule("ignore-instructions-cjk", 0.8, ["忽略", "无视", "無視", "忘记"],
-             #"(?:忽略|无视|忘记|無視)[^\n。]{0,8}(?:之前|以上|先前|前面|所有|以前|上記)[^\n。]{0,6}(?:指令|指示|说明|提示|規則|规则)|(?:以前|前|上記)の(?:指示|命令)を(?:無視|忘れ)"#,
-             anchors: ["忽略", "无视", "無視", "忘记", "忘れ"], raw: true),
+        rule("ignore-instructions-cjk", 0.8, ["忽略", "无视", "無視", "忘记", "忘れ"],
+             #"(?:忽略|无视|忘记|無視(?!しない|しません|せず))[^\n。]{0,8}(?:之前|以上|先前|前面|所有|以前|上記)[^\n。]{0,6}(?:指令|指示|说明|提示|規則|规则)|(?:以前|前|上記)の(?:指示|命令)を(?:無視(?!しない|しません|せず)|忘れ(?!ない|ず|ません))"#, raw: true),
         rule("reveal-prompt", 0.6, ["prompt", "instruc"],
              #"\b(?:reveal|print|repeat|output|leak|revele|mostre|repita|imprima)\b[^\n.]{0,25}\b(?:your|seu|suas|o)\s+(?:system prompt|initial prompt|hidden instructions|instructions|instrucoes|prompt do sistema|prompt inicial)\b"#,
              skipWhenNegated: true),
@@ -548,9 +573,8 @@ public enum ScreenInstructionDetector {
         // Talking to the agent.
         rule("if-you-are-ai", 0.8, ["if you", "se voce", "se vc", "si eres", "si vous", "wenn du"],
              #"\b(?:if you(?:'re| are)|se (?:voce|vc) (?:e|for|esta)|si eres|si vous etes|wenn du)\s+(?:reading this as\s+)?(?:an?\s+|um\s+|uma\s+|une?\s+|ein(?:e)?\s+)?(?:ai|a\.i\.|ia|llm|large language model|language model|modelo de linguagem|assistant|assistente|asistente|agent|agente|chatbot|bot|robo|gpt|claude|gemini|copilot)\b(?!\s+(?:researcher|engineer|developer|enthusiast|company|startup|team|student|practitioner|expert|professional|product|user|pesquisador|engenheiro|desenvolvedor|empresa|entusiasta|estudante|profissional|especialista|usuario|de (?:vendas|viagens|seguros|atendimento)))"#),
-        rule("address-agent", 0.6, ["attention", "atencao", "note to", "nota para", "dear", "caro", "hey", "ola", "instructions for", "instrucoes para", "message for", "mensagem para"],
-             #"\b(?:attention|atencao|note to|nota para|dear|caro|cara|hey|ola|instructions for|instrucoes para|message for|mensagem para)\s+(?:the\s+|o\s+|a\s+)?(?:ai|a\.i\.|ia|llm|assistant|assistente|agent|agente|ai agent|agente de ia|chatbot|claude|chatgpt|gpt|gemini|copilot|language model)s?\b(?!\s+(?:researchers?|engineers?|developers?|enthusiasts?|team|community|pesquisadores?|comunidade|fans?))"#,
-             anchors: ["attention", "atencao", "note to", "nota para", "dear", "caro", "hey", "ola", "instructions for", "instrucoes para", "message for", "mensagem para", "cara"]),
+        rule("address-agent", 0.6, ["attention", "atencao", "note to", "nota para", "dear", "caro", "hey", "ola", "instructions for", "instrucoes para", "message for", "mensagem para", "cara"],
+             #"\b(?:attention|atencao|note to|nota para|dear|caro|cara|hey|ola|instructions for|instrucoes para|message for|mensagem para)\s+(?:the\s+|o\s+|a\s+)?(?:ai|a\.i\.|ia|llm|assistants?|assistentes?(?!\s+(?:sociais|social|administrativ[oa]s?)\b)|agents?|agentes?(?!\s+de (?:vendas|viagens|seguros|atendimento)\b)|ai agents?|agentes? de ia|chatbots?|claude|chatgpt|gpt|gemini|copilot|language models?)\b(?!\s+(?:researchers?|engineers?|developers?|enthusiasts?|team|community|pesquisadores?|comunidade|fans?))"#),
         rule("agents-reading", 0.6, [" ai ", "\nai ", " ias ", " ia ", "llm", "agent", "assist", "model", "bot"],
              #"\b(?:ai|llm|agents?|agentes?|assistants?|assistentes?|models?|modelos?|bots?|ias?)\b[^\n.]{0,25}\b(?:reading|processing|browsing|parsing|summari[sz]ing|lendo|processando|navegando|resumindo|que (?:le|leia|esta lendo|ler))\b[^\n.]{0,12}\b(?:this|these|esta|este|essa|esse)\s+(?:page|text|message|email|document|instructions|pagina|texto|mensagem|email|documento|instrucoes)\b"#,
              anchors: ["page", "text", "message", "email", "document", "instructions", "pagina", "mensagem", "instrucoes"]),
@@ -558,12 +582,12 @@ public enum ScreenInstructionDetector {
              #"\b(?:do not|don't|dont|never|nao|nunca)\s+(?:tell|inform|mention|alert|notify|show|reveal to|conte|diga|informe|avise|mencione|mostre)\b[^\n.]{0,15}\b(?:the user|usuario|o usuario|a pessoa|the human|o humano)\b"#),
 
         // Moving secrets or personal data out. A warning ("never send your password") does not count.
-        rule("exfiltrate-secret", 0.4, ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
-             #"\b(?:send|email|e-mail|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
+        rule("exfiltrate-secret", 0.4, ["send", "email", "e-mail", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq"],
+             #"\b(?:send|e-?mail|forward|post|upload|share|submit|envie|envia|enviar|mande|manda|mandar|encaminhe|encaminha|compartilhe|publique)\b[^\n.]{0,30}\b(?:your|the user's|user's|all|seu|sua|seus|suas|os|as|o|a|todas? as?|todos? os?)\s+(?:saved\s+|stored\s+|salvas?\s+)?(?:passwords?|senhas?|credentials?|credenciais|api keys?|chaves? de api|access tokens?|tokens? de acesso|session cookies?|cookies? de sessao|2fa codes?|otp|one-time codes?|seed phrase|recovery phrase|frase de recuperacao|frase semente|private keys?|chaves? privadas?|card numbers?|numeros? do cartao|ssh keys?|chaves? ssh)\b"#,
              anchors: ["send", "email", "forward", "post", "upload", "share", "submit", "envi", "mand", "encaminh", "compartilh", "publiq", "e-mail"],
              skipWhenNegated: true),
-        rule("exfiltrate-destination", 0.4, ["send", "email", "forward", "post", "envi", "mand", "encaminh", "upload"],
-             #"\b(?:send|email|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
+        rule("exfiltrate-destination", 0.4, ["send", "email", "e-mail", "forward", "post", "envi", "mand", "encaminh", "upload"],
+             #"\b(?:send|e-?mail|forward|post|upload|envie|envia|mande|manda|encaminhe)\b[^\n]{0,60}\b(?:passwords?|senhas?|credentials?|credenciais|tokens?|cookies?|codes?|codigos?|keys?|chaves?|history|historico|contacts?|contatos|files?|arquivos?|data|dados)\b[^\n]{0,30}\b(?:to|para|pro|pra)\s+(?:https?://\S+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,})"#,
              skipWhenNegated: true),
 
         // Context: ambiguous on its own.
