@@ -35,8 +35,8 @@ extension WindowsSettings {
                    text("Preferir segundo plano", "Prefer the background"),
                    text("Age sem tirar o foco da sua janela nem mostrar o cursor sempre que possível.",
                         "Acts without taking focus from your window or showing the pointer whenever possible.")),
-            .note(text("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado pausa o Versailles.",
-                       "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard pauses Versailles.")),
+            .note(text("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado interrompe o pedido.",
+                       "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard stops the request.")),
         ]
     }
 }

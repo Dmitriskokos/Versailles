@@ -51,7 +51,7 @@ struct ActionStyleSettingsView: View {
 
             section(
                 title: appText("Onde agir", "Where to Act"),
-                footnote: appText("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado pausa o Versailles.", "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard pauses Versailles.")
+                footnote: appText("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado interrompe o pedido.", "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard stops the request.")
             ) {
                 ForEach(ActionVisibility.allCases, id: \.self) { visibility in
                     optionRow(
