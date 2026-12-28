@@ -13,6 +13,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {NAME, PATH, Program} from './channel.js';
 import {WayBack} from './back.js';
+import {Movement} from './mouse.js';
 import {isOn, place, spot} from './place.js';
 import {Interface, isVirtual} from './ui.js';
 import {Drawings, WindowNews, box, describe} from './windows.js';
@@ -63,6 +64,9 @@ export default class Versailles extends Extension {
         this._touched = 0;
         this._left = new WeakMap();
         this._watchers = new Set();
+        // Who is also told of the movements of the mouse, and what tells them apart from a tremor.
+        this._movers = new Set();
+        this._movement = null;
         this._copies = 0;
         this._copied = global.display.get_selection().connect('owner-changed', (_selection, kind) => {
             if (kind === Meta.SelectionType.SELECTION_CLIPBOARD) this._copies++;
@@ -87,6 +91,7 @@ export default class Versailles extends Extension {
         else this._tellAway('off');
         this._development?.destroy();
         this._watchers.clear();
+        this._movers.clear();
         this._updateWatch();
         this._attach(null);
         global.display.get_selection().disconnect(this._copied);
@@ -165,6 +170,7 @@ export default class Versailles extends Extension {
         if (!this._isOn) return;
         this._letGo(program);
         this._watchers.delete(program);
+        this._movers.delete(program);
         this._updateWatch();
         if (program === this._shower) this._attach(null);
     }
@@ -236,6 +242,8 @@ export default class Versailles extends Extension {
             this._news = isWatched ? new WindowNews((kind, details) => { for (const program of this._watchers) program.tell(kind, details); }) : null;
         }
         if (isWatched) this._rememberDrawings();
+        if (this._movers.size === 0) this._movement = null;
+        else this._movement ??= new Movement(...global.get_pointer().slice(0, 2));
         // The keys that joined the ones of the shortcut are heard here too.
         const on = isWatched || !!this._ui?.isShortcutDown || !!this._ui?.wantsEscape;
         if (on === !!this._captured) return;
@@ -283,10 +291,13 @@ export default class Versailles extends Extension {
     }
 
     _sawEvent(event) {
+        if (event.type() === Clutter.EventType.MOTION) return this._sawMotion(event);
         const kinds = {[Clutter.EventType.KEY_PRESS]: 'key', [Clutter.EventType.BUTTON_PRESS]: 'click'};
         let kind = kinds[event.type()];
         if (!kind) return;
         if (this._isOwnInput(event)) return;
+        // The hand that clicks may shake: what moves counts from the click.
+        if (kind === 'click') this._movement?.put(...event.get_coords());
         this._ui?.joinShortcut(event);
         // Ctrl alone says nothing yet.
         if (kind === 'key' && MODIFIERS.has(event.get_key_symbol())) return;
@@ -299,6 +310,16 @@ export default class Versailles extends Extension {
         if (this._ui?.holds(x, y)) return;
         this._touched = GLib.get_monotonic_time();
         for (const program of this._watchers) program.tell(kind, {x, y});
+    }
+
+    /** Only while a program asks for it, which is while a request is under way. No movement goes to it but one that passed the
+     *  rule of `mouse.js`, and none is a touch of the window that `PlaceAgain` leaves to the person. */
+    _sawMotion(event) {
+        if (!this._movement) return;
+        const [x, y] = event.get_coords();
+        if (this._isOwnInput(event)) return this._movement.put(x, y);
+        if (!this._movement.moved(x, y, GLib.get_monotonic_time() / 1000) || this._ui?.holds(x, y)) return;
+        for (const program of this._movers) program.tell('move', {x, y});
     }
 
     _isOwnInput(event) {
@@ -315,6 +336,8 @@ export default class Versailles extends Extension {
     /** Twice: the first move of a session that had no mouse yet stops at the edge of the screen. */
     _go(x, y) {
         this._ui?.letInputThrough();
+        // Said here too: not every event of ours is heard back.
+        this._movement?.put(x, y);
         for (let i = 0; i < 2; i++) this._pointer.notify_absolute_motion(this._now(), x, y);
     }
 
@@ -387,8 +410,9 @@ const METHODS = {
         return {now: GLib.get_monotonic_time(), pictured: program.pictured ?? 0, ...this._drawings?.told ?? {since: GLib.get_monotonic_time(), drawn: []}};
     },
 
-    Watch({on}, program) {
+    Watch({on, moves}, program) {
         this._watchers[on ? 'add' : 'delete'](program);
+        this._movers[on && moves ? 'add' : 'delete'](program);
         this._updateWatch();
     },
 

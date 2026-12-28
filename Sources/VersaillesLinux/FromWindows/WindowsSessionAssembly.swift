@@ -608,8 +608,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
     }
 
     func sessionConfiguration() -> SessionCoordinatorConfiguration {
-        // Only moving the mouse does not stop it: a click, a key and Esc twice still do.
-        var configuration = SessionCoordinatorConfiguration(interruptOnMouseMove: false, defaultLocale: Self.speechLocale(), silentMode: silentMode)
+        var configuration = SessionCoordinatorConfiguration(defaultLocale: Self.speechLocale(), silentMode: silentMode)
         connectVoice(to: &configuration)
         return configuration
     }
