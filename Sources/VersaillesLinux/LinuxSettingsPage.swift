@@ -33,6 +33,8 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     // Here, unlike on Windows, waiting for the name keeps the voice in the memory too (`LinuxParakeet.engine`).
     ("volta após 60 segundos sem uso.", "volta após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado."),
     ("freed after 60 seconds idle.", "freed after 60 seconds idle, unless “Wake by voice” is on."),
+    // The figure measured here, on this system.
+    ("ocupa de 700 a 950 MB de memória.", "ocupa até 1,3 GB de memória."), ("takes 700 to 950 MB of memory.", "takes up to 1.3 GB of memory."),
     // No program outside a sandbox is asked for the microphone: without it there is none.
     ("Libere o microfone nas permissões para testar.", "Ligue um microfone para testar."),
     ("Allow the microphone in permissions to test.", "Connect a microphone to test."),
