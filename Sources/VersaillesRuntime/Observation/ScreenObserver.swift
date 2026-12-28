@@ -43,6 +43,9 @@ public struct ScreenObserverConfiguration: Hashable, Sendable {
     /// Whether an active observation keeps the frame stream on. Off until its cost is measured: pictures are then
     /// captured when a snapshot needs one.
     public var streamsFrames = false
+    /// Whether a browser's picture is left out until the reading shows its page. Off where the capture paints over
+    /// what was not read; the Mac's paints nothing.
+    public var picturesWaitForPage = HostSystem.current == .mac
     /// Whether the ordinary wait ends at the first accessibility notification. Off in the app: the first one is often
     /// only the start of a change, so the wait runs to the ceiling and only `showsSettledChange` shortens it.
     public var notificationsEndWait = true
@@ -1826,6 +1829,7 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
     ) async -> Bool {
         let app = snapshot.app
         guard !SurfaceClassifier.isPasswordManagerSurface(app: app) else { return false }
+        if configuration.picturesWaitForPage, Self.mayShowAPageNotRead(snapshot) { return false }
         let treeIsOwn = ObservationMetadataExtractor.isOwnVersailles(
             owner: app, ownProcessID: configuration.ownProcessID, ownBundleIdentifiers: ownBundleIdentifiers)
         func agrees(_ front: FrontmostResolution) -> Bool {
@@ -1845,6 +1849,18 @@ public actor ScreenObserver: EarlyReadingObserver, PageInstructionScanning {
         if secureFocusKnown { return false }
         guard let focus = try? await accessibilityReader.focusedElementNow(in: app) else { return true }
         return !ObservationValuePolicy.isSecureSingleElement(focus)
+    }
+
+    /// A page on its way, however long it takes; or a browser's own bubble or dialog read alone, which says nothing
+    /// of the page behind it.
+    private static func mayShowAPageNotRead(_ snapshot: AccessibilitySnapshot) -> Bool {
+        guard KnownApplications.isBrowser(snapshot.app.bundleID) else { return false }
+        if snapshot.isPageUnread || snapshot.showsNoPage { return true }
+        guard let root = snapshot.elements.first,
+              ["AXSheet", "AXPopover"].contains(root.rawRole)
+                || root.rawRole == "AXWindow" && ["AXDialog", "AXSystemDialog"].contains(root.subrole)
+        else { return false }
+        return !snapshot.elements.contains { $0.rawRole == "AXWebArea" }
     }
 
     private static func focusIsSecure(_ snapshot: AccessibilitySnapshot, _ values: ObservationValueClassification) -> Bool {
