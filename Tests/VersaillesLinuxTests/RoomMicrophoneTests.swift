@@ -349,6 +349,34 @@ import VersaillesPlatform
         #expect(await room.whoSaid("sim", at: words, read: nil) == nil)
     }
 
+    /// Six seconds of nobody: the microphone has only what this computer plays, up to `end`, and the words read of it.
+    private func film(into real: Real, until end: UInt64) -> (times: [UInt64], read: ParakeetHearing) {
+        let block = PlayedSound.block, blocks = 380
+        // Louder and quieter, as speech is.
+        func playing(_ index: Int) -> Float { FakeMusicMac.music(index) * (0.1 + 0.9 * abs(sin(Float(index) / 3_000))) }
+        for index in 0..<blocks {
+            let samples = index * block..<(index + 1) * block
+            real.hears(samples.map { Int16(0.3 * playing($0 - 640) * 32_767) }, over: samples.map(playing),
+                       at: end - UInt64(blocks - 1 - index) * 16_000_000)
+        }
+        return ([322, 342, 362].map { end - UInt64(blocks - 1 - $0) * 16_000_000 }, { _ in
+            ParakeetReading(text: "abre agenda", wordMarks: [14_400, 14_400 + 20 * block, 14_400 + 40 * block])
+        })
+    }
+
+    @Test("the shortcut takes no kept answer for proof that the words were the computer's", arguments: [true, false])
+    func theShortcutHasItsOwnProof(isOpen: Bool) async throws {
+        let real = Real(), room = RoomMicrophone(real.device), one = try #require(listen(Ear.deaf, to: room))
+        let film = film(into: real, until: real.now)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: film.read, forTheShortcut: true) == .mixed)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: film.read) == .loudspeaker)
+        if !isOpen { room.stop(one) }
+        // Nothing reads what played this time.
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: nil, forTheShortcut: true) == .mixed)
+        #expect(await room.whoSaid("abre agenda", at: film.times, read: nil) == .loudspeaker, "the ordinary one has the answer it had")
+        if isOpen { room.stop(one) }
+    }
+
     @Test func aRequestIsToldThatTheMicrophoneIsMutedAndTheNameWaits() throws {
         let real = Real(), room = RoomMicrophone(real.device), ear = Ear()
         real.isMuted = true

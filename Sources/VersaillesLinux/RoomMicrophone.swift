@@ -159,7 +159,9 @@ final class RoomMicrophone: @unchecked Sendable {
     /// proof says that they were the loudspeaker's (``VoiceEvidence/isSurelyWhatPlayed(_:margin:rhythm:knowsTheDelay:)``).
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?, forTheShortcut: Bool = false) async -> MeasuredVoice? {
         let said = words.hashValue, (opening, answer) = lock.withLock { (opening?.leavesNothing == false ? opening : nil, answer) }
-        let known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
+        var known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
+        // Only the measure asked with the shortcut says for it that the words were the computer's.
+        if forTheShortcut, known == .loudspeaker { known = .mixed }
         guard let opening else { return known }
         var measured = await opening.played.whoSaid(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut)
         if measured == nil, let known, let first = times?.min() {
