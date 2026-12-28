@@ -68,6 +68,8 @@ struct OpenThenAct {
         let before: AccessibilitySnapshot
         /// Whether its player was seen, and whether something was done to it already.
         var wasSeen = false, isActedOn = false
+        /// Opened by an address, which names no video and may open anywhere: in this tab, in a new one, or in a browser that was not in front.
+        var isAddress = false
 
         /// Use the choice on the list, before the new page or a different tab can replace it.
         static func choice(_ action: Action, on screen: AccessibilitySnapshot) -> Self? {
@@ -78,7 +80,7 @@ struct OpenThenAct {
             case let .click(.point(point), _, _):
                 pressed = screen.elements.first { $0.role == .link && $0.frame?.contains(point) == true }
             case .openURL where !PlaybackRequest.onlyLooked(action):
-                return Self(name: nil, before: screen)
+                return Self(name: nil, before: screen, isAddress: true)
             default: return nil
             }
             guard let pressed else { return nil }
@@ -96,6 +98,8 @@ struct OpenThenAct {
         enum Front { case its, same, untold, another }
 
         func front(on now: AccessibilitySnapshot) -> Front {
+            // Nothing binds an address to the page or the application it was asked over: any other page is taken for its own.
+            if isAddress { return PlaybackRequest.isAnotherScreen(now, than: before) ? .its : .same }
             guard now.app.pid == before.app.pid else { return .another }
             guard PlaybackRequest.isAnotherScreen(now, than: before) else { return now.windowTitle?.isEmpty == false ? .same : .untold }
             if let name, AskedHere.title(of: now, isOf: name) { return .its }

@@ -64,4 +64,25 @@ struct VideoGateTests {
         screen.focusedElement = ElementID(rawValue: "address")
         #expect(!PlayerControls.usesPlayer(Action(line: "press end")!, on: screen))
     }
+
+    @Test("an address the model opens is the video's, with or without a bar of tabs", arguments: [
+        "abre o vídeo do gato astronauta e pausa o vídeo", "open the gato astronauta video and pause the video"
+    ], [VideoBrowser.Kind.safari, .chrome])
+    func address(text: String, kind: VideoBrowser.Kind) async {
+        var page = list
+        (page.browser, page.addressOpens) = (VideoBrowser(kind: kind, english: true), true)
+        let did = await VideoSession.say(text, page, model: [Self.watch])
+        #expect(did.done == ["open-url", "video-play"] && !did.plays && did.errors.isEmpty, "\(text) \(kind) \(did.done) \(did.shown)")
+    }
+
+    @Test("an address opened from another application or in a new tab is not a page the person left")
+    func addressFromElsewhere() throws {
+        let watch = chrome.page("Astronaut cat - YouTube", chrome.player("video", VideoStand.frame, second: 1, of: 90, playing: true, shows: true, fullScreen: false))
+        let finder = AccessibilitySnapshot(app: AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 7), windowTitle: "Downloads",
+                                           elements: [], capturedAt: Date(timeIntervalSince1970: 1))
+        for before in [finder, chrome.page("Mail", [])] {
+            let video = try #require(OpenThenAct.Opened.choice(Self.watch, on: before))
+            #expect(video.hasItsPlayer(watch) && !video.isLeft(on: watch))
+        }
+    }
 }

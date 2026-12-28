@@ -161,6 +161,11 @@ actor VideoStand: Observer {
         var pageTitle = VideoStand.title
         /// What the list calls the first video.
         var listTitle = VideoStand.title
+        /// The address of a video opens its page in this tab.
+        var addressOpens = false
+        /// Readings that come without the player, right after `blinkAfter` was done: an ad, or a page drawing itself.
+        var blinks = 0
+        var blinkAfter = "video-play"
     }
 
     private(set) var page: Page
@@ -226,7 +231,13 @@ actor VideoStand: Observer {
     func act(_ action: Action, fromHere: Int? = nil) {
         (readings, doneAt, readAfter) = (0, time.elapsed, .zero)
         switch action {
-        case .openURL: done.append("open-url")
+        case let .openURL(url):
+            done.append("open-url")
+            if page.addressOpens, url.path.contains("watch") {
+                (page.isList, page.plays, page.second) = (false, true, 0)
+                (arrives, openedAt) = (time.elapsed + page.takes, time.elapsed)
+                since = arrives
+            }
         case .moveMouse: hovers = true
         case let .wait(milliseconds): time.pass(.milliseconds(milliseconds))
         case let .performElementAction(id, _), let .click(.element(id), _, _): press(id.rawValue)
@@ -327,7 +338,12 @@ actor VideoStand: Observer {
 
     private var isLocked: Bool { page.locks.flatMap { locks in openedAt.map { time.elapsed >= $0 + locks } } == true }
 
+    private var blinked = 0
     private func reading() throws -> ObservationUpdate {
+        if page.blinks > blinked, done.last == page.blinkAfter {
+            blinked += 1
+            return ObservationUpdate(snapshot: page.browser.page(page.pageTitle, []), generation: 1)
+        }
         if isLocked { throw ScreenOutOfReach.locked }
         (readings, readAfter) = (readings + 1, time.elapsed - doneAt)
         return ObservationUpdate(snapshot: snapshot, generation: 1)
