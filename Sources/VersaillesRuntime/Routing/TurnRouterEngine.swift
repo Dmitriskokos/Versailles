@@ -1304,6 +1304,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     ) -> Bool {
         let canTurnThinkingOff = generator?.canTurnThinkingOff == true
         let thinkingOff = canTurnThinkingOff && !PlannerPromptBuilder.deservesThinking(final.text)
+            && !(snapshot.map(PlannerPromptBuilder.thinksOn) ?? false)
         guard (draft.thinking == .off) == thinkingOff else { return false }
         guard canTurnThinkingOff, let snapshot, !Self.images(in: draft).isEmpty else { return true }
         return PlannerPromptBuilder.needsPicture(final.text, snapshot: snapshot)
