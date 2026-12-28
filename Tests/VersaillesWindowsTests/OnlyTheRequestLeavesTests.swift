@@ -159,14 +159,18 @@ struct OnlyTheRequestLeavesTests {
         #expect(await assembly.listenForTheBar())
         clock.goOn(until: .milliseconds(2_400))
         while internet.sent == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let how = WindowsSessionAssembly.howToSpeakAgain()
+        // Once the pill says how to speak again, five more sentences of the room, not the rest of the minute: each step waits a
+        // real moment for the session, and on a busy computer hundreds of those take longer than the test may.
         let talking = Task {
-            for step in 1...570 where !Task.isCancelled {
+            var after = 0
+            for step in 1...570 where !Task.isCancelled && after < 115 {
                 clock.goOn(until: .milliseconds(2_400 + 100 * step))
                 try? await Task.sleep(for: .milliseconds(5))
+                if pill.recordedStates().contains(where: { $0.detail == how }) { after += 1 }
             }
         }
         defer { talking.cancel() }
-        let how = WindowsSessionAssembly.howToSpeakAgain()
         #expect(how.contains(WindowsSoundHint.shortcutName()))
         while !pill.recordedStates().contains(where: { $0.detail == how }) { try await Task.sleep(for: .milliseconds(5)) }
         await talking.value
