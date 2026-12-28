@@ -1317,7 +1317,8 @@ extension WindowsSettings {
             lines.append(.button("provider.edit.test", entry.needsPaidTest ? text("Testar localmente", "Test Locally") : text("Testar conexão", "Test connection"),
                                  enabled: canConnect && entry.enabled && !state.testing))
         }
-        if state.hasUnsavedChanges { lines.append(.status(.small, text("O teste salva as alterações.", "Testing saves your changes."))) }
+        // The test of the Claude subscription saves nothing.
+        if state.hasUnsavedChanges, entry.type != .claudeCodeSubscription { lines.append(.status(.small, text("O teste salva as alterações.", "Testing saves your changes."))) }
         if entry.type == .claudeCodeSubscription {
             lines.append(.row("", text("O teste usa o limite do seu plano.", "The test counts toward your plan's usage limit.")))
         }
