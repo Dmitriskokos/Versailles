@@ -57,7 +57,11 @@ struct BareResumeDoubtTests {
                                          .init(browser: browser, second: 60, plays: true, soundStays: .seconds(8)),
                                          after: [browser.english ? "pause" : "pausa"])
         #expect(did.done == ["video-play", "video-play"] && did.plays && did.errors.isEmpty)
-        #expect(did.beforePress < .milliseconds(100))
+        let playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        let previous = PauseButton(on: playing, named: ScreenControlVocabulary.pause)
+        // The sound of the video is still open: the button recorded at the pause says it all the same.
+        #expect(await VideoStand.Page(browser: browser, second: 60, plays: false).settledAtOnce(audioPlaying: true, previous: previous)
+            == .stopped(ElementID(rawValue: "video-play")))
     }
 
     @Test(arguments: VideoBrowser.all)
