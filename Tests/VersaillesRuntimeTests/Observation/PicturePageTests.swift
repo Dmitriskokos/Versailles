@@ -137,7 +137,10 @@ struct PicturePageTests {
         element("homepage", .textField, "AXTextField", depth: 1, value: "example.com"),
     ])
 
-    @Test(arguments: [startPage, settings])
+    /// With no favorite either, the empty field is all there is: the copy that goes to the model hides it as `<hidden len=0>`.
+    private static let bareStartPage = screen([window, bars[0], element("address", .textField, "AXTextField", depth: 2, value: "")])
+
+    @Test(arguments: [startPage, bareStartPage, settings])
     func withNoAddressInTheBarThereIsNoPageToWaitFor(snapshot: AccessibilitySnapshot) async throws {
         let (_, observer) = Self.reading(snapshot)
         let update = try await observer.currentObservation()

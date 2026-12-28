@@ -314,7 +314,7 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
     public var showsNoPage: Bool {
         guard KnownApplications.isBrowser(app.bundleID), let first = elements.first, elements.contains(where: { $0.depth != first.depth }),
               !elements.contains(where: { $0.subrole == ScreenElement.floatingPlayerSubrole }),
-              elements.contains(where: { $0.role == .toolbar || [.textField, .comboBox].contains($0.role) && $0.value?.contains { !$0.isWhitespace } == true })
+              elements.contains(where: { $0.role == .toolbar || [.textField, .comboBox].contains($0.role) && $0.hasSomethingWritten })
         else { return false }
         return whatThePagesHave()?.show != true
     }
@@ -349,7 +349,7 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
             if bar == nil, element.role == .toolbar || element.isATabOrAWindowButton { bar = (element.depth, element.role == .toolbar) }
             if let bar {
                 hasAddress = hasAddress || bar.isTools && [.textField, .comboBox].contains(element.role) && !element.isFocused
-                    && element.value?.contains { !$0.isWhitespace } == true
+                    && element.hasSomethingWritten
                 continue
             }
             guard element.role.isControl || [.staticText, .image, .row, .cell].contains(element.role) else { continue }
@@ -366,6 +366,9 @@ public struct AccessibilitySnapshot: Hashable, Codable, Sendable {
 }
 
 private extension ScreenElement {
+    /// The copy of a reading that goes to a model shows a typed value as `<hidden len=N>`, an empty one too.
+    var hasSomethingWritten: Bool { value != "<hidden len=0>" && value?.contains { !$0.isWhitespace } == true }
+
     var isATabOrAWindowButton: Bool {
         role == .tab || ["AXTabButton", "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(subrole ?? "")
     }
