@@ -305,11 +305,21 @@ struct NameMicrophoneWhileLoadingTests {
         let app = try await App(fails: true)
         app.model.gate.open()
         try await eventually("the person is told") { app.notices == 1 }
+        let wake = try app.wake
+        // Whether it would be said after a request: not while it counts as said.
+        func isStillToSay() -> Bool {
+            var notice = wake.notListening
+            notice.aRequestEnded()
+            return notice.reason(.recognizerFailed, isSolvingItself: false) != nil
+        }
+        // The listening can come to rest before its own failure shows, with nothing wrong as far as it knows.
+        wake.tellNotListening()
+        try await eventually("what was said is forgotten") { isStillToSay() }
         // What would say it after a request.
-        try app.wake.notListening.aRequestEnded()
-        try app.wake.status.unavailability = .recognizerFailed
-        try app.wake.tellNotListening()
-        try await Task.sleep(for: .milliseconds(500))
+        wake.notListening.aRequestEnded()
+        wake.status.unavailability = .recognizerFailed
+        wake.tellNotListening()
+        try await eventually("it counts as said again") { !isStillToSay() }
         #expect(app.notices == 1)
         // Tried again with the next microphone.
         await app.assembly.personLeft()
