@@ -3,15 +3,17 @@ import VersaillesCore
 /// When the words being heard may have begun, at the earliest, by the sound and not by the recognizer, which writes them later: an
 /// answer to a question is held to it (`Transcript.heardSince`). On the clock of `AudioChunk.hostTimeNanos`.
 struct WordsStart {
+    /// A voice that began in the chunk that ended at `by`, and so no sooner than `from`.
+    private struct Onset { var from, by: UInt64 }
     /// Of one speech: when the voice was heard to begin, and the first audio the recognizer got for it.
     private struct Stretch {
         var audio: UInt64?
         var voice: UInt64?
         /// The first voice heard since the last text, and the one after it.
-        var unwritten: (first: UInt64?, second: UInt64?) = (nil, nil)
+        var unwritten: (first: Onset?, second: Onset?) = (nil, nil)
 
-        mutating func note(_ start: UInt64) {
-            if unwritten.first == nil { unwritten.first = start } else { unwritten.second = unwritten.second ?? start }
+        mutating func note(_ voice: Onset) {
+            if unwritten.first == nil { unwritten.first = voice } else { unwritten.second = unwritten.second ?? voice }
         }
     }
     private var now = Stretch()
@@ -22,7 +24,7 @@ struct WordsStart {
     var voice: UInt64? { now.voice }
     var earliest: UInt64? { now.voice ?? now.audio }
     /// What a text that tells no times of its words may have begun with, however late it is written.
-    var unwritten: UInt64? { now.unwritten.first }
+    var unwritten: UInt64? { now.unwritten.first?.from }
 
     /// The stamp of a chunk is that of its end; none has a zero but the ones nobody timed.
     mutating func hear(_ chunk: AudioChunk) {
@@ -42,8 +44,8 @@ struct WordsStart {
     /// Every voice that began, for `unwritten`: none of these is forgotten before a text comes.
     mutating func heardAVoice(in chunk: UInt64, lasting: Duration) {
         guard chunk > 0 else { return }
-        let start = Self.start(of: chunk, lasting: lasting)
-        if next == nil { now.note(start) } else { next?.note(start) }
+        let voice = Onset(from: Self.start(of: chunk, lasting: lasting), by: chunk)
+        if next == nil { now.note(voice) } else { next?.note(voice) }
     }
 
     /// That voice was a noise: nobody wrote a word of it so far.
@@ -62,10 +64,18 @@ struct WordsStart {
     mutating func cut(at moment: UInt64) { next = next ?? Stretch(audio: moment > 0 ? moment : nil) }
 
     /// Its text came. One that it closed by itself says nothing of where the next begins: no sooner than this one did.
-    mutating func end() {
+    /// `coveredUntil`: when its last word ended, from a text that tells it.
+    mutating func end(coveredUntil: UInt64? = nil) {
         var following = next ?? Stretch(audio: now.audio)
-        // One text accounts for one voice: the one after it may be of a text still to come.
-        if let left = now.unwritten.second { following.unwritten = (left, following.unwritten.first) }
+        var left = [now.unwritten.first, now.unwritten.second, following.unwritten.first, following.unwritten.second].compactMap(\.self)
+        if let coveredUntil {
+            // It accounts for every voice that had begun by the end of its last word.
+            left.removeAll { $0.by <= coveredUntil }
+        } else if now.unwritten.first != nil {
+            // With no times, one text accounts for one voice: the one after it may be of a text still to come.
+            left.removeFirst()
+        }
+        following.unwritten = (left.first, left.dropFirst().first)
         (now, next) = (following, nil)
     }
 

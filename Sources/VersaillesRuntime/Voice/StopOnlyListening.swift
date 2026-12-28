@@ -712,7 +712,7 @@ public actor StopOnlyListener: StopOnlyListening {
                         reading = heard
                     }
                     await self?.heard(reading, in: opening)
-                    if transcript.isFinal, activity != .scroll { await self?.textEnded() }
+                    if transcript.isFinal, activity != .scroll { await self?.textEnded(timed: transcript.wordTimes) }
                     onTheirWay?.isRead(ticket)
                 }
             } catch {}
@@ -965,8 +965,8 @@ public actor StopOnlyListener: StopOnlyListening {
         return first - cutAt < Self.speechPause + Self.recognitionDelay
     }
 
-    /// The next text starts from nothing.
-    private func textEnded() {
+    /// The next text starts from nothing. `timed`: the times the one that ended told of its words, and then of the end of the last.
+    private func textEnded(timed: [UInt64]? = nil) {
         (earlier, current) = (current ?? earlier, nil)
         words = []
         arrivals = []
@@ -976,7 +976,7 @@ public actor StopOnlyListener: StopOnlyListening {
         lastAnswer = nil
         cutAt = isCutting ? clock.now() : nil
         isCutting = false
-        wordsStart.end()
+        wordsStart.end(coveredUntil: timed.flatMap { times in times.count > 1 && times[0] <= times[times.count - 1] ? times.last : nil })
         dropUnfinished()
     }
 

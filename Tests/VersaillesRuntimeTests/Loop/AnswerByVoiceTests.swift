@@ -175,11 +175,11 @@ struct AnswerByVoiceTests {
             }
         }
 
-        /// A final text that tells no times of its words.
-        func write(_ text: String) async throws {
+        /// A final text. With no `times`, it tells none of its words.
+        func write(_ text: String, at times: [UInt64]? = nil) async throws {
             let session = try #require(await recognizer.sessions.last)
             let before = await listener.weighedForTesting
-            session.say(text, isFinal: true)
+            session.say(text, isFinal: true, wordTimes: times)
             #expect(await waitUntil { await listener.weighedForTesting > before }, "\(text)")
         }
 
@@ -300,6 +300,52 @@ struct AnswerByVoiceTests {
         #expect((began < shown) == row.counts)
         await bench.listener.close()
         await reading.value
+    }
+
+    /// What `before` leaves in the listener, then a question and a yes with no times of its words. True when that yes may have begun
+    /// before the question.
+    private func mayBeFromBefore(_ before: (Bench) async throws -> Void) async throws -> Bool {
+        let bench = Bench()
+        let answers = Box<[SpokenAnswer]>([])
+        let commands = await bench.listener.open(locale: "pt-BR", during: .request)
+        let reading = Task {
+            for await case let .answer(answer) in commands { answers.update { $0.append(answer) } }
+        }
+        try #require(await waitUntil { await bench.listener.gaveAudioForTesting })
+        try await bench.hear(loud: false, 400)
+        try await before(bench)
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        let shown = bench.time.source.now()
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        try #require(await waitUntil { !answers.value.isEmpty })
+        let answer = try #require(answers.value.first)
+        let began = try #require(SpeechSpan(answer, now: bench.time.source.now()).hadBegun)
+        await bench.listener.close()
+        await reading.value
+        return began < shown
+    }
+
+    @Test("a text that tells its times accounts for every voice it reaches, and for none after", arguments: [2, 1])
+    func timedTextCovers(words: Int) async throws {
+        let isLeft = try await mayBeFromBefore { bench in
+            var times: [UInt64] = []
+            for _ in 0..<2 {
+                times.append(bench.time.host)
+                try await bench.hear(loud: true, 400)
+                try await bench.hear(loud: false, 1_200)
+            }
+            // "Bom… dia" in one text, or a text that stops at "bom".
+            let firstEnded = times[0] + 400_000_000, secondEnded = times[1] + 400_000_000
+            if words == 2 {
+                try await bench.write("bom dia", at: times + [secondEnded])
+            } else {
+                try await bench.write("bom", at: [times[0], firstEnded])
+            }
+        }
+        #expect(isLeft == (words == 1))
     }
 
     @Test("a voice heard with no question up is one of those")
