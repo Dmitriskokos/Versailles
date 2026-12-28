@@ -57,7 +57,64 @@ struct ElementIdentityTests {
         #expect(ElementIdentity.mismatch(approved: link, live: live) == nil)
         live = link
         live.value = "Pagar R$ 83,60"
+        #expect(ElementIdentity.mismatch(approved: link, live: live) == "value")
+        live.value = "https://site.example/pagar"
         #expect(ElementIdentity.mismatch(approved: link, live: live) == nil)
+    }
+
+    @Test(arguments: [ElementRole.link, .menuItem, .image, .other])
+    func aPaymentThatShowsUpOnAnythingThatIsPressed(_ role: ElementRole) {
+        var control = approved
+        control.role = role
+        control.actions = ["AXPress"]
+        control.value = nil
+        for change in [{ (live: inout ScreenElement) in live.value = "Pagar R$ 83,60" }, { live in live.help = "Pagar R$ 83,60" }] {
+            var live = control
+            change(&live)
+            #expect(ElementIdentity.mismatch(approved: control, live: live) != nil, "\(role)")
+        }
+        var live = control
+        live.value = "https://site.example/pay?order=2"
+        live.help = "Ver detalhes"
+        #expect(ElementIdentity.mismatch(approved: control, live: live) == nil, "\(role)")
+    }
+
+    @Test(arguments: [ElementRole.row, .cell, .group, .other, .menuItem, .image, .link])
+    func aPriceThatOnlyChangesIsNotAPaymentThatShowsUp(_ role: ElementRole) {
+        var control = approved
+        control.role = role
+        control.actions = ["AXPress"]
+        control.value = "R$ 45,00"
+        var live = control
+        live.value = "R$ 1.049,90"
+        #expect(ElementIdentity.mismatch(approved: control, live: live) == nil, "\(role)")
+        live.value = "Pagar R$ 49,90"
+        #expect(ElementIdentity.mismatch(approved: control, live: live) == "value", "\(role)")
+        // The help of a link was read before, whatever its price did.
+        guard role != .link else { return }
+        control.help = "Frete R$ 12,00"
+        live = control
+        live.help = "Frete R$ 15,00"
+        #expect(ElementIdentity.mismatch(approved: control, live: live) == nil, "\(role)")
+    }
+
+    @Test func aButtonThatOrdersAPaymentIsTheSameOnlyAtItsPrice() {
+        var button = approved
+        button.value = "Pagar R$ 45,00"
+        var live = button
+        live.value = "Pagar R$ 49,90"
+        #expect(ElementIdentity.mismatch(approved: button, live: live) == "value")
+    }
+
+    @Test(arguments: ["/pagar", "./pay", "../pay", "/checkout/pay?total=5"])
+    func theRelativeAddressOfALinkIsNoPayment(_ address: String) {
+        var link = approved
+        link.role = .link
+        link.rawRole = "AXLink"
+        link.value = "/inicio"
+        var live = link
+        live.value = address
+        #expect(ElementIdentity.mismatch(approved: link, live: live) == nil, "\(address)")
     }
 
     @Test func everyIdentityAttributeIsCompared() {

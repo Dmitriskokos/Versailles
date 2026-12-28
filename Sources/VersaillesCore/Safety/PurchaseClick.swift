@@ -72,17 +72,20 @@ public enum PurchaseClick {
         return isInABox ? says != .leads && says != .adds : isPaidHere && own.contains { $0 != .contaminatedSession } && ![.leads, .adds, .exchanges, .goesOn, .agrees].contains(says)
     }
 
-    /// Its name, its value or its help says it: a verb that spends beside a price above zero or beside the word money. "Enviar" spends only
-    /// with the money right after it. "Move $100 to savings" is "Transfer $100".
+    /// Its name, its value or its help says it: a warning of a charge, a verb that spends beside a price above zero or beside the word money,
+    /// or a fee to give something up. "Enviar" spends only with the money right after it. "Move $100 to savings" is "Transfer $100".
     private static func spendsNow(_ element: ScreenElement) -> Bool {
         guard [.button, .link, .menuItem, .other, .image].contains(element.role) else { return false }
+        if names(of: element).contains(where: ChargeNotice.isWarned) { return true }
         let name = [element.title, element.label].compactMap { $0 }.joined(separator: " "), value = element.value ?? ""
         return [name, name + " | " + value, value, element.help ?? ""].contains { written in
-            let text = SafetyTextAnalysis.normalized(ShortcutHint.removed(from: written))
+            let text = TextNormalizer.normalizeNumberWords(SafetyTextAnalysis.normalized(ShortcutHint.removed(from: written)))
             let isPriced = SafetyTextAnalysis.namesAPositiveAmount(text)
             return orders(in: parts(in: text)).contains { order in
-                guard let verb = order.first, spendingVerbs.contains(verb) || sending.contains(verb) else { return false }
+                guard let verb = order.first else { return false }
                 let rest = order.dropFirst()
+                if ActionVerbs.cancel.contains(verb) { return isPriced && (SafetyTextAnalysis.namesAPriceAfterFor(text) || costs(parts(in: text))) }
+                guard spendingVerbs.contains(verb) || sending.contains(verb) else { return false }
                 if rest.drop(while: between.contains).first.map(cash.contains) == true { return true }
                 // "Move $0.00 to Ana" is still a transfer.
                 if spendingVerbs.contains(verb) { return isPriced || shifting.contains(verb) && RiskClassifier.namesAnAmount(text) }
@@ -90,6 +93,16 @@ public enum PurchaseClick {
             }
         }
     }
+    /// "Cancel for $5", "Cancelar · multa de R$ 20"; "Cancelar pedido de R$ 50" only names what is given up, and "você não será cobrado"
+    /// says that nothing is paid.
+    private static func costs(_ parts: [[String]]) -> Bool {
+        parts.contains { part in
+            part.indices.contains { charges.contains(part[$0]) && denials.isDisjoint(with: part[..<$0].suffix(3)) }
+        }
+    }
+    // "t" is what is left of "won't".
+    private static let denials: Set<String> = ["nao", "nunca", "sem", "nenhum", "nenhuma", "no", "not", "never", "without", "t"]
+    private static let charges: Set<String> = ["cobrado", "cobrada", "charged", "taxa", "multa", "fee", "penalty", "pay", "pagar", "custa", "costs"]
     private static let spendingVerbs = ActionVerbs.forms(["pagar", "transferir", "sacar", "depositar"]).union(["pay", "transfer", "withdraw", "deposit"]).union(shifting)
     private static let cash: Set<String> = ["dinheiro", "money", "grana"]
 
@@ -158,8 +171,7 @@ public enum PurchaseClick {
     private static let determiners: Set<String> = [
         "o", "os", "as", "um", "uma", "uns", "umas", "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas", "este", "esta", "estes", "estas", "esse", "essa",
         "esses", "essas", "todo", "toda", "todos", "todas", "the", "an", "my", "your", "this", "these", "that", "those", "all", "selected", "new", "phone",
-        "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "varios", "varias", "alguns", "algumas", "muitos", "muitas",
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "several", "some", "many",
+        "varios", "varias", "alguns", "algumas", "muitos", "muitas", "several", "some", "many",
     ]
 
     /// Installing again or opening another step does not buy the application.
@@ -609,6 +621,7 @@ public enum PurchaseClick {
     static let moving = ActionVerbs.forms(["transferir"]).union(["transfer", "transfers", "transferencia", "transferencias"])
     static let moved: Set<String> = [
         "arquivo", "arquivos", "foto", "fotos", "video", "videos", "dados", "contato", "contatos", "chamada", "chamadas", "ligacao", "ligacoes",
+        "conversa", "conversas", "chat", "chats",
         "file", "files", "photo", "photos", "data", "contact", "contacts", "call", "calls",
         "pasta", "pastas", "anexo", "anexos", "documento", "documentos", "imagem", "imagens",
         "folder", "folders", "attachment", "attachments", "document", "documents", "image", "images", "picture", "pictures",

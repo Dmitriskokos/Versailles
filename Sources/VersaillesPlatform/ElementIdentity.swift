@@ -28,7 +28,7 @@ public enum ElementIdentity {
     /// Ids, values, focus and enabled state are not identity: ids are recycled and the rest changes while
     /// the control stays the same. An element without title or label is the exception: its placeholder, its
     /// help and, for a button or a role showing content, its value are all that names it. A new payment in the help or in the value of
-    /// a button also matters.
+    /// what is pressed also matters.
     ///
     /// - Parameter approvedValueIsRedacted: `approved` went through the screen observer, which replaces
     ///   private values. Its value then matches a live value that would be redacted to the same text.
@@ -55,6 +55,12 @@ public enum ElementIdentity {
         if approved.role == .button, !isSameValue(approved.value, live.value, approvedIsRedacted: approvedValueIsRedacted), PurchaseClick.describesPayment(live.value) {
             return "value"
         }
+        // On anything else that is pressed, a price that only changes did not show up, and an address is not read.
+        if isPressed(approved) {
+            if paymentShowsUp(approved.help, live.help) { return "help" }
+            if !isSameValue(approved.value, live.value, approvedIsRedacted: approvedValueIsRedacted), !isAddress(live.value),
+               paymentShowsUp(approved.value, live.value) { return "value" }
+        }
         guard isApproximatelySamePosition(approved.frame, live.frame) else { return "position" }
         guard isApproximatelySameSize(approved.frame, live.frame) else { return "size" }
         return nil
@@ -80,6 +86,25 @@ public enum ElementIdentity {
               name[first...last].allSatisfy({ $0.isNumber || ".,'’eE+-−\u{A0}\u{202F}".contains($0) }) else { return nil }
         let signs = CharacterSet(charactersIn: "-−").union(.whitespaces)
         return (name[..<first].trimmingCharacters(in: signs), name[name.index(after: last)...].trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func paymentShowsUp(_ approved: String?, _ live: String?) -> Bool {
+        let (was, now) = (normalized(approved), normalized(live))
+        guard was != now, PurchaseClick.describesPayment(now) else { return false }
+        func withoutFigures(_ text: String) -> String { text.replacingOccurrences(of: #"\d(?:[\d.,]*\d)?"#, with: "0", options: .regularExpression) }
+        return withoutFigures(was) != withoutFigures(now) || !PurchaseClick.describesPayment(was)
+    }
+
+    /// "https://…", "/pagar", "../pay".
+    private static func isAddress(_ value: String?) -> Bool {
+        let text = normalized(value)
+        return !text.contains(where: \.isWhitespace) && (text.contains("://") || ["/", "./", "../"].contains(where: text.hasPrefix))
+    }
+
+    /// What a press acts on, and not what is read or written in.
+    private static func isPressed(_ element: ScreenElement) -> Bool {
+        [.button, .link, .menuItem, .image].contains(element.role)
+            || element.actions.contains("AXPress") && ![.textField, .textArea, .comboBox, .staticText].contains(element.role)
     }
 
     /// Roles that show content instead of holding state, so another value means another thing.
