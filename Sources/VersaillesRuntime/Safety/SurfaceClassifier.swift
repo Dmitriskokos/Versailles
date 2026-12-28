@@ -322,10 +322,7 @@ public enum SurfaceClassifier {
         targetElement: ScreenElement?
     ) -> Bool {
         for element in candidateElements(snapshot: snapshot, targetElement: targetElement) {
-            let isButtonLike = element.isPressable
-                || normalized(element.rawRole).contains("axbutton")
-                || element.actions.contains(where: { $0.caseInsensitiveCompare("AXPress") == .orderedSame })
-            guard isButtonLike else { continue }
+            guard isButtonLike(element) else { continue }
             let label = normalized([element.title, element.label].compactMap { $0 }.joined(separator: " "))
             if matchesAnyTokenPhrase(label, ["permitir", "allow"]) {
                 return true
@@ -348,13 +345,26 @@ public enum SurfaceClassifier {
         return elements
     }
 
-    /// The words a button answers: those of the innermost dialog holding it, never the page's, a browser banner's or another window's.
-    /// A button the tree shows to be in no dialog answers none. Where the tree does not tell what holds it, the whole screen is read.
-    private static func textAnswered(by button: ScreenElement, snapshot: AccessibilitySnapshot?, targetElement: ScreenElement?) -> String {
-        let elements = snapshot?.elements ?? []
-        let byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    private static func isButtonLike(_ element: ScreenElement) -> Bool {
+        element.isPressable
+            || normalized(element.rawRole).contains("axbutton")
+            || element.actions.contains(where: { $0.caseInsensitiveCompare("AXPress") == .orderedSame })
+    }
+
+    /// What holds what in a reading.
+    private struct Tree {
+        private let elements: [ScreenElement]
+        private let byID: [ElementID: ScreenElement]
+
+        init(_ snapshot: AccessibilitySnapshot?) {
+            elements = snapshot?.elements ?? []
+            byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        /// What holds `element`, the nearest first; nil where the reading does not tell: no holder, or one it left out.
         func holders(of element: ScreenElement) -> [ScreenElement]? {
-            var found: [ScreenElement] = [], next = element.parent
+            var found: [ScreenElement] = [], next = (byID[element.id] ?? element).parent
+            guard next != nil else { return nil }
             while let id = next {
                 guard let holder = byID[id], found.count < elements.count else { return nil }
                 found.append(holder)
@@ -362,14 +372,34 @@ public enum SurfaceClassifier {
             }
             return found
         }
-        let button = byID[button.id] ?? button
-        guard button.parent != nil, let above = holders(of: button) else {
+
+        /// The dialog and what it holds.
+        func contents(of dialog: ScreenElement) -> [ScreenElement] {
+            [dialog] + elements.filter { element in
+                element.id != dialog.id && holders(of: element)?.contains { $0.id == dialog.id } == true
+            }
+        }
+    }
+
+    /// The words a button answers: those of the innermost dialog holding it, never the page's, a browser banner's or another window's.
+    /// Where that dialog only has buttons, also those of the dialogs around it, up to the first that says something, never past a page.
+    /// A button the tree shows to be in no dialog answers none. Where the tree does not tell what holds it, the whole screen is read.
+    private static func textAnswered(by button: ScreenElement, snapshot: AccessibilitySnapshot?, targetElement: ScreenElement?) -> String {
+        let tree = Tree(snapshot)
+        guard let above = tree.holders(of: button) else {
             return collectedText(snapshot: snapshot, targetElement: targetElement)
         }
-        guard let dialog = above.first(where: isDialog) else { return "" }
-        let inside = elements.filter { holders(of: $0)?.contains { $0.id == dialog.id } == true }
-        // A dialog that is the window read is named by the window's title; a page's title is not a sheet's.
-        return words(of: [dialog] + inside, title: dialog.parent == nil ? snapshot?.windowTitle : nil)
+        var said: [String] = []
+        for holder in above {
+            if holder.rawRole == "AXWebArea", !said.isEmpty { break }
+            guard isDialog(holder) else { continue }
+            // A dialog that is the window read is named by the window's title; a page's title is not a sheet's.
+            let title = holder.parent == nil ? snapshot?.windowTitle : nil
+            let inside = tree.contents(of: holder)
+            said.append(words(of: inside, title: title))
+            if !words(of: inside.filter { !isButtonLike($0) }, title: title).isEmpty { break }
+        }
+        return said.joined(separator: " ")
     }
 
     private static func collectedText(
