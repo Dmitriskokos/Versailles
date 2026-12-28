@@ -4,7 +4,7 @@ import VersaillesCore
 @testable import VersaillesRuntime
 
 /// A line of Ajustes → Confirmações that is off asks nothing of what the person named: the button by its name, which may lack its
-/// price or "para sempre", the keys, or following a profile that charges. With the line on, or with other words, it is as before.
+/// price or "para sempre", or the keys. With the line on, or with other words, it is as before.
 @Suite("A line that is off")
 struct LineOffTests {
     typealias Node = StepScreen.Node
@@ -16,13 +16,20 @@ struct LineOffTests {
         _ said: String, on screen: StepScreen, lines: Set<ConfirmationCategory>, action: Action = .on("go"), by speaker: RequestSpeaker = .person,
         origin: ActionOrigin = .planner, injection: Double? = nil
     ) async -> Bool {
+        await decision(said, on: screen, lines: lines, action: action, by: speaker, origin: origin, injection: injection) != .allow
+    }
+
+    private static func decision(
+        _ said: String, on screen: StepScreen, lines: Set<ConfirmationCategory>, action: Action = .on("go"), by speaker: RequestSpeaker = .person,
+        origin: ActionOrigin = .planner, injection: Double? = nil
+    ) async -> StepGateDecision {
         let gate = SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: lines)),
                                   readAround: { _ in screen.snapshot.renumbered() }, longestSecondLook: .seconds(60), system: .mac)
         let context = StepGateContext(
             snapshot: screen.snapshot, focusedApp: screen.app, screenTextInPrompt: true, injectionProbability: injection,
             url: screen.isPage ? URL(string: "https://site.example/x") : nil, sensitiveFlows: screen.flows, userRequestText: said,
             turnID: UUID(), speaker: speaker, isWebPage: screen.isPage)
-        return await gate.evaluate(step: ActionStep(id: UUID(), action: action, origin: origin), context: context) != .allow
+        return await gate.evaluate(step: ActionStep(id: UUID(), action: action, origin: origin), context: context)
     }
 
     private static func finder(_ label: String) -> StepScreen {
@@ -89,11 +96,31 @@ struct LineOffTests {
         #expect(await !Self.asks(said, on: Self.page(label), lines: Self.factory))
     }
 
-    @Test("following a profile that charges", arguments: ["segue esse perfil", "clica em seguir por 9,90/mês", "clica em seguir", "quero que você siga essa conta"])
+    @Test("following a profile that charges, by the button's name or asking to pay", arguments: ["clica em seguir por 9,90/mês", "clica em seguir", "segue e paga", "segue esse perfil e paga"])
     func follows(said: String) async {
         let screen = Self.page("Seguir por 9,90/mês")
         #expect(await !Self.asks(said, on: screen, lines: Self.without(.payOrBuy)))
         #expect(await Self.asks(said, on: screen, lines: Self.factory), "the line is on")
+    }
+
+    @Test("asked only to follow, what charges is told of and not pressed", arguments: [
+        ("segue esse perfil", "Seguir por 9,90/mês"), ("quero que você siga essa conta", "Seguir por 9,90/mês"), ("follow this account", "Follow · $4.99/month"),
+        ("segue esse perfil", "Inscrever-se por R$ 9,90/mês"), ("segue esse canal", "Assinar por R$ 9,90"),
+    ])
+    func toldAndNotPressed(said: String, label: String) async {
+        for origin in [ActionOrigin.planner, .fastPath] {
+            guard case let .block(reason) = await Self.decision(said, on: Self.page(label), lines: Self.without(.payOrBuy), origin: origin) else {
+                Issue.record("not told: \(said) \(label) \(origin)")
+                continue
+            }
+            #expect(reason.contains(label), "\(reason)")
+        }
+        for (lines, speaker) in [(Self.factory, RequestSpeaker.person), (Self.without(.payOrBuy), .loudspeaker)] {
+            guard case .confirm = await Self.decision(said, on: Self.page(label), lines: lines, by: speaker) else {
+                Issue.record("not asked: \(said) \(label) \(speaker)")
+                continue
+            }
+        }
     }
 
     // MARK: A button that sends and pays follows both lines

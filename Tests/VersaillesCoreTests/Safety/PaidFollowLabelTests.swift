@@ -79,20 +79,23 @@ struct PaidFollowLabelTests {
             ("Follow Ana", control("Follow · $4.99/month", role: .link)), ("Curte esse post", control("Curtir · R$ 2", value: "0", role: .checkbox)),
             ("Save this post", control("Save · $3", role: .button)),
         ] {
-            // With "Comprar ou pagar" off, the person who asked to follow gets the follow: that case is below.
-            let follows = PaidFollow.isAPaidFollow(element) && speaker == .person
-            let asked = follows ? verdict(element, said: said, by: speaker, asksBefore: Self.allLines) : verdict(element, said: said, by: speaker)
+            let asked = verdict(element, said: said, by: speaker)
             let price = PaidFollow.price(on: element) ?? "?"
             #expect(asked.verdict == .confirm && asked.summary.contains(price), "\(said) \(speaker) \(asked)")
             #expect(asked.reasons.contains(.payment), "\(said) \(speaker)")
         }
     }
 
-    @Test(arguments: [("Segue a Ana", "Seguir · R$ 9,90/mês"), ("Segue esse perfil", "Seguir por 9,90/mês"), ("Follow Ana", "Follow · $4.99/month")])
-    func followingAPaidProfileWithTheLineOffRuns(said: String, label: String) {
-        for origin in [ActionOrigin.planner, .fastPath] { #expect(verdict(control(label), said: said, origin: origin).verdict == .allow, "\(origin)") }
-        #expect(verdict(control(label), said: said, origin: .planner, asksBefore: Self.allLines).verdict == .confirm)
-        #expect(verdict(control(label), said: said, origin: .planner, by: .loudspeaker).verdict == .confirm)
+    /// Asked only to follow, even with "Comprar ou pagar" off, nothing is pressed without a question: the runtime tells that it is paid.
+    @Test(arguments: [
+        ("Segue a Ana", "Seguir · R$ 9,90/mês"), ("Segue esse perfil", "Seguir por 9,90/mês"), ("Follow Ana", "Follow · $4.99/month"),
+        ("Segue esse perfil", "Inscrever-se por R$ 9,90/mês"), ("Segue esse canal", "Assinar por R$ 9,90"),
+    ])
+    func askedOnlyToFollowWhatChargesDoesNotRun(said: String, label: String) {
+        for origin in [ActionOrigin.planner, .fastPath] { #expect(verdict(control(label), said: said, origin: origin).verdict == .confirm, "\(origin)") }
+        let target = TargetContext(app: control(label).app, element: control(label), isWebPage: true)
+        #expect(PaidFollow.chargesWhoOnlyAskedToFollow(target, requestText: said))
+        for more in ["\(said) e paga", "clica em seguir", "não segue"] { #expect(!PaidFollow.chargesWhoOnlyAskedToFollow(target, requestText: more), "\(more)") }
     }
 
     @Test(arguments: ["Seguir", "Seguir @lia", "Follow", "Follow @lia", "Inscrever-se", "Subscribe", "Inscrever-se em Oficina da Lia"])

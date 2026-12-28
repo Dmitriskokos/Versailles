@@ -358,11 +358,8 @@ public struct SafetyStepGate: StepGate {
         var own = reasons(step, target)
         // Where the key is known to send nothing, no button is its own. In a list of choices it may only choose, or send the form.
         let maySend = KeyOnAButton.typesReturn(step.action) && (!own.isEmpty || KeyOnAButton.sendsItsForm(target.element))
-        func charges(_ button: ScreenElement) -> Bool {
-            var there = target
-            there.element = button
-            return reading?.answer(at: there, byReturn: false) == .charges
-        }
+        var around = reading.map { PaymentReading.Around($0, target: target) }
+        func charges(_ button: ScreenElement) -> Bool { around?.charges(button) == true }
         if maySend { target.returnButton = ComposerNeighborhood.returnButton(for: target, in: snapshot, charges: charges) }
         // What was left out may be that button, or be beside it. Only what is around the element is read again, once, and only where it
         // may decide: for the button of a field, whoever speaks.
@@ -645,7 +642,7 @@ public struct SafetyStepGate: StepGate {
         if PaidFollow.mayFollow(element) { target.showsAPayment = Self.showsAPayment(input.snapshot, beside: element) }
         let asksToPay = preferences.asks(before: .payOrBuy)
         if !asksToPay, step.origin == .planner, input.speaker == .person, let element, let snapshot = input.snapshot,
-           !snapshot.truncated, snapshot.offscreenLeftOut != true,
+           !snapshot.truncated, snapshot.offscreenLeftOut != true, CommandGrammar.asksToStepForward(input.userRequestText),
            CommandGrammar.stepForward(on: snapshot) == .local([.click(target: .element(element.id), button: .left, count: 1)]) {
             // A second take on "avança" has to name the very same button as the grammar, not just one with a similar label.
             switch step.action {
@@ -749,6 +746,11 @@ public struct SafetyStepGate: StepGate {
         }
         if evaluation.verdict != .allow {
             diagnostics?(SafetyLogFormatter.decisionLine(for: evaluation, step: step, element: safetyContext.target.element))
+        }
+        // With "Comprar ou pagar" off, who asked only to follow is told that it is paid, as on the path with no model.
+        if evaluation.verdict == .confirm, input.speaker == .person, !preferences.asks(before: .payOrBuy), let element = safetyContext.target.element,
+           PaidFollow.chargesWhoOnlyAskedToFollow(safetyContext.target, requestText: input.userRequestText) {
+            return .block(reason: redactor.redactText(SpokenMessages.itemCharges(element)).text)
         }
         switch evaluation.verdict {
         case .allow:
