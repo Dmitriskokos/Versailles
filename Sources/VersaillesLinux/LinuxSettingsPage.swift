@@ -6,12 +6,13 @@ import VersaillesRuntime
 /// What the pages shared with Windows and the Mac say, and how it is said here.
 let wordsOfLinux: [(theirs: String, here: String)] = [
     ("no Gerenciador de Credenciais do Windows", "no chaveiro do sistema"), ("in the Windows Credential Manager", "in the system keyring"),
-    ("O Windows não confirmou a chave no Gerenciador de Credenciais.", "O chaveiro do sistema não confirmou a chave."),
-    ("Windows could not confirm the key in Credential Manager.", "The system keyring could not confirm the key."),
     ("Cofre de chaves do Windows", "Chaveiro do sistema"), ("Windows Credential Manager", "System keyring"),
-    ("O Windows não guardou a chave, e nada foi alterado.", "O chaveiro do sistema não guardou a chave, e nada foi alterado. Salve de novo e, se ele pedir uma senha, digite-a."),
-    ("Windows did not store the key, and nothing was changed.", "The system keyring did not store the key, and nothing was changed. Save again and, if it asks for a password, type it."),
+    ("O Windows não confirmou que guardou a chave. Salve de novo.", "O chaveiro do sistema não confirmou que guardou a chave. Salve de novo e, se ele pedir uma senha, digite-a."),
+    ("Windows could not confirm that it stored the key. Save again.", "The system keyring could not confirm that it stored the key. Save again and, if it asks for a password, type it."),
     ("é do Windows ou dos programas", "é do sistema ou dos programas"), ("belongs to Windows or to", "belongs to the system or to"),
+    // Ctrl+Alt with a function key leaves the desktop.
+    ("com outra tecla, ou só uma de F1 a F11.", "com outra tecla (não Ctrl+Alt+F1–F12), ou só uma de F1 a F11."),
+    ("with another key, or one of F1 to F11 alone.", "with another key (not Ctrl+Alt+F1–F12), or one of F1 to F11 alone."),
     ("troca o idioma do teclado no Windows", "troca o idioma do teclado"), ("changes the keyboard language in Windows", "changes the keyboard language"),
     ("PC com Windows", "Computador com Linux"),
     ("Pede ao Windows", "Pede ao sistema"), ("Asks Windows", "Asks the system"),
@@ -23,12 +24,14 @@ let wordsOfLinux: [(theirs: String, here: String)] = [
     ("With transparency effects off in Windows, the bar has a solid background.", "The style of the system is in Settings › Appearance."),
     ("fica perto do relógio, atrás da setinha\u{00A0}^; você pode arrastá-lo para fora para deixá-lo à vista.", "fica no alto da tela, à direita, enquanto a extensão do GNOME estiver ligada."),
     ("sits near the clock behind the ^\u{00A0}arrow; you can drag it out to keep it visible.", "is at the top of the screen, on the right, while the GNOME extension is on."),
-    // Local mode keeps the voice on this computer too, and only the voice over the internet is told the words of the person.
+    // Local mode keeps the voice on this computer too.
     ("A transcrição e a voz são escolhidas à parte.", "A voz pela internet também fica desligada."),
     ("Transcription and voice are chosen separately.", "Voice over the internet is off too."),
-    ("Valem na voz deste computador e na pela internet.", "Só valem na voz pela internet."),
-    ("Used by voice on this computer and over the internet.", "Only the voice over the internet uses them."),
-    ("volta após 60 segundos sem uso", "volta após 5 minutos sem uso"), ("freed after 60 seconds idle", "freed after 5 minutes idle"),
+    // Here, unlike on Windows, waiting for the name keeps the voice in the memory too (`LinuxParakeet.engine`).
+    ("volta após 60 segundos sem uso.", "volta após 60 segundos sem uso, a não ser com “Acionar pela voz” ligado."),
+    ("freed after 60 seconds idle.", "freed after 60 seconds idle, unless “Wake by voice” is on."),
+    // The figure measured here, on this system.
+    ("ocupa de 700 a 950 MB de memória.", "ocupa até 1,3 GB de memória."), ("takes 700 to 950 MB of memory.", "takes up to 1.3 GB of memory."),
     // No program outside a sandbox is asked for the microphone: without it there is none.
     ("Libere o microfone nas permissões para testar.", "Ligue um microfone para testar."),
     ("Allow the microphone in permissions to test.", "Connect a microphone to test."),

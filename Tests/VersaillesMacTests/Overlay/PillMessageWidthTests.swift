@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 import VersaillesCore
+import VersaillesProviders
 @testable import VersaillesRuntime
 @testable import VersaillesMac
 
@@ -44,7 +45,11 @@ struct PillMessageWidthTests {
     func theRestNeedingAModelIsShownWhole(_ language: [String]) {
         for application in ["Notas", "Editor de Texto", "Microsoft Remote Desktop"] {
             for rest in [nil, "write good morning.", "escreve uma mensagem bem comprida para a equipe inteira sobre a reunião"] {
-                for missing in [nil, SpokenMessages.DecisionProblem.notConfigured] {
+                let problems: [SpokenMessages.DecisionProblem?] = [
+                    nil, .notConfigured, .unreadableKey(.savedByAnotherBuild(code: -25293)), .localMode, .timedOut, .rateLimited, .refusedKey,
+                    .reconnectQuebraGalho, .serverDown, .failed,
+                ] + OpenCodeRefusal.allCases.map(SpokenMessages.DecisionProblem.openCode)
+                for missing in problems {
                     let message = SpokenMessages.restNeedsTextModel(firstStep: .openApplication(name: application), remainder: rest,
                                                                     missingDecision: missing, preferredLanguages: language)
                     for controls in [PillControls.dismiss, .retry] {

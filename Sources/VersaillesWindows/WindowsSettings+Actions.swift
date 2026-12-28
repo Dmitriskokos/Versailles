@@ -22,10 +22,10 @@ extension WindowsSettings {
                    text("Escreve na tela em ritmo rápido para você acompanhar o texto aparecendo.",
                         "Types on screen at a fast pace so you can watch the text appear.")),
             option("typing", TypingMode.paste, now: typing, factory: TypingSettings.defaultMode, text("Só colar", "Paste only"),
-                   text("Insere o texto de uma vez sem digitar nem alterar sua área de transferência.",
-                        "Inserts the text all at once, without typing or changing your clipboard.")),
-            .note(text("Textos acima de 800 caracteres e apps que bloqueiam a inserção entram de uma vez pelo teclado.",
-                       "Text longer than 800 characters, and apps that block insertion, get the text all at once from the keyboard.")),
+                   text("Insere o texto de uma vez, sem alterar sua área de transferência.",
+                        "Inserts the text all at once, without changing your clipboard.")),
+            .note(text("Acima de 800 caracteres, o texto entra de uma vez. Se o app não aceitar, vai pelo teclado.",
+                       "Text over 800 characters is inserted at once. If an app won't take it, the keyboard is used.")),
             .group(text("Onde agir", "Where to act")),
             option("visibility", ActionVisibility.foreground, now: visibility, factory: ActionVisibilitySettings.defaultVisibility,
                    text("Agir na frente da tela", "Act in the foreground"),
@@ -35,8 +35,8 @@ extension WindowsSettings {
                    text("Preferir segundo plano", "Prefer the background"),
                    text("Age sem tirar o foco da sua janela nem mostrar o cursor sempre que possível.",
                         "Acts without taking focus from your window or showing the pointer whenever possible.")),
-            .note(text("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado pausa o Versailles.",
-                       "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard pauses Versailles.")),
+            .note(text("Se a ação precisar de teclado ou mouse, o app vem para a frente. Mexer no mouse ou teclado interrompe o pedido.",
+                       "If an action needs the keyboard or mouse, the app comes to the front. Using the mouse or keyboard stops the request.")),
         ]
     }
 }

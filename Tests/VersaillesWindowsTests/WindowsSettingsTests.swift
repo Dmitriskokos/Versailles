@@ -598,7 +598,7 @@ extension SettingsLine {
         let tooLong = String(repeating: "a", count: PersonalWords.maximumLength + 1)
         await bench.take("words\t\(tooLong)")
         #expect(await bench.settings.lines.contains(.text("words", value: tooLong, width: 200, hint: "Outra palavra")))
-        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 letras.")))
+        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 caracteres.")))
 
         // Removing a word updates the list and rebuilds the session.
         await bench.take("words.remove:Fulana\t")
@@ -739,7 +739,7 @@ extension SettingsLine {
         let (bench, _) = try Self.bench(saved: "6,\(Here.keyF9)", taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
         await bench.settings.start()
-        #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação.", true))
+        #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], "Talvez outro programa já use Ctrl+Shift+F9. Tente outra combinação.", true))
         #expect(bench.defaults.string(forKey: WindowsShortcut.defaultsKey) == "6,\(Here.keyF9)", "for when that program is gone")
         await bench.take("shortcut.restore\t")
         #expect(await Self.page(bench) == (["Ctrl", "Alt", "Espaço"], nil, false))
@@ -760,8 +760,8 @@ extension SettingsLine {
 
     @Test(arguments: [
         ("2,\(Here.keyC)", Here.says("Essa combinação é do Windows ou dos programas. Use duas entre Ctrl, Alt e Shift com outra tecla, ou só uma de F1 a F11.")),
-        ("6,\(Here.keyF9)", "Outro programa já usa Ctrl+Shift+F9. Tente outra combinação."),
-        ("6,0", "Outro programa já usa essa combinação com Ctrl+Shift. Tente outra."),
+        ("6,\(Here.keyF9)", "Talvez outro programa já use Ctrl+Shift+F9. Tente outra combinação."),
+        ("6,0", "Talvez outro programa já use essa combinação com Ctrl+Shift. Tente outra."),
     ]) func aRefusedOneChangesNothingAndTheReasonIsThereUntilTheNextAnswer(_ pressed: String, _ why: String) async throws {
         let (bench, _) = try Self.bench(taken: ["6,\(Here.keyF9)"])
         defer { bench.end() }
@@ -805,9 +805,9 @@ extension SettingsLine {
         defer { bench.end() }
         await bench.settings.start()
         #expect(await Self.page(bench) == (nil, nil, false))
-        #expect(await bench.settings.lines.contains(.row("Nenhum", "Outros programas já usam os de fábrica. Grave um seu.")))
+        #expect(await bench.settings.lines.contains(.row("Nenhum", "Os de fábrica podem estar em uso. Grave um seu.")))
         await bench.take("shortcut.record\t6,\(Here.keyF9)", "shortcut.restore\t")
-        #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Outro programa já usa Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
+        #expect(await Self.page(bench) == (["Ctrl", "Shift", "F9"], "Talvez outro programa já use Ctrl+Alt+Espaço. Tente outra combinação.", true), "the recorded one stays")
     }
 }
 
@@ -1409,8 +1409,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1439,8 +1439,8 @@ extension SettingsLine {
         await bench.take("provider.edit:jev\t", "provider.edit.key\tchave-nova-1234", "provider.edit.save\t")
 
         let warning = language == "pt-BR"
-            ? Here.says("O Windows não confirmou a chave no Gerenciador de Credenciais. Nada foi alterado; tente salvar de novo.")
-            : Here.says("Windows could not confirm the key in Credential Manager. Nothing was changed; try saving again.")
+            ? Here.says("O Windows não confirmou que guardou a chave. Salve de novo.")
+            : Here.says("Windows could not confirm that it stored the key. Save again.")
         let success = language == "pt-BR" ? "Configurações do provedor salvas." : "Provider settings saved."
         #expect(try LocalOnlyChoice.isOn(in: onboarding) == true)
         #expect(try bench.store.load().providers == before)
@@ -1485,7 +1485,7 @@ extension SettingsLine {
         await bench.settings.show(welcome: false)
         await bench.take("provider.edit:anthropic\t", "provider.edit.model\tclaude-outro",
                          "provider.edit.key\tchave-inventada-1234", "provider.edit.save\t")
-        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não guardou a chave, e nada foi alterado."))))
+        #expect(await Self.providerLines(bench).contains(.status(.bad, Here.says("O Windows não confirmou que guardou a chave. Salve de novo."))))
         #expect(try bench.store.load().providers == before)
         #expect(!bench.asked.take().contains("session"))
     }

@@ -1016,6 +1016,9 @@ public enum ConfigurationValidator: Sendable {
         }
 
         for (optionKey, optionValue) in entry.options.sorted(by: { $0.key < $1.key }) {
+            // The words of the person, put here in memory to build the voice over the internet. A file with them is still
+            // refused, and a long name that looks like a key must not cost them the whole service.
+            if optionKey == "prompt" { continue }
             guard allowedOptionKeys.contains(optionKey) else {
                 return "\(path).options contains an unknown option key"
             }

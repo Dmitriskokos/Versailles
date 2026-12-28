@@ -488,7 +488,7 @@ struct ProviderList: View {
             }
             DecisionKeyNote(model: model, selection: selection)
             if model.state.currentStep == .completed && selection.group == .decision {
-                Toggle(appText("Usar só o modo local, sem internet", "Use only local mode, no internet"), isOn: Binding(
+                Toggle(appText("Usar só o modo local", "Use only local mode"), isOn: Binding(
                     get: { model.state.fastPathOnlyMode },
                     set: { local in model.perform { try await model.flow.setFastPathOnlyMode(local) } }
                 )).disabled(model.state.fastPathOnlyMode && !model.state.configuredDecisionKeyPresent)

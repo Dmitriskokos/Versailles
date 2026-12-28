@@ -59,8 +59,8 @@ enum ShortcutHelp {
                            preferredLanguages: preferredLanguages)
         }
         let other = suggestions.first { !same($0, current) } ?? suggestions[0]
-        return appText("Outro app já usa \(written(current, "Espaço")). Clique no gravador e tente \(written(other, "Espaço")).",
-                       "Another app already uses \(written(current, "Space")). Click the recorder and try \(written(other, "Space")).",
+        return appText("Não deu para usar \(written(current, "Espaço")). Clique no gravador e tente \(written(other, "Espaço")).",
+                       "Couldn't use \(written(current, "Space")). Click the recorder and try \(written(other, "Space")).",
                        preferredLanguages: preferredLanguages)
     }
 
