@@ -68,7 +68,7 @@ struct WindowsEarlyCallTests {
         await assembly.stop()
     }
 
-    @Test(.timeLimit(.minutes(1))) @MainActor func theStopReachesTheRequestWithoutWaitingForTheScreen() async throws {
+    @Test(.timeLimit(.minutes(1))) func theStopReachesTheRequestWithoutWaitingForTheScreen() async throws {
         let bench = try await SessionBench([.jev(), .anthropic()], over: SilentModel(),
                                            presence: { SessionPresence(observe: { _ in {} }, read: { .init(locked: false, onScreen: true) }) })
         let assembly = bench.assembly
@@ -80,13 +80,17 @@ struct WindowsEarlyCallTests {
         }
         try #require(seen.last == .thinking, "\(seen)")
         let busy = try #require(assembly.currentSession())
-        let stopped = DispatchSemaphore(value: 0)
-        let stop = Task.detached { await assembly.interrupt() }
-        Task.detached {
-            while await busy.state == .thinking { try? await Task.sleep(for: .milliseconds(5)) }
-            stopped.signal()
+        // Only this part keeps the screen's thread: what comes before would wait for its turn there behind the other tests.
+        let stop = await MainActor.run {
+            let stopped = DispatchSemaphore(value: 0)
+            let stop = Task.detached { await assembly.interrupt() }
+            Task.detached {
+                while await busy.state == .thinking { try? await Task.sleep(for: .milliseconds(5)) }
+                stopped.signal()
+            }
+            #expect(waits(stopped))
+            return stop
         }
-        #expect(waits(stopped))
         await stop.value
         await request.value
         await assembly.stop()
