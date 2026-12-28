@@ -61,7 +61,7 @@ struct AnswerByVoiceTests {
 
     private struct Bench {
         let time = ManualTimeSource(), playback: Playback, executor = FakeStepExecutor()
-        let overlay = LoopFakeOverlay(confirmationBehavior: .hang), recognizer = ScriptedOnDeviceRecognizer()
+        let overlay = LoopFakeOverlay(confirmationBehavior: .hang), recognizer: ScriptedOnDeviceRecognizer
         let audio = FakeAudioInput.openMicrophone(), microphone: LeftMicrophone
         let voice: FakeVoiceIO, listener: StopOnlyListener, coordinator: SessionCoordinator
         let observer: FakeObserver, screen: ObservationUpdate, silencer: Silencer?
@@ -74,7 +74,8 @@ struct AnswerByVoiceTests {
         /// `labels`: the buttons a plan clicks, one after the other. Each asks.
         /// The text of the screen went to the model, as in every request it plans. `injection`: how much it looks like orders.
         init(_ labels: [String] = ["Enviar"], reading: Duration? = nil, injection: Double? = nil, shortcut: String? = nil,
-             silencing: SoundSilence? = nil, call: Bool? = false, isListening: Bool = true) {
+             silencing: SoundSilence? = nil, call: Bool? = false, isListening: Bool = true, forgetsWordlessAudio: Duration? = nil) {
+            recognizer = ScriptedOnDeviceRecognizer(forgetsWordlessAudio: forgetsWordlessAudio)
             playback = Playback(call: call)
             let app = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 41)
             let buttons = labels.enumerated().map { index, label in
@@ -254,6 +255,44 @@ struct AnswerByVoiceTests {
         #expect(await bench.overlay.hints == (saidBefore ? [Bench.line(.saidBeforeTheQuestion)] : []))
         await bench.coordinator.stop()
         await turn.value
+    }
+
+    @Test("a voice the recognizer no longer has is not one of those", arguments: [
+        (forgets: Duration.seconds(15), quiet: 16_000, isWriting: false, counts: false),
+        (.seconds(15), 5_000, false, true),
+        // A recognizer that may still write it, and one that already began to.
+        (nil, 16_000, false, true),
+        (.seconds(15), 16_000, true, true),
+    ])
+    func forgotten(_ row: (forgets: Duration?, quiet: Int, isWriting: Bool, counts: Bool)) async throws {
+        let bench = Bench(forgetsWordlessAudio: row.forgets)
+        let answers = Box<[SpokenAnswer]>([])
+        let commands = await bench.listener.open(locale: "pt-BR", during: .request)
+        let reading = Task {
+            for await case let .answer(answer) in commands { answers.update { $0.append(answer) } }
+        }
+        try #require(await waitUntil { await bench.listener.gaveAudioForTesting })
+        try await bench.hear(loud: false, 400)
+        try await bench.hear(loud: true, 600)
+        if row.isWriting {
+            let session = try #require(await bench.recognizer.sessions.last)
+            let before = await bench.listener.weighedForTesting
+            session.say("hum")
+            #expect(await waitUntil { await bench.listener.weighedForTesting > before })
+        }
+        try await bench.hear(loud: false, row.quiet)
+        await bench.listener.expectAnswer(ExpectedAnswer())
+        let shown = bench.time.source.now()
+        try await bench.hear(loud: false, 2_400)
+        try await bench.hear(loud: true, 600)
+        try await bench.hear(loud: false, 100)
+        try await bench.write("Versailles yes")
+        try #require(await waitUntil { !answers.value.isEmpty })
+        let answer = try #require(answers.value.first)
+        let began = try #require(SpeechSpan(answer, now: bench.time.source.now()).hadBegun)
+        #expect((began < shown) == row.counts)
+        await bench.listener.close()
+        await reading.value
     }
 
     @Test("a voice heard with no question up is one of those")

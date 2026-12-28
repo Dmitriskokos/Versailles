@@ -441,6 +441,8 @@ public actor StopOnlyListener: StopOnlyListening {
     private var voice = VoiceEndpointingDetector()
     /// Hears every voice, with a question up or not (`WordsStart.unwritten`).
     private var everyVoice = VoiceEndpointingDetector()
+    /// Audio heard since the last of them ended, while no word is written.
+    private var wordlessSince = Duration.zero
     private var voiceEndedAt: ContinuousClock.Instant?
     /// The first audio `voice` was given. Who talked already by then began before it, and nobody knows when.
     private var voiceHeardFrom: UInt64?
@@ -666,6 +668,7 @@ public actor StopOnlyListener: StopOnlyListening {
         cutAt = nil
         wordsStart = WordsStart()
         everyVoice = VoiceEndpointingDetector()
+        wordlessSince = .zero
         listenForTheEnd()
         connection &+= 1
         let current = connection
@@ -922,6 +925,8 @@ public actor StopOnlyListener: StopOnlyListening {
         case .endpointReached?: everyVoice.reset()
         case nil: break
         }
+        wordlessSince = words.isEmpty && !everyVoice.sawSpeech ? wordlessSince + ReplyHeldAudio.duration(of: chunk) : .zero
+        if let limit = session?.forgetsWordlessAudio, wordlessSince >= limit { wordsStart.forgetTheUnwritten() }
         guard question != nil else { return false }
         let now = clock.now()
         if let ended = voiceEndedAt {

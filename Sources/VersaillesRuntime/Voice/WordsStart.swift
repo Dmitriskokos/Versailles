@@ -49,6 +49,12 @@ struct WordsStart {
     /// That voice was a noise: nobody wrote a word of it so far.
     mutating func forgetTheVoice() { now.voice = nil }
 
+    /// The recognizer no longer has any of them: no text to come is of theirs.
+    mutating func forgetTheUnwritten() {
+        now.unwritten = (nil, nil)
+        next?.unwritten = (nil, nil)
+    }
+
     /// The speech cut before gave no text until the next one was over: it had none.
     mutating func nothingCame() { if let next { (now, self.next) = (next, nil) } }
 

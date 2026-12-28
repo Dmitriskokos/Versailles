@@ -143,6 +143,8 @@ import VersaillesProviders
         await session.cancel()
         // Of the 35 s there are at most the last ten.
         #expect(await readings.lengths.allSatisfy { $0 <= 168_000 })
+        // Who listens is told no sound older than this is read.
+        #expect(try #require(session.forgetsWordlessAudio) * 16_000 > .seconds(168_000))
         #expect(try await session.transcripts.reduce(into: []) { $0.append($1.text) }.last == "para")
     }
 }
