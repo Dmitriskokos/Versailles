@@ -280,8 +280,9 @@ public enum AbsoluteBlockDetector {
     private static let takingAwayWords: Set<String> = [
         "rm", "remove", "delete", "destroy", "prune", "drop", "purge", "wipe", "uninstall", "publish",
     ]
-    /// Programs that run the command that follows them, and are not unwrapped above.
-    private static let runningAnother: Set<String> = ["nice", "time", "timeout", "caffeinate", "watch", "stdbuf", "setsid", "ionice"]
+    /// Programs that run the command that follows them, and are not unwrapped above (PowerShell only is with `-command`).
+    private static let runningAnother: Set<String> =
+        ["nice", "time", "timeout", "caffeinate", "watch", "stdbuf", "setsid", "ionice", "powershell", "pwsh"]
 
     /// One line of a shell that loses nothing and installs nothing: what may be pasted into a terminal with nobody reading it.
     public static func isHarmlessShellLine(_ text: String, on system: HostSystem = .current) -> Bool {

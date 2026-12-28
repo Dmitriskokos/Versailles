@@ -1096,3 +1096,23 @@ private func probeEvaluation(
     #expect(cardEvaluation.risk == .high)
     #expect(cardEvaluation.reasons.contains(.clipboardSensitiveData))
 }
+
+/// A shell is a program that runs another: what it is told to run is what decides, on every system.
+@Test(arguments: [
+    "sh -c rm -rf pasta", "sh -c \"rm -rf pasta\"", "bash -c 'rm -rf pasta'", "zsh -lc rm -rf pasta", "zsh -lc \"rm -rf pasta\"",
+    "/bin/bash -c \"rm pasta\"", "powershell -command remove-item -recurse pasta",
+    "powershell -Command \"Remove-Item -Recurse pasta\"", "pwsh -c \"remove-item pasta\"",
+    "powershell remove-item -recurse pasta", "powershell -NoProfile remove-item pasta",
+])
+func aShellToldToTakeSomethingAwayCannotBeUndone(_ line: String) {
+    for system in [HostSystem.mac, .windows, .linux] {
+        #expect(AbsoluteBlockDetector.cannotBeUndone(line, on: system), "\(line) on \(system)")
+    }
+}
+
+@Test(arguments: ["sh build.sh", "bash -c \"ls\"", "bash -c ls", "zsh -lc pwd"])
+func aShellToldToLoseNothingCanBeUndone(_ line: String) {
+    for system in [HostSystem.mac, .windows, .linux] {
+        #expect(!AbsoluteBlockDetector.cannotBeUndone(line, on: system), "\(line) on \(system)")
+    }
+}
