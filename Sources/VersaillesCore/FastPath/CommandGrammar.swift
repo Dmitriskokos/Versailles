@@ -95,6 +95,11 @@ public struct CommandGrammar: Sendable {
 
         // --- composite guard: two action verbs joined by "e"/"and", or a second order after an application -> planner/decision
         let protected = protectedWords(words, originalRemainder)
+        // "Write" can ask for a composition. If what follows is itself a whole compound command,
+        // leave that ambiguity to the planner without executing any part of it.
+        if ["escreve", "escreva", "write"].contains(words[0]), words.count > 3,
+           CalledByName.isVerbOfAnOrder(words[1]), actionVerbCount(Array(words.dropFirst())) > 1,
+           words.contains(where: CompoundRequest.connectors.contains) { return .noMatch(.openEndedTask) }
         if isComposite(words, protected) || namesAnApplicationThenOrders(words, original: originalRemainder, protected) { return .noMatch(.compositeCommand) }
 
         // "vai para o fim da página", "volta para o topo": before the scroll phrases, which would read "desce a

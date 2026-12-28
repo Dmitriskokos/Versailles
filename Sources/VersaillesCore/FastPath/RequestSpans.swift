@@ -53,8 +53,8 @@ package struct RequestSpans: Sendable {
         }
         // Only the final turn can see the list and tell a title from an order after it.
         if partial, CompoundRequest.openingVerbs.contains(first), words.prefix(4).contains("video") { waitsForMore = true }
-        if let marker = words.firstIndex(where: { ["arquivo", "file"].contains($0) }), !contains(marker),
-           CompoundRequest.openingVerbs.contains(first) {
+        if let marker = words.dropFirst().firstIndex(where: { ["arquivo", "file"].contains($0) }), !contains(marker),
+           CompoundRequest.openingVerbs.contains(first), words[1..<marker].allSatisfy(Self.articles.contains) {
             let start = marker + 1
             let end = ranges.first(where: { $0.lowerBound == start })?.upperBound ?? words.indices.dropFirst(start + 1).first {
                 ["then", "depois", "entao"].contains(words[$0]) && CompoundRequest.opensAnOrder(words, at: $0)
@@ -63,6 +63,11 @@ package struct RequestSpans: Sendable {
             if partial && end == words.count { waitsForMore = true }
         }
         if FieldTypingRequest.typingVerbs.contains(first) {
+            // A colon announces the literal text, including any sentence that looks like an order.
+            if original?.split(whereSeparator: \.isWhitespace).first?.hasSuffix(":") == true {
+                ranges.append(1..<words.count)
+                return
+            }
             // A sentence followed by a key ends a dictation. A comma belongs to the text.
             if let original, let verb = words.lastIndex(where: ["aperta", "aperte", "pressiona", "pressione", "press"].contains),
                verb > 1, !contains(verb) {
@@ -73,7 +78,14 @@ package struct RequestSpans: Sendable {
                     if gap.contains(where: ".!?…".contains), gap.last?.isWhitespace == true { keyVerb = verb }
                 }
             }
-            ranges.append(1..<(keyVerb ?? words.count))
+            // "Write hello and save": a separate imperative can follow the text, outside quotes.
+            let next = words.indices.dropFirst(2).first { index in
+                guard CompoundRequest.connectors.contains(words[index]), !contains(index) else { return false }
+                let rest = words[(index + 1)...].drop(while: CompoundRequest.connectors.contains)
+                guard let verb = rest.first, !contains(rest.startIndex) else { return false }
+                return CalledByName.isVerbOfAnOrder(verb) || DirectWriteRequest.followUpWords.contains(verb)
+            }
+            ranges.append(1..<(next ?? keyVerb ?? words.count))
         }
     }
 
