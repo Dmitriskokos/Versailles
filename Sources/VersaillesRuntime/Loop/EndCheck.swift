@@ -232,7 +232,8 @@ enum EndCheck {
             if ["arquivo", "documento", "relatorio", "pasta", "aplicativo", "app", "site", "aba", "janela"].contains(words[target]) {
                 return target + 1 < words.count
             }
-            return target + 1 == words.count && (said[target].first?.isUppercase == true || said[target].dropLast().contains("."))
+            // A name, however many words it has: "Abriu o Visual Studio Code". "Abriu a porta sozinho" tells.
+            return target < said.count && said[target...].allSatisfy { $0.first?.isUppercase == true || $0.dropLast().contains(".") }
         }
         // An article and what it names, a name, or an address.
         return said.count > 2 && determiners.contains(words[1]) || said[1].first?.isUppercase == true || said[1].dropLast().contains(".")

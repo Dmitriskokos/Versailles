@@ -53,6 +53,7 @@ struct PlannerDoneWithoutActingTests {
     @Test("An order to open, answered only done, gets one more look and is done", arguments: [
         "Abriu o arquivo lista de compras", "Abre o arquivo lista de compras", "Abrir o arquivo lista de compras",
         "Open the file shopping list", "Abriu o relatório de ontem", "Abreu Safari",
+        "Abriu o Visual Studio Code.",
     ])
     func openOrderIsLookedAtAgain(heard: String) async {
         // The held key heard "abre" as "abriu" and the model answered only done: the file stayed closed.
