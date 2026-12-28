@@ -7,6 +7,14 @@ import VersaillesRuntime
 @testable import VersaillesWindows
 #endif
 
+extension PlayedSpeech {
+    /// A reading of a test's own, which has its answer at once. The app's limit is for a real recognizer: a busy computer may take
+    /// longer than that only to get to the test's, and what these tests expect of the words says nothing about time.
+    static func ofTheTest(wordsForProof: Int = 1, _ read: @escaping @Sendable (_ samples: [Float]) async -> Reading?) -> PlayedSpeech {
+        PlayedSpeech(read: read, wordsForProof: wordsForProof, limit: .seconds(60))
+    }
+}
+
 /// A Mac that plays what the test says, with a clock that moves only when told. No sound is captured or made.
 final class FakeMusicMac: @unchecked Sendable {
     static let loudspeaker = SystemOutput(device: 1, input: 9, isHeadphones: false, gain: 0.5)

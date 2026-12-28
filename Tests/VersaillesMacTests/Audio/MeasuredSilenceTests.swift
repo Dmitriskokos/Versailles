@@ -82,7 +82,7 @@ struct MeasuredSilenceTests {
         #expect(filter.voiceOrigin(ofWordsAt: words, from: microphone) == .silence)
         let line = try #require(mac.log.value.last)
         #expect(line.hasPrefix("voice origin=silence margin=unknown rhythm=unknown timed=true by=quiet loudest=-inf dB gap="))
-        let player = PlayedSpeech { _ in Issue.record("there is nothing to compare with"); return nil }
+        let player = PlayedSpeech.ofTheTest { _ in Issue.record("there is nothing to compare with"); return nil }
         #expect(await filter.whoSaid("abre as Notas", at: words, from: microphone, comparingWith: player) == .silence)
         #expect(mac.log.value.last == line)
         lane.close()
@@ -103,7 +103,7 @@ struct MeasuredSilenceTests {
         mac.playsElsewhere.value = playsElsewhere
         let words = times(from: open + 0.5, to: open + 2)
         #expect(filter.voiceOrigin(ofWordsAt: words, from: .request) == origin)
-        #expect(await filter.whoSaid("abre as Notas", at: words, from: .request, comparingWith: PlayedSpeech { _ in .init(text: "", times: []) })
+        #expect(await filter.whoSaid("abre as Notas", at: words, from: .request, comparingWith: PlayedSpeech.ofTheTest { _ in .init(text: "", times: []) })
             == origin.measured)
         lane.close()
     }
