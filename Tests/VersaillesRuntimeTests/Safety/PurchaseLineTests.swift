@@ -96,6 +96,48 @@ struct PurchaseLineTests {
 
     // MARK: What does not
 
+    /// Who receives is never what is moved, whatever their name says.
+    static let recipients = ["Ana", "Dados Ltda", "Arquivo Digital", "contato", "Data Inc"]
+
+    @Test(arguments: recipients) func moneyToAnybodyAsks(_ name: String) async {
+        let labels = [
+            "Transferir R$ 0,99 para \(name)", "Transferir R$ 100 para \(name)", "Transferir 100 reais para \(name)", "Transfer $50 to \(name)",
+            "Transferir dinheiro para \(name)", "Transferir via Pix para \(name)", "Transferir saldo para \(name)", "Transferir para \(name)", "Transfer to \(name)",
+        ]
+        for label in labels {
+            for origin in Self.origins {
+                for flows in [Set<SensitiveFlow>(), [.banking]] { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(label) \(origin) \(flows)") }
+            }
+        }
+    }
+
+    /// A zero is the price of the operation only: a fee that is zero does not make free what is sent, and no name of the control orders to pay.
+    @Test(arguments: [
+        Scene(said: "clica em transferir saldo sem taxa", label: "Transferir saldo sem taxa · R$ 0,00"), Scene(said: "clica em transferir com taxa", label: "Transferir com taxa R$ 0,00"),
+        Scene(said: "clica em transferir grátis", label: "Transferir grátis"), Scene(said: "clica em enviar saldo grátis", label: "Enviar saldo grátis", flows: [.banking]),
+        Scene(said: "clica em continuar grátis", label: "Continuar grátis", help: "Pagar agora"),
+        Scene(said: "clica em transferir dados e pagar", label: "Transferir dados e pagar R$ 10"), Scene(said: "clica em transferir arquivos e pagar", label: "Transferir arquivos e pagar R$ 10"),
+        Scene(said: "clica em transferir arquivos", label: "Transferir arquivos", help: "Pagar agora"),
+    ]) func aZeroFeeFreesNoMoney(_ scene: Scene) async {
+        for origin in Self.origins {
+            for flows in scene.flows.isEmpty ? [[], [.banking]] : [scene.flows] {
+                var scene = scene
+                scene.flows = flows
+                #expect(await Self.asks(scene, origin), "\(origin) \(flows)")
+            }
+        }
+    }
+
+    /// The object of the verb is a thing, and no money is named.
+    @Test(arguments: [
+        "Transferir arquivos", "Transferir os meus arquivos", "Transferir 2 fotos", "Transferir a chamada", "Transferir contatos para o telefone novo",
+        "Transferência de dados", "File transfer", "Transfer my files", "Transfer call to Ana",
+    ]) func movingAThingIsFree(_ label: String) async {
+        for origin in Self.origins {
+            for flows in [Set<SensitiveFlow>(), [.checkout]] { #expect(await !Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(origin) \(flows)") }
+        }
+    }
+
     /// What moves money, asked for by a name that says so.
     @Test(arguments: ["Transferir", "Transferir dinheiro", "Transferir R$ 50,00", "Transfer money"])
     func movingMoneyStillAsks(_ label: String) async {

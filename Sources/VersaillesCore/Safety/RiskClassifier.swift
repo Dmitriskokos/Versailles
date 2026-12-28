@@ -1040,7 +1040,7 @@ public enum RiskClassifier {
     ]
 
     /// Verbs that move money when said next to an amount or a money word.
-    private static let moneyMoverTerms: [String] = [
+    static let moneyMoverTerms: [String] = [
         "send", "enviar", "envie", "envia", "mandar", "mande", "manda", "transferir", "transfer", "pay", "pagar",
         "withdraw", "sacar", "depositar", "deposit", "doar", "donate", "tip", "gorjeta",
     ]
@@ -1051,12 +1051,21 @@ public enum RiskClassifier {
     /// Whether `text` (normalized) names an amount of money.
     static func namesAnAmount(_ text: String) -> Bool { SecretPatternMatcher.containsMatch(regex: moneyAmountRegex, in: text) }
 
-    /// "Transferir arquivos", "Transferência de dados", "Transfer call".
+    /// "Transferir arquivos", "Transferência de dados", "Transfer call": what is moved is a file, a photo, data or a call, and no money
+    /// and no other payment is named. Who receives it says nothing: "Transferir para Dados Ltda" moves money.
     static func movesThingsOnly(_ text: String) -> Bool {
         let words = RequestIntent.words(text)
-        return !PurchaseClick.moving.isDisjoint(with: words) && !PurchaseClick.moved.isDisjoint(with: words)
-            && !namesAnAmount(text) && !containsAny(text, moneyWords)
+        let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
+        return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(text) && !namesMoney(text)
     }
+
+    /// Money, a balance, or what is kept and spent as money, with no amount needed.
+    static func namesMoney(_ text: String) -> Bool { containsAny(text, moneyWords + keptAsMoney) }
+    private static let keptAsMoney = [
+        "pix", "ted", "saldo", "balance", "valor", "valores", "quantia", "fundos", "funds", "credito", "creditos", "credit", "credits",
+        "pontos", "points", "milhas", "miles",
+    ]
 
     /// Review item N1. An amount makes a button a payment; anything else with a price (a product link, a size or
     /// shipping option) needs a verb that moves money too. A money word always needs such a verb.
