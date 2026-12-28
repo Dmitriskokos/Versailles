@@ -120,9 +120,59 @@ struct UpdateInstallerTests {
         // Refused: what was ready before stays.
         #expect(throws: Refused.self) { try installer(place, check: { _, _ in throw Refused() }).prepare(image, version: version) }
         #expect(installer(place).readyVersion() == version)
-        try Data("not an image".utf8).write(to: image)
+        // Another file, as each download is: while the system holds a disk on, the same file still answers with it.
+        try Data("not an image".utf8).write(to: image, options: .atomic)
         #expect(throws: UpdateInstallError.imageDidNotOpen) { try installer(place).prepare(image, version: version) }
         #expect(installer(place, check: { _, _ in throw Refused() }).readyVersion() == nil && place.left.isEmpty)
+    }
+
+    /// Something else of the system may be on the disk when it is closed: reading it for a moment, or with a file open.
+    @Test(arguments: [false, true])
+    func aDiskBusyWhenClosedDoesNotStayAttached(fileOpenInside: Bool) throws {
+        let place = try Place(), files = place.base.appending(path: "files"), image = place.base.appending(path: "image.dmg")
+        try TinyApp.make("0.2.3", at: files.appending(path: "Versailles.app"), script: "echo 0.2.3", signed: false)
+        // The format the release is published in.
+        try TinyApp.run("/usr/bin/hdiutil", ["create", "-srcfolder", files.path, "-fs", "HFS+", "-format", "UDZO",
+                                             "-volname", "Tiny", image.path])
+        var device = "", held: Int32 = -1
+        let released = DispatchSemaphore(value: 0)
+        // Whatever fails on the way, nothing of the test stays held or attached.
+        defer {
+            if fileOpenInside, held >= 0 { close(held) }
+            if (try? attached(image)) == true { try? TinyApp.run("/usr/bin/hdiutil", ["detach", device, "-force"]) }
+        }
+        try DiskImage.open(image) { mounted in
+            let inside = mounted.appending(path: "Versailles.app/Contents/Info.plist").path(percentEncoded: false)
+            var volume = statfs()
+            try #require(statfs(mounted.path(percentEncoded: false), &volume) == 0)
+            device = withUnsafeBytes(of: volume.f_mntfromname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            held = Darwin.open(fileOpenInside ? inside : device.replacing("/dev/disk", with: "/dev/rdisk"), O_RDONLY)
+            try #require(held >= 0)
+            guard !fileOpenInside else { return }
+            let descriptor = held
+            Thread.detachNewThread {
+                // Until the volume is gone, which is as far as a first try gets, and a moment more.
+                for _ in 0..<2_000 where FileManager.default.fileExists(atPath: inside) { usleep(10_000) }
+                usleep(400_000)
+                close(descriptor)
+                released.signal()
+            }
+        }
+        if !fileOpenInside { #expect(released.wait(timeout: .now() + 30) == .success) }
+        #expect(try !attached(image))
+    }
+
+    private func attached(_ image: URL) throws -> Bool {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = ["info"]
+        process.standardOutput = output
+        try process.run()
+        let information = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        // The system writes the address in full, with `/private` in front.
+        return information.contains("\(image.deletingLastPathComponent().lastPathComponent)/\(image.lastPathComponent)")
     }
 
     @Test func knowsWhereItCannotReplaceItself() throws {
