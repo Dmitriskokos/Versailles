@@ -234,6 +234,8 @@ struct WindowRequestTests {
         "\"coloca ele na direita\"", "ele na direita", "ele ficou na direita", "abre ele na direita", "open it on the right", "passa ele pra esquerda",
         "põe isso na direita", "put this on the right", "put it right", "put it at the top", "coloca na direita", "move to the right", "drag right",
         "arrasta pra cima", "arrasta pra baixo", "arrasta o texto para a direita", "drag the file to the right", "arrasta para a direita da planilha",
+        // With no object, dragging says where to: "o da direita" is the thing dragged, and "da esquerda" where it comes from.
+        "arrasta o da direita", "arrasta da esquerda", "drag the right half",
     ])
     func notTheWindow(_ request: String) { #expect(lines(request) == nil) }
 
@@ -248,7 +250,7 @@ struct WindowRequestTests {
 
     @Test("Asked to open and place it, a piece of the name is enough where it is enough to open", arguments: [
         ("Abre o ventania e coloca ele à direita.", right), ("Abre o ventania e deixe ele na direita.", right), ("abre o ventania na esquerda", left),
-        ("open ventania and put it on the left", left), ("abre o ventan e depois põe a janela na direita", right),
+        ("open ventania and put it on the left", left), ("abre o ventan e depois põe a janela na direita", right), ("open the ventan and put it on the left", left),
     ])
     func openedByAPiece(_ request: String, _ placed: String) {
         #expect(lines(request, applications: Self.piecesFinder) == ["open \"Ventaniax\"", placed])
@@ -257,7 +259,7 @@ struct WindowRequestTests {
 
     /// Nil: asked to open it, the grammar asks which one, or knows none.
     @Test("Who places the window finds what who opens finds, and nothing more", arguments: [
-        ("ventania", "Ventaniax"), ("ventan", "Ventaniax"), ("maresia", nil), ("zumbido", nil),
+        ("ventania", "Ventaniax"), ("ventan", "Ventaniax"), ("maresia", nil), ("zumbido", nil), ("app do meu ventan", nil), ("meu ventan", nil),
     ] as [(String, String?)])
     func theSameAsTheOpening(_ name: String, _ found: String?) {
         let now = Date()
