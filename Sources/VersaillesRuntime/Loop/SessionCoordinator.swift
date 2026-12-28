@@ -597,7 +597,9 @@ public actor SessionCoordinator {
     /// marker before the first interrupt reaches any `await` and publishes exactly once.
     private var lastInterruptedGeneration: UInt64?
     /// Stops of a request so far: one that came while words were measured drops them.
-    private var interruptions = 0
+    private var interruptions = 0 { didSet { measuringShortcuts = 0 } }
+    /// Final shortcut requests waiting for their verdict, before they have a turn to interrupt.
+    private var measuringShortcuts = 0
     /// What says whose the last final of the shortcut was, so that its sound is read once however many ask.
     private var measuredFinal: (id: UUID, text: String, verdict: ComputerVerdict)?
     /// Of a command that went on before all of its verdict came.
@@ -1673,7 +1675,7 @@ public actor SessionCoordinator {
     /// Something runs, a question waits, or this same speech just stopped something. Shown as stopped is not enough: a
     /// pause after "cancela" shows it with nothing stopped, and "a reunião das três" may still come.
     private var hasWorkToStop: Bool {
-        activeTurnTask != nil || continuousRun != nil || pendingConfirmation != nil
+        measuringShortcuts > 0 || activeTurnTask != nil || continuousRun != nil || pendingConfirmation != nil
             || state == .thinking || state == .acting || state == .awaitingConfirmation
             || openQuestion.map { timeSource.now() < $0.expiresAt } == true
             || panelSpeech?.stoppedWork == true
@@ -1822,7 +1824,11 @@ public actor SessionCoordinator {
         // The microphone of the shortcut hears this computer too: what it played is told apart before anything is done with it.
         var transcript = transcript
         let stopsBefore = interruptions
-        if await isFromThisComputer(transcript) { transcript.measured = .loudspeaker }
+        if let verdict = verdict(on: transcript) {
+            measuringShortcuts += 1
+            if await verdict.saysSo() { transcript.measured = .loudspeaker }
+            if interruptions == stopsBefore { measuringShortcuts -= 1 }
+        }
         guard interruptions == stopsBefore, !hasStopped else { return diagnose("transcript dropped: stopped while its sound was read") }
 
         finalTranscriptsReceived += 1
@@ -1874,8 +1880,12 @@ public actor SessionCoordinator {
                                        isQuestion: StopPhrases.endsAsAQuestion(transcript.text))
             if !stops { stops = await isAStopNow(transcript) }
         }
+        let isBareStop = StopPhrases.stopsTheAssistant(transcript.text)
+        // A verdict can come back during the very first await of the stop, even while the session is idle.
+        let stopsMeasurement = stops && measuringShortcuts > 0 && whichOne == nil && (isBareStop || transcript.measured != .loudspeaker)
+        if stopsMeasurement { interruptions &+= 1 }
         if stops { await dependencies.executor.forgetWindows() }
-        if stops, !isAtWork, whichOne == nil {
+        if stops, !stopsMeasurement, !isAtWork, whichOne == nil {
             var isBare = StopPhrases.isBarePause(normalized: normalized, config: .default)
             // "pare" just after the assistant's last step is for the assistant, which already finished: the key
             // toggles, and would start what the person wants stopped.
@@ -1900,7 +1910,6 @@ public actor SessionCoordinator {
         }
 
         // A sentence of a video that starts as a stop does ("espera que eu vou te mostrar") stops nothing, and asks for nothing.
-        let isBareStop = StopPhrases.stopsTheAssistant(transcript.text)
         if transcript.measured == .loudspeaker, !isBareStop, stops || unfollows {
             diagnose("stop ignored reason=loudspeaker")
             return
