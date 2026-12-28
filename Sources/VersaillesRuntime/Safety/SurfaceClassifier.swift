@@ -296,13 +296,12 @@ public enum SurfaceClassifier {
         var elements: [ScreenElement] = []
         if let targetElement { elements.append(targetElement) }
         if let snapshot { elements.append(contentsOf: snapshot.elements) }
-        for element in elements {
-            let roleEvidence = normalized([element.rawRole, element.subrole].compactMap { $0 }.joined(separator: " "))
-            if dialogRoleTokens.contains(where: { roleEvidence.contains($0) }) {
-                return true
-            }
-        }
-        return false
+        return elements.contains(where: isDialog)
+    }
+
+    private static func isDialog(_ element: ScreenElement) -> Bool {
+        let roleEvidence = normalized([element.rawRole, element.subrole].compactMap { $0 }.joined(separator: " "))
+        return dialogRoleTokens.contains { roleEvidence.contains($0) }
     }
 
     private static func snapshotHasSecureElement(_ snapshot: AccessibilitySnapshot?) -> Bool {
@@ -322,11 +321,7 @@ public enum SurfaceClassifier {
         snapshot: AccessibilitySnapshot?,
         targetElement: ScreenElement?
     ) -> Bool {
-        let elements = candidateElements(snapshot: snapshot, targetElement: targetElement)
-        let dialogText = collectedText(snapshot: snapshot, targetElement: targetElement)
-        let dialogMentionsAuthorization = matchesAnyTokenPhrase(dialogText, securityDialogTextTerms)
-
-        for element in elements {
+        for element in candidateElements(snapshot: snapshot, targetElement: targetElement) {
             let isButtonLike = element.isPressable
                 || normalized(element.rawRole).contains("axbutton")
                 || element.actions.contains(where: { $0.caseInsensitiveCompare("AXPress") == .orderedSame })
@@ -335,7 +330,8 @@ public enum SurfaceClassifier {
             if matchesAnyTokenPhrase(label, ["permitir", "allow"]) {
                 return true
             }
-            if dialogMentionsAuthorization && matchesAnyTokenPhrase(label, ["ok", "confirmar", "confirm", "autorizar", "authorize", "continuar", "continue"]) {
+            if matchesAnyTokenPhrase(label, ["ok", "confirmar", "confirm", "autorizar", "authorize", "continuar", "continue"]),
+               matchesAnyTokenPhrase(textAnswered(by: element, snapshot: snapshot, targetElement: targetElement), securityDialogTextTerms) {
                 return true
             }
         }
@@ -352,15 +348,40 @@ public enum SurfaceClassifier {
         return elements
     }
 
+    /// The words a button answers: those of the innermost dialog holding it, never the page's, a browser banner's or another window's.
+    /// A button the tree shows to be in no dialog answers none. Where the tree does not tell what holds it, the whole screen is read.
+    private static func textAnswered(by button: ScreenElement, snapshot: AccessibilitySnapshot?, targetElement: ScreenElement?) -> String {
+        let elements = snapshot?.elements ?? []
+        let byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func holders(of element: ScreenElement) -> [ScreenElement]? {
+            var found: [ScreenElement] = [], next = element.parent
+            while let id = next {
+                guard let holder = byID[id], found.count < elements.count else { return nil }
+                found.append(holder)
+                next = holder.parent
+            }
+            return found
+        }
+        let button = byID[button.id] ?? button
+        guard button.parent != nil, let above = holders(of: button) else {
+            return collectedText(snapshot: snapshot, targetElement: targetElement)
+        }
+        guard let dialog = above.first(where: isDialog) else { return "" }
+        let inside = elements.filter { holders(of: $0)?.contains { $0.id == dialog.id } == true }
+        // A dialog that is the window read is named by the window's title; a page's title is not a sheet's.
+        return words(of: [dialog] + inside, title: dialog.parent == nil ? snapshot?.windowTitle : nil)
+    }
+
     private static func collectedText(
         snapshot: AccessibilitySnapshot?,
         targetElement: ScreenElement?
     ) -> String {
-        var parts: [String] = []
-        if let windowTitle = snapshot?.windowTitle {
-            parts.append(windowTitle)
-        }
-        for element in candidateElements(snapshot: snapshot, targetElement: targetElement) {
+        words(of: candidateElements(snapshot: snapshot, targetElement: targetElement), title: snapshot?.windowTitle)
+    }
+
+    private static func words(of elements: [ScreenElement], title: String?) -> String {
+        var parts = [title].compactMap { $0 }
+        for element in elements {
             parts.append(contentsOf: [
                 element.title,
                 element.label,
