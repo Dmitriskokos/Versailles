@@ -161,7 +161,8 @@ struct NumbersAndWordsBesideNamesTests {
         "Card support +55 11 91234-5678", "card order 702-1234567-1234567", "Cartão 100 200 300 400",
         "Compras no cartão 27/12 26/12 25/12 24/12", "Cartão 2026.1227.1950.0001", "Card +5511912345678",
         "CPF emitido em 10/01/2027 12:30", "CPF ou telefone: +55 11 91234-5678", "CPF emitido em 10/01/2027 - 10/02/2027",
-        "PIS ou telefone: +55 (11) 91234-5678",
+        "PIS ou telefone: +55 (11) 91234-5678", "CPF na nota: 10/01/2027 10:00 - 12/01/2027 18:00", "PIS 10/01/2027 08:30:15 - 17:00",
+        "PIS ou telefones: +55 11 3456-7890 +55 11 3456-7891",
     ])
     func whatIsNoCardStaysBesideTheWord(text: String) {
         #expect(PrivacyRedactor().redactText(text).text == text)
@@ -172,7 +173,8 @@ struct NumbersAndWordsBesideNamesTests {
     @Test(arguments: [
         "PIS 12/2026 12045678900", "NIS 10/01/2027 12045678900", "PIS (admissão 03/02/20) 12045678900", "PIS 10/01 12045678900",
         "PIS cadastrado em 10/01/2015: 120.45678.90-0", "PIS +55 11 91234-5678 12045678900", "NIS: +12045678900", "PIS:+12045678900",
-        "https://example.com/?q=PIS:+12045678900", "CPF 10/01/1990 123 456 789 00",
+        "https://example.com/?q=PIS:+12045678900", "CPF 10/01/1990 123 456 789 00", "PIS +55 11 3456-7890 120.45678.90-0",
+        "NIS +1 555 0100 120.45678.90-0", "PIS 10:30 120.45678.90-0",
     ])
     func aNumberAfterADateOrATelephoneStillGoes(text: String) {
         for written in [PrivacyRedactor().redactText(text).text, PrivacyRedactor.recorded(text)] {

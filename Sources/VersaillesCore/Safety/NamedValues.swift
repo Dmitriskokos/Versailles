@@ -487,7 +487,11 @@ struct NamedValues {
     /// The groups of digits from the first one of the word at `place` on: as many as a card, a date or a telephone needs. The groups of a
     /// card are also shown apart by ":", "*" or "…", in an address by "+", and one indented under the other.
     private func groups(from place: Int, telephone: Bool = false) -> [Group] {
-        var at = tokens[place].start
+        groups(at: tokens[place].start, telephone: telephone)
+    }
+
+    private func groups(at offset: Int, telephone: Bool) -> [Group] {
+        var at = offset
         var groups: [Group] = []
         var joint = 0, apart = 0
         while at < units.count {
@@ -539,6 +543,40 @@ struct NamedValues {
         return groups.count > 2 && groups[2].joint == 0x2F ? groups[2].end : groups[1].end
     }
 
+    /// Where the telephone that begins with the "+" word at `place` ends, when it is one.
+    private func endOfTelephone(after plus: Int) -> Int {
+        guard plus + 1 < tokens.count, tokens[plus + 1].hasDigit, followsAPlus(tokens[plus + 1].start) else { return 0 }
+        return endOfDateOrTelephone(from: plus + 1, at: tokens[plus + 1].start) ?? 0
+    }
+
+    /// Where "120.45678.90-0", a PIS or a NIS written whole, ends.
+    private func endOfPIS(from place: Int) -> Int? {
+        guard tokens[place].end - tokens[place].start == 3 else { return nil }
+        let groups = groups(from: place, telephone: true)
+        guard groups.count > 3, groups[0].count == 3, groups[1].count == 5, groups[2].count == 2, groups[3].count == 1,
+              groups[1].joint == 0x2E, groups[2].joint == 0x2E, groups[3].joint == 0x2D else { return nil }
+        return groups[3].end
+    }
+
+    /// The last token of what starts at `place` and ends at `end`.
+    private func lastWord(from place: Int, before end: Int) -> Int {
+        var last = place
+        while last + 1 < tokens.count, tokens[last + 1].start < end { last += 1 }
+        return last
+    }
+
+    /// Where "10:00", or "às 10:00:30", ends when it comes right after the date that ends at `place`: it is part of when.
+    private func endOfTime(after place: Int) -> Int? {
+        var hour = next(after: place)
+        if word(hour) == "as" { hour = next(after: hour) }
+        var last = hour
+        while last + 2 < tokens.count, last < hour + 4, isMark(last + 1, ":"), tokens[last + 2].allDigits,
+              tokens[last + 2].end - tokens[last + 2].start == 2 { last += 2 }
+        // "30/12" after a colon is a date again, read as one.
+        guard last > hour, tokens[hour].allDigits, tokens[hour].end - tokens[hour].start <= 2, !isMark(last + 1, "/") else { return nil }
+        return tokens[last].end
+    }
+
     /// A number written as a card is, whatever its last digit: in one piece of thirteen to nineteen digits, or in the groups a card is
     /// shown in with the same mark all through, and starting as the cards in use do. A date, a time, an amount or a telephone is none.
     private func card(from place: Int) -> (start: Int, end: Int)? {
@@ -559,6 +597,8 @@ struct NamedValues {
     private mutating func number(named name: Int, kind: Kind, words most: Int) {
         var place = name + 1
         var words = 0
+        // Where the last telephone ends that began inside what was passed over as one.
+        var telephones = 0
         while place < tokens.count {
             let token = tokens[place]
             switch token.shape {
@@ -582,9 +622,14 @@ struct NamedValues {
                     if kind == .card {
                         if let card = card(from: place) { return add(card.start, card.end, kind) }
                     } else if let end = endOfDateOrTelephone(from: place, at: start) {
-                        // Passed over whole, as one word.
-                        while place + 1 < tokens.count, tokens[place + 1].start < end { place += 1 }
-                    } else if let run = digits(from: place, separators: nil, gap: 4), (9...14).contains(run.count),
+                        // Passed over whole, as one word, and a date with its time.
+                        let end = followsAPlus(start) ? end : endOfTime(after: lastWord(from: place, before: end)) ?? end
+                        while place + 1 < tokens.count, tokens[place + 1].start < end {
+                            place += 1
+                            if isMark(place, "+") { telephones = max(telephones, endOfTelephone(after: place)) }
+                            if tokens[place].hasDigit, let pis = endOfPIS(from: place) { add(tokens[place].start, pis, kind) }
+                        }
+                    } else if let run = digits(from: place, separators: nil, gap: 4), (9...14).contains(run.count), run.end > telephones,
                               !(run.end - token.start > 3 && units[run.end - 3] == 44) {
                         // "1.234.567,89" is money.
                         return add(start, run.end, kind)
