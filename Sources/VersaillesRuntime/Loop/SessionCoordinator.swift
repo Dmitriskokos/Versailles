@@ -1468,7 +1468,7 @@ public actor SessionCoordinator {
         }
 
         // A click or a key while the system asks is the person answering it, not taking over.
-        let atWork = state == .acting || state == .thinking && workingGeneration == activeTurnGeneration
+        let atWork = (state == .acting || state == .thinking) && workingGeneration == activeTurnGeneration
         guard atWork, !isAwaitingPermission, let source = interruptDetector.consume(event) else { return }
         await interrupt(source: source)
     }
