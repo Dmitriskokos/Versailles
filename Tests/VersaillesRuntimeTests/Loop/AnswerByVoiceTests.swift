@@ -65,6 +65,7 @@ struct AnswerByVoiceTests {
 
     private struct Bench {
         let time = ManualTimeSource(), playback: Playback, executor = FakeStepExecutor()
+        let onTheirWay = WordsOnTheirWay()
         let overlay = LoopFakeOverlay(confirmationBehavior: .hang), recognizer = ScriptedOnDeviceRecognizer()
         let audio = FakeAudioInput.openMicrophone(), microphone: LeftMicrophone
         let voice: FakeVoiceIO, listener: StopOnlyListener, coordinator: SessionCoordinator
@@ -95,7 +96,7 @@ struct AnswerByVoiceTests {
             voice = FakeVoiceIO(speakDelay: reading ?? .zero, isListening: isListening, waitClock: time.source)
             microphone = LeftMicrophone(base: audio)
             listener = StopOnlyListener(audioInput: microphone, recognizer: recognizer, names: { WakePhraseDetector(phrases: ["Versailles"]) },
-                                        clock: time.source, hostTime: { [time] in time.host })
+                                        clock: time.source, hostTime: { [time] in time.host }, onTheirWay: onTheirWay)
             coordinator = SessionCoordinator(
                 dependencies: .init(
                     router: FakeTurnRouter { _, _ in .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)])) },
@@ -109,7 +110,7 @@ struct AnswerByVoiceTests {
                         case .theComputer?: .loudspeaker
                         case .noProof?, nil: nil
                         }
-                    }, hostTime: { [time] in time.host }),
+                    }, hostTime: { [time] in time.host }, onTheirWay: onTheirWay),
                 configuration: SessionCoordinatorConfiguration(speakReplies: reading != nil, answerShortcut: shortcut), timeSource: time.source)
         }
 
@@ -135,11 +136,11 @@ struct AnswerByVoiceTests {
 
         /// The microphone is open, and time enough passed for what is said now to be about the question.
         func listening() async {
-            #expect(await waitUntil {
-                if await listener.gaveAudioForTesting { return true }
-                time.advance(by: .milliseconds(50))
-                return false
-            })
+            // Let a request microphone open without running its no-audio timeout while the first chunk is queued.
+            #expect(await time.advanceUntil(within: SessionCoordinator.requestStopDelay) { await listener.gaveAudioForTesting })
+            // The invitation follows the first sound reading. It must cover the beginning of the answer.
+            let question = await coordinator.pendingQuestion
+            #expect(await waitUntil { await overlay.invitations.contains { $0.question == question } })
             time.advance(by: .seconds(2))
         }
 
@@ -189,6 +190,8 @@ struct AnswerByVoiceTests {
         func settle() async {
             time.advance(by: StopOnlyListener.unfinishedStopDelay)
             await audio.goOn(until: listener, reading: await recognizer.sessions.last)
+            // The recognizer can still be finishing the previous text when its answer reaches the session.
+            #expect(await waitUntil { await !listener.isListening || !onTheirWay.hasWords(since: 0) })
         }
 
         func runs(_ count: Int = 1) async -> Bool { await waitUntil { await executor.executedSteps.count == count } }
@@ -532,8 +535,9 @@ struct AnswerByVoiceTests {
     private func overSound(_ voice: (heard: Bench.Heard?, approves: Bool), words: String) async {
         let bench = Bench()
         let turn = await bench.ask()
-        await bench.listening()
+        // The word times precede delivery. Start playback before advancing to the answer.
         await bench.plays(true)
+        await bench.listening()
         await bench.say(words, heard: voice.heard)
         await bench.settle()
         if voice.approves {
@@ -657,6 +661,7 @@ struct AnswerByVoiceTests {
         let bench = Bench(["Confirmar"], reading: .seconds(30))
         let turn = await bench.ask()
         await bench.listening()
+        #expect(await waitUntil { await !bench.voice.spokenTexts.isEmpty })
         #expect(await bench.voice.spokenTexts.count == 1)
         for words in ["confirmar", "clicar no botão confirmar"] {
             await bench.say(words, heard: .room)
@@ -875,9 +880,9 @@ struct AnswerByVoiceTests {
         #expect(await bench.runs())
         var late = bench.said("confirmar", .openMicrophone, measured: .room)
         late.conversation = .playing
-        await bench.coordinator.handleAnswer(late, to: question)
-        // Far longer than a request takes to ask its own.
-        try await Task.sleep(for: .milliseconds(400))
+        let next = await bench.coordinator.handleAnswer(late, to: question)
+        #expect(next == nil)
+        await turn.value
         #expect(await bench.coordinator.pendingQuestion == nil)
         #expect(await bench.overlay.confirmationRequests.count == 1)
         await bench.end(turn)

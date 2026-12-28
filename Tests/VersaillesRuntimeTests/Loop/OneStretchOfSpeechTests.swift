@@ -89,9 +89,13 @@ struct OneStretchOfSpeechTests {
                 #expect(await bench.coordinator.beginHeldAnswer(for: second) == second)
             }
             bench.time.advance(by: .milliseconds(200))
-            if way == .listener { #expect(await waitUntil { await bench.listener.expected?.id == bench.coordinator.pendingQuestion }) }
+            if way == .listener {
+                await Self.opens(bench)
+                #expect(await bench.listener.expected?.id == bench.coordinator.pendingQuestion)
+            }
             await yes.deliver()
-            #expect(await waitUntil { await bench.overlay.hints == [Self.line(.saidBeforeTheQuestion)] }, "\(start)")
+            #expect(await waitUntil { await !bench.overlay.hints.isEmpty }, "\(start)")
+            #expect(await bench.overlay.hints == [Self.line(.saidBeforeTheQuestion)], "\(start)")
             #expect(await bench.executor.executedSteps.count == 1, "\(start)")
             await bench.end(turn)
         }
@@ -292,8 +296,8 @@ struct OneStretchOfSpeechTests {
         let latch = LoopLatch()
         let (bench, turn, question, yes) = try await Self.yesAgainstAHeldNo("não", way, who, until: latch)
         #expect(await waitUntil { let isOver = await !bench.coordinator.isUnanswered(question); return isOver || bench.onTheirWay.waitersForTesting > 0 })
+        bench.time.advance(by: SessionCoordinator.longestWait)
         #expect(await waitUntil {
-            bench.time.advance(by: .milliseconds(100))
             let isOver = await !bench.coordinator.isUnanswered(question), isTold = await !bench.overlay.hints.isEmpty
             return isOver || isTold
         })
@@ -539,7 +543,8 @@ struct OneStretchOfSpeechTests {
         #expect(await waitUntil { bench.onTheirWay.waitersForTesting > 0 })
         #expect(await bench.overlay.hints.isEmpty)
         bench.time.advance(by: .milliseconds(500))
-        #expect(await waitUntil(timeout: .seconds(20)) { await bench.overlay.hints == [Self.line(.heardMore)] }, "the time to measure it is of the same wait")
+        #expect(await waitUntil { await !bench.overlay.hints.isEmpty }, "the time to measure it is of the same wait")
+        #expect(await bench.overlay.hints == [Self.line(.heardMore)])
         #expect(await bench.executor.executedSteps.isEmpty)
         await latch.open()
         bench.time.advance(by: SessionCoordinator.longestWait)
@@ -581,12 +586,9 @@ struct OneStretchOfSpeechTests {
         if bench.onTheirWay.waitersForTesting > 0 { bench.time.advance(by: .milliseconds(100)) }
     }
 
-    /// The stop-only microphone opens a moment into the request.
+    /// The bench has already advanced past the opening delay. Expecting an answer can precede opening the stream.
     private static func opens(_ bench: Bench) async {
-        #expect(await waitUntil {
-            bench.time.advance(by: .milliseconds(10))
-            return await bench.listener.isOpen
-        })
+        #expect(await waitUntil { await bench.listener.isOpen })
     }
 
     private static func begin(_ words: String, _ way: Way, _ start: Start, in bench: Bench) async throws -> Said {

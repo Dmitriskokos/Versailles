@@ -62,8 +62,12 @@ private struct Stage {
     /// Something that announces itself, waited for until the observer has it.
     func untilHeard(_ announce: () -> Void) async {
         let before = await observer.testingSignalsHeard()
+        let wasWaiting = await observer.testingSettleWaiterCount() > 0
         announce()
         #expect(await SignalWait.poll(every: .milliseconds(1)) { await observer.testingSignalsHeard() > before })
+        // The signal can finish the wait before the resumed observer cancels its timeout.
+        // Keep that still-scheduled timeout from advancing the clock to the ceiling.
+        if wasWaiting, await observer.testingSettleWaiterCount() == 0 { time.freeze() }
     }
 
     func show(_ snapshot: AccessibilitySnapshot) { reader.setSnapshots([snapshot], frontmost: calc) }
