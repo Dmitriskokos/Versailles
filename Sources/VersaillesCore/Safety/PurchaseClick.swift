@@ -45,6 +45,9 @@ public enum PurchaseClick {
         // The cart, that one leaves to pay somewhere else.
         if target.onlyLeavesTheCart, !isInABox, isAPage(target) { return false }
         if target.tellsItCharges { return true }
+        // "Move $100 to savings" is "Transfer $100"; without money it moves what it names.
+        let name = SafetyTextAnalysis.normalized(primary.joined(separator: " "))
+        if RiskClassifier.namesAnAmount(name), orders(in: parts(in: name)).contains(where: { $0.first.map(shifting.contains) == true }) { return true }
         // What costs nothing and what moves things buys nothing, also where one pays.
         if buysNothing(element) || isAtZero(element, paying.union(buying).subtracting(moving)) { return false }
         // An option to choose and a field to write in, whatever they are called.
@@ -77,12 +80,16 @@ public enum PurchaseClick {
         let all = SafetyTextAnalysis.elementText(element), written = words(all)
         let rest = SafetyTextAnalysis.withoutZeroPrices(all)
         guard PaidFollow.price(on: element) == nil, !RiskClassifier.namesAnAmount(rest), ordering.isDisjoint(with: written) else { return false }
-        if RiskClassifier.movesThingsOnly(all) { return true }
+        if RiskClassifier.movesThingsOnly(all) || reloads(words(name)) { return true }
         let free = SafetyTextAnalysis.withoutZeroPrices(name) != name || words(name).contains { ["gratis", "gratuito", "gratuita", "free"].contains($0) }
         return free && !SafetyTextAnalysis.chargesLater(name) && moving.isDisjoint(with: written) && !RiskClassifier.namesMoney(rest)
             && !SafetyTextAnalysis.containsAnyTerm(rest, RiskClassifier.moneyMoverTerms)
             // "Confirmar · taxa R$ 0,00": the zero is the price of the fee, not of what is confirmed.
             && (fees.isDisjoint(with: written) || goingOn.union(submitting).isDisjoint(with: written))
+    }
+    /// "Recarregar a página", "Reload this page".
+    private static func reloads(_ words: [String]) -> Bool {
+        words.first.map(recharging.union(["reload", "refresh"]).contains) == true && ["pagina", "page"].contains(words.last) && words.count <= 3
     }
     private static let ordering = paying.union(buying).union(signingUp).union(ending).union(starting).union(hailing).subtracting(moving)
     private static let fees: Set<String> = ["taxa", "taxas", "tarifa", "tarifas", "fee", "fees", "juros"]
@@ -102,6 +109,8 @@ public enum PurchaseClick {
             && left.allSatisfy { verbs.contains($0) || ["por", "for", "now", "agora"].contains($0) }
     }
 
+    private static let shifting: Set<String> = ["move", "mova", "mover"]
+
     /// Orders that spend, besides the transfer itself.
     static let payingAnother = paying.union(buying).union(signingUp).subtracting(moving).union(["sacar", "withdraw", "depositar", "deposit"])
 
@@ -118,14 +127,16 @@ public enum PurchaseClick {
         if ["transferencia", "transferencias", "transfer", "transfers"].contains(words[verb]) {
             if next.first.map(["de", "do", "da", "dos", "das", "of"].contains) == true { next = object(next.dropFirst()) }
             // "Contact transfer" may be to a contact: only what is never who receives.
-            if verb > 0, ["file", "files", "data", "photo", "photos", "video", "videos", "call", "calls"].contains(words[verb - 1]) { return true }
+            if verb > 0, ["file", "files", "data", "photo", "photos", "video", "videos", "call", "calls", "folder", "document", "attachment", "image", "picture"].contains(words[verb - 1]) { return true }
         }
         return next.first.map(moved.contains) == true
     }
-    private static let afterA: Set<String> = ["chamada", "ligacao", "foto", "file", "photo", "call", "video"]
+    private static let afterA: Set<String> = ["chamada", "ligacao", "foto", "pasta", "imagem", "file", "photo", "call", "video", "folder", "document", "picture", "attachment", "image"]
     private static let determiners: Set<String> = [
         "o", "os", "as", "um", "uma", "uns", "umas", "meu", "minha", "meus", "minhas", "seu", "sua", "seus", "suas", "este", "esta", "estes", "estas", "esse", "essa",
         "esses", "essas", "todo", "toda", "todos", "todas", "the", "an", "my", "your", "this", "these", "that", "those", "all", "selected", "new", "phone",
+        "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "varios", "varias", "alguns", "algumas", "muitos", "muitas",
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "several", "some", "many",
     ]
 
     /// Installing again or opening another step does not buy the application.
@@ -575,6 +586,8 @@ public enum PurchaseClick {
     static let moved: Set<String> = [
         "arquivo", "arquivos", "foto", "fotos", "video", "videos", "dados", "contato", "contatos", "chamada", "chamadas", "ligacao", "ligacoes",
         "file", "files", "photo", "photos", "data", "contact", "contacts", "call", "calls",
+        "pasta", "pastas", "anexo", "anexos", "documento", "documentos", "imagem", "imagens",
+        "folder", "folders", "attachment", "attachments", "document", "documents", "image", "images", "picture", "pictures",
     ]
     private static let sending = ActionVerbs.forms(["enviar", "mandar"]).union(["send"])
     /// Alone where one pays, they confirm the payment.

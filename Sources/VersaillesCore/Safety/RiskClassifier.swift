@@ -1056,8 +1056,9 @@ public enum RiskClassifier {
     static func movesThingsOnly(_ text: String) -> Bool {
         let words = RequestIntent.words(text)
         let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
+        let priced = SafetyTextAnalysis.withoutZeroPrices(text, setApart: true)
         return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
-            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(text) && !namesMoney(text)
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced)
     }
 
     /// Money, a balance, or what is kept and spent as money, with no amount needed.
