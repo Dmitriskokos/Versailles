@@ -4323,14 +4323,16 @@ public actor SessionCoordinator {
         )
         routingContext.earlier = turnEarlier
         routingContext.pictureCheck = pictureCheck(for: pictured)
+        var previousButton: PauseButton?
         if PlayerControls.playsOrPauses(transcript) {
+            previousButton = dependencies.recentRequest.pause.previousButton(on: observation.snapshot)
             routingContext.audioPlaying = await dependencies.mediaPlayback?.isAudioPlaying()
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
             routingContext.pausedPrograms = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer)
             routingContext.videoPlayback = await VideoPlayback.read(
-                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource,
+                on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource, previous: previousButton,
                 read: { await self.treeAsItIs()?.snapshot })
             try Task.checkCancellation()
         }

@@ -35,11 +35,11 @@ struct BareResumeDoubtTests {
         #expect(Self.leftAlone(did), "\(did)")
     }
 
-    @Test("a stopped one goes on while something else sounds", arguments: VideoBrowser.all, [nil, true] as [Bool?])
+    @Test("a stopped clock cannot prove a pause while something else sounds", arguments: VideoBrowser.all, [nil, true] as [Bool?])
     func stoppedWithSoundElsewhere(browser: VideoBrowser, oneName: Bool?) async {
         for text in Self.words {
             let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: oneName, barSaysTheWhole: true), soundElsewhere: true)
-            #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty, "\(text) \(did)")
+            #expect(did.done.isEmpty && !did.plays && did.errors.isEmpty && did.answers == [SpokenMessages.pauseUnknown()], "\(text) \(did)")
         }
     }
 
@@ -58,14 +58,15 @@ struct BareResumeDoubtTests {
         func add() { count += 1 }
     }
 
-    private func state(_ page: VideoStand.Page, sound: Bool?, age: Duration = .zero, edit: (inout AccessibilitySnapshot) -> Void = { _ in })
+    private func state(_ page: VideoStand.Page, sound: Bool?, age: Duration = .zero, previous: PauseButton? = nil,
+                       edit: (inout AccessibilitySnapshot) -> Void = { _ in })
         async -> (VideoPlayback, waited: Duration, reads: Int) {
         let time = PassingTime(), stand = VideoStand(page, time: time), reads = Reads()
         var first = await stand.snapshot
         time.pass(age)
         let start = time.elapsed
         edit(&first)
-        let state = await VideoPlayback.read(on: first, audioPlaying: sound, system: .mac, clock: time.source, read: {
+        let state = await VideoPlayback.read(on: first, audioPlaying: sound, system: .mac, clock: time.source, previous: previous, read: {
             await reads.add()
             return await stand.snapshot
         })
@@ -77,20 +78,22 @@ struct BareResumeDoubtTests {
     /// No wait and no reading stands between the words and the press: the common case.
     @Test(arguments: VideoBrowser.all, [false, true])
     func atOnce(browser: VideoBrowser, declared: Bool) async {
+        let playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        let previous = declared ? nil : PauseButton(on: playing, named: ScreenControlVocabulary.pause)
         let did = await state(.init(browser: browser, second: 60, plays: false, alwaysSaysPlay: declared ? true : nil, saysItIsDown: declared),
-                              sound: declared ? true : false)
+                              sound: declared ? true : false, previous: previous)
         #expect(did == (Self.button, .zero, 0), "\(did)")
     }
 
     /// Silent, but the player says it is muted: its silence proves nothing.
     @Test(arguments: VideoBrowser.all, [false, true])
-    func aMutedPlayerIsProvedByItsTime(browser: VideoBrowser, byTheVolume: Bool) async {
+    func aMutedPlayerWithAStationaryClockIsUnproven(browser: VideoBrowser, byTheVolume: Bool) async {
         let knob = ScreenElement(id: ElementID(rawValue: "knob"), role: .slider, rawRole: "AXSlider", label: "Volume", value: "0",
                                  frame: Rect(x: 60, y: VideoStand.frame.maxY - 60, width: 40, height: 10), isEnabled: true, depth: 4, app: browser.app)
         let did = await state(.init(browser: browser, second: 60, plays: false, barSaysTheWhole: true, offersSound: !byTheVolume), sound: false) {
             if byTheVolume { $0.elements.append(knob) }
         }
-        #expect(did.0 == Self.button && did.waited == PlayerGoal.longEnough, "\(did)")
+        #expect(did.0 == .unproven && did.waited == PlayerGoal.longEnough, "\(did)")
     }
 
     /// The reading of the start of the request is one end of the proof: nothing of what went by is waited for again.
@@ -98,7 +101,7 @@ struct BareResumeDoubtTests {
     func whatWentByIsNotWaitedForAgain(browser: VideoBrowser, times: (age: Duration, waited: Duration)) async {
         let did = await state(.init(browser: browser, second: 60, plays: false, barSaysTheWhole: true), sound: nil, age: times.age)
         // A date holds no exact fraction of a second.
-        #expect(did.0 == Self.button && abs((did.waited - times.waited) / .milliseconds(1)) < 1, "\(did)")
+        #expect(did.0 == .unproven && abs((did.waited - times.waited) / .milliseconds(1)) < 1, "\(did)")
     }
 
     @Test(arguments: VideoBrowser.all)

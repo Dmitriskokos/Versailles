@@ -110,6 +110,19 @@ struct ResumeProofTests {
     private static let systems: [HostSystem] = [.mac, .windows, .linux]
 
     @Test(arguments: systems, [false, true])
+    func fixedPlayButton(system: HostSystem, english: Bool) async {
+        let browser = VideoBrowser(kind: .chrome, english: english)
+        for (clock, muted, speed) in [(true, false, 0.5), (true, false, 1.0)] {
+            let page = VideoStand.Page(browser: browser, second: 60, playbackRate: speed, alwaysSaysPlay: true,
+                                       tellsTime: clock, barSaysTheWhole: true, muted: muted)
+            let did = await VideoSession.say(english ? "continue" : "continua", page, system: system)
+            let reply = clock && speed == 1 ? SpokenMessages.alreadyPlaying() : SpokenMessages.pauseUnknown()
+            #expect(did.done.isEmpty && did.plays && did.errors.isEmpty, "\(clock) \(muted) \(speed) \(did.done)")
+            #expect(did.lines.contains { $0.contains("actions=[answer] chars=\(reply.count)") })
+        }
+    }
+
+    @Test(arguments: systems, [false, true])
     func recheckPressedState(system: HostSystem, english: Bool) async throws {
         let browser = VideoBrowser(kind: .chrome, english: english)
         let stand = VideoStand(.init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true), time: PassingTime())
@@ -156,5 +169,16 @@ struct ResumeProofTests {
         #expect(await harness.overlay.answers.map(\.text) == [SpokenMessages.pauseUnknown()])
         #expect(await harness.voice.spokenTexts == [SpokenMessages.pauseUnknown()])
         await harness.coordinator.stop()
+    }
+
+    @Test(arguments: VideoBrowser.all)
+    func anotherPageDoesNotInheritTheButton(browser: VideoBrowser) async {
+        var playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        playing.pageFingerprint = 1
+        let previous = PauseButton(on: playing, named: ScreenControlVocabulary.pause)
+        var other = await VideoStand(.init(browser: browser, second: 60, alwaysSaysPlay: true, muted: true), time: PassingTime()).snapshot
+        other.pageFingerprint = 2
+        let state = await VideoPlayback.read(on: other, audioPlaying: false, system: .mac, clock: PassingTime().source, previous: previous, read: { nil })
+        #expect(previous != nil && state == .unproven)
     }
 }
