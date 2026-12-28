@@ -580,6 +580,20 @@ struct TabSearchTests {
         #expect(never.with { $0.now } < .milliseconds(1_700), "and not for ever")
     }
 
+    /// A list can change before it is narrowed, as when a page takes its title. Taken for the narrowed one, its row is
+    /// no longer where the arrows left it by the time of Return.
+    @Test func onWindowsAListThatChangedButIsStillWholeIsWaitedFor() async throws {
+        let app = SearchBrowser(wikipedia) {
+            $0.narrowsAfter = .milliseconds(75)
+            $0.onSleep = { state in
+                if !state.query.isEmpty, state.now < state.narrowsAt { state.listed[2] = "Caixa de entrada (1)" }
+            }
+        }
+        let report = try await search(app, system: .windows).run(name: ["brasil"], query: "brasil", closing: false, in: browser)
+        #expect(report.end == .switched && report.rows == 2, "\(report.logLine)")
+        #expect(app.title == "Brasil – Wikipédia")
+    }
+
     @Test func whatTheSearchChangedIsPutBackHoweverItEnds() async throws {
         for (name, change, isOpen) in [("banco central", { _ in }, false), ("nada disso", { _ in }, true),
                                        ("brasil", { $0.listsNothing = true }, true)] as [(String, (inout SearchBrowser.State) -> Void, Bool)] {
