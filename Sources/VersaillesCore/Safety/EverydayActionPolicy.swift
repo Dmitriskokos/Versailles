@@ -66,6 +66,9 @@ enum EverydayActionPolicy {
             return SafetyTextAnalysis.normalized(name) == "axpress"
                 && risk == .low && own.isEmpty && isHarmlessControl(target)
         case let .press(combo):
+            // A web search box can span several lines. Return still searches there.
+            if combo == KeyCombo(.return), risk == .low, own.isEmpty, target.isWebPage, target.sensitiveFlows.isEmpty,
+               [.person, .caller, .anyone].contains(speaker), SafetyTextAnalysis.isSearchField(target.element) { return true }
             // An unknown focus is the only thing that may be wrong with the key.
             return own.isSubset(of: [.unknownTarget]) && isHarmlessKey(combo, context: context, requestText: requestText, speaker: speaker)
         default:
