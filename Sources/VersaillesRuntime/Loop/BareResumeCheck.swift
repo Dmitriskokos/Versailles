@@ -40,13 +40,13 @@ final class PendingPause: @unchecked Sendable {
         }
         guard let id, let control = target ?? screen.elements.first(where: { $0.id == id }),
               !ScreenIntentResolver.buttons(in: [control], named: ScreenControlVocabulary.pause.union(ScreenControlVocabulary.play)).isEmpty else { return }
-        if let paused = PauseButton(on: screen, named: ScreenControlVocabulary.pause), paused.id == id {
+        if let paused = PauseButton(on: screen, named: ScreenControlVocabulary.pause, pressed: id) {
             lock.withLock {
                 request = nil
                 programs = []
                 button = paused
             }
-        } else if PauseButton(on: screen, named: ScreenControlVocabulary.play)?.id == id {
+        } else if PauseButton(on: screen, named: ScreenControlVocabulary.play, pressed: id) != nil {
             spend()
         }
     }
@@ -107,17 +107,21 @@ struct PauseButton: Equatable, Sendable {
     private let window, page: UInt64?
     private let title: Int?
     private let player, control: Rect
-    let id: ElementID
+    private let stableID: ElementID?
     private let duration: Int?
 
-    init?(on screen: AccessibilitySnapshot, named name: Set<String>) {
+    init?(on screen: AccessibilitySnapshot, named name: Set<String>, pressed: ElementID? = nil) {
         guard let frame = PlayerControls.player(in: screen)?.frame else { return nil }
         let controls = screen.elements.filter { PlayerControls.isOnThePlayer($0, frame) && $0.subrole != ScreenElement.floatingPlayerSubrole }
         let buttons = ScreenIntentResolver.buttons(in: controls, named: name)
-        guard buttons.count == 1, let button = buttons.first, button.role == .button, let place = button.frame,
+        guard buttons.count == 1, let button = buttons.first, pressed == nil || pressed == button.id,
+              button.role == .button, let place = button.frame,
               screen.pageFingerprint != nil || screen.windowTitle?.isEmpty == false else { return nil }
         (pid, window, page, title) = (screen.app.pid, screen.windowIdentity, screen.pageFingerprint, screen.windowTitle?.hashValue)
-        (player, control, id) = (frame, place, button.id)
+        (player, control) = (frame, place)
+        // AX numbers elements in reading order. A new item above the video renumbers the same control.
+        let raw = button.id.rawValue
+        stableID = raw.first == "e" && Int(raw.dropFirst()) != nil ? nil : button.id
         var own = screen
         own.elements = controls
         duration = ScreenIntentResolver.mediaTime(in: own)?.total

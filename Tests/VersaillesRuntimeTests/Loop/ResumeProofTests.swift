@@ -266,6 +266,21 @@ struct ResumeProofTests {
     }
 
     @Test(arguments: VideoBrowser.all)
+    func aNewReadingCanRenumberTheSameButton(browser: VideoBrowser) async throws {
+        var playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        var paused = await VideoStand(.init(browser: browser, second: 60, plays: false), time: PassingTime()).snapshot
+        let before = try #require(playing.elements.firstIndex { $0.id.rawValue == "video-play" })
+        let after = try #require(paused.elements.firstIndex { $0.id.rawValue == "video-play" })
+        playing.elements[before].id = ElementID(rawValue: "e67")
+        let current = ElementID(rawValue: "e71")
+        paused.elements[after].id = current
+        let previous = PauseButton(on: playing, named: ScreenControlVocabulary.pause)
+        let state = await VideoPlayback.read(on: paused, audioPlaying: true, system: .mac, clock: PassingTime().source,
+                                             previous: previous, read: { nil })
+        #expect(state == .stopped(current))
+    }
+
+    @Test(arguments: VideoBrowser.all)
     func anotherPageDoesNotInheritTheButton(browser: VideoBrowser) async {
         var playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
         playing.pageFingerprint = 1
