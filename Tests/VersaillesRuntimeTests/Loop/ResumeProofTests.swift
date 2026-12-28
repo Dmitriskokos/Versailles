@@ -280,6 +280,22 @@ struct ResumeProofTests {
         #expect(state == .stopped(current))
     }
 
+    @Test(arguments: [false, true])
+    func aTabsSoundIndicatorMayDisappearAfterPausing(english: Bool) async throws {
+        let browser = VideoBrowser(kind: .chrome, english: english)
+        var playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        var paused = await VideoStand(.init(browser: browser, second: 60, plays: false), time: PassingTime()).snapshot
+        let title = english ? "Episode 2" : "Episódio 2"
+        playing.windowTitle = title + (english ? " - Audio playing" : " - Reprodução de áudio") + " - Google Chrome"
+        paused.windowTitle = title + " - Google Chrome"
+        let previous = try #require(PauseButton(on: playing, named: ScreenControlVocabulary.pause))
+        let state = await VideoPlayback.read(on: paused, audioPlaying: true, system: .mac, clock: PassingTime().source,
+                                             previous: previous, read: { nil })
+        #expect(state == .stopped(ElementID(rawValue: "video-play")))
+        paused.windowTitle = (english ? "Episode 3" : "Episódio 3") + " - Google Chrome"
+        #expect(PauseButton(on: paused, named: ScreenControlVocabulary.play) != previous)
+    }
+
     @Test(arguments: VideoBrowser.all)
     func anotherPageDoesNotInheritTheButton(browser: VideoBrowser) async {
         var playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot

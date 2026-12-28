@@ -117,7 +117,9 @@ struct PauseButton: Equatable, Sendable {
         guard buttons.count == 1, let button = buttons.first, pressed == nil || pressed == button.id,
               button.role == .button, let place = button.frame,
               screen.pageFingerprint != nil || screen.windowTitle?.isEmpty == false else { return nil }
-        (pid, window, page, title) = (screen.app.pid, screen.windowIdentity, screen.pageFingerprint, screen.windowTitle?.hashValue)
+        (pid, window, page) = (screen.app.pid, screen.windowIdentity, screen.pageFingerprint)
+        // Chrome drops the tab's audio indicator from the window title a few seconds after pausing.
+        title = screen.windowTitle.map { PageName.lastingTitle(of: $0, in: screen.app).hashValue }
         (player, control) = (frame, place)
         // AX numbers elements in reading order. A new item above the video renumbers the same control.
         let raw = button.id.rawValue
