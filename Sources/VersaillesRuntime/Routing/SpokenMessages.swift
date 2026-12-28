@@ -675,8 +675,10 @@ public enum SpokenMessages: Sendable {
             : "I started writing, but the text model stopped answering. Check what was written."
     }
 
-    /// What the pill says after a web search opened in the browser because the screen could not be read.
-    /// "Continua", with no stopped player in sight and nothing this Mac paused.
+    static func pauseUnknown(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        appText("Não consegui confirmar se está pausado.", "I couldn't tell if it was paused.", preferredLanguages: preferredLanguages)
+    }
+
     static func nothingToResume(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "Não achei nada parado para tocar." : "I found nothing paused to play."
     }

@@ -4321,8 +4321,8 @@ public actor SessionCoordinator {
         }
         if FastPathEngine().saysResumeAlone(transcript) {
             routingContext.openPlayer = await openPlayer()
-            routingContext.pausePending = dependencies.recentRequest.pause.isPending(routingContext.openPlayer)
-            routingContext.videoPlays = await VideoThatMayGoOn.isPlaying(
+            routingContext.pausedPrograms = dependencies.recentRequest.pause.held(open: await openPrograms(), player: routingContext.openPlayer)
+            routingContext.videoPlayback = await VideoPlayback.read(
                 on: observation.snapshot, audioPlaying: routingContext.audioPlaying, system: system, clock: timeSource,
                 read: { await self.treeAsItIs()?.snapshot })
             try Task.checkCancellation()
@@ -9001,16 +9001,24 @@ public actor SessionCoordinator {
 
     /// What the players that tell say, and else whether a known player is among the programs that are open.
     private func openPlayer() async -> OpenPlayer? {
-        if let told = await dependencies.players?.openPlayer() { return told }
+        if let players = dependencies.players { return await players.openPlayer() }
         let running = (try? await dependencies.applications?.runningApplications()) ?? []
         return running.contains { KnownApplications.isPlayer($0.bundleID, on: system) } ? .open : nil
+    }
+
+    /// The players and browsers that are open.
+    private func openPrograms() async -> Set<Int32> {
+        let running = (try? await dependencies.applications?.runningApplications()) ?? []
+        return Set(running.filter {
+            KnownApplications.isPlayer($0.bundleID, on: system) || KnownApplications.isBrowser($0.bundleID, on: system)
+        }.map(\.pid))
     }
 
     /// What the play key left paused, for a "continua" to come; what resumes it spends it.
     private func noteThePause(_ action: Action, heard: Bool?) async {
         let isKey = action == ScreenIntentResolver.mediaKey
         if isKey, !turnGoesOn, turnIntent == .media(.pause) || heard == true {
-            dependencies.recentRequest.pause.keep(withAPlayer: await openPlayer() != nil)
+            dependencies.recentRequest.pause.keep(await openPrograms())
         } else if isKey || turnGoesOn && AfterStep.isClick(action) {
             dependencies.recentRequest.pause.spend()
         }

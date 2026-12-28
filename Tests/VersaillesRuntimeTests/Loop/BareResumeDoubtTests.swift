@@ -10,9 +10,9 @@ import VersaillesTestSupport
 struct BareResumeDoubtTests {
     static let words = ["continua", "toca", "continue"]
 
-    private static func leftAlone(_ did: VideoSession.Outcome) -> Bool {
+    private static func leftAlone(_ did: VideoSession.Outcome, said: String = SpokenMessages.alreadyPlaying()) -> Bool {
         did.done.isEmpty && did.plays && did.errors.isEmpty
-            && did.lines.contains { $0.contains("actions=[answer] chars=\(SpokenMessages.alreadyPlaying().count)") }
+            && did.lines.contains { $0.contains("actions=[answer] chars=\(said.count)") }
     }
 
     @Test("a video that plays behind a button called Play for good is not stopped", arguments: VideoBrowser.all, [false, true])
@@ -26,7 +26,7 @@ struct BareResumeDoubtTests {
     @Test("with no time to read, one that sounds is left as it is", arguments: VideoBrowser.all)
     func noTime(browser: VideoBrowser) async {
         let did = await VideoSession.say("continua", .init(browser: browser, second: 60, plays: true, alwaysSaysPlay: true, tellsTime: false))
-        #expect(Self.leftAlone(did), "\(did)")
+        #expect(Self.leftAlone(did, said: SpokenMessages.pauseUnknown()), "\(did)")
     }
 
     @Test("the button that says it is down says so with no sound either", arguments: VideoBrowser.all)
@@ -38,7 +38,7 @@ struct BareResumeDoubtTests {
     @Test("a stopped one goes on while something else sounds", arguments: VideoBrowser.all, [nil, true] as [Bool?])
     func stoppedWithSoundElsewhere(browser: VideoBrowser, oneName: Bool?) async {
         for text in Self.words {
-            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: oneName), soundElsewhere: true)
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: oneName, barSaysTheWhole: true), soundElsewhere: true)
             #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty, "\(text) \(did)")
         }
     }
@@ -46,28 +46,84 @@ struct BareResumeDoubtTests {
     @Test("after a pause by voice it goes on, its sound still open or not", arguments: VideoBrowser.all, [Duration.zero, .seconds(5)])
     func afterAPause(browser: VideoBrowser, soundStays: Duration) async {
         for text in Self.words {
-            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: true, soundStays: soundStays), after: ["pausa o vídeo"])
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: true, soundStays: soundStays, barSaysTheWhole: true), after: ["pausa o vídeo"])
             #expect(did.done == ["video-play", "video-play"] && did.plays && did.errors.isEmpty, "\(text) \(did)")
         }
     }
 
-    /// No wait and no reading stands between the words and the press where nothing says the video may play.
-    @Test(arguments: VideoBrowser.all, [false, true])
-    func aStoppedOneIsNotWaitedFor(browser: VideoBrowser, soundElsewhere: Bool) async {
-        let stand = VideoStand(.init(browser: browser, second: 60, plays: false), time: PassingTime())
-        let page = await stand.snapshot
-        let reads = Count()
-        let plays = await VideoThatMayGoOn.isPlaying(
-            on: page, audioPlaying: soundElsewhere, system: .mac, clock: PassingTime().source,
-            read: { await reads.add(); return page })
-        // With sound the time is read until it has stood long enough; without it, not once.
-        let read = await reads.value
-        #expect(!plays && (read == 0) == !soundElsewhere)
+    // MARK: - What it takes to say it is stopped
+
+    private actor Reads {
+        private(set) var count = 0
+        func add() { count += 1 }
     }
 
-    private actor Count {
-        private(set) var value = 0
-        func add() { value += 1 }
+    private func state(_ page: VideoStand.Page, sound: Bool?, age: Duration = .zero, edit: (inout AccessibilitySnapshot) -> Void = { _ in })
+        async -> (VideoPlayback, waited: Duration, reads: Int) {
+        let time = PassingTime(), stand = VideoStand(page, time: time), reads = Reads()
+        var first = await stand.snapshot
+        time.pass(age)
+        let start = time.elapsed
+        edit(&first)
+        let state = await VideoPlayback.read(on: first, audioPlaying: sound, system: .mac, clock: time.source, read: {
+            await reads.add()
+            return await stand.snapshot
+        })
+        return (state, time.elapsed - start, await reads.count)
+    }
+
+    private static let button = VideoPlayback.stopped(ElementID(rawValue: "video-play"))
+
+    /// No wait and no reading stands between the words and the press: the common case.
+    @Test(arguments: VideoBrowser.all, [false, true])
+    func atOnce(browser: VideoBrowser, declared: Bool) async {
+        let did = await state(.init(browser: browser, second: 60, plays: false, alwaysSaysPlay: declared ? true : nil, saysItIsDown: declared),
+                              sound: declared ? true : false)
+        #expect(did == (Self.button, .zero, 0), "\(did)")
+    }
+
+    /// Silent, but the player says it is muted: its silence proves nothing.
+    @Test(arguments: VideoBrowser.all, [false, true])
+    func aMutedPlayerIsProvedByItsTime(browser: VideoBrowser, byTheVolume: Bool) async {
+        let knob = ScreenElement(id: ElementID(rawValue: "knob"), role: .slider, rawRole: "AXSlider", label: "Volume", value: "0",
+                                 frame: Rect(x: 60, y: VideoStand.frame.maxY - 60, width: 40, height: 10), isEnabled: true, depth: 4, app: browser.app)
+        let did = await state(.init(browser: browser, second: 60, plays: false, barSaysTheWhole: true, offersSound: !byTheVolume), sound: false) {
+            if byTheVolume { $0.elements.append(knob) }
+        }
+        #expect(did.0 == Self.button && did.waited == PlayerGoal.longEnough, "\(did)")
+    }
+
+    /// The reading of the start of the request is one end of the proof: nothing of what went by is waited for again.
+    @Test(arguments: VideoBrowser.all, [(Duration.zero, Duration.milliseconds(1_200)), (.milliseconds(900), .milliseconds(300)), (.seconds(3), .zero)])
+    func whatWentByIsNotWaitedForAgain(browser: VideoBrowser, times: (age: Duration, waited: Duration)) async {
+        let did = await state(.init(browser: browser, second: 60, plays: false, barSaysTheWhole: true), sound: nil, age: times.age)
+        // A date holds no exact fraction of a second.
+        #expect(did.0 == Self.button && abs((did.waited - times.waited) / .milliseconds(1)) < 1, "\(did)")
+    }
+
+    @Test(arguments: VideoBrowser.all)
+    func oneThatWentOnSinceTheStartPlays(browser: VideoBrowser) async {
+        let did = await state(.init(browser: browser, second: 60, alwaysSaysPlay: true, muted: true, offersSound: true), sound: false, age: .seconds(3))
+        #expect(did == (.playing, .zero, 1), "\(did)")
+    }
+
+    @Test(arguments: VideoBrowser.all)
+    func anOldBarThatStandsProvesNothing(browser: VideoBrowser) async {
+        let did = await state(.init(browser: browser, second: 60, alwaysSaysPlay: true, barStaysOld: true), sound: true, age: .seconds(3))
+        #expect(did == (.unproven, .zero, 1), "\(did)")
+    }
+
+    /// A page with a video and no button to play it is read by the model, not answered for it.
+    @Test(arguments: VideoBrowser.all, [true, false])
+    func withNoButtonInSightItIsForTheModel(browser: VideoBrowser, sound: Bool) async throws {
+        var screen = browser.page("Vídeo", browser.player("video", VideoStand.frame, second: 60, of: 600, playing: false, shows: false, fullScreen: false))
+        screen.elements.removeAll { $0.role == .button }
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound ? nil : false)
+        context.openPlayer = .open
+        let decision = try await TurnRouterEngine().route(
+            transcript: LoopTestFixtures.transcript("continua"), snapshot: screen, screenImage: nil, context: context, speculated: nil)
+        // No model is given to this router: what is left for one is not decided.
+        guard case .unableToDecide = decision else { Issue.record("\(decision)"); return }
     }
 
     // MARK: - What was paused
@@ -86,13 +142,16 @@ struct BareResumeDoubtTests {
         elements: [ScreenElement(id: ElementID(rawValue: "window"), role: .window, rawRole: "AXWindow", frame: Rect(x: 0, y: 0, width: 900, height: 600), depth: 0)],
         capturedAt: Date(timeIntervalSince1970: 0))
 
+    private static let chrome = AppRef(bundleID: "com.google.Chrome", name: "Google Chrome", pid: 7)
+    private static let spotify = AppRef(bundleID: "com.spotify.client", name: "Spotify", pid: 8)
+
     /// The whole loop on a page with no video, and how many times the key went.
     private struct Desk {
         let speakers: Speakers
         let applications: FakeApplicationController
         let harness: LoopTestHarness
 
-        init(sound: Bool, running: [AppRef] = []) {
+        init(sound: Bool, running: [AppRef]) {
             let engine = TurnRouterEngine(), speakers = Speakers(sound)
             self.speakers = speakers
             applications = FakeApplicationController(runningApplications: running)
@@ -112,9 +171,10 @@ struct BareResumeDoubtTests {
         }
     }
 
+    /// Music in a tab of a browser, which no player tells of.
     @Test(arguments: ["continua", "toca"])
     func aPauseIsGoneOnWithOnce(text: String) async {
-        let desk = Desk(sound: true)
+        let desk = Desk(sound: true, running: [Self.chrome])
         #expect(await desk.say("pausa a música") == 1)
         #expect(await desk.say(text) == 2)
         // The music ended: the old pause is no reason for another press.
@@ -125,7 +185,7 @@ struct BareResumeDoubtTests {
 
     @Test(arguments: ["continua", "toca"])
     func aKeyThatPlayedIsNoPause(text: String) async {
-        let desk = Desk(sound: false)
+        let desk = Desk(sound: false, running: [Self.chrome])
         let keys = await desk.say("toca a música")
         await desk.speakers.set(false)
         #expect(keys == 1)
@@ -133,19 +193,50 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
-    @Test(arguments: ["continua", "toca"])
-    func aPlayerClosedTookItsPauseWithIt(text: String) async throws {
-        let spotify = AppRef(bundleID: "com.spotify.client", name: "Spotify", pid: 7)
-        let desk = Desk(sound: true, running: [spotify])
+    @Test(arguments: ["continua", "toca"], [true, false])
+    func aProgramClosedTookThePauseWithIt(text: String, isAPlayer: Bool) async throws {
+        let played = isAPlayer ? Self.spotify : Self.chrome
+        let desk = Desk(sound: true, running: isAPlayer ? [Self.spotify, Self.chrome] : [Self.chrome])
         #expect(await desk.say("pausa a música") == 1)
-        try await desk.applications.quit(spotify, launchedSince: .distantPast)
+        try await desk.applications.quit(played, launchedSince: .distantPast)
         #expect(await desk.say(text) == 1)
         await desk.harness.coordinator.stop()
     }
 
+    @Test(arguments: ["continua", "toca"])
+    func nothingKnownOpenHoldsNoPause(text: String) async {
+        let desk = Desk(sound: true, running: [])
+        #expect(await desk.say("pausa a música") == 1)
+        #expect(await desk.say(text) == 1)
+        await desk.harness.coordinator.stop()
+    }
+
+    private actor Playing: PlayerTelling {
+        func openPlayer() -> OpenPlayer? { .playing }
+        func play() -> PlayResult { .alreadyPlaying }
+    }
+
+    /// The programs and the silence are looked at again just before the key: focus may have taken its time.
+    @Test(arguments: [(false, false, false), (true, false, false), (false, true, false), (false, false, true)])
+    func theKeyOfAPauseIsCheckedAgain(changes: (closed: Bool, sounds: Bool, playerPlays: Bool)) async throws {
+        var page = Self.blank.elements[0]
+        page.app = Self.blank.app
+        let applications = FakeApplicationController(runningApplications: [Self.blank.app, Self.chrome])
+        var step = ActionStep(id: UUID(), action: ScreenIntentResolver.mediaKey, origin: .fastPath)
+        step.resumesAPause = [Self.chrome.pid]
+        if changes.closed { try await applications.quit(Self.chrome, launchedSince: .distantPast) }
+        let input = FakeInputDriver()
+        let executor = ActionExecutor(
+            input: input, applications: applications, accessibility: FakeAccessibilityReader(snapshots: [Self.blank], frontmost: Self.blank.app),
+            players: changes.playerPlays ? Playing() : nil, mediaPlayback: FakeMediaPlayback(playing: changes.sounds))
+        let result = await executor.executeStep(step, approvedTarget: page)
+        let goes = !changes.closed && !changes.sounds && !changes.playerPlays
+        #expect(input.recordedPrimitives().count == (goes ? 1 : 0) && (result.outcome == .success) == goes, "\(result.outcome)")
+    }
+
     private func route(_ text: String, sound: Bool, player: OpenPlayer) async throws -> (keys: Int, said: String?, asksThePlayer: Bool) {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
-        (context.pausePending, context.openPlayer) = (true, player)
+        (context.openPlayer, context.pausedPrograms) = (player, [7])
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
         switch decision {
@@ -159,7 +250,7 @@ struct BareResumeDoubtTests {
         }
     }
 
-    /// A pause still pending does not come before what the player says of itself.
+    /// What a player says of itself comes before what was paused.
     @Test(arguments: ["continua", "toca"])
     func thePlayerComesBeforeThePause(text: String) async throws {
         let playing = try await route(text, sound: false, player: .playing)

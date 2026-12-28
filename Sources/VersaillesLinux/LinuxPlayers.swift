@@ -16,18 +16,25 @@ struct LinuxPlayers: PlayerTelling {
     init(ask: @escaping Ask = { try await SessionBus.session.call($0, $1, $2, $3, $4, timeout: .milliseconds(500)) }) { self.ask = ask }
 
     func openPlayer() async -> OpenPlayer? {
-        let found = await known()
+        Self.state(of: await known())
+    }
+
+    private static func state(of found: [(name: String, status: String)]) -> OpenPlayer? {
         if found.contains(where: { $0.status == "Playing" }) { return .playing }
-        return found.isEmpty ? nil : .stopped
+        guard !found.isEmpty, found.allSatisfy({ $0.status == "Paused" || $0.status == "Stopped" }) else { return nil }
+        return .stopped
     }
 
     func play() async -> PlayResult {
         let found = await known()
-        if found.contains(where: { $0.status == "Playing" }) { return .alreadyPlaying }
+        switch Self.state(of: found) {
+        case .playing: return .alreadyPlaying
+        case .stopped: break
+        case .open, nil: return .unavailable
+        }
         // The one that is paused was left halfway; one that is only stopped may have nothing to go on with.
-        guard let one = found.first(where: { $0.status == "Paused" }) ?? found.first,
-              (try? await ask(one.name, Self.path, Self.player, "Play", [])) != nil else { return .failed }
-        return .started
+        guard let one = found.first(where: { $0.status == "Paused" }) ?? found.first else { return .unavailable }
+        return (try? await ask(one.name, Self.path, Self.player, "Play", [])) == nil ? .failed : .started
     }
 
     /// The known players and what each says it does.

@@ -30,10 +30,9 @@ struct BareResumeTests {
                                  depth: 2)],
         capturedAt: Date(timeIntervalSince1970: 0))
 
-    private func route(_ text: String, pressed: Bool, sound: Bool?, player: OpenPlayer? = nil) async throws
+    private func route(_ text: String, sound: Bool?, player: OpenPlayer? = nil) async throws
         -> (keys: [Action], said: String?, asksThePlayer: Bool) {
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
-        context.pausePending = pressed
         context.openPlayer = player
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil,
@@ -50,36 +49,45 @@ struct BareResumeTests {
     }
 
     /// The person expects an open player that is stopped to go on.
-    @Test(arguments: [(OpenPlayer.open, false, false), (.stopped, false, true), (.stopped, nil, true)] as [(OpenPlayer, Bool?, Bool)])
-    func anOpenPlayerGoesOn(player: OpenPlayer, sound: Bool?, asks: Bool) async throws {
+    @Test(arguments: [(OpenPlayer.open, false), (.stopped, false), (.stopped, nil)] as [(OpenPlayer, Bool?)])
+    func anOpenPlayerGoesOn(player: OpenPlayer, sound: Bool?) async throws {
         for text in ["continua", "toca"] {
-            let did = try await route(text, pressed: false, sound: sound, player: player)
-            #expect(did.keys == [ScreenIntentResolver.mediaKey] && did.asksThePlayer == asks, "\(text) \(did)")
+            let did = try await route(text, sound: sound, player: player)
+            #expect(did.keys == [ScreenIntentResolver.mediaKey] && did.asksThePlayer, "\(text) \(did)")
         }
     }
 
     /// The key toggles, so it never goes where something plays, or may play.
     @Test(arguments: [(OpenPlayer.playing, false), (.open, true), (.stopped, true)] as [(OpenPlayer, Bool)])
     func whatPlaysIsLeftAlone(player: OpenPlayer, sound: Bool) async throws {
-        let did = try await route("continua", pressed: false, sound: sound, player: player)
+        let did = try await route("continua", sound: sound, player: player)
         #expect(did.keys.isEmpty && did.said == SpokenMessages.alreadyPlaying(), "\(did)")
     }
 
     @Test func aPlayerThatCannotBeHeardOfGetsNoKey() async throws {
-        let did = try await route("continua", pressed: false, sound: nil, player: .open)
-        #expect(did.keys.isEmpty && did.said == SpokenMessages.nothingToResume(), "\(did)")
+        let did = try await route("continua", sound: nil, player: .open)
+        #expect(did.keys.isEmpty && did.said == nil, "\(did)")
+    }
+
+    /// As on a screen with no video: whoever reads it decides, for the play key would open the music application.
+    @Test(arguments: ["continua", "toca"], [false, nil] as [Bool?])
+    func withNothingKnownToBePausedItIsForTheModel(text: String, sound: Bool?) async throws {
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: sound)
+        context.openPlayer = nil
+        let decision = try await TurnRouterEngine().route(
+            transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
+        // No model is given to this router: what is left for one is not decided.
+        guard case .unableToDecide = decision else { Issue.record("\(text) \(decision)"); return }
     }
 
     @Test(arguments: ["continua", "toca"])
-    func theSoundARequestPausedPlaysAgain(text: String) async throws {
-        let did = try await route(text, pressed: true, sound: false)
-        #expect(did.keys == [ScreenIntentResolver.mediaKey])
-    }
-
-    @Test(arguments: [(false, false), (true, nil), (false, nil)] as [(Bool, Bool?)])
-    func withNothingKnownToBePausedThePersonIsTold(pressed: Bool, sound: Bool?) async throws {
-        let did = try await route("continua", pressed: pressed, sound: sound)
-        #expect(did.keys.isEmpty && did.said == SpokenMessages.nothingToResume(), "\(did)")
+    func aPauseOfTheAppIsGoneOnWith(text: String) async throws {
+        var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
+        context.pausedPrograms = [7]
+        let decision = try await TurnRouterEngine().route(
+            transcript: LoopTestFixtures.transcript(text), snapshot: Self.blank, screenImage: nil, context: context, speculated: nil)
+        guard case let .steps(steps, _, _) = decision else { Issue.record("\(decision)"); return }
+        #expect(steps.map(\.action) == [ScreenIntentResolver.mediaKey] && steps.first?.resumesAPause == [7])
     }
 
     /// With no video in sight, a button that plays or goes on may be what the word asks for.
@@ -89,7 +97,6 @@ struct BareResumeTests {
         screen.elements.append(ScreenElement(id: ElementID(rawValue: "button"), role: .button, rawRole: "AXButton", label: button,
                                              frame: Rect(x: 10, y: 140, width: 80, height: 30), actions: ["AXPress"], depth: 2))
         var context = RouterSessionContext(sessionOpen: true, audioPlaying: false)
-        context.pausePending = true
         context.openPlayer = .open
         let decision = try await TurnRouterEngine().route(
             transcript: LoopTestFixtures.transcript(text), snapshot: screen, screenImage: nil, context: context, speculated: nil)
@@ -124,8 +131,9 @@ struct BareResumeTests {
     /// The whole loop: "pausa a música" presses the key, and "continua" after it presses it again, and only then.
     @Test func afterTheSoundWasPaused() async {
         let key = [ScreenIntentResolver.mediaKey]
+        let browser = FakeApplicationController(runningApplications: [Self.blank.app])
         for (first, sound) in [("pausa a música", true), ("aumenta o volume", false)] {
-            let pressed = await Self.said([first, "continua"], sound: sound)
+            let pressed = await Self.said([first, "continua"], sound: sound, applications: browser)
             #expect(pressed.filter { key.contains($0) }.count == (sound ? 2 : 0), "\(first) \(pressed)")
         }
     }
