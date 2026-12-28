@@ -112,7 +112,7 @@ struct ResumeProofTests {
     @Test(arguments: systems, [false, true])
     func fixedPlayButton(system: HostSystem, english: Bool) async {
         let browser = VideoBrowser(kind: .chrome, english: english)
-        for (clock, muted, speed) in [(true, false, 0.5), (true, false, 1.0)] {
+        for (clock, muted, speed) in [(false, true, 1.0), (true, true, 1.0), (true, false, 0.5), (true, false, 1.0)] {
             let page = VideoStand.Page(browser: browser, second: 60, playbackRate: speed, alwaysSaysPlay: true,
                                        tellsTime: clock, barSaysTheWhole: true, muted: muted)
             let did = await VideoSession.say(english ? "continue" : "continua", page, system: system)
@@ -120,6 +120,24 @@ struct ResumeProofTests {
             #expect(did.done.isEmpty && did.plays && did.errors.isEmpty, "\(clock) \(muted) \(speed) \(did.done)")
             #expect(did.lines.contains { $0.contains("actions=[answer] chars=\(reply.count)") })
         }
+    }
+
+    @Test(arguments: systems, [false, true])
+    func pausedVideos(system: HostSystem, english: Bool) async {
+        let browser = VideoBrowser(kind: .chrome, english: english)
+        let text = english ? "continue" : "continua"
+        for (fixed, clock) in [(true, false), (true, true), (false, true)] {
+            let page = VideoStand.Page(browser: browser, second: 60, plays: false, alwaysSaysPlay: fixed ? true : nil,
+                                       tellsTime: clock, barSaysTheWhole: fixed)
+            let did = await VideoSession.say(text, page, system: system)
+            #expect(did.done.isEmpty && !did.plays && did.errors.isEmpty, "\(fixed) \(clock) \(did.done)")
+            #expect(did.answers == [SpokenMessages.pauseUnknown()] && did.spoken == did.answers)
+        }
+        let declared = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true), system: system)
+        let changed = await VideoSession.say(text, .init(browser: browser, second: 60), after: ["pausa o vídeo"], system: system)
+        #expect(declared.beforePress < .milliseconds(100) && changed.beforePress < .milliseconds(100))
+        #expect(declared.done == ["video-play"] && declared.plays && declared.asked == 0)
+        #expect(changed.done == ["video-play", "video-play"] && changed.plays && changed.asked == 0)
     }
 
     @Test(arguments: systems, [false, true])

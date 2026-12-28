@@ -78,8 +78,6 @@ enum VideoPlayback: Hashable, Sendable {
             return .stopped(id)
         }
 
-        if audioPlaying == false, !offersMoreThanPlay(on: snapshot, frame) { return .stopped(id) }
-
         // Another player's clock cannot vouch for this button.
         func time(on page: AccessibilitySnapshot) -> (second: Int, total: Int)? {
             var player = page
@@ -123,16 +121,5 @@ enum VideoPlayback: Hashable, Sendable {
         guard button.isEnabled, !ScreenIntentResolver.buttons(in: [button], named: ScreenControlVocabulary.play).isEmpty,
               ScreenIntentResolver.buttons(in: [button], named: ScreenControlVocabulary.pause).isEmpty else { return false }
         return button.role == .button || declared(by: button, as: button.id) == .stopped(button.id)
-    }
-
-    /// A button to pause, or a sign that the player is muted: its button to take the sound back, or its volume at nothing. Silence
-    /// then says nothing of whether it plays.
-    private static func offersMoreThanPlay(on snapshot: AccessibilitySnapshot, _ frame: Rect) -> Bool {
-        let its = snapshot.elements.filter { $0.subrole != ScreenElement.floatingPlayerSubrole && PlayerControls.isOnThePlayer($0, frame) }
-        return !ScreenIntentResolver.buttons(in: its, named: ScreenControlVocabulary.pause.union(ScreenControlVocabulary.unmute)).isEmpty
-            || its.contains { element in
-                element.role == .slider && ScreenControlVocabulary.mentions(ScreenControlVocabulary.volumeWords, in: ScreenIntentResolver.names(of: element))
-                    && element.value.flatMap(Double.init) == 0
-            }
     }
 }

@@ -11,7 +11,7 @@ struct BareResumeTests {
     @Test("the stopped video plays by its own button", arguments: VideoBrowser.all)
     func plays(browser: VideoBrowser) async {
         for text in ["continua", "toca", "continue"] {
-            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false))
+            let did = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true))
             #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty && did.asked == 0, "\(text) \(did)")
         }
     }
