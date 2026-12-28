@@ -311,7 +311,9 @@ extension WindowsSessionAssembly {
             Task {
                 guard await self.isResting(), await !controller.isBusy,
                       let reason = wake.notListening.reason(wake.status.unavailability, isSolvingItself: wake.status.downloadProgress != nil),
-                      self.uiOverlay?.showNotice(WakeSettingsText.notListeningTitle(), WakeSettingsText.notListeningDetail(reason)) == true else { return }
+                      // Said already as the model did not load, which the status does not show until the listening fails by it.
+                      reason == .recognizerFailed && toldOfTheModel.withLock({ $0 })
+                        || self.uiOverlay?.showNotice(WakeSettingsText.notListeningTitle(), WakeSettingsText.notListeningDetail(reason)) == true else { return }
                 wake.notListening.wasSaid(reason)
             }
         }
