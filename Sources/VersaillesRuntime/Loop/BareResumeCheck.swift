@@ -15,8 +15,8 @@ final class PendingPause: @unchecked Sendable {
             request = nil
             button = nil
             self.programs = programs
-            // Safari may keep the audio output running for about 7.5 seconds after the pause.
-            soundUntil = heard ? time.advanced(by: .seconds(10)) : nil
+            // Longest output tail observed in Safari and Chrome was 10,060 ms. Allow 20% more, until the first silence.
+            soundUntil = heard ? time.advanced(by: .milliseconds(12_072)) : nil
             expires = time.advanced(by: .seconds(30 * 60))
         }
     }

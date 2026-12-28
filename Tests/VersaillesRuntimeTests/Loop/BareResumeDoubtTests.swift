@@ -275,7 +275,7 @@ struct BareResumeDoubtTests {
     func aBriefSoundDoesNotSpendThePause(text: String) async {
         let desk = Desk(sound: true, running: [Self.chrome])
         #expect(await desk.say(text == "continue" ? "pause the music" : "pausa a música") == 1)
-        desk.harness.time.advance(by: .seconds(11))
+        desk.harness.time.advance(by: .seconds(16))
         await desk.speakers.set(true)
         #expect(await desk.say(text) == 1)
         await desk.speakers.set(false)
@@ -285,13 +285,13 @@ struct BareResumeDoubtTests {
         await desk.harness.coordinator.stop()
     }
 
-    @Test(arguments: ["continua", "continue"], [1, 3, 5, 8, 10, 11])
-    func theAudioOutputCanStayOpenAfterTheKey(text: String, seconds: Int) async {
+    @Test(arguments: ["continua", "continue"], [1_000, 3_000, 5_000, 8_000, 10_060, 12_072, 12_073])
+    func theAudioOutputCanStayOpenAfterTheKey(text: String, milliseconds: Int) async {
         let desk = Desk(sound: true, running: [Self.chrome])
         #expect(await desk.say(text == "continue" ? "pause" : "pausa") == 1)
-        desk.harness.time.advance(by: .seconds(seconds))
+        desk.harness.time.advance(by: .milliseconds(milliseconds))
         await desk.speakers.set(true)
-        #expect(await desk.say(text) == (seconds <= 10 ? 2 : 1))
+        #expect(await desk.say(text) == (milliseconds <= 12_072 ? 2 : 1))
         await desk.speakers.set(false)
         #expect(await desk.say(text) == 2)
         await desk.harness.coordinator.stop()
@@ -326,6 +326,18 @@ struct BareResumeDoubtTests {
             if case let .control(.answer(answer)) = step { said = answer.text }
         }
         #expect(said == SpokenMessages.alreadyPlaying())
+    }
+
+    @Test func aMissingProgramReadingBlocksOnlyThatAttempt() {
+        let pause = PendingPause()
+        let now = ContinuousClock.now
+        pause.keep([7], at: now, heard: true)
+        let failed = pause.held(open: nil, player: nil, now: { now })
+        #expect(failed?.isCurrent == false)
+        let retry = pause.held(open: [7], player: nil, now: { now })
+        #expect(failed?.take() == false)
+        #expect(retry?.allows(true) == true)
+        #expect(retry?.take() == true)
     }
 
     @Test func onlyTheLatestAttemptCanUseThePause() throws {
