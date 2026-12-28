@@ -239,6 +239,18 @@ struct LinuxSystemTests {
         #expect(found.count == wanted.count)
     }
 
+    @Test("What is being dragged is not the window reached at a point")
+    func theWindowReached() throws {
+        func window(_ id: Int, kind: Int) -> String {
+            #"{"id":\#(id),"pid":\#(id),"title":"","kind":\#(kind),"frame":[0,0,100,100],"focused":false,"x11":false,"shown":true}"#
+        }
+        let json = #"{"windows":[\#(window(1, kind: 14)),\#(window(2, kind: 0))],"screens":[],"pointer":[0,0],"overview":false}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(json.utf8))
+
+        #expect(state.reached(at: Point(x: 50, y: 50)).id == 2)
+        #expect(state.reached(at: Point(x: 500, y: 50)) == .nothing)
+    }
+
     @Test("Every state of the windows is read, with what a newer extension adds left aside")
     func windows() throws {
         let state = try JSONDecoder().decode(ShellState.self, from: Data("""

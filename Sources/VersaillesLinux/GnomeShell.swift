@@ -136,6 +136,13 @@ struct ShellState: Decodable, Sendable {
 
     /// The window a click at `point` would reach.
     func window(at point: Point) -> ShellWindow? { windows.first { $0.shown && $0.frame.contains(point) } }
+
+    /// The same, told apart from others and without what is being dragged (kind 14): it follows the pointer and takes no
+    /// click.
+    func reached(at point: Point) -> WindowReached {
+        guard let window = windows.first(where: { $0.shown && $0.kind != 14 && $0.frame.contains(point) }) else { return .nothing }
+        return WindowReached(id: window.id, pid: window.pid, frame: window.frame)
+    }
 }
 
 /// The extension of Versailles in the GNOME Shell (`Resources/linux`), the only one that may see the windows, press keys and

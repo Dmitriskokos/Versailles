@@ -648,6 +648,8 @@ public protocol StepExecutor: Sendable {
         openURLWith: AppRef?,
         scrollPoint: Point?
     ) async -> ActionExecutionResult
+    /// Called as the gate checks a step: what is under the points it names, for the executor to hold it to.
+    func noteWindows(under step: ActionStep) async
     /// Returns once no drawn cursor is left from an earlier step: asked before the safety check of the next one.
     func pointerGone() async
 
@@ -690,6 +692,9 @@ public protocol StepExecutor: Sendable {
 public extension StepExecutor {
     /// Default for executors that ask the application nothing.
     func selection(in list: ScreenElement) async -> ElementSelection? { nil }
+
+    /// Default for executors that hold a step to no window.
+    func noteWindows(under step: ActionStep) async {}
 
     /// Default for executors that check neither where a drag ends nor the application in front.
     func executeStep(

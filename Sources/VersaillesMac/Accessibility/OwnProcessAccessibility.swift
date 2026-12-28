@@ -76,6 +76,27 @@ enum OwnProcessAccessibility {
         return nil
     }
 
+    /// The window a click at `point` would reach, of any application, by the rules of `foreignWindowTakingTheMouse`.
+    /// What is being dragged follows the pointer and takes no click.
+    static func windowTakingTheMouse(
+        at point: Point,
+        in windowsFrontToBack: [WindowInfo],
+        screens: [Rect],
+        mouseTarget: Int? = nil,
+        ownPID: pid_t = processID
+    ) -> WindowInfo? {
+        let dragged = Int(CGWindowLevelForKey(.draggingWindow))
+        var atPoint = windowsFrontToBack.filter { $0.frame.contains(point) && $0.layer != dragged }
+        if let mouseTarget, let hit = atPoint.firstIndex(where: { $0.windowNumber == mouseTarget }) {
+            atPoint.removeFirst(hit)
+        }
+        return atPoint.first { window in
+            if window.ownerPID == ownPID { return mouseTarget != nil && window.windowNumber == mouseTarget }
+            if window.ownerName == "Window Server" { return false }
+            return !(window.ownerName == "Dock" && screens.contains(window.frame))
+        }
+    }
+
     /// The number of the window that a mouse-down at `point` (global top-left points) would hit, from the
     /// window server's hit test, which skips the windows that let the mouse through. Nil when nothing is
     /// there or there is no screen.

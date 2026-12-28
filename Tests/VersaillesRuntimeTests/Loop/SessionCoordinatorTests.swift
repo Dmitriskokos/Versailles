@@ -676,6 +676,19 @@ struct SessionCoordinatorTests {
         await harness.coordinator.stop()
     }
 
+    @Test("What is under a point is noted while the step is checked, before it runs", .timeLimit(.minutes(5)))
+    func theWindowsUnderAPointAreNotedBeforeTheStepRuns() async {
+        let step = LoopTestFixtures.step(.click(target: .point(Point(x: 100, y: 100)), button: .left, count: 1))
+        let harness = LoopTestHarness(router: FakeTurnRouter { _, _ in .local(steps: [step]) })
+
+        await harness.coordinator.start()
+        await harness.coordinator.handleTranscript(LoopTestFixtures.transcript("clica ali"))
+        #expect(await waitUntil { await !harness.executor.executedSteps.isEmpty })
+
+        #expect(await harness.executor.notedBeforeRunning == [step.id])
+        await harness.coordinator.stop()
+    }
+
     @Test("With the stop turned off, Esc twice still stops the request", .timeLimit(.minutes(5)))
     func turnedOffEscapeStillStops() async {
         let (harness, write) = Self.harnessWithARoundUnderWay(LoopTestFixtures.step(.wait(milliseconds: 5))) { false }

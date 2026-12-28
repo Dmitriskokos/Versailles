@@ -475,6 +475,12 @@ actor FakeStepExecutor: StepExecutor {
 
     private(set) var scrollPoints: [Point?] = []
 
+    /// The steps whose points were looked at while the gate checked them, before anything ran.
+    private(set) var notedBeforeRunning: [UUID] = []
+    func noteWindows(under step: ActionStep) async {
+        if !executedSteps.contains(where: { $0.id == step.id }) { notedBeforeRunning.append(step.id) }
+    }
+
     func executeStep(
         _ step: ActionStep, approvedTarget: ScreenElement?, approvedDropTarget: ScreenElement?, approvedApplication: AppRef?,
         openURLWith: AppRef?, scrollPoint: Point?

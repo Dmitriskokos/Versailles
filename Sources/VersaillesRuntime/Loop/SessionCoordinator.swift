@@ -8236,6 +8236,8 @@ public actor SessionCoordinator {
         // Point actions (click .point, drag endpoints) first resolve the raw-tree hit so the
         // gate can block clicks on Versailles' own confirmation UI or secure fields in mixed
         // trees (item A, rodada 5). No hit surface / no hit: behaviour unchanged, nothing relaxed.
+        // Only a step with a point is noted: no other one waits for anything here.
+        if !Self.pointEndpoints(in: step.action).isEmpty { await dependencies.executor.noteWindows(under: step) }
         let endpointHits = await endpointHits(for: step.action)
         let pointHits = endpointHits.compactMap { $0 }
         // What the executor must still find under each point when it acts.

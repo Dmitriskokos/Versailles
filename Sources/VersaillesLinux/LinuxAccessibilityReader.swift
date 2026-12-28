@@ -64,6 +64,10 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         return window.frame
     }
 
+    public func windowReached(at point: Point) async -> WindowReached? {
+        (try? await shell.state())?.reached(at: point)
+    }
+
     public func windowCover(over element: ScreenElement) async -> WindowCover? {
         guard let object = Accessible(element.id), let state = try? await shell.state(),
               let home = await window(of: object, in: state)?.window else { return nil }

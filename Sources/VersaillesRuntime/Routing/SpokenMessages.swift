@@ -40,6 +40,11 @@ public enum SpokenMessages: Sendable {
         isPortuguese(preferredLanguages) ? "Parei o arraste no meio." : "I stopped the drag halfway."
     }
 
+    public static func dragDestinationChanged(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        isPortuguese(preferredLanguages) ? "Cancelei o arraste: outra janela apareceu no destino."
+            : "I cancelled the drag: another window came up where it was going."
+    }
+
     /// A risky step waits for the rest of a long page.
     public static func readingThePage(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
         isPortuguese(preferredLanguages) ? "Lendo a página antes de continuar…" : "Reading the page before going on…"

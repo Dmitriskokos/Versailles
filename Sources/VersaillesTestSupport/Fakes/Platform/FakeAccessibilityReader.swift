@@ -39,6 +39,7 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
         var textFields: [ScreenElement]?
         var askedAgain: [ElementID] = []
         var resolutions = 0
+        var windows: (@Sendable (Point) -> WindowReached?)?
     }
 
     private let state: LockedState<State>
@@ -103,6 +104,15 @@ public final class FakeAccessibilityReader: AccessibilityReader, @unchecked Send
     /// Every snapshot query received, in order.
     public func recordedQueries() -> [AccessibilityQuery] {
         state.withValue { $0.queries }
+    }
+
+    /// What `windowReached(at:)` answers; nil by default, as a reader that cannot tell.
+    public func setWindows(_ windows: @escaping @Sendable (Point) -> WindowReached?) {
+        state.withValue { $0.windows = windows }
+    }
+
+    public func windowReached(at point: Point) async -> WindowReached? {
+        state.withValue { $0.windows }?(point)
     }
 
     /// What `observesChanges` answers; nil by default, as a reader that cannot tell.

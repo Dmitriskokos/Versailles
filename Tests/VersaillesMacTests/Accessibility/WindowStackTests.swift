@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import VersaillesCore
@@ -184,4 +185,27 @@ private let numberedTarget = Window(
     #expect(found?.windows[1].app?.name == "Flutuante")
     #expect(await cover(nil) == nil)
     #expect(await cover([video]) == nil)
+}
+
+private func reached(_ windows: [Window], mouseTarget: Int? = nil) -> Window? {
+    OwnProcessAccessibility.windowTakingTheMouse(
+        at: point, in: windows, screens: [screen], mouseTarget: mouseTarget, ownPID: ownPID)
+}
+
+// Held against the same window before a drop and before a click on a point where nothing was read.
+@Test func theWindowReachedIsOfAnyApplicationAndNeverWhatIsBeingDragged() {
+    let dragged = Window(ownerPID: target, frame: Rect(x: 280, y: 280, width: 40, height: 40), alpha: 1,
+                         layer: Int(CGWindowLevelForKey(.draggingWindow)), ownerName: "Mail")
+    let pill = Window(ownerPID: ownPID, frame: screen, alpha: 1, layer: 25)
+    let dockLayer = Window(ownerPID: 1_210, frame: screen, alpha: 1, layer: 20, ownerName: "Dock")
+
+    #expect(reached([dragged, pill, dockLayer, targetWindow]) == targetWindow)
+    #expect(reached([dragged, pill, dockLayer]) == nil, "the desktop")
+}
+
+@Test func ourOwnWindowIsReachedOnlyWhenTheMouseWouldHitIt() {
+    let own = Window(ownerPID: ownPID, frame: screen, alpha: 1, windowNumber: 7)
+
+    #expect(reached([own, targetWindow]) == targetWindow)
+    #expect(reached([own, targetWindow], mouseTarget: 7) == own)
 }
