@@ -1333,13 +1333,18 @@ public struct CommandGrammar: Sendable {
 
     private func pressAction(words: [String], joined: String) -> CommandMatch? {
         let pressVerbs: Set<String> = ["pressiona", "aperta", "aperte", "press"]
+        // "Dá enter", "dá um enter": Enter is the one key given like that.
+        if let first = words.first, ["da", "de"].contains(first), words.dropFirst().drop(while: { ["um", "o"].contains($0) }).elementsEqual(["enter"]),
+           let action = spokenKeyAction(key: "enter", modifiers: []) { return .local([action]) }
         guard let first = words.first, pressVerbs.contains(first) else { return nil }
         let rest = Array(words.dropFirst())
         guard !rest.isEmpty else { return .noMatch(.incompleteUtterance) }
 
         // Canonical token form: "cmd+t", "escape", "pagedown" style single token.
         if rest.count == 1 {
-            if let action = parseComboToken(rest[0]) { return .local([action]) }
+            // "Aperta Enter" is the key of "aperta o enter". Not every spoken name of one: "aperta mais" may be a button.
+            let alone = ["enter", "esc", "espaco"].contains(rest[0]) ? spokenKeyAction(key: rest[0], modifiers: []) : nil
+            if let action = parseComboToken(rest[0]) ?? alone { return .local([action]) }
             return .decision(.unresolvedTarget)
         }
         // Spoken form: modifiers + final key ("command shift p", "cmd t").

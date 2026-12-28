@@ -63,15 +63,14 @@ struct MoreThanSendingWordsTests {
         return FastPathEngine().evaluate(transcript: words, sessionOpen: true, snapshot: nil, lastActionLine: nil)
     }
 
-    /// Passes today. It says which words reach the gate as a step of the local grammar, which counts as asked by the person, and which
+    /// It says which words reach the gate as a step of the local grammar, which counts as asked by the person, and which
     /// go to the model first: the tests about Return depend on it.
     @Test("the key said with a word before it, or by its own name, is pressed with no model")
     func theKeyIsLocal() throws {
         let enter = Action.press(try KeyCombo(key: "return"))
-        for text in ["aperta o enter", "aperta return", "press return"] {
+        for text in ["aperta o enter", "aperta return", "press return", "aperta enter", "press enter", "dá um enter"] {
             #expect(Self.heard(text).route == .local, "\(text)")
             #expect(Self.heard(text).actions == [enter], "\(text)")
         }
-        #expect(Self.heard("aperta enter").route != .local)
     }
 }

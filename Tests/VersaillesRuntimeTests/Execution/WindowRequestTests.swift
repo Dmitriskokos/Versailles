@@ -629,6 +629,116 @@ struct WindowRequestTests {
         for focused in [true, false] { #expect(verdict(.fastPath, focused: focused) == .allow && verdict(.planner, focused: focused) == .allow) }
     }
 
+    // MARK: "Agora fecha ele"
+
+    private static let shell = AppRef(bundleID: "com.apple.Terminal", name: "Terminal", pid: 21)
+    private static let files = AppRef(bundleID: "com.apple.finder", name: "Finder", pid: 22)
+    /// The programs as the app is put together: the system tells which ones are running.
+    private static let machine = DefaultBrowserApplicationResolver(
+        base: InstalledAppsCatalog(initialApps: [app("Terminal", "com.apple.Terminal"), app("Finder", "com.apple.finder"), app("Lumora", "com.example.lumora")]),
+        defaultBrowser: { nil }, isRunning: { _ in true })
+
+    private struct SilentMac: MediaPlaybackProbing {
+        func isAudioPlaying() async -> Bool? { false }
+        func isAnySoundPlaying() async -> Bool? { false }
+        func isInACall() async -> Bool? { false }
+    }
+
+    /// Requests said one after the other with no shortcut, each in a session of its own, before the real gate with every confirmation line off.
+    private func converse(_ said: [(words: String, front: AppRef)], under element: ScreenElement? = nil, asks: Set<ConfirmationCategory> = []) async
+        -> (pressed: [String], questions: Int, models: Int) {
+        let observer = FakeObserver(snapshot: Self.read(Self.shell)), recent = RecentRequest(), overlay = LoopFakeOverlay(confirmationBehavior: .approve(delay: .zero))
+        let generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
+        let executor = FakeStepExecutor { step in
+            var opened: AppRef?
+            if case let .openApplication(name) = step.action { opened = [Self.shell, Self.files].first { $0.name == name } }
+            return ActionExecutionResult(step: step, outcome: .success, duration: .zero, openedApplication: opened, effectApplied: true)
+        }
+        for request in said {
+            var screen = Self.read(request.front)
+            if let element, request.words == said.last?.words { screen.elements.append(element) }
+            await observer.setSnapshot(screen)
+            let coordinator = SessionCoordinator(
+                dependencies: .init(
+                    router: InvokedRouter(engine: Self.engine(Self.machine, front: request.front, generator: generator), agent: AgentProcessIdentity(),
+                                          isOfOnePress: false, log: { _ in }),
+                    gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
+                    executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
+                    mediaPlayback: SilentMac(), recentRequest: recent),
+                applicationResolver: Self.machine, system: .mac)
+            var transcript = RoutingFixtures.transcript(request.words)
+            (transcript.origin, transcript.soundWhileSaid) = (.wakePhrase, false)
+            await coordinator.runTurn(transcript: transcript)
+            await coordinator.stop()
+        }
+        let pressed = await executor.executedSteps.compactMap { if case .press = $0.action { try? $0.action.line(on: .mac) } else { nil } }
+        return (pressed, await overlay.confirmationRequests.count, generator.recordedRequests().count)
+    }
+
+    private static func read(_ front: AppRef) -> AccessibilitySnapshot {
+        let area = ScreenElement(id: ElementID(rawValue: "e1"), role: .textArea, rawRole: "AXTextArea", frame: Rect(x: 0, y: 40, width: 600, height: 400),
+                                 isFocused: true, app: front)
+        return AccessibilitySnapshot(app: front, windowTitle: "projeto", elements: [area], capturedAt: Date(), truncated: false, focusedElement: area.id)
+    }
+
+    private static func engine(_ installed: any FastPathApplicationResolving, front: AppRef, generator: FakeGeneratorProvider) -> TurnRouterEngine {
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(appResolver: installed, system: .mac), generator: generator,
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: PlannerPromptConfiguration()))
+        engine.citedApplications = CitedApplicationFinder(applications: installed, openBundleIDs: { Set([front.bundleID].compactMap { $0 }) })
+        return engine
+    }
+
+    private static let quit = "press cmd+q"
+
+    @Test("\"Fecha ele\" is the program the request before placed, quit with no model and no question", arguments: [
+        "Agora fecha ele.", "Fecha ele.", "fecha ela agora", "pode fechar ele", "encerra ele", "e fecha ele, por favor", "close it", "Now close it.", "quit it",
+    ])
+    func closesWhatWasPlaced(_ request: String) async {
+        let said = await converse([("Arrasta ele para a esquerda.", Self.shell), (request, Self.shell)])
+        #expect(said.pressed == [Self.left, Self.quit] && said.questions == 0 && said.models == 0, "\(said)")
+    }
+
+    @Test("Also what the request before opened, and the file manager only has its window closed")
+    func closesWhatWasOpened() async {
+        let terminal = await converse([("Abre o Terminal na direita.", Self.shell), ("agora fecha ele", Self.shell)])
+        #expect(terminal.pressed == [Self.right, Self.quit] && terminal.questions == 0 && terminal.models == 0, "\(terminal)")
+        let finder = await converse([("Abre o Finder na esquerda.", Self.files), ("fecha ele", Self.files)])
+        #expect(finder.pressed == [Self.left, "press cmd+w"] && finder.questions == 0 && finder.models == 0, "\(finder)")
+    }
+
+    @Test("Anything else is not quit by \"ele\"", arguments: [
+        "não fecha ele", "fecha ele não", "ele fecha às dez", "fecha isso", "fecha", "\"fecha ele\"", "fecha ele e o Lumora",
+    ])
+    func notAClose(_ request: String) async {
+        let said = await converse([("Arrasta ele para a esquerda.", Self.shell), (request, Self.shell)])
+        #expect(!said.pressed.contains(Self.quit), "\(said)")
+    }
+
+    @Test("\"Ele\" is nothing with no request before, another program in front, a dialog over it, or a request in between")
+    func noProgramToQuit() async {
+        let alone = await converse([("fecha ele", Self.shell)])
+        #expect(!alone.pressed.contains(Self.quit), "\(alone)")
+        let other = await converse([("Arrasta ele para a esquerda.", Self.shell), ("fecha ele", Self.front)])
+        #expect(!other.pressed.contains(Self.quit), "\(other)")
+        let sheet = ScreenElement(id: ElementID(rawValue: "s1"), role: .group, rawRole: "AXSheet", label: "Aviso", app: Self.shell)
+        let covered = await converse([("Arrasta ele para a esquerda.", Self.shell), ("fecha ele", Self.shell)], under: sheet)
+        #expect(!covered.pressed.contains(Self.quit), "\(covered)")
+        let between = await converse([("Arrasta ele para a esquerda.", Self.shell), ("que horas são", Self.shell), ("fecha ele", Self.shell)])
+        #expect(!between.pressed.contains(Self.quit), "\(between)")
+    }
+
+    @Test("With the line about closing on, it is still asked")
+    func keepsAskingWithTheLineOn() async {
+        let said = await converse([("Arrasta ele para a esquerda.", Self.shell), ("Agora fecha ele.", Self.shell)], asks: [.closeOrQuit])
+        #expect(said.questions == 1 && said.models == 0, "\(said)")
+    }
+
+    @Test("A dictated Enter is pressed with no model, also in a terminal", arguments: ["Aperta Enter.", "dá enter", "dá um enter", "press enter", "aperta o enter"])
+    func dictatedEnter(_ request: String) async {
+        let said = await converse([(request, Self.shell)])
+        #expect(said.pressed == ["press return"] && said.models == 0, "\(said)")
+    }
+
     // MARK: The menu
 
     private actor Menu: MenuCommandPressing {

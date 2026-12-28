@@ -3398,6 +3398,7 @@ public actor SessionCoordinator {
         endPhrase()
         var executedSteps = 0
         defer { keepOpening(after: executedSteps, generation: generation) }
+        defer { keepProgram(generation: generation) }
         turnBegan = Date()
         turnOpenedApplication = nil
         turnCopiedIn = nil
@@ -3496,6 +3497,13 @@ public actor SessionCoordinator {
            await answerGoingOn(transcript, turnID: turnID, generation: generation) { return }
         if createdItemApplication == nil, continuedQuestion == nil, !transcript.continuesLastAction, !isUnaddressed,
            await answerSmallTalk(transcript, turnID: turnID, generation: generation) { return }
+
+        if createdItemApplication == nil, turnConversation == nil, whichOne == nil, !isUnaddressed, let meant = await closingWhatWasBrought(transcript) {
+            transcript.text = meant
+            readRequest(as: transcript, generation: generation)
+            preparedRoute = nil
+            await dependencies.router.cancelSpeculation()
+        }
 
         let isANewRequest = createdItemApplication == nil && turnConversation == nil && whichOne == nil && !transcript.continuesLastAction && !isUnaddressed
         if isANewRequest, let meant = heardAsRedo(transcript) ?? heardAsOneMoreItem(transcript) {
@@ -11735,6 +11743,40 @@ public actor SessionCoordinator {
         let opening = isAllOpening ? turnOpening : nil
         dependencies.recentRequest.note(
             opened: opening.map { .init(app: $0.app, launchedSince: $0.launchedSince, frontBefore: $0.frontBefore) }, at: timeSource.now())
+    }
+
+    /// What "fecha ele" may be of, said next: the one program this request opened, or whose window it placed, when that is all it did.
+    private func keepProgram(generation: UInt64) {
+        guard activeTurnGeneration == generation else { return }
+        var opened = 0
+        // A step of the model counts as done and is none of the local ones: after it, "ele" may be of what it did.
+        let isOnlyThat = !turnLocalSteps.isEmpty && turnActionsDone <= turnLocalSteps.count
+            && turnLocalSteps.allSatisfy { action in
+                switch action {
+                case .openApplication: opened += 1; return true
+                case let .press(keys): return WindowPlace(keys) != nil
+                default: return false
+                }
+            }
+        // A window placed is the one that was in front when the request began: the screen after the key may not be read yet.
+        let app = opened == 0 ? turnFrontBefore : turnOpenedApplication
+        dependencies.recentRequest.note(program: isOnlyThat && opened < 2 ? app : nil, at: timeSource.now())
+    }
+
+    /// "Agora fecha ele", with the program of the request before still in front and nothing open over it: "fecha o <programa>", which is read, and
+    /// asked about or not, as any other. The file manager does not quit: its window is closed. Nil for any other words or screen.
+    private func closingWhatWasBrought(_ transcript: Transcript) async -> String? {
+        guard let program = dependencies.recentRequest.program(now: timeSource.now()), !transcript.text.contains(where: { "\"\u{201C}\u{201D}\u{AB}\u{BB}".contains($0) })
+        else { return nil }
+        let courtesy: Set<String> = ["agora", "e", "entao", "ai", "pode", "por", "favor", "now", "then", "can", "you", "please"]
+        let words = TextNormalizer.words(TextNormalizer.normalize(transcript.text)).filter { !courtesy.contains($0) }
+        guard words.count == 2, ["fecha", "feche", "fechar", "encerra", "encerre", "encerrar", "close", "quit"].contains(words[0]),
+              ["ele", "ela", "it"].contains(words[1]), let screen = try? await currentObservationForLoop().snapshot,
+              Self.sameApplication(screen.app, program),
+              !screen.elements.contains(where: { ScreenTree.isDialog($0) || $0.role == .menu }) else { return nil }
+        let isEnglish = ["close", "quit"].contains(words[0])
+        if KnownApplications.isFileManager(program.bundleID) { return isEnglish ? "close the window" : "fecha a janela" }
+        return words[0] + (isEnglish ? " " : " o ") + program.name
     }
 
     private func takenBack(_ opening: Opening, by transcript: Transcript) -> OpeningTakenBack? {
