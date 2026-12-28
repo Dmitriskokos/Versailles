@@ -72,7 +72,9 @@ struct WordsOnTheirWayTests {
     @Test("the microphone of an answer holds a no from its first writing until who asked read it, and loses none by closing", arguments: [false, true])
     func theMicrophoneOfAnAnswer(closes: Bool) async throws {
         let words = WordsOnTheirWay(), recognizer = ScriptedOnDeviceRecognizer(), microphone = FakeAudioInput.openMicrophone()
-        let listener = StopOnlyListener(audioInput: microphone, recognizer: recognizer, onTheirWay: words)
+        // By the real clock a starved machine takes the microphone for a silent one and closes it.
+        let listener = StopOnlyListener(audioInput: microphone, recognizer: recognizer, clock: ManualTimeSource().source,
+                                        onTheirWay: words)
         await listener.expectAnswer(ExpectedAnswer(id: UUID(), aloud: nil))
         let commands = await listener.open(locale: "pt-BR", during: .question)
         let session = try #require(await recognizer.sessions.first)

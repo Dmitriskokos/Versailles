@@ -210,9 +210,11 @@ struct AnswersInAnyOrderTests {
     }
 
     fileprivate static func each(_ count: Int, _ body: @escaping @Sendable (UInt64) async -> Void) async {
+        // Each step of a sequence waits its turn behind the whole run: with few at a time, the run's load is what the time limit measures.
+        let atATime = 64
         await withTaskGroup(of: Void.self) { group in
-            for worker in 0..<8 {
-                group.addTask { for index in stride(from: worker, to: count, by: 8) where !Task.isCancelled { await body(seed + UInt64(index)) } }
+            for worker in 0..<atATime {
+                group.addTask { for index in stride(from: worker, to: count, by: atATime) where !Task.isCancelled { await body(seed + UInt64(index)) } }
             }
         }
     }
