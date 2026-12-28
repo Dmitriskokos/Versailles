@@ -704,8 +704,8 @@ extension WindowsSettings {
             return personalWordsFullMessage(refused: refusal.count)
         case .tooLong:
             return others + text(
-                "Comprida demais: use até \(PersonalWords.maximumLength) letras.",
-                "Too long: use up to \(PersonalWords.maximumLength) letters."
+                "Comprida demais: use até \(PersonalWords.maximumLength) caracteres.",
+                "Too long: use up to \(PersonalWords.maximumLength) characters."
             )
         case .noLetter:
             return others + text("Falta uma letra ou um número.", "It needs a letter or a number.")

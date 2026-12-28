@@ -597,7 +597,7 @@ extension SettingsLine {
         let tooLong = String(repeating: "a", count: PersonalWords.maximumLength + 1)
         await bench.take("words\t\(tooLong)")
         #expect(await bench.settings.lines.contains(.text("words", value: tooLong, width: 200, hint: "Outra palavra")))
-        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 letras.")))
+        #expect(await bench.settings.lines.contains(.status(.bad, "Comprida demais: use até 60 caracteres.")))
 
         // Removing a word updates the list and rebuilds the session.
         await bench.take("words.remove:Fulana\t")
