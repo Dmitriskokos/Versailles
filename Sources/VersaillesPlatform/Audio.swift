@@ -82,8 +82,39 @@ public protocol SoundLevelKeeping: Sendable {
     func restore(_ level: SoundLevel, from left: SoundLevel) async -> Bool
 }
 
+/// A player of the person that is open, when the request is to go on with it.
+public enum OpenPlayer: Sendable, Equatable {
+    /// Open, and the system cannot say what it does: the play key is the way to it.
+    case open
+    /// Open, and says by itself that it is stopped.
+    case stopped
+    case playing
+}
+
+/// What became of telling a stopped player to play.
+public enum PlayResult: Sendable, Equatable {
+    case started
+    /// One plays already, so none was told.
+    case alreadyPlaying
+    /// No known player still reports a stopped state.
+    case unavailable
+    /// The request to a stopped player failed. Check again before using a toggle.
+    case failed
+}
+
+/// The players that say by themselves what they do, and are told to play with no key, as those of Linux do (MPRIS).
+public protocol PlayerTelling: Sendable {
+    /// Of the known players that answer. Nil when none does.
+    func openPlayer() async -> OpenPlayer?
+    /// Tells a stopped one to play.
+    func play() async -> PlayResult
+}
+
 /// Whether the machine is playing sound that is not the assistant's.
 public protocol MediaPlaybackProbing: Sendable {
+    /// False only where the system never tells what plays, as macOS before 14.2. Everywhere else a nil below is a reading that did not
+    /// come, which proves nothing: not even that there was nothing to read.
+    var saysWhatPlays: Bool { get }
     /// Whether there is something to pause, the sign asked for before the system's play/pause key, which toggles: calls
     /// and games do not count. Nil when the system cannot say.
     func isAudioPlaying() async -> Bool?
@@ -97,6 +128,7 @@ public protocol MediaPlaybackProbing: Sendable {
 }
 
 public extension MediaPlaybackProbing {
+    var saysWhatPlays: Bool { true }
     func isInACall() async -> Bool? { nil }
 
     /// The rule of every system. `playing`: whether each program that plays is on a call, nil for one that may be, as a browser that does

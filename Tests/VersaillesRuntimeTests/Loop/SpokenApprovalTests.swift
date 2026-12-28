@@ -12,8 +12,13 @@ struct SpokenApprovalTests {
         private let lock = NSLock()
         private var playing: Bool?
         private var heard = 0, asked = 0
+        private var call: Bool? = false, says = true
         init(_ playing: Bool?) { self.playing = playing }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
+        func isOnCall(_ now: Bool?) { lock.withLock { call = now } }
+        /// macOS before 14.2: nothing is ever said of the sound, nor of a call.
+        func neverSays() { lock.withLock { (says, playing, call) = (false, nil, nil) } }
+        var saysWhatPlays: Bool { lock.withLock { says } }
         /// How many looks found sound.
         var timesHeard: Int { lock.withLock { heard } }
         var timesAsked: Int { lock.withLock { asked } }
@@ -25,7 +30,7 @@ struct SpokenApprovalTests {
                 return playing
             }
         }
-        func isInACall() async -> Bool? { false }
+        func isInACall() async -> Bool? { lock.withLock { call } }
     }
 
     /// What the coordinator wrote in its diagnostics.
@@ -87,6 +92,15 @@ struct SpokenApprovalTests {
             return turn
         }
 
+        /// Looks have seen what the computer says now.
+        func isSeen() async {
+            let before = playback.timesAsked
+            #expect(await waitUntil { playback.timesAsked > before + 1 })
+        }
+
+        /// A second went by.
+        func waits() { time.advance(by: .seconds(1)) }
+
         /// From now on `sound` plays, or nothing, for longer than an answer takes: none of it reaches back to what played before.
         func plays(_ sound: Bool?) async {
             playback.play(sound)
@@ -123,6 +137,48 @@ struct SpokenApprovalTests {
         await bench.coordinator.stop()
         await turn.value
         return ran
+    }
+
+    enum Broken: CaseIterable { case sound, call, both, inTheMiddle }
+
+    /// The system says what plays, and this reading of it did not come: that is not silence, nor a system that cannot say. A "sim" of
+    /// this computer would pass for the person's.
+    @Test("a reading that fails or goes away in the middle approves nothing", arguments: Broken.allCases)
+    func aReadingThatFails(_ broken: Broken) async {
+        let bench = await Bench("Excluir permanentemente", playing: false)
+        let turn = await bench.ask("Excluir permanentemente", sound: false)
+        await bench.plays(false)
+        var answer: Transcript?
+        func fails(_ now: Bool?) {
+            bench.playback.play(now)
+            bench.playback.isOnCall(now)
+        }
+        switch broken {
+        case .sound: bench.playback.play(nil)
+        case .call: bench.playback.isOnCall(nil)
+        case .both: fails(nil)
+        // It was read when the answer began and reads again now, and not in between.
+        case .inTheMiddle:
+            answer = bench.said("pode apagar", .shortcut)
+            fails(nil)
+            await bench.isSeen()
+            fails(false)
+            await bench.isSeen()
+        }
+        await bench.coordinator.handleTranscript(answer ?? bench.said("pode apagar", .shortcut))
+        #expect(await !bench.runs())
+        await bench.coordinator.stop()
+        await turn.value
+    }
+
+    @Test("where the system never says what plays, the shortcut held is still enough")
+    func aSystemThatCannotSay() async {
+        let bench = await Bench("Excluir permanentemente", playing: false)
+        bench.playback.neverSays()
+        let turn = await bench.ask("Excluir permanentemente", sound: false)
+        await bench.coordinator.handleTranscript(bench.said("pode apagar", .shortcut))
+        #expect(await bench.runs())
+        await turn.value
     }
 
     @Test("the sound that asked does not answer", arguments: [("Enviar", "pode mandar"), ("Pagar agora", "pode pagar"), ("Excluir permanentemente", "pode apagar")])

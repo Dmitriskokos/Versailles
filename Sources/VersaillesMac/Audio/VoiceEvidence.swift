@@ -47,6 +47,8 @@ final class VoiceEvidence: @unchecked Sendable {
         var margin: Float?
         /// The third one, at its worst: 1 is the rhythm of the reference.
         var rhythm: Float?
+        /// The second one, at its worst: the clearest copy of the reference in a stretch of the words, in decibels over chance.
+        var copy: Float?
         /// Asked when the rest proves nobody near: whether there was anything else to hear (``PlayedSilence``).
         var quiet: PlayedSilence.Verdict?
         static let unknown = Reading(origin: .unknown)
@@ -86,6 +88,17 @@ final class VoiceEvidence: @unchecked Sendable {
         if knowsTheDelay, let margin, margin < weak { return rhythm < rhythmOfWhatIsWeak }
         return rhythm < (knowsTheDelay || words < 2 ? rhythmOfWhatPlayed : rhythmOfLateSound)
     }
+    /// The doubt the other way round, for a request made with the shortcut held: whoever holds the key is nearly always who speaks,
+    /// and refusing them costs far more than letting a sentence of a video by. So the delay and the room have to be known, every word
+    /// with a meaning, two at least, among the played ones, and what is left far under a voice and with the rhythm of the sound.
+    /// Where a person was heard over a video, one or another of these was missing.
+    static func isSurelyWhatPlayed(_ comparison: PlayedWords.Comparison, margin: Float?, rhythm: Float?, knowsTheDelay: Bool) -> Bool {
+        guard knowsTheDelay, let margin, let rhythm else { return false }
+        return comparison.content >= 2 && comparison.found == comparison.content
+            && margin <= farUnderAVoice && rhythm >= rhythmOfWhatSurelyPlayed
+    }
+    static let farUnderAVoice: Float = -9
+    static let rhythmOfWhatSurelyPlayed: Float = 0.8
     static let seconds = 20.0
     /// For the name and a request in one breath. With 4 s hardly any long one could be judged, and more than this changes nothing.
     static let secondsAtRest = 5.0
@@ -360,6 +373,7 @@ final class VoiceEvidence: @unchecked Sendable {
         if words.origin != whole.origin { whole.origin = whole.origin == .loudspeaker || words.origin == .loudspeaker ? .loudspeaker : .unknown }
         whole.margin = whole.margin.map { min($0, words.margin ?? $0) }
         whole.rhythm = whole.rhythm.map { max($0, words.rhythm ?? $0) }
+        whole.copy = whole.copy.map { max($0, words.copy ?? $0) }
         return whole
     }
 
@@ -431,7 +445,7 @@ final class VoiceEvidence: @unchecked Sendable {
             rhythm = max(rhythm, Self.rhythm(of: some.lazy.map { all[stretches[$0]] }))
         }
         guard margin.isFinite, rhythm.isFinite else { return .unknown }
-        return Reading(origin: margin > 0 && rhythm < Self.rhythm ? .room : .loudspeaker, margin: margin, rhythm: rhythm)
+        return Reading(origin: margin > 0 && rhythm < Self.rhythm ? .room : .loudspeaker, margin: margin, rhythm: rhythm, copy: copies.max())
     }
 
     /// Of the louder half: a word has silences in it.

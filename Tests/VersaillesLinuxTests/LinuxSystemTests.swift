@@ -57,17 +57,43 @@ struct LinuxCallTests {
             let window = #"{"id":1,"pid":0,"title":"\#($0)","kind":0,"wmClass":"firefox","frame":[0,0,800,600],"focused":true,"x11":false,"shown":true}"#
             return try JSONDecoder().decode(ShellState.self, from: Data(#"{"windows":[\#(window)],"screens":[],"pointer":[0,0],"overview":false}"#.utf8))
         }
-        var source = CoreAudioPlaybackProbe.Source(processes: { capturing, _, pids, capacity in
-            let listed = (capturing != 0 ? heard : played).prefix(Int(capacity))
-            for (index, pid) in listed.enumerated() { pids[index] = pid }
-            return Int32(listed.count)
-        }, path: { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "/usr/lib/\($0)" } }, shell: { shell })
+        // With the output muted, what the room hears (2) has only this process.
+        @Sendable func lists(isMuted: Bool) -> CoreAudioPlaybackProbe.Source {
+            CoreAudioPlaybackProbe.Source(processes: { capturing, audible, pids, capacity in
+                let listed = (capturing != 0 ? heard : isMuted && audible == 2 ? [own] : played).prefix(Int(capacity))
+                for (index, pid) in listed.enumerated() { pids[index] = pid }
+                return Int32(listed.count)
+            }, path: { pid in names.first { number($0) == UInt32(bitPattern: pid) }.map { "/usr/lib/\($0)" } }, shell: { shell })
+        }
+        CoreAudioPlaybackProbe.$source.withValue(lists(isMuted: true)) {
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsAudible() == false)
+            #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
+        }
+        var source = lists(isMuted: false)
         CoreAudioPlaybackProbe.$source.withValue(source) {
             #expect(CoreAudioPlaybackProbe.isInACall() == isInACall)
             #expect(CoreAudioPlaybackProbe.anotherProcessIsPlaying() == !playing.isEmpty)
         }
         source.processes = { _, _, _, _ in -1 }
         CoreAudioPlaybackProbe.$source.withValue(source) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
+    }
+
+    /// The sound server stopped answering while a question waits. Taken for a system that never says, the shortcut held would be enough for
+    /// a "sim" of this computer.
+    @Test("a sound server that stops answering leaves no reading, not a system that never says")
+    func aReaderThatDied() async {
+        let source = CoreAudioPlaybackProbe.Source(processes: { _, _, _, _ in -1 }, path: { _ in nil }, shell: { nil })
+        await CoreAudioPlaybackProbe.$source.withValue(source) {
+            let app: [any MediaPlaybackProbing] = [CoreAudioPlaybackProbe(), LinuxMedia(soundPlaying: { nil }, inACall: { nil })]
+            for playback in app {
+                let watch = QuietWatch(playback)
+                await watch.look()
+                let now = ContinuousClock.now
+                let seen = await watch.during(SpeechSpan(began: now, end: now))
+                #expect(seen.sound == .unseen)
+                #expect(seen.call == .unseen)
+            }
+        }
     }
 }
 
@@ -375,7 +401,9 @@ struct LinuxSystemTests {
           .timeLimit(.minutes(1)), arguments: After.allCases)
     func keptInItsPlace(_ after: After) async throws {
         let desktop = Desktop(), gnome = FakeShell(reply: { desktop.reply($0) }, picture: nil)
-        let placed = PlacedWindows(limit: .milliseconds(1_500), rest: .milliseconds(100)), shell = GnomeShell(bus: gnome.way)
+        // Both on the real clock, and both far from what a busy computer takes: the window is watched for longer than any change takes to be
+        // told (12 s were measured), and it rests for much longer than the 20 ms between two changes in a row, however late they come.
+        let placed = PlacedWindows(limit: .seconds(20), rest: .seconds(1)), shell = GnomeShell(bus: gnome.way)
         let command = LinuxWindowCommand(shell: shell, placed: placed), app = AppRef(bundleID: nil, name: "Terminal", pid: 40)
         @Sendable func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
         func told(_ id: Int = 7) {

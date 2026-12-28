@@ -82,6 +82,8 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
     public var menuCommandTimeout: Duration = .milliseconds(150)
     /// The app's own tab search, for a browser whose tab strip cannot be read. Nil: never used.
     public var tabSearch: TabSearch?
+    /// The person's languages for what "continua" is answered; nil: this computer's. A test says them.
+    var answerLanguages: [String]?
     /// Finds the apps of this Mac that a request names, for the planner's prompt. Nil: the prompt says nothing of them.
     public var citedApplications: CitedApplicationFinder?
     /// Told how each screen command closed (`ScreenIntentReport.logLine`): kinds, counts and times, never words.
@@ -320,6 +322,13 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             )
         }
 
+        // "Abre o vídeo do gato e pausa", with that video in sight: it is opened, and the loop goes on on its page (`OpenThenAct`).
+        if fast.route != .ignore, !fast.stop, fieldTyping?.isCertain != true, let snapshot,
+           let step = openThenActStep(transcript, on: snapshot, pointer: context.pointer, generation: context.snapshotGeneration) {
+            metrics.totalDuration = started.duration(to: clock.now)
+            return .steps([step], metrics: metrics, route: .local)
+        }
+
         // "Dá play no vídeo da Ana", "o de baixo em tela cheia": of the posts in sight, the one with it. Before a search by the same words.
         if fast.route != .ignore, !fast.stop, let decision = videoDecision(transcript, snapshot: snapshot, context: context, metrics: metrics, started: started) {
             return decision
@@ -502,12 +511,14 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
             // model plans the rest from the screen that step leaves, never from the stale one.
             let steps = fast.actions.enumerated().map { index, action in
                 let kind = index < fast.actionItemKinds.count ? fast.actionItemKinds[index] : nil
-                return ActionStep(
+                var step = ActionStep(
                     id: UUID(), action: action,
                     rationale: kind.map { ActionStep.newItemRationale(for: $0) },
                     origin: .fastPath,
                     provenance: Self.provenance(for: action, snapshot: snapshot, snapshotGeneration: context.snapshotGeneration)
                 )
+                if index == fast.actions.count - 1 { step.remainingOrder = fast.remainder }
+                return step
             }
             metrics.totalDuration = started.duration(to: clock.now)
             var planned: [PlannedStep] = steps.map { .action($0) }
@@ -529,6 +540,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
                 return .steps(local, metrics: metrics, route: .local)
             }
             reportOrdinal(transcript, on: snapshot)
+            if let resumed = resumeDecision(transcript, on: snapshot, context: context, metrics: metrics) { return resumed }
             var prefetchedPlanner: GenerationRequest?
             if draft == nil, let speculated,
                Self.isCompatible(
@@ -1419,10 +1431,10 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         return partialNorm == finalNorm
     }
 
-    /// A finished stream of already-decided planner steps.
+    /// A finished stream of steps the app decided on its own: what they say is marked as the app's.
     static func stream(of steps: [PlannedStep]) -> AsyncThrowingStream<PlannedStep, Error> {
         AsyncThrowingStream { continuation in
-            for step in steps { continuation.yield(step) }
+            for step in steps { continuation.yield(step.writtenByTheApp) }
             continuation.finish()
         }
     }
@@ -1815,6 +1827,7 @@ extension TurnRouterEngine: TurnRouter, EarlyRoundPlanning {
                   evaluate(partial: transcript, context: context).actions.isEmpty,
                   localScreenSteps(transcript, on: snapshot, generation: context.snapshotGeneration, earlier: context.earlier) == nil,
                   windowSteps(transcript, on: snapshot) == nil, itemDeletionStep(transcript, on: snapshot, generation: nil) == nil,
+                  openThenActStep(transcript, on: snapshot, generation: nil) == nil,
                   SeveralSums.read(transcript.text)?.actions(front: snapshot.app, opened: context.openedByThisRequest) == nil,
                   !typesIntoAField(transcript, evaluate(partial: transcript, context: context), on: snapshot),
                   !snapshot.elements.isEmpty || SearchSites.webSearchPage(forUtterance: transcript.text) == nil else {

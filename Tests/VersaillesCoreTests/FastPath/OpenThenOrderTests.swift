@@ -65,6 +65,7 @@ struct OpenThenOrderTests {
         ("abre o Chrome e vai pro Google Maps", "Chrome", "https://maps.google.com"), ("abre o Safari e abre example.com", "Safari", "https://example.com"),
         ("abre o Chrome e pesquisa gatos", "Chrome", "https://www.google.com/search?q=gatos"),
         ("open Chrome and search for cats", "Chrome", "https://www.google.com/search?q=cats"),
+        ("open Chrome and search for McDonald's", "Chrome", "https://www.google.com/search?q=McDonald's"),
         ("Abre o Safari e pesquisa receita de pão de queijo.", "Safari", "https://www.google.com/search?q=receita%20de%20p%C3%A3o%20de%20queijo"),
     ])
     func page(_ text: String, _ browser: String, _ address: String) {

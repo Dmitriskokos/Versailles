@@ -216,7 +216,7 @@ private struct SaidWords {
 
     /// The tokens of the first text between quotes after the verb.
     func quote(after verb: Int) -> (open: Int, close: Int)? {
-        let pairs: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’", "«": "»"]
+        let pairs = RequestSpans.pairs
         guard let open = tokens.indices.first(where: { $0 > verb && tokens[$0].first.map { pairs[$0] != nil } == true }),
               let closing = tokens[open].first.flatMap({ pairs[$0] }) else { return nil }
         let close = tokens.indices.last { index in

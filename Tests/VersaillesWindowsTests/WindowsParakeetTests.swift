@@ -375,6 +375,14 @@ import VersaillesRuntime
         try #require(came())
     }
 
+    /// The same looks with nothing to wait for, and so with no limit of time: on a busy computer they alone took over 5 s.
+    private static func look(_ session: any SpeechToTextSession, said: Int) async throws {
+        for _ in 0...20 {
+            try await session.append(AudioChunk(format: floats, data: Data(), hostTimeNanos: UInt64(said) * 62_500))
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     private static func finals(_ session: any SpeechToTextSession) async throws -> [Transcript] {
         await session.cancel()
         return try await session.transcripts.reduce(into: []) { if $1.isFinal { $0.append($1) } }
@@ -388,8 +396,7 @@ import VersaillesRuntime
             .init(text: "um  dois", confidence: 0.7, wordMarks: [8, 16, 24], wordMinLogProbs: [-0.01, -0.01])
         })
         try await Self.say(audio[...], to: session)
-        var looks = 0
-        try await Self.wait(session, said: audio.count) { looks += 1; return looks > 20 }
+        try await Self.look(session, said: audio.count)
         #expect(given.value.isEmpty)
         try await session.finishInput()
         #expect(given.value == [audio] && state.secondLoads == 0)
@@ -517,8 +524,7 @@ import VersaillesRuntime
         try await Self.say(audio[..<(181 * Self.second)], to: session)
         try await Self.wait(session, said: 181 * Self.second) { given.value.count == 1 }
         try await Self.say(audio[(181 * Self.second)..<(210 * Self.second)], to: session)
-        var looks = 0
-        try await Self.wait(session, said: 210 * Self.second) { looks += 1; return looks > 20 }
+        try await Self.look(session, said: 210 * Self.second)
         #expect(given.value.count == 1)
         try await Self.say(audio[(210 * Self.second)...], to: session)
         try await Self.wait(session, said: audio.count) { given.value.count > 1 }

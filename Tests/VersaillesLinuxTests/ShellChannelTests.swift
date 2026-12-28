@@ -35,6 +35,13 @@ struct ShellMessageTests {
         #expect(event("text", #"{"text":"abra a Calculadora"}"#) == .action(.invocationTextSubmitted("abra a Calculadora")))
     }
 
+    @Test("What was typed comes with the question that was on the screen, and for how long")
+    func typedToTheQuestion() {
+        let question = UUID()
+        #expect(event("text", #"{"text":"sim","question":"\#(question.uuidString)","drawnFor":1200}"#)
+            == .action(.invocationTextSubmitted("sim", answering: .init(id: question, drawnFor: 1200))))
+    }
+
     @Test("The programs tagged in what was typed come with it, and it reads as a person says it")
     func tagged() {
         let notes = MentionedApplication(bundleID: "org.example.Notas", displayName: "Notas")
@@ -230,7 +237,7 @@ struct ShellChannelTests {
         #expect(LinuxSettingsWindow.data(from: ends[0]).isEmpty)
     }
 
-    @Test("What was written before a question is no answer to it")
+    @Test("What was written before a question reaches the app as words of no question")
     func textBeforeTheQuestion() async {
         let extensionOfGnome = FakeShell(), host = LinuxUIHost(languages: ["pt-BR"], shell: GnomeShell(bus: extensionOfGnome.way))
         let (actions, heard) = AsyncStream<WindowsUIAction>.makeStream()
@@ -240,8 +247,8 @@ struct ShellChannelTests {
         host.overlayConfirm(requestID: "a", summary: "Enviar?", risk: "high", timeoutSeconds: 20)
         await extensionOfGnome.wasAsked("Ask")
         extensionOfGnome.send(#"{"version":1,"id":1,"at":\#(before),"until":\#(before + 60_000_000),"kind":"text","details":{"text":"sim"}}"#)
-        extensionOfGnome.send(#"{"version":1,"id":2,"at":\#(before),"kind":"quiet","details":{}}"#)
-        #expect(await next.next() == .invocationListeningStopped)
+        // Whatever its time says: the session takes no yes from words that name no question.
+        #expect(await next.next() == .invocationTextSubmitted("sim"))
         host.stop()
     }
 
@@ -302,7 +309,8 @@ struct ShellChannelTests {
         let began = ContinuousClock.now
         asking.cancel()
         await #expect(throws: CancellationError.self) { try await asking.value }
-        #expect(began.duration(to: .now) < .seconds(2))
+        // Waiting for the answer, it would end only with the time of the call, 20 s. A busy computer took 2.4 s to give up.
+        #expect(began.duration(to: .now) < .seconds(15))
         never.signal()
         shell.close()
     }

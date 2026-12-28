@@ -11,12 +11,12 @@ enum EndCheck {
     enum End {
         case done, ask(String), cannot(String), answer(String)
 
-        /// Nil for a step, and for `done`, which is judged when the whole answer is over.
+        /// Nil for a step, for `done`, which is judged when the whole answer is over, and for words the app wrote itself.
         init?(_ step: PlannedStep) {
             switch step {
             case let .control(.ask(question)): self = .ask(question)
             case let .control(.cannot(reason)): self = .cannot(reason)
-            case let .control(.answer(answer)): self = .answer(answer.text)
+            case let .control(.answer(answer)) where !answer.byTheApp: self = .answer(answer.text)
             default: return nil
             }
         }
@@ -37,7 +37,9 @@ enum EndCheck {
         private(set) var isSpent = false
         /// The part the last new round was asked for. The one after it is another thing to do, with a round of its own.
         private(set) var partAsked: LaterPart?
+        private var lookedAgain = false
         /// The request's own steps that ran while it was still being said.
+        var remainingOrder: String?
         private var ranAhead: [RepeatedStepGuard.Worked] = []
         private var doubted: PlannedStep?
         private var round = 0
@@ -75,7 +77,7 @@ enum EndCheck {
             }
             return EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
-                now: now, worked: worked, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
+                now: now, worked: worked, remainingOrder: remainingOrder, ranAhead: ranAhead, round: round, copied: copiesBefore.flatMap { before in copies.map { $0 != before } },
                 goesOn: goesOn, isAPlace: isAPlace
             ))
         }
@@ -86,6 +88,7 @@ enum EndCheck {
 
         /// Whether `doubt` gets a new round: the one of the request, or the one of a part further on than the last one asked for.
         func mayAsk(for doubt: Doubt) -> Bool {
+            if doubt == .openOrderUndone { return !isSpent && !lookedAgain }
             guard case let .partLeft(part) = doubt else { return !isSpent }
             return part.index > partAsked?.index ?? 0
         }
@@ -141,7 +144,8 @@ enum EndCheck {
 
         /// The note the new round is asked with, in the place of `end`.
         mutating func spend(on doubt: Doubt, of end: PlannedStep) -> String {
-            isSpent = true
+            // With nothing done yet, what the model does next is still its first answer, held against the screen as any.
+            if doubt == .openOrderUndone { lookedAgain = true } else { isSpent = true }
             if case let .partLeft(part) = doubt { partAsked = part }
             doubted = end
             return doubt.note(on: system)
@@ -165,6 +169,8 @@ enum EndCheck {
         var now: AccessibilitySnapshot?
         /// Every step that acted, in order.
         var worked: [RepeatedStepGuard.Worked] = []
+        /// What the local opening left for the planner.
+        var remainingOrder: String?
         /// What ran while the request was still being said.
         var ranAhead: [RepeatedStepGuard.Worked] = []
         /// The answer being ended.
@@ -178,6 +184,8 @@ enum EndCheck {
 
     enum Doubt: Equatable, Sendable {
         case nothingCopied, saveStillAsked, nothingChanged, noTimeOnReminder
+        /// `done` with no step taken, on an order to open something.
+        case openOrderUndone
         /// The sum asked for is not what the calculator's display shows.
         case wrongSum(keys: String, sum: String)
         /// Pasted, or typed, with no field to take it.
@@ -197,9 +205,38 @@ enum EndCheck {
         var isReadOnTheScreen: Bool {
             switch self {
             case .nothingWritten, .saveStillAsked, .nothingChanged, .noTimeOnReminder, .wrongSum, .partLeft: true
-            case .nothingCopied, .unseen, .offered, .offeredMore: false
+            case .nothingCopied, .openOrderUndone, .unseen, .offered, .offeredMore: false
             }
         }
+    }
+
+    private static let openVerbs: Set<String> = ["abre", "abra", "abrir", "open"]
+    /// What starts the name of a thing: "o arquivo…", "the file…".
+    private static let determiners: Set<String> = ["o", "a", "os", "as", "um", "uma", "meu", "minha", "esse", "essa", "este", "esta", "the", "an", "my", "this", "that"]
+
+    /// An order to open something that can be told by name, on which a `done` with nothing done gets one more look: "abre
+    /// o arquivo…", "open the file…", and "abriu o arquivo…", how "abre" is often heard and a model takes for something
+    /// told. Only for words the person called the assistant for. "Abriu o arquivo?" asks; "abri o Finder ontem" and
+    /// "Abreu é o sobrenome dela" tell.
+    static func isOpenOrder(_ transcript: Transcript) -> Bool {
+        guard transcript.isDeliberate, !transcript.text.contains("?") else { return false }
+        let said = transcript.text.split(whereSeparator: \.isWhitespace)
+        let words = said.map { TextNormalizer.words(TextNormalizer.normalize(String($0))).joined(separator: " ") }
+        guard said.count > 1 else { return false }
+        let isHeardAsPast = SpokenImperatives.soundsLikeOpen(words[0])
+        guard isHeardAsPast || openVerbs.contains(words[0]) else { return false }
+        if isHeardAsPast {
+            let target = determiners.contains(words[1]) ? 2 : 1
+            guard target < words.count else { return false }
+            // In the past tense an article alone is no evidence of a computer request.
+            if ["arquivo", "documento", "relatorio", "pasta", "aplicativo", "app", "site", "aba", "janela"].contains(words[target]) {
+                return target + 1 < words.count
+            }
+            // A name, however many words it has: "Abriu o Visual Studio Code". "Abriu a porta sozinho" tells.
+            return target < said.count && said[target...].allSatisfy { $0.first?.isUppercase == true || $0.dropLast().contains(".") }
+        }
+        // An article and what it names, a name, or an address.
+        return said.count > 2 && determiners.contains(words[1]) || said[1].first?.isUppercase == true || said[1].dropLast().contains(".")
     }
 
     static func doubt(_ end: End, of request: String, seen: Seen) -> Doubt? {
@@ -228,7 +265,7 @@ enum EndCheck {
             if let pasted = wroteNothing(seen) { return .nothingWritten(pasted: pasted) }
             if !savingWords.isDisjoint(with: words), asksToSave(seen.now) { return .saveStillAsked }
             if RequestHints.asksForAReminderInTime(words), !showsTheTime(words, seen) { return .noTimeOnReminder }
-            if let part = LaterPart.left(of: request, after: seen.ranAhead + seen.worked, on: seen.now,
+            if let part = LaterPart.left(of: request, remainingOrder: seen.remainingOrder, after: seen.ranAhead + seen.worked, on: seen.now,
                                          isTold: !asksToBeTold(words) && !leftUntold(request, words, seen), isAPlace: seen.isAPlace) { return .partLeft(part) }
             if asksToBeTold(words) || onlyOpenedTheWay(words, seen) || leftUnanswered(words, seen) || leftUntold(request, words, seen) || leftBlank(words, seen)
                 || leftUnwritten(request, seen) { return .unseen }
@@ -641,6 +678,9 @@ extension EndCheck.Doubt {
         case .nothingChanged:
             "Your click changed nothing on the screen. A switch may already be as asked: look before pressing it again. Else do what was asked "
                 + "another way."
+        case .openOrderUndone:
+            "Nothing has been done: your last answer was only done. The request is an order to open something: a first word like \"abriu\" "
+                + "is \"abre\" heard wrong, not news. Open it. If it is already open in front, or nothing is asked, write only done again."
         case .noTimeOnReminder:
             "The reminder shows no day or hour on this screen yet. Set what the request says in its date and time controls and see it there. If it "
                 + "is there, write only done."
@@ -684,7 +724,7 @@ extension EndCheck.Doubt {
         case let .wrongSum(_, sum):
             appText("A conta não deu certo: o visor não mostra o resultado de \(sum).",
                     "The sum did not come out: the display does not show the result of \(sum).")
-        case .unseen, .offered, .offeredMore:
+        case .openOrderUndone, .unseen, .offered, .offeredMore:
             nil
         case let .partLeft(part):
             SpokenMessages.partNotDone(part.text)
@@ -698,6 +738,7 @@ extension EndCheck.Doubt {
         case let .nothingWritten(pasted): pasted ? "nothing-pasted" : "nothing-typed"
         case .saveStillAsked: "save-still-asked"
         case .nothingChanged: "nothing-changed"
+        case .openOrderUndone: "open-order-undone"
         case .noTimeOnReminder: "no-time-on-reminder"
         case .unseen: "unseen"
         case .offered: "offered"

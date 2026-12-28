@@ -216,7 +216,12 @@ struct NameMicrophoneWhileLoadingTests {
             await assembly.hasOnly([InstalledApp(displayName: "Calculadora", bundleID: "org.example.Calculator", path: "/usr/bin/true")])
             await assembly.personReturned()
             assembly.applyWake(WakeSettings(isEnabled: name, phrases: ["Versailles"], followUpEnabled: false, preferredLanguages: ["pt-BR"]))
-            if name { try await eventually("it loads, and the microphone is open") { model.gate.isReached && room.isOpen } }
+            if name {
+                try await eventually("it loads, and the microphone is open") { model.gate.isReached && room.isOpen }
+            } else {
+                // The app first listens as the settings saved in this computer say: until that is closed, its sound is what a press takes.
+                await assembly.voiceSession.wake?.controller?.settled()
+            }
         }
 
         var notices: Int { shell.everythingAsked.filter { $0.method == "Notice" }.count }
@@ -305,11 +310,21 @@ struct NameMicrophoneWhileLoadingTests {
         let app = try await App(fails: true)
         app.model.gate.open()
         try await eventually("the person is told") { app.notices == 1 }
+        let wake = try app.wake
+        // Whether it would be said after a request: not while it counts as said.
+        func isStillToSay() -> Bool {
+            var notice = wake.notListening
+            notice.aRequestEnded()
+            return notice.reason(.recognizerFailed, isSolvingItself: false) != nil
+        }
+        // The listening can come to rest before its own failure shows, with nothing wrong as far as it knows.
+        wake.tellNotListening()
+        try await eventually("what was said is forgotten") { isStillToSay() }
         // What would say it after a request.
-        try app.wake.notListening.aRequestEnded()
-        try app.wake.status.unavailability = .recognizerFailed
-        try app.wake.tellNotListening()
-        try await Task.sleep(for: .milliseconds(500))
+        wake.notListening.aRequestEnded()
+        wake.status.unavailability = .recognizerFailed
+        wake.tellNotListening()
+        try await eventually("it counts as said again") { !isStillToSay() }
         #expect(app.notices == 1)
         // Tried again with the next microphone.
         await app.assembly.personLeft()

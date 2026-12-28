@@ -42,14 +42,17 @@ final class AppleSpeechVoiceResolver: Sendable {
     private let listVoices: @Sendable () -> [AVSpeechSynthesisVoice]
     private let observer: OSAllocatedUnfairLock<VoiceObserverToken?>
     private let notificationCenter: NotificationCenter
+    private let clock: any Clock<Duration>
 
     init(
         listVoices: @escaping @Sendable () -> [AVSpeechSynthesisVoice] = { AVSpeechSynthesisVoice.speechVoices() },
-        notificationCenter: NotificationCenter = .default
+        notificationCenter: NotificationCenter = .default,
+        clock: any Clock<Duration> = SuspendingClock()
     ) {
         self.listVoices = listVoices
         observer = OSAllocatedUnfairLock(initialState: nil)
         self.notificationCenter = notificationCenter
+        self.clock = clock
         let token = notificationCenter.addObserver(
             forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification,
             object: nil,
@@ -107,9 +110,8 @@ final class AppleSpeechVoiceResolver: Sendable {
                 let voices = listVoices()
                 self?.finishLookup(id: lookup.id, generation: lookup.generation, voices: voices, timedOut: false)
             }
-            let nanoseconds = timeout.components.seconds * 1_000_000_000
-                + timeout.components.attoseconds / 1_000_000_000
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .nanoseconds(Int(nanoseconds))) { [weak self] in
+            Task.detached(priority: .userInitiated) { [clock, weak self] in
+                try? await clock.sleep(for: timeout)
                 self?.finishLookup(id: lookup.id, generation: lookup.generation, voices: nil, timedOut: true)
             }
         }

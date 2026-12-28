@@ -10,15 +10,20 @@ struct QuietWatchTests {
     private final class Playback: MediaPlaybackProbing, @unchecked Sendable {
         private let lock = NSLock()
         private var playing = true
-        private var call: Bool?, asked = 0
+        private var call: Bool?, asked = 0, slowness: (@Sendable () -> Void)?
+        /// Each reading of the sound takes this.
+        func takes(_ time: @escaping @Sendable () -> Void) { lock.withLock { slowness = time } }
         var looks: Int { lock.withLock { asked } }
-        init(call: Bool? = false) { self.call = call }
+        /// False of a system that never tells, as macOS before 14.2.
+        let saysWhatPlays: Bool
+        init(call: Bool? = false, saysWhatPlays: Bool = true) { (self.call, self.saysWhatPlays) = (call, saysWhatPlays) }
         func start() { lock.withLock { playing = true } }
         func stop() { lock.withLock { playing = false } }
         func hangUp() { lock.withLock { call = false } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
         func isAnySoundPlaying() async -> Bool? {
-            lock.withLock {
+            lock.withLock { slowness }?()
+            return lock.withLock {
                 asked += 1
                 return playing
             }
@@ -43,6 +48,18 @@ struct QuietWatchTests {
         await watch.look()
         time.advance(by: .seconds(6))
         #expect(await watch.during(Self.said(saidAgo, .seconds(5), by: time)).sound == sound)
+    }
+
+    @Test("a reading that comes late is one nobody made of what was said meanwhile", arguments: [
+        (Duration.milliseconds(100), AnswerGate.Sign.no), (.milliseconds(600), .unseen),
+    ])
+    func comesLate(reading: Duration, sound: AnswerGate.Sign) async {
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, now: time.source.now)
+        playback.stop()
+        playback.takes { time.advance(by: reading) }
+        await watch.look()
+        await watch.look()
+        #expect(await watch.during(Self.said(reading, by: time)).sound == sound)
     }
 
     @Test("what began to play after the last word says nothing of an answer that comes late", arguments: [
@@ -172,16 +189,18 @@ struct QuietWatchTests {
         let playback = Playback(), silencer = Silencer(playback, .impossible), watch = QuietWatch(playback, silencer: silencer)
         for _ in 1...4 { #expect(await watch.obstacle() == .mayBeTheComputer) }
         #expect(await silencer.silent.count == 1)
-        let unknown = Playback(call: nil)
+        let unknown = Playback(call: nil, saysWhatPlays: false), unread = Playback(call: nil)
         unknown.stop()
+        unread.stop()
         #expect(await QuietWatch(unknown).obstacle() == .onlyWithTheShortcut)
+        #expect(await QuietWatch(unread).obstacle() == .cannotTell)
     }
 
     @Test("an answer may be from a call while one is heard, with no sound too, and when nobody can tell", arguments: [
-        (true as Bool?, AnswerGate.Sign.yes), (nil, .unknown), (false, .no),
+        (true as Bool?, AnswerGate.Sign.yes, true), (nil, .unknown, false), (nil, .unseen, true), (false, .no, true),
     ])
-    func fromACall(call: Bool?, sign: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(call: call), watch = QuietWatch(playback, longestPause: .seconds(60), now: time.source.now)
+    func fromACall(call: Bool?, sign: AnswerGate.Sign, saysWhatPlays: Bool) async {
+        let time = ManualTimeSource(), playback = Playback(call: call, saysWhatPlays: saysWhatPlays), watch = QuietWatch(playback, longestPause: .seconds(60), now: time.source.now)
         playback.stop()
         await watch.look()
         time.advance(by: .seconds(1))

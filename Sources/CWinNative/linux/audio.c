@@ -140,7 +140,7 @@ int versailles_win_default_microphone_info(char *id, int capacity, int *kind, in
 
 int versailles_win_has_microphone(void) { return versailles_win_default_microphone_info(NULL, 0, NULL, NULL, NULL, NULL); }
 
-typedef struct { uint32_t *pids; int capacity, count, audible_only; } Processes;
+typedef struct { uint32_t *pids; int capacity, count, audible_only; uint32_t silent[64]; int silent_count; } Processes;
 
 static void add_process(Processes *found, pa_proplist *properties) {
     const char *text = pa_proplist_gets(properties, PA_PROP_APPLICATION_PROCESS_ID);
@@ -153,14 +153,39 @@ static int is_audible(const pa_sink_input_info *info) {
     return !info->corked && !info->mute && !(info->has_volume && pa_cvolume_is_muted(&info->volume));
 }
 
+// Whether there is a device behind it. The outputs that programs make have none, though the server may call them hardware.
+static int is_a_device(const pa_sink_info *info) {
+    const char *api = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_API);
+    return (info->flags & PA_SINK_HARDWARE) && api && (strncmp(api, "alsa", 4) == 0 || strncmp(api, "bluez", 5) == 0);
+}
+
+// Devices muted or with the volume at zero: what plays there does not reach the room. One that does not fit counts as heard,
+// as does any other output, which may feed one that plays on. What an output says it is does not count: who said the words
+// is measured there too.
+static void on_silent_sink(pa_context *context, const pa_sink_info *info, int end, void *data) {
+    (void)context;
+    Processes *found = data;
+    if (end || !info || !is_a_device(info) || (!info->mute && !pa_cvolume_is_muted(&info->volume))) return;
+    if (found->silent_count < (int)(sizeof found->silent / sizeof *found->silent)) found->silent[found->silent_count++] = info->index;
+}
+
+static int is_silent_sink(const Processes *found, uint32_t sink) {
+    for (int i = 0; i < found->silent_count; i++) if (found->silent[i] == sink) return 1;
+    return 0;
+}
+
+// The sounds of clicks and warnings are nobody's music.
+static int is_a_warning(const pa_sink_input_info *info) {
+    const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
+    return role && strcmp(role, "event") == 0;
+}
+
 static void on_player(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
     (void)context;
     Processes *found = data;
     if (end || !info || info->corked) return;
     if (found->audible_only && !is_audible(info)) return;
-    // The sounds of clicks and warnings are nobody's music.
-    const char *role = pa_proplist_gets(info->proplist, PA_PROP_MEDIA_ROLE);
-    if (!role || strcmp(role, "event") != 0) add_process(found, info->proplist);
+    if (!is_silent_sink(found, info->sink) && !is_a_warning(info)) add_process(found, info->proplist);
 }
 
 static void on_listener(pa_context *context, const pa_source_output_info *info, int end, void *data) {
@@ -172,6 +197,7 @@ int versailles_win_audio_processes(int capturing, int audible_only, uint32_t *pi
     Server server = {0};
     if (!enter(&server)) return -1;
     Processes found = {.pids = pids, .capacity = capacity, .audible_only = audible_only};
+    if (!capturing && audible_only > 1) finish(&server, pa_context_get_sink_info_list(server.context, on_silent_sink, &found));
     const int done = finish(&server, capturing
         ? pa_context_get_source_output_info_list(server.context, on_listener, &found)
         : pa_context_get_sink_input_info_list(server.context, on_player, &found));
@@ -179,7 +205,7 @@ int versailles_win_audio_processes(int capturing, int audible_only, uint32_t *pi
     return done ? found.count : -1;
 }
 
-typedef struct { pa_cvolume volume; int found, muted, headphones; } Output;
+typedef struct { pa_cvolume volume; uint32_t index; int found, muted, headphones; } Output;
 
 static int is_headphones(const pa_sink_info *info) {
     const char *shape = pa_proplist_gets(info->proplist, PA_PROP_DEVICE_FORM_FACTOR);
@@ -193,6 +219,7 @@ static void on_sink(pa_context *context, const pa_sink_info *info, int end, void
     Output *output = data;
     if (end || !info) return;
     output->volume = info->volume;
+    output->index = info->index;
     output->muted = info->mute;
     output->headphones = is_headphones(info);
     output->found = 1;
@@ -286,7 +313,10 @@ typedef struct {
     int look, chosen;
     int64_t quiet_since;
     float volume;
-    int loudspeaker;
+    int loudspeaker, outputs;
+    // The usual output as it was last told, whether it says it is for the ears, and how many times either changed.
+    char usual[256];
+    int usual_is_for_the_ears, changes;
     // What played and waits for its echo, and what was heard and waits for what played.
     float left[KEPT], right[KEPT];
     int16_t heard[PATIENCE + BLOCK];
@@ -305,15 +335,33 @@ static void on_change(pa_context *context, pa_subscription_event_type_t type, ui
     if (of == PA_SUBSCRIPTION_EVENT_SOURCE || of == PA_SUBSCRIPTION_EVENT_SERVER) played->chosen = 1;
 }
 
+// The outputs that something plays on now, warnings left out, and whether anything at all does.
+typedef struct { uint32_t sinks[64]; int count, any, is_full; } Sounding;
+
 static void on_sound(pa_context *context, const pa_sink_input_info *info, int end, void *data) {
     (void)context;
-    if (!end && info && is_audible(info)) *(int *)data = 1;
+    Sounding *sounding = data;
+    if (end || !info || !is_audible(info)) return;
+    sounding->any = 1;
+    if (is_a_warning(info)) return;
+    if (sounding->count < (int)(sizeof sounding->sinks / sizeof *sounding->sinks)) sounding->sinks[sounding->count++] = info->sink;
+    else sounding->is_full = 1;
+}
+
+// Whether something is heard in the room that does not go through `chosen`.
+static int plays_elsewhere(Server *server, const Sounding *sounding, const Output *chosen) {
+    Processes outputs = {0};
+    finish(server, pa_context_get_sink_info_list(server->context, on_silent_sink, &outputs));
+    if (sounding->is_full) return 1;
+    for (int i = 0; i < sounding->count; i++)
+        if ((!chosen->found || sounding->sinks[i] != chosen->index) && !is_silent_sink(&outputs, sounding->sinks[i])) return 1;
+    return 0;
 }
 
 // The oldest that waits goes on.
 static void go_on(Input *input, Played *played, int is_compared) {
     input->calls.on_block(played->heard, is_compared ? played->left : NULL, is_compared ? played->right : NULL, played->volume,
-                    played->stream ? played->loudspeaker : 0, played->ended[0], input->context);
+                    played->stream ? played->loudspeaker : 0, played->outputs, played->ended[0], input->context);
     if (is_compared) {
         played->played -= BLOCK;
         memmove(played->left, played->left + BLOCK, played->played * sizeof(float));
@@ -338,12 +386,27 @@ static void stop_comparing(Played *played) {
 static void look_at_what_plays(Server *server, Played *played) {
     Defaults defaults = {0};
     Output output = {0};
-    int sounds = 0;
-    finish(server, pa_context_get_sink_input_info_list(server->context, on_sound, &sounds));
-    if (sounds) find_defaults(&defaults);
+    Sounding sounding = {0};
+    const int is_told = finish(server, pa_context_get_sink_input_info_list(server->context, on_sound, &sounding));
+    if (sounding.any) find_defaults(&defaults);
     if (defaults.sink[0]) finish(server, pa_context_get_sink_info_by_name(server->context, defaults.sink, on_sink, &output));
+    // A server that does not say may be playing anywhere.
+    const int is_elsewhere = !is_told || (sounding.any && plays_elsewhere(server, &sounding, &output));
+    // Of the ears until another one is chosen: with nothing playing, nobody asks.
+    if (output.found) {
+        if (strcmp(played->usual, defaults.sink) != 0 || played->usual_is_for_the_ears != output.headphones) {
+            ++played->changes;
+            memcpy(played->usual, defaults.sink, sizeof played->usual);
+            played->usual_is_for_the_ears = output.headphones;
+        }
+        played->outputs = played->changes * VERSAILLES_LINUX_AUDIO_OUTPUT_CHANGED | (output.headphones ? VERSAILLES_LINUX_AUDIO_FOR_THE_EARS : 0);
+    } else if (!is_told || sounding.any) {
+        // Something plays and nobody says where.
+        played->outputs &= ~VERSAILLES_LINUX_AUDIO_FOR_THE_EARS;
+    }
+    played->outputs = (played->outputs & ~VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE) | (is_elsewhere ? VERSAILLES_LINUX_AUDIO_PLAYS_ELSEWHERE : 0);
     const float volume = output.found && !output.muted ? (float)pa_sw_volume_to_linear(pa_cvolume_max(&output.volume)) : 0;
-    if (!(volume > 0) || output.headphones) {
+    if (!(volume > 0)) {
         if (played->stream && !played->quiet_since) played->quiet_since = now_ms();
         return;
     }

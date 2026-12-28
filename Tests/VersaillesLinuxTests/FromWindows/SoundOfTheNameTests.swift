@@ -39,4 +39,25 @@ struct SoundOfTheNameTests {
         try Data(repeating: 0x3C, count: Data(contentsOf: Self.weights).count).write(to: file)
         #expect(!SoundOfTheName(file: file).load())
     }
+
+    /// The app goes on by the words alone, and only the log tells why. No path of the person's goes in it.
+    @Test func theLogTellsWhyTheSoundIsNotThere() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let lines = Lines(), file = folder.appendingPathComponent("versailles.f16")
+        #expect(SoundOfTheName.inTheApp(folder.appendingPathComponent("app"), diagnose: { lines.add($0) }) == nil)
+        #expect(!SoundOfTheName(file: file, diagnose: { lines.add($0) }).load())
+        try Data("other".utf8).write(to: file)
+        #expect(!SoundOfTheName(file: file, diagnose: { lines.add($0) }).load())
+        #expect(lines.all == ["missing", "missing", "digest"].map { "name sound unavailable reason=\($0)" })
+    }
+}
+
+/// What was said to the log.
+private final class Lines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var said: [String] = []
+    var all: [String] { lock.withLock { said } }
+    func add(_ line: String) { lock.withLock { said.append(line) } }
 }

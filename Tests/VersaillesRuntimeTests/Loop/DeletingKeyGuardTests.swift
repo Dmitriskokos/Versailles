@@ -86,7 +86,9 @@ private struct Harness {
                 eventBus: EventBus(),
                 userActivity: activity
             ),
-            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50))
+            configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(50)),
+            // The turn's time limit stands still: on a starved machine a turn outlasts it by the real clock.
+            timeSource: ManualTimeSource().source
         )
     }
 

@@ -111,13 +111,14 @@ struct SearchThenOrder: Equatable {
     }
 }
 
-/// Whether the words alone have a way with no model: what is left after a search then takes it.
-protocol LeftoverRouting {
+/// Whether the words alone have a way with no model: what is left after a search then takes it. The app's router
+/// of every system has to answer it, or each leftover is a call to the text model.
+public protocol LeftoverRouting {
     func hasLocalPath(_ transcript: Transcript) -> Bool
 }
 
 extension TurnRouterEngine: LeftoverRouting {
-    func hasLocalPath(_ transcript: Transcript) -> Bool {
+    public func hasLocalPath(_ transcript: Transcript) -> Bool {
         let decision = fastPath.evaluate(transcript: transcript, sessionOpen: true, snapshot: nil, lastActionLine: nil)
         return decision.route == .local && !decision.stop && decision.clarification == nil && decision.remainder == nil
             && (!decision.actions.isEmpty || decision.intent != nil)

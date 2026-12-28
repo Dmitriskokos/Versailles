@@ -31,7 +31,8 @@ extension WindowsSessionAssembly {
     }
 
     func makeExecutor() -> ActionExecutor {
-        ActionExecutor(
+        let playback = stateLock.withLock { test.playback }
+        return ActionExecutor(
             input: input,
             applications: applications,
             accessibility: accessibility,
@@ -42,7 +43,8 @@ extension WindowsSessionAssembly {
             pointerTrail: pointerTrail,
             menuCommand: WindowsMenuCommand(),
             style: { ActionStyle.load() },
-            logSink: StderrLogSink()
+            logSink: StderrLogSink(),
+            mediaPlayback: playback ?? CoreAudioPlaybackProbe()
         )
     }
 

@@ -19,6 +19,10 @@ final class AccessibilityBus: Sendable {
     /// A sweep can outlive the wait for it. Leave room for the checks just before a click.
     @TaskLocal static var sweeping = false
     static var atOnce: Int { sweeping ? 20 : 300 }
+    /// Told when a question runs out of time, for who has to know that all it asked was answered.
+    @TaskLocal private static var silence: Silence?
+
+    private final class Silence: Sendable { let heard = Atomic(false) }
 
     private actor Connection {
         private var opening: Task<SessionBus, Error>?
@@ -87,7 +91,12 @@ final class AccessibilityBus: Sendable {
 
     func ask(_ object: Accessible, _ interface: String, _ method: String, _ arguments: [BusArgument] = [],
                      timeout: Duration = .seconds(1)) async throws -> BusValue {
-        try await connection.bus().call(object.program, object.path, interface, method, arguments, timeout: timeout)
+        do {
+            return try await connection.bus().call(object.program, object.path, interface, method, arguments, timeout: timeout)
+        } catch let error as VersaillesError {
+            if case .system(_, SessionBus.timedOut) = error { Self.silence?.heard.store(true, ordering: .relaxed) }
+            throw error
+        }
     }
 
     func property(_ object: Accessible, _ interface: String, _ name: String) async -> BusValue? {
@@ -270,72 +279,167 @@ final class AccessibilityBus: Sendable {
         var unread = false
     }
 
+    /// Where a reading is. A sweep keeps it, to go on from there.
+    private struct Walk: Sendable {
+        /// In the order they were read, level by level, and the scale of the page each is in, nil outside of pages.
+        var nodes: [AccessibleNode]
+        var pages: [Double?]
+        /// Read, with what they hold not asked for yet.
+        var next = [0]
+        /// Told of by their parents and not read yet.
+        var asked: ArraySlice<(parent: Int, object: Accessible)> = []
+        /// Met so far, by a sweep: it goes as deep as there is something, also in a program that lists what is around it.
+        var seen: Set<Accessible>
+        /// How many of the nodes have their words.
+        var filled = 0
+        var unread = false, leftOut = false
+        /// A question ran out of time, also the second time: something here was not read.
+        var missed = false
+    }
+
+    /// The sweeps that are not over, oldest first: of the page in front and of the one the person just left.
+    private let sweeps = Mutex<[(id: UUID, walk: Walk)]>([])
+
+    /// Asks again when a question ran out of time. `missed`: one did both times. Only a sweep cares.
+    private func answered<Answer: Sendable>(_ isSweep: Bool, _ ask: () async -> Answer) async -> (answer: Answer, missed: Bool) {
+        guard isSweep else { return (await ask(), false) }
+        var again = false
+        while true {
+            let silence = Silence()
+            let answer = await Self.$silence.withValue(silence) { await ask() }
+            let isSilent = silence.heard.load(ordering: .relaxed) && !Task.isCancelled
+            if !isSilent || again { return (answer, isSilent) }
+            again = true
+        }
+    }
+
     /// Reads a window level by level.
     /// - Parameter maxInPage: how many elements of web pages, apart from the limit of the others.
     /// - Parameter isEnlarged: some screen shows everything larger; see `scale(ofPage:in:)`.
     /// - Parameter onlyPlaces: neither what the elements say nor the cells of the long lists and of the sheets.
     /// - Parameter pastItsEdges: what says that it shows is read wherever it says that it is.
     /// - Parameter listing: of a program that gives one, not to ask again what it says.
+    /// - Parameter sweep: of a reading of everything, seen or not, that goes on a part at a time (`AccessibilityQuery.sweep`). The limits are
+    ///   of each part, nothing is left out for them, and what comes is all that was read since the first. `truncated` until nothing is left.
     func tree(from root: Accessible, maxElements: Int, maxInPage: Int? = nil, maxDepth: Int, includeOffscreen: Bool, isEnlarged: Bool,
-              onlyPlaces: Bool = false, pastItsEdges: Bool = false, listing: AccessibleListing? = nil) async -> Tree {
-        guard let first = await outline(root, parent: nil, depth: 0, listed: listing?.items[root]) else { return Tree() }
+              onlyPlaces: Bool = false, pastItsEdges: Bool = false, listing: AccessibleListing? = nil, sweep: UUID? = nil) async -> Tree {
+        let isSweep = sweep != nil
+        let kept = sweep.flatMap { id in
+            sweeps.withLock { kept in kept.firstIndex { $0.id == id }.map { kept.remove(at: $0).walk } }
+        }.flatMap { $0.nodes[0].object == root ? $0 : nil }
+        var walk: Walk
+        var left = maxElements, leftInPage = maxInPage ?? maxElements
+        if let kept {
+            walk = kept
+        } else {
+            let (first, missed) = await answered(isSweep) { await outline(root, parent: nil, depth: 0, listed: listing?.items[root]) }
+            guard let first else { return Tree() }
+            walk = Walk(nodes: [first], pages: [first.role == AccessibleKind.webDocument ? 1 : nil], seen: [root], missed: missed)
+            left -= 1
+        }
         var tree = Tree()
-        // The scale of the page each is in, nil outside of pages.
-        var nodes = [first], pages: [Double?] = [first.role == AccessibleKind.webDocument ? 1 : nil], level = [0]
-        var left = maxElements - 1, leftInPage = maxInPage ?? maxElements
-        let area = pastItsEdges ? nil : first.extents
-        while !level.isEmpty, nodes[level[0]].depth < maxDepth {
-            var next: [Int] = []
-            let families = await together(level) { [nodes] index -> (Int, [Accessible]?) in
-                if let listing { return (index, listing.children[nodes[index].object] ?? []) }
-                return (index, await self.contents(of: nodes[index], in: area, withCells: !onlyPlaces))
-            }
-            tree.unread = tree.unread || families.contains { $0.1 == nil }
-            let asked = families.flatMap { parent, children in (children ?? []).map { (parent, $0) } }
-            let depth = nodes[level[0]].depth + 1
-            for start in stride(from: 0, to: asked.count, by: Self.atOnce) {
-                guard left > 0 || leftInPage > 0, !Task.isCancelled else { tree.truncated = true; break }
-                let part = Array(asked[start..<min(asked.count, start + Self.atOnce)])
-                let read = await together(part) { [nodes] in
-                    await self.outline($0.1, parent: $0.0, depth: depth,
-                                       hiddenToo: Self.readsHiddenChildren(includeOffscreen: includeOffscreen, onlyPlaces: onlyPlaces,
-                                                                          parentRole: nodes[$0.0].role),
-                                       listed: listing?.items[$0.1])
+        let area = pastItsEdges ? nil : walk.nodes[0].extents
+        // A sweep that nobody waits for keeps only what was read whole: the group under way is asked again.
+        func isCalledOff() -> Bool { isSweep && Task.isCancelled }
+        while !isCalledOff() {
+            if walk.asked.isEmpty {
+                let level = walk.next
+                guard !level.isEmpty, walk.nodes[level[0]].depth < maxDepth else { break }
+                let (families, missed) = await answered(isSweep) {
+                    await together(level) { [nodes = walk.nodes] index -> (Int, [Accessible]?) in
+                        if let listing { return (index, listing.children[nodes[index].object] ?? []) }
+                        return (index, await self.contents(of: nodes[index], in: area, withCells: !onlyPlaces))
+                    }
                 }
-                tree.unread = tree.unread || read.contains { $0 == nil }
-                for case var node? in read {
-                    let scale = pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
-                        : isEnlarged ? Self.scale(ofPage: node.extents, in: nodes[node.parent!].extents) : 1)
-                    let page = scale != nil
-                    if isEnlarged, node.role == AccessibleKind.webDocument, node.extents == nil || nodes[node.parent!].extents == nil { tree.unread = true }
-                    if nodes[node.parent!].role == AccessibleKind.document { node.states.set(.focused, false) }
-                    if let scale { node.extents = node.extents?.divided(by: scale) }
-                    if !includeOffscreen, isOffscreen(node, in: area) {
-                        // A tab the strip has no room for is still asked for, by its name or its number. It is apart from the limit: with
-                        // some left out, another would be taken for the last one.
-                        if Self.keepsOffscreenTab(onlyPlaces: onlyPlaces, isInPage: page, node: node, parent: nodes[node.parent!]) {
-                            nodes.append(node)
-                            pages.append(nil)
-                            continue
-                        }
-                        tree.leftOutOffscreen = tree.leftOutOffscreen || (page && node.states.contains(.visible))
+                if isCalledOff() { break }
+                walk.next = []
+                walk.missed = walk.missed || missed
+                walk.unread = walk.unread || families.contains { $0.1 == nil }
+                var asked = families.flatMap { parent, children in (children ?? []).map { (parent: parent, object: $0) } }
+                if isSweep { asked = asked.filter { walk.seen.insert($0.object).inserted } }
+                walk.asked = asked[...]
+                continue
+            }
+            let hasRoom = isSweep ? left > 0 && leftInPage > 0 : left > 0 || leftInPage > 0
+            guard hasRoom, !Task.isCancelled else {
+                tree.truncated = true
+                // The next part of a sweep goes on from here; any other reading leaves the rest.
+                if isSweep { break }
+                walk.asked = []
+                continue
+            }
+            let part = Array(walk.asked.prefix(Self.atOnce))
+            let (read, missed) = await answered(isSweep) {
+                await together(part) { [nodes = walk.nodes] in
+                    await self.outline($0.object, parent: $0.parent, depth: nodes[$0.parent].depth + 1,
+                                       hiddenToo: Self.readsHiddenChildren(includeOffscreen: includeOffscreen, onlyPlaces: onlyPlaces,
+                                                                          parentRole: nodes[$0.parent].role),
+                                       listed: listing?.items[$0.object])
+                }
+            }
+            if isCalledOff() { break }
+            walk.asked.removeFirst(part.count)
+            walk.missed = walk.missed || missed
+            walk.unread = walk.unread || read.contains { $0 == nil }
+            for case var node? in read {
+                let scale = walk.pages[node.parent!] ?? (node.role != AccessibleKind.webDocument ? nil
+                    : isEnlarged ? Self.scale(ofPage: node.extents, in: walk.nodes[node.parent!].extents) : 1)
+                let page = scale != nil
+                if isEnlarged, node.role == AccessibleKind.webDocument, node.extents == nil || walk.nodes[node.parent!].extents == nil {
+                    walk.unread = true
+                }
+                if walk.nodes[node.parent!].role == AccessibleKind.document { node.states.set(.focused, false) }
+                if let scale { node.extents = node.extents?.divided(by: scale) }
+                if !includeOffscreen, isOffscreen(node, in: area) {
+                    // A tab the strip has no room for is still asked for, by its name or its number. It is apart from the limit: with
+                    // some left out, another would be taken for the last one.
+                    if Self.keepsOffscreenTab(onlyPlaces: onlyPlaces, isInPage: page, node: node, parent: walk.nodes[node.parent!]) {
+                        walk.nodes.append(node)
+                        walk.pages.append(nil)
                         continue
                     }
-                    guard page ? leftInPage > 0 : left > 0 else { tree.truncated = true; continue }
-                    if page { leftInPage -= 1 } else { left -= 1 }
-                    next.append(nodes.count)
-                    nodes.append(node)
-                    pages.append(scale)
+                    walk.leftOut = walk.leftOut || (page && node.states.contains(.visible))
+                    continue
                 }
+                // What a sweep has read it keeps: the part goes over its limit by less than a group.
+                if !isSweep, !(page ? leftInPage > 0 : left > 0) { tree.truncated = true; continue }
+                if page { leftInPage -= 1 } else { left -= 1 }
+                walk.next.append(walk.nodes.count)
+                walk.nodes.append(node)
+                walk.pages.append(scale)
             }
-            level = next
         }
+        tree.leftOutOffscreen = walk.leftOut
         // The last level was not asked what it holds.
-        tree.unread = tree.unread || tree.truncated || !level.isEmpty
-        let filled = onlyPlaces ? nodes : await together(nodes) { await self.filled($0, listed: listing?.items[$0.object]) }
-        tree.nodes = Self.inReadingOrder(filled + nodes.dropFirst(filled.count))
+        tree.unread = walk.unread || tree.truncated || !walk.next.isEmpty
+        if isSweep {
+            // By groups, each kept once it was read whole.
+            while walk.filled < walk.nodes.count, !Task.isCancelled {
+                let group = walk.filled..<min(walk.nodes.count, walk.filled + Self.atOnce)
+                let (filled, missed) = await answered(true) {
+                    await together(Array(walk.nodes[group])) { await self.filled($0, listed: listing?.items[$0.object]) }
+                }
+                if Task.isCancelled { break }
+                walk.nodes.replaceSubrange(group, with: filled)
+                walk.filled = group.upperBound
+                walk.missed = walk.missed || missed
+            }
+        } else if !onlyPlaces {
+            let filled = await together(walk.nodes) { await self.filled($0, listed: listing?.items[$0.object]) }
+            walk.nodes = filled + walk.nodes.dropFirst(filled.count)
+        }
+        tree.nodes = Self.inReadingOrder(walk.nodes)
         // A question that was cancelled is not told apart from one with nothing to say.
         if Self.sweeping, Task.isCancelled { tree.truncated = true }
+        if let sweep {
+            tree.truncated = !walk.asked.isEmpty || !walk.next.isEmpty || walk.filled < walk.nodes.count || walk.missed || Task.isCancelled
+            if tree.truncated {
+                sweeps.withLock { kept in
+                    kept.append((sweep, walk))
+                    if kept.count > 2 { kept.removeFirst() }
+                }
+            }
+        }
         return tree
     }
 

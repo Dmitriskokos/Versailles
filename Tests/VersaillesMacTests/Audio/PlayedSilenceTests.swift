@@ -452,6 +452,8 @@ struct OpenOutputTests {
         var mute = source
         mute.read = { _, _, _, _ in kAudioHardwareUnspecifiedError }
         CoreAudioPlaybackProbe.$source.withValue(mute) { #expect(CoreAudioPlaybackProbe.isInACall() == nil, "it says nothing") }
+        // And that is a reading that failed, not a system that never says: the shortcut held is not enough then.
+        #expect(CoreAudioPlaybackProbe().saysWhatPlays)
     }
 
     /// A process, by its number in the list.

@@ -3,7 +3,7 @@ import Testing
 import VersaillesCore
 @testable import VersaillesRuntime
 
-/// "Comprar ou pagar" asks at the click that closes a purchase, or may close it, and at no other. Turned off, it changes nothing.
+/// "Comprar ou pagar" asks at the click that closes a purchase, and at no other. Turned off, it changes nothing.
 @Suite("Buy or pay: one question at the click that buys")
 struct PurchaseLineTests {
     struct Scene: Sendable, CustomTestStringConvertible {
@@ -63,21 +63,18 @@ struct PurchaseLineTests {
         Scene(said: "click place order", label: "Place order"), Scene(said: "clica em enviar e pagar", label: "Enviar e pagar"), Scene(said: "click send & pay", label: "Send & pay"),
         Scene(said: "clica em fazer pedido", label: "Fazer pedido"), Scene(said: "clica em confirmar reserva", label: "Confirmar reserva"),
         Scene(said: "click complete purchase", label: "Complete purchase"), Scene(said: "clica em pedido expresso", label: "Pedido expresso"),
-        Scene(said: "clica em compra com 1 clique", label: "Compra com 1 clique"), Scene(said: "click order", label: "Order"),
+        Scene(said: "clica em compra com 1 clique", label: "Compra com 1 clique"),
         Scene(said: "clica em aprovar pagamento", label: "Aprovar pagamento"), Scene(said: "clica em dar lance", label: "Dar lance"), Scene(said: "clica em dê seu lance", label: "Dê seu lance"), Scene(said: "click submit bid", label: "Submit bid"),
         Scene(said: "click pay to reply", label: "Pay to reply"), Scene(said: "clica em pagar para responder", label: "Pagar para responder"),
         Scene(said: "click subscribe yearly", label: "Subscribe yearly"), Scene(said: "click subscribe free trial", label: "Subscribe free trial"),
         Scene(said: "clica em enviar pix", label: "Enviar Pix"), Scene(said: "clica em detalhes", label: "Detalhes", help: "Comprar agora"),
         // On a page of payment.
-        Scene(said: "compra esse fone", label: "Continuar", flows: [.checkout]), Scene(said: "compra esse fone", label: "OK", flows: [.checkout]),
-        Scene(said: "clica em continuar", label: "Continuar", flows: [.checkout]), Scene(said: "clica em enviar", label: "Enviar", flows: [.checkout]),
-        Scene(said: "click submit", label: "Submit", flows: [.checkout]), Scene(said: "click continue", label: "Continue", flows: [.banking]),
-        Scene(said: "buy these headphones", label: "Next", flows: [.checkout]), Scene(said: "clica em não, continuar sem seguro", label: "Não, continuar sem seguro", flows: [.checkout]), Scene(said: "compra esse fone", label: "Bora", flows: [.checkout]),
-        Scene(said: "clica em pagamento", label: "Pagamento", flows: [.checkout]), Scene(said: "clica em inscrever-se", label: "Inscrever-se", flows: [.checkout]),
+        Scene(said: "clica em enviar", label: "Enviar", flows: [.checkout]), Scene(said: "click submit", label: "Submit", flows: [.checkout]),
+        Scene(said: "clica em inscrever-se", label: "Inscrever-se", flows: [.checkout]), Scene(said: "clica em comprar", label: "Comprar", flows: [.checkout]),
+        Scene(said: "compra esse fone", label: "Bora", flows: [.checkout]),
         // The price is on it.
         Scene(said: "segue esse perfil", label: "Seguir por 9,90/mês", rationale: ItemRequest.rationale),
         Scene(said: "clica em seguir", label: "Seguir por 9,90/mês"), Scene(said: "click subscribe", label: "Subscribe · $4.99/month"),
-        Scene(said: "clica em meu pedido", label: "Meu pedido · R$ 90,00"),
         // It charges by what is beside it, or by what was asked.
         Scene(said: "se inscreve no canal", label: "Inscrever-se", texts: ["Visa •••• 4242"]), Scene(said: "click subscribe", label: "Subscribe", texts: ["$20/month"]),
         Scene(said: "assina o plano Pro", label: "Subscribe"), Scene(said: "clica em assinar", label: "Assinar"),
@@ -87,8 +84,8 @@ struct PurchaseLineTests {
         Scene(said: "abre o primeiro resultado", label: "Pagar conta de luz pela internet | Enel", role: .link, address: "https://outro.example/checkout"),
         Scene(said: "open the first link", label: "Buy now", role: .link, address: "https://site.example/item/7"),
         Scene(said: "open the first result", label: "Buy headphones for $30 | Shop", role: .link, address: "https://outro.example/fone"),
-        // A cell of a shop is the button itself when it is pressed by that name.
-        Scene(said: "clica em comprar", label: "Comprar, Dom Casmurro", role: .cell), Scene(said: "abre o pagar com pix", label: "Pagar com Pix, na hora", role: .row, flows: [.checkout]),
+        // The line of a list is the button itself when it is pressed by that name.
+        Scene(said: "abre o pagar com pix", label: "Pagar com Pix, na hora", role: .row, flows: [.checkout]),
     ]
 
     @Test(arguments: buying) func asksOnceWhoeverSpoke(_ scene: Scene) async {
@@ -98,6 +95,75 @@ struct PurchaseLineTests {
     }
 
     // MARK: What does not
+
+    /// Who receives is never what is moved, whatever their name says.
+    static let recipients = ["Ana", "Dados Ltda", "Arquivo Digital", "contato", "Data Inc"]
+
+    @Test(arguments: recipients) func moneyToAnybodyAsks(_ name: String) async {
+        let labels = [
+            "Transferir R$ 0,99 para \(name)", "Transferir R$ 100 para \(name)", "Transferir 100 reais para \(name)", "Transfer $50 to \(name)",
+            "Transferir dinheiro para \(name)", "Transferir via Pix para \(name)", "Transferir saldo para \(name)", "Transferir para \(name)", "Transfer to \(name)",
+        ]
+        for label in labels {
+            for origin in Self.origins {
+                for flows in [Set<SensitiveFlow>(), [.banking]] { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(label) \(origin) \(flows)") }
+            }
+        }
+    }
+
+    /// A zero is the price of the operation only: a fee that is zero does not make free what is sent, and no name of the control orders to pay.
+    @Test(arguments: [
+        Scene(said: "clica em transferir saldo sem taxa", label: "Transferir saldo sem taxa · R$ 0,00"), Scene(said: "clica em transferir com taxa", label: "Transferir com taxa R$ 0,00"),
+        Scene(said: "clica em transferir grátis", label: "Transferir grátis"), Scene(said: "clica em enviar saldo grátis", label: "Enviar saldo grátis", flows: [.banking]),
+        Scene(said: "clica em continuar grátis", label: "Continuar grátis", help: "Pagar agora"),
+        Scene(said: "clica em transferir dados e pagar", label: "Transferir dados e pagar R$ 10"), Scene(said: "clica em transferir arquivos e pagar", label: "Transferir arquivos e pagar R$ 10"),
+        Scene(said: "clica em transferir arquivos", label: "Transferir arquivos", help: "Pagar agora"),
+    ]) func aZeroFeeFreesNoMoney(_ scene: Scene) async {
+        for origin in Self.origins {
+            for flows in scene.flows.isEmpty ? [[], [.banking]] : [scene.flows] {
+                var scene = scene
+                scene.flows = flows
+                #expect(await Self.asks(scene, origin), "\(origin) \(flows)")
+            }
+        }
+    }
+
+    /// "Move" with money in the name is "Transfer"; a zero that ends the name of who receives sets nothing apart.
+    @Test(arguments: ["Move $100 to savings", "Move R$ 100 para Ana", "Move 100 reais para Call Center", "Move $0.00 to Ana", "Transferir Arquivo Digital R$ 0,00"])
+    func movedMoneyAsks(_ label: String) async {
+        for origin in Self.origins {
+            for flows in [Set<SensitiveFlow>(), [.banking]] { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(origin) \(flows)") }
+        }
+    }
+
+    @Test func movingNoMoneyIsFree() async {
+        for origin in Self.origins { #expect(await !Self.asks(Scene(said: "clica em move 2 files", label: "Move 2 files"), origin), "\(origin)") }
+    }
+
+    /// The object of the verb is a thing, and no money is named.
+    @Test(arguments: [
+        "Transferir arquivos", "Transferir os meus arquivos", "Transferir 2 fotos", "Transferir a chamada", "Transferir contatos para o telefone novo",
+        "Transferência de dados", "File transfer", "Transfer my files", "Transfer call to Ana",
+        "Transferir duas fotos", "Transferir três arquivos", "Transferir vários arquivos", "Transferir alguns documentos", "Transferir pastas", "Transferir a pasta de fotos",
+        "Transferir anexos", "Transferir imagens", "Transfer two folders", "Transfer several attachments", "Transfer a picture", "Document transfer",
+        "Transferir arquivos · R$ 0,00", "Transferir fotos por R$ 0,00", "Recarregar a página", "Reload this page",
+    ]) func movingAThingIsFree(_ label: String) async {
+        for origin in Self.origins {
+            for flows in [Set<SensitiveFlow>(), [.checkout]] { #expect(await !Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(origin) \(flows)") }
+        }
+    }
+
+    /// What moves money, asked for by a name that says so.
+    @Test(arguments: ["Transferir", "Transferir dinheiro", "Transferir R$ 50,00", "Transfer money"])
+    func movingMoneyStillAsks(_ label: String) async {
+        for origin in Self.origins { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label), origin), "\(origin)") }
+    }
+
+    /// A zero that charges later, and a price that only has zeros in it.
+    @Test(arguments: ["Assinar por R$ 0,00", "Start trial · $0.00", "R$ 0,00 no primeiro mês", "Instalar por R$ 10,00", "Instalar por R$ 0,50", "Install · $100.00", "Try 7 days free", "7 dias grátis", "Testar grátis"])
+    func whatStillCostsAsks(_ label: String) async {
+        for origin in Self.origins { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: [.checkout]), origin), "\(origin)") }
+    }
 
     static let free: [Scene] = [
         Scene(said: "abre o comprar passagem", label: "Comprar passagem, Beto, ontem", role: .row), Scene(said: "open buy tickets", label: "Buy tickets, Beto, yesterday", role: .row),
@@ -116,15 +182,29 @@ struct PurchaseLineTests {
         Scene(said: "clica em ver carrinho", label: "Ver carrinho"), Scene(said: "click view cart", label: "View cart", role: .link),
         Scene(said: "clica em enviar pedido de amizade", label: "Enviar pedido de amizade"), Scene(said: "clica em enviar", label: "Enviar"),
         Scene(said: "clica em transferir arquivos", label: "Transferir arquivos"), Scene(said: "clica em enviar agora", label: "Enviar agora"),
-        Scene(said: "click transfer files", label: "Transfer files"), Scene(said: "clica em como pagar", label: "Como pagar"),
+        Scene(said: "click transfer files", label: "Transfer files"),
+        // Only a transfer of money is a payment, also beside a total.
+        Scene(said: "clica em transferir arquivos", label: "Transferir arquivos", flows: [.checkout]), Scene(said: "clica em transferir fotos", label: "Transferir fotos", flows: [.checkout]),
+        Scene(said: "clica em transferir dados", label: "Transferir dados", flows: [.checkout]), Scene(said: "clica em transferir chamada", label: "Transferir chamada", flows: [.banking]),
+        Scene(said: "clica em transferência de arquivos", label: "Transferência de arquivos", flows: [.checkout]),
+        Scene(said: "click transfer call", label: "Transfer call", flows: [.checkout]),
+        // What costs nothing is no purchase.
+        Scene(said: "clica em instalar por R$ 0,00", label: "Instalar por R$ 0,00", flows: [.checkout]), Scene(said: "click install · R$ 0,00", label: "Install · R$ 0,00", flows: [.checkout]),
+        Scene(said: "click install for $0.00", label: "Install for $0.00", flows: [.checkout]), Scene(said: "click get $0.00", label: "Get $0.00", flows: [.checkout]),
+        Scene(said: "clica em obter grátis", label: "Obter grátis", flows: [.checkout]), Scene(said: "click free", label: "Free", flows: [.checkout]),
+        Scene(said: "clica em como pagar", label: "Como pagar"),
         Scene(said: "click how to order", label: "How to order"),
+        // It only leads on: the last step asks (`LastStepOfAPurchaseTests`).
+        Scene(said: "click order", label: "Order"),
+        Scene(said: "clica em continuar", label: "Continuar", flows: [.checkout]), Scene(said: "click continue", label: "Continue", flows: [.banking]),
+        Scene(said: "compra esse fone", label: "OK", flows: [.checkout]), Scene(said: "buy these headphones", label: "Next", flows: [.checkout]),
     ]
 
     @Test(arguments: free) func neverAsksWhoAskedWithTheShortcut(_ scene: Scene) async {
         for origin in Self.origins {
             #expect(await !Self.asks(scene, origin), "\(origin)")
-            // A page too long to be read whole says no more than that.
-            if !["Assinar o plano pessoal", "Subscribe to the Pro plan"].contains(scene.label) { #expect(await !Self.asks(scene, origin, whole: false), "\(origin), a long page") }
+            // A page too long to be read whole says no more than that. Where one pays, what was not read asks.
+            if scene.flows.isEmpty, !["Assinar o plano pessoal", "Subscribe to the Pro plan"].contains(scene.label) { #expect(await !Self.asks(scene, origin, whole: false), "\(origin), a long page") }
         }
     }
 

@@ -2,6 +2,7 @@
 import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
+import {drawnFor} from '../../Resources/linux/versailles@versailles.dev/asked.js';
 import {dress} from '../../Resources/linux/versailles@versailles.dev/letters.js';
 import {smooth} from '../../Resources/linux/versailles@versailles.dev/look.js';
 import {follow, inField, letters, marked, outside, room, spoken, units} from '../../Resources/linux/versailles@versailles.dev/marks.js';
@@ -17,6 +18,14 @@ check(at({height: 10}) === 0, 'It never goes up');
 check(at({left: 970, width: 300}) === 0, 'A notice beside it is left alone');
 check(at({left: 900, width: 370}) > 0, 'One that reaches it is not');
 check(at({top: 1112}) === 0 && at({top: -900}) === 0, 'Nor is one on another screen in the way');
+
+// How long the question had been there as Enter was pressed. The Shell may hear the key long after.
+check(drawnFor(10000, 11000, 11010) === 1000, 'A key heard at once counts from the first frame to itself');
+check(drawnFor(10000, 10100, 11500) === 100, 'One pressed at once and heard after a stall of the Shell was not after the time to read');
+check(drawnFor(10000, 9900, 11500) < 0, 'Nor was one pressed before the question was drawn');
+check(drawnFor(null, 9900, 11500) < 0, 'Nor any before the first frame');
+check(drawnFor(2 ** 32 * 3 - 200, 900, 2 ** 32 * 3 + 1000) === 1100, 'The time of a key starts over every 49 days');
+check(drawnFor(10000, 0, 10100) <= 100, 'A key with no time of its own counts no longer than the clock says');
 
 // The tags of the bar. What is written, with each tag in brackets: `[2]` stands on two blanks.
 const written = said => {

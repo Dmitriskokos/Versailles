@@ -9,7 +9,10 @@ import VersaillesProviders
 
 /// The snapshot and optional image returned by an `Observer`.
 public struct ObservationUpdate: Sendable {
-    public var snapshot: AccessibilitySnapshot
+    public var snapshot: AccessibilitySnapshot {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var image: ImagePayload?
     public var changeRatio: Double?
     /// Indicates that element references from the previous snapshot should no longer be trusted.
@@ -180,6 +183,12 @@ public struct RoutingContext: Sendable {
     /// What the loop knows of this request and the list does not say, told beside `plannerNote`. Nothing went wrong, so it makes
     /// the model neither think nor see the picture.
     public var plannerHint: String? = nil
+    /// Evidence for the play button that a bare resume would press.
+    var videoPlayback = VideoPlayback.noButton
+    /// The programs a pause of the app is held to (`PendingPause`). Read for a bare "continua" only.
+    var pausedPrograms: Set<Int32>?
+    /// A player of the person that is open. Read only for "continua" said alone.
+    var openPlayer: OpenPlayer?
     /// The line of the last request of an earlier turn, only while `RecentRequest.window` has not passed since it ran:
     /// "mais", "de novo" then do it again. Nil otherwise, and on every round after the first.
     public var recentRequestLine: String? = nil
@@ -323,7 +332,10 @@ public extension TurnRouter {
 /// safety classification (own UI, shell surface, secure field, security dialog and similar)
 /// is derived inside the safety adapter so upstream wiring cannot silently drop a boolean.
 public struct StepGateContext: Sendable {
-    public var snapshot: AccessibilitySnapshot?
+    public var snapshot: AccessibilitySnapshot? {
+        didSet { reading = GateReading() }
+    }
+    var reading = GateReading()
     public var focusedApp: AppRef?
     public var elementOwner: AppRef?
     public var focusedElement: ObservedFocusedElement?
@@ -551,9 +563,15 @@ public protocol StepGate: Sendable {
     /// Whether `step` may act on a screen the model has not seen (`StepByName`): only what nobody is ever asked about, whatever the person
     /// said and chose in Ajustes. Nothing is allowed or recorded by it. A gate that does not tell (the default) lets none.
     func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool
+
+    /// Decides now unless a model step needs the rest of the page. Nil defers the decision until after that wait.
+    func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision?
 }
 
 extension StepGate {
+    public func evaluateBeforePageWait(step: ActionStep, context: StepGateContext) async -> StepGateDecision? {
+        await evaluate(step: step, context: context)
+    }
     public func lineBreaks(typedBy step: ActionStep, context: StepGateContext) async -> LineBreakRule { LineBreakRule() }
     public func runsUnseen(_ step: ActionStep, context: StepGateContext) async -> Bool { false }
 }

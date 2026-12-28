@@ -231,23 +231,28 @@ struct GnomeShell: Sendable {
             throw VersaillesError.system(operation: "capture.memory", code: errno)
         }
         let (ours, theirs) = (ends[0], ends[1])
-        // Whoever writes it down may stop in the middle and keep its end open.
+        // Whoever writes it down may stop in the middle and keep its end open. Until the call is answered, its own time is the one that counts.
+        let answered = OSAllocatedUnfairLock(initialState: false)
         var most = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(ours, SOL_SOCKET, SO_RCVTIMEO, &most, socklen_t(MemoryLayout<timeval>.size))
-        let picture = Task { await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .userInitiated).async {
-                var data = Data(), part = [UInt8](repeating: 0, count: 1 << 18), count = 0
-                repeat {
-                    count = read(ours, &part, part.count)
-                    if count > 0 { data.append(contentsOf: part[..<count]) }
-                } while count > 0 || (count < 0 && errno == EINTR)
-                let isWhole = count == 0
-                close(ours)
-                // Part of a picture is none.
-                done.resume(returning: isWhole ? data : Data())
-            }
-        } }
+        let (whole, done) = AsyncStream<Data>.makeStream()
+        // A thread of its own, started here: waiting its turn behind other work, the reader starts late, the way fills, and the time for who
+        // draws runs out with nobody at the other end.
+        Thread.detachNewThread {
+            var data = Data(), part = [UInt8](repeating: 0, count: 1 << 18), count = 0
+            repeat {
+                count = read(ours, &part, part.count)
+                if count > 0 { data.append(contentsOf: part[..<count]) }
+            } while count > 0 || (count < 0 && (errno == EINTR || (errno == EAGAIN && !answered.withLock { $0 })))
+            let isWhole = count == 0
+            close(ours)
+            // Part of a picture is none.
+            done.yield(isWhole ? data : Data())
+            done.finish()
+        }
+        let picture = Task { await whole.first { _ in true } ?? Data() }
         let written = await Result { try await bus.call(Self.name, Self.path, Self.name, method, arguments, files: [theirs], timeout: .seconds(5)) }
+        answered.withLock { $0 = true }
         // Whoever still has a copy of that end, nothing more comes from it. A picture of a screen is still coming.
         if method == "Picture" || (try? written.get()) == nil { shutdown(theirs, Int32(SHUT_WR)) }
         close(theirs)

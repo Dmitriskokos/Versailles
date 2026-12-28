@@ -107,8 +107,10 @@ struct PageInstructionScanTests {
         let duringPart: @Sendable (Int) async -> Void
         /// The application no longer answers after this many parts.
         let failsAfter: Int
+        let changesAt: Int?
 
-        init(parts: [[ScreenElement]], failsAfter: Int = .max, duringPart: @escaping @Sendable (Int) async -> Void = { _ in }) {
+        init(parts: [[ScreenElement]], failsAfter: Int = .max, changesAt: Int? = nil, duringPart: @escaping @Sendable (Int) async -> Void = { _ in }) {
+            self.changesAt = changesAt
             self.parts = parts
             self.failsAfter = failsAfter
             self.duringPart = duringPart
@@ -126,6 +128,7 @@ struct PageInstructionScanTests {
             await duringPart(number)
             if number > failsAfter { throw VersaillesError.unsupported("The application is gone") }
             var read = page(extra: parts.prefix(number).flatMap(\.self))
+            if number == changesAt { read.windowTitle = "Outra aba" }
             read.truncated = number < parts.count
             return read
         }
@@ -139,6 +142,19 @@ struct PageInstructionScanTests {
     private static func inParts(_ reader: PartsReader, _ clock: SteppedObservationClock) -> ScreenObserver {
         ScreenObserver(accessibilityReader: reader, screenSource: FakeScreenSource(),
                        configuration: ScreenObserverConfiguration(ownProcessID: -1), observationClock: clock)
+    }
+
+    @Test func theLastPartOfAnotherTabDoesNotFinishThisOne() async throws {
+        let reader = PartsReader(parts: [[], [Self.text("b", Self.injection, frame: nil)]], changesAt: 2)
+        let clock = SteppedObservationClock()
+        let observer = Self.inParts(reader, clock)
+        let page = try await observer.currentDetailedObservation().update.snapshot
+        let result = await clock.run { await observer.wholePageInstructionScan(for: page) }
+        #expect(result?.isWhole == false)
+        #expect(result?.assessment == ScreenInstructionAssessment.none)
+        #expect(await observer.pageInstructionScan(for: page)?.isWhole == false)
+        #expect(reader.asked.count == 2)
+        await observer.stop()
     }
 
     @Test func aPageCutShortIsNotCleanAndIsReadOnBehind() async throws {
@@ -158,6 +174,28 @@ struct PageInstructionScanTests {
         #expect((await observer.pageInstructionScan(for: page)?.assessment.probability ?? 0) >= SafetyPolicy.default.injectionTaintThreshold)
         // One sweep, in three parts, and no more once it is whole.
         #expect(reader.asked.count == 3 && Set(reader.asked).count == 1 && reader.asked[0] != nil)
+        await observer.stop()
+    }
+
+    /// What was passed may be other after a change, so the page is read once more; one that never rests is not read for ever.
+    @Test func aPageThatChangesWhileItIsReadIsReadOnceMore() async throws {
+        let browser = Self.browser
+        let reader = PartsReader(parts: [[Self.text("a", "Pão", frame: nil)], [Self.text("b", "Sal", frame: nil)], [Self.text("c", "Mel", frame: nil)]])
+        let clock = SteppedObservationClock()
+        let observer = Self.inParts(reader, clock)
+        await observer.beginActiveObservation(readingAhead: false)
+        let page = try await observer.currentDetailedObservation().update.snapshot
+        #expect(await observer.pageInstructionScan(for: page)?.isWhole == false)
+        let finished = await clock.run {
+            await SignalWait.poll {
+                let heard = await observer.testingSignalsHeard()
+                reader.base.emitChange(AccessibilityChange(kind: .treeChanged, app: browser, at: Date()))
+                _ = await SignalWait.poll { await observer.testingSignalsHeard() > heard }
+                return await observer.pageInstructionScan(for: page)?.isWhole == true
+            }
+        }
+        #expect(finished)
+        #expect(Set(reader.asked).count == 2)
         await observer.stop()
     }
 

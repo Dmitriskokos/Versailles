@@ -40,7 +40,7 @@ enum SignInSystem {
             // The shell brings the browser to the front; without the extension the page still opens, maybe behind. With a browser
             // that opens neither way, the wait goes on with its button to cancel.
             do { try await WindowsApplicationController().open(url: url) } catch {
-                g_app_info_launch_default_for_uri(url.absoluteString, nil, nil)
+                ChildEnvironment.launchDefault(for: url.absoluteString)
             }
         }
         return true

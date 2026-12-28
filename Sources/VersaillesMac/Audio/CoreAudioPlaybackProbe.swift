@@ -42,6 +42,11 @@ public struct CoreAudioPlaybackProbe: MediaPlaybackProbing {
         return Self.processObjects()?.contains { Self.counts(Self.output(of: $0), as: .media) { Self.isMedia($0) } }
     }
 
+    public var saysWhatPlays: Bool {
+        guard #available(macOS 14.2, *) else { return false }
+        return true
+    }
+
     public func isAnySoundPlaying() async -> Bool? { Self.anotherProcessIsAudible() }
 
     public func isInACall() async -> Bool? { Self.isInACall() }

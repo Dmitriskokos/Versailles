@@ -88,7 +88,8 @@ private actor Planned: TurnRouter {
                                           InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
             await assembly.personReturned()
             assembly.applyWake(WakeSettings(isEnabled: name, phrases: ["Versailles"], followUpEnabled: window, followUpSeconds: 60, preferredLanguages: ["pt-BR"]))
-            if name { await goesOn { self.room.isOpen } }
+            // Off too: the app first listens as the settings saved in this computer say, and closes what they opened.
+            if name { await goesOn { self.room.isOpen } } else { await assembly.voiceSession.wake?.controller?.settled() }
         }
 
         var wake: WindowsWakeState { get throws { try #require(assembly.voiceSession.wake) } }
@@ -305,6 +306,30 @@ private actor Planned: TurnRouter {
         app.assembly.applyWake(WakeSettings(isEnabled: false, phrases: ["Versailles"]))
         for _ in 0..<500 where forgotten.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(5)) }
         #expect(forgotten.withLock { $0 } == [[true, false]], "who still listens is spared, and the name no longer does")
+        await app.end()
+    }
+
+    /// The screen going off is no lock: the name stops being heard and what was kept of it goes, until the screen is lit.
+    @Test func aDarkScreenClosesTheMicrophoneOfTheName() async throws {
+        let app = try await App(), locks = app.assembly.voiceSession.locks
+        let forgotten = OSAllocatedUnfairLock(initialState: [Bool]())
+        app.assembly.test.soundForgotten = { [room = app.room] _ in forgotten.withLock { $0.append(room.isOpen) } }
+        app.assembly.heard(.screenDarkened)
+        await app.goesOn { !app.room.isOpen && forgotten.withLock { $0.contains(false) } }
+        #expect(app.assembly.voiceSession.locks == locks)
+        app.assembly.heard(.personReturned)
+        await app.goesOn { app.room.isOpen }
+        #expect(app.room.opens == 2)
+        await app.end()
+    }
+
+    @Test func whatTheSystemSaysClosesTheMicrophoneOfTheNameToo() async throws {
+        let app = try await App()
+        app.assembly.presenceChanged(false)
+        await app.goesOn { !app.room.isOpen }
+        app.assembly.presenceChanged(true)
+        await app.goesOn { app.room.isOpen }
+        #expect(app.room.opens == 2)
         await app.end()
     }
 

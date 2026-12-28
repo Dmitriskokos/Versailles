@@ -11,24 +11,38 @@ final class SoundOfTheName: NameSoundScoring, @unchecked Sendable {
     static let digest = "ecb1ef7e286337cc3f0cd47cfd2880815f6235f5c6d58f0e3f5fdae417ee73da"
 
     private let file: URL
+    private let diagnose: @Sendable (String) -> Void
     private let lock = NSLock()
     private var network: UnsafeMutableRawPointer?
 
-    init(file: URL) { self.file = file }
+    init(file: URL, diagnose: @escaping @Sendable (String) -> Void = { ShortcutTrace.log($0, category: "wake") }) {
+        (self.file, self.diagnose) = (file, diagnose)
+    }
     deinit { versailles_win_name_sound_unload(network) }
 
     /// Beside the program, where the installer puts it. Nil without it: only the words count then.
-    static func inTheApp(_ program: URL? = Bundle.main.executableURL) -> SoundOfTheName? {
+    static func inTheApp(_ program: URL? = Bundle.main.executableURL,
+                         diagnose: @escaping @Sendable (String) -> Void = { ShortcutTrace.log($0, category: "wake") }) -> SoundOfTheName? {
         let folder = developmentResources.map { URL(fileURLWithPath: $0) } ?? program?.deletingLastPathComponent()
-        guard let file = folder?.appendingPathComponent("versailles.f16"), FileManager.default.fileExists(atPath: file.path) else { return nil }
-        return SoundOfTheName(file: file)
+        guard let file = folder?.appendingPathComponent("versailles.f16"), FileManager.default.fileExists(atPath: file.path) else {
+            diagnose("name sound unavailable reason=missing")
+            return nil
+        }
+        return SoundOfTheName(file: file, diagnose: diagnose)
     }
 
     func load() -> Bool {
         lock.withLock {
-            if network == nil, WindowsVoiceModels.sha256(file) == Self.digest, let data = try? Data(contentsOf: file) {
-                network = data.withUnsafeBytes { versailles_win_name_sound_load($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
+            guard network == nil else { return true }
+            guard let digest = WindowsVoiceModels.sha256(file), let data = try? Data(contentsOf: file) else {
+                diagnose("name sound unavailable reason=missing")
+                return false
             }
+            guard digest == Self.digest else {
+                diagnose("name sound unavailable reason=digest")
+                return false
+            }
+            network = data.withUnsafeBytes { versailles_win_name_sound_load($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
             return network != nil
         }
     }

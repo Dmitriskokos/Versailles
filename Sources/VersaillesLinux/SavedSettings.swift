@@ -16,12 +16,19 @@ public enum SavedSettings {
 
     /// Before anything reads or saves a setting.
     public static func check() {
-        check(configFolder.appendingPathComponent(ProcessInfo.processInfo.processName + ".plist"), .standard)
+        check(configFolder.appendingPathComponent(ProcessInfo.processInfo.processName + ".plist"), .standard,
+              ownFolder: configFolder.appendingPathComponent("versailles"))
         areChecked.withLock { $0 = true }
     }
 
     /// Puts aside a `file` that cannot be read, and closes the microphone after each request until the person opens it again in Settings.
-    static func check(_ file: URL, _ defaults: UserDefaults, now: Date = Date()) {
+    /// The settings are the person's own to read: the file 0600 (`UserDefaults` creates it so) and the folder of this app 0700,
+    /// also what an older version left more open. The folder the file is in is everybody's, and is left as it is.
+    static func check(_ file: URL, _ defaults: UserDefaults, ownFolder: URL? = nil, now: Date = Date()) {
+        for (path, permissions) in [(file.path, 0o600), (ownFolder?.path, 0o700)] {
+            guard let path, FileManager.default.fileExists(atPath: path) else { continue }
+            try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+        }
         let isBroken = FileManager.default.fileExists(atPath: file.path) && !isReadable(file)
         if isBroken {
             let aside = file.deletingPathExtension().path + "-unreadable-\(Int(now.timeIntervalSince1970)).plist"

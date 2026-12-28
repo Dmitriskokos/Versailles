@@ -49,6 +49,8 @@ enum DialogText {
             }
             return nil
         }
+        // Another reading numbers all again, except the control it was read around: what holds it is what this one says.
+        let element = element.map { byID[$0.id] ?? $0 }
         guard let dialog = element.flatMap({ item in dialogs.last { holders(of: item, in: $0) != nil } })
             ?? (element?.parent == nil || element?.isFocused == true ? dialogs.last : nil) else { return nil }
         let hasChildren = snapshot.elements.contains { $0.parent == dialog.id }
@@ -60,7 +62,7 @@ enum DialogText {
     private static func words(of elements: [ScreenElement], leavingOut written: Set<String> = []) -> String? {
         let words = elements.flatMap { [$0.title, $0.label, $0.value] }.compactMap { $0 }.filter { !$0.isEmpty }
         var seen = written
-        let text = words.filter { seen.insert($0).inserted }.joined(separator: " ")
+        let text = words.filter { seen.insert($0).inserted }.joined(separator: " \n")
         return text.isEmpty ? nil : String(text.prefix(limit))
     }
 
@@ -128,13 +130,19 @@ enum DialogText {
     /// Whether `element` is inside a dialog, a sheet or a popover of `snapshot`.
     static func holds(_ element: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
         let byID = Dictionary(snapshot.elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var parent = element.parent
+        var parent = (byID[element.id] ?? element).parent
         for _ in 0..<snapshot.elements.count {
             guard let holder = parent.flatMap({ byID[$0] }) else { return false }
             if isDialog(holder) { return true }
             parent = holder.parent
         }
         return false
+    }
+
+    /// The innermost dialog around `button` and all that is in it, in reading order. Nil when it is in none.
+    static func contents(around button: ScreenElement, in snapshot: AccessibilitySnapshot) -> [ScreenElement]? {
+        guard holds(button, in: snapshot) else { return nil }
+        return dialog(around: button, in: snapshot) { _ in true }.map { [$0.itself] + $0.inside.map(\.item) }
     }
 
     static func isDialog(_ element: ScreenElement) -> Bool {

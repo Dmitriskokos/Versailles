@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Glibc
 import VersaillesCore
 import VersaillesPlatform
@@ -19,6 +20,7 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
     private var listenedTo: [Int32: Int] = [:]
     /// Where the keyboard was in the last reading. Asked first, and searched for only when it is not there any more.
     private var lastFocus: Accessible?
+    private let pages = PageIdentities()
 
     /// Every process whose windows count as our own: this one and, for a command typed in a terminal, that terminal.
     public let ownProcessIDs: Set<Int32>
@@ -109,9 +111,10 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         }
         lock.withLock { homes[root.object] = window.id }
         let tree = await AccessibilityBus.$sweeping.withValue(query.sweep != nil) {
+            // A sweep goes as deep as the window goes, a part at a time, each from where the one before stopped.
             await bus.tree(from: root.object, maxElements: max(1, query.maxElements), maxInPage: query.maxShownInPage,
-                           maxDepth: query.maxDepth, includeOffscreen: query.includeOffscreen, isEnlarged: state.isEnlarged,
-                           listing: await bus.listing(of: root.object))
+                           maxDepth: query.sweep == nil ? query.maxDepth : .max, includeOffscreen: query.includeOffscreen,
+                           isEnlarged: state.isEnlarged, listing: await bus.listing(of: root.object), sweep: query.sweep)
         }
         // An answer to say so, not an empty screen, which would look like one to the gate.
         guard !tree.nodes.isEmpty else { throw VersaillesError.system(operation: "accessibility.snapshot", code: 0) }
@@ -129,6 +132,8 @@ public final class LinuxAccessibilityReader: AccessibilityReader, @unchecked Sen
         var snapshot = AccessibilitySnapshot(app: app, windowTitle: window.title, elements: elements, capturedAt: Date(),
                                              truncated: tree.truncated, focusedElement: focus?.id)
         snapshot.offscreenLeftOut = tree.leftOutOffscreen
+        snapshot.documentWindow = window.id
+        snapshot.documentPage = await pages.identity(in: tree, title: window.title, on: bus)
         return snapshot
     }
 
@@ -561,5 +566,29 @@ func uncovered(_ rect: Rect, by cover: Rect) -> [Rect] {
 extension Optional where Wrapped: Sendable {
     func asyncFlatMap<Result>(_ body: (Wrapped) async -> Result?) async -> Result? {
         if let value = self { await body(value) } else { nil }
+    }
+}
+
+/// Which web page a window shows, for the reading of long pages (`ScreenDocument`): its element and address. They are asked
+/// only when the title is another than last time, so a look at a page already known asks nothing.
+final class PageIdentities: Sendable {
+    private let known = Mutex<[Accessible: (title: String, identity: UInt64)]>([:])
+
+    func identity(in tree: AccessibilityBus.Tree, title: String, on bus: AccessibilityBus) async -> UInt64? {
+        guard let page = tree.nodes.first(where: { $0.role == AccessibleKind.webDocument && $0.states.contains(.showing) })?.object
+        else { return nil }
+        if let before = known.withLock({ $0[page] }), before.title == title { return before.identity }
+        // A sweep that goes on holds the states of when it began: the person may have gone to another tab since.
+        guard await bus.states(of: page)?.contains(.showing) == true, let address = await bus.address(of: page),
+              let url = URL(string: address) else { return nil }
+        var hasher = Hasher()
+        hasher.combine(page)
+        hasher.combine(PageAddress.fingerprint(of: url))
+        let identity = UInt64(bitPattern: Int64(hasher.finalize()))
+        known.withLock {
+            if $0.count >= 32 { $0 = [:] }
+            $0[page] = (title, identity)
+        }
+        return identity
     }
 }

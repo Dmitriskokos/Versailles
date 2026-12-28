@@ -189,7 +189,7 @@ final class SessionBus: @unchecked Sendable {
     }
 
     /// `G_IO_ERROR_TIMED_OUT`.
-    private static let timedOut: Int32 = 24
+    static let timedOut: Int32 = 24
 
     /// - Parameter files: descriptors the other program receives a copy of; a `.handle` argument is a place in this list.
     /// - Parameter timeout: from now, also while the loop is busy with something else.

@@ -70,9 +70,9 @@ public enum ComposerNeighborhood {
     /// Whether a button to send, comment, publish, pay or submit belongs to `field`, so that Return there may do the same.
     /// It is one that says so in the field's group, or one without words at the end of the field.
     public static func hasSendButton(for field: ScreenElement, in snapshot: AccessibilitySnapshot) -> Bool {
-        let ancestors = Ancestors(snapshot)
+        let ancestors = Ancestors(snapshot), parents = ancestors.parents(of: field)
         return snapshot.elements.contains { element in
-            guard element.id != field.id, element.isEnabled, couldBeSend(element),
+            guard element.id != field.id, element.isEnabled, couldBeSend(element), !isPageOrWindow(element), !parents.contains(element.id),
                   areNeighbors(element, field, ancestors: ancestors) else { return false }
             let label = SafetyTextAnalysis.visibleLabel(element)
             if label.contains(where: { $0.isLetter || $0.isNumber }) {
@@ -88,9 +88,14 @@ public enum ComposerNeighborhood {
 
     /// The button that Return stands for in the field of `target`, when that button may do more than send: the first command
     /// after the field, or else before it. Nil when the field has one that only sends, saves or searches, and when it has none. A
-    /// button that looks disabled counts: the screen may be the one from before the field was filled in.
-    public static func returnButton(for target: TargetContext, in snapshot: AccessibilitySnapshot) -> ScreenElement? {
-        guard let field = target.element, mayHaveAButton(field), let place = snapshot.elements.firstIndex(where: { $0.id == field.id }) else { return nil }
+    /// button that looks disabled counts: the screen may be the one from before the field was filled in. `charges`: whether a button is one that
+    /// charges there, whatever its name says alone.
+    /// `judging` is told of each button whose own click had to be judged.
+    public static func returnButton(for target: TargetContext, in snapshot: AccessibilitySnapshot, charges: (ScreenElement) -> Bool = { _ in false },
+                                    judging: (ScreenElement) -> Void = { _ in }) -> ScreenElement? {
+        guard let field = target.element, let place = snapshot.elements.firstIndex(where: { $0.id == field.id }) else { return nil }
+        let message = field.role == .textArea && target.sensitiveFlows.contains(.messaging)
+        guard message || mayHaveAButton(field) else { return nil }
         let ancestors = Ancestors(snapshot), items = ancestors.items(around: field)
         // The "Excluir" of a list under the field is about what is in the list. Another cell of the field's own row is about the same.
         func isTheFields(_ element: ScreenElement) -> Bool {
@@ -103,7 +108,18 @@ public enum ComposerNeighborhood {
             couldBeSend(icon) && !isPageOrWindow(icon) && !hasWords(icon) && isTheFields(icon)
                 && icon.frame.flatMap { button in field.frame.map { isAfter(button, $0) && gap(button, $0) <= touchingGap } } == true
         }
+        // What Return was seen not to press: another button of the same words is not judged again.
+        var passed: Set<ScreenElement> = []
         for button in Array(after) + (hasAnIcon ? [] : snapshot.elements[..<place].reversed()) where button.role == .button && hasWords(button) && isTheFields(button) {
+            if message {
+                // Return may also start a line. Only a paid send changes the answer for the message.
+                if ActionVerbs.opens(button, with: .send), charges(button) { return button }
+                continue
+            }
+            if charges(button) { return button }
+            let wording = button.wording
+            if passed.contains(wording) { continue }
+            judging(button)
             var there = target
             there.element = button
             there.sensitiveFlows = []
@@ -111,14 +127,20 @@ public enum ComposerNeighborhood {
             let (risk, reasons) = RiskClassifier.classifyClickLike(context: context)
             if reasons.isEmpty, risk <= .low, !RiskClassifier.takesSomethingOn(there) {
                 if takesTheField(RequestIntent.words(SafetyTextAnalysis.visibleLabel(button))) { return nil }
+                passed.insert(wording)
                 continue
             }
             // It copies, downloads, closes or only shares: that is its own click's alone.
             if reasons.isEmpty && risk > .low || reasons == [.download] || reasons == [.sharing] && !SendingPlace.doesMoreThanSend(button: context)
-                || reasons == [.possibleDataLoss] && !ConfirmationCategoryPolicy.deletes(.performElementAction(button.id, name: "AXPress"), target: there) { continue }
+                || reasons == [.possibleDataLoss] && !ConfirmationCategoryPolicy.deletes(.performElementAction(button.id, name: "AXPress"), target: there) {
+                passed.insert(wording)
+                continue
+            }
             return SendingPlace.doesMoreThanSend(button: context) ? button : nil
         }
-        return nil
+        // From the first field of a long form its button is far, and one that sends and pays is worth asking about.
+        guard ancestors.isInsidePage(field) else { return nil }
+        return after.first { $0.role == .button && ancestors.isInsidePage($0) && ancestors.items(around: $0).subtracting(items).allSatisfy(ancestors.isACellOfARow) && PurchaseClick.sendsAndPays($0) }
     }
 
     /// Whether Return in `field` may press a button beside it (`returnButton`). In a box of several lines it is a new line, or sends.
@@ -259,6 +281,12 @@ public enum ComposerNeighborhood {
 
         init(_ snapshot: AccessibilitySnapshot) {
             byID = Dictionary(snapshot.elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+
+        func parents(of field: ScreenElement) -> Set<ElementID> {
+            var parent = field.parent, found: Set<ElementID> = []
+            while let id = parent, found.insert(id).inserted { parent = byID[id]?.parent }
+            return found
         }
 
         /// Whether the two are in one small group; nil when the snapshot does not say.

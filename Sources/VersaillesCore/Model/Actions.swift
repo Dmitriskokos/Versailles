@@ -579,6 +579,14 @@ public struct ActionStep: Hashable, Codable, Sendable {
     /// The local grammar read a request about the media in the person's words ("tela cheia", "avança 10 segundos") and found
     /// the player's own control for it. Set by the router, never decoded, as above: a model cannot grant it.
     public var movesThePlayer: Bool = false
+    /// A bare resume tries direct playback first and rechecks the player just before a global toggle. Never decoded.
+    public var resumesAPlayer: Bool = false
+    /// For the play key that goes on with what the app itself paused: the programs that must all still be open, with nothing
+    /// sounding, just before it. Never decoded.
+    public var resumesAPause: Set<Int32>?
+    /// The order left after this opening. Only the live turn owns these words, never the journal.
+    package var remainingOrder: String?
+    package var remainingPlayerIntent: ScreenIntent?
     /// The press only opens where a comment is written: the person asked to comment, and the local grammar found the button. Set by
     /// the router, never decoded, as above; the gate takes it back when the screen shows something the press could send.
     public var opensAReply: Bool = false

@@ -15,7 +15,8 @@ struct PillMessageWidthTests {
         let room = CGSize(width: width - 76 - controls.width, height: .greatestFiniteMagnitude)
         let height = (message as NSString).boundingRect(
             with: room, options: .usesLineFragmentOrigin, attributes: [.font: font]).height
-        return height < 3 * (font.ascender - font.descender)
+        // Two lines: three of them come out a hair under three times the glyph height.
+        return height <= 2 * ceil(font.ascender - font.descender + font.leading) + 1
     }
 
     @Test(arguments: languages)
@@ -34,6 +35,23 @@ struct PillMessageWidthTests {
             for controls in [PillControls.dismiss, .retry] {
                 let width = DobraLayout.messageWidth(message, controls: controls, least: 396 + controls.width)
                 #expect(width <= 640 && Self.fits(message, width: width, controls: controls), "\(message)")
+            }
+        }
+    }
+
+    /// What was asked, however long, and the longest name of an application that is likely: where to connect is still read.
+    @Test(arguments: languages)
+    func theRestNeedingAModelIsShownWhole(_ language: [String]) {
+        for application in ["Notas", "Editor de Texto", "Microsoft Remote Desktop"] {
+            for rest in [nil, "write good morning.", "escreve uma mensagem bem comprida para a equipe inteira sobre a reunião"] {
+                for missing in [nil, SpokenMessages.DecisionProblem.notConfigured] {
+                    let message = SpokenMessages.restNeedsTextModel(firstStep: .openApplication(name: application), remainder: rest,
+                                                                    missingDecision: missing, preferredLanguages: language)
+                    for controls in [PillControls.dismiss, .retry] {
+                        let width = DobraLayout.messageWidth(message, controls: controls, least: 396 + controls.width)
+                        #expect(width <= 640 && Self.fits(message, width: width, controls: controls), "\(message)")
+                    }
+                }
             }
         }
     }

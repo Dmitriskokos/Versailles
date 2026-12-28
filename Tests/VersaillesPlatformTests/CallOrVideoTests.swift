@@ -30,6 +30,9 @@ struct CallOrVideoTests {
         ("(2) WhatsApp", true), ("● Discord | Débora", true),
         ("Meet the team - YouTube", false), ("How to zoom in Excel - YouTube", false), ("Discord explained - YouTube", false), ("Notícias - Safari", false),
         ("Slack tide tables", false), ("", false), (" - ", false),
+        // A video may be about one of them.
+        ("Zoom: como usar - YouTube", false), ("Google Meet – tutorial - YouTube - Google Chrome", false),
+        ("(3) Discord: primeiros passos - YouTube — Mozilla Firefox", false), ("Reunião sobre o YouTube - Zoom", true),
     ])
     func whatAMeetingIsCalled(title: String, isAMeeting: Bool) { #expect(MeetingPage.isTitled(title) == isAMeeting) }
 }

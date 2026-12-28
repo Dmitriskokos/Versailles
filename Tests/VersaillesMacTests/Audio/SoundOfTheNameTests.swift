@@ -110,6 +110,15 @@ struct SoundOfTheNameTests {
     }
     private final class Here {}
 
+    /// The app goes on by the words alone, and only the log tells why. No path of the person's goes in it.
+    @Test func theLogTellsWhyTheSoundIsNotThere() {
+        let lines = Lines(), none = Self.root.appendingPathComponent("Resources/NameSound/none.f16")
+        #expect(SoundOfTheName.found(nil, diagnose: { lines.add($0) }) == nil)
+        #expect(!SoundOfTheName(file: none, diagnose: { lines.add($0) }).load())
+        #expect(!SoundOfTheName(file: Self.root.appendingPathComponent("NOTICE"), diagnose: { lines.add($0) }).load())
+        #expect(lines.all == ["missing", "missing", "digest"].map { "name sound unavailable reason=\($0)" })
+    }
+
     @Test func inTheAppWithTheWeightsBesideIt() throws {
         let app = FileManager.default.temporaryDirectory.appendingPathComponent("José's app \(UUID().uuidString)")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
@@ -148,4 +157,12 @@ struct SoundOfTheNameTests {
         sound.unload()
         #expect(sound.score(silence) == nil)
     }
+}
+
+/// What was said to the log.
+private final class Lines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var said: [String] = []
+    var all: [String] { lock.withLock { said } }
+    func add(_ line: String) { lock.withLock { said.append(line) } }
 }

@@ -142,6 +142,10 @@ extension WindowsSessionAssembly {
             if let measured = test.measured { return measured }
             return await VoiceInTheRoom.measure(words, at: times, from: began)
         }
+        dependencies.peekVoice = { words, times, began in
+            if let measured = test.measured { return measured }
+            return await VoiceInTheRoom.peek(words, at: times, from: began)
+        }
         // The same microphone as the request, only for "para", the answer to a question, and a long scroll.
         // Recognition stays on this computer: a cloud recognizer cannot serve `StopOnlyListener`. As on the Mac,
         // it opens only when the person already allowed the real microphone; a recording is always there.
@@ -411,8 +415,10 @@ extension WindowsSessionAssembly {
         let (before, called) = stateLock.withLock { (voiceState.hearing, voiceState.called) }
         before?.cancel()
         guard let called else { return }
-        called.answers(.init(pending: { await coordinator.pendingQuestion }, isAnswer: { await coordinator.isAnswer($0) },
-                              heard: { await coordinator.heard($0) }))
+        // Weakly: the session holds the voice, and one replaced on a rebuild would never leave memory, with the recognizer it has.
+        called.answers(.init(pending: { [weak coordinator] in await coordinator?.pendingQuestion },
+                             isAnswer: { [weak coordinator] in await coordinator?.isAnswer($0) == true },
+                             heard: { [weak coordinator] in await coordinator?.heard($0) }))
         let hearing = Task { [weak self] in
             for await event in called.events {
                 if case let .transcript(words) = event, words.isFinal, called.isConversing, StopPhrases.endsTheConversation(words.text) {

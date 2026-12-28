@@ -93,7 +93,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
             return
         }
         let verb = hasVerb ? "" : isEnglish ? "open " : "abre "
-        let clause = said.text(of: next..<LiveSpeechSegmenter.clauseEnd(in: said, from: next))
+        let clause = said.text(of: next..<LiveSpeechSegmenter.clauseEnd(in: said, from: next, apps: fastPath.appResolver))
         // With no verb only a whole name is one: "abre sim" would be read as the Mail.
         guard hasVerb || Self.isWholeName(clause, fastPath), let other = application(in: verb + clause), !isTheOpened(other) else { return nil }
         self = .replaced(by: verb + said.text(from: next))
@@ -137,7 +137,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
             guard let app = application(in: opening, locale, fastPath) else { continue }
             let opened = AppRef(bundleID: app.bundleID, name: app.displayName, pid: 0)
             if let taken = Self(said.text(from: start), opened: opened, locale: locale, fastPath: fastPath) { return taken.request }
-            if LiveSpeechSegmenter.clauseEnd(in: said, from: cut) == words.count,
+            if LiveSpeechSegmenter.clauseEnd(in: said, from: cut, apps: fastPath.appResolver) == words.count,
                onlyDeniesAnother(said, cut..<words.count, opening: opening, opened: opened, locale: locale, fastPath: fastPath) { return opening }
         }
         return saidAgain(said, from: start, locale: locale, fastPath: fastPath)
@@ -165,7 +165,7 @@ public enum OpeningTakenBack: Hashable, Sendable {
             return isEnglish ? "open the \(name) app" : "abre o app \(name)"
         }
         let verb = opens(words[next]) ? "" : isEnglish ? "open " : "abre "
-        let clause = said.text(of: next..<LiveSpeechSegmenter.clauseEnd(in: said, from: next))
+        let clause = said.text(of: next..<LiveSpeechSegmenter.clauseEnd(in: said, from: next, apps: fastPath.appResolver))
         // With no verb only a whole name is one; with it, "não abre o Safari" denies and "não, abre o Safari" asks.
         guard verb.isEmpty ? said.tokens[next - 1].punctuationAfter : isWholeName(clause, fastPath),
               application(in: verb + clause, locale, fastPath) != nil else { return nil }

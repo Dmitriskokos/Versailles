@@ -684,7 +684,10 @@ public enum RiskClassifier {
 
         let fullText = SafetyTextAnalysis.elementText(context.target.element)
         // The name of an e-mail, a song or a file is content: a word in it ("enviado", "compra") is no command.
-        let text = ItemName.isName(context.target.element) ? "" : fullText
+        let written = ItemName.isName(context.target.element) ? "" : fullText
+        // Only a transfer of money is a payment: of the other kind, the verb says nothing and the rest of the name is judged as ever.
+        let movesThings = movesThingsOnly(written)
+        let text = movesThings ? SecretPatternMatcher.replacingMatches(pattern: #"\btransf(?:er|ir)\w*"#, in: written, template: " ").text : written
         let settingsText = elementAndWindowText(context)
         let flows = context.target.sensitiveFlows
 
@@ -773,7 +776,7 @@ public enum RiskClassifier {
             // "pedir" as in ordering food or goods.
             "pedir agora", "pedir ja", "peca agora", "peca ja", "pedir de novo", "pedir novamente", "pedir comida",
             "order now", "reorder",
-        ]) || ActionVerbs.opens(context.target.element, with: .pay) || isBareOrderLabel(context.target.element)
+        ]) || !movesThings && ActionVerbs.opens(context.target.element, with: .pay) || isBareOrderLabel(context.target.element)
             || signs(context.target.element) || offersMoney(context.target.element) || cancelsWhatIsBooked(context.target.element) || (paymentFlow && containsAny(text, ["accept", "aceitar", "confirm", "confirmar"])) {
             return (.high, flows.contains(.banking) ? [.payment] : [.payment, .purchase])
         }
@@ -839,6 +842,10 @@ public enum RiskClassifier {
             || ActionVerbs.opens(context.target.element, with: .install) {
             return (.high, [.install])
         }
+
+        // "Cadastre-se", "Concluir": beside what was filled in, they send it.
+        if !ignoring.contains(.send), context.target.isInAFilledForm, PlainForm.signsUp(context.target.element), !context.target.opensAnotherPage,
+           flows.isSubset(of: [.messaging, .sensitiveForm]) { return (.medium, [.send]) }
 
         if !ignoring.contains(.submit), containsAny(text, ["submit", "sign up", "cadastrar", "register", "registrar"]) {
             return flows.contains(.sensitiveForm) ? (.high, [.submit]) : (.medium, [.submit])
@@ -1033,7 +1040,7 @@ public enum RiskClassifier {
     ]
 
     /// Verbs that move money when said next to an amount or a money word.
-    private static let moneyMoverTerms: [String] = [
+    static let moneyMoverTerms: [String] = [
         "send", "enviar", "envie", "envia", "mandar", "mande", "manda", "transferir", "transfer", "pay", "pagar",
         "withdraw", "sacar", "depositar", "deposit", "doar", "donate", "tip", "gorjeta",
     ]
@@ -1043,6 +1050,23 @@ public enum RiskClassifier {
 
     /// Whether `text` (normalized) names an amount of money.
     static func namesAnAmount(_ text: String) -> Bool { SecretPatternMatcher.containsMatch(regex: moneyAmountRegex, in: text) }
+
+    /// "Transferir arquivos", "Transferência de dados", "Transfer call": what is moved is a file, a photo, data or a call, and no money
+    /// and no other payment is named. Who receives it says nothing: "Transferir para Dados Ltda" moves money.
+    static func movesThingsOnly(_ text: String) -> Bool {
+        let words = RequestIntent.words(text)
+        let verbs = words.indices.filter { PurchaseClick.moving.contains(words[$0]) }
+        let priced = SafetyTextAnalysis.withoutZeroPrices(text, setApart: true)
+        return !verbs.isEmpty && verbs.allSatisfy { PurchaseClick.movesAThing(words, at: $0) }
+            && PurchaseClick.payingAnother.isDisjoint(with: words) && !namesAnAmount(priced) && !namesMoney(priced)
+    }
+
+    /// Money, a balance, or what is kept and spent as money, with no amount needed.
+    static func namesMoney(_ text: String) -> Bool { containsAny(text, moneyWords + keptAsMoney) }
+    private static let keptAsMoney = [
+        "pix", "ted", "saldo", "balance", "valor", "valores", "quantia", "fundos", "funds", "credito", "creditos", "credit", "credits",
+        "pontos", "points", "milhas", "miles",
+    ]
 
     /// Review item N1. An amount makes a button a payment; anything else with a price (a product link, a size or
     /// shipping option) needs a verb that moves money too. A money word always needs such a verb.

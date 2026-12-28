@@ -50,45 +50,57 @@ private final class PortugueseVoice: AVSpeechSynthesisVoice, @unchecked Sendable
     override var identifier: String { "test.voice.pt-BR" }
 }
 
+/// Every deadline here is on a clock the test moves: a loaded machine changes how long a test takes, not what it says.
 @Suite("Apple speech voice lookup deadline", .serialized)
 struct AppleSpeechVoiceResolverTests {
-    @Test("A voice list that never answers falls back to the default voice in about one second")
+    @Test("A voice list that never answers is waited for one second, then the default voice speaks", .timeLimit(.minutes(1)))
     func stuckListUsesDefaultVoice() async throws {
+        let clock = HandClock()
+        let gate = VoiceListGate()
+        defer { gate.open() }
+        let chosen = PortugueseVoice()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
-            while true {
-                Thread.sleep(forTimeInterval: 60)
-            }
-        }, notificationCenter: NotificationCenter())
-        let synthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
-        let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: { synthesizer })
-        let started = ContinuousClock.now
+            gate.wait()
+            return [chosen]
+        }, notificationCenter: NotificationCenter(), clock: clock)
+        // No buffer: the first speech is still going when the list answers.
+        let speaking = FakeSpeechSynthesizer()
+        let next = FakeSpeechSynthesizer(buffer: try pcmBuffer())
+        let synthesizers = LockedSynthesizers([speaking, next])
+        let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: synthesizers.next)
 
-        let collection = Task { () -> Int in
-            var chunks = 0
-            for try await _ in provider.synthesize("Olá", voice: nil, locale: "pt-BR") {
-                chunks += 1
-            }
-            return chunks
-        }
-        let finished = try await race(collection, timeout: .seconds(3))
-        let elapsed = started.duration(to: ContinuousClock.now)
+        let first = Task { try await collect(provider.synthesize("Olá", voice: nil, locale: "pt-BR")) }
+        try await waitUntil("the deadline is running") { clock.sleepers == 1 }
+        clock.move(by: .milliseconds(999))
+        #expect(clock.sleepers == 1, "the deadline has not come")
+        #expect(speaking.writtenUtterances.isEmpty, "spoke before the deadline")
+        clock.move(by: .milliseconds(1))
+        try await waitUntil("spoke at the deadline") { !speaking.writtenUtterances.isEmpty }
+        #expect(speaking.writtenUtterances.first?.voice == nil)
 
-        #expect(finished, "speech did not finish within 3 seconds")
-        let chunks = try await collection.value
-        #expect(chunks > 0)
-        #expect(elapsed >= .milliseconds(900))
-        #expect(elapsed < .milliseconds(1_800))
-        let utterance = try #require(synthesizer.writtenUtterances.first)
-        #expect(utterance.voice == nil)
+        gate.open()
+        var kept: String?
+        try await waitUntil("the late list is kept", { kept == chosen.identifier }, trying: {
+            kept = await resolver.voice(named: nil, locale: "pt-BR")?.identifier
+        })
+        #expect(speaking.writtenUtterances.count == 1, "the speech under way was said again")
+        #expect(speaking.writtenUtterances.first?.voice == nil, "the voice changed in the middle")
+
+        try await collect(provider.synthesize("De novo", voice: nil, locale: "pt-BR"))
+        #expect(next.writtenUtterances.first?.voice?.identifier == chosen.identifier)
+        provider.stopAll()
+        try await first.value
     }
 
-    @Test("Cancelling the consumer while the voice list is stuck finishes immediately")
+    @Test("Cancelling the consumer while the voice list is stuck finishes without the deadline", .timeLimit(.minutes(1)))
     func cancelDuringStuckLookup() async throws {
+        let clock = HandClock()
+        let gate = VoiceListGate()
+        defer { gate.open() }
         let resolver = AppleSpeechVoiceResolver(listVoices: {
-            while true {
-                Thread.sleep(forTimeInterval: 60)
-            }
-        }, notificationCenter: NotificationCenter())
+            gate.wait()
+            return []
+        }, notificationCenter: NotificationCenter(), clock: clock)
         let synthesizer = FakeSpeechSynthesizer()
         let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: { synthesizer })
         let stream = provider.synthesize("Olá", voice: nil, locale: "pt-BR")
@@ -96,40 +108,40 @@ struct AppleSpeechVoiceResolverTests {
         let next = Task {
             try await iterator.next()
         }
-        try await Task.sleep(for: .milliseconds(100))
-        let started = ContinuousClock.now
+        try await waitUntil("the deadline is running") { clock.sleepers == 1 }
         next.cancel()
-        let finished = try await race(next, timeout: .seconds(1))
-        let elapsed = started.duration(to: ContinuousClock.now)
-
-        #expect(finished, "cancellation did not finish within 1 second")
+        // The clock stands still, so only the cancellation can end this.
         let result = try? await next.value
         #expect(result == nil)
-        #expect(elapsed < .milliseconds(500))
         #expect(synthesizer.writtenUtterances.isEmpty)
+        clock.move(by: .seconds(1))
     }
 
-    @Test("A second speech during a stuck lookup still starts")
+    @Test("A second speech during a stuck lookup still starts", .timeLimit(.minutes(1)))
     func secondSpeechDuringTimeout() async throws {
+        let clock = HandClock()
+        let gate = VoiceListGate()
+        defer { gate.open() }
         let calls = LockedVoiceCalls()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
-            while true {
-                Thread.sleep(forTimeInterval: 60)
-            }
-        }, notificationCenter: NotificationCenter())
+            gate.wait()
+            return []
+        }, notificationCenter: NotificationCenter(), clock: clock)
         let firstSynthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let secondSynthesizer = FakeSpeechSynthesizer(buffer: try pcmBuffer())
         let synthesizers = LockedSynthesizers([firstSynthesizer, secondSynthesizer])
         let provider = AppleTextToSpeechProvider(voiceResolver: resolver, makeSynthesizer: synthesizers.next)
 
         let first = Task { try await collect(provider.synthesize("primeira", voice: nil, locale: "pt-BR")) }
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil("the deadline is running") { clock.sleepers == 1 }
         let second = Task { try await collect(provider.synthesize("segunda", voice: nil, locale: "pt-BR")) }
-        let both = Task { try await (first.value, second.value) }
-        let finished = try await race(both, timeout: .seconds(3))
+        // Time for the second to join the wait; arriving after the deadline, it has to start all the same.
+        try await Task.sleep(for: .milliseconds(100))
+        clock.move(by: .seconds(1))
+        try await first.value
+        try await second.value
 
-        #expect(finished, "both speeches did not finish")
         #expect(calls.value == 1, "concurrent lookups should share one list call, got \(calls.value)")
         #expect(firstSynthesizer.writtenUtterances.count == 1)
         #expect(secondSynthesizer.writtenUtterances.count == 1)
@@ -137,37 +149,28 @@ struct AppleSpeechVoiceResolverTests {
         #expect(secondSynthesizer.writtenUtterances.first?.voice == nil)
     }
 
-    @Test("After a timeout, speech is immediate until the stuck call returns and fills the cache")
+    @Test("After a timeout, speech is immediate until the stuck call returns and fills the cache", .timeLimit(.minutes(1)))
     func immediateFallbackUntilStuckCallReturns() async throws {
+        let clock = HandClock()
         let gate = VoiceListGate()
+        defer { gate.open() }
         let calls = LockedVoiceCalls()
         let chosen = PortugueseVoice()
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             gate.wait()
             return [chosen]
-        }, notificationCenter: NotificationCenter())
+        }, notificationCenter: NotificationCenter(), clock: clock)
 
-        let firstStart = ContinuousClock.now
         let first = Task { await resolver.voice(named: nil, locale: "pt-BR") }
-        let firstFinished = try await race(first, timeout: .seconds(3))
-        let firstElapsed = firstStart.duration(to: ContinuousClock.now)
-        #expect(firstFinished)
-        #expect(firstElapsed >= .milliseconds(900))
-        #expect(firstElapsed < .milliseconds(1_800))
+        try await waitUntil("the deadline is running") { clock.sleepers == 1 }
+        clock.move(by: .seconds(1))
         #expect(await first.value == nil)
 
-        let secondStart = ContinuousClock.now
-        let second = await resolver.voice(named: nil, locale: "pt-BR")
-        let secondElapsed = secondStart.duration(to: ContinuousClock.now)
-        #expect(second == nil)
-        #expect(secondElapsed < .milliseconds(100))
-
-        let thirdStart = ContinuousClock.now
-        let third = await resolver.voice(named: nil, locale: "pt-BR")
-        let thirdElapsed = thirdStart.duration(to: ContinuousClock.now)
-        #expect(third == nil)
-        #expect(thirdElapsed < .milliseconds(100))
+        // The clock stands still: an answer that waited for any deadline would never come.
+        #expect(await resolver.voice(named: nil, locale: "pt-BR") == nil)
+        #expect(await resolver.voice(named: nil, locale: "pt-BR") == nil)
+        #expect(clock.sleepers == 0)
         #expect(calls.value == 1)
 
         // The system says this on the default center at any moment, on a busy machine in the middle of a test.
@@ -175,9 +178,10 @@ struct AppleSpeechVoiceResolverTests {
 
         gate.open()
         // The list comes back before the resolver has kept it: ask until it answers.
-        try await waitUntil(timeout: .seconds(2)) {
-            await resolver.voice(named: nil, locale: "pt-BR")?.identifier == chosen.identifier
-        }
+        var kept: String?
+        try await waitUntil("the late list is kept", { kept == chosen.identifier }, trying: {
+            kept = await resolver.voice(named: nil, locale: "pt-BR")?.identifier
+        })
         #expect(calls.value == 1)
     }
 
@@ -189,7 +193,7 @@ struct AppleSpeechVoiceResolverTests {
         let resolver = AppleSpeechVoiceResolver(listVoices: {
             calls.increment()
             return [voice]
-        }, notificationCenter: center)
+        }, notificationCenter: center, clock: HandClock())
 
         let first = await resolver.voice(named: nil, locale: "pt-BR")
         let second = await resolver.voice(named: nil, locale: "pt-BR")
@@ -211,23 +215,6 @@ private func collect(_ stream: AsyncThrowingStream<AudioChunk, Error>) async thr
     for try await _ in stream {}
 }
 
-private func race<Value: Sendable, Failure: Error>(_ task: Task<Value, Failure>, timeout: Duration) async throws -> Bool {
-    try await withThrowingTaskGroup(of: Bool.self) { group in
-        group.addTask {
-            _ = try await task.value
-            return true
-        }
-        group.addTask {
-            try? await Task.sleep(for: timeout)
-            return false
-        }
-        let result = try await group.next() ?? false
-        group.cancelAll()
-        task.cancel()
-        return result
-    }
-}
-
 private final class VoiceListGate: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
 
@@ -238,20 +225,6 @@ private final class VoiceListGate: @unchecked Sendable {
     func open() {
         semaphore.signal()
     }
-}
-
-private func waitUntil(timeout: Duration, condition: @escaping @Sendable () async -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: timeout)
-    while await !condition() {
-        if ContinuousClock.now >= deadline {
-            throw VoiceTestError.timeout
-        }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-}
-
-private enum VoiceTestError: Error {
-    case timeout
 }
 
 private final class LockedVoiceCalls: @unchecked Sendable {

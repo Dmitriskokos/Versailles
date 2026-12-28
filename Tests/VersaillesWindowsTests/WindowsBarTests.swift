@@ -15,8 +15,8 @@ private final class HiddenBar: @unchecked Sendable {
     private let lock = NSLock()
     private var actions: [WindowsUIAction] = []
 
-    init(languages: [String] = ["pt-BR"]) {
-        host = WindowsUIHost(languages: languages)
+    init(languages: [String] = ["pt-BR"], narration: WindowsNarration? = nil) {
+        host = WindowsUIHost(languages: languages, narration: narration)
         host.onAction = { [weak self] action in self?.lock.withLock { self?.actions.append(action) } }
     }
 
@@ -37,6 +37,75 @@ private final class HiddenBar: @unchecked Sendable {
     }
 }
 
+/// A question on the pill and the bar open over it, with a yes written and not yet entered.
+private final class QuestionUnderTheBar: @unchecked Sendable {
+    /// Nobody reads it out: a screen reader is told from this thread, which would wait for that of the windows, held here.
+    let bar = HiddenBar(narration: WindowsNarration { _, _ in })
+    let question = Foundation.UUID()
+    let window: HWND, field: HWND
+    private let held = Held()
+
+    init() async throws {
+        window = try #require(ownWindow("VersaillesInvocationBar"))
+        field = try #require(bar.controls("EDIT").first)
+        bar.host.showInvocation(focusVoice: false)
+        for _ in 0..<100 where !IsWindowVisible(window) { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = "sim".withCString(encodedAs: UTF16.self) { SetWindowTextW(field, $0) }
+        try #require(await giveKeyboard(to: field, in: window), "the field never had the keyboard")
+        _ = bar.heard()
+    }
+
+    func ask() {
+        bar.host.overlayConfirm(requestID: question.uuidString, summary: "Enviar para Ana?", risk: "", timeoutSeconds: 60)
+    }
+
+    /// Once the pill has its words.
+    func waitsForTheQuestion() async throws {
+        let pill = try #require(ownWindow("VersaillesPill"))
+        for _ in 0..<200 where !bar.text(pill).contains("Enviar para Ana?") { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(bar.text(pill).contains("Enviar para Ana?"))
+    }
+
+    /// The thread of the windows stops at the next thing written in the field, as on a computer that stalls, until `letGo`.
+    func hold() async {
+        let held = held
+        bar.host.onInvocationField = { _ in held.stopOnce() }
+        PostMessageW(field, UINT(WM_CHAR), WPARAM(UInt8(ascii: "!")), 0)
+        for _ in 0..<200 where !held.isStopped { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(held.isStopped)
+    }
+
+    func letGo() { held.letGo() }
+
+    /// As a key of the person's: it waits in the queue, with the time at which it was pressed.
+    func pressEnter() { PostMessageW(field, UINT(WM_KEYDOWN), WPARAM(VK_RETURN), 0) }
+
+    /// What the program was told of the words entered; nil when they never came.
+    func entered() async -> QuestionOnScreen?? {
+        for _ in 0..<200 {
+            for action in bar.heard() {
+                if case let .invocationTextSubmitted(_, shown) = action { return .some(shown) }
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    private final class Held: @unchecked Sendable {
+        private let lock = NSLock(), free = DispatchSemaphore(value: 0)
+        private var stopped = false
+        var isStopped: Bool { lock.withLock { stopped } }
+        func stopOnce() {
+            let isFirst = lock.withLock { () -> Bool in
+                defer { stopped = true }
+                return !stopped
+            }
+            if isFirst { _ = free.wait(timeout: .now() + 10) }
+        }
+        func letGo() { free.signal() }
+    }
+}
+
 /// Enter sends only with the keyboard in the field, and another window of the desktop may take it meanwhile.
 private func giveKeyboard(to field: HWND, in window: HWND) async -> Bool {
     for _ in 0..<250 {
@@ -52,6 +121,50 @@ private func giveKeyboard(to field: HWND, in window: HWND) async -> Bool {
 }
 
 extension WindowsPillTests {
+    @Test func whatIsTypedSaysWhichQuestionWasOnTheScreen() async throws {
+        let over = try await QuestionUnderTheBar()
+        defer { over.bar.host.stop() }
+        over.ask()
+        try await over.waitsForTheQuestion()
+        try await Task.sleep(for: .milliseconds(1500))
+        over.pressEnter()
+        let entered = try #require(await over.entered(), "the words never came")
+        let shown = try #require(entered, "no question came with the words")
+        #expect(shown.id == over.question)
+        #expect(shown.drawnFor >= QuestionOnScreen.toBeReadMilliseconds)
+    }
+
+    /// An Enter pressed soon after the question came, and heard long after, counts to when it was pressed.
+    @Test func anEnterThatWaitedDoesNotCountTheWait() async throws {
+        let over = try await QuestionUnderTheBar()
+        defer { over.bar.host.stop() }
+        let asked = ContinuousClock.now
+        over.ask()
+        try await over.waitsForTheQuestion()
+        try await Task.sleep(for: .milliseconds(300))
+        await over.hold()
+        over.pressEnter()
+        let pressed = ContinuousClock.now
+        try await Task.sleep(for: .milliseconds(1500))
+        over.letGo()
+        let shown = try #require(await over.entered())
+        // The clock of the messages moves in steps of 16 ms.
+        if let shown { #expect(Duration.milliseconds(shown.drawnFor) <= pressed - asked + .milliseconds(32)) }
+    }
+
+    @Test func anEnterPressedBeforeTheQuestionWasDrawnIsToNone() async throws {
+        let over = try await QuestionUnderTheBar()
+        defer { over.bar.host.stop() }
+        await over.hold()
+        // Asked and then pressed, both waiting: the question is drawn first.
+        over.ask()
+        over.pressEnter()
+        try await Task.sleep(for: .milliseconds(1500))
+        over.letGo()
+        let shown = try #require(await over.entered())
+        #expect(shown == nil)
+    }
+
     /// Over 2,047 characters it went out cut in the middle of a word, and nobody was told.
     @Test func aLongRequestGoesWhole() async throws {
         let bar = HiddenBar()
