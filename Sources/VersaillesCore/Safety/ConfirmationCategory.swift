@@ -72,6 +72,7 @@ public enum ConfirmationCategoryPolicy {
             }
             return nil
         }
+        if own == [.unknownTarget], copiesWithoutFocus(action, context.target) { return .copyAndPaste }
         if own.isEmpty {
             guard risk == .medium, isCopyOrPaste(action, context: context) else { return nil }
             return .copyAndPaste
@@ -200,6 +201,10 @@ public enum ConfirmationCategoryPolicy {
               !strongContamination,
               !reasons.contains(.injectionSuspected), !reasons.contains(.injectionObserved) else {
             return (verdict, false)
+        }
+        if category == .copyAndPaste, reasons.contains(.unknownTarget) {
+            let asked = [.person, .caller, .anyone].contains(speaker) && RequestIntent(requestText).acts.contains(.copy)
+            return asked ? (.allow, true) : (verdict, false)
         }
         // Return that the person asked for, in a field where it buys nothing.
         if category == .payOrBuy, case let .press(combo) = step.action, combo.key == "return", combo.modifiers.isEmpty,
@@ -397,6 +402,14 @@ public enum ConfirmationCategoryPolicy {
         return RequestIntent(requestText).asksToCloseTheOthers(Set(words.filter { !ActionVerbs.close.contains($0) }))
     }
 
+    /// Copy reads the selection in the front application even when no focused element is reported.
+    private static func copiesWithoutFocus(_ action: Action, _ target: TargetContext) -> Bool {
+        guard case .press(KeyCombo(.c, [.command])) = action, target.element == nil, let app = target.app else { return false }
+        return !target.isPasswordManagerSurface && !KnownApplications.isPasswordManager(app.bundleID, name: app.name)
+            && !target.isShellSurface && !target.isSystemSettingsSurface && !target.isFocusedElementSecure
+            && !target.isSecureTextField && target.sensitiveFlows.isSubset(of: [.messaging])
+    }
+
     /// Whether a step copies or pastes, and the words asked for that very thing: "copia" releases no paste. In a terminal, near a
     /// password or a payment, and when the text to paste could send by itself, the words are not enough.
     private static func copiesOrPastesAsAsked(
@@ -405,7 +418,8 @@ public enum ConfirmationCategoryPolicy {
         let own = Set(reasons).subtracting(contextReasons), target = context.target
         let isAPaste = SafetyTextAnalysis.isPasteInvocation(step.action, element: target.element)
         guard isCopyOrPaste(step.action, context: context),
-              own.isEmpty || isAPaste && own == [.sensitiveDataInput] && target.sensitiveFlows == [.messaging],
+              own.isEmpty || own == [.unknownTarget] && copiesWithoutFocus(step.action, target)
+                || isAPaste && own == [.sensitiveDataInput] && target.sensitiveFlows == [.messaging],
               !target.isShellSurface, !target.isPasswordManagerSurface, !SafetyTextAnalysis.isSecureTextField(target),
               !target.isFocusedElementSecure, target.sensitiveFlows.isSubset(of: [.messaging]),
               target.element.map(isPaymentDetail) != true else { return false }

@@ -38,4 +38,18 @@ struct RequestedActionsTests {
             }
         }
     }
+
+    @Test func requestedCopyNeedsTheAppButNotItsFocus() {
+        let copy = Action.press(KeyCombo(.c, [.command]))
+        for app in [browser, AppRef(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 4)] {
+            let target = TargetContext(app: app, isWebPage: app == browser)
+            check(copy, "copia isso", on: target, expect: .allow)
+            check(copy, "copy this", on: target, expect: .allow)
+            check(copy, "lê isso", on: target, expect: .confirm)
+            check(copy, "copia isso", on: target, expect: .confirm, before: [.copyAndPaste])
+            check(.press(KeyCombo(.v, [.command])), "copia isso", on: target, expect: .confirm)
+        }
+        check(copy, "copia isso", on: TargetContext(), expect: .confirm)
+        check(copy, "copia isso", on: TargetContext(app: browser, isPasswordManagerSurface: true), expect: .block)
+    }
 }
