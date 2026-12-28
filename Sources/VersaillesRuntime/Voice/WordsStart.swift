@@ -5,16 +5,33 @@ import VersaillesCore
 struct WordsStart {
     /// A voice that began in the chunk that ended at `by`, and so no sooner than `from`.
     private struct Onset { var from, by: UInt64 }
+    /// The voices no text accounts for yet: two, each by when it began, and of any more only when the first did and the last.
+    private struct Unwritten {
+        var told: [Onset] = []
+        var more: Onset?
+        var earliest: UInt64? { told.first?.from ?? more?.from }
+
+        /// Voices come in the order they began: once some are not told apart, so are all after them.
+        mutating func note(_ voice: Onset) {
+            if more == nil, told.count < 2 { told.append(voice) } else { more = Onset(from: more?.from ?? voice.from, by: voice.by) }
+        }
+
+        mutating func add(_ later: Unwritten) {
+            for voice in later.told { note(voice) }
+            if let rest = later.more { more = Onset(from: more?.from ?? rest.from, by: rest.by) }
+        }
+
+        /// Those a text reaches that ended at `moment`.
+        mutating func drop(begunBy moment: UInt64) {
+            told.removeAll { $0.by <= moment }
+            if let rest = more, rest.by <= moment { more = nil }
+        }
+    }
     /// Of one speech: when the voice was heard to begin, and the first audio the recognizer got for it.
     private struct Stretch {
         var audio: UInt64?
         var voice: UInt64?
-        /// The first voice heard since the last text, and the one after it.
-        var unwritten: (first: Onset?, second: Onset?) = (nil, nil)
-
-        mutating func note(_ voice: Onset) {
-            if unwritten.first == nil { unwritten.first = voice } else { unwritten.second = unwritten.second ?? voice }
-        }
+        var unwritten = Unwritten()
     }
     private var now = Stretch()
     /// What is heard after the recognizer was asked for all of the speech before, whose text is still on its way.
@@ -24,7 +41,7 @@ struct WordsStart {
     var voice: UInt64? { now.voice }
     var earliest: UInt64? { now.voice ?? now.audio }
     /// What a text that tells no times of its words may have begun with, however late it is written.
-    var unwritten: UInt64? { now.unwritten.first?.from }
+    var unwritten: UInt64? { now.unwritten.earliest }
 
     /// The stamp of a chunk is that of its end; none has a zero but the ones nobody timed.
     mutating func hear(_ chunk: AudioChunk) {
@@ -45,7 +62,7 @@ struct WordsStart {
     mutating func heardAVoice(in chunk: UInt64, lasting: Duration) {
         guard chunk > 0 else { return }
         let voice = Onset(from: Self.start(of: chunk, lasting: lasting), by: chunk)
-        if next == nil { now.note(voice) } else { next?.note(voice) }
+        if next == nil { now.unwritten.note(voice) } else { next?.unwritten.note(voice) }
     }
 
     /// That voice was a noise: nobody wrote a word of it so far.
@@ -53,8 +70,8 @@ struct WordsStart {
 
     /// The recognizer no longer has any of them: no text to come is of theirs.
     mutating func forgetTheUnwritten() {
-        now.unwritten = (nil, nil)
-        next?.unwritten = (nil, nil)
+        now.unwritten = Unwritten()
+        next?.unwritten = Unwritten()
     }
 
     /// The speech cut before gave no text until the next one was over: it had none.
@@ -67,15 +84,19 @@ struct WordsStart {
     /// `coveredUntil`: when its last word ended, from a text that tells it.
     mutating func end(coveredUntil: UInt64? = nil) {
         var following = next ?? Stretch(audio: now.audio)
-        var left = [now.unwritten.first, now.unwritten.second, following.unwritten.first, following.unwritten.second].compactMap(\.self)
+        var left = now.unwritten
+        // The text of a cut is of all that was heard until it: of the voices not told apart, none is left.
+        if next != nil { left.more = nil }
         if let coveredUntil {
             // It accounts for every voice that had begun by the end of its last word.
-            left.removeAll { $0.by <= coveredUntil }
-        } else if now.unwritten.first != nil {
+            left.drop(begunBy: coveredUntil)
+            following.unwritten.drop(begunBy: coveredUntil)
+        } else if !left.told.isEmpty {
             // With no times, one text accounts for one voice: the one after it may be of a text still to come.
-            left.removeFirst()
+            left.told.removeFirst()
         }
-        following.unwritten = (left.first, left.dropFirst().first)
+        left.add(following.unwritten)
+        following.unwritten = left
         (now, next) = (following, nil)
     }
 

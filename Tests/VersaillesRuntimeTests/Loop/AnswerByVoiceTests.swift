@@ -348,6 +348,19 @@ struct AnswerByVoiceTests {
         #expect(isLeft == (words == 1))
     }
 
+    @Test("with more voices than are told apart, texts with no times do not let go of them")
+    func moreVoicesThanTold() async throws {
+        let isLeft = try await mayBeFromBefore { bench in
+            for _ in 0..<3 {
+                try await bench.hear(loud: true, 400)
+                try await bench.hear(loud: false, 1_200)
+            }
+            try await bench.write("um")
+            try await bench.write("dois")
+        }
+        #expect(isLeft)
+    }
+
     @Test("what plays is looked for since the first voice a text with no times may be of", arguments: [true, false])
     func soundSinceTheFirstVoice(played: Bool) async throws {
         let bench = Bench()
