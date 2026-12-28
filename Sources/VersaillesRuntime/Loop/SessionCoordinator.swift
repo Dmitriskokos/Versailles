@@ -135,6 +135,8 @@ public actor SessionCoordinator {
         public var eventBus: EventBus
         /// Real (non-synthetic) user input stream used for Esc×2, mouse, and keyboard interrupts.
         public var userActivity: AsyncStream<UserInputEvent>?
+        /// Whether the mouse or the keyboard stops the request (``StopOnUserInput``). The executor listens on its own and asks the same.
+        public var stopsOnUserInput: @Sendable () -> Bool = { StopOnUserInput.isOn() }
         /// Optional source of session-scoped safety facts (clipboard, injection score and related hints).
         public var gateContextEnrichmentProvider: (any StepGateContextEnrichmentProvider)?
         /// One log line per diagnostic (`planner reply …`, `step blocked …`, `interrupted …`, timings):
@@ -941,7 +943,8 @@ public actor SessionCoordinator {
             doubleEscapeWindow: configuration.doubleEscapeWindow,
             interruptOnMouseMove: configuration.interruptOnMouseMove,
             interruptOnMouseClick: configuration.interruptOnMouseClick,
-            interruptOnKeyPress: configuration.interruptOnKeyPress
+            interruptOnKeyPress: configuration.interruptOnKeyPress,
+            stopsOnUserInput: dependencies.stopsOnUserInput
         )
     }
 
@@ -8253,6 +8256,8 @@ public actor SessionCoordinator {
         // Point actions (click .point, drag endpoints) first resolve the raw-tree hit so the
         // gate can block clicks on Versailles' own confirmation UI or secure fields in mixed
         // trees (item A, rodada 5). No hit surface / no hit: behaviour unchanged, nothing relaxed.
+        // Only a step with a point is noted: no other one waits for anything here.
+        if !Self.pointEndpoints(in: step.action).isEmpty { await dependencies.executor.noteWindows(under: step) }
         let endpointHits = await endpointHits(for: step.action)
         let pointHits = endpointHits.compactMap { $0 }
         // What the executor must still find under each point when it acts.

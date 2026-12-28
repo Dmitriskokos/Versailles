@@ -55,7 +55,8 @@ enum SettingsLine: Equatable, Sendable {
     /// reader. What comes back is how many places the row moved: "-1" is one up.
     case handle(String, up: String, down: String)
     /// `word`: beside the switch, what it does when it is on. Its card is then marked as chosen.
-    case toggle(String, Bool, enabled: Bool = true, word: String = "", side: Side = .right)
+    /// Without a `side`, a switch with no word is at the end of its row on Windows and at its start on Linux.
+    case toggle(String, Bool, enabled: Bool = true, word: String = "", side: Side? = nil)
     case option(String, value: String, on: Bool, title: String, detail: String, badge: String = "", sample: Sample = .none, word: String = "")
     case list(String, value: String, width: Int, [Choice])
     /// Without words before it, in a card of many rows, it is as wide as the card. `name`: what a screen reader calls it, when its row does not say.
@@ -117,7 +118,7 @@ enum SettingsLine: Equatable, Sendable {
         case let .row(title, detail, mark, surface): [["row", title, detail] + Self.ifAny(mark.rawValue, surface.rawValue)]
         case let .handle(id, up, down): [["handle", id, up, down]]
         case let .toggle(id, on, enabled, word, side):
-            [["switch", id, on ? "1" : "0", enabled ? "" : "off", word] + Self.ifAny(side == .left ? side.rawValue : "")]
+            [["switch", id, on ? "1" : "0", enabled ? "" : "off", word] + Self.ifAny(side?.rawValue ?? "")]
         case let .option(id, value, on, title, detail, badge, sample, word):
             [["option", id, value, on ? "1" : "0", title, detail, badge, sample.rawValue, word]]
         case let .list(id, value, width, choices): [["list", id, value, String(width)]] + choices.map { ["item", $0.value, $0.title] }

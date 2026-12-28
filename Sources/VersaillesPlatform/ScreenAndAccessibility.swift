@@ -240,6 +240,9 @@ public protocol AccessibilityReader: Sendable {
     /// another application's window is in front of it, or the system does not say; with `point`, also when the mouse would
     /// reach something else there.
     func windowInFront(of app: AppRef, at point: Point?) async -> Rect?
+    /// Which window the mouse would reach at `point`, of any application; our own that let it through do not count, nor
+    /// what is being dragged. Nil when the reader cannot tell (the default).
+    func windowReached(at point: Point) async -> WindowReached?
     /// The windows over the one that holds `element`, or over the window of `app` in front. Asked only once a point was
     /// found covered. Nil when the reader cannot tell: nothing then moves to another place.
     func windowCover(over element: ScreenElement) async -> WindowCover?
@@ -339,6 +342,7 @@ extension AccessibilityReader {
     public func deletesForGood(in app: AppRef) async -> Bool { false }
     public func textFields(around approved: ScreenElement) async -> [ScreenElement]? { nil }
     public func windowInFront(of app: AppRef, at point: Point?) async -> Rect? { nil }
+    public func windowReached(at point: Point) async -> WindowReached? { nil }
     public func windowCover(over element: ScreenElement) async -> WindowCover? { nil }
     public func windowCover(overFrontWindowOf app: AppRef) async -> WindowCover? { nil }
     public func surroundings(of approved: ScreenElement) async -> AccessibilitySnapshot? { nil }

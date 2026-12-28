@@ -136,11 +136,12 @@ Tudo o que compõe protocolos de plataforma fica no alvo portátil `VersaillesRu
 - O coordenador é um `actor`. Cada turno é **uma** `Task` raiz com filhas estruturadas: roteamento, geração, execução e fala.
 - **Interromper = cancelar a raiz.** A interrupção chega:
   - pelo Esc×2 (detector vivo durante a sessão);
-  - pelo mouse ou teclado do usuário (eventos não sintéticos);
+  - pelo mouse ou teclado do usuário (eventos não sintéticos), a não ser que a pessoa desligue isso nos Ajustes (`StopOnUserInput`, lido a cada evento pelo detector que o coordenador e o executor usam);
   - pela voz;
   - pela UI;
   - pelo `SafetyGate`.
 - O cancelamento cooperativo já existe no executor, no gerador e na fala. A limpeza crítica, como o mouseUp, roda fora do cancelamento.
+- **O mouse não age no lugar errado**, com essa parada ligada ou desligada. Um clique num ponto sem elemento lido só sai com o app da frente e a janela sob o ponto iguais aos de quando o passo foi julgado (sem essa anotação, o executor não clica); antes disso o executor traz o app de volta, e se não der, para com o motivo. Um arraste confere o destino de novo antes de soltar: se outra janela está lá, é cancelado (Esc, volta à origem) e a pessoa ouve o motivo. A janela que o próprio arraste move ou redimensiona pode ficar sob o ponteiro.
 - **Uma troca de texto entra inteira.** Quando a escrita é por teclas, a primeira tira o texto de antes. Dali em diante, um "pare" espera a última, que vem logo depois, e o pedido termina ali. Um pedido novo também só começa depois dela (`ChangingText`). Se o app da frente ou o campo em foco mudar, a digitação para na hora, e a pílula diz como trazer o texto de antes. Texto novo, que não tira nada, para onde estiver.
 - Um enunciado novo endereçado durante um turno ativo cancela o turno anterior (barge-in), **exceto** "sim"/"não" quando há confirmação pendente.
 - Depois de uma interrupção:

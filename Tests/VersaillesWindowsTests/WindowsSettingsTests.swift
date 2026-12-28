@@ -144,6 +144,7 @@ extension SettingsLine {
             "theme": { PillThemeSettings.load(from: $0.defaults).theme.rawValue },
             "privacy.history": { PrivacySettings.isUsingBrowserHistory(in: $0.defaults) ? "1" : "0" },
             "privacy.log": { $0.defaults.bool(forKey: FailureLogStore.defaultsKey) ? "1" : "0" },
+            "confirm.stopOnInput": { StopOnUserInput.isOn(in: $0.defaults) ? "1" : "0" },
         ]
         for category in ConfirmationCategory.visible {
             if category == .sendOrPublish {

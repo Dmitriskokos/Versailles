@@ -227,6 +227,16 @@ public final class AXAccessibilityReader: AccessibilityReader, @unchecked Sendab
         return front.frame
     }
 
+    public func windowReached(at point: Point) async -> WindowReached? {
+        guard let windows = await environment.windowsFrontToBack() else { return nil }
+        guard let window = OwnProcessAccessibility.windowTakingTheMouse(
+            at: point, in: windows, screens: await environment.displayFrames(),
+            mouseTarget: await environment.windowTakingTheMouse(point), ownPID: ownProcessID)
+        else { return .nothing }
+        guard let number = window.windowNumber else { return nil }
+        return WindowReached(id: UInt64(number), pid: window.ownerPID, frame: window.frame)
+    }
+
     public func windowCover(over element: ScreenElement) async -> WindowCover? {
         guard let app = element.app, app.pid != ownProcessID, let handle = try? handle(for: element.id) else { return nil }
         let attributes = AXAttributeReader(messagingTimeout: axMessagingTimeout)

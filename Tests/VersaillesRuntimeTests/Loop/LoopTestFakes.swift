@@ -475,6 +475,12 @@ actor FakeStepExecutor: StepExecutor {
 
     private(set) var scrollPoints: [Point?] = []
 
+    /// The steps whose points were looked at while the gate checked them, before anything ran.
+    private(set) var notedBeforeRunning: [UUID] = []
+    func noteWindows(under step: ActionStep) async {
+        if !executedSteps.contains(where: { $0.id == step.id }) { notedBeforeRunning.append(step.id) }
+    }
+
     func executeStep(
         _ step: ActionStep, approvedTarget: ScreenElement?, approvedDropTarget: ScreenElement?, approvedApplication: AppRef?,
         openURLWith: AppRef?, scrollPoint: Point?
@@ -853,7 +859,8 @@ struct LoopTestHarness {
         clipboardChanges: (@Sendable () -> Int)? = nil,
         frontWaiter: (any FrontApplicationWaiting)? = nil,
         system: HostSystem = .mac,
-        journal: ActionJournal = ActionJournal()
+        journal: ActionJournal = ActionJournal(),
+        stopsOnUserInput: @escaping @Sendable () -> Bool = { true }
     ) {
         let (activityStream, activityContinuation) = AsyncStream.makeStream(
             of: UserInputEvent.self,
@@ -870,27 +877,29 @@ struct LoopTestHarness {
         self.journal = journal
         self.eventBus = eventBus
         self.activityContinuation = activityContinuation
+        var dependencies = SessionCoordinator.Dependencies(
+            router: router,
+            gate: gate,
+            executor: executor,
+            observer: observer,
+            voice: voice,
+            overlay: overlay,
+            journal: journal,
+            eventBus: eventBus,
+            userActivity: activityStream,
+            gateContextEnrichmentProvider: gateContextEnrichmentProvider,
+            diagnostics: diagnostics,
+            frontWaiter: frontWaiter,
+            newItemMenuProbe: newItemMenuProbe,
+            mediaPlayback: mediaPlayback,
+            recentRequest: recentRequest,
+            hostTime: { time.host },
+            applications: applications,
+            clipboardChanges: clipboardChanges
+        )
+        dependencies.stopsOnUserInput = stopsOnUserInput
         self.coordinator = SessionCoordinator(
-            dependencies: SessionCoordinator.Dependencies(
-                router: router,
-                gate: gate,
-                executor: executor,
-                observer: observer,
-                voice: voice,
-                overlay: overlay,
-                journal: journal,
-                eventBus: eventBus,
-                userActivity: activityStream,
-                gateContextEnrichmentProvider: gateContextEnrichmentProvider,
-                diagnostics: diagnostics,
-                frontWaiter: frontWaiter,
-                newItemMenuProbe: newItemMenuProbe,
-                mediaPlayback: mediaPlayback,
-                recentRequest: recentRequest,
-                hostTime: { time.host },
-                applications: applications,
-                clipboardChanges: clipboardChanges
-            ),
+            dependencies: dependencies,
             configuration: configuration,
             system: system,
             timeSource: time.source

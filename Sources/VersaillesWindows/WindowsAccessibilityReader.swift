@@ -486,6 +486,22 @@ public final class WindowsAccessibilityReader: AccessibilityReader, @unchecked S
         return window.frame
     }
 
+    public func windowReached(at point: Point) async -> WindowReached? {
+        guard point.x.isFinite, point.y.isFinite, abs(point.x) < 1e9, abs(point.y) < 1e9 else { return nil }
+        // Our own pill lets the click through. What is being dragged does too, so it is never the answer.
+        versailles_win_ui_let_input_through()
+        guard let hit = WindowFromPoint(POINT(x: LONG(point.x), y: LONG(point.y))), let root = GetAncestor(hit, UINT(GA_ROOT))
+        else { return .nothing }
+        var pid: DWORD = 0
+        GetWindowThreadProcessId(root, &pid)
+        var bounds = RECT()
+        guard GetWindowRect(root, &bounds) else { return nil }
+        return WindowReached(
+            id: UInt64(UInt(bitPattern: handleValue(root))), pid: Int32(bitPattern: pid),
+            frame: Rect(x: Double(bounds.left), y: Double(bounds.top),
+                        width: Double(bounds.right - bounds.left), height: Double(bounds.bottom - bounds.top)))
+    }
+
     public func deletesForGood(in app: AppRef) async -> Bool {
         guard KnownApplications.isExplorer(app.bundleID), let window = foregroundWindow(), window.pid == app.pid else { return false }
         return versailles_win_explorer_has_no_bin(UnsafeMutableRawPointer(window.handle)) != 0
