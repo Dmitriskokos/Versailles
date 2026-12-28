@@ -403,9 +403,11 @@ enum SafetyTextAnalysis {
     }
 
     /// "R$ 0,00", "$0.00": what costs nothing is no purchase. Beside a trial or a period it may charge later, and the zero stays.
-    static func withoutZeroPrices(_ text: String) -> String {
+    /// `setApart`: only a price after a mark or "por", not one that ends the name of whoever receives.
+    static func withoutZeroPrices(_ text: String, setApart: Bool = false) -> String {
         guard text.contains("0"), !chargesLater(text) else { return text }
-        return SecretPatternMatcher.replacingMatches(pattern: zeroPrice, in: text, template: " ").text
+        let pattern = setApart ? #"(?:[·•|—–-]|\bpor\b|\bfor\b)\s*(?:"# + zeroPrice + ")" : zeroPrice
+        return SecretPatternMatcher.replacingMatches(pattern: pattern, in: text, template: " ").text
     }
     private static let zeroPrice = #"(?:(?:r|us|u|a|c|nz|hk|mx)?\$|€|£|¥|\b(?:brl|usd|eur|gbp))\s?0+(?:[.,]0+)*(?![.,]?\d)"#
         + #"|(?<![\d.,])0+(?:[.,]0+)*\s?(?:(?:€|£|\$)(?!\s?\d)|(?:brl|usd|eur|gbp|reais|real|dolares|dolar|dollars?|euros?)\b)"#

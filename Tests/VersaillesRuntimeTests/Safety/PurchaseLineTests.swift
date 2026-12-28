@@ -128,10 +128,25 @@ struct PurchaseLineTests {
         }
     }
 
+    /// "Move" with money in the name is "Transfer"; a zero that ends the name of who receives sets nothing apart.
+    @Test(arguments: ["Move $100 to savings", "Move R$ 100 para Ana", "Move 100 reais para Call Center", "Move $0.00 to Ana", "Transferir Arquivo Digital R$ 0,00"])
+    func movedMoneyAsks(_ label: String) async {
+        for origin in Self.origins {
+            for flows in [Set<SensitiveFlow>(), [.banking]] { #expect(await Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(origin) \(flows)") }
+        }
+    }
+
+    @Test func movingNoMoneyIsFree() async {
+        for origin in Self.origins { #expect(await !Self.asks(Scene(said: "clica em move 2 files", label: "Move 2 files"), origin), "\(origin)") }
+    }
+
     /// The object of the verb is a thing, and no money is named.
     @Test(arguments: [
         "Transferir arquivos", "Transferir os meus arquivos", "Transferir 2 fotos", "Transferir a chamada", "Transferir contatos para o telefone novo",
         "Transferência de dados", "File transfer", "Transfer my files", "Transfer call to Ana",
+        "Transferir duas fotos", "Transferir três arquivos", "Transferir vários arquivos", "Transferir alguns documentos", "Transferir pastas", "Transferir a pasta de fotos",
+        "Transferir anexos", "Transferir imagens", "Transfer two folders", "Transfer several attachments", "Transfer a picture", "Document transfer",
+        "Transferir arquivos · R$ 0,00", "Transferir fotos por R$ 0,00", "Recarregar a página", "Reload this page",
     ]) func movingAThingIsFree(_ label: String) async {
         for origin in Self.origins {
             for flows in [Set<SensitiveFlow>(), [.checkout]] { #expect(await !Self.asks(Scene(said: "clica em \(label)", label: label, flows: flows), origin), "\(origin) \(flows)") }
