@@ -20,13 +20,15 @@ actor QuietWatch {
     private let silencer: (any SoundSilencing)?
     private let question: UUID
     private let callInterval: Duration
-    private let now: @Sendable () -> ContinuousClock.Instant
+    private let clock: TextModelWaitClock
+    private var now: @Sendable () -> ContinuousClock.Instant { clock.now }
     private var sounds: SignHistory
     private var calls: SignHistory
     private var watching: Task<Void, Never>?
     /// Four 75 ms periods cover a 300 ms reply. Leave one slot for a verdict or a late wakeup.
     private static let maxReadings = 5
     private var readings: [Task<Void, Never>] = []
+    private var lastAsked: ContinuousClock.Instant?
     private var checkingCall: Task<Void, Never>?
     private var nextCall = ContinuousClock.now
     /// The question is being read out loud, which the silence would take away too.
@@ -38,13 +40,13 @@ actor QuietWatch {
 
     init(_ playback: any MediaPlaybackProbing, silencer: (any SoundSilencing)? = nil, for question: UUID = UUID(), isReading: Bool = false,
          every interval: Duration = QuietWatch.interval, longestPause: Duration = QuietWatch.longestPause,
-         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+         clock: TextModelWaitClock = .continuous) {
         self.playback = playback
         self.silencer = silencer
         self.question = question
         self.isReading = isReading
         self.callInterval = interval
-        self.now = now
+        self.clock = clock
         sounds = SignHistory(longestPause: longestPause)
         calls = SignHistory(longestPause: max(longestPause, .milliseconds(500)))
     }
@@ -112,8 +114,9 @@ actor QuietWatch {
     private func lookedInTime() async -> Bool {
         guard !isOver, readings.count < Self.maxReadings else { return false }
         let (results, result) = AsyncStream<Bool>.makeStream()
-        let deadline = Task {
-            try? await Task.sleep(for: SessionCoordinator.longestWait)
+        let limit = now() + SessionCoordinator.longestWait
+        let deadline = Task { [clock] in
+            try? await clock.sleep(limit)
             result.finish()
         }
         defer { deadline.cancel() }
@@ -145,6 +148,9 @@ actor QuietWatch {
         }
         guard !isOver else { return }
         let before = readings.last, asked = now()
+        // There is no new interval to cover while a reading for this very instant is still pending.
+        if periodic, before != nil, lastAsked == asked { return }
+        lastAsked = asked
         let read = Task<Void, Never> { [weak self, playback, now] in
             let heard = known == nil ? await playback.isAnySoundPlaying() : nil
             let answered = now()

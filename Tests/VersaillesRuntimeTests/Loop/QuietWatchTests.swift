@@ -40,7 +40,7 @@ struct QuietWatchTests {
         (Duration.seconds(7), AnswerGate.Sign.yes), (.milliseconds(6_300), .yes), (.milliseconds(5_500), .no),
     ])
     func deliveredLate(saidAgo: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), now: time.source.now)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(1))
         await watch.look()
@@ -54,7 +54,7 @@ struct QuietWatchTests {
         (Duration.milliseconds(59), AnswerGate.Sign.no), (.milliseconds(60), .unseen), (.milliseconds(100), .unseen), (.milliseconds(600), .unseen),
     ])
     func comesLate(reading: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, now: time.source.now)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, clock: time.source)
         playback.stop()
         playback.takes { time.advance(by: reading) }
         await watch.look()
@@ -66,7 +66,7 @@ struct QuietWatchTests {
         (Duration.milliseconds(1_380), AnswerGate.Sign.no), (.zero, .yes),
     ])
     func afterTheLastWord(later: Duration, sound: AnswerGate.Sign) async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), now: time.source.now)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
         playback.stop()
         await watch.look()
         time.advance(by: .seconds(2))
@@ -123,6 +123,30 @@ struct QuietWatchTests {
         await watch.end()
     }
 
+    /// A busy test runner can take longer than the answer budget without the question clock advancing.
+    @Test func aReadingAndItsDeadlineShareOneClock() async throws {
+        let time = ManualTimeSource(), playback = Playback(), blocked = LoopLatch(), count = Box(0)
+        let watch = QuietWatch(playback, clock: time.source)
+        playback.stop()
+        await watch.look()
+        time.advance(by: .milliseconds(50))
+        let span = Self.said(.milliseconds(40), by: time)
+        playback.takes {
+            count.update { $0 += 1 }
+            await blocked.enterAndWait()
+        }
+        await watch.start()
+        #expect(await blocked.waitUntilEntered())
+        let verdict = Task { await watch.during(span).sound }
+        #expect(await waitUntil { count.value >= 2 })
+        try await Task.sleep(for: SessionCoordinator.longestWait + .milliseconds(100))
+        let pending = count.value
+        await blocked.open()
+        #expect(pending == 2)
+        #expect(await verdict.value == .no)
+        await watch.end()
+    }
+
     /// A slow call lookup must not keep a word from being heard on the other output.
     @Test func soundWhileCheckingTheCall() async {
         let call = LoopLatch(), reads = Box(0)
@@ -176,7 +200,7 @@ struct QuietWatchTests {
         let clock: TextModelWaitClock = realTime ? .continuous : time.source
         let start = clock.now()
         let instant = Box(start)
-        let watch = QuietWatch(playback, now: { instant.value })
+        let watch = QuietWatch(playback, clock: TextModelWaitClock(now: { instant.value }, sleep: clock.sleep))
         playback.stop()
         @Sendable func advance(_ milliseconds: Int) async throws {
             if realTime { try await Task.sleep(for: .milliseconds(milliseconds)) }
@@ -249,7 +273,7 @@ struct QuietWatchTests {
     @Test("what was said before the sound was gone does not count, and what is said after does")
     func silenced() async {
         let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback), id = UUID()
-        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), now: time.source.now)
+        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), clock: time.source)
         await watch.look()
         #expect(await watch.obstacle() == nil)
         time.advance(by: .seconds(2))
@@ -275,7 +299,7 @@ struct QuietWatchTests {
             func giveBack(after question: UUID) async {}
         }
         let time = ManualTimeSource(), playback = Playback(), asked = time.source.now()
-        let watch = QuietWatch(playback, silencer: Slow(playback: playback, time: time), longestPause: .seconds(60), now: time.source.now)
+        let watch = QuietWatch(playback, silencer: Slow(playback: playback, time: time), longestPause: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(2))
         #expect(await watch.during(SpeechSpan(began: asked + saidAfter, end: time.source.now())).sound == sound)
@@ -285,7 +309,7 @@ struct QuietWatchTests {
     @Test("sound heard again after it was gone is taken away again, with nothing in between counting as silence")
     func anotherOutput() async {
         let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback), id = UUID()
-        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), now: time.source.now)
+        let watch = QuietWatch(playback, silencer: silencer, for: id, longestPause: .seconds(60), clock: time.source)
         await watch.look()
         time.advance(by: .seconds(2))
         await watch.look()
@@ -327,7 +351,7 @@ struct QuietWatchTests {
     /// The probe did not see the call, and who silences did.
     @Test func aCallOnlyTheSilencerSaw() async {
         let time = ManualTimeSource(), playback = Playback(), silencer = Silencer(playback, .inACall)
-        let watch = QuietWatch(playback, silencer: silencer, longestPause: .seconds(60), now: time.source.now)
+        let watch = QuietWatch(playback, silencer: silencer, longestPause: .seconds(60), clock: time.source)
         #expect(await watch.obstacle() == .mayBeTheCall)
         time.advance(by: .milliseconds(100))
         #expect(await watch.during(Self.said(.milliseconds(100), by: time)).call == .yes)
@@ -349,7 +373,7 @@ struct QuietWatchTests {
         (true as Bool?, AnswerGate.Sign.yes, true), (nil, .unknown, false), (nil, .unseen, true), (false, .no, true),
     ])
     func fromACall(call: Bool?, sign: AnswerGate.Sign, saysWhatPlays: Bool) async {
-        let time = ManualTimeSource(), playback = Playback(call: call, saysWhatPlays: saysWhatPlays), watch = QuietWatch(playback, longestPause: .seconds(60), now: time.source.now)
+        let time = ManualTimeSource(), playback = Playback(call: call, saysWhatPlays: saysWhatPlays), watch = QuietWatch(playback, longestPause: .seconds(60), clock: time.source)
         playback.stop()
         await watch.look()
         time.advance(by: .seconds(1))
@@ -384,7 +408,7 @@ struct QuietWatchTests {
         }
         let time = ManualTimeSource(), page = Page(isMicrophoneFree: isMicrophoneFree, showsAMeeting: showsAMeeting)
         let isAVideo = isMicrophoneFree && !showsAMeeting
-        let watch = QuietWatch(page, silencer: page, longestPause: .seconds(60), now: time.source.now)
+        let watch = QuietWatch(page, silencer: page, longestPause: .seconds(60), clock: time.source)
         let question = AnswerGate.Question(shownAt: time.source.now())
         time.advance(by: .seconds(1))
         await watch.look()
@@ -419,7 +443,7 @@ struct QuietWatchTests {
 
     @Test("nobody looks after the time it was given")
     func aLifetime() async {
-        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, every: .milliseconds(1), now: time.source.now)
+        let time = ManualTimeSource(), playback = Playback(), watch = QuietWatch(playback, every: .milliseconds(1), clock: time.source)
         await watch.start(for: .seconds(10))
         #expect(await waitUntil { playback.looks > 3 })
         time.advance(by: .seconds(11))
