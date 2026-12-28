@@ -117,8 +117,9 @@ public enum PurchaseClick {
     private static func installs(_ name: String) -> Bool {
         let label = words(name)
         guard let first = label.first, ["install", "instalar"].contains(first) else { return false }
-        return ["again", "novamente", "next", "proximo", "depois", "later"].allSatisfy { !label.contains($0) }
-            && !label.joined(separator: " ").contains("de novo")
+        // "Instalar depois" puts it off; "Install $0 today, $99 later" installs now and charges later.
+        return ["again", "novamente", "next", "proximo"].allSatisfy { !label.contains($0) }
+            && !["depois", "later"].contains(label.dropFirst().first ?? "") && !label.joined(separator: " ").contains("de novo")
     }
 
     /// A command to buy credit, as opposed to a pack of credits in a list.

@@ -89,8 +89,16 @@ struct PaymentControlTests {
             await check(name, pays: true, at: .program)
             await check(name, pays: false)
         }
+        for name in ["Install $0 today, $99 later", "Install R$ 0 hoje, R$ 19,90 depois"] {
+            await check(name, pays: true, at: .program)
+        }
         for name in ["Install $0.00", "Reinstalar · R$ 9,90", "Install again · $3.99"] {
             await check(name, pays: false, at: .program)
+        }
+        // Putting an installation off buys nothing; the line about installers may still ask of it.
+        for name in ["Instalar depois", "Install later"] {
+            let screen = Purchase.Screen(control: .init(name: name, place: .program, role: .button))
+            for origin in [ActionOrigin.fastPath, .planner] { #expect(await Purchase.answer(screen, "clica em \(name)", origin) != .pays, "\(name) \(origin)") }
         }
     }
 
