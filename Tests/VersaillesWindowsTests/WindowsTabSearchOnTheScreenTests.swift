@@ -77,7 +77,13 @@ extension WindowsPillTests {
             var search = TabSearch(menu: WindowsTabSearchMenu(input: input), surface: surface)
             search.system = .windows
             let report = try await search.run(name: TabStrip.words(name), query: name, closing: false, in: app)
-            let shown = await surface.windowTitle(of: app) ?? "-", focus = await surface.focus(in: app)
+            let shown = await surface.windowTitle(of: app) ?? "-"
+            // A browser gives the keys back to the page a moment after its window shows the tab.
+            var focus = await surface.focus(in: app)
+            for _ in 0..<40 where focus?.isInPage != true {
+                try await Task.sleep(for: .milliseconds(50))
+                focus = await surface.focus(in: app)
+            }
             #expect(report.end == end, "\(name): \(report.logLine)")
             #expect(shown.hasPrefix(title), "\(name): \(shown)")
             #expect(focus?.isInPage == true, "\(name): the keys are not in the page: \(String(describing: focus))")
