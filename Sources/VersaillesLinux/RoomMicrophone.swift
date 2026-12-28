@@ -134,6 +134,8 @@ final class RoomMicrophone: @unchecked Sendable {
     private var windowIsOpen = false
     /// Who said the last words judged. The words themselves are not kept.
     private var answer: (times: [UInt64], words: Int, measured: MeasuredVoice)?
+    /// How many times what was heard was told to go: a reading that began before the last one answers nothing.
+    private var forgotten = 0
 
     init(_ device: Device = Device()) { self.device = device }
 
@@ -158,23 +160,26 @@ final class RoomMicrophone: @unchecked Sendable {
     /// `forTheShortcut`: these words, or the rest of their sentence, may be asked about again, so nothing of them is let go; and only strong
     /// proof says that they were the loudspeaker's (``VoiceEvidence/isSurelyWhatPlayed(_:margin:rhythm:knowsTheDelay:)``).
     func whoSaid(_ words: String, at times: [UInt64]?, since began: UInt64? = nil, read: ParakeetHearing?, forTheShortcut: Bool = false) async -> MeasuredVoice? {
-        let said = words.hashValue, (opening, answer) = lock.withLock { (opening?.leavesNothing == false ? opening : nil, answer) }
-        let known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
+        let said = words.hashValue
+        let (opening, answer, before) = lock.withLock { (opening?.leavesNothing == false ? opening : nil, answer, forgotten) }
+        var known = times != nil && answer?.times == times && answer?.words == said ? answer?.measured : nil
+        // Only the measure asked with the shortcut says for it that the words were the computer's.
+        if forTheShortcut, known == .loudspeaker { known = .mixed }
         guard let opening else { return known }
-        var measured = await opening.played.whoSaid(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut)
-        if measured == nil, let known, let first = times?.min() {
-            measured = opening.played.proven(known, from: first)
+        let fresh = await opening.played.whoSaid(words, at: times, since: began, read: read, forTheShortcut: forTheShortcut)
+        return lock.withLock { () -> MeasuredVoice? in
+            guard forgotten == before, let times, let first = times.min(), let last = times.max() else { return nil }
+            // Looked at with the lock held: more may have been heard of while it read.
+            let measured = opening.played.proven(fresh ?? known, from: first)
             // What stopped being a proof is not given once the sound is gone either.
-            if measured == nil { lock.withLock { self.answer = nil } }
-        }
-        if !forTheShortcut, let measured, let times, let last = times.max() {
-            lock.withLock {
+            if measured == nil, known != nil { self.answer = nil }
+            if !forTheShortcut, let measured {
                 self.answer = (times, said, measured)
                 opening.judged = max(opening.judged, last)
                 forgetIfJudged(opening)
             }
+            return measured
         }
-        return measured
     }
 
     /// The person left, the app quits, or the listening was turned off: nothing that was heard is left. `sparingWhoListens`: whoever
@@ -182,18 +187,26 @@ final class RoomMicrophone: @unchecked Sendable {
     func forgetSound(sparingWhoListens: Bool = false) {
         lock.withLock {
             answer = nil
+            forgotten += 1
             guard let opening else { return }
-            guard opening.handle != nil else { return self.opening = nil }
+            guard opening.handle != nil else { return discard() }
             guard !sparingWhoListens else { return }
             opening.leavesNothing = true
             opening.played.forget()
         }
     }
 
+    /// With the lock held. What tells that an answer is no proof goes with the microphone that heard it, so the one kept is looked
+    /// at before.
+    private func discard() {
+        if let answer, let first = answer.times.min(), opening?.played.proven(answer.measured, from: first) == nil { self.answer = nil }
+        opening = nil
+    }
+
     /// With the lock held.
     private func forgetIfJudged(_ opening: Opening) {
         guard self.opening === opening, let closed = opening.closed, closed <= opening.judged + Self.endsWithin else { return }
-        self.opening = nil
+        discard()
     }
 
     /// The real one closed at `moment`, and told all it had.
@@ -201,12 +214,12 @@ final class RoomMicrophone: @unchecked Sendable {
         let waits = lock.withLock { () -> Bool in
             guard self.opening === opening else { return false }
             opening.closed = moment
-            if opening.leavesNothing { self.opening = nil } else { forgetIfJudged(opening) }
+            if opening.leavesNothing { discard() } else { forgetIfJudged(opening) }
             return self.opening != nil
         }
         guard waits else { return }
         device.after(Self.forgottenAfter) { [weak self, weak opening] in
-            self?.lock.withLock { if let self, let opening, self.opening === opening { self.opening = nil } }
+            self?.lock.withLock { if let self, let opening, self.opening === opening { self.discard() } }
         }
     }
 
@@ -249,6 +262,7 @@ final class RoomMicrophone: @unchecked Sendable {
                 return nil
             }
             opening.handle = handle
+            discard()
             (self.opening, openings[id]) = (opening, opening)
             return id
         }

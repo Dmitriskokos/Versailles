@@ -11,12 +11,13 @@ import VersaillesProviders
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["VERSAILLES_SOUND_SERVER_TEST"] != nil), .serialized, .timeLimit(.minutes(2)))
 struct OwnSoundOnASoundServerTests {
     /// `usual` plays for some seconds, and then a voice comes from `voice`: "air" is somebody in the room. `isProof`: the
-    /// sound shows that somebody there said it.
-    @Test(arguments: [(usual: "box", voice: "air", phonesSound: false, isProof: true),
-                      (usual: "box", voice: "other", phonesSound: false, isProof: false),
-                      (usual: "phones", voice: "air", phonesSound: false, isProof: true),
-                      (usual: "phones", voice: "phones", phonesSound: true, isProof: false)])
-    func whoSaidIt(usual: String, voice: String, phonesSound: Bool, isProof: Bool) async throws {
+    /// sound shows that somebody there said it. `changes`: the usual output becomes another one for the ears, muted, after it.
+    @Test(arguments: [(usual: "box", voice: "air", phonesSound: false, changes: false, isProof: true),
+                      (usual: "box", voice: "other", phonesSound: false, changes: false, isProof: false),
+                      (usual: "phones", voice: "air", phonesSound: false, changes: false, isProof: true),
+                      (usual: "phones", voice: "air", phonesSound: false, changes: true, isProof: false),
+                      (usual: "phones", voice: "phones", phonesSound: true, changes: false, isProof: false)])
+    func whoSaidIt(usual: String, voice: String, phonesSound: Bool, changes: Bool, isProof: Bool) async throws {
         // What goes from an output to the air is the room, and not one more sound of the computer.
         func reaches(_ output: String) throws -> String {
             try pactl("load-module", "module-loopback", "source=\(output).monitor", "sink=air", "latency_msec=30", "source_dont_move=true",
@@ -56,6 +57,13 @@ struct OwnSoundOnASoundServerTests {
         // The word begins as the voice does: what was heard before it is what tells.
         try play(spoken, on: voice, role: voice == "air" ? "event" : nil)
         try await Task.sleep(for: .seconds(2))
+        if changes {
+            modules.append(try load("ears", "headphone"))
+            _ = try pactl("set-sink-mute", "ears", "1")
+            _ = try pactl("set-sink-mute", usual, "1")
+            _ = try pactl("set-default-sink", "ears")
+            try await Task.sleep(for: .seconds(1))
+        }
         // Over a loudspeaker the reader writes nothing, as of some pieces of a film: one word read as another would leave it in doubt
         // whenever the canceller does not tell by itself, as on a busy computer.
         let text = usual == "box" && voice == "air" ? "" : "abre janela"
