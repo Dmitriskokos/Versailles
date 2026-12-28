@@ -670,7 +670,7 @@ public struct TurnRouterEngine: TurnRouting, Sendable {
         // that one and moves nothing without it: no menu is pressed for what is there now.
         let awaited = openedByThisRequest.flatMap { opened in
             !SessionCoordinator.sameApplication(snapshot?.app, opened)
-                && WindowRequest.placesUnnamedFirst(transcript.text, applications: fastPath.appResolver, on: fastPath.system) ? opened : nil
+                && WindowRequest.placesUnnamedFirst(transcript.text, on: fastPath.system) ? opened : nil
         }
         // The item is not there for a window that already fills the screen, and what the model sees tells.
         if fastPath.system == .mac, let menuCommand, let app = snapshot?.app, fastPath.fillsTheScreen(transcript, front: app),

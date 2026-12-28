@@ -361,9 +361,10 @@ struct WindowRequestTests {
 
     /// "Abre o ventania", a pause, "e coloca ele na direita": another application may be in front by then.
     @Test("Said after its opening ran, \"ele\" is what was opened, and nothing moves until that is in front",
-          arguments: [true, false], ["comes", "never comes", "is there"].flatMap { [($0, false), ($0, true)] })
-    func saidAfterTheOpening(_ inOneSession: Bool, _ scene: (opened: String, andAnother: Bool)) async throws {
-        let (opened, andAnother) = scene
+          arguments: [true, false], ["comes", "never comes", "is there"].flatMap { [($0, ""), ($0, "Lumora"), ($0, "lumora")] })
+    func saidAfterTheOpening(_ inOneSession: Bool, _ scene: (opened: String, another: String)) async throws {
+        // In small letters it is read only by who knows that application is open: the wait does not hang on that.
+        let (opened, another) = scene, andAnother = !another.isEmpty
         let observer = FakeObserver(snapshot: Self.screen()), menu = Menu(.pressed), generator = FakeGeneratorProvider(events: [.textDelta("done\n")])
         let coming = Coming { app in
             if opened != "never comes" { await observer.setSnapshot(Self.screen(front: app)) }
@@ -390,7 +391,7 @@ struct WindowRequestTests {
         if !inOneSession { await second.goesOn(with: first.lastTurnDid) }
         await observer.setSnapshot(Self.screen(front: opened == "is there" ? Self.windy : Self.front))
         // The second one is of the application that is in front meanwhile.
-        var rest = RoutingFixtures.transcript("e coloca ele na direita" + (andAnother ? " e o Lumora na esquerda" : ""))
+        var rest = RoutingFixtures.transcript("e coloca ele na direita" + (andAnother ? " e o \(another) na esquerda" : ""))
         (rest.origin, rest.providerID, rest.startedAt) = (.shortcut, "final-call", beginning.startedAt.addingTimeInterval(-1))
         await second.runTurn(transcript: rest)
 

@@ -3370,7 +3370,7 @@ public actor SessionCoordinator {
         }
         // Also with another window asked for after it.
         let placedFirst = openedBefore.flatMap { opening in
-            turnPlaces != nil || WindowRequest.placesUnnamedFirst(transcript.text, applications: applicationResolver, on: system) ? opening : nil
+            turnPlaces != nil || WindowRequest.placesUnnamedFirst(transcript.text, on: system) ? opening : nil
         }
         let wentBack: (taken: OpeningTakenBack, stillOpen: String?)?
         do throws(ScreenOutOfReach) {

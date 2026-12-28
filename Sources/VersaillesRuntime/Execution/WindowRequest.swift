@@ -26,10 +26,10 @@ enum WindowRequest {
         placement(of: app, request, applications: applications, on: system) != nil
     }
 
-    /// Whether the first thing `request` asks is a place for a window it does not name: "ele na direita e o Mail na esquerda".
-    static func placesUnnamedFirst(_ request: String, applications: (any FastPathApplicationResolving)?, on system: HostSystem) -> Bool {
-        guard let applications, let first = Reader(request, system, nil).places(CitedApplicationFinder(applications: applications) { [] })?.first else { return false }
-        return first.application == nil
+    /// Whether `request` begins by placing a window it does not name: "ele na direita e o Mail na esquerda". Read from those words alone: what
+    /// follows is read by who knows the open applications, and the wait for the one opened before does not hang on that.
+    static func placesUnnamedFirst(_ request: String, on system: HostSystem) -> Bool {
+        Reader(request, system, nil).startsUnnamed
     }
 
     /// The step that does it, when that is all.
@@ -140,6 +140,13 @@ enum WindowRequest {
         /// "Para a direita", "to the right": where it is dragged to. "O da direita" is the thing, and "da esquerda" where it comes from.
         private func saysWhereTo(_ index: Int) -> Bool {
             ["para", "pra", "pro"].contains(plain[index]) || written[index].lowercased() == "à" || plain[index...].starts(with: ["to", "the"])
+        }
+
+        var startsUnnamed: Bool {
+            var rest = self
+            rest.skip(courtesy)
+            guard rest.skip(placing), let said = WindowPlace.said(in: plain, from: rest.start) else { return false }
+            return said.isLed && !said.mayBeOverTheRest && rest.isUnnamed(upTo: said.words.lowerBound)
         }
 
         func hides(_ applications: CitedApplicationFinder) -> [Order]? {
