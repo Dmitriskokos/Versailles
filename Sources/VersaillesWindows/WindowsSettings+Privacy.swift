@@ -82,8 +82,8 @@ extension WindowsSettings {
             .row(text("Guardar registro de erros neste computador", "Keep an error log on this computer")),
             .toggle("privacy.log", privacy.logEnabled, enabled: !privacy.busy, side: .left),
             .button("privacy.log.delete", text("Apagar registro", "Delete log"), enabled: privacy.logEnabled && !privacy.busy),
-            .note(text("Guarda data, versão e detalhes técnicos dos erros. Nada sai do computador sozinho. Desligar apaga o registro.",
-                       "Keeps dates, versions and technical error details. Nothing leaves this computer automatically. Turning this off deletes the log."), explains: true),
+            .note(text("Guarda data, versão e detalhes técnicos de erros e pedidos. Nada sai do computador sozinho. Desligar apaga o registro.",
+                       "Keeps dates, versions and technical details of errors and requests. Nothing leaves this computer automatically. Turning this off deletes the log."), explains: true),
         ]
         if privacy.failed {
             lines += [.row("", on: .bare), .status(.bad, text("Não foi possível concluir a operação. Tente novamente.", "Could not complete the operation. Try again."))]
