@@ -188,6 +188,19 @@ struct ClaudeCodeDiscoveryTests {
         #expect(runner.calls.all.first?.arguments == ["-l", "-c", "command -v claude"])
     }
 
+    @Test("asked with each request: only files are looked at, and nothing is run")
+    func inAUsualPlace() {
+        var environment = Self.environment
+        environment["USERPROFILE"] = Self.home
+        let runner = FakeCommandRunner(results: ["/bin/zsh": (0, "/Users/tester/tools/claude\n")])
+        func isFound(at path: String) -> Bool {
+            ClaudeCodeDiscovery(environment: environment, runner: runner, isExecutable: { $0 == path || $0 == "/bin/zsh" }).isInAUsualPlace
+        }
+        for path in ClaudeCodeDiscovery.commonLocations(home: Self.home) { #expect(isFound(at: path), "\(path)") }
+        #expect(!isFound(at: "/Users/tester/tools/claude"))
+        #expect(runner.calls.all.isEmpty)
+    }
+
     @Test("an unreadable or missing status means not signed in")
     func unreadableStatus() async {
         let path = "/usr/local/bin/claude"

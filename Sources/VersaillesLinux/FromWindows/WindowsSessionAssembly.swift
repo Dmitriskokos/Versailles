@@ -557,6 +557,7 @@ public final class WindowsSessionAssembly: @unchecked Sendable {
         )
         connectScreen(to: &dependencies)
         connectVoice(to: &dependencies)
+        dependencies.claudeIsHere = { ClaudeCodeDiscovery().isInAUsualPlace }
         connectPresence(to: &dependencies)
         return Parts(coordinator: SessionCoordinator(dependencies: dependencies, configuration: sessionConfiguration(), applicationResolver: resolver),
                      voice: voice, fastPath: fastPath)

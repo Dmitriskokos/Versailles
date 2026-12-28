@@ -6,12 +6,14 @@ import VersaillesCore
 /// What the recognizer wrote for a request reaches the model as the request it was.
 @Suite("A turn reads the request as it was said", .timeLimit(.minutes(5)))
 struct SaidRequestTurnTests {
-    private func routed(_ text: String, _ origin: RequestOrigin, sound: Bool? = false) async -> String? {
+    private func routed(_ text: String, _ origin: RequestOrigin, sound: Bool? = false, claude: Bool = false) async -> String? {
         let router = FakeTurnRouter { _, _ in .planner(stream: makePlannedStream([.control(.done)])) }
-        let coordinator = SessionCoordinator(dependencies: SessionCoordinator.Dependencies(
+        var dependencies = SessionCoordinator.Dependencies(
             router: router, gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore()), executor: FakeStepExecutor(),
             observer: FakeObserver(), voice: FakeVoiceIO(), overlay: LoopFakeOverlay(confirmationBehavior: .hang), journal: ActionJournal(),
-            eventBus: EventBus(), stopListener: FakeStopListener()))
+            eventBus: EventBus(), stopListener: FakeStopListener())
+        dependencies.claudeIsHere = { claude }
+        let coordinator = SessionCoordinator(dependencies: dependencies)
         var transcript = LoopTestFixtures.transcript(text)
         transcript.origin = origin
         transcript.soundWhileSaid = sound
@@ -36,5 +38,13 @@ struct SaidRequestTurnTests {
         #expect(await routed(text, .typed) == text)
         #expect(await routed(text, .openMicrophone, sound: true) == text)
         #expect(await routed("Ele manda a mensagem.", .shortcut) == "Ele manda a mensagem.")
+    }
+
+    @Test func claudeWrittenAsCloudIsItsNameOnlyWhereClaudeIs() async {
+        let heard = "Vai no terminal e abre o cloud."
+        #expect(await routed(heard, .wakePhrase, claude: true) == "Vai no terminal e abre o Claude.")
+        #expect(await routed(heard, .wakePhrase) == heard)
+        #expect(await routed(heard, .typed, claude: true) == heard)
+        #expect(await routed(heard, .openMicrophone, sound: true, claude: true) == heard)
     }
 }
