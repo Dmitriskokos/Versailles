@@ -245,6 +245,16 @@ struct ReviewFindingsTests {
         #expect(!KnownApplications.isPasswordManager("me.proton.passport"))
     }
 
+    @Test func onLinuxTheNameStartsAPartOfTheIdentifier() {
+        for id in ["enpass", "in.sinew.Enpass", "io.enpass.Enpass", "enpass_enpass", "/opt/enpass/Enpass", "nordpass_nordpass",
+                   "com.nordpass.NordPass", "proton-pass_proton-pass", "protonpass"] {
+            #expect(KnownApplications.isPasswordManager(id, on: .linux), "\(id)")
+        }
+        for id in ["openpass", "org.example.OpenPass", "C:\\Apps\\OpenPass.exe"] {
+            #expect(!KnownApplications.isPasswordManager(id, on: .linux), "\(id)")
+        }
+    }
+
     @Test func onlyThePasswordManagerIsRecognizedByItsProgramName() {
         #expect(KnownApplications.isPasswordManager(nil, name: "Proton Pass"))
         #expect(!KnownApplications.isPasswordManager("C:\\Apps\\OpenPass.exe", name: "OpenPass"))

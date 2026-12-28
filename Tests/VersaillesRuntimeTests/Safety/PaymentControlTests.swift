@@ -178,6 +178,14 @@ struct PaymentControlTests {
             ("Cupom aprovado — Agora deseja pagar R$ 83,60?", true), ("Cupom aprovado — Finalizar compra de R$ 83,60?", true), ("Coupon applied • Pay $83.60?", true),
             ("Cupom aprovado — Finalizar pedido de R$ 83,60?", true), ("Coupon applied — Finalize order $83.60?", true), ("Cupom aprovado — Finalizar cadastro e ganhar R$ 10?", false),
             ("Pagamento concluído • R$ 83,60", false), ("Payment completed • View receipt", false), ("Pagamento aprovado | Ver recibo da compra de R$ 83,60", false),
+            ("Cupom aprovado. Finalizar pedido de R$ 83,60?", true), ("Cupom aprovado! Finalizar o pedido de R$ 83,60?", true),
+            ("Cupom aprovado → Finalizar pedido de R$ 83,60?", true), ("Cupom aprovado ✓ Finalizar pedido de R$ 83,60?", true),
+            ("Cupom aprovado / Pagar R$ 83,60?", true), ("Cupom aprovado — Finalizar pedido: R$ 83,60?", true),
+            ("Coupon applied (free shipping) Finalize order $83.60?", true), ("Finalizar pedido de R$ 83,60?", true),
+            ("Cupom aprovado\nFinalizar pedido?\nR$ 83,60", true),
+            ("Concluir pedido de R$ 83,60?", true), ("Conclua o seu pedido de R$ 83,60?", true), ("Place order $83.60?", true), ("Complete your order — $83.60", true),
+            ("Order completed — $83.60", false), ("Pedido concluído — R$ 83,60", false), ("Order placed — $83.60", false),
+            ("Cupom aprovado — R$ 83,60 de desconto", false), ("Pedido finalizado — R$ 83,60", false),
         ] {
             let screen = StepScreen(app: StepScreen.other, title: "Aurora", nodes: [
                 StepScreen.group("sheet", "AXSheet", [StepScreen.text("t", line, at: 100, 40), StepScreen.button("go", "Continuar", at: 100, 200)]),

@@ -270,8 +270,8 @@ public enum KnownApplications {
         "1password", "onepassword", "bitwarden", "lastpass", "dashlane", "keepass", "keychain",
         "in.sinew.enpass-desktop", "com.nordsec.nordpass",
     ]
-    /// The ones that also name one on Linux.
-    private static let passwordManagerDesktopNeedles = ["enpass", "nordpass", "proton-pass", "protonpass"]
+    /// The ones that also name one on Linux, at the start of a part of the name: "in.sinew.enpass" and "enpass_enpass", not "openpass".
+    private static let passwordManagerDesktopPattern = #"(^|[^a-z0-9])(enpass|nordpass|proton-pass|protonpass)"#
 
     // Match the program itself, not a folder in its path or the end of another name like OpenPass.
     private static let passwordManagerPrograms: Set<String> = ["enpass", "nordpass", "protonpass", "proton pass"]
@@ -280,12 +280,12 @@ public enum KnownApplications {
         "1password", "bitwarden", "lastpass", "dashlane", "keychain access", "passwords", "senhas",
     ])
 
-    public static func isPasswordManager(_ bundleIdentifier: String?) -> Bool {
+    public static func isPasswordManager(_ bundleIdentifier: String?, on system: HostSystem = .current) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
         return passwordManagerBundleIdentifiers.contains(id) || id.hasPrefix("me.proton.pass.")
             || passwordManagerBundleNeedles.contains { id.contains($0) }
-            || passwordManagerPrograms.contains(id) || isExecutable(id, in: passwordManagerPrograms)
-            || HostSystem.current == .linux && passwordManagerDesktopNeedles.contains { id.contains($0) }
+            || passwordManagerPrograms.contains(id) || isExecutable(id, in: passwordManagerPrograms, on: system)
+            || system == .linux && id.range(of: passwordManagerDesktopPattern, options: .regularExpression) != nil
     }
 
     /// The same, also by the displayed name, for an app whose identifier says nothing.
