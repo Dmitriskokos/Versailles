@@ -88,7 +88,8 @@ private actor Planned: TurnRouter {
                                           InstalledApp(displayName: "Relógio", bundleID: "org.example.Clock", path: "/usr/bin/true")])
             await assembly.personReturned()
             assembly.applyWake(WakeSettings(isEnabled: name, phrases: ["Versailles"], followUpEnabled: window, followUpSeconds: 60, preferredLanguages: ["pt-BR"]))
-            if name { await goesOn { self.room.isOpen } }
+            // Off too: the app first listens as the settings saved in this computer say, and closes what they opened.
+            if name { await goesOn { self.room.isOpen } } else { await assembly.voiceSession.wake?.controller?.settled() }
         }
 
         var wake: WindowsWakeState { get throws { try #require(assembly.voiceSession.wake) } }
