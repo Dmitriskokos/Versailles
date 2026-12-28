@@ -123,7 +123,7 @@ struct WhoSpokeGateTests {
 @Suite("A drag that only moves the window")
 struct WindowDragGateTests {
     private static let app = AppRef(bundleID: "ai.x.grok", name: "Grok", pid: 5)
-    private static func element(_ id: String, _ role: ElementRole, _ frame: Rect, parent: String? = "w") -> ScreenElement {
+    private static func element(_ id: String, _ role: ElementRole, _ frame: Rect?, parent: String? = "w") -> ScreenElement {
         ScreenElement(id: ElementID(rawValue: id), role: role, rawRole: "AX", frame: frame, parent: parent.map { ElementID(rawValue: $0) }, app: app)
     }
     private static let window = element("w", .window, Rect(x: 100, y: 50, width: 800, height: 600), parent: nil)
@@ -153,6 +153,7 @@ struct WindowDragGateTests {
         #expect(await !allows(truncated: true))
         #expect(await !allows([Self.window]), "nothing of what is inside the window was read")
         #expect(await !allows([Self.window, Self.element("a", .tab, Rect(x: 350, y: 52, width: 100, height: 30)), Self.text]), "a tab is there")
+        #expect(await !allows([Self.window, Self.element("a", .tab, nil), Self.text]), "nobody knows where the tab is")
         #expect(await !allows(start: nil))
         #expect(await !allows(start: "t"))
         #expect(await !allows(from: Point(x: 400, y: 100)))

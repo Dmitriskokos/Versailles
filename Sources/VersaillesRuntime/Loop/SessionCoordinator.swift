@@ -9898,12 +9898,11 @@ public actor SessionCoordinator {
             Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0)
         } ?? false
         context.frontApplicationWasCopiedFromByThisRequest = turnCopiedIn.map { Self.sameApplication(metadata?.focusedApp ?? snapshot?.app, $0) } ?? false
-        if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver {
-            let grammar = CommandGrammar(appResolver: applicationResolver, system: system)
-            context.frontApplicationWasNamedToClose = ConfirmationCategoryPolicy.namesSaidToClose(in: currentRequestText).contains { name in
-                name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
-                    : grammar.applicationSaidToClose(name)?.bundleID.caseInsensitiveCompare(front) == .orderedSame
-            }
+        if case .press = step.action, let front = (metadata?.focusedApp ?? snapshot?.app)?.bundleID, let applicationResolver,
+           let name = ConfirmationCategoryPolicy.nameToClose(in: currentRequestText) {
+            context.frontApplicationWasNamedToClose = name == "navegador" || name == "browser" ? KnownApplications.isBrowser(front, on: system)
+                : CommandGrammar(appResolver: applicationResolver, system: system).applicationSaidToClose(name)?.bundleID
+                    .caseInsensitiveCompare(front) == .orderedSame
         }
         if case .drag = step.action {
             context.dragStartElementID = dragStart

@@ -127,10 +127,17 @@ public enum ConfirmationCategoryPolicy {
         RequestIntent(requestText).categories
     }
 
-    /// The names the words in force ask to close, for the loop to find the programs. None of a text with quotes: the words may be somebody else's.
-    package static func namesSaidToClose(in requestText: String?) -> [String] {
-        guard let requestText, !requestText.contains(where: { "\"\u{201C}\u{201D}\u{AB}\u{BB}".contains($0) }) else { return [] }
-        return RequestIntent(requestText).namesSaidToClose.map { $0.joined(separator: " ") }
+    /// The name of the one program the words in force ask to close, for the loop to find it (`RequestIntent.nameToClose`). None of a text with
+    /// quotes, double or single ones that open a word: the words may be somebody else's.
+    package static func nameToClose(in requestText: String?) -> String? {
+        guard let requestText else { return nil }
+        let characters = Array(requestText)
+        let isQuoted = characters.indices.contains { index in
+            if "\"\u{201C}\u{201D}\u{201E}\u{AB}\u{BB}".contains(characters[index]) { return true }
+            guard "'\u{2018}\u{2019}".contains(characters[index]), index == 0 || !characters[index - 1].isLetter else { return false }
+            return index + 1 < characters.count && characters[index + 1].isLetter
+        }
+        return isQuoted ? nil : RequestIntent(requestText).nameToClose
     }
 
     /// Applies the preferences to a verdict.

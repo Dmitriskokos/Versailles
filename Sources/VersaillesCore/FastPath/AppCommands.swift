@@ -76,9 +76,14 @@ extension CommandGrammar {
     ]
 
     /// The one installed application that closing `name` means, by the rule of `closeCommand`. Nil when none, or more than one, answers to it.
+    /// By ear too, whatever the verb: the caller takes it only for the program in front. Of two that sound alike, neither is sure.
     package func applicationSaidToClose(_ name: String) -> FastPathApplication? {
+        // What `closeCommand` takes for a thing of the screen is no application here either.
+        guard let head = name.split(separator: " ").first.map(String.init),
+              !Self.screenThings.contains(head), !Self.tabWords.contains(head), !Self.windowWords.contains(head) else { return nil }
         if case let .one(app) = namedApplication(name, byEar: false) { return app }
-        return nil
+        guard appResolver?.similarApplications(to: name).count == 1, case let .one(app) = namedApplication(name, byEar: true) else { return nil }
+        return app
     }
 
     /// "fecha a calculadora", "sai do Safari", "quit X": the app comes to the front and gets Cmd+Q; one that is

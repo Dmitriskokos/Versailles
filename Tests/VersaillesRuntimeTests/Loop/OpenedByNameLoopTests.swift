@@ -168,7 +168,15 @@ struct NameSaidToCloseLoopTests {
         InstalledApp(displayName: "Maresia Velha", bundleID: "dev.test.maresiavelha", path: "/Applications/Maresia Velha.app"),
         InstalledApp(displayName: "Mail", bundleID: "com.apple.mail", path: "/System/Applications/Mail.app"),
         InstalledApp(displayName: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app"),
+        InstalledApp(displayName: "Grok Bot", bundleID: "com.anysphere.sand", path: "/Applications/Grok Bot.app"),
+        InstalledApp(displayName: "Notas", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app"),
+        InstalledApp(displayName: "Bolsa", bundleID: "com.apple.stocks", path: "/System/Applications/Stocks.app"),
+        InstalledApp(displayName: "Busca", bundleID: "dev.test.busca", path: "/Applications/Busca.app"),
     ])
+    private static let stocks = AppRef(bundleID: "com.apple.stocks", name: "Bolsa", pid: 14)
+    private static let finding = AppRef(bundleID: "dev.test.busca", name: "Busca", pid: 15)
+    private static let bot = AppRef(bundleID: "com.anysphere.sand", name: "Grok Bot", pid: 12)
+    private static let notes = AppRef(bundleID: "com.apple.Notes", name: "Notas", pid: 13)
     private static let terminal = AppRef(bundleID: "com.mitchellh.ghostty", name: "Ghostty", pid: 7)
     private static let board = AppRef(bundleID: "dev.test.lousa", name: "Lousa", pid: 8)
     private static let tide = AppRef(bundleID: "dev.test.maresianova", name: "Maresia Nova", pid: 9)
@@ -176,8 +184,11 @@ struct NameSaidToCloseLoopTests {
     private static let safari = AppRef(bundleID: "com.apple.Safari", name: "Safari", pid: 11)
 
     private func run(_ said: String, in front: AppRef, keys: [String] = ["q"], origin: ActionOrigin = .fastPath,
-                     asks: Set<ConfirmationCategory> = []) async throws -> (questions: Int, pressed: Int) {
-        let steps = try keys.map { ActionStep(id: UUID(), action: .press(try KeyCombo(key: $0, modifiers: [.command])), origin: origin) }
+                     asks: Set<ConfirmationCategory> = [], installed: InstalledAppsCatalog = apps, later: ActionOrigin? = nil) async throws
+        -> (questions: Int, pressed: Int) {
+        let steps = try keys.enumerated().map { index, key in
+            ActionStep(id: UUID(), action: .press(try KeyCombo(key: key, modifiers: [.command])), origin: index > 0 ? later ?? origin : origin)
+        }
         let router = FakeTurnRouter(
             routeHandler: { _, _ in
                 origin == .fastPath ? .local(steps: steps) : .planner(stream: makePlannedStream(steps.map { .action($0) } + [.control(.done)]))
@@ -195,7 +206,9 @@ struct NameSaidToCloseLoopTests {
                 router: router,
                 gate: SafetyStepGate(preferencesStore: InMemoryConfirmationPreferencesStore(ConfirmationPreferences(asksBefore: asks)), system: .mac),
                 executor: executor, observer: observer, voice: FakeVoiceIO(), overlay: overlay, journal: ActionJournal(), eventBus: EventBus()),
-            applicationResolver: Self.apps, system: .mac, timeSource: ManualTimeSource().source)
+            // As the app assembles it: the system tells which programs are running, and by ear only one of those is taken.
+            applicationResolver: DefaultBrowserApplicationResolver(base: installed, defaultBrowser: { nil }, isRunning: { _ in true }),
+            system: .mac, timeSource: ManualTimeSource().source)
         var transcript = LoopTestFixtures.transcript(said)
         (transcript.origin, transcript.soundWhileSaid) = (.openMicrophone, false)
         await coordinator.runTurn(transcript: transcript)
@@ -229,6 +242,50 @@ struct NameSaidToCloseLoopTests {
         #expect(try await run("Fecha o Safari Technology Preview.", in: Self.safari).questions == 1)
         #expect(try await run("Encerra o ghost.", in: Self.board).questions == 1)
         #expect(try await run("Encerra o ghost.", in: Self.terminal, asks: [.closeOrQuit]).questions == 1)
+    }
+
+    /// The voice writes the name as it sounds.
+    @Test(arguments: [ActionOrigin.fastPath, .planner])
+    func theNameWrittenAsItSounds(origin: ActionOrigin) async throws {
+        #expect(Self.apps.similarApplications(to: "groque bot").map(\.bundleID) == ["com.anysphere.sand"])
+        let run = try await run("Fecha o groque bot.", in: Self.bot, origin: origin)
+        #expect(run.questions == 0 && run.pressed == 1, "\(run)")
+    }
+
+    @Test func soundingLikeTheProgramInFrontIsNotAlwaysEnough() async throws {
+        let two = InstalledAppsCatalog(initialApps: [
+            InstalledApp(displayName: "Grok Bot", bundleID: "com.anysphere.sand", path: "/Applications/Grok Bot.app"),
+            InstalledApp(displayName: "Groc Bot", bundleID: "dev.test.grocbot", path: "/Applications/Groc Bot.app"),
+        ])
+        #expect(try await run("Fecha o groque bot.", in: Self.bot, installed: two).questions == 1)
+        #expect(try await run("Fecha o groque bot.", in: Self.board).questions == 1)
+        #expect(try await run("Fecha as notas.", in: Self.notes).questions == 1)
+        #expect(try await run("Fecha a aba.", in: Self.safari).questions == 1)
+    }
+
+    @Test func whatPassesWithNoQuestion() async throws {
+        for (said, front) in [("Fecha o Ghost.", Self.terminal), ("Encerra o ghost, por favor.", Self.terminal), ("Fecha o navegador.", Self.safari),
+                              ("Fecha o groque bot.", Self.bot), ("Fecha a bolsa.", Self.stocks), ("Fecha o Ghost e abre o Safari.", Self.terminal)] {
+            let run = try await run(said, in: front)
+            #expect(run.questions == 0 && run.pressed == 1, "\(said): \(run)")
+        }
+    }
+
+    @Test func inDoubtItAsksAsBefore() async throws {
+        for (said, front) in [
+            ("Fecha o outro navegador.", Self.safari), ("Fecha a busca.", Self.finding), ("Fecha o Ghost, só amanhã.", Self.terminal),
+            ("Fecha o Ghost, não fecha o Ghostty.", Self.terminal), ("‘fecha o Ghost’", Self.terminal), ("'fecha o Ghost'", Self.terminal),
+        ] {
+            let run = try await run(said, in: front)
+            #expect(run.questions == 1, "\(said): \(run)")
+        }
+    }
+
+    /// The closing of a request is the first one allowed, by whatever way it came.
+    @Test(arguments: [ActionOrigin.fastPath, .planner])
+    func aSecondClosingAfterALocalOneAsks(later: ActionOrigin) async throws {
+        let run = try await run("Fecha o Safari.", in: Self.safari, keys: ["w", "q"], later: later)
+        #expect(run.questions == 1 && run.pressed == 2, "\(run)")
     }
 
     /// The same request releases one closing and no other.

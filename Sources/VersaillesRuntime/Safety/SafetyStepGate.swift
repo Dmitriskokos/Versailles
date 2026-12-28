@@ -771,6 +771,10 @@ public struct SafetyStepGate: StepGate {
                 evaluation = unasked
             }
         }
+        if evaluation.verdict != .block, let turnID = input.turnID, case let .press(combo) = step.read(at: safetyContext.target).action,
+           combo.modifiers == [.command], combo.key == "q" || combo.key == "w" {
+            await requestLedger.noteClosing(step.id, turnID: turnID)
+        }
         if evaluation.verdict != .allow {
             diagnostics?(SafetyLogFormatter.decisionLine(for: evaluation, step: step, element: safetyContext.target.element))
         }
@@ -813,8 +817,12 @@ public struct SafetyStepGate: StepGate {
         let windows = snapshot.elements.filter { $0.role == .window && $0.parent == nil }
         guard windows.count == 1, let window = windows.first, window.id == start, let frame = window.frame, frame.contains(from),
               from.y - frame.minY <= titleBarHeight, snapshot.elements.contains(where: { $0.parent == window.id }) else { return false }
-        return !snapshot.elements.contains { $0.id != window.id && $0.role != .toolbar && $0.frame?.contains(from) == true }
-            && input.screens.contains { $0.contains(to) }
+        // Something with no frame may be at the point too, unless it only holds others.
+        return !snapshot.elements.contains {
+            guard $0.id != window.id else { return false }
+            guard let frame = $0.frame else { return ![.group, .toolbar, .scrollArea].contains($0.role) }
+            return $0.role != .toolbar && frame.contains(from)
+        } && input.screens.contains { $0.contains(to) }
     }
 
     /// Resolves the step's target element inside the snapshot.

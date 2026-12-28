@@ -639,18 +639,26 @@ struct ClosingTheNamedProgramTests {
         #expect(Aside.verdict(Aside.key(.return), on: area, in: Aside.ghostty, said: "Encerra o ghost, por favor.", origin: origin) { $0.isShellSurface = true } == .confirm)
     }
 
-    @Test("what the words in force ask to close")
-    func namesInForce() {
-        func names(_ said: String) -> [String] { ConfirmationCategoryPolicy.namesSaidToClose(in: said) }
-        #expect(names("Encerra o navegador.") == ["navegador"])
-        #expect(names("quit the browser") == ["browser"])
-        #expect(names("Fecha o Ghost, por favor.") == ["ghost"])
-        #expect(names("Fecha o groque bot.") == ["groque bot"])
+    @Test("the one program the words in force ask to close, as said")
+    func nameInForce() {
+        func name(_ said: String) -> String? { ConfirmationCategoryPolicy.nameToClose(in: said) }
+        #expect(name("Encerra o navegador.") == "navegador")
+        #expect(name("quit the browser") == "browser")
+        #expect(name("Encerra o ghost, por favor.") == "ghost")
+        #expect(name("Fecha o groque bot.") == "groque bot")
+        #expect(name("Fecha a bolsa.") == "bolsa")
+        #expect(name("Fecha o Ghost e abre o Safari.") == "ghost")
         for said in [
-            "Fecha.", "Fecha isso.", "Fecha o app.", "Fecha as notas.", "Fecha a aba.", "Fecha o navegador Firefox.", "Não fecha o Grok.",
-            "Fecha o Grok.\nNão fecha o Grok.", "«Fecha o Grok»", "Sai da conta.",
+            // Nothing named, more than an article with the name, or more than one.
+            "Fecha.", "Fecha isso.", "Fecha o outro navegador.", "Fecha todos os navegadores.", "Fecha o segundo Grok.", "Fecha esse Grok aí.",
+            "Fecha as notas.", "Fecha o Grok e o Safari.", "Fecha o Grok, por favor, e o Safari.", "Fecha o Grok, Safari.", "Fecha o Grok e fecha o Safari.", "Sai da conta.",
+            // Denied anywhere, put off or taken back.
+            "Não fecha o Grok.", "Fecha o Grok, não fecha o Grok Bot.", "Fecha o Grok.\nNão fecha o Grok.", "Fecha o Grok, só amanhã.",
+            "Fecha o Grok amanhã.",
+            // Somebody's words.
+            "«Fecha o Grok»", "\"Fecha o Grok\"", "‘fecha o Grok’", "'fecha o Grok'", "Escreve “fecha o Grok”.",
         ] {
-            #expect(names(said).isEmpty, "\(said): \(names(said))")
+            #expect(name(said) == nil, "\(said): \(name(said) ?? "")")
         }
     }
 

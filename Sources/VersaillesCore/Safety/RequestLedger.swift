@@ -23,23 +23,29 @@ public actor RequestLedger {
 
     private var turnID: UUID?
     private var released: [Kind: Int] = [:]
-    /// The step that closed because the application was named.
-    private var namedClose: UUID?
+    /// The steps of this request that close something and were not refused.
+    private var closings: Set<UUID> = []
 
     public init() {}
 
     private func start(_ turnID: UUID) {
         guard self.turnID != turnID else { return }
-        (self.turnID, released, namedClose) = (turnID, [:], nil)
+        (self.turnID, released, closings) = (turnID, [:], [])
     }
 
     /// A closing that runs only because its application was named: the first closing of the request, and no other.
     public func coversNamedClose(_ step: UUID, turnID: UUID) -> Bool {
         start(turnID)
-        if namedClose == step { return true }
-        guard released[.close, default: 0] == 0 else { return false }
-        (released[.close], namedClose) = (1, step)
+        guard closings.subtracting([step]).isEmpty, closings.contains(step) || released[.close, default: 0] == 0 else { return false }
+        closings.insert(step)
+        released[.close] = 1
         return true
+    }
+
+    /// Every closing counts for the one above, whoever planned it and however it was let through.
+    public func noteClosing(_ step: UUID, turnID: UUID) {
+        start(turnID)
+        closings.insert(step)
     }
 
     /// Records that the words of the request released `step`, and tells whether they still cover it.
