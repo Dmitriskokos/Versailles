@@ -122,7 +122,8 @@ struct ResumeProofTests {
             let did = await VideoSession.say(english ? "continue" : "continua", page, system: system)
             // A silent track with no mute indicator looks exactly like a pause.
             if muted {
-                #expect(did.done == ["video-play"] && !did.plays && did.beforePress < .milliseconds(100))
+                #expect(did.done == ["video-play"] && !did.plays)
+                #expect(await page.settledAtOnce(system) == .silent(ElementID(rawValue: "video-play")))
                 continue
             }
             let reply = clock && speed == 1 ? SpokenMessages.alreadyPlaying() : SpokenMessages.pauseUnknown()
@@ -140,11 +141,17 @@ struct ResumeProofTests {
                                        tellsTime: clock, barSaysTheWhole: fixed)
             let did = await VideoSession.say(text, page, system: system)
             #expect(did.done == ["video-play"] && did.plays && did.errors.isEmpty, "\(fixed) \(clock) \(did.done)")
-            #expect(did.beforePress < .milliseconds(100) && did.asked == 0 && did.confirmations == 0)
+            #expect(did.asked == 0 && did.confirmations == 0)
+            #expect(await page.settledAtOnce(system) == .silent(ElementID(rawValue: "video-play")), "\(fixed) \(clock)")
         }
-        let declared = await VideoSession.say(text, .init(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true), system: system)
+        let down = VideoStand.Page(browser: browser, second: 60, plays: false, alwaysSaysPlay: true, saysItIsDown: true)
+        let declared = await VideoSession.say(text, down, system: system)
         let changed = await VideoSession.say(text, .init(browser: browser, second: 60), after: [english ? "pause the video" : "pausa o vídeo"], system: system)
-        #expect(declared.beforePress < .milliseconds(100) && changed.beforePress < .milliseconds(100))
+        #expect(await down.settledAtOnce(system) == .stopped(ElementID(rawValue: "video-play")))
+        let playing = await VideoStand(.init(browser: browser, second: 60), time: PassingTime()).snapshot
+        let paused = VideoStand.Page(browser: browser, second: 60, plays: false)
+        #expect(await paused.settledAtOnce(system, previous: PauseButton(on: playing, named: ScreenControlVocabulary.pause))
+            == .stopped(ElementID(rawValue: "video-play")))
         #expect(declared.done == ["video-play"] && declared.plays && declared.asked == 0 && declared.confirmations == 0)
         #expect(changed.done == ["video-play", "video-play"] && changed.plays && changed.asked == 0 && changed.confirmations == 0)
     }
@@ -202,19 +209,15 @@ struct ResumeProofTests {
             Issue.record("Expected the play button")
             return
         }
-        var fresh = screen
-        fresh.capturedAt = Date()
-        let recent = try await engine.route(transcript: transcript, snapshot: fresh, screenImage: nil, context: context, speculated: nil)
-        guard case let .steps(fast, _, _) = recent, let quick = fast.first else {
-            Issue.record("Expected a recent Play button")
-            return
-        }
+        // The reading is a moment old by the test's own clock, however long a busy computer takes to get to the press.
+        let readAt = screen.capturedAt
         for (changed, sound) in [(false, false), (true, false), (false, true)] {
             let live = changed ? await VideoStand(.init(browser: browser, second: 60, plays: true), time: PassingTime()).snapshot : screen
             let reader = FakeAccessibilityReader(snapshots: [live], frontmost: screen.app)
             let executor = ActionExecutor(input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: [screen.app]),
-                                          accessibility: reader, mediaPlayback: FakeMediaPlayback(playing: sound), system: system)
-            let result = await executor.executeStep(quick, approvedTarget: button)
+                                          accessibility: reader, mediaPlayback: FakeMediaPlayback(playing: sound), system: system,
+                                          now: { readAt.addingTimeInterval(0.1) })
+            let result = await executor.executeStep(step, approvedTarget: button)
             #expect(reader.recordedQueries().isEmpty)
             #expect(result.effectApplied == (!changed && !sound))
         }

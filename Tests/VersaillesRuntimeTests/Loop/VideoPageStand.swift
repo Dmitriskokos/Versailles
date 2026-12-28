@@ -372,6 +372,19 @@ actor VideoStand: Observer {
     }
 }
 
+extension VideoStand.Page {
+    /// What says that the video is stopped, when the first reading says it: no time goes by and the page is not read again. Nil
+    /// otherwise. Asked of the check itself: in a session the clock of a test also moves for timers that run beside the request.
+    func settledAtOnce(_ system: HostSystem = .current, audioPlaying: Bool = false, previous: PauseButton? = nil) async -> VideoPlayback? {
+        let time = PassingTime()
+        let screen = await VideoStand(self, time: time).snapshot
+        var readings = 0
+        let state = await VideoPlayback.read(on: screen, audioPlaying: audioPlaying, system: system, clock: time.source, previous: previous,
+                                             read: { readings += 1; return nil })
+        return time.elapsed == .zero && readings == 0 ? state : nil
+    }
+}
+
 /// A request said to that page, with the app's own decisions. What the model would do is given, and every call of it counted.
 struct VideoSession {
     private struct Sound: MediaPlaybackProbing {
@@ -404,7 +417,6 @@ struct VideoSession {
         var answers: [String]
         var spoken: [String]
         var confirmations: Int
-        var beforePress: Duration
         var took: Duration
         /// Readings after the last thing that was done, and how long after it the last one was.
         var readings: Int
@@ -472,7 +484,6 @@ struct VideoSession {
             await stand.whenDone { await coordinator.runTurn(transcript: LoopTestFixtures.asked(next)) }
         }
         for said in earlier { await coordinator.runTurn(transcript: LoopTestFixtures.asked(said)) }
-        let began = time.elapsed
         await coordinator.runTurn(transcript: LoopTestFixtures.asked(text))
         await stand.meanwhileIsOver()
         let took = time.elapsed, readings = await stand.readings, after = await stand.readAfter
@@ -482,6 +493,6 @@ struct VideoSession {
             done: stand.done, second: stand.second, plays: stand.plays, isList: stand.isList, isFullScreen: stand.isFullScreen, anotherPlays: stand.anotherPlays,
             radioPlays: stand.radioPlays,
             asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), answers: await overlay.answers.map(\.text), spoken: await voice.spokenTexts,
-            confirmations: await overlay.confirmationRequests.count, beforePress: stand.doneAt - began, took: took, readings: readings, after: after, lines: lines.all)
+            confirmations: await overlay.confirmationRequests.count, took: took, readings: readings, after: after, lines: lines.all)
     }
 }
