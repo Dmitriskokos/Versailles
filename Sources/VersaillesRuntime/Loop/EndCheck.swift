@@ -10,13 +10,16 @@ import VersaillesCore
 enum EndCheck {
     enum End {
         case done, ask(String), cannot(String), answer(String)
+        /// An answer or a `cannot` in the app's own words, which are never read: only what was to be done is checked.
+        case ofTheApp
 
-        /// Nil for a step, for `done`, which is judged when the whole answer is over, and for words the app wrote itself.
+        /// Nil for a step, and for `done`, which is judged when the whole answer is over.
         init?(_ step: PlannedStep) {
             switch step {
             case let .control(.ask(question)): self = .ask(question)
             case let .control(.cannot(reason)): self = .cannot(reason)
-            case let .control(.answer(answer)) where !answer.byTheApp: self = .answer(answer.text)
+            case let .control(.answer(answer)): self = answer.byTheApp ? .ofTheApp : .answer(answer.text)
+            case .control(.appCannot): self = .ofTheApp
             default: return nil
             }
         }
@@ -73,7 +76,7 @@ enum EndCheck {
             // "Done", or an answer with the number: neither stands over another number on the display.
             switch end {
             case .done, .answer: if let wrong = wrongSum(on: now) { return wrong }
-            case .ask, .cannot: break
+            case .ask, .cannot, .ofTheApp: break
             }
             return EndCheck.doubt(end, of: request, seen: Seen(
                 planned: planned[round], first: now.flatMap { first[$0.app.pid] }, beforeWriting: EndCheck.writing(worked).flatMap { planned[$0.round] },
@@ -260,6 +263,9 @@ enum EndCheck {
             matches([#"\b(?:reescrev|substitu|rewrit|replac)"#], text) && !ExistingTextProtection.requestAllowsReplacing(request)
         }
         switch end {
+        // The app may say it in the place of what the model wrote, and nothing is copied all the same.
+        case .ofTheApp:
+            return leftUncopied(words, seen) ? .nothingCopied : nil
         case .done:
             if leftUncopied(words, seen) { return .nothingCopied }
             if let pasted = wroteNothing(seen) { return .nothingWritten(pasted: pasted) }

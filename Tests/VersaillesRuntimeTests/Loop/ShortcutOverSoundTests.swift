@@ -54,6 +54,22 @@ struct ShortcutOverSoundTests {
         return transcript
     }
 
+    @Test("a stop cancels a shortcut still waiting for its voice measurement",
+          arguments: ["cancela", "interrompe", "para tudo", "stop", "cancel"])
+    func stoppedWhileMeasuring(stop: String) async {
+        let measure = Measure(.room, isShut: true)
+        let bench = Bench(measure)
+        let words = Self.said(stop == "stop" || stop == "cancel" ? "open a tab" : "abre uma aba")
+        let turn = Task { await bench.coordinator.runTurn(transcript: words) }
+        #expect(await waitUntil { await !measure.asked.isEmpty })
+        await bench.coordinator.handleTranscript(Self.said(stop, .typed))
+        await measure.open()
+        await turn.value
+        #expect(await bench.router.routedTranscripts.isEmpty)
+        #expect(await !bench.ran)
+        await bench.coordinator.stop()
+    }
+
     @Test("words measured as this computer's reach no router and run nothing, and the pill says why")
     func theComputers() async {
         let bench = Bench(Measure(.loudspeaker))

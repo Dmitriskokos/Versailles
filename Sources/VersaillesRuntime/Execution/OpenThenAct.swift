@@ -53,7 +53,15 @@ struct OpenThenAct {
     struct FollowUp {
         let rest: Transcript
         let intent: ScreenIntent
+        /// What the request calls the video to open, when it names it (`LaterPart.videoNamed`).
+        var named: String?
         var pauses: Bool { intent == .media(.pause) }
+
+        /// Whether the video the request names is in front already, with its player: there is nothing left to get to.
+        func isInFront(_ screen: AccessibilitySnapshot) -> Bool {
+            let name = Set(PlayByName.terms(named ?? ""))
+            return !name.isEmpty && name.isSubset(of: PlayByName.terms(screen.windowTitle ?? "")) && AskedHere.hasAPlayer(screen)
+        }
 
         func hasItsControl(_ snapshot: AccessibilitySnapshot) -> Bool {
             if case .actions = ScreenIntentResolver().resolve(intent, on: snapshot) { return true }
@@ -68,12 +76,40 @@ struct OpenThenAct {
         let before: AccessibilitySnapshot
         /// Whether its player was seen, and whether something was done to it already.
         var wasSeen = false, isActedOn = false
+        /// Opened by an address, which names no video and may open anywhere: in this tab, in a new one, or in a browser that was not in front.
+        var isAddress = false
+        /// Its player was seen as the request leaves it.
+        var isAsAsked = false
+
+        /// Use the choice on the list, before the new page or a different tab can replace it.
+        static func choice(_ action: Action, on screen: AccessibilitySnapshot) -> Self? {
+            let pressed: ScreenElement?
+            switch action {
+            case let .click(.element(id), _, _), let .performElementAction(id, _):
+                pressed = screen.elements.first { $0.id == id }
+            case let .click(.point(point), _, _):
+                pressed = screen.elements.first { $0.role == .link && $0.frame?.contains(point) == true }
+            case .openURL where !PlaybackRequest.onlyLooked(action):
+                return Self(name: nil, before: screen, isAddress: true)
+            default: return nil
+            }
+            guard let pressed else { return nil }
+            if let card = OrdinalTargeting.playable(in: screen).first(where: {
+                $0.element.id == pressed.id || $0.picture?.id == pressed.id || $0.title?.id == pressed.id
+            }) {
+                return Self(name: card.shown ?? PlayByName.shownTitle(card.title ?? card.element), before: screen)
+            }
+            guard [.link, .row, .cell].contains(pressed.role) else { return nil }
+            return Self(name: PlayByName.shownTitle(pressed), before: screen)
+        }
 
         /// `same`: the page it was pressed on, where it is still to open or opens over the list. `untold`: one that opens and has no name yet, or
         /// one that nothing tells apart.
         enum Front { case its, same, untold, another }
 
         func front(on now: AccessibilitySnapshot) -> Front {
+            // Nothing binds an address to the page or the application it was asked over: any other page is taken for its own.
+            if isAddress { return PlaybackRequest.isAnotherScreen(now, than: before) ? .its : .same }
             guard now.app.pid == before.app.pid else { return .another }
             guard PlaybackRequest.isAnotherScreen(now, than: before) else { return now.windowTitle?.isEmpty == false ? .same : .untold }
             if let name, AskedHere.title(of: now, isOf: name) { return .its }

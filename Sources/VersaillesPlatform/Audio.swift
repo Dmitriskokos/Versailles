@@ -84,7 +84,7 @@ public protocol SoundLevelKeeping: Sendable {
 
 /// A player of the person that is open, when the request is to go on with it.
 public enum OpenPlayer: Sendable, Equatable {
-    /// Open, and the system cannot say what it does: the play key is the way to it.
+    /// Open, and the system cannot say what it does.
     case open
     /// Open, and says by itself that it is stopped.
     case stopped
@@ -98,7 +98,7 @@ public enum PlayResult: Sendable, Equatable {
     case alreadyPlaying
     /// No known player still reports a stopped state.
     case unavailable
-    /// The request to a stopped player failed. Check again before using a toggle.
+    /// The request to a stopped player failed. A global key could reach a different player.
     case failed
 }
 

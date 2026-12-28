@@ -119,6 +119,7 @@ actor VideoStand: Observer {
         var second = 0
         var total = 632
         var plays = true
+        var playbackRate = 1.0
         /// Another player on the page, smaller, and whether it plays.
         var another: Bool?
         /// What a page that opened takes to have its player, and whether it starts by itself.
@@ -161,6 +162,13 @@ actor VideoStand: Observer {
         var pageTitle = VideoStand.title
         /// What the list calls the first video.
         var listTitle = VideoStand.title
+        /// The address of a video opens its page in this tab.
+        var addressOpens = false
+        /// Readings that come without the player, right after `blinkAfter` was done: an ad, or a page drawing itself.
+        var blinks = 0
+        var blinkAfter = "video-play"
+        /// Readings that still have the player after `blinkAfter`; none does from then on.
+        var goneAfter: Int?
     }
 
     private(set) var page: Page
@@ -188,7 +196,7 @@ actor VideoStand: Observer {
     private var stoppedAt: Duration?
     /// Readings since the last thing done to the page, and how long after it the last one was.
     private(set) var readings = 0
-    private var doneAt: Duration = .zero
+    private(set) var doneAt: Duration = .zero
     private(set) var readAfter: Duration = .zero
     /// What happens during the first reading after something was done.
     private var meanwhile: (@Sendable () async -> Void)?
@@ -197,7 +205,7 @@ actor VideoStand: Observer {
     func meanwhileIsOver() async { await isUnderWay?.value }
     var second: Int {
         guard page.plays, time.elapsed > max(since, arrives) else { return page.second }
-        return min(page.second + Int((time.elapsed - max(since, arrives)) / .seconds(1)), page.total)
+        return min(page.second + Int((time.elapsed - max(since, arrives)) / .seconds(1) * page.playbackRate), page.total)
     }
 
     private var shown: Int?
@@ -226,6 +234,13 @@ actor VideoStand: Observer {
     func act(_ action: Action, fromHere: Int? = nil) {
         (readings, doneAt, readAfter) = (0, time.elapsed, .zero)
         switch action {
+        case let .openURL(url):
+            done.append("open-url")
+            if page.addressOpens, url.path.contains("watch") {
+                (page.isList, page.plays, page.second) = (false, true, 0)
+                (arrives, openedAt) = (time.elapsed + page.takes, time.elapsed)
+                since = arrives
+            }
         case .moveMouse: hovers = true
         case let .wait(milliseconds): time.pass(.milliseconds(milliseconds))
         case let .performElementAction(id, _), let .click(.element(id), _, _): press(id.rawValue)
@@ -326,7 +341,15 @@ actor VideoStand: Observer {
 
     private var isLocked: Bool { page.locks.flatMap { locks in openedAt.map { time.elapsed >= $0 + locks } } == true }
 
+    private var blinked = 0
     private func reading() throws -> ObservationUpdate {
+        if let stays = page.goneAfter, done.last == page.blinkAfter {
+            if blinked >= stays { return ObservationUpdate(snapshot: page.browser.page(page.pageTitle, []), generation: 1) }
+            blinked += 1
+        } else if page.blinks > blinked, done.last == page.blinkAfter {
+            blinked += 1
+            return ObservationUpdate(snapshot: page.browser.page(page.pageTitle, []), generation: 1)
+        }
         if isLocked { throw ScreenOutOfReach.locked }
         (readings, readAfter) = (readings + 1, time.elapsed - doneAt)
         return ObservationUpdate(snapshot: snapshot, generation: 1)
@@ -380,6 +403,8 @@ struct VideoSession {
         var shown: [String]
         var answers: [String]
         var spoken: [String]
+        var confirmations: Int
+        var beforePress: Duration
         var took: Duration
         /// Readings after the last thing that was done, and how long after it the last one was.
         var readings: Int
@@ -422,10 +447,11 @@ struct VideoSession {
     /// `model`: the steps it answers with, for a request that goes to it whatever the app would have decided.
     static func say(
         _ text: String, _ page: VideoStand.Page, model: [Action]? = nil, soundElsewhere: Bool = false, soundIsKnown: Bool = true, then next: String? = nil,
-        after earlier: [String] = [], languages: [String]? = nil
+        after earlier: [String] = [], languages: [String]? = nil, system: HostSystem = .current
     ) async -> Outcome {
         let time = PassingTime(), stand = VideoStand(page, time: time), asked = Lines(), lines = Lines(), overlay = LoopFakeOverlay(), voice = FakeVoiceIO()
-        var engine = TurnRouterEngine()
+        var engine = TurnRouterEngine(fastPath: FastPathEngine(system: system),
+                                      plannerPromptBuilder: PlannerPromptBuilder(configuration: .init(isWindows: system == .windows, isLinux: system == .linux)))
         engine.answerLanguages = languages
         let steps = (model ?? []).map { PlannedStep.action(LoopTestFixtures.step($0)) } + [.control(.done)]
         let router = Router(app: InvokedRouter(engine: engine, agent: AgentProcessIdentity(), isOfOnePress: false, log: { _ in }),
@@ -440,12 +466,14 @@ struct VideoSession {
                 observer: stand, voice: voice, overlay: overlay, journal: ActionJournal(), eventBus: EventBus(),
                 diagnostics: { lines.add($0) }, mediaPlayback: Sound(stand: stand, elsewhere: soundElsewhere, isKnown: soundIsKnown)),
             configuration: SessionCoordinatorConfiguration(interruptedDisplayDuration: .milliseconds(80)),
-            timeSource: time.source)
+            system: system, timeSource: time.source)
         if let next {
             // Said, and done, before the first reading behind the press comes back.
             await stand.whenDone { await coordinator.runTurn(transcript: LoopTestFixtures.asked(next)) }
         }
-        for said in earlier + [text] { await coordinator.runTurn(transcript: LoopTestFixtures.asked(said)) }
+        for said in earlier { await coordinator.runTurn(transcript: LoopTestFixtures.asked(said)) }
+        let began = time.elapsed
+        await coordinator.runTurn(transcript: LoopTestFixtures.asked(text))
         await stand.meanwhileIsOver()
         let took = time.elapsed, readings = await stand.readings, after = await stand.readAfter
         await coordinator.stop()
@@ -453,6 +481,7 @@ struct VideoSession {
         return await Outcome(
             done: stand.done, second: stand.second, plays: stand.plays, isList: stand.isList, isFullScreen: stand.isFullScreen, anotherPlays: stand.anotherPlays,
             radioPlays: stand.radioPlays,
-            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), answers: await overlay.answers.map(\.text), spoken: await voice.spokenTexts, took: took, readings: readings, after: after, lines: lines.all)
+            asked: asked.all.count, errors: states.filter { $0.0 == .error }.compactMap(\.1), shown: states.compactMap(\.1), answers: await overlay.answers.map(\.text), spoken: await voice.spokenTexts,
+            confirmations: await overlay.confirmationRequests.count, beforePress: stand.doneAt - began, took: took, readings: readings, after: after, lines: lines.all)
     }
 }

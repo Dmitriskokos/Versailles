@@ -71,8 +71,8 @@ public struct RouterSessionContext: Hashable, Sendable {
     var plannerHint: String?
     /// `RoutingContext.videoPlayback`.
     var videoPlayback = VideoPlayback.noButton
-    /// `RoutingContext.pausedPrograms`.
-    var pausedPrograms: Set<Int32>?
+    /// `RoutingContext.mediaKeyPause`.
+    var mediaKeyPause: MediaKeyPause?
     var openPlayer: OpenPlayer?
 
     public init(
@@ -123,7 +123,7 @@ public struct RouterSessionContext: Hashable, Sendable {
         writesInAnItem = context.writesInAnItem
         plannerHint = context.plannerHint
         videoPlayback = context.videoPlayback
-        pausedPrograms = context.pausedPrograms
+        mediaKeyPause = context.mediaKeyPause
         openPlayer = context.openPlayer
     }
 }
