@@ -194,6 +194,19 @@ struct ResumeProofTests {
             Issue.record("Expected the play button")
             return
         }
+        let unavailable = LiveTreeAccessibilityReader(app: screen.app, nodes: [.init(key: "play", element: button)])
+        let approved = unavailable.capture().elements[0]
+        unavailable.withState { $0.snapshotError = .system(operation: "snapshot", code: 1) }
+        var retry = step
+        retry.action = .performElementAction(approved.id, name: "AXPress")
+        for sound in [true, false] {
+            let executor = ActionExecutor(input: FakeInputDriver(), applications: FakeApplicationController(runningApplications: [screen.app]),
+                                          accessibility: unavailable, mediaPlayback: FakeMediaPlayback(playing: sound), system: system)
+            let result = await executor.executeStep(retry, approvedTarget: approved)
+            #expect(result.effectApplied == !sound)
+        }
+        #expect(unavailable.effects.map(\.key) == ["play"])
+
         let advanced = await VideoStand(.init(browser: browser, second: 61, plays: false), time: PassingTime()).snapshot
         let muted = await VideoStand(.init(browser: browser, second: 60, plays: false, offersSound: true), time: PassingTime()).snapshot
         let checks: [(AccessibilitySnapshot, Bool?, Bool)] = [

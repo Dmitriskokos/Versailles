@@ -161,7 +161,8 @@ enum VideoPlayback: Hashable, Sendable {
         var query = AccessibilityQuery(app: button.app, maxElements: 500, maxDepth: 32, interactiveOnly: false, includeOffscreen: false)
         query.controlsOnly = true
         query.record = .nothing
-        guard let page = try? await reader.snapshot(query), !offersMoreThanPlay(on: page, frame) else { return false }
+        guard let page = try? await reader.snapshot(query) else { return true }
+        if offersMoreThanPlay(on: page, frame) { return false }
         if let start, let current = position(on: page, in: frame), current > start { return false }
         return true
     }

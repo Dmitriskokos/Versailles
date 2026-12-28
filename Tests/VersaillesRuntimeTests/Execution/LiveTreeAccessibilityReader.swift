@@ -28,6 +28,7 @@ final class LiveTreeAccessibilityReader: AccessibilityReader, @unchecked Sendabl
         var pins: [ElementID: (key: String, recorded: ScreenElement)] = [:]
         var pinCount = 0
         var snapshotCount = 0
+        var snapshotError: VersaillesError?
         /// How many times one element was looked at again.
         var lookCount = 0
         /// How many readings of the whole tree, and of one element, came before the first effect.
@@ -108,6 +109,7 @@ final class LiveTreeAccessibilityReader: AccessibilityReader, @unchecked Sendabl
     func frontmostApplication() async throws -> AppRef? { withState { $0.front ?? app } }
 
     func snapshot(_ query: AccessibilityQuery) async throws -> AccessibilitySnapshot {
+        if let error = withState({ $0.snapshotError }) { throw error }
         if snapshotDelay > .zero { try await Task.sleep(for: snapshotDelay) }
         return capture()
     }
