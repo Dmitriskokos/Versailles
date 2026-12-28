@@ -268,18 +268,25 @@ struct LinuxPresenceTests {
         #expect(await LinuxPresence.Logind(bus: logind.way, environment: [:]).sessionPath() == nil)
     }
 
-    @MainActor private func heard(_ logind: FakeLogind) -> (presence: LinuxPresence, changes: OSAllocatedUnfairLock<[Bool]>) {
-        let presence = LinuxPresence(logind: .init(bus: logind.way, environment: [:]), limit: .seconds(10),
-                                     sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+    /// Started and already answered once: an answer of the start still on its way as the test locks would arrive as news of after.
+    @MainActor private func heard(_ logind: FakeLogind) async -> (presence: LinuxPresence, changes: OSAllocatedUnfairLock<[Bool]>) {
+        let way = LinuxPresence.Logind(bus: logind.way, environment: [:])
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        let presence = LinuxPresence(probe: {
+            let facts = await way.facts()
+            answered.withLock { $0 = true }
+            return facts
+        }, observe: { way.observe($0) }, limit: .seconds(10), sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
         let changes = OSAllocatedUnfairLock(initialState: [Bool]())
         presence.start { present in changes.withLock { $0.append(present) } }
+        await until { answered.withLock { $0 } }
         return (presence, changes)
     }
 
     @Test("Lock and Unlock of the person's session are heard, and another's are not")
     @MainActor func lockSignals() async {
         let logind = FakeLogind()
-        let (presence, changes) = heard(logind)
+        let (presence, changes) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.change { $0.locked = true }
         logind.tell("Lock")
@@ -297,7 +304,7 @@ struct LinuxPresenceTests {
     @Test("The screen GNOME locks and unlocks with the password is heard by LockedHint")
     @MainActor func lockedHint() async {
         let logind = FakeLogind()
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.set(locked: true)
         await until { presence.absences == [.locked] }
@@ -309,7 +316,7 @@ struct LinuxPresenceTests {
     @Test("Another user on the screen is heard, and so is the way back")
     @MainActor func otherUser() async {
         let logind = FakeLogind()
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.set(active: false)
         await until { presence.absences == [.otherUser] }
@@ -320,7 +327,7 @@ struct LinuxPresenceTests {
     @Test("Sleep is heard, and the wake lets in once the screen is read")
     @MainActor func sleepAndWake() async {
         let logind = FakeLogind()
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.sleeps(true)
         await until { presence.absences == [.asleep] }
@@ -335,7 +342,7 @@ struct LinuxPresenceTests {
     @Test("An app born before its session is ready finds it and hears it")
     @MainActor func bornBeforeTheSession() async {
         let logind = FakeLogind(.init(locked: true, isShown: false))
-        let (presence, _) = heard(logind)
+        let (presence, _) = await heard(logind)
         #expect(await presence.confirmPresent())
         logind.shows()
         await until { presence.absences == [.locked] }
