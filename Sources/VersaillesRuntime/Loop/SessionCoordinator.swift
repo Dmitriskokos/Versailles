@@ -5970,7 +5970,7 @@ public actor SessionCoordinator {
         }
         look(await treeAsItIs())
         var goal = PlayerGoal(.stopped, at: timeSource.now())
-        if isPlaying, currentObservation.map({ goal.reading(on: $0.snapshot, at: timeSource.now()) }) == .so {
+        if isPlaying, let held = currentObservation, goal.reading(on: held.snapshot, at: timeSource.now()) == .so {
             // It started, and its button may be a moment late.
             look(try? await reobserveForLoop(after: .wait(milliseconds: 0), picture: false))
         }
