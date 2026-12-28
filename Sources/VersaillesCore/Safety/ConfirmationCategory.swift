@@ -410,6 +410,19 @@ public enum ConfirmationCategoryPolicy {
             && !target.isSecureTextField && target.sensitiveFlows.isSubset(of: [.messaging])
     }
 
+    /// "Recorta esse texto" in an ordinary field: the text goes to the clipboard, and Undo brings it back.
+    static func cutsAsAsked(
+        _ step: ActionStep, askedBy speaker: RequestSpeaker, reasons: [SafetyReason], target: TargetContext, requestText: String?
+    ) -> Bool {
+        guard case let .press(combo) = step.action, combo.key == "x",
+              combo.modifiers == [.command] || target.system != .mac && combo.modifiers == [.control],
+              [.person, .caller, .anyone].contains(speaker), Set(reasons).isSubset(of: [.contaminatedSession]),
+              let app = target.app, !KnownApplications.isPasswordManager(app.bundleID, name: app.name), !target.isPasswordManagerSurface,
+              RiskClassifier.isTextInput(target.element), !target.isSecureTextField, !target.isFocusedElementSecure,
+              !target.isShellSurface, !target.isSystemSettingsSurface, target.sensitiveFlows.isSubset(of: [.messaging]) else { return false }
+        return RequestIntent(requestText).asksToCut
+    }
+
     /// Whether a step copies or pastes, and the words asked for that very thing: "copia" releases no paste. In a terminal, near a
     /// password or a payment, and when the text to paste could send by itself, the words are not enough.
     private static func copiesOrPastesAsAsked(

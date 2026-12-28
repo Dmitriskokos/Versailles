@@ -85,4 +85,20 @@ struct RequestedActionsTests {
             check(newTab, "abre uma nova aba", on: target, expect: .confirm, from: [.planner])
         }
     }
+
+    @Test func cutOnlyRequestedText() {
+        let cut = Action.press(KeyCombo(.x, [.command]))
+        for role in [ElementRole.textField, .textArea] {
+            let field = ScreenElement(id: id, role: role, rawRole: "AXTextField", label: "Texto", isFocused: true, app: browser)
+            let target = TargetContext(app: browser, element: field, isWebPage: true)
+            check(cut, "recorta esse texto", on: target, expect: .allow)
+            check(cut, "cut the text", on: target, expect: .allow)
+            // A step of the local grammar comes from the words it read: only the model can write a cut nobody asked for.
+            check(cut, "não recorta esse texto", on: target, expect: .confirm, from: [.planner])
+            check(cut, "copia esse texto", on: target, expect: .confirm, from: [.planner])
+            check(cut, "recorta esse texto", on: target, expect: .confirm, before: [.copyAndPaste], from: [.planner])
+            check(cut, "recorta esse texto", on: TargetContext(app: browser, element: field, isSecureTextField: true), expect: .block)
+        }
+        check(cut, "recorta esse texto", on: TargetContext(app: browser), expect: .confirm)
+    }
 }

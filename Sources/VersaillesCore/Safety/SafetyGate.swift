@@ -248,6 +248,11 @@ public struct SafetyGate: Sendable {
             verdict = .allow
             preferenceChanged = true
         }
+        if verdict == .confirm, let asksBefore, !asksBefore.contains(.copyAndPaste), !strongContamination, step.origin != .untrusted,
+           ConfirmationCategoryPolicy.cutsAsAsked(step, askedBy: speaker, reasons: reasons, target: context.target, requestText: requestText) {
+            verdict = .allow
+            preferenceChanged = true
+        }
         if verdict == .confirm, risk == .low, step.origin != .untrusted, !strongContamination,
            ConfirmationCategoryPolicy.switchesTab(step, askedBy: speaker, context: context) {
             verdict = .allow

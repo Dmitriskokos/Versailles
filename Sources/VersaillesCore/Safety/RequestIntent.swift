@@ -160,6 +160,10 @@ struct RequestIntent {
     /// The person asked to grant access, authorize, approve, release or withdraw.
     var asksToGrantOrApprove: Bool { asksWith(ActionVerbs.grant) }
 
+    /// "Recorta esse texto", "cut this".
+    var asksToCut: Bool { !isHeldBack && asksWith(Self.cutting) }
+    private static let cutting = ActionVerbs.forms(["recortar"]).union(["cut"])
+
     /// "Bloqueia a tela", "lock my computer": the whole of it said, and nothing else. "Bloqueia a Ana" and "bloqueia a tela em cinco minutos" are not it.
     var asksToLockTheComputer: Bool {
         asksWith(ActionVerbs.lock) && clauses.contains { clause in
