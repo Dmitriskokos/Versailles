@@ -123,28 +123,19 @@ struct QuietWatchTests {
         await watch.end()
     }
 
-    /// A busy test runner can take longer than the answer budget without the question clock advancing.
-    @Test func aReadingAndItsDeadlineShareOneClock() async throws {
-        let time = ManualTimeSource(), playback = Playback(), blocked = LoopLatch(), count = Box(0)
+    /// Whatever clock the question is on: one that passes waits at once must not give up before the reading comes.
+    @Test func aStuckReadingIsGivenUpAfterTwoRealSeconds() async {
+        let time = ManualTimeSource(), playback = Playback(), blocked = LoopLatch()
         let watch = QuietWatch(playback, clock: time.source)
         playback.stop()
         await watch.look()
-        time.advance(by: .milliseconds(50))
-        let span = Self.said(.milliseconds(40), by: time)
-        playback.takes {
-            count.update { $0 += 1 }
-            await blocked.enterAndWait()
-        }
-        await watch.start()
-        #expect(await blocked.waitUntilEntered())
-        let verdict = Task { await watch.during(span).sound }
-        #expect(await waitUntil { count.value >= 2 })
-        try await Task.sleep(for: SessionCoordinator.longestWait + .milliseconds(100))
-        let pending = count.value
+        playback.takes { await blocked.enterAndWait() }
+        let asked = ContinuousClock.now
+        #expect(await watch.during(Self.said(.zero, by: time)).sound == .unseen)
+        let waited = ContinuousClock.now - asked
         await blocked.open()
-        #expect(pending == 2)
-        #expect(await verdict.value == .no)
-        await watch.end()
+        #expect(waited >= .seconds(2) && waited < .seconds(30), "\(waited)")
+        #expect(time.elapsed == .zero)
     }
 
     /// A slow call lookup must not keep a word from being heard on the other output.

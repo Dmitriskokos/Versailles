@@ -20,6 +20,8 @@ actor QuietWatch {
     private let silencer: (any SoundSilencing)?
     private let question: UUID
     private let callInterval: Duration
+    /// How long a verdict waits for a reading, by the real clock: one that does not come back cannot hold the question open.
+    private let longestLook: Duration
     private let clock: TextModelWaitClock
     private var now: @Sendable () -> ContinuousClock.Instant { clock.now }
     private var sounds: SignHistory
@@ -40,12 +42,13 @@ actor QuietWatch {
 
     init(_ playback: any MediaPlaybackProbing, silencer: (any SoundSilencing)? = nil, for question: UUID = UUID(), isReading: Bool = false,
          every interval: Duration = QuietWatch.interval, longestPause: Duration = QuietWatch.longestPause,
-         clock: TextModelWaitClock = .continuous) {
+         longestLook: Duration = SessionCoordinator.longestWait, clock: TextModelWaitClock = .continuous) {
         self.playback = playback
         self.silencer = silencer
         self.question = question
         self.isReading = isReading
         self.callInterval = interval
+        self.longestLook = longestLook
         self.clock = clock
         sounds = SignHistory(longestPause: longestPause)
         calls = SignHistory(longestPause: max(longestPause, .milliseconds(500)))
@@ -114,9 +117,9 @@ actor QuietWatch {
     private func lookedInTime() async -> Bool {
         guard !isOver, readings.count < Self.maxReadings else { return false }
         let (results, result) = AsyncStream<Bool>.makeStream()
-        let limit = now() + SessionCoordinator.longestWait
-        let deadline = Task { [clock] in
-            try? await clock.sleep(limit)
+        // Not on the question's clock: one that passes a wait at once would give up before any reading came.
+        let deadline = Task { [longestLook] in
+            try? await Task.sleep(for: longestLook)
             result.finish()
         }
         defer { deadline.cancel() }

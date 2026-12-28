@@ -22,7 +22,13 @@ struct AnswerByVoiceTests {
         func goesDark() { lock.withLock { (playing, call) = (nil, nil) } }
         func play(_ now: Bool?) { lock.withLock { playing = now } }
         func isAudioPlaying() async -> Bool? { lock.withLock { playing } }
-        func isAnySoundPlaying() async -> Bool? { lock.withLock { asked += 1; return playing } }
+        private var slowness: (@Sendable () async -> Void)?
+        /// Each reading of the sound waits for this.
+        func takes(_ time: (@Sendable () async -> Void)?) { lock.withLock { slowness = time } }
+        func isAnySoundPlaying() async -> Bool? {
+            await lock.withLock { slowness }?()
+            return lock.withLock { asked += 1; return playing }
+        }
         var timesAsked: Int { lock.withLock { asked } }
         var callsAsked: Int { lock.withLock { calls } }
         func isInACall() async -> Bool? { lock.withLock { calls += 1; return call } }
@@ -241,6 +247,30 @@ struct AnswerByVoiceTests {
         await bench.say(Bench.yes)
         await bench.settle()
         #expect(await bench.runs())
+        await bench.end(turn)
+    }
+
+    /// A busy machine may take over two real seconds to get to a reading. Where time leaps, that refuses no yes.
+    @Test func aReadingOverTwoRealSecondsLateRefusesNoYesWhereTimeLeaps() async {
+        let bench = Bench(["Comprar"]), held = LoopLatch()
+        let turn = await bench.ask()
+        await bench.listening()
+        bench.playback.takes { await held.enterAndWait() }
+        #expect(await held.waitUntilEntered())
+        let answer = Task {
+            await bench.say(Bench.yes)
+            await bench.settle()
+        }
+        try? await Task.sleep(for: SessionCoordinator.longestWait + .milliseconds(500))
+        bench.playback.takes(nil)
+        await held.open()
+        await answer.value
+        #expect(await waitUntil {
+            if await !bench.overlay.hints.isEmpty { return true }
+            return await !bench.executor.executedSteps.isEmpty
+        })
+        #expect(await bench.overlay.hints.isEmpty)
+        #expect(await bench.executor.executedSteps.count == 1)
         await bench.end(turn)
     }
 

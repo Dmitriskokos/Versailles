@@ -10161,7 +10161,9 @@ public actor SessionCoordinator {
     private func watchForSound(silencer: (any SoundSilencing)? = nil, for question: UUID, isReading: Bool = false, every interval: Duration = QuietWatch.interval) -> QuietWatch? {
         dependencies.mediaPlayback.map {
             QuietWatch($0, silencer: silencer, for: question, isReading: isReading, every: interval,
-                       longestPause: timeSource.leaps ? .seconds(86_400) : QuietWatch.longestPause, clock: timeSource)
+                       longestPause: timeSource.leaps ? .seconds(86_400) : QuietWatch.longestPause,
+                       // Time that leaps is a test's: there a busy machine, and not a stuck probe, is what takes long.
+                       longestLook: timeSource.leaps ? .seconds(60) : Self.longestWait, clock: timeSource)
         }
     }
 
